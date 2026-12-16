@@ -61,6 +61,93 @@ Notes that apply to all plugins:
 - **Rate discipline.** One connection or session per source, reused; jittered intervals; back-off on errors;
   hard cap on concurrent requests per source.
 
+### 1.3 Common home-lab services (after the PoC)
+
+Many home labs run the same handful of services. Each row below is a small native plugin. A service that is
+already in Home Assistant (AdGuard, Pi-hole, Synology, Speedtest and others have HA integrations) can instead be
+shown through the `homeassistant` plugin (1.4) with no new code; a native plugin is worth it when it gives
+better problem detection or removes the dependency on HA. Rows marked **VERIFY** need their API paths and
+permissions checked against a live instance before the plugin is written.
+
+| Source (plugin) | API / protocol | Auth, least privilege | Realtime | A "problem" is / shown |
+|---|---|---|---|---|
+| AdGuard Home (`adguard`) | REST `GET /control/status`, `GET /control/stats` | Basic auth. AdGuard has no read-only role: use a dedicated user and treat it as admin-equivalent | P 30 s | Protection disabled = warn (crit if disabled > 1 h, configurable); DNS not running = crit; several instances (a pair for redundancy) compared: one down = warn, all down = crit. Shown: queries, blocked %, average processing time, top blocked domain off by default (privacy). |
+| Pi-hole (`pihole`) | v6: REST `/api/stats/summary`, `/api/dns/blocking`, `/api/info/ftl`; session from `POST /api/auth` with an application password. v5 (`/admin/api.php?summary`) supported only if cheap | v6 application password. Pi-hole limits concurrent sessions: reuse ONE session, renew it on 401, `DELETE /api/auth` on shutdown (**VERIFY** limits) | P 30 s | Blocking disabled = warn; FTL not running = crit; gravity list older than 14 d = warn; same redundancy logic as `adguard`. Shown: queries, blocked %, clients, gravity domains. |
+| Technitium DNS (`technitium`) | REST `/api/dashboard/stats/get` | API token of a user with view-only Dashboard permission (**VERIFY**) | P 60 s | Service down = crit; shown like the other DNS blockers. |
+| Docker hosts (`docker`) | Docker Engine API `GET /containers/json?all=1`, `/info`, through a read-only socket proxy (never the raw socket, never `/exec`) | Socket proxy allowing only `CONTAINERS` + `INFO` GETs; TCP from the cluster to the proxy | P 30 s (the events stream `/events` = W later) | Container with a restart policy that is not running = crit; `unhealthy` health check = warn; restarting loop = crit; exited with non-zero code and no restart policy = info. Covers non-Kubernetes hosts. |
+| Portainer (`portainer`) | REST `/api/endpoints`, `/api/endpoints/<id>/docker/containers/json` | Access token of a read-only user (**VERIFY** role) | P 60 s | Same as `docker`, for set-ups that already run Portainer. |
+| TrueNAS (`truenas`) | REST `/api/v2.0/alert/list`, `/api/v2.0/pool` (newer versions also a JSON-RPC WebSocket) | API key of a user with a read-only admin role (**VERIFY** per version) | P 60 s | TrueNAS alerts by their level (CRITICAL/ERROR = crit, WARNING = warn, dismissed = acknowledged); pool not ONLINE = crit; pool > 85 % = warn; scrub errors = warn. |
+| Unraid (`unraid`) | GraphQL API of recent Unraid versions (**VERIFY**) | API key with read role | P 60 s | Array stopped or a disk disabled = crit; parity check errors = warn; cache > 90 % = warn. Low priority. |
+| OPNsense (`opnsense`) | REST `/api/routes/gateway/status`, `/api/core/firmware/status`, `/api/diagnostics/system/...` | API key + secret of a user with only the needed page privileges | P 30 s | Gateway down = crit; gateway loss/latency over its own thresholds = warn; firmware update = info. pfSense has no stable official API: through SNMP/`promql` instead. |
+| Netdata (`netdata`) | REST `GET /api/v1/alarms?active` per agent or parent | None on the LAN, or bearer token (Netdata Cloud) | P 15-30 s | Netdata's own alarm status: CRITICAL = crit, WARNING = warn. One plugin covers every host Netdata already watches. |
+| Glances (`glances`) | REST `/api/4/...` (`quicklook`, `alert`) | None or basic auth | P 30 s | Glances alerts; shown: CPU/memory/load per host. |
+| Disks / SMART (`scrutiny`) | Scrutiny REST `GET /api/summary` | None on the LAN | P 15 min | Device status failed = crit; SMART warning = warn; temperature over threshold = warn. |
+| Health checks (`gatus`, `healthchecks`) | Gatus `GET /api/v1/endpoints/statuses`; Healthchecks `GET /api/v3/checks/` | Gatus: none; Healthchecks: read-only API key | P 30-60 s | Endpoint/check down = crit; grace period = warn; paused = info. Both cover cron jobs and backups pinging "I ran". |
+| Speed tests (`speedtest`) | Speedtest Tracker `GET /api/speedtest/latest` (or its HA integration) | API token (**VERIFY**) | P 10 min | Below the configured share of the subscribed speed for the last N runs = warn; last run failed = info. Shown: down/up/ping sparkline. |
+| Cameras / NVR (`frigate`) | Frigate `GET /api/stats` | None, or a viewer user on authenticated ports | P 30 s | Camera fps 0 for > 2 min = crit (a dead camera is a security issue); detector inference time high = warn; storage > 90 % = warn. Never shows images or events. |
+| Reverse proxy (`traefik`) | Traefik API `GET /api/http/routers`, `/api/overview` | API exposed on an internal entry point only | P 60 s | Router or service with errors (bad config, missing service) = warn. |
+| Nextcloud (`nextcloud`) | `GET /ocs/v2.php/apps/serverinfo/api/v1/info?format=json` | `NC-Token` header (serverinfo token, read-only) | P 5 min | Updates available = info; free space low = warn; shown: active users, storage. |
+| Media (`jellyfin`, `plex`, `arr`) | Jellyfin `/Sessions`; Plex `/status/sessions`; Sonarr/Radarr `/api/v3/health`, `/api/v3/queue` | API keys (full-access in the *arr apps and Jellyfin: weigh it, or go through HA) | P 60 s | Info by default (who is streaming, queue); *arr health errors = warn. |
+
+Order after the PoC, by how many home labs run them and how much they add: `adguard`/`pihole` (with the
+redundancy view), `docker`, `netdata`, `truenas`, `gatus`/`healthchecks`, `scrutiny`, `opnsense`, `frigate`,
+then the rest. Everything else with a JSON health endpoint is reachable through `http_json` (1.2).
+
+### 1.4 Home Assistant as a data source, not only a problem source
+
+Home Assistant already collects much of what a desk display should show: temperatures, power, presence,
+weather, energy, and the state of services it integrates. The `homeassistant` plugin therefore has two roles
+over the same WebSocket connection:
+
+1. **Problems** (as in 1.1): labelled entities that are unavailable, problem-class binary sensors that are on,
+   values outside thresholds.
+2. **Display**: entities chosen in Home Assistant are published as facts and shown in boxes, with no
+   threshold needed.
+
+Selecting entities, so that the choice is made in Home Assistant's UI, not in ttywall's config:
+
+- An HA **label** `ttywall` (name configurable) marks entities to display; a second label (`ttywall-alert`)
+  marks entities whose problems count. An entity may carry both.
+- Grouping comes from HA itself: the entity's **area** (or its device's area) and its other labels. A box
+  can show "all `ttywall` entities in area Office" or "all with label `rack`".
+- The config can also list entity ids directly, or a glob (`sensor.*_temperature`), for set-ups without labels.
+- Registry data (`config/entity_registry/list`, `config/device_registry/list`, `config/area_registry/list`,
+  `config/label_registry/list`) is read at connect and refreshed on the registry-updated events.
+- State updates: `subscribe_entities` restricted to the selected entity ids (one subscription; re-subscribed
+  when the selection changes).
+
+Rendering rules (use what HA already knows rather than re-implementing it):
+
+- Name = the entity's display name (`friendly_name`); unit = `unit_of_measurement`; number formatting = the
+  entity's display precision from the entity registry options when set.
+- Binary sensors show the word that fits their device class (`door` on = `open`, `moisture` on = `wet`,
+  `occupancy` on = `occupied`), not `on`/`off`. Words never rely on colour (section 7).
+- `unavailable`/`unknown` show as `--` in grey, with the age.
+- Numeric sensors keep a small in-memory ring buffer for sparklines. At start it is pre-filled once from
+  `history/history_during_period` (last few hours, minimal response, selected entities only) so sparklines
+  are not empty after a restart. No history beyond that (section 6.2: not a time-series store).
+
+Widgets (named `<plugin id>.<widget>` in the page config, like every plugin):
+
+| Widget | Shows |
+|---|---|
+| `entities` | Name / value / unit rows, grouped by area or label, with an optional sparkline column; columns drop when narrow. |
+| `tiles` | Big-number tiles (one value each with a sparkline), for a few headline values: rack temperature, house power. |
+| `climate` | Per area: temperature, humidity, setpoint and HVAC action from `climate.*` and sensors in that area. |
+| `weather` | From one `weather.*` entity: now + next hours/days (via `weather.get_forecasts`, polled every 30 min). |
+| `energy` | Power now, energy today, solar/battery if present, from configured sensors (HA's energy dashboard config is not read in v1). |
+| `presence` | `person.*` home/away and room occupancy sensors. Off by default (privacy: the monitor is visible to visitors). |
+| `updates` | `update.*` entities with an update available (info only). |
+| `problems` | The problem list of this source (shared `problems` widget). |
+
+Privacy and safety: the token is read-only in practice (the plugin never calls a service except
+`weather.get_forecasts`, which changes nothing), and the plugin exposes no attribute that could hold a secret:
+only state, unit, name, area and device class are kept, other attributes are dropped unless listed in the
+config. Cameras, media artwork and location coordinates are never fetched.
+
+Template sensors cover anything else: a value HA can compute with a template (for example "lights on in the
+house") is best made into an HA template sensor and labelled, rather than giving ttywall an expression language.
+
 ---
 
 ## 2. Getting the picture from the cluster to the Pi
@@ -957,7 +1044,8 @@ real state; the owner used acknowledge and the presence automation daily; Pi loa
 
 Road to v1:
 
-1. Plugins: `alerts`, `promql`, `http_json`, `argocd`, `longhorn`, `certs`, `proxmox`, `pbs`, `nut`, `kuma`, `dns`.
+1. Plugins: `alerts`, `promql`, `http_json`, `argocd`, `longhorn`, `certs`, `proxmox`, `pbs`, `nut`, `kuma`, `dns`;
+   the Home Assistant display widgets (1.4); then the common home-lab services in the order of 1.3.
 2. External plugin protocol (`exec`, `http_snapshot`) and `plugin_dirs`; `docs/plugins.md` with a template plugin
    and the fake-server test pattern.
 3. Layout: reflow tested at 160x45 and 320x90; per-display pages; page rotation; QUIET page; themes.
