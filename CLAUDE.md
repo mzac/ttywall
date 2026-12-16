@@ -4,22 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current state
 
-Repo: `github.com/mzac/ttywall` (branch `main`). Nothing is built yet. The only source of truth is `ARCHITECTURE.md` (design proposal, 2026-12-16). Read
-section 0 ("Start here") before any work; it lists owner decisions D1-D13 that are **not to be reopened**,
+Repo: `github.com/mzac/ttywall` (branch `main`). The design is `docs/architecture.md` (public; sections 1-10 and 12 of the original). The full original,
+`ARCHITECTURE.private.md`, exists only on the owner's machine (git-ignored). If it's present, read its section 0
+("Start here") before any work; it lists owner decisions D1-D13 that are **not to be reopened**,
 the PoC scope, the repo layout to create (0.6) and milestones M0-M5 with acceptance tests (0.7).
 Update this file with real build/test commands once `pyproject.toml` and the test suite exist.
 
 ## Public-repo rules (hard constraints)
 
-- `ARCHITECTURE.md` contains **Appendix A, which is PRIVATE** (the owner's real network). Never commit
-  `ARCHITECTURE.md` (it is in `.gitignore`; keep it there), and never copy anything from Appendix A into code, docs, tests, fixtures, commit
-  messages or issues. The public copy is `docs/architecture.md` = sections 1-12 only, with "netdash" replaced by
+- `ARCHITECTURE.private.md` contains **Appendix A, which is PRIVATE** (the owner's real network). Never commit
+  it (it is in `.gitignore`; keep it there), and never copy anything from Appendix A into code, docs, tests, fixtures, commit
+  messages or issues. The public copy is `docs/architecture.md` = sections 1-12 only, with the private tool's name replaced by
   "a private tool" and section 11 (owner questions) dropped.
 - No real domains, hostnames, IPs, tailnet names, SSIDs or screenshots. Use `example.com`, `*.example.net`,
   `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `node1`, `ups-rack`.
 - Git author/committer email must be `10270879+mzac@users.noreply.github.com` (set `git config user.email`
   before the first commit; check `git log --format=%ae` before pushing).
-- The owner's private tool "netdash" is not a code or design source: do not read, copy or paraphrase it.
+- The owner's private tool is not a code or design source: do not read, copy or paraphrase it.
 - Every source plugin is **read-only** towards its source. The only writes: MQTT publishes to ttywall's own
   topics and ttywall's own ack/mute state. Never acknowledge in Icinga/LibreNMS, never change UniFi, HA, k8s, Talos.
 - Secrets only via `*_file:` / `*_env:` config keys; never logged, rendered, or exposed in `/api/state` or
@@ -52,7 +53,7 @@ pipes received bytes to `/dev/tty1`.
   pty mode for humans (`ssh -t -p 2222 <display>@host`), framed mode (subsystem `ttywall`) for the Pi with
   frames `1 byte type + 4 byte BE length + payload`: `J` hello, `D` data, `H` heartbeat (2 s), `C` control,
   `S` status, `R` repaint. Client treats 10 s without a frame as disconnected.
-- **Control** (`control/`): MQTT discovery for Home Assistant (conventions in ARCHITECTURE.md 5.1: stable
+- **Control** (`control/`): MQTT discovery for Home Assistant (conventions in docs/architecture.md 5.1: stable
   `unique_id`s, random-suffix client id — never fixed, retained availability/LWT) and HTTP `/livez`,
   `/readyz`, `/metrics`, read-only `/api/state`. Screen on/off logic belongs in HA automations, not ttywall (D13).
   A web settings page for alert/flash behaviour is in scope after the PoC (D12); the dashboard itself is never web (D2).

@@ -1,2 +1,9 @@
-# Private design doc: contains Appendix A (owner network). Public copy goes in docs/architecture.md.
+# Private design doc with Appendix A (owner network). Public copy: docs/architecture.md.
+/ARCHITECTURE.private.md
+# temporary symlink for in-flight build agents
 /ARCHITECTURE.md
+.venv/
+.dev/
+__pycache__/
+*.egg-info/
+.pytest_cache/
