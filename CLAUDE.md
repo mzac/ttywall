@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Current state
+
+Repo: `github.com/mzac/ttywall` (branch `main`). Nothing is built yet. The only source of truth is `ARCHITECTURE.md` (design proposal, 2026-12-16). Read
+section 0 ("Start here") before any work; it lists owner decisions D1-D13 that are **not to be reopened**,
+the PoC scope, the repo layout to create (0.6) and milestones M0-M5 with acceptance tests (0.7).
+Update this file with real build/test commands once `pyproject.toml` and the test suite exist.
+
+## Public-repo rules (hard constraints)
+
+- `ARCHITECTURE.md` contains **Appendix A, which is PRIVATE** (the owner's real network). Never commit
+  `ARCHITECTURE.md` (it is in `.gitignore`; keep it there), and never copy anything from Appendix A into code, docs, tests, fixtures, commit
+  messages or issues. The public copy is `docs/architecture.md` = sections 1-12 only, with "netdash" replaced by
+  "a private tool" and section 11 (owner questions) dropped.
+- No real domains, hostnames, IPs, tailnet names, SSIDs or screenshots. Use `example.com`, `*.example.net`,
+  `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `node1`, `ups-rack`.
+- Git author/committer email must be `10270879+mzac@users.noreply.github.com` (set `git config user.email`
+  before the first commit; check `git log --format=%ae` before pushing).
+- The owner's private tool "netdash" is not a code or design source: do not read, copy or paraphrase it.
+- Every source plugin is **read-only** towards its source. The only writes: MQTT publishes to ttywall's own
+  topics and ttywall's own ack/mute state. Never acknowledge in Icinga/LibreNMS, never change UniFi, HA, k8s, Talos.
+- Secrets only via `*_file:` / `*_env:` config keys; never logged, rendered, or exposed in `/api/state` or
+  metrics. Recorded API fixtures must be scrubbed by a script that fails closed on unknown patterns.
+
+## Architecture (big picture)
+
+One Python 3.13 asyncio process in a Kubernetes pod does all collecting and rendering; a Raspberry Pi only
+pipes received bytes to `/dev/tty1`.
+
+- **Plugins** (`src/ttywall/plugins/`): one asyncio task per configured instance, restarted with back-off.
+  `run(ctx)` calls `ctx.publish(Snapshot(items, facts, partial))`; plugins never touch rendering or flashing.
+  Severity mapping lives in the plugin. `AuthError` -> `auth_failed` (no fast retry); other exceptions ->
+  `failed` with exponential back-off to 5 min. Each plugin declares `config_schema` (JSON Schema), `secrets`
+  (names only) and named `widgets`. Discovery: built-ins, entry-point group `ttywall.plugins`, `plugin_dirs:`.
+- **State store / problem model** (`core/`): Items (`source/kind/object` keys, severity ok|info|warn|crit|unknown),
+  Facts, Source freshness. Problems = warn/crit items plus one synthetic `unknown` per stale/failed source.
+  Ack is ttywall's own (ends on resolve, severity rise, or `ack_ttl`); `upstream_ack` counts as acked. Mute is
+  global and timed. User `rules` (ignore/cap/raise/rename/`for:`) apply after the plugin. State persisted to
+  `/data/state.json` (atomic replace); losing it must fail safe (problems flash again).
+- **Renderer** (`render/`): own cell grid (flat arrays) + per-viewer differ to ANSI; **no TUI framework, no
+  curses/terminfo**. Constraints come from the Linux framebuffer console (`TERM=linux`): 16 colours only, no
+  blink (flashing = server redraws border cells at ≤1 Hz in two phases), 512-glyph font with ASCII fallbacks
+  per glyph profile, absolute cursor addressing only (never newlines/scroll), autowrap off. Profiles: `linux`
+  and `xterm`. Target 240x67; must not break at 160x45; widgets must render from 40x8. Renders are
+  event-driven (coalesced to ≤10/s) and cached per (page, size, profile, phase). Full repaint on attach,
+  resize, page change, every 5 min, and on client `R` frame.
+- **Transport** (`transport/`): embedded `asyncssh` server (no sshd/shell). Public-key auth only; the key
+  identifies the display. Refuse shell, exec, SFTP, forwarding, any subsystem but `ttywall`. Two modes:
+  pty mode for humans (`ssh -t -p 2222 <display>@host`), framed mode (subsystem `ttywall`) for the Pi with
+  frames `1 byte type + 4 byte BE length + payload`: `J` hello, `D` data, `H` heartbeat (2 s), `C` control,
+  `S` status, `R` repaint. Client treats 10 s without a frame as disconnected.
+- **Control** (`control/`): MQTT discovery for Home Assistant (conventions in ARCHITECTURE.md 5.1: stable
+  `unique_id`s, random-suffix client id — never fixed, retained availability/LWT) and HTTP `/livez`,
+  `/readyz`, `/metrics`, read-only `/api/state`. Screen on/off logic belongs in HA automations, not ttywall (D13).
+  A web settings page for alert/flash behaviour is in scope after the PoC (D12); the dashboard itself is never web (D2).
+- **Pi client** (`pi/ttywall-tty`): single-file, **stdlib-only** Python 3, run by a systemd service bound to
+  tty1; spawns `ssh -T -s ... ttywall`, writes `D` frames to the tty, handles blanking, draws its own
+  "DISCONNECTED since HH:MM" screen.
+- **Packaging**: Helm chart `charts/ttywall` + kustomize in `deploy/kubernetes`. 1 replica, `Recreate`;
+  Pod Security `restricted`; ClusterRole read-only (CI must fail if any rule has `secrets`, `*` or a write verb);
+  chart Secrets via `existingSecret` only (GitOps renderers can't `lookup`).
+
+## Planned commands (from the design; verify once they exist)
+
+- Run server locally: `python -m ttywall`, view with `ssh -p 2222 view@localhost` (M1).
+- Tests: unit tests + fake servers per plugin + golden frames in `tests/golden/` (a second test replays the
+  emitted ANSI through a terminal model to prove the differ).
+- Dependencies: pinned, hashed `requirements.txt` compiled from `requirements.in`.
