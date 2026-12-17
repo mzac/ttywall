@@ -170,7 +170,8 @@ async def test_rate_from_the_stream(sbs, harnesses):
     assert h.last.facts["rate_series"]
 
 
-async def test_reconnect_after_drop_keeps_aircraft(sbs, harnesses):
+async def test_reconnect_after_drop_keeps_aircraft(sbs, harnesses, monkeypatch):
+    monkeypatch.setattr(adsb_mod, "SILENCE_S", 0.5)  # a drop counts once no bytes came for this long
     h = make(harnesses, {"input": "sbs", "host": "127.0.0.1", "port": sbs.port}, {"location": "0,0"})
     h.start()
     await h.until(lambda: sbs.writers)
@@ -195,6 +196,16 @@ async def test_silence_is_stale(sbs, harnesses, monkeypatch):
     n = len(h.snaps)
     await asyncio.sleep(0.3)
     assert len(h.snaps) == n  # nothing is published as fresh while the feed is stale
+
+
+async def test_connected_but_silent_is_never_fresh(sbs, harnesses, monkeypatch):
+    monkeypatch.setattr(adsb_mod, "SILENCE_S", 0.3)
+    monkeypatch.setattr(adsb_mod, "PUBLISH_EVERY", 0.1)
+    h = make(harnesses, {"input": "sbs", "host": "127.0.0.1", "port": sbs.port}, {"location": "0,0"})
+    h.start()
+    await h.until(lambda: sbs.writers)
+    await h.until(lambda: any("no data" in (s[1] or "") for s in h.statuses))
+    assert not h.snaps and sbs.received == b""
 
 
 async def test_connection_refused_reports_and_retries(harnesses):

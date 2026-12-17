@@ -193,7 +193,7 @@ class AdsbPlugin(Plugin):
         self._sats: int | None = None
         self._tbl = SbsTable()  # SBS stream: the aircraft table (memory only)
         self._link_err: str | None = None
-        self._connected = False
+        self._last_rx = -1e18  # loop time of the last bytes from the stream
         self._samples: deque[tuple[float, int]] = deque()
         self._status_err: str | None = None
 
@@ -444,11 +444,10 @@ class AdsbPlugin(Plugin):
         texts name the port, never the host."""
         delay = 1.0
         while True:
-            self._connected = False
             writer = None
             try:
                 reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_S)
-                self._connected, self._link_err = True, None
+                self._link_err = None
                 while True:
                     try:
                         data = await asyncio.wait_for(reader.read(65536), SILENCE_S)
@@ -459,26 +458,29 @@ class AdsbPlugin(Plugin):
                         self._link_err = f"the receiver closed the SBS stream (port {port})"
                         break
                     delay = 1.0
+                    self._last_rx = asyncio.get_running_loop().time()
                     self._tbl.feed(data, self._now())
             except (OSError, asyncio.TimeoutError):
                 self._link_err = f"cannot connect to the SBS stream (port {port})"
             finally:
-                self._connected = False
                 if writer is not None:
                     writer.close()
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX)
 
     async def _status_loop(self, ctx: Context) -> None:
-        """FR24 box in stream mode: status page and GPS position, only when a password is set, every 60 s."""
+        """FR24 box in stream mode: status page and GPS position, only when a password is set, every 60 s. A page
+        that does not answer clears the status (old numbers are never shown as current); a refused login becomes the
+        ``receiver/login`` item, the aircraft keep coming from the stream."""
         while True:
-            try:
-                if ctx.secret("password"):
-                    self._status_at = -1e9
-                    self._status_err = None
-                    await self._fr24_status(ctx, self._now())
-            except AuthError as e:
-                self._status, self._status_err = {}, str(e)
+            if ctx.secret("password"):
+                try:
+                    raw = await self._fetch(ctx, self._fr24_base(ctx.config) + "/", "the status page", "text/html")
+                    self._status, self._status_err = parse_status(raw.decode("utf-8", "replace")) or {}, None
+                except AuthError as e:
+                    self._status, self._status_err = {}, str(e)
+                except (AttributeError, TypeError, *NET_ERRORS):
+                    self._status, self._status_err = {}, None
             await asyncio.sleep(STATUS_EVERY)
 
     async def _run_stream(self, ctx: Context, host: str, port: int) -> None:
@@ -486,15 +488,19 @@ class AdsbPlugin(Plugin):
         tasks = [asyncio.create_task(self._sbs_reader(ctx, host, port))]
         if ctx.config.get("input") == "fr24_receiver":
             tasks.append(asyncio.create_task(self._status_loop(ctx)))
+        loop = asyncio.get_running_loop()
+        start = loop.time()
         try:
             while True:
                 await asyncio.sleep(PUBLISH_EVERY)
                 for t in tasks:
                     if t.done():
                         t.result()
-                if not self._connected:
-                    if self._link_err:
-                        ctx.set_status("failed", self._link_err)
+                now = loop.time()
+                if now - self._last_rx > SILENCE_S:  # connected or not: no fresh bytes means a stale feed
+                    if self._link_err or now - start > SILENCE_S:
+                        ctx.set_status("failed", self._link_err
+                                       or f"no data from the SBS stream (port {port}) for {SILENCE_S:g} s")
                     continue
                 ctx.publish(self._stream_snapshot(ctx))
         finally:

@@ -51,7 +51,10 @@ How it behaves:
 
 - One TCP connection that **only reads**. It reconnects with back-off (1 s, doubling to 30 s). After **10 s without
   data** the connection is dropped and the source is marked failed ("no data from the SBS stream"), so a frozen
-  receiver is noticed; the aircraft table is kept for the reconnect.
+  receiver is noticed; the aircraft table is kept for the reconnect. Freshness follows the bytes, not the connection:
+  a short drop that comes back with data within 10 s is not reported, and a connection that is open but silent never
+  counts as fresh. With a password (FR24 box), a status page that does not answer clears the status facts, so old
+  numbers are never shown as current.
 - Message types read: 1 callsign; 2 surface position, speed, track; 3 altitude, position; 4 speed, track, vertical
   rate; 5 altitude, callsign; 6 altitude, squawk, emergency flag; 7 altitude; 8 on-ground. The stream carries no type
   or registration (the list shows `-`), no signal strength and no military/interesting flags.

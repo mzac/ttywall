@@ -46,27 +46,24 @@ class SbsTable:
     # ---- bytes -> lines ---------------------------------------------------------------------------------------
 
     def feed(self, data: bytes, now: float) -> int:
-        """Add received bytes (any split); returns the number of complete lines seen."""
-        lines = 0
-        self._buf += data
-        while True:
-            i = self._buf.find(b"\n")
-            if i < 0:
-                if len(self._buf) > MAX_LINE:
-                    if not self._skip:
-                        self.malformed += 1
-                    self._skip = True
-                    self._buf = b""
-                return lines
-            line, self._buf = self._buf[:i], self._buf[i + 1:]
-            lines += 1
-            if self._skip:
+        """Add received bytes (any split, LF or CRLF); returns the number of complete lines seen. Linear in the
+        size of ``data``; the carried partial line never exceeds ``MAX_LINE`` bytes."""
+        parts = (self._buf + data).split(b"\n")
+        rest = parts.pop()  # the unfinished line (b"" when data ended with a newline)
+        for line in parts:
+            if self._skip:  # the tail of a line that was already too long
                 self._skip = False
                 continue
             if len(line) > MAX_LINE:
                 self.malformed += 1
                 continue
             self.line(line.decode("ascii", "replace").strip(), now)
+        if len(rest) > MAX_LINE:
+            if not self._skip:
+                self.malformed += 1
+            self._skip, rest = True, b""
+        self._buf = rest
+        return len(parts)
 
     # ---- one line ---------------------------------------------------------------------------------------------
 
