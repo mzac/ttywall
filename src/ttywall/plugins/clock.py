@@ -7,9 +7,9 @@ from datetime import datetime
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ttywall.plugin_api import (Canvas, Context, Plugin, Snapshot, SourceView, TermProfile, big_number, big_size,
-                                fit_scale)
+from ttywall.plugin_api import (Canvas, Context, Plugin, Snapshot, SourceView, TermProfile, big_number, big_size)
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._common import fit_best
 
 C_WHITE = 15
 C_GREY = 7
@@ -97,17 +97,18 @@ class ClockWidget:
             t12 = " " + t12  # 9:59 -> 10:00 keeps the minutes where they are
         return t12, t12[:-3], ampm
 
-    def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile, mark: int = 0) -> tuple[str, int]:
+    def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile,
+               mark: int = 0) -> tuple[str, int, str]:
         g = caps.glyphs
         cap = 1 if self.size == "small" else 32
         t = t_full if self.seconds else t_hm
         w = canvas.w - mark  # room for the AM/PM marker beside the digits
-        k = fit_scale(t, w, canvas.h, g, cap, self.style)
+        k, style = fit_best(t, w, canvas.h, g, cap, self.style)
         if self.size == "auto" and self.seconds and not self.seconds_set:
-            k2 = fit_scale(t_hm, w, canvas.h, g, cap, self.style)
+            k2, style2 = fit_best(t_hm, w, canvas.h, g, cap, self.style)
             if k2 >= max(1, 2 * k):  # twice as big, or big digits instead of plain text
-                t, k = t_hm, k2
-        return t, k
+                t, k, style = t_hm, k2, style2
+        return t, k, style
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
@@ -120,13 +121,13 @@ class ClockWidget:
         # 12h: size and place the digits as if the hour had two digits ("10"-"12"), so 9:59 -> 10:00 keeps the scale
         # and the minutes where they are (a blank is narrower than a digit in the big styles)
         rfull, rhm = full.replace(" ", "1"), hm.replace(" ", "1")
-        t, k = self._scale(rfull, rhm, canvas, caps, 3 if ampm else 0)
+        t, k, style = self._scale(rfull, rhm, canvas, caps, 3 if ampm else 0)
         if not k and ampm:
-            t, k = self._scale(rfull, rhm, canvas, caps)
+            t, k, style = self._scale(rfull, rhm, canvas, caps)
         if k:
-            bw, bh = big_size(t, caps.glyphs, k, self.style)
+            bw, bh = big_size(t, caps.glyphs, k, style)
             shown = (full if t == rfull else hm).lstrip()
-            shift = bw - big_size(shown, caps.glyphs, k, self.style)[0]  # right-aligned in the two-digit box
+            shift = bw - big_size(shown, caps.glyphs, k, style)[0]  # right-aligned in the two-digit box
             beside = bool(ampm) and bw + 3 <= canvas.w
             extra = [date, zone] if self.date else []
             if ampm and not beside:  # no room beside the digits: the marker leads the line under them
@@ -140,7 +141,7 @@ class ClockWidget:
             total = bh + (1 + n if n else 0)
             top = max(0, (canvas.h - total) // 2)
             x0 = max(0, (canvas.w - bw) // 2)
-            big_number(canvas, x0 + shift, top, shown, C_WHITE, k, style=self.style)
+            big_number(canvas, x0 + shift, top, shown, C_WHITE, k, style=style)
             if beside:  # small text on the last row of the digits, one blank column after them
                 canvas.text(x0 + bw - 2, top + bh - 1, ampm, C_GREY, bold=True)
             for i, s in enumerate(extra):

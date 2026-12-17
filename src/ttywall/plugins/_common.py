@@ -7,11 +7,14 @@ third-party plugin copies what it needs (``examples/plugin-template/`` does).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
-from ttywall.plugin_api import SizeHints
+from ttywall.plugin_api import SizeHints, big_number, big_size
+from ttywall.render.bignum import fit_best
 
 C_RED, C_GREEN, C_YELLOW, C_BLUE, C_CYAN, C_GREY, C_DIM, C_WHITE = 1, 2, 3, 4, 6, 7, 8, 15
 SEV_FG = {Severity.OK: C_GREEN, Severity.INFO: C_CYAN, Severity.WARN: C_YELLOW,
@@ -70,11 +73,30 @@ def plan_columns(columns: Sequence[Column], rows: Sequence[Sequence["str | Cell"
     return [(i, widths[i]) for i in keep]
 
 
+EMPTY_CELLS = frozenset({"", "-", "--"})
+
+
+def non_empty_columns(columns: Sequence[Column], rows: Sequence[Sequence["str | Cell"]]) -> list[int]:
+    """Indexes of the columns that show something in at least one row (``-``, ``--`` and blanks are nothing).
+    With no rows every column stays (the header still tells what the table is); at least one column is kept."""
+    if not rows:
+        return list(range(len(columns)))
+    keep = [i for i in range(len(columns)) if any(i < len(r) and _txt(r[i]).strip() not in EMPTY_CELLS for r in rows)]
+    return keep or [0]
+
+
 def draw_table(canvas: Canvas, columns: Sequence[Column], rows: Sequence[Sequence["str | Cell"]],
-               *, header: bool = True, gap: int = 2) -> int:
-    """Draw a table; low-priority columns drop when narrow; overflow becomes ``+N more``."""
+               *, header: bool = True, gap: int = 2, hide_empty: bool = True) -> int:
+    """Draw a table; low-priority columns drop when narrow; columns empty in every row are hidden (with their
+    header) unless ``hide_empty`` is false; overflow becomes ``+N more``."""
     if canvas.w <= 0 or canvas.h <= 0 or not columns:
         return 0
+    if hide_empty:
+        keep = non_empty_columns(columns, rows)
+        if len(keep) < len(columns):
+            cols = [columns[i] for i in keep]
+            rows = [[r[i] if i < len(r) else "" for i in keep] for r in rows]
+            columns = cols
     plan = plan_columns(columns, rows, canvas.w, gap)
     y = 0
     if header and canvas.h > 1:
@@ -108,17 +130,40 @@ def draw_table(canvas: Canvas, columns: Sequence[Column], rows: Sequence[Sequenc
     return y
 
 
-def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = C_CYAN) -> None:
-    """Sparkline of the last ``w`` values scaled to their own min..max (glyphs from the profile)."""
-    if w <= 0 or len(values) < 2:
+# smallest range (per unit) a sparkline stretches to: a series that moves less than this is drawn flat
+SPARK_FLOORS: dict[str, float] = {"W": 5.0, "kW": 0.05, "%": 5.0, "°C": 1.0, "°F": 2.0, "V": 2.0, "A": 0.5, "dBm": 3.0,
+                                  "ppm": 25.0, "hPa": 2.0, "mbar": 2.0, "lx": 20.0, "Mbit/s": 5.0, "Mbps": 5.0}
+SPARK_MIN_POINTS = 5  # fewer samples than this draw nothing (a 2-4 cell stub looks like data and is not)
+
+
+def spark_span_floor(values: Sequence[float], unit: str = "", min_span: float | None = None) -> float:
+    """The span a sparkline is stretched to at least: ``min_span`` when given, else the unit's floor or 5 % of the
+    values' magnitude (whichever is larger)."""
+    if min_span is not None:
+        return max(0.0, float(min_span))
+    mag = max((abs(v) for v in values), default=0.0)
+    return max(SPARK_FLOORS.get(unit.strip(), 0.0), 0.05 * mag)
+
+
+def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = C_CYAN, *,
+          unit: str = "", min_span: float | None = None, min_points: int = SPARK_MIN_POINTS) -> None:
+    """Sparkline of the last ``w`` values (glyphs from the profile), right-aligned in ``w`` cells so a short
+    history grows from the right. Scaled to the series' own min..max but at least ``min_span`` (default: the unit's
+    floor, else 5 % of the magnitude), so noise on a flat value stays flat. Nothing below ``min_points`` samples."""
+    if w <= 0 or len(values) < max(2, min_points):
         return
     vals = list(values)[-w:]
     levels = canvas.glyphs.spark
     lo, hi = min(vals), max(vals)
+    floor = spark_span_floor(vals, unit, min_span)
+    if hi - lo < floor:
+        mid = (hi + lo) / 2
+        lo, hi = mid - floor / 2, mid + floor / 2
     n = len(levels)
+    x0 = x + w - len(vals)
     for i, v in enumerate(vals):
         idx = 0 if hi <= lo else int((v - lo) / (hi - lo) * (n - 1) + 0.5)
-        canvas.put(x + i, y, levels[min(n - 1, max(0, idx))], fg)
+        canvas.put(x0 + i, y, levels[min(n - 1, max(0, idx))], fg)
 
 
 def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GREEN) -> None:
@@ -248,6 +293,136 @@ def draw_tiles(canvas: Canvas, tiles: Sequence[Tile], tile_w: int = 18) -> None:
     hidden = len(tiles) - len(shown)
     if hidden > 0 and canvas.h > 0:
         canvas.text_ellipsis(max(0, canvas.w - 8), canvas.h - 1, f"+{hidden}", 8, C_DIM)
+
+
+def zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except Exception:  # noqa: BLE001  (unknown or missing zone data: UTC)
+        return ZoneInfo("UTC")
+
+
+def parse_iso(text: Any) -> datetime | None:
+    """An ISO 8601 timestamp as an aware datetime (no offset = UTC), or None."""
+    try:
+        dt = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC"))
+
+
+def local_dt(text: Any, tz: str) -> datetime | None:
+    dt = parse_iso(text)
+    return dt.astimezone(zone(tz)) if dt else None
+
+
+def fmt_stamp(text: Any, now: float, tz: str) -> str:
+    """A timestamp for a person: ``in 3h`` / ``5 min ago`` when within 6 hours, ``HH:MM`` later today (in ``tz``),
+    ``Dec 18 07:31`` otherwise. Text that is not a timestamp comes back unchanged."""
+    dt = local_dt(text, tz)
+    if dt is None:
+        return str(text)
+    delta = dt.timestamp() - now
+    a = abs(delta)
+    if a < 60:
+        return "now"
+    if a < 6 * 3600:
+        n = f"{int(a // 60)} min" if a < 3600 else f"{int(a // 3600)}h"
+        return f"in {n}" if delta > 0 else f"{n} ago"
+    today = datetime.fromtimestamp(now, zone(tz)).date()
+    return dt.strftime("%H:%M") if dt.date() == today else dt.strftime("%b %d %H:%M")
+
+
+@dataclass(frozen=True)
+class KpiTile:
+    """One tile of ``draw_tile_grid``: label, value (``number`` + ``unit`` when numeric), colour, history."""
+
+    label: str
+    value: str
+    fg: int = C_WHITE
+    number: str = ""  # the numeric part of the value (drawn in big digits when the tile is tall enough)
+    unit: str = ""
+    series: Sequence[float] = field(default_factory=tuple)
+    min_span: float | None = None
+    dim: bool = False
+
+
+def shorten_labels(names: Sequence[str]) -> list[str]:
+    """Drop the words every name starts with (a station serial, a room): 'ST-0001 Wind', 'ST-0001 Rain' -> 'Wind',
+    'Rain'. Only with two or more names, whole words, and never down to nothing."""
+    if len(names) < 2:
+        return list(names)
+    words = [n.split(" ") for n in names]
+    k = 0
+    while all(len(w) > k + 1 for w in words) and len({w[k] for w in words}) == 1:
+        k += 1
+    out = [" ".join(w[k:]) for w in words]
+    return out if k and len(set(out)) == len(out) else list(names)  # never leave two names the same
+
+
+def draw_tile_grid(canvas: Canvas, tiles: Sequence[KpiTile], *, min_w: int = 22, size: str = "auto",
+                   max_h: int = 10) -> None:
+    """KPI tiles filling the box: as many columns as fit ``min_w``, the width shared; rows grow to fill the height
+    (at most ``max_h``). A tile five rows tall or more draws its number in big digits (``size`` ``auto``/``big``;
+    ``small`` never does) with the label above and the history below. Tiles that do not fit become ``+N more``."""
+    if canvas.w <= 0 or canvas.h <= 0 or not tiles:
+        return
+    cols = max(1, canvas.w // max(1, min_w if canvas.w >= 2 * min_w else min(min_w, canvas.w)))
+    cols = min(cols, len(tiles))
+    tw = canvas.w // cols
+    n_rows = -(-len(tiles) // cols)
+    shown = list(tiles)
+    if n_rows * 4 - 1 <= canvas.h:
+        th = max(3, min(max_h, (canvas.h + 1) // n_rows - 1))
+    else:
+        th = 3 if canvas.h >= 3 else 1
+        stride = th + (1 if th > 1 else 0)
+        fit = max(1, (canvas.h + 1) // stride)
+        if len(tiles) > cols * fit:
+            fit = max(1, canvas.h // stride)  # the last line is for "+N more"
+        shown = shown[: cols * fit]
+    stride = th + (1 if th > 1 else 0)
+    for i, t in enumerate(shown):
+        cx, cy = (i % cols) * tw, (i // cols) * stride
+        if cy + th > canvas.h:
+            break
+        _draw_kpi(canvas.sub(cx, cy, max(1, tw - 1), th), t, size)
+    hidden = len(tiles) - len(shown)
+    if hidden > 0:
+        canvas.text_ellipsis(max(0, canvas.w - 12), canvas.h - 1, f"+{hidden} more".rjust(12), 12, C_DIM)
+
+
+def draw_big(canvas: Canvas, x: int, y: int, text: str, fg: int, w: int, h: int) -> tuple[int, int] | None:
+    """``text`` in the biggest digits that fit ``w`` x ``h`` cells (filled blocks on every console font that has
+    the full block, thin lines in ASCII), top-left at (x, y); (width, height) drawn, or None when none fit."""
+    sc, style = fit_best(text, w, h, canvas.glyphs)
+    if not sc:
+        return None
+    bw, bh = big_size(text, canvas.glyphs, sc, style)
+    big_number(canvas, x, y, text, fg, sc, style=style)
+    return bw, bh
+
+
+def _draw_kpi(t: Canvas, k: KpiTile, size: str) -> None:
+    t.text_ellipsis(0, 0, k.label, t.w, C_DIM if k.dim else C_GREY)
+    if t.h < 2:
+        return
+    has_spark = len(k.series) >= SPARK_MIN_POINTS
+    if size != "small" and t.h >= 5 and k.number and not k.dim:
+        spark_row = has_spark and t.h >= 6
+        avail_h = t.h - 1 - (1 if spark_row else 0)
+        unit_w = len(k.unit) + 1 if k.unit else 0
+        size = draw_big(t, 0, 1, k.number, k.fg, t.w - unit_w, avail_h)
+        if size:
+            bw, bh = size
+            if k.unit and bw + unit_w <= t.w:
+                t.text_ellipsis(bw + 1, bh, k.unit, t.w - bw - 1, C_GREY)
+            if spark_row:
+                spark(t, 0, t.h - 1, t.w, k.series, unit=k.unit, min_span=k.min_span)
+            return
+    t.text_ellipsis(0, 1, k.value, t.w, C_DIM if k.dim else k.fg, bold=not k.dim)
+    if t.h >= 3 and has_spark and not k.dim:
+        spark(t, 0, 2, t.w, k.series, unit=k.unit, min_span=k.min_span)
 
 
 def parse_options(text: str, allowed: Mapping[str, Any], where: str) -> dict[str, Any]:

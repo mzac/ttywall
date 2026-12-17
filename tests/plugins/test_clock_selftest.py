@@ -277,14 +277,18 @@ def _used(g):
 
 def test_big_number_styles_and_glyph_profiles():
     """thin = half-block segments (one pixel strokes), line/double = box drawing, solid = the chunky block font;
-    auto = thin where the font has half blocks, else line. The stock console never gets a half block."""
+    auto = thin where the font has half blocks, else solid (filled full blocks), else line (ASCII). The stock
+    console never gets a half block."""
     from ttywall.render.bignum import big_number, big_size, fit_scale
     from ttywall.render.term import ASCII_GLYPHS, LINUX_BLOCKS
     c, g = canvas(30, 6, LINUX_BLOCKS)
     big_number(c, 0, 0, "10", 15, 2)  # auto -> thin
     assert _used(g) <= {"█", "▀", "▄"} and _used(g) & {"▀", "▄"}
+    c, g = canvas(40, 6, LINUX)
+    big_number(c, 0, 0, "10:58", 15, 1)  # auto -> solid filled blocks on the stock font (it has the full block)
+    assert _used(g) == {"█"}
     c, g = canvas(30, 6, LINUX)
-    big_number(c, 0, 0, "10:58", 15, 1)  # auto -> line on the stock font
+    big_number(c, 0, 0, "10:58", 15, 1, style="line")
     assert _used(g) <= LINES | {"•", ":"} and "┌" in _used(g) | {"┌"}
     c, g = canvas(40, 9, LINUX)
     big_number(c, 0, 0, "08:30", 15, 3, style="double")
@@ -294,16 +298,17 @@ def test_big_number_styles_and_glyph_profiles():
     assert not _used(g) & {"▀", "▄"}
     c, g = canvas(40, 9, XTERM.with_glyphs(ASCII_GLYPHS))
     big_number(c, 0, 0, "12:34", 15, 2)
-    assert _used(g) <= set("+-|.o:")
+    assert _used(g) <= set("+-|.o:")  # no full block in the ASCII set: lines
     c, g = canvas(40, 10, LINUX)
     big_number(c, 0, 0, "10", 15, 1, style="solid")
     assert _used(g) == {"█"}
     # sizes: a digit grows with the scale, the stroke does not
     assert big_size("00:00", LINUX_BLOCKS.glyphs, 1) == (17, 3)
     assert big_size("00:00", LINUX_BLOCKS.glyphs, 4) == (33, 6)  # 4 digits x 6 + colon + 4 gaps x 2
-    assert big_size("00:00", LINUX.glyphs, 1) == (17, 3)
+    assert big_size("00:00", LINUX.glyphs, 1) == (34, 5)  # solid on the stock font
+    assert big_size("00:00", LINUX.glyphs, 1, "line") == (17, 3)
     assert big_size("00:00", LINUX.glyphs, 2, "solid") == (68, 10)
-    assert fit_scale("00:00", 40, 8, LINUX.glyphs) >= 3
+    assert fit_scale("00:00", 40, 8, LINUX.glyphs) >= 1 and fit_scale("00:00", 40, 8, LINUX.glyphs, style="line") >= 3
     assert fit_scale("00:00", 10, 8, LINUX.glyphs) == 0
 
 
@@ -324,7 +329,7 @@ def test_clock_big_digits_sizes():
     for w, h, prof in ((40, 8, LINUX_BLOCKS), (80, 24, LINUX), (240, 67, LINUX_BLOCKS)):
         c, g = canvas(w, h, prof)
         ClockPlugin.widgets["clock"]({}).render(v, c, prof)
-        assert _used(g) & ({"▀", "▄"} | LINES), (w, h, prof.name)
+        assert _used(g) & ({"▀", "▄", "█"} | LINES), (w, h, prof.name)
     c, g = canvas(240, 67, LINUX_BLOCKS)
     ClockPlugin.widgets["clock"]({"size": "small", "date": False}).render(v, c, LINUX_BLOCKS)
     assert sum(1 for ln in g.text_lines() if ln.strip()) == 3 and "Thursday" not in "\n".join(g.text_lines())
@@ -377,7 +382,7 @@ def test_big_number_untrusted_text_is_blank():
     c, g = canvas(30, 5)
     big_number(c, 0, 0, "\x1b[2J9", 15, 1)
     t = "\n".join(g.text_lines())
-    assert "\x1b" not in t and "[" not in t and set(t) & LINES  # only the 9 is drawn
+    assert "\x1b" not in t and "[" not in t and set(t) & {"█"}  # only the 9 is drawn
 
 
 def test_big_digits_with_ones_stay_centred():
@@ -408,3 +413,15 @@ def test_clock_widget_12h_does_not_jump_at_ten(w, h, prof, opts):
         right = max(len(s.rstrip()) for s in lines if "AM" not in s and s.strip() and not s.strip()[0].isalpha())
         return am, right, (rows[0], rows[-1])
     assert frame(9, 59) == frame(10, 0)
+
+
+def test_fit_best_falls_back_to_lines_when_solid_digits_do_not_fit():
+    """Stock console font: filled digits (5 rows at least) when the box has room, else the 3-row line digits."""
+    from ttywall.render.bignum import big_number, fit_best
+    k, st = fit_best("12:34", 60, 8, LINUX.glyphs)
+    assert st == "solid" and k >= 1
+    k, st = fit_best("12:34", 30, 3, LINUX.glyphs)
+    assert st == "line" and k >= 1
+    c, g = canvas(30, 3)
+    big_number(c, 0, 0, "12:34", 15, k, style=st)
+    assert _used(g) & LINES

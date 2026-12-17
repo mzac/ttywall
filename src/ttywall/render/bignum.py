@@ -11,7 +11,8 @@ big clock looks drawn, not blocky. Styles:
   wide and k+2 rows high. Every console font has these glyphs.
 - ``double``: the same with double lines (``╔═╗ ╠═╣ ╚═╝``).
 - ``solid``: the original 3x5 pixel font scaled up as whole blocks (chunky).
-- ``auto`` (default): ``thin`` where half blocks exist, else ``line``.
+- ``auto`` (default): ``thin`` where half blocks exist, else ``solid`` where the font has the full block (the stock
+  Linux console font), else ``line`` (7-bit ASCII).
 
 Only ``0-9 : . -`` and space are drawn; anything else is blank, so untrusted text never reaches the grid.
 """
@@ -100,7 +101,11 @@ def _bitmap(text: str, pw: int, ph: int, t: int, gap: int) -> list[list[bool]]:
 
 def _style(style: str, glyphs: GlyphSet) -> str:
     if style == "auto" or style not in STYLES:
-        return "thin" if glyphs.half_blocks else "line"
+        if glyphs.half_blocks:
+            return "thin"
+        # a stock console font has the full block (U+2588, measured on a Pi with Terminus Uni2) but no half blocks:
+        # solid filled digits there; only the ASCII set, with no full block, keeps the line drawing
+        return "solid" if glyphs.shades[-1] == "█" else "line"
     if style == "thin" and not glyphs.half_blocks:
         return "line"  # no half blocks in this font: the nearest thin look
     return style
@@ -165,6 +170,20 @@ def fit_scale(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = MAX_
             break
         best = k
     return best
+
+
+def fit_best(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = MAX_SCALE,
+             style: str = "auto") -> tuple[int, str]:
+    """``(scale, style)`` to draw ``text`` in ``w`` x ``h`` cells. With ``style="auto"`` on a font without half
+    blocks the solid digits (5 rows tall at least) are used when they fit, else the smaller line digits; pass both
+    to ``big_size`` / ``big_number``. Scale 0: nothing fits."""
+    st = _style(style, glyphs)
+    k = fit_scale(text, w, h, glyphs, max_scale, st)
+    if not k and style == "auto" and st == "solid":
+        k2 = fit_scale(text, w, h, glyphs, max_scale, "line")
+        if k2:
+            return k2, "line"
+    return k, st
 
 
 _LINES = {  # (up, down, left, right) -> glyph, per line set

@@ -92,6 +92,7 @@ class SourceView:
     facts: Mapping[str, Any]
     status: SourceStatus
     now: float
+    tz: str = "UTC"  # IANA name of the zone the displays use (general.timezone), for widgets that show times
 
     def item(self, key: str) -> Item | None:
         for it in self.items:
@@ -208,6 +209,7 @@ class Store:
         self.path = os.fspath(path) if path else None
         # Set by the app from config; read by render/layout.py.
         self.pages: Mapping[str, Any] = {}
+        self.timezone: str = "UTC"  # general.timezone, set by the app
         self._widgets: dict[str, Mapping[str, Callable[..., Any]]] = {}
         self._items: dict[str, dict[str, Item]] = {}
         self._facts: dict[str, dict[str, Any]] = {}
@@ -395,6 +397,7 @@ class Store:
             facts=MappingProxyType(dict(self._facts.get(source_id, {}))),
             status=st,
             now=self.clock(),
+            tz=self.timezone,
         )
 
     # ---- problems ----------------------------------------------------------------
