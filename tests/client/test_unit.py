@@ -245,7 +245,7 @@ def test_read_health_from_proc_files(tt, tmp_path):
     first, cpu = tt.read_health(None, str(tmp_path), str(tmp_path))
     assert "cpu_pct" not in first  # needs two readings
     assert first["load1"] == 0.52 and first["mem_pct"] == 75.0 and first["host_uptime"] == 12345
-    assert 0 <= first["disk_pct"] <= 100
+    assert 0 <= first["disk_pct"] <= 100 and first["cores"] >= 1
     (tmp_path / "stat").write_text("cpu  200 0 200 800 100 0 0 0 0 0\n")  # +200 busy, +100 idle
     second, _ = tt.read_health(cpu, str(tmp_path), str(tmp_path))
     assert second["cpu_pct"] == pytest.approx(66.7, abs=0.1)
@@ -253,8 +253,28 @@ def test_read_health_from_proc_files(tt, tmp_path):
 
 def test_read_health_never_raises_and_leaves_out_what_it_cannot_read(tt, tmp_path):
     out, cpu = tt.read_health(None, str(tmp_path / "missing"), str(tmp_path / "nodir"))
+    out.pop("cores", None)  # os.cpu_count(), not read from /proc
     assert out == {} and cpu is None
     (tmp_path / "meminfo").write_text("garbage")
     (tmp_path / "loadavg").write_text("x")
     out, _ = tt.read_health(None, str(tmp_path), str(tmp_path / "nodir"))
+    out.pop("cores", None)
     assert out == {}
+
+
+def test_report_health_off_sends_no_health(tt, tmp_path, monkeypatch):
+    f = tmp_path / "c.conf"
+    f.write_text("server = https://192.0.2.10:8443\nreport_health = no\n")
+    s, _ = tt.load_settings(["--config", str(f)])
+    assert s.report_health is False
+    assert tt.load_settings(["--config", str(f), "--report-health", "yes"])[0].report_health is True
+    monkeypatch.setattr(tt, "read_temp", lambda *a: 50.0)
+    monkeypatch.setattr(tt, "read_throttled", lambda *a: {"raw": "0x1"})
+    keys = ("temp_c", "throttled", "cpu_pct", "mem_pct", "disk_pct", "load1", "cores", "host_uptime")
+    pty = tmp_path / "tty"
+    pty.write_text("")
+    c = tt.Client(s, tt.Tty(str(pty), "black"))
+    assert not any(k in c.status() for k in keys)
+    s.report_health = True
+    st = c.status()
+    assert st["temp_c"] == 50.0 and st["throttled"] == 1 and st["cores"] >= 1

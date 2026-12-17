@@ -179,16 +179,19 @@ All keys optional except `screen`; unknown keys are ignored.
 | `mem_pct` | float | 2 | Memory in use in percent, without caches: `1 - MemAvailable/MemTotal` (`/proc/meminfo`). |
 | `disk_pct` | float | 2 | Root file system used, percent (`statvfs("/")`). |
 | `host_uptime` | int | 2 | Seconds since the device booted (`/proc/uptime`); `uptime` is the client's. |
+| `cores` | int | 2 | CPU cores (`os.cpu_count()`), for judging `load1`. |
 | `font` | string | 2 | Console font in use. |
 | `font_error` | string | 2 | Why the last font change was not applied. |
 | `glyphs` | string | 2 | `blocks` or `basic`, as in `J`; a change makes the server repaint in full with the matching glyph set. |
 | `key_id` | string | 2 | Id of the key the client now holds (confirms a `rekey`). |
 | `blank_method` | string | 2 | Which blanking method works on this device (`tioclinux`, `fb`, `backlight`, `none`). |
 
-The health keys (`cpu_pct`, `load1`, `mem_pct`, `disk_pct`, `host_uptime`, with `temp_c` and `throttled`) are additive:
+The health keys (`cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime`, with `temp_c` and `throttled`) are additive:
 wire v2 is unchanged and a client that lacks them is simply not judged. The client reads only `/proc`, `/sys` and
-`statvfs` (and `vcgencmd get_throttled` when present) and leaves out a key it cannot read. The server checks each
-one: a number in range (percent 0-100, `temp_c` -50..200, `throttled` an unsigned 32-bit integer), otherwise the key
+`statvfs` (and `vcgencmd get_throttled` when present) and leaves out a key it cannot read; with `report_health = no`
+in `client.conf` it sends none of them. The server checks each
+one: a number in range (percent 0-100, `cores` an integer up to 4096, `temp_c` -50..200, `throttled` an unsigned
+32-bit integer), otherwise the key
 is dropped. The built-in `displays` source (docs/plugins/displays.md) turns them into problems and a table.
 
 The MQTT bridge maps `temp_c` to the display's "Temperature" sensor and bit 0 of `throttled` to its

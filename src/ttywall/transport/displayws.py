@@ -409,7 +409,7 @@ class DisplaySession:
 # health fields of an S frame: key -> (upper bound, integer?). Anything else (wrong type, NaN, out of range) is dropped.
 HEALTH_LIMITS: dict[str, tuple[float, bool]] = {"cpu_pct": (100.0, False), "mem_pct": (100.0, False),
                                                  "disk_pct": (100.0, False), "load1": (100000.0, False),
-                                                 "host_uptime": (10.0 ** 10, True)}
+                                                 "host_uptime": (10.0 ** 10, True), "cores": (4096.0, True)}
 HEALTH_KEYS = tuple(HEALTH_LIMITS)
 
 

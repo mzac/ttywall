@@ -14,13 +14,15 @@ Add one instance (type `displays`). Every enabled, paired display gets one item 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `disk_crit` | number | `95` | **Disk critical.** |
-| `disk_warn` | number | `85` | **Disk warning.** Percent of the root file system used |
-| `mem_crit` | number | `95` | **Memory critical.** |
-| `mem_warn` | number | `85` | **Memory warning.** Percent of memory in use (without caches) |
+| `disk_crit` | number | `97` | **Disk critical.** |
+| `disk_warn` | number | `90` | **Disk warning.** Percent of the root file system used |
+| `load_factor` | number | `2` | **Load per core.** Warning when the one-minute load is above this many times the CPU cores (0 = off) |
+| `mem_crit` | number | `97` | **Memory critical.** |
+| `mem_warn` | number | `90` | **Memory warning.** Percent of memory in use (without caches) |
 | `offline_after` | integer | `300` | **Offline after.** Seconds without a status frame before a display's health is no longer shown (s) *Advanced.* |
-| `temp_crit` | number | `80` | **Temperature critical.** |
-| `temp_warn` | number | `70` | **Temperature warning.** Degrees Celsius |
+| `offline_unknown` | integer | `0` | **Unknown when offline for.** Seconds without a status frame before a display becomes an unknown problem (0 = never: a display switched off at night is no problem) (s) *Advanced.* |
+| `temp_crit` | number | `85` | **Temperature critical.** |
+| `temp_warn` | number | `80` | **Temperature warning.** Degrees Celsius |
 | `throttled` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Under-voltage.** Severity while a Raspberry Pi reports under-voltage or throttling now |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
@@ -30,14 +32,20 @@ Add one instance (type `displays`). Every enabled, paired display gets one item 
 
 | Condition | Severity |
 |---|---|
-| Temperature at or above `temp_warn` (70 C) / `temp_crit` (80 C) | warn / crit |
-| Root file system used at or above `disk_warn` (85 %) / `disk_crit` (95 %) | warn / crit |
-| Memory in use (without caches) at or above `mem_warn` (85 %) / `mem_crit` (95 %) | warn / crit |
-| Raspberry Pi reports under-voltage or throttling right now | `throttled` (default warn) |
-| No status frame for `offline_after` (300 s) | no health item: a display that is offline is shown by the Displays page, MQTT and `/metrics` |
+| Temperature at or above `temp_warn` (80 C) / `temp_crit` (85 C) | warn / crit |
+| Root file system used at or above `disk_warn` (90 %) / `disk_crit` (97 %) | warn / crit |
+| Memory in use (without caches) at or above `mem_warn` (90 %) / `mem_crit` (97 %) | warn / crit |
+| One-minute load above `load_factor` (2) x the CPU cores the device reports | warn |
+| Raspberry Pi reports under-voltage or throttling right now | `throttled` (default warn; `ok` ignores it) |
+| No status frame for `offline_after` (300 s) | no health item (its readings are stale; the table marks it with `!`) |
+| No status frame for `offline_unknown` seconds (0 = never, the default) | unknown ("offline (no status for over ...)") |
+
+`offline_unknown` is off by default so that a display switched off at night is not a problem; the Displays page, MQTT
+and `/metrics` show the connection state either way. Alert rules can cap or raise any of these.
 
 A device that reports nothing (an older client, or a platform without `/proc`) gets the item "no health data yet".
-CPU, load and uptime are shown, not judged.
+CPU and uptime are shown, not judged. A client with `report_health = no` in its `client.conf` sends none of
+these values (nor temperature and under-voltage).
 
 ## Widgets
 

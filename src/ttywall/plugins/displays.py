@@ -38,14 +38,21 @@ class DisplaysPlugin(Plugin):
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            **_pair("temp", "Temperature", 70, 80, "Degrees Celsius"),
-            **_pair("disk", "Disk", 85, 95, "Percent of the root file system used"),
-            **_pair("mem", "Memory", 85, 95, "Percent of memory in use (without caches)"),
+            **_pair("temp", "Temperature", 80, 85, "Degrees Celsius"),
+            **_pair("disk", "Disk", 90, 97, "Percent of the root file system used"),
+            **_pair("mem", "Memory", 90, 97, "Percent of memory in use (without caches)"),
+            "load_factor": {"type": "number", "minimum": 0, "default": 2, "title": "Load per core",
+                            "description": "Warning when the one-minute load is above this many times the CPU cores "
+                                           "(0 = off)"},
             "throttled": {"enum": ["ok", "info", "warn", "crit"], "default": "warn", "title": "Under-voltage",
                           "description": "Severity while a Raspberry Pi reports under-voltage or throttling now"},
             "offline_after": {"type": "integer", "minimum": 30, "default": 300, "title": "Offline after",
                               "description": "Seconds without a status frame before a display's health is no longer shown",
                               "x-ttywall": {"unit": "s", "advanced": True}},
+            "offline_unknown": {"type": "integer", "minimum": 0, "default": 0, "title": "Unknown when offline for",
+                                "description": "Seconds without a status frame before a display becomes an unknown "
+                                               "problem (0 = never: a display switched off at night is no problem)",
+                                "x-ttywall": {"unit": "s", "advanced": True}},
         },
     }
 
@@ -69,8 +76,9 @@ def _level(v: float | None, warn: float, crit: float) -> Severity:
 
 
 def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: float) -> Snapshot:
-    g = lambda k, d: float(cfg.get(k, d))  # noqa: E731
+    g = lambda k, d: float(cfg.get(k, d) if cfg.get(k) is not None else d)  # noqa: E731
     offline_after = g("offline_after", 300)
+    offline_unknown = g("offline_unknown", 0)
     throttled_sev = Severity.parse(str(cfg.get("throttled", "warn")))
     items: list[Item] = []
     table: list[dict[str, Any]] = []
@@ -82,7 +90,7 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
         age = None if seen is None else max(0.0, now - float(seen))
         online = age is not None and age <= offline_after
         entry: dict[str, Any] = {"id": str(r["id"]), "name": str(r.get("name") or r["id"]), "online": online, "age": age}
-        for k in ("cpu_pct", "load1", "mem_pct", "disk_pct", "temp_c", "host_uptime"):
+        for k in ("cpu_pct", "load1", "cores", "mem_pct", "disk_pct", "temp_c", "host_uptime"):
             v = _num(st, k)
             if v is not None:
                 entry[k] = v
@@ -91,15 +99,23 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
             entry["throttled"] = th
         table.append(entry)
         if not online:
-            continue  # the connection state of a display is the display's own problem, not a health reading
+            # silent for offline_after: its last readings are stale, so no health item; with offline_unknown set, a
+            # display that stays away that long becomes an unknown problem (off by default)
+            if offline_unknown > 0 and age is not None and age >= offline_unknown:
+                items.append(Item(entry["id"], entry["name"], Severity.UNKNOWN, f"offline (no status for over {fmt_age(offline_unknown)})",
+                                  labels={"kind": "display"}))
+            continue
         bad: list[tuple[Severity, str]] = []
-        for key, label, unit, w, c in (("temp_c", "temp", "C", g("temp_warn", 70), g("temp_crit", 80)),
-                                       ("disk_pct", "disk", "%", g("disk_warn", 85), g("disk_crit", 95)),
-                                       ("mem_pct", "memory", "%", g("mem_warn", 85), g("mem_crit", 95))):
+        for key, label, unit, w, c in (("temp_c", "temp", "C", g("temp_warn", 80), g("temp_crit", 85)),
+                                       ("disk_pct", "disk", "%", g("disk_warn", 90), g("disk_crit", 97)),
+                                       ("mem_pct", "memory", "%", g("mem_warn", 90), g("mem_crit", 97))):
             sev = _level(entry.get(key), w, c)
             if sev > Severity.OK:
                 bad.append((sev, f"{label} {entry[key]:.0f}{unit}"))
-        if isinstance(th, int) and th & 0x5:  # under-voltage now, or throttled now
+        load, cores, factor = entry.get("load1"), entry.get("cores"), g("load_factor", 2)
+        if load is not None and cores and factor > 0 and load > cores * factor:
+            bad.append((Severity.WARN, f"load {load:.1f}"))
+        if isinstance(th, int) and th & 0x5 and throttled_sev > Severity.OK:  # under-voltage or throttled now
             bad.append((throttled_sev, "under-voltage" if th & 0x1 else "throttled"))
         worst = max((s for s, _ in bad), default=Severity.OK)
         shown = [k for k in ("cpu_pct", "mem_pct", "disk_pct", "temp_c") if k in entry]
@@ -133,9 +149,9 @@ class TableWidget:
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
-        self.t = (float(o.get("temp_warn", 70)), float(o.get("temp_crit", 80)))
-        self.d = (float(o.get("disk_warn", 85)), float(o.get("disk_crit", 95)))
-        self.m = (float(o.get("mem_warn", 85)), float(o.get("mem_crit", 95)))
+        self.t = (float(o.get("temp_warn", 80)), float(o.get("temp_crit", 85)))
+        self.d = (float(o.get("disk_warn", 90)), float(o.get("disk_crit", 97)))
+        self.m = (float(o.get("mem_warn", 90)), float(o.get("mem_crit", 97)))
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         shown = view.facts.get("displays") or ()

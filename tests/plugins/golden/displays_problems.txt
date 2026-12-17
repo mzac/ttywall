@@ -54,7 +54,7 @@ CRIT  hall-pi     -  temp 83C, disk 97%…
 7777777777777777777777777777777777777777
 === 80x24 linux-blocks ===
 SEV   OBJECT    AGE  DETAIL
-CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
+CRIT  hall-pi     -  temp 83C, disk 97%, memory 93%, load 9.9, under-voltage
 
 
 
@@ -104,7 +104,7 @@ CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 SEV   OBJECT    AGE  DETAIL
-CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
+CRIT  hall-pi     -  temp 83C, disk 97%, memory 93%, load 9.9, under-voltage
 
 
 
@@ -154,7 +154,7 @@ CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 SEV   OBJECT    AGE  DETAIL
-CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
+CRIT  hall-pi     -  temp 83C, disk 97%, memory 93%, load 9.9, under-voltage
 
 
 
@@ -204,7 +204,7 @@ CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 SEV   OBJECT    AGE  DETAIL
-CRIT  hall-pi     -  temp 83C, disk 97%, memory 88%, under-voltage
+CRIT  hall-pi     -  temp 83C, disk 97%, memory 93%, load 9.9, under-voltage
 
 
 
