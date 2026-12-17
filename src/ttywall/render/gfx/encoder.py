@@ -18,6 +18,7 @@ F_END, F_KEY = 1, 2
 ENC_IDX8Z = 1
 MAX_MESSAGE = 1 << 20              # frame size limit of the display protocol
 MAX_RAW = 900_000                  # raw pixel bytes per message: leaves room for zlib's worst case and the headers
+MAX_RECTS = 8192                   # rectangles per message: 64 KiB of table, so raw + zlib worst case + table < 1 MiB
 
 
 def g_on(w: int, h: int, scale: int, pal: bytes) -> bytes:
@@ -44,7 +45,7 @@ def split_rects(rects: list[Rect], max_raw: int = MAX_RAW) -> list[list[Rect]]:
     size = 0
     for r in bands:
         n = r[2] * r[3]
-        if cur and (size + n > max_raw or len(cur) >= 65535):
+        if cur and (size + n > max_raw or len(cur) >= MAX_RECTS):
             groups.append(cur)
             cur, size = [], 0
         cur.append(r)

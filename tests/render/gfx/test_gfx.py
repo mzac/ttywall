@@ -224,6 +224,9 @@ def test_emergency_is_red_and_cyan_on_amber():
     assert not {v for v in sc.render(T + 1).tobytes() if CYAN <= v < CYAN + 4}
 
 
+AMBER_TOP = 243
+
+
 def test_alert_border_and_counts():
     sc = scene(960, 540, fmt=None)
     base = sc.render(T + 1)
@@ -235,6 +238,10 @@ def test_alert_border_and_counts():
     assert rects
     sc.set_alert(0, 1)
     assert sc.render(T + 1).getpixel((0, 0)) in range(240, 244)   # warn: amber
+    sc.set_alert(0, 1, flash=False)                                 # the flash policy says steady
+    assert sc.render(T + 1).getpixel((0, 0)) == sc.render(T + 2).getpixel((0, 0)) == AMBER_TOP
+    sc.set_alert(0, 0, unknown=1)
+    assert sc.render(T + 1).getpixel((0, 0)) == 0                   # unknown: counted, no border
 
 
 def test_no_data_marking():
@@ -332,3 +339,13 @@ def test_font_bundle_has_licence():
     assert (d / "DejaVuSansMono-Bold.ttf").stat().st_size > 100_000
     lic = (d / "LICENSE-DejaVu.txt").read_text()
     assert "Bitstream" in lic and "PROVIDED \"AS IS\"" in lic
+
+
+def test_split_bounds_the_rectangle_table():
+    """Many small rectangles: no message may carry more than MAX_RECTS (the 1 MiB limit holds with the table)."""
+    from ttywall.render.gfx.encoder import MAX_MESSAGE, MAX_RAW, MAX_RECTS, split_rects
+
+    rects = [(x * 2, y, 1, 1) for y in range(200) for x in range(100)]
+    groups = split_rects(rects)
+    assert sum(len(g) for g in groups) == len(rects) and max(len(g) for g in groups) <= MAX_RECTS
+    assert MAX_RAW * 1.001 + 64 + 8 * MAX_RECTS + 8 < MAX_MESSAGE

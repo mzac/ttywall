@@ -112,11 +112,40 @@ def test_graphics_mode_streams_instead_of_text_and_mirror_keeps_text(rig_factory
     assert r.v.mirror_grid is not None and "radar" in r.v.mirror_grid.row_text(0)  # the text version, never sent
     # the facts and the alert counts go to the scene; nothing more is sent as text
     scene = r.pumps[0].scene
-    assert scene.alert == (0, 0, False)
+    assert scene.alert == (0, 0, False, 0)
     r.store.publish("other", Snapshot(items=[Item("x", "boom", Severity.CRIT)]))
     clock.advance(2)
     r.reg.render_pass()
     assert scene.alert[0] == 1 and r.log == [("G start", 10.0, 300.0)]
+
+
+def test_border_follows_the_flash_policy(rig_factory, clock):
+    """The graphics border flashes only where a text page would flash: a flashing problem, not acknowledged, not
+    switched off for the display; a warning under "warn: none" gives a steady border. Stale sources count as UNKN."""
+    r = rig_factory(cfg("graphics"))
+    r.go("radar")
+    scene = r.pumps[0].scene
+    r.store.publish("other", Snapshot(items=[Item("x", "boom", Severity.CRIT)]))
+    clock.advance(2)
+    r.reg.render_pass()
+    assert scene.alert[0] == 1 and scene.flash is True
+    r.store.set_display_state("d1", flash=False)
+    clock.advance(2)
+    r.reg.render_pass()
+    assert scene.alert[0] == 1 and scene.flash is False      # the display's flash switch is off: steady border
+    r.store.set_display_state("d1", flash=True)
+    r.store.ack(r.store.problems()[0].key)
+    clock.advance(2)
+    r.reg.render_pass()
+    assert scene.alert[:2] == (0, 0) and scene.flash is False
+    r.store.publish("other", Snapshot(items=[Item("y", "slow", Severity.WARN)]))
+    clock.advance(2)
+    r.reg.render_pass()
+    assert scene.alert[1] == 1 and scene.flash is False      # default policy: warnings do not flash
+    r.store.register_source("dead", 2.0)
+    clock.advance(60)
+    r.reg.render_pass()
+    assert scene.alert[3] >= 1                               # the synthetic unknown of a stale source
 
 
 def test_leaving_graphics_paints_the_next_text_page_first_then_g_off(rig_factory):

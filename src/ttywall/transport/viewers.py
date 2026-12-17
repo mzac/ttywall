@@ -543,7 +543,7 @@ class ViewerRegistry:
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
                 )
-                gfx_on = self._graphics(v, now)
+                gfx_on = self._graphics(v, now, no_flash=info.no_flash)
                 if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
                     v.last_grid = None
                     continue
@@ -606,7 +606,7 @@ class ViewerRegistry:
                                 "range_km": None if rng == "auto" else float(rng)}
         return src, opts
 
-    def _graphics(self, v: Viewer, now: float) -> bool:
+    def _graphics(self, v: Viewer, now: float, *, no_flash: bool = False) -> bool:
         """Keep the picture stream of ``v`` in step with what it should show. True = the page is drawn as pixels
         (no text paint); False = text (a running pump is stopped by the caller after the text paint)."""
         spec = self.graphics_spec(v)
@@ -642,11 +642,11 @@ class ViewerRegistry:
                 return False
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             self._m_gfx_on.set(1, display=v.display_id)
-        self._gfx_feed(v, src, now)
+        self._gfx_feed(v, src, now, no_flash)
         self._gfx_export(v)
         return True
 
-    def _gfx_feed(self, v: Viewer, src: str, now: float) -> None:
+    def _gfx_feed(self, v: Viewer, src: str, now: float, no_flash: bool = False) -> None:
         """Facts of the source, the alert counts and the source's freshness go to the scene (at most once per
         change for the facts; the counts every pass: they are cheap)."""
         view = self.store.view(src)
@@ -655,10 +655,13 @@ class ViewerRegistry:
         probs = self.store.problems()
         crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
         warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
+        unknown = sum(1 for p in probs if p.severity.label == "unknown" and not p.acked)
         muted = self.store.is_muted
+        # the border flashes as the text pages do: flash policy, ack, mute, the display's own flash switch
+        flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
 
         def apply(scene: Any) -> None:
-            scene.set_alert(crit, warn, muted)
+            scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             if fed != v.gfx_fed:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))

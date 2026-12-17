@@ -169,7 +169,8 @@ class RadarScene:
         self.facts: Mapping[str, Any] = {}
         self.no_data_since: float | None = None
         self._gen = 0
-        self.alert: tuple[int, int, bool] = (0, 0, False)
+        self.alert: tuple[int, int, bool, int] = (0, 0, False, 0)   # crit, warn, muted, unknown (unacknowledged)
+        self.flash = True                                    # the border alternates (else it is steady)
         # caches
         self._static_key: tuple | None = None
         self._sig: tuple | None = None
@@ -184,8 +185,11 @@ class RadarScene:
     def palette(self) -> bytes:
         return self.pal
 
-    def set_alert(self, crit: int, warn: int, muted: bool = False) -> None:
-        self.alert = (int(crit), int(warn), bool(muted))
+    def set_alert(self, crit: int, warn: int, muted: bool = False, *, flash: bool = True, unknown: int = 0) -> None:
+        """The header counts of every page. ``flash``: the flash policy wants a flashing signal now (a problem that
+        flashes, not muted, not acknowledged, flashing not switched off for the display); else the border is steady."""
+        self.alert = (int(crit), int(warn), bool(muted), int(unknown))
+        self.flash = bool(flash)
 
     def update(self, facts: Mapping[str, Any], at: float) -> None:
         """New ``adsb`` facts received at ``at`` (epoch s). Aircraft are keyed by hex; a fix is dated ``at - age``."""
@@ -482,9 +486,9 @@ class RadarScene:
         else:
             hud = self._hud(t)
             out.paste(hud, (self.m, self.m))
-        crit, warn, _ = self.alert
+        crit, warn = self.alert[:2]
         if crit or warn:
-            ph = int(t) % 2                                  # two phases at 1 Hz, border cells only
+            ph = int(t) % 2 if self.flash else 1             # two phases at 1 Hz, border cells only
             col = (self.emc if crit else AMBER) + (3 if ph else 1)
             ImageDraw.Draw(out).rectangle((0, 0, self.w - 1, self.h - 1), outline=col, width=max(4, self.m // 6))
         return out
@@ -501,7 +505,7 @@ class RadarScene:
 
     def _counts(self, p: Image.Image, x0: int, y: int, font_) -> int:
         """Header counts of every page (CRIT n, WARN n, MUTED); returns the x after them."""
-        crit, warn, muted = self.alert
+        crit, warn, muted, unknown = self.alert
         d = ImageDraw.Draw(p)
         x = x0
         step = round(font_.size * 6.5)
@@ -510,6 +514,9 @@ class RadarScene:
                 self._accent(p, (x, y), f"{nm} {cnt}", font_, base)
             else:
                 d.text((x, y), f"{nm} 0", font=font_, fill=self.cv(110))
+            x += step
+        if unknown:
+            self._accent(p, (x, y), f"UNKN {unknown}", font_, AMBER)
             x += step
         if muted:
             self._accent(p, (x, y), "MUTED", font_, AMBER)
@@ -523,7 +530,7 @@ class RadarScene:
             return self._panel
         self._panel_key = key
         fl = self.f_list
-        p = Image.new("L", (round(fl.size * 14), fl.size + 8), 0)
+        p = Image.new("L", (round(fl.size * 22), fl.size + 8), 0)
         self._counts(p, 0, 2, fl)
         self._panel = p.point(self.canon) if self.canon else p
         return self._panel

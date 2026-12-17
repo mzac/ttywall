@@ -19,7 +19,9 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   text mirror, pty viewer, displays without a framebuffer, a server without Pillow). Per display: mode, fps (default 15)
   and a bandwidth cap (default 500 kB/s; about 38 GB a day at 15 fps while the radar shows); MQTT select "Display mode";
   metrics `ttywall_gfx_*`. Pillow becomes a server dependency (imported lazily) and DejaVu Sans Mono is bundled with its
-  licence. Page changes paint the next text page first and then leave graphics, so there is no black frame.
+  licence. Page changes paint the next text page first and then leave graphics, so there is no black frame. The
+  picture's alert border follows the flash policy like text pages; VT switching keeps working while a picture shows
+  (`VT_PROCESS`), and a guard process returns the console to text even after `kill -9` of the client.
 - Source plugin `adsb` (#103, steps 1 and 2 in progress): aircraft from a local readsb/dump1090-fa/tar1090 `aircraft.json` as facts (no
   latitude or longitude is ever published: positions become km east/north of the receiver on arrival), `list` and `stats` widgets,
   receiver and FR24 feeder health, emergency squawks (warn by default). `render/raster.py` `PixelCanvas`: vector drawing
