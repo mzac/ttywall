@@ -432,3 +432,18 @@ async def test_view_api_is_open_to_viewers_and_rotates_like_a_dashboard(wenv):
     assert (await c2.get("/api/v1/view?page=main")).status == 200
     assert (await c2.get("/view?page=main")).status == 200
     await c2.close()
+
+
+async def test_renaming_a_page_updates_every_reference(wenv):
+    e = wenv
+    await seed(e)  # dashboard "day" uses pages main and net (dwell for net)
+    st, d = await call(e, "post", "pages/net/rename", {"to": "network"})
+    assert st == 200 and d["id"] == "network" and "dashboards/day" in d["updated"]
+    cfg = e.ctx.config_getter()
+    assert "net" not in cfg.pages and "network" in cfg.pages
+    assert cfg.dashboards["day"].pages == ("main", "network") and cfg.dashboards["day"].dwell == {"network": 40}
+    # refused: an existing name, a bad name, an unknown page; nothing changes
+    assert (await call(e, "post", "pages/network/rename", {"to": "main"}))[0] == 409
+    assert (await call(e, "post", "pages/network/rename", {"to": "bad name"}))[0] == 422
+    assert (await call(e, "post", "pages/nope/rename", {"to": "x"}))[0] == 404
+    assert "network" in e.ctx.config_getter().pages

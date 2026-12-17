@@ -313,6 +313,53 @@ class SettingsStore:
         self._notify(rev)
         return rev
 
+    def rename_page(self, old: str, new: str, *, actor: str = "system") -> list[str]:
+        """Rename a ``ui`` page and every reference to it (dashboards: pages, rotate_pages, dwell; display
+        assignments: pages; schedules: set.page), in one revision. Refused (``LockedError``) when the page or an
+        object that names it is managed by the configuration file, ``KeyError`` when it does not exist,
+        ``ConfigError`` when ``new`` is taken. Returns the references changed ("dashboards/main", ...)."""
+
+        def swap(v: Any) -> Any:
+            return new if v == old else v
+
+        with self.db.transaction():
+            cur = self.get_object("pages", old)
+            if cur is None:
+                raise KeyError(f"pages/{old}")
+            if cur.locked:
+                raise LockedError(f"pages/{old} is managed by the configuration file")
+            if self.get_object("pages", new) is not None:
+                raise ConfigError(f"a page named {new!r} exists already")
+            self.validate_object("pages", new, cur.doc)
+            changed: list[tuple[str, ObjectRow, Any]] = []
+            for kind in ("dashboards", "display_configs", "schedules"):
+                for o in self.list_objects(kind):
+                    if not isinstance(o.doc, dict):
+                        continue
+                    d = json.loads(json.dumps(o.doc))
+                    if kind in ("dashboards", "display_configs"):
+                        for key in ("pages", "rotate_pages"):
+                            if isinstance(d.get(key), list):
+                                d[key] = [swap(p) for p in d[key]]
+                        if isinstance(d.get("dwell"), dict) and old in d["dwell"]:
+                            d["dwell"] = {swap(k): v for k, v in d["dwell"].items()}
+                    else:
+                        st = d.get("set")
+                        if isinstance(st, dict) and st.get("page") == old:
+                            st["page"] = new
+                    if d != o.doc:
+                        if o.locked:
+                            raise LockedError(f"{kind}/{o.id} names this page and is managed by the configuration file")
+                        changed.append((kind, o, d))
+            self.db.execute("UPDATE pages SET id=?, updated=? WHERE id=?", (new, time.time(), old))
+            for kind, o, d in changed:
+                self.db.execute(f"UPDATE {self._table(kind)} SET json=?, updated=? WHERE id=?",
+                                (_dumps(_norm(d)), time.time(), o.id))
+            self._check()
+            rev = self._committed(f"rename pages/{old} to {new}", actor)
+        self._notify(rev)
+        return [f"{k}/{o.id}" for k, o, _ in changed]
+
     def delete_object(self, kind: str, oid: str, *, actor: str = "system") -> int:
         t = self._table(kind)
         with self.db.transaction():
