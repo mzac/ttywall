@@ -37,6 +37,7 @@ pihole = "ttywall.plugins.pihole:PiholePlugin"
 netdata = "ttywall.plugins.netdata:NetdataPlugin"
 glances = "ttywall.plugins.glances:GlancesPlugin"
 speedtest = "ttywall.plugins.speedtest:SpeedtestPlugin"
+dns = "ttywall.plugins.dns:DnsPlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 
