@@ -1892,7 +1892,7 @@
       img.hidden = false; img.alt = 'Sample of console font ' + f;
       img.onload = function () { var z = Number($('font-zoom').value); img.style.width = img.naturalWidth * z + 'px'; img.style.height = img.naturalHeight * z + 'px'; };
       img.src = previewUrl(f);
-      $('font-preview-note').textContent = visible('Cells ' + (o.cell ? o.cell[0] + 'x' + o.cell[1] : '?') + ' px, grid at ' + gridText(o) + '. Approximation: the cell size, grid and colours are exact, the letter shapes are drawn with DejaVu Sans Mono, not this font.');
+      $('font-preview-note').textContent = visible('Cells ' + (o.cell ? o.cell[0] + 'x' + o.cell[1] : '?') + ' px, grid at ' + gridText(o) + (o.preview_exact ? '. Drawn from the font\'s own bitmaps (bundled Terminus), as the console shows it.' : '. Approximation: this font is not on the server, so the cell size, grid and colours are exact but the letter shapes are drawn with DejaVu Sans Mono.'));
     }
     $('assign-font').addEventListener('change', showPreview);
     $('assign-theme').addEventListener('change', showPreview);
@@ -1901,7 +1901,7 @@
       var grid = el('div', { class: 'font-compare' });
       fontOpts.forEach(function (o) {
         var img = el('img', { src: previewUrl(o.file), alt: 'Sample of ' + o.file });
-        grid.appendChild(el('figure', {}, [img, el('figcaption', { text: o.file + (o.cell ? ' (' + o.cell[0] + 'x' + o.cell[1] + ' px)' : '') + ' - ' + gridText(o) })]));
+        grid.appendChild(el('figure', {}, [el('div', {}, [img]), el('figcaption', { text: o.file + (o.cell ? ' (' + o.cell[0] + 'x' + o.cell[1] + ' px)' : '') + (o.grid ? ', ' + o.grid[0] + 'x' + o.grid[1] + ' on this display' : '') + ' - ' + gridText(o) + (o.preview_exact ? '' : ' (approximation)') })]));
       });
       var foot = el('div', {}, [el('button', { type: 'button', text: 'Close' })]);
       var m = M.open({ title: 'Console fonts compared', body: grid, footer: foot, wide: true, dirty: function () { return false; } });

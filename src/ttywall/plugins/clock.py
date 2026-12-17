@@ -117,11 +117,16 @@ class ClockWidget:
         date = f"{f['weekday']} {f['date']}"
         zone = f["tz_abbr"]
         full, hm, ampm = self._times(f)
-        t, k = self._scale(full, hm, canvas, caps, 3 if ampm else 0)
+        # 12h: size and place the digits as if the hour had two digits ("10"-"12"), so 9:59 -> 10:00 keeps the scale
+        # and the minutes where they are (a blank is narrower than a digit in the big styles)
+        rfull, rhm = full.replace(" ", "1"), hm.replace(" ", "1")
+        t, k = self._scale(rfull, rhm, canvas, caps, 3 if ampm else 0)
         if not k and ampm:
-            t, k = self._scale(full, hm, canvas, caps)
+            t, k = self._scale(rfull, rhm, canvas, caps)
         if k:
             bw, bh = big_size(t, caps.glyphs, k, self.style)
+            shown = (full if t == rfull else hm).lstrip()
+            shift = bw - big_size(shown, caps.glyphs, k, self.style)[0]  # right-aligned in the two-digit box
             beside = bool(ampm) and bw + 3 <= canvas.w
             extra = [date, zone] if self.date else []
             if ampm and not beside:  # no room beside the digits: the marker leads the line under them
@@ -135,7 +140,7 @@ class ClockWidget:
             total = bh + (1 + n if n else 0)
             top = max(0, (canvas.h - total) // 2)
             x0 = max(0, (canvas.w - bw) // 2)
-            big_number(canvas, x0, top, t, C_WHITE, k, style=self.style)
+            big_number(canvas, x0 + shift, top, shown, C_WHITE, k, style=self.style)
             if beside:  # small text on the last row of the digits, one blank column after them
                 canvas.text(x0 + bw - 2, top + bh - 1, ampm, C_GREY, bold=True)
             for i, s in enumerate(extra):

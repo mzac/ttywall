@@ -187,6 +187,9 @@ monitor: `vcgencmd display_power` does not work with KMS, and HDMI-CEC does not 
 
 Display settings > Console font shows a sample dashboard on the cell grid of the selected font (1:1 or 2:1), the grid each
 font gives at 1920x1080 and 1280x720, and "Compare all fonts". `GET /api/v1/fonts/<name>/preview.png?theme=<theme>`
-(read scope, cached) draws it on the server. The server has no console fonts: cell size, grid and palette are exact,
-block, line and arrow glyphs are drawn cell-exact, letters come from the bundled DejaVu Sans Mono (an approximation,
-labelled as such in the page).
+(read scope, cached) draws it on the server. The console-setup Terminus fonts (`Uni2-Terminus*` and `Uni2-TerminusBold*`,
+Terminus Font under OFL-1.1, `src/ttywall/render/fonts/console/` with its licence) are bundled, and their preview is drawn
+pixel-exact from the PSF bitmaps, including the glyphs the client patches into the font on the device (half blocks, `▓`,
+its own `▼ ▶`) and the font's own stand-ins (Terminus draws `▲` as `↑`). Any other font (`Uni2-VGA16`, `Uni2-Fixed16`, ...)
+is not on the server: its preview keeps the exact cell size, grid and palette, but the letters come from the bundled
+DejaVu Sans Mono (an approximation, labelled as such in the page).

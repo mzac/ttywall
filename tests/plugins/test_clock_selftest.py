@@ -392,3 +392,19 @@ def test_big_digits_with_ones_stay_centred():
             big_number(c, (60 - bw) // 2, 0, t, 15, k)
             cols = [i for i in range(60) if any(ln[i] != " " for ln in g.text_lines())]
             assert abs(cols[0] - (59 - cols[-1])) <= 3, (prof.name, t, cols[0], 59 - cols[-1])
+
+
+@pytest.mark.parametrize("w, h", [(40, 8), (80, 24), (240, 67), (60, 12)])
+@pytest.mark.parametrize("prof", [LINUX, XTERM])
+@pytest.mark.parametrize("opts", [{}, {"seconds": False}, {"seconds": True}])
+def test_clock_widget_12h_does_not_jump_at_ten(w, h, prof, opts):
+    """9:59 -> 10:00: same digit size, the minutes and the AM marker stay in place (the hour is right-aligned)."""
+    def frame(hh, mm):
+        c, g = canvas(w, h, prof)
+        ClockPlugin.widgets["clock"](opts).render(view(facts=clock_facts(_at(hh, mm, 7), "UTC", "12h")), c, prof)
+        lines = g.text_lines()
+        rows = [i for i, s in enumerate(lines) if s.strip()]
+        am = next((i, s.index("AM")) for i, s in enumerate(lines) if "AM" in s)
+        right = max(len(s.rstrip()) for s in lines if "AM" not in s and s.strip() and not s.strip()[0].isalpha())
+        return am, right, (rows[0], rows[-1])
+    assert frame(9, 59) == frame(10, 0)

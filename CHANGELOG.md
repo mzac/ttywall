@@ -7,6 +7,14 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Clock: 12-hour time (#141). Source option `hour_format` (`24h` default, `12h`), overridable per clock box (`inherit`/`24h`/`12h`);
+  hours 1-12 without a leading zero, right-aligned in the big digits, plain `AM`/`PM` (no locale) beside the digits or under them.
+  Facts `time_24`, `time_12`, `ampm` are always present. `general.time_format` (Settings > General) sets the header clock and the
+  footer's "MUTED until".
+- Console font preview (#146): Display settings > Console font shows a sample dashboard in the selected font at 1:1 or 2:1, the grid
+  it gives at 1920x1080 and 1280x720, and "Compare all fonts" (`GET /api/v1/fonts/<name>/preview.png?theme=`, read scope, cached).
+  The console-setup Terminus fonts (`Uni2-Terminus*`, Terminus Font, OFL-1.1, licence shipped) are bundled and drawn from their own
+  bitmaps, with the glyphs the client patches in; other fonts are an approximation with DejaVu Sans Mono, labelled as such.
 - Kubernetes source (#139): `node_usage` widget (also `nodes` with `long: true`: CPU, memory, disk, network rate, uptime as bars), `pods_unhealthy`, `top_pods`
   and `pods_summary` widgets, summary additions (workloads per kind, PVCs, cluster CPU/memory); new pod problems (Failed/Evicted, not Ready,
   Terminating, restart threshold) with namespace filters. CPU/memory come from `metrics.k8s.io` and disk/network/uptime from the kubelet

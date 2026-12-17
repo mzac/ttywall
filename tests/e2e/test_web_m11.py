@@ -278,6 +278,17 @@ def _run(br, server) -> None:
         shot(pg, "displays-font-compare")
         pg.keyboard.press("Escape")
         pg.wait_for_selector(".font-compare", state="detached")
+        assert "own bitmaps" in pg.inner_text("#font-preview-note")  # bundled Terminus: exact, not the approximation
+        pg.set_viewport_size({"width": 390, "height": 844})  # phone: the 2:1 preview scrolls in its box, not the page
+        until("document.documentElement.scrollWidth <= 390")
+        pg.click("#font-compare")
+        until("[...document.querySelectorAll('.font-compare img')].every(i => i.complete && i.naturalWidth > 0)")
+        assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+        shot(pg, "displays-font-compare-phone")
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector(".font-compare", state="detached")
+        pg.set_viewport_size({"width": 1280, "height": 800})
+        pg.select_option("#font-zoom", "1")
         pg.select_option("#assign-font", "Uni2-Terminus24x12")
         assert pg.evaluate(UNLABELLED) == []
         shot(pg, "displays-assign")

@@ -476,7 +476,7 @@ def font_options(hello: dict[str, Any], status: dict[str, Any], cols: int | None
     for f in fonts:
         g = grid_for_font(pixels, f) if pixels else None
         opts.append({"file": f, "cell": list(font_cell(f) or []) or None, "grid": list(g) if g else None,
-                     "grids": FP.grids(font_cell(f) or FP.DEFAULT_CELL)})
+                     "grids": FP.grids(font_cell(f) or FP.DEFAULT_CELL), "preview_exact": FP.is_exact(f)})
     return {"current": current, "options": opts, "pixels": list(pixels) if pixels else None, "assumed": assumed,
             "can_change": "font" in (hello.get("caps") or [])}
 
@@ -494,8 +494,10 @@ async def font_preview(request: web.Request) -> web.Response:
         png = FP.render_png(name, theme)
     except ImportError:
         raise ApiError(503, "unavailable", "previews need Pillow") from None
+    exact = FP.is_exact(name)
     return web.Response(body=png, content_type="image/png", headers={
-        "Cache-Control": "private, max-age=3600", "X-Preview": "approximation; letters from DejaVu Sans Mono",
+        "Cache-Control": "private, max-age=3600",
+        "X-Preview": "exact; bundled PSF" if exact else "approximation; letters from DejaVu Sans Mono",
         "X-Cell": f"{cell[0]}x{cell[1]}", "X-Sample-Grid": f"{FP.SAMPLE_COLS}x{FP.SAMPLE_ROWS}"})
 
 

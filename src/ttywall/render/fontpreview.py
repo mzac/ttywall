@@ -1,15 +1,20 @@
 """Console font preview (issue #146): a sample of a dashboard drawn on a cell grid the size of a console font's cell.
 
-The server has no console (PSF) fonts, so letters and digits come from the bundled DejaVu Sans Mono, drawn without
-anti-aliasing into the font's cell size, and the block, line and arrow glyphs are drawn cell-exact. It shows the
-cell size, the grid and the palette faithfully; the letter shapes are an approximation of the real bitmap font and
-the web interface says so. Pillow is imported lazily (the server runs text-only without it).
+The console-setup Terminus fonts (``Uni2-Terminus*``, OFL-1.1, ``render/fonts/console/``) are bundled: for them the
+sample is drawn from the PSF bitmaps themselves, pixel-exact, with the glyphs the display client patches into the
+font on the device (block elements, its own ``▼ ▶``) drawn the way the client draws them. Any other font has no
+bitmaps on the server: then letters come from the bundled DejaVu Sans Mono without anti-aliasing in the font's cell
+size (an approximation, labelled as such), block, line and arrow glyphs cell-exact. Pillow is imported lazily.
 """
 from __future__ import annotations
 
+import gzip
 import io
+import struct
+from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 from ttywall.core.dashboards import font_cell
 from ttywall.render import themes as T
@@ -17,6 +22,127 @@ from ttywall.render import themes as T
 # standard panel resolutions the grid of a font is shown for
 RESOLUTIONS = ((1920, 1080), (1280, 720))
 DEFAULT_CELL = (8, 16)
+CONSOLE_DIR = Path(__file__).parent / "fonts" / "console"
+
+# ---- PSF1 / PSF2 (the Linux console's bitmap font formats) -----------------------------------------------------
+
+PSF1_MAGIC, PSF2_MAGIC = b"\x36\x04", b"\x72\xb5\x4a\x86"
+
+
+@dataclass(frozen=True)
+class PsfFont:
+    w: int
+    h: int
+    bpr: int  # bytes per glyph row
+    glyphs: tuple[bytes, ...]
+    cmap: dict[int, int]  # code point -> glyph index (from the font's unicode table; identity for the first 256 without)
+
+    def bitmap(self, cp: int) -> bytes | None:
+        i = self.cmap.get(cp)
+        return None if i is None else self.glyphs[i]
+
+    def pixel(self, glyph: bytes, x: int, y: int) -> bool:
+        return bool(glyph[y * self.bpr + x // 8] & (0x80 >> (x % 8)))
+
+
+def read_psf(data: bytes) -> PsfFont:
+    """Parse a PSF1 or PSF2 font (gzip-compressed or not). ValueError for anything else."""
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    cmap: dict[int, int] = {}
+    if data[:2] == PSF1_MAGIC:
+        mode, h = data[2], data[3]
+        n, w, bpr, off = (512 if mode & 1 else 256), 8, 1, 4
+        size = h
+        glyphs = tuple(data[off + i * size: off + (i + 1) * size] for i in range(n))
+        if len(glyphs[-1]) != size:
+            raise ValueError("truncated PSF1 font")
+        if mode & 2:  # unicode table: per glyph, UCS-2 code points, 0xFFFE starts sequences, 0xFFFF ends the glyph
+            t = data[off + n * size:]
+            i, seq = 0, False
+            for (v,) in struct.iter_unpack("<H", t[: len(t) // 2 * 2]):
+                if i >= n:
+                    break
+                if v == 0xFFFF:
+                    i, seq = i + 1, False
+                elif v == 0xFFFE:
+                    seq = True
+                elif not seq:
+                    cmap.setdefault(v, i)
+        else:
+            cmap = {c: c for c in range(min(n, 256))}
+        return PsfFont(w, h, bpr, glyphs, cmap)
+    if data[:4] == PSF2_MAGIC:
+        if len(data) < 32:
+            raise ValueError("truncated PSF2 header")
+        _, hs, flags, n, size, h, w = struct.unpack("<IIIIIII", data[4:32])
+        bpr = (w + 7) // 8
+        if not (0 < w <= 64 and 0 < h <= 128 and 0 < n <= 65536 and size == bpr * h):
+            raise ValueError("bad PSF2 header")
+        glyphs = tuple(data[hs + i * size: hs + (i + 1) * size] for i in range(n))
+        if len(glyphs[-1]) != size:
+            raise ValueError("truncated PSF2 font")
+        if flags & 1:  # unicode table: per glyph, UTF-8, 0xFE starts sequences, 0xFF ends the glyph
+            for i, chunk in enumerate(data[hs + n * size:].split(b"\xff")[:n]):
+                for c in chunk.split(b"\xfe")[0].decode("utf-8", "ignore"):
+                    cmap.setdefault(ord(c), i)
+        else:
+            cmap = {c: c for c in range(min(n, 256))}
+        return PsfFont(w, h, bpr, glyphs, cmap)
+    raise ValueError("not a PSF font")
+
+
+def bundled(name: str) -> Path | None:
+    """The bundled PSF file of console font ``name``, or None (only the console-setup Terminus set is bundled)."""
+    p = CONSOLE_DIR / f"{name}.psf.gz"
+    return p if "/" not in name and "\\" not in name and p.is_file() else None
+
+
+@lru_cache(maxsize=32)
+def load_psf(name: str) -> PsfFont | None:
+    p = bundled(name)
+    return read_psf(p.read_bytes()) if p else None
+
+
+def is_exact(name: str) -> bool:
+    """True when the preview of ``name`` is drawn from the font's own bitmaps."""
+    return bundled(name) is not None
+
+
+# Glyphs the display client adds to the font on the device (client/ttywall-tty, patch_font) when the font lacks them;
+# ▼ and ▶ it always redraws. Same shapes as the client's _block_glyph.
+_CLIENT_BLOCKS = (0x2580, 0x2584, 0x258C, 0x2590, 0x2593, 0x2581, 0x2582, 0x2583, 0x2585, 0x2586, 0x2587)
+_CLIENT_ALWAYS = (0x25BC, 0x25B6)
+
+
+def _client_shape(cp: int, w: int, h: int) -> Callable[[int, int], bool] | None:
+    if 0x2581 <= cp <= 0x2587:
+        top = h - round(h * (cp - 0x2580) / 8)
+        return lambda x, y: y >= top
+    mx, my = w // 2, h // 2
+    return {
+        0x2580: lambda x, y: y < my,
+        0x2584: lambda x, y: y >= my,
+        0x258C: lambda x, y: x < mx,
+        0x2590: lambda x, y: x >= mx,
+        0x2593: lambda x, y: (x + 2 * y) % 4 != 0,
+        0x25BC: lambda x, y: h // 4 <= y < h * 3 // 4 and abs(2 * x + 1 - w) <= (h * 3 // 4 - y) * w // (h // 2),
+        0x25B6: lambda x, y: h // 4 <= y < h * 3 // 4 and x < w - 1 and
+        abs(2 * y + 1 - h) <= (w - 1 - x) * (h // 2) // max(1, w - 1),
+    }.get(cp)
+
+
+def glyph_pixels(font: PsfFont, ch: str) -> Callable[[int, int], bool]:
+    """The lit pixels of ``ch`` as the display shows it: the client's patched glyph, else the font's, else the font's
+    replacement glyph (U+FFFD, else ``?``)."""
+    cp = ord(ch)
+    shape = _client_shape(cp, font.w, font.h)
+    if shape and (cp in _CLIENT_ALWAYS or (cp in _CLIENT_BLOCKS and cp not in font.cmap)):
+        return shape
+    g = font.bitmap(cp) or font.bitmap(0xFFFD) or font.bitmap(ord("?"))
+    if g is None:
+        return lambda x, y: False
+    return lambda x, y: font.pixel(g, x, y)
 
 # the sample: rows of (text, palette index) runs; 36 columns
 _BORDER, _GREY, _WHITE, _RED, _AMBER, _GREEN, _CYAN = 7, 7, 15, 9, 11, 10, 14
@@ -113,6 +239,9 @@ def _render(font_name: str, theme_key: tuple[str, str], palette: tuple[str, ...]
 
     from ttywall.render.gfx.scene import FONT_REGULAR
 
+    psf = load_psf(font_name)
+    if psf is not None:
+        return _render_psf(psf, palette)
     cw, chh = font_cell(font_name) or DEFAULT_CELL
     size = max(6, min(round(chh * 0.78), int(cw / 0.602)))
     f = ImageFont.truetype(str(FONT_REGULAR), size)
@@ -130,6 +259,31 @@ def _render(font_name: str, theme_key: tuple[str, str], palette: tuple[str, ...]
                 x, y = col * cw, r * chh
                 if ch != " " and not _lines(d, ch, x, y, cw, chh, fg):
                     d.text((x + int((cw - adv) // 2), y + (chh - asc - desc) // 2), ch, font=f, fill=fg, anchor="la")
+                col += 1
+    out = io.BytesIO()
+    im.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def _render_psf(font: PsfFont, palette: tuple[str, ...]) -> bytes:
+    from PIL import Image
+
+    cw, chh = font.w, font.h
+    pal = [_rgb(c) for c in palette]
+    im = Image.new("RGB", (SAMPLE_COLS * cw, SAMPLE_ROWS * chh), pal[0])
+    px = im.load()
+    for r, row in enumerate(_SAMPLE):
+        col = 0
+        for text, idx in row:
+            fg = pal[idx % 16]
+            for ch in text:
+                if ch != " ":
+                    lit = glyph_pixels(font, ch)
+                    x0, y0 = col * cw, r * chh
+                    for y in range(chh):
+                        for x in range(cw):
+                            if lit(x, y):
+                                px[x0 + x, y0 + y] = fg
                 col += 1
     out = io.BytesIO()
     im.save(out, "PNG", optimize=True)
