@@ -60,7 +60,9 @@ def make_env() -> jinja2.Environment:
     # an identifier sent back to the API as-is (a problem key): HTML-escaped but NOT made visible, else a key
     # holding a control character would no longer match
     env.filters["ident"] = lambda v: Markup.escape(str(v))
-    env.filters["pretty"] = lambda d: json.dumps(d, indent=2, sort_keys=True, ensure_ascii=False)
+    # multi-line JSON: each line made visible (control characters shown), the line breaks themselves kept
+    env.filters["pretty"] = lambda d: Markup("\n").join(
+        Markup.escape(visible(line)) for line in json.dumps(d, indent=2, sort_keys=True, ensure_ascii=False).split("\n"))
     return env
 
 
@@ -268,7 +270,45 @@ async def history_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def about_page(request: web.Request) -> web.Response:
-    return _doc_page(request, "About", [{"title": "ttywall", "doc": system_doc(request.app[CTX])}])
+    return _doc_page(request, "About", about_sections(system_doc(request.app[CTX])))
+
+
+def _cell(v: Any) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, (list, tuple)):
+        return ", ".join(str(x) for x in v) or "-"
+    if isinstance(v, dict):
+        return ", ".join(f"{k}: {_cell(x)}" for k, x in v.items()) or "-"
+    return str(v)
+
+
+def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The system document as readable tables instead of raw JSON."""
+    age = lambda v: "-" if v is None else (  # noqa: E731
+        f"{int(v // 86400)}d {int(v % 86400 // 3600)}h" if v >= 86400 else f"{int(v // 3600)}h {int(v % 3600 // 60)}m")
+    started = doc.get("started")
+    general = [("Version", doc.get("version")), ("Plugin API", doc.get("plugin_api")),
+               ("Python", f"{doc.get('python')} ({doc.get('platform')})"),
+               ("Started", "-" if started is None else time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(started))),
+               ("Uptime", age(doc.get("uptime"))), ("Settings revision", doc.get("revision")),
+               ("Configuration read-only", doc.get("config_readonly")),
+               ("Data directory configured", doc.get("data_dir_configured"))]
+    key = doc.get("secret_key") or {}
+    general.append(("Secret key", f"{key.get('source') or '-'} (id {key.get('id') or '-'})"))
+    sections = [{"title": "ttywall", "table": {"head": ["Item", "Value"], "rows": [[k, _cell(v)] for k, v in general]}}]
+    sections.append({"title": "Listeners", "table": {"head": ["Listener", "Address"],
+                                                     "rows": [[k, _cell(v)] for k, v in (doc.get("listeners") or {}).items()]}})
+    tls = doc.get("tls")
+    tls_rows = ([["Certificate SHA-256", tls.get("fingerprint_sha256")], ["Client pin", tls.get("pin")],
+                 ["Self-signed", _cell(tls.get("self_signed"))]] if tls else [["TLS", "off"]])
+    sections.append({"title": "Display TLS certificate", "table": {"head": ["Item", "Value"], "rows": tls_rows}})
+    pl = doc.get("plugins") or {}
+    rows = [[n, "loaded"] for n in pl.get("loaded") or []] + [[n, f"refused: {why}"] for n, why in (pl.get("refused") or {}).items()]
+    sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State"], "rows": rows}})
+    return sections
 
 
 def add_routes(app: web.Application) -> None:
