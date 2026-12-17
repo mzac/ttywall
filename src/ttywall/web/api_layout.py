@@ -178,13 +178,15 @@ def _size(body: dict[str, Any], ctx) -> tuple[int, int]:
 
 
 def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T.Theme, *, name: str = "preview",
-                   identify: str | None = None) -> dict[str, Any]:
+                   identify: str | None = None, page_index: int = 0, page_count: int = 1,
+                   rotating: bool = False) -> dict[str, Any]:
     from ttywall.render.layout import render_page
 
     store = _PreviewStore(ctx.store, {"preview": page_doc})
     profile = T.apply_profile(LINUX, theme)
-    info = HeaderInfo(display_id=name, page_name="preview", page_index=0, page_count=1, now=float(int(ctx.store.clock())),
-                      timezone=ctx.config_getter().timezone, connected_since=None)
+    info = HeaderInfo(display_id=name, page_name="preview", page_index=page_index, page_count=page_count,
+                      now=float(int(ctx.store.clock())), timezone=ctx.config_getter().timezone, connected_since=None,
+                      rotating=rotating)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
     if remap != T.IDENTITY:
@@ -240,6 +242,45 @@ async def preview(request: web.Request) -> web.Response:
     out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
     out["layout_problems"] = PL.problems(page)  # a preview still draws an overlapping page; saving refuses it
     out["area"] = [0, 1, cols, max(0, rows - 2)]  # the cells the page's grid is spread over (x, y, w, h)
+    return web.json_response(out)
+
+
+@require("read")
+async def view(request: web.Request) -> web.Response:
+    """Issue #10: a stored dashboard or page as the text mirror draws it, for the read-only browser view (any signed-in
+    user). ``?dashboard=NAME`` (or ``?page=NAME``), ``&index=N`` (the page of the dashboard), ``&cols=&rows=``, ``&theme=``.
+    The answer carries the dashboard's page list and timing so the browser can rotate like a display."""
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    q = request.query
+    try:
+        cols, rows = int(q.get("cols", 240)), int(q.get("rows", 67))
+        index = int(q.get("index", 0))
+    except ValueError:
+        raise ApiError(400, "bad_request", "cols, rows and index are numbers") from None
+    cols, rows = _size({"cols": cols, "rows": rows}, ctx)
+    dash = None
+    if q.get("dashboard"):
+        dash = cfg.dashboards.get(q["dashboard"])
+        if dash is None:
+            raise ApiError(404, "not_found", "no such dashboard")
+        names = list(dash.pages)
+    elif q.get("page"):
+        names = [q["page"]]
+    else:
+        raise ApiError(400, "bad_request", "give ?dashboard=NAME or ?page=NAME")
+    if not names:
+        raise ApiError(404, "not_found", "that dashboard has no pages")
+    name = names[index % len(names)]
+    page = _page_arg(ctx, {"page": name})
+    theme = T.resolve(q.get("theme") or (dash.theme if dash else None) or cfg.theme, cfg.themes)
+    out = render_preview(ctx, page, cols, rows, theme, name=name, page_index=index % len(names), page_count=len(names),
+                         rotating=bool(dash and dash.every))
+    rot = list(dash.rotation_pages()) if dash else []
+    out.update(page=name, index=index % len(names), pages=names,
+               dwell=[dash.dwell_for(n) if (dash and n in rot) else 0 for n in names] if dash else [0],
+               dashboard=dash.id if dash else None,
+               theme_names=cfg.theme_names())
     return web.json_response(out)
 
 
@@ -345,6 +386,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_delete(prefix + "/schedules/{id}", _delete("schedules"))
     r.add_get(prefix + "/schedules/status", schedules_status)
     r.add_get(prefix + "/widgets", widgets_list)
+    r.add_get(prefix + "/view", view)
     r.add_post(prefix + "/pages/preview", preview)
     r.add_post(prefix + "/pages/layout", layout_op)
     r.add_post(prefix + "/themes/preview", theme_preview)

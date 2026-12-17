@@ -57,7 +57,7 @@ mqtt:
             path = path.replace("{id}", "clk").replace("{section}", "mqtt")
             resp = await e.client.get(path)
             body = await resp.text()
-            assert resp.status in (200, 404) or (path in ("/api/v1/display/ws", "/api/v1/system/backups/latest") and resp.status in (401, 403)), (path, resp.status)
+            assert resp.status in (200, 404) or (path == "/api/v1/view" and resp.status == 400) or (path in ("/api/v1/display/ws", "/api/v1/system/backups/latest") and resp.status in (401, 403)), (path, resp.status)
             for f in forbidden:
                 assert f not in body, (path, f)
             walked += 1

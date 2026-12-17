@@ -394,3 +394,25 @@ async def test_widgets_list(wenv):
     st, d = await call(e, "get", "widgets")
     names = [w["widget"] for w in d["widgets"]]
     assert names[0] == "problems" and any(n.startswith("clk.") for n in names)
+
+
+async def test_view_api_is_open_to_viewers_and_rotates_like_a_dashboard(wenv):
+    e = wenv
+    await seed(e)
+    await call(e, "put", "dashboards/two", {"pages": ["main", "main"], "every": 5})
+    st, d = await call(e, "get", "view?dashboard=two&index=1&cols=120&rows=33")
+    assert st == 200 and d["index"] == 1 and d["pages"] == ["main", "main"] and d["dwell"] == [5.0, 5.0]
+    assert len(d["lines"]) == 33 and d["dashboard"] == "two"
+    assert (await call(e, "get", "view?page=main&cols=80&rows=24"))[0] == 200
+    assert (await call(e, "get", "view?dashboard=zzz"))[0] == 404
+    assert (await call(e, "get", "view"))[0] == 400
+    assert (await call(e, "get", "view?page=main&cols=5&rows=5"))[0] == 422
+    e.add_user("vera", "viewer", "viewer-password-1")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    c2 = TestClient(TestServer(e.app))
+    await c2.start_server()
+    await e.login("vera", "viewer-password-1", c2)
+    assert (await c2.get("/api/v1/view?page=main")).status == 200
+    assert (await c2.get("/view?page=main")).status == 200
+    await c2.close()

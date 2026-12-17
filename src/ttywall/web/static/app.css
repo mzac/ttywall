@@ -1,4 +1,9 @@
-:root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#c9d1d9; --dim:#8b949e; --green:#3ddc68; --red:#ff5252; --amber:#e3b341; --cyan:#56d4dd; }
+/* issue #9: dark (default) and light palettes. No data-theme on <html> = follow prefers-color-scheme (theme.js sets it from the toggle). */
+:root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#c9d1d9; --dim:#8b949e; --green:#3ddc68; --red:#ff5252; --amber:#e3b341; --cyan:#56d4dd; --on-accent:#04210d; --warn-bg:#1c1a10; --danger-bg:#7a1f1f; --backdrop:rgba(1,4,9,.78); --shadow:rgba(0,0,0,.6); color-scheme:dark; }
+@media (prefers-color-scheme: light) { :root:not([data-theme=dark]) { --bg:#ffffff; --panel:#f3f5f8; --line:#b6bfca; --fg:#1f2328; --dim:#57606a; --green:#1a7f37; --red:#c62828; --amber:#8a5a00; --cyan:#0b6b78; --on-accent:#ffffff; --warn-bg:#fff6dd; --danger-bg:#fbe3e3; --backdrop:rgba(31,35,40,.55); --shadow:rgba(31,35,40,.3); color-scheme:light; } }
+:root[data-theme=light] { --bg:#ffffff; --panel:#f3f5f8; --line:#b6bfca; --fg:#1f2328; --dim:#57606a; --green:#1a7f37; --red:#c62828; --amber:#8a5a00; --cyan:#0b6b78; --on-accent:#ffffff; --warn-bg:#fff6dd; --danger-bg:#fbe3e3; --backdrop:rgba(31,35,40,.55); --shadow:rgba(31,35,40,.3); color-scheme:light; }
+:root[data-theme=dark] { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#c9d1d9; --dim:#8b949e; --green:#3ddc68; --red:#ff5252; --amber:#e3b341; --cyan:#56d4dd; --on-accent:#04210d; --warn-bg:#1c1a10; --danger-bg:#7a1f1f; --backdrop:rgba(1,4,9,.78); --shadow:rgba(0,0,0,.6); color-scheme:dark; }
+button.theme-toggle { border:1px solid var(--line); color:var(--dim); padding:.1rem .5rem; }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 header { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; padding:.6rem 1rem; background:var(--panel); border-bottom:1px solid var(--line); }
@@ -28,12 +33,12 @@ label { display:block; margin:.7rem 0; color:var(--dim); }
 input { display:block; width:100%; margin-top:.25rem; padding:.45rem; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:4px; font:inherit; }
 .actions input { display:inline-block; width:5rem; }
 .actions label { display:inline-block; margin:0 .5rem; max-width:calc(100% - 1rem); }
-button { background:var(--green); color:#04210d; border:0; border-radius:4px; padding:.4rem .9rem; font:inherit; cursor:pointer; }
+button { background:var(--green); color:var(--on-accent); border:0; border-radius:4px; padding:.4rem .9rem; font:inherit; cursor:pointer; }
 button:hover { filter:brightness(1.1); }
 button.link { background:none; color:var(--dim); padding:0; }
 button.ack { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.1rem .5rem; }
-.notice { border-left:3px solid var(--amber); padding:.4rem .8rem; background:#1c1a10; }
-.warn { border-left:3px solid var(--amber); padding:.4rem .8rem; background:#1c1a10; color:var(--amber); }
+.notice { border-left:3px solid var(--amber); padding:.4rem .8rem; background:var(--warn-bg); }
+.warn { border-left:3px solid var(--amber); padding:.4rem .8rem; background:var(--warn-bg); color:var(--amber); }
 .error { color:var(--red); min-height:1.4em; }
 pre.doc { background:var(--panel); border:1px solid var(--line); padding:.7rem; overflow:auto; margin:0; }
 code { color:var(--green); }
@@ -101,8 +106,8 @@ textarea.secret-text { font-family:ui-monospace,monospace; font-size:.85rem; whi
 button.read-contexts { margin-top:.4rem; margin-right:.5rem; }
 /* issue #5: the shared modal (modal.js). A centred dialog on wide screens, a full-screen sheet on phones. */
 body.modal-open { overflow:hidden; }
-.modal-backdrop { position:fixed; inset:0; z-index:50; background:rgba(1,4,9,.78); display:flex; align-items:flex-start; justify-content:center; padding:4vh 1rem; overflow-y:auto; }
-.modal { background:var(--panel); border:1px solid var(--green); border-radius:6px; width:min(46rem,100%); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 0 0 1px #000, 0 12px 40px rgba(0,0,0,.6); }
+.modal-backdrop { position:fixed; inset:0; z-index:50; background:var(--backdrop); display:flex; align-items:flex-start; justify-content:center; padding:4vh 1rem; overflow-y:auto; }
+.modal { background:var(--panel); border:1px solid var(--green); border-radius:6px; width:min(46rem,100%); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 0 0 1px var(--line), 0 12px 40px var(--shadow); }
 .modal-wide { width:min(72rem,100%); }
 .modal-small { width:min(30rem,100%); margin-top:12vh; }
 .modal-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.6rem 1rem; border-bottom:1px solid var(--line); }
@@ -115,8 +120,8 @@ body.modal-open { overflow:hidden; }
 .modal-body > section { margin:0; }
 .modal-foot { padding:.6rem 1rem; border-top:1px solid var(--line); }
 .modal-actions { display:flex; justify-content:flex-end; gap:.6rem; margin:1rem 0 0; }
-button.danger { color:#fff; background:#7a1f1f; border-color:var(--red); }
-button.primary { color:#04210d; background:var(--green); }
+button.danger { color:var(--fg); background:var(--danger-bg); border-color:var(--red); }
+button.primary { color:var(--on-accent); background:var(--green); }
 .modal :focus-visible, button:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
 .modal pre.mirror { max-width:100%; }
 @media (max-width:640px) {
@@ -179,6 +184,15 @@ details.menu > summary { list-style:none; cursor:pointer; padding:.3rem .6rem; b
 details.menu > summary::-webkit-details-marker { display:none; }
 details.menu > summary::after { content:" \25BE"; }
 details.menu[open] > summary { color:var(--green); border-color:var(--green); }
-.menu-list { position:absolute; right:0; top:calc(100% + .2rem); z-index:20; display:flex; flex-direction:column; gap:.25rem; min-width:9rem; padding:.4rem; background:var(--panel, #12161c); border:1px solid var(--line); box-shadow:0 6px 18px rgba(0,0,0,.5); }
+.menu-list { position:absolute; right:0; top:calc(100% + .2rem); z-index:20; display:flex; flex-direction:column; gap:.25rem; min-width:9rem; padding:.4rem; background:var(--panel, #12161c); border:1px solid var(--line); box-shadow:0 6px 18px var(--shadow); }
 .menu-list button { text-align:left; white-space:nowrap; }
 .menu-list button.danger { color:var(--red); border-color:rgba(255,82,82,.5); }
+
+/* issue #10: the browser view of a dashboard (read-only text mirror) */
+body.view main { max-width:none; padding:.4rem; }
+.view-bar { display:flex; flex-wrap:wrap; gap:.4rem 1rem; align-items:center; margin:0 0 .4rem; }
+.view-bar label { margin:0; display:inline-flex; align-items:center; gap:.4rem; }
+.view-bar select { width:auto; margin:0; display:inline-block; }
+#view-fit { overflow:hidden; display:flex; justify-content:center; align-items:flex-start; }
+#view-screen { display:block; width:max-content; max-width:none; padding:0; border:0; overflow:hidden; line-height:1.2; font-size:12px; }
+#view-meter { position:absolute; padding:0; border:0; margin:0; width:max-content; visibility:hidden; font-size:12px; line-height:1.2; white-space:pre; }

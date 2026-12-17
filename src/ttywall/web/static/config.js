@@ -83,6 +83,7 @@
       pre.appendChild(document.createTextNode('\n'));
     });
   }
+  window.TTYDraw = { drawRuns: drawRuns };  // view.js (issue #10) draws the same runs
   function fillSelect(sel, opts, value) {
     sel.textContent = '';
     opts.forEach(function (o) {
@@ -784,13 +785,19 @@
       var o = layout.themes.map(function (t) { return { value: t.id, label: t.id + (t.builtin ? '' : ' (custom)') }; });
       return withEmpty ? [{ value: '', label: '(server default)' }].concat(o) : o;
     }
+    // issue #10: the read-only browser view, in a new tab
+    function openLink(kind, name) {
+      var a = el('a', { href: 'view?' + kind + '=' + encodeURIComponent(name), target: '_blank', rel: 'noopener', 'class': 'button', text: 'Open' });
+      a.setAttribute('aria-label', 'Open ' + name + ' in a new tab');
+      return a;
+    }
     function renderDashList() {
       var tb = $('dashboards').querySelector('tbody'); tb.textContent = '';
       layout.dashboards.forEach(function (o) {
         var d = o.doc;
         tb.appendChild(tr([o.id + lockNote(o), (d.pages || []).join(', '), d.every ? d.every + ' s' : 'no rotation',
           d.hold_on_problem === false ? 'no' : 'yes', d.theme || '-',
-          el('span', {}, [btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]));
+          el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]));
       });
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
     }
@@ -850,7 +857,7 @@
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
         tb.appendChild(tr([o.id + lockNote(o), (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length,
-          el('span', {}, [btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
+          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
       });
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
     }

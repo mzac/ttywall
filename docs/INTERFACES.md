@@ -780,7 +780,10 @@ Design: architecture.md sections 9 (M11) and 17.
 - **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the
   bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes|widgets`,
   `GET /schedules/status` (the "why" table), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
-  `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `api_displays` adds the commands `dashboard`, `theme`,
+  `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
+  user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
+  browser to rotate; the HTML page `/view` (`web/static/view.js`) polls it every 2 s and picks cols/rows that fit the window. Light/dark mode (issue #9):
+  CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']`, else `prefers-color-scheme`. `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
 - **Page editor** (issues #6, #15): `Dashboards > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet

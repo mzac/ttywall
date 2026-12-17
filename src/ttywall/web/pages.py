@@ -208,6 +208,16 @@ async def dashboards_page(request: web.Request) -> web.Response:
     return render(request, "dashboards.html", title="Dashboards", page="dashboards", data=data)
 
 
+@require("read")
+async def view_page(request: web.Request) -> web.Response:
+    """Issue #10: a read-only, auto-refreshing view of a dashboard or page (the text mirror, in its own tab)."""
+    cfg = request.app[CTX].config_getter()
+    dash, page = request.query.get("dashboard", ""), request.query.get("page", "")
+    if dash and dash not in cfg.dashboards or page and page not in cfg.pages or not (dash or page):
+        raise web.HTTPNotFound(text="no such dashboard or page")
+    return render(request, "view.html", title=dash or page, page="view", dash=dash, pg=page, themes=cfg.theme_names())
+
+
 @require("admin")
 async def themes_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -363,6 +373,7 @@ def add_routes(app: web.Application) -> None:
     g("/displays", displays_page)
     g("/pages", pages_page)
     g("/dashboards", dashboards_page)
+    g("/view", view_page)
     g("/themes", themes_page)
     g("/schedules", schedules_page)
     g("/alerts", alerts_page)
