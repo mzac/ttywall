@@ -1207,6 +1207,11 @@ class KeyParser:
     def feed(self, data: bytes) -> list[str]:
         out: list[str] = []
         for b in data:
+            if self._seq is not None and b == 0x1B:
+                # an ESC inside an unfinished sequence starts a new one: the broken one is dropped whole, its
+                # tail never read as printable keys ("ESC [ 1 ESC [ A" is one Up, not "A")
+                self._seq = bytearray()
+                continue
             if self._seq is not None:
                 self._seq.append(b)
                 r = self._step()
@@ -2221,8 +2226,16 @@ class Client:
 
     def close_graphics(self) -> None:
         if self.gfx is not None:
+            shared = self.vt_lock is not None and self.vt_lock is self.gfx.vt
             self.gfx.close()
             self.gfx = None
+            if shared:
+                # the picture's VT_PROCESS mode carried the keyboard lock: take the lock again on its own
+                self.vt_lock = None
+                try:
+                    self.setup_vt_lock()
+                except Exception as e:  # noqa: BLE001 - no loop (atexit) or no VT: switching stays allowed
+                    sys.stderr.write(f"VT lock not available: {e}\n")
 
     async def _on_graphics(self, ftype: bytes, payload: bytes) -> None:
         gfx = self.gfx
@@ -2671,15 +2684,18 @@ class Client:
             vt.refuse = False
             vt.unwatch()
 
-    def start_keys(self) -> None:
-        """Read the keyboard on the event loop (replaces the 0.5 s drain): bytes are parsed, never forwarded."""
+    def start_keys(self) -> bool:
+        """Read the keyboard on the event loop (replaces the 0.5 s drain): bytes are parsed, never forwarded.
+        False: not reading (the caller drains the input instead)."""
         fd = getattr(self.tty, "in_fd", None)
         if fd is None or not self.s.keys:
-            return
+            return False
         try:
             asyncio.get_running_loop().add_reader(fd, self._readable)
-        except (OSError, NotImplementedError, ValueError):
-            fd = None
+        except (OSError, NotImplementedError, ValueError) as e:
+            sys.stderr.write(f"keyboard not read: {e}\n")
+            return False
+        return True
 
     def stop_keys(self) -> None:
         fd = getattr(self.tty, "in_fd", None)
@@ -2753,9 +2769,7 @@ async def amain(s: Settings) -> int:
         loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
     atexit.register(client.close_graphics)  # whatever ends the process: KD_TEXT (kill -9: the Guard child)
     task = asyncio.ensure_future(client.run())
-    reading = s.keys and getattr(tty, "in_fd", None) is not None
-    if reading:
-        client.start_keys()
+    reading = client.start_keys()
     drain = None if reading else asyncio.ensure_future(_drain_loop(tty, client))
     try:
         await task

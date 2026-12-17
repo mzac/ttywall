@@ -63,6 +63,26 @@ def test_unknown_sequences_are_swallowed_to_their_final_byte(tt):
     assert p.feed(b"\x1b[1;5Ca\x1b[200~b\x1bOQc\x1bx d") == ["a", "b", "c", "space", "d"]  # Alt-x is dropped whole
 
 
+def test_an_esc_inside_an_unfinished_sequence_starts_a_new_one(tt):
+    """The tail of a broken sequence is never read as printable keys: "ESC [ 1 ESC [ A" is one Up, not "A"."""
+    known = {b"\x1b[A": "up", b"\x1b[6~": "pgdn", b"\x1bOP": "f1", b"\x1b[Z": "btab", b"\x1b[[E": "f5"}
+    for broken in (b"\x1b[", b"\x1b[1", b"\x1b[1;", b"\x1bO", b"\x1b[[", b"\x1b[?25"):
+        for seq, name in known.items():
+            p = tt.KeyParser()
+            assert p.feed(broken + seq) == [name], (broken, seq)
+            p = tt.KeyParser()  # the same, split across reads
+            assert p.feed(broken) + p.feed(seq[:1]) + p.feed(seq[1:]) == [name], (broken, seq)
+
+
+def test_every_sequence_in_the_list_yields_at_most_its_own_name(tt):
+    for s in SEQS:
+        if not s.startswith(b"\x1b") or s in (b"\x1b]0;title\x07", b"\x1bP1$r\x1b\\", b"\x1b[M !!"):
+            continue  # terminal answers (OSC, DCS, X10 mouse) are not keyboard input
+        p = tt.KeyParser()
+        got = p.feed(s) + p.timeout()
+        assert len(got) <= 1 or got == ["esc", "esc"], (s, got)
+
+
 def test_ctrl_c_is_a_key_only_in_a_window(tt):
     assert tt.KeyParser().feed(b"\x03") == []
     assert tt.KeyParser(ctrl_c=True).feed(b"a\x03") == ["a", "\x03"]
@@ -381,6 +401,36 @@ async def test_client_takes_its_own_vt_in_process_mode(tt, tmp_path, monkeypatch
     assert tt.VT_MODE.unpack(io.calls[-1][1])[0] == tt.VT_AUTO  # given back on exit
 
 
+async def test_the_lock_survives_graphics_closing_mid_run(tt, tmp_path, monkeypatch):
+    """The lock lived in the picture's VT_PROCESS mode; when graphics closes (framebuffer error) the client takes
+    the VT again on its own, so switching stays refused."""
+    io = FakeVtIoctl()
+    real = tt.Vt
+    monkeypatch.setattr(tt, "Vt", lambda fd, name: real(fd, name, ioctl=io))
+    c, _ = mk_client(tt, tmp_path)
+    shared = real(c.tty.fd, "tty1", ioctl=FakeVtIoctl())
+    closed = []
+
+    class G:
+        vt = shared
+
+        def close(self):
+            closed.append(1)
+            shared.unwatch()
+
+    shared.watch(asyncio.get_running_loop(), lambda: None, lambda: None)
+    c.gfx = G()
+    c.setup_vt_lock()
+    assert c.vt_lock is shared and shared.refuse
+    c.close_graphics()
+    try:
+        assert closed == [1] and c.gfx is None
+        assert c.vt_lock is not None and c.vt_lock is not shared and c.vt_lock.refuse and c.vt_lock.watching
+    finally:
+        c.close_vt_lock()
+    assert not shared.watching
+
+
 def test_settings_keys_and_lock_vt(tt, tmp_path):
     conf = tmp_path / "c.conf"
     conf.write_text("server = https://192.0.2.10:8443\nkeys = no\nlock_vt = no\n")
@@ -660,3 +710,34 @@ async def test_old_client_without_the_keys_capability_is_never_asked(srv, term, 
         assert row["keyboard"]["capable"] is False and row["keyboard"]["client_known"] is True
     finally:
         await stop(client, task)
+
+
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGHUP"])
+async def test_view_terminal_is_restored_on_a_signal(srv, tmp_path, tt, sig):
+    """Every way out puts the terminal back: SIGTERM (systemd, kill) and SIGHUP (the window closed) included."""
+    import signal
+    import termios
+
+    st, doc = await srv.api("POST", "displays", {"name": f"view-{sig.lower()}"})
+    key, pin = doc["api_key"], await srv.pin()
+    state = str(tmp_path / "vsig")
+    client = tt.__file__
+    subprocess.run([sys.executable, client, "--store-key", "-", "--state-dir", state, "--pin", pin], input=key.encode(),
+                   capture_output=True, timeout=20, check=True)
+    master, slave, path = pty_pair(30, 100)
+    before = termios.tcgetattr(slave)
+    proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin, "--state-dir", state],
+                            stdin=slave, stdout=slave, stderr=subprocess.DEVNULL)
+    pump = asyncio.ensure_future(keep_draining(Screen(master)))
+    try:
+        await until(lambda: not termios.tcgetattr(slave)[3] & termios.ECHO, 20, "terminal in key mode")
+        await asyncio.sleep(0.5)
+        proc.send_signal(getattr(signal, sig))
+        await asyncio.get_running_loop().run_in_executor(None, lambda: proc.wait(10))
+        assert termios.tcgetattr(slave) == before
+    finally:
+        pump.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        os.close(master)
+        os.close(slave)
