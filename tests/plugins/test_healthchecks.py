@@ -75,6 +75,9 @@ async def test_healthchecks_states(hc):
 async def test_healthchecks_tag_filter_and_test(hc):
     snap = await poll(HealthchecksPlugin(), hc, SEC, tags=["prod"])
     assert set(by_key(snap)) == {"backup"}
+    hc.checks[1]["tags"] = "c++ r&d"  # tags are sent percent-encoded, not cut or turned into spaces
+    assert set(by_key(await poll(HealthchecksPlugin(), hc, SEC, tags=["c++", "r&d"]))) == {"report"}
+    hc.checks[1]["tags"] = ""
     assert await run_test(HealthchecksPlugin(), hc, SEC) == "connected; 2 checks"
 
 

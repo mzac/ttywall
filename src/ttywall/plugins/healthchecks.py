@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import urlencode
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Plugin, Snapshot
@@ -44,7 +45,7 @@ class HealthchecksPlugin(Plugin):
     async def _checks(self, ctx: Context, tags: list[str] | None = None) -> list[Mapping[str, Any]]:
         key = ctx.secret("api_key", required=True) or ""
         base = str(ctx.config["url"]).rstrip("/")
-        query = "&".join("tag=" + t.replace("&", "").replace("#", "").replace(" ", "+") for t in (tags or []))
+        query = urlencode([("tag", t) for t in tags or []])
         async with ctx.http().get(f"{base}/api/v3/checks/" + (f"?{query}" if query else ""),
                                   headers={"X-Api-Key": key, "Accept": "application/json"}) as r:
             if r.status in (401, 403):
