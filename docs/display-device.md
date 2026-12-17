@@ -182,3 +182,11 @@ monitor: `vcgencmd display_power` does not work with KMS, and HDMI-CEC does not 
     python3 client/ttywall-tty --view --server https://127.0.0.1:18443 --state-dir .dev/view
 
 `--view` draws the display stream on your own terminal with a key issued by `ttywall config display add`. Tests: `pytest tests/client tests/installer`.
+
+## Console font preview
+
+Display settings > Console font shows a sample dashboard on the cell grid of the selected font (1:1 or 2:1), the grid each
+font gives at 1920x1080 and 1280x720, and "Compare all fonts". `GET /api/v1/fonts/<name>/preview.png?theme=<theme>`
+(read scope, cached) draws it on the server. The server has no console fonts: cell size, grid and palette are exact,
+block, line and arrow glyphs are drawn cell-exact, letters come from the bundled DejaVu Sans Mono (an approximation,
+labelled as such in the page).

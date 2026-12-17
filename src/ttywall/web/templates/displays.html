@@ -63,6 +63,11 @@
 <fieldset><legend>Console font</legend>
 <div class="now-row"><select id="assign-font" aria-label="console font"></select><button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button></div>
 <span class="field-help" id="assign-font-info"></span>
+<div class="font-preview-box" id="font-preview-box" hidden>
+<div class="now-row"><label>Zoom <select id="font-zoom" aria-label="preview zoom"><option value="1">1:1</option><option value="2">2:1</option></select></label><button type="button" id="font-compare">Compare all fonts</button></div>
+<div class="font-preview-wrap"><img id="font-preview" alt="Sample of the selected console font: header, problem rows, box borders and block glyphs" width="1" height="1"></div>
+<span class="field-help" id="font-preview-note"></span>
+</div>
 </fieldset>
 <fieldset id="assign-gfx"><legend>Graphics (an option: text is the default)</legend>
 <div class="grid2">

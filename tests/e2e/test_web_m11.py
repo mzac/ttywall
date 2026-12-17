@@ -256,6 +256,29 @@ def _run(br, server) -> None:
         assert any("Uni2-Terminus24x12 -> 160x45" in o for o in opts) and any("Uni2-Terminus32x16 -> 120x33" in o for o in opts)
         pg.select_option("#assign-dashboard", "ops"); pg.select_option("#assign-theme", "mine")
         pg.select_option("#assign-font", "Uni2-Terminus24x12")
+        def until(js, tries=50):  # the page's CSP forbids wait_for_function's eval, so poll with evaluate
+            for _ in range(tries):
+                if pg.evaluate(js):
+                    return
+                time.sleep(0.1)
+            raise AssertionError(js)
+        until("document.getElementById('font-preview').naturalWidth > 0")
+        w1 = pg.evaluate("document.getElementById('font-preview').naturalWidth")
+        assert pg.evaluate("document.getElementById('font-preview').getBoundingClientRect().width") == w1
+        shot(pg, "displays-font-preview")
+        pg.select_option("#assign-font", "Uni2-Terminus32x16")  # choosing another font changes the sample
+        until("document.getElementById('font-preview').naturalWidth > %d" % w1)
+        pg.select_option("#font-zoom", "2")
+        until("document.getElementById('font-preview').getBoundingClientRect().width == 2 * document.getElementById('font-preview').naturalWidth")
+        pg.click("#font-compare")
+        pg.wait_for_selector(".font-compare figure")
+        assert pg.locator(".font-compare figure").count() >= 2
+        until("[...document.querySelectorAll('.font-compare img')].every(i => i.complete && i.naturalWidth > 0)")
+        assert "120x33" in pg.inner_text(".font-compare") or "x33" in pg.inner_text(".font-compare")
+        shot(pg, "displays-font-compare")
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector(".font-compare", state="detached")
+        pg.select_option("#assign-font", "Uni2-Terminus24x12")
         assert pg.evaluate(UNLABELLED) == []
         shot(pg, "displays-assign")
         with pg.expect_navigation():

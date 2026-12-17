@@ -19,6 +19,7 @@ from aiohttp import web
 from ttywall.config import ConfigError
 from ttywall.core import pagelayout as PL
 from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
+from ttywall.render import fontpreview as FP
 from ttywall.render import themes as T
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
@@ -474,9 +475,28 @@ def font_options(hello: dict[str, Any], status: dict[str, Any], cols: int | None
     opts = []
     for f in fonts:
         g = grid_for_font(pixels, f) if pixels else None
-        opts.append({"file": f, "cell": list(font_cell(f) or []) or None, "grid": list(g) if g else None})
+        opts.append({"file": f, "cell": list(font_cell(f) or []) or None, "grid": list(g) if g else None,
+                     "grids": FP.grids(font_cell(f) or FP.DEFAULT_CELL)})
     return {"current": current, "options": opts, "pixels": list(pixels) if pixels else None, "assumed": assumed,
             "can_change": "font" in (hello.get("caps") or [])}
+
+
+@require("read")
+async def font_preview(request: web.Request) -> web.Response:
+    """Issue #146: a sample dashboard drawn on the cell grid of a console font, as a PNG (``?theme=NAME``)."""
+    ctx = request.app[CTX]
+    name = request.match_info["name"]
+    cell = font_cell(name) if FONT_NAME.match(name) else None
+    if cell is None:
+        raise ApiError(404, "not_found", "no such console font")
+    theme = T.resolve(request.query.get("theme") or None, ctx.config_getter().themes)
+    try:
+        png = FP.render_png(name, theme)
+    except ImportError:
+        raise ApiError(503, "unavailable", "previews need Pillow") from None
+    return web.Response(body=png, content_type="image/png", headers={
+        "Cache-Control": "private, max-age=3600", "X-Preview": "approximation; letters from DejaVu Sans Mono",
+        "X-Cell": f"{cell[0]}x{cell[1]}", "X-Sample-Grid": f"{FP.SAMPLE_COLS}x{FP.SAMPLE_ROWS}"})
 
 
 def add_routes(app: web.Application, prefix: str) -> None:
@@ -495,6 +515,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_delete(prefix + "/schedules/{id}", _delete("schedules"))
     r.add_get(prefix + "/schedules/status", schedules_status)
     r.add_get(prefix + "/widgets", widgets_list)
+    r.add_get(prefix + "/fonts/{name}/preview.png", font_preview)
     r.add_get(prefix + "/view", view)
     r.add_post(prefix + "/pages/preview", preview)
     r.add_post(prefix + "/pages/layout", layout_op)

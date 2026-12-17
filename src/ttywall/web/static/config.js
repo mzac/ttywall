@@ -1880,6 +1880,33 @@
       if (ev.key !== 'Escape') return;
       document.querySelectorAll('#displays details.menu[open]').forEach(function (m) { m.open = false; m.querySelector('summary').focus(); });
     });
+    // issue #146: a sample drawn on the cell grid of each font (letters approximated with DejaVu Sans Mono on the server)
+    var fontOpts = [];
+    function previewUrl(f) { return 'api/v1/fonts/' + encodeURIComponent(f) + '/preview.png?theme=' + encodeURIComponent($('assign-theme').value || ''); }
+    function gridText(f) { var g = f.grids || {}; return Object.keys(g).map(function (k) { return k + ': ' + g[k][0] + 'x' + g[k][1]; }).join(', '); }
+    function showPreview() {
+      var f = $('assign-font').value, box = $('font-preview-box'), img = $('font-preview');
+      var o = fontOpts.filter(function (x) { return x.file === f; })[0];
+      box.hidden = !fontOpts.length; $('font-compare').hidden = !fontOpts.length;
+      if (!f || !o) { img.hidden = true; $('font-preview-note').textContent = fontOpts.length ? 'Choose a font to see a sample.' : ''; return; }
+      img.hidden = false; img.alt = 'Sample of console font ' + f;
+      img.onload = function () { var z = Number($('font-zoom').value); img.style.width = img.naturalWidth * z + 'px'; img.style.height = img.naturalHeight * z + 'px'; };
+      img.src = previewUrl(f);
+      $('font-preview-note').textContent = visible('Cells ' + (o.cell ? o.cell[0] + 'x' + o.cell[1] : '?') + ' px, grid at ' + gridText(o) + '. Approximation: the cell size, grid and colours are exact, the letter shapes are drawn with DejaVu Sans Mono, not this font.');
+    }
+    $('assign-font').addEventListener('change', showPreview);
+    $('assign-theme').addEventListener('change', showPreview);
+    $('font-zoom').addEventListener('change', function () { var img = $('font-preview'); if (img.naturalWidth) { var z = Number(this.value); img.style.width = img.naturalWidth * z + 'px'; img.style.height = img.naturalHeight * z + 'px'; } });
+    $('font-compare').addEventListener('click', function () {
+      var grid = el('div', { class: 'font-compare' });
+      fontOpts.forEach(function (o) {
+        var img = el('img', { src: previewUrl(o.file), alt: 'Sample of ' + o.file });
+        grid.appendChild(el('figure', {}, [img, el('figcaption', { text: o.file + (o.cell ? ' (' + o.cell[0] + 'x' + o.cell[1] + ' px)' : '') + ' - ' + gridText(o) })]));
+      });
+      var foot = el('div', {}, [el('button', { type: 'button', text: 'Close' })]);
+      var m = M.open({ title: 'Console fonts compared', body: grid, footer: foot, wide: true, dirty: function () { return false; } });
+      foot.querySelector('button').addEventListener('click', function () { M.close(m, true); });
+    });
     $('font-try').addEventListener('click', function () {
       var f = $('assign-font').value;
       if (!f) { $('assign-font-info').textContent = 'choose a font first'; return; }
@@ -1913,6 +1940,7 @@
         var fo = info.fonts || { options: [] }, fopts = [{ value: '', label: '(leave the device\'s font)' }];
         fo.options.forEach(function (f) { fopts.push({ value: f.file, label: f.file + (f.grid ? ' -> ' + f.grid[0] + 'x' + f.grid[1] : '') }); });
         fillSelect($('assign-font'), fopts, info.font || '');
+        fontOpts = fo.options; showPreview();
         $('assign-font').disabled = !fo.can_change && !info.font;
         $('font-try').disabled = !fo.can_change || !info.connected;
         $('font-try').title = info.connected ? 'show this font on the display for 10 seconds, then go back' : 'the display is not connected';
