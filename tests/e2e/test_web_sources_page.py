@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 from tests.e2e.test_web_theme_view import PW  # noqa: E402
-NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo"]
+NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo", "node10", "node2"]
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +79,8 @@ def test_sources_sorted_filtered_remembered(base, size, request):
         try:
             ctx, pg = login(br, base, size)
             pg.goto(base + "sources")
-            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "zulu"]
+            # case-insensitive, natural order: node2 before node10
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "zulu"]
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "ascending"
             shot(pg, f"sources-default-{tag}")
             # click reverses, keyboard (Enter on the focused header button) sorts by another column
@@ -89,7 +90,10 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             pg.keyboard.press("Enter")
             assert pg.get_attribute("th[data-sort=state]", "aria-sort") == "ascending"
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "none"
-            assert order(pg)[0] == "node-clock"  # "disabled" sorts before the running states
+            assert order(pg)[0] == "node-clock"  # by meaning: "disabled" before "fresh"
+            pg.click("th[data-sort=state] button")
+            assert order(pg)[-1] == "node-clock"
+            pg.click("th[data-sort=state] button")
             # filter by name, type and state
             pg.fill("#src-filter", "selftest")
             assert order(pg) == ["alpha"]
@@ -97,6 +101,8 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             assert order(pg) == ["node-clock"]
             pg.fill("#src-filter", "nothing like this")
             assert order(pg) == [] and pg.is_visible("#src-none")
+            pg.click("#src-clear")
+            assert len(order(pg)) == len(NAMES) and pg.input_value("#src-filter") == ""
             pg.fill("#src-filter", "o")
             shot(pg, f"sources-filter-{tag}")
             # remembered after a reload
@@ -104,9 +110,15 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             pg.reload()
             assert pg.get_attribute("th[data-sort=state]", "aria-sort") == "ascending"
             assert pg.input_value("#src-filter") == "clock"
+            assert "sort=state" in pg.evaluate("location.hash") and "q=clock" in pg.evaluate("location.hash")
+            # a link with the view in the hash wins over the remembered one
+            pg.goto(base + "sources#sort=id&dir=descending&q=node")
+            assert order(pg) == ["node10", "node2", "node-clock"]
+            assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "descending"
             pg.fill("#src-filter", "")
             pg.click("th[data-sort=id] button")
-            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "zulu"]
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "zulu"]
+            assert pg.evaluate("location.hash") == ""
             assert pg.errors == []
             ctx.close()
         finally:

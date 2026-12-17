@@ -47,3 +47,34 @@ async def test_import_removing_used_source_fails_dry_run(wenv):  # noqa: F811
     assert r.status == 409
     assert (await r.json())["error"]["code"] == "in_use"
     assert e.settings.get_object("plugins", "clk") is not None
+
+
+class _Row:
+    def __init__(self, oid, doc):
+        self.id, self.doc = oid, doc
+
+
+class _Store:
+    def __init__(self, plugins, pages, sections):
+        self._o = {"plugins": [_Row(i, {"id": i, "type": t}) for i, t in plugins], "dashboards": [],
+                   "pages": [_Row(i, d) for i, d in pages.items()]}
+        self._s = sections
+
+    def list_objects(self, kind, *, only_enabled=False):
+        return self._o[kind]
+
+    def get_section(self, name):
+        return (self._s[name], "ui") if name in self._s else None
+
+
+def test_refs_graphics_default_source_and_alert_overrides():
+    from ttywall.settings.refs import source_refs
+
+    st = _Store([("planes", "adsb"), ("planes2", "adsb")],
+                {"radar": {"title": "Radar", "graphics": {"scene": "radar"}, "boxes": []}},
+                {"problems": {"sources": {"planes2": {"never_flash": True}}},
+                 "rules": [{"match": {"source": "plane*"}, "cap": "warn"}]})
+    r = source_refs(st, "planes")  # the radar page draws the first adsb source when it names none
+    assert [x["kind"] for x in r] == ["page"] and "first ADS-B source" in r[0]["text"]
+    r = source_refs(st, "planes2")  # not the default; a glob rule is not a reference to one source
+    assert [(x["kind"], x["link"]) for x in r] == [("alert", "/alerts#overrides")]

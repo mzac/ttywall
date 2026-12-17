@@ -25,6 +25,10 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
     "id": ..., "box": ..., "text": ..., "link": ...}``."""
     out: list[dict[str, Any]] = []
     used_pages: set[str] = set()
+    # a radar page without ``graphics.source`` draws the first adsb source (transport/viewers.py graphics_spec)
+    adsb = [r.id for r in store.list_objects("plugins", only_enabled=True)
+            if isinstance(r.doc, dict) and r.doc.get("type") == "adsb"]
+    default_adsb = adsb[0] if adsb else None
     for row in store.list_objects("pages"):
         doc = row.doc if isinstance(row.doc, dict) else {}
         label = f'page "{doc.get("title") or row.id}"' if doc.get("title") and doc.get("title") != row.id else f'page "{row.id}"'
@@ -36,9 +40,10 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
                             "text": f"{label}, {what}", "link": "/displays#pages"})
                 used_pages.add(row.id)
         g = doc.get("graphics")
-        if isinstance(g, dict) and g.get("source") == sid:
+        if isinstance(g, dict) and (g.get("source") or default_adsb) == sid:
+            what = "graphics source" if g.get("source") else "graphics (first ADS-B source, the default)"
             out.append({"kind": "page", "id": row.id, "box": "", "widget": "graphics",
-                        "text": f"{label}, graphics source", "link": "/displays#pages"})
+                        "text": f"{label}, {what}", "link": "/displays#pages"})
             used_pages.add(row.id)
     for row in store.list_objects("dashboards"):
         pages = row.doc.get("pages") if isinstance(row.doc, dict) else None
@@ -50,10 +55,10 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
     for i, r in enumerate(rules[0] if rules and isinstance(rules[0], list) else []):
         if isinstance(r, dict) and isinstance(r.get("match"), dict) and r["match"].get("source") == sid:
             out.append({"kind": "rule", "id": str(i + 1), "box": "", "widget": "",
-                        "text": f"alert rule {i + 1} ({r.get('action') or 'rule'} for source {sid})", "link": "/alerts"})
+                        "text": f"alert rule {i + 1} ({r.get('action') or 'rule'} for source {sid})", "link": "/alerts#rules"})
     prob = store.get_section("problems")
     srcs = prob[0].get("sources") if prob and isinstance(prob[0], dict) else None
     if isinstance(srcs, dict) and sid in srcs:
         out.append({"kind": "alert", "id": sid, "box": "", "widget": "",
-                    "text": f"alert override for source {sid}", "link": "/alerts"})
+                    "text": f"alert override for source {sid}", "link": "/alerts#overrides"})
     return out
