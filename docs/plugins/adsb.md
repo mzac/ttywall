@@ -44,9 +44,11 @@ The FR24 Receiver (web interface "FR24 Receiver", firmware 2.x) has no `aircraft
 | `username` | the user name of the box's web interface (from its sticker or setup sheet) |
 | `password` (secret) | its password: write-only in the web interface, `password_file:` / `password_env:` in a bootstrap file |
 
-The box asks for HTTP Digest authentication (SHA-256 with `userhash`; MD5 and Basic are understood too). The same
-`username` and `password` also work for an `aircraft_json` decoder behind a login. Wrong credentials make the source
-`auth_failed`.
+The box asks for HTTP Digest authentication (RFC 7616: SHA-256 with `userhash`, `qop=auth`; MD5 is understood too).
+Digest never sends the password, only a hash; the nonce is reused with a counting `nc` and renewed when the box says it
+is stale (or answers a kept nonce with a plain 401). Basic authentication sends the password in clear, so ttywall
+answers it only over `https`. The same `username` and `password` also work for an `aircraft_json` decoder behind a
+login. Wrong credentials make the source `auth_failed`; requests that carry a login do not follow redirects.
 
 What is read, all with `GET` (the plugin never calls `systemctl.php`, `settings.php` or anything that changes the
 box; the box has a reboot button, ttywall cannot press it):
@@ -98,7 +100,7 @@ longitude 0 and made-up callsigns, hexes and registrations.
 |---|---|---|---|
 | `url` * | string (uri) |  | **Receiver URL.** aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the Flightradar24 receiver box, e.g. http://192.0.2.10 |
 | `input` | `aircraft_json` / `fr24_receiver` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder. fr24_receiver: a Flightradar24 receiver box (firmware 2.x, port 80, needs username and password) |
-| `username` | string |  | **Username.** For HTTP Digest/Basic authentication when the receiver asks for it (the FR24 box always does); the password is a write-only secret |
+| `username` | string |  | **Username.** For HTTP Digest authentication (Basic only over https) when the receiver asks for it (the FR24 box always does); the password is a write-only secret |
 | `units` | `aviation` / `metric` | `"aviation"` | **Units.** aviation: feet, knots, nautical miles; metric: metres, km/h, km |
 | `fr24feed_url` | string (uri) |  | **Flightradar24 feeder URL.** Optional, e.g. http://192.0.2.10:8754: reads monitor.json for the feeder's health only |
 | `max_range` | number |  | **Ignore aircraft beyond.** Distance in nm (aviation) or km (metric); 0 keeps everything |
@@ -125,7 +127,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `location` | Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
-| `password` | Password for HTTP Digest/Basic authentication (FR24 receiver box, or a decoder behind a login) | `password_file: /path` or `password_env: VARIABLE` |
+| `password` | Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind a login) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Use `ca_file` or `fingerprint` for a decoder behind an internal certificate authority.

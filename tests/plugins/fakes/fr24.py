@@ -53,7 +53,8 @@ class FakeFr24(FakeBase):
         super().__init__()
         self.algorithm, self.userhash, self.qop = algorithm, userhash, qop
         self.nonce_n = 0
-        self.nonce = self._new_nonce()
+        self.nonces: set[str] = set()  # every challenge hands out a new nonce; all stay valid until forget_nonces()
+        self.nonce = ""
         self.password = PASSWORD
         self.auth_required = True
         self.expire_next = False  # answer the next authorised request 401 stale=true with a new nonce
@@ -63,19 +64,28 @@ class FakeFr24(FakeBase):
         self.page = status_page()
         self.unauthorised = 0
         self.authorised = 0
+        self.stale_flag = True  # False: an unknown nonce gets a plain 401 without stale=true (some servers do that)
+        self.last_nc: dict[str, int] = {}  # nonce -> highest nc seen: a repeated nc is a replay and refused
+        self.auth_headers: list[str] = []
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and not re.search(r"systemctl\.php|settings\.php", path)
 
     def _new_nonce(self) -> str:
         self.nonce_n += 1
-        return f"nonce{self.nonce_n:04d}abcdef"
+        self.nonce = f"nonce{self.nonce_n:04d}abcdef"
+        self.nonces.add(self.nonce)
+        return self.nonce
+
+    def forget_nonces(self) -> None:
+        """Every nonce handed out so far expires (server restart, nonce lifetime over)."""
+        self.nonces.clear()
 
     def _h(self, s: str) -> str:
         return (hashlib.sha256 if self.algorithm == "SHA-256" else hashlib.md5)(s.encode()).hexdigest()
 
     def challenge(self, stale: bool = False) -> web.Response:
-        v = f'Digest realm="{REALM}", nonce="{self.nonce}", algorithm={self.algorithm}'
+        v = f'Digest realm="{REALM}", nonce="{self._new_nonce()}", algorithm={self.algorithm}'
         if self.qop:
             v += ', qop="auth"'
         if self.userhash:
@@ -87,10 +97,13 @@ class FakeFr24(FakeBase):
     def check(self, request: web.Request) -> str | None:
         """None when authorised, else why not."""
         h = request.headers.get("Authorization", "")
+        if h:
+            self.auth_headers.append(h)
         if not h.lower().startswith("digest "):
             return "none"
         p = {k.lower(): (q or v) for k, q, v in re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,]*))', h[7:])}
-        if p.get("nonce") != self.nonce:
+        nonce = p.get("nonce", "")
+        if nonce not in self.nonces:
             return "stale"
         user = self._h(f"{USER}:{REALM}") if self.userhash else USER
         if p.get("username") != user or p.get("realm") != REALM:
@@ -102,20 +115,27 @@ class FakeFr24(FakeBase):
         ha1 = self._h(f"{USER}:{REALM}:{self.password}")
         ha2 = self._h(f"{request.method}:{p['uri']}")
         if self.qop:
-            want = self._h(f"{ha1}:{self.nonce}:{p.get('nc')}:{p.get('cnonce')}:auth:{ha2}")
+            want = self._h(f"{ha1}:{nonce}:{p.get('nc')}:{p.get('cnonce')}:auth:{ha2}")
         else:
-            want = self._h(f"{ha1}:{self.nonce}:{ha2}")
-        return None if p.get("response") == want else "bad"
+            want = self._h(f"{ha1}:{nonce}:{ha2}")
+        if p.get("response") != want:
+            return "bad"
+        if self.qop:
+            nc = int(p.get("nc") or "0", 16)
+            if nc <= self.last_nc.get(nonce, 0):
+                return "bad"  # replayed or not counting
+            self.last_nc[nonce] = nc
+        return None
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if self.auth_required:
             why = self.check(request)
             if why is not None:
                 self.unauthorised += 1
-                return self.challenge(stale=why == "stale")
+                return self.challenge(stale=why == "stale" and self.stale_flag)
             if self.expire_next:
                 self.expire_next = False
-                self.nonce = self._new_nonce()
+                self.forget_nonces()
                 return self.challenge(stale=True)
         self.authorised += 1
         path = request.path

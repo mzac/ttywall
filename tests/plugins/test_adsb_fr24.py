@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 
 import pytest
 
@@ -69,6 +71,18 @@ def test_parser_sparse_arrays_and_missing_position():
     assert parse_flights_js('fr24_callback({"A1":[,1,,]});')["A1"] == [None, 1, None, None]
     assert parse_flights_js(' fr24_callback( {} ) ;') == {}
     assert parse_flights_js('{"A1":["x,,y",,"a\\"[,]"]}')["A1"] == ["x,,y", None, 'a"[,]']
+    assert parse_flights_js('fr24_callback({"A1":[], "A2":[ , 1 ,\n],});') == {"A1": [], "A2": [None, 1, None]}
+
+
+def test_parsers_stay_fast_on_hostile_input():
+    t = time.monotonic()
+    for bad in ("," * 2_000_000, "{" + '"' * 2_000_000 + "}", "{" + "[," * 500_000 + "}"):
+        with pytest.raises(ValueError):
+            parse_flights_js(bad)
+    for page in ("<script" * 80_000, "<" * 500_000, "<style>x</style>" * 30_000, "GPS " * 100_000):
+        parse_status(page)
+    assert time.monotonic() - t < 10
+    assert parse_status("<SCRIPT>FR24 feeding NO</script >FR24 feeding YES") == {"feeding": True}
 
 
 @pytest.mark.parametrize("bad", ["", "garbage", "fr24_callback(", "fr24_callback([1,2]);", "{{{{", "fr24_callback({\"a\":});",
@@ -149,29 +163,88 @@ async def test_stale_nonce_is_renewed(fake, run):
     fake.expire_next = True
     snap = await r.tick()
     assert snap.facts["count"] == 5
-    fake.nonce = fake._new_nonce()  # server restarted: the old nonce is unknown
+    fake.forget_nonces()  # server restarted: the old nonce is unknown
     assert (await r.tick()).facts["count"] == 5
 
 
-async def test_basic_fallback():
+def _basic_fake():
+    import base64
     from aiohttp import web
     from tests.plugins.fakes.base import FakeBase
 
     class Basic(FakeBase):
         async def handle(self, request):
-            import base64
             if request.headers.get("Authorization") != "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode():
                 return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="x"'})
             return web.Response(text=flights_js())
 
-    b = Basic()
-    await b.start()
+    return Basic()
+
+
+async def test_basic_only_over_https(tmp_path):
+    from tests.plugins.fakes.base import self_signed
+
+    b = _basic_fake()
+    await b.start()  # plain http: the password would travel in clear, so it is never sent
     h = Harness(AdsbPlugin(), {"url": b.url, "input": "fr24_receiver", "username": USER}, {"password": PASSWORD})
+    try:
+        with pytest.raises(AuthError, match="only over https"):
+            await h.plugin.poll(h.ctx)
+        assert [r for r in b.requests] == [("GET", "/flights.js")]
+    finally:
+        await h.sessions.close()
+        await b.stop()
+    ctx, ca = self_signed(tmp_path)
+    b = _basic_fake()
+    await b.start(ssl_context=ctx)
+    h = Harness(AdsbPlugin(), {"url": b.url, "input": "fr24_receiver", "username": USER, "ca_file": str(ca)},
+                {"password": PASSWORD})
     try:
         assert (await h.plugin.poll(h.ctx)).facts["count"] == 5
     finally:
         await h.sessions.close()
         await b.stop()
+
+
+async def test_expired_nonce_without_stale_flag_is_renewed_once(fake, run):
+    """Some servers answer an expired nonce with a plain 401: a kept nonce gets one fresh challenge, not auth_failed."""
+    fake.stale_flag = False
+    r = run()
+    await r.poll()
+    fake.forget_nonces()
+    assert (await r.tick()).facts["count"] == 5
+    fake.password = "changed-on-the-box"  # a fresh challenge that fails again is a real login failure
+    fake.forget_nonces()
+    with pytest.raises(AuthError, match="rejected"):
+        await r.tick()
+
+
+async def test_nc_counts_and_the_password_never_travels(fake, run):
+    r = run()
+    for _ in range(4):
+        await r.tick()
+    ncs = [int(re.search(r"nc=([0-9a-f]{8})", h).group(1), 16) for h in fake.auth_headers]
+    assert ncs == list(range(1, len(ncs) + 1)) and len(ncs) >= 6  # one nonce, counting, never repeated
+    for h in fake.auth_headers:
+        assert h.startswith("Digest ") and PASSWORD not in h and USER not in h  # userhash hides the name too
+        assert 'username="' in h and "userhash=true" in h and "qop=auth" in h
+    assert fake.violations == []
+
+
+def test_same_nonce_keeps_counting():
+    d = Digest("u", "p")
+    ch = ['Digest realm="r", nonce="n1", qop="auth", algorithm=SHA-256']
+    d.accept(ch)
+    d.header("GET", "/")
+    d.accept(ch)  # the same nonce again (a 401 without stale): nc must not restart at 1
+    assert "nc=00000002" in d.header("GET", "/")
+    d.accept(['Digest realm="r", nonce="n2", qop="auth", algorithm=SHA-256'])
+    assert "nc=00000001" in d.header("GET", "/")
+
+
+def test_challenge_quoted_escapes_and_combined_header():
+    chs = parse_challenges(['Basic realm="b", Digest realm="a\\"b", nonce="n\\x", algorithm=MD5, qop="auth"'])
+    assert chs and chs[0]["realm"] == 'a"b' and chs[0]["nonce"] == "nx"
 
 
 async def test_aircraft_json_behind_digest():
@@ -377,4 +450,5 @@ async def test_radar_without_a_position_shows_the_note_and_no_target():
     w = AdsbPlugin.widgets["radar"]({})
     assert "set a location or use a receiver with GPS" in render(w, v, 120, 40, LINUX_BLOCKS)
     check_golden("adsb_fr24_radar_nopos", w, v)
+    assert "set a location or use a receiver" in render(w, v, 40, 8, LINUX_BLOCKS)  # compact list fallback
     assert "0.2468" not in render(w, v, 120, 40, LINUX_BLOCKS)

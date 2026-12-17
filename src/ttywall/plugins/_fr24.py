@@ -27,7 +27,8 @@ def parse_challenges(headers: list[str]) -> list[dict[str, str]]:
         for part in re.split(r"(?i)(?:^|,\s*)(?=digest\s)", h):
             if not part.strip().lower().startswith("digest"):
                 continue
-            ch = {k.lower(): q or v for k, q, v in _PARAM.findall(part[6:])}
+            body = part.strip()[6:]
+            ch = {k.lower(): re.sub(r"\\(.)", r"\1", q) if q else v for k, q, v in _PARAM.findall(body)}
             if ch.get("nonce") and ch.get("algorithm", "MD5").upper() in _HASHES:
                 out.append(ch)
     out.sort(key=lambda c: 0 if c.get("algorithm", "MD5").upper().startswith("SHA-256") else 1)
@@ -47,7 +48,10 @@ class Digest:
         chs = parse_challenges(headers)
         if not chs:
             return False
-        self.ch, self.nc = chs[0], 0
+        same = self.ch is not None and self.ch.get("nonce") == chs[0]["nonce"]
+        self.ch = chs[0]
+        if not same:
+            self.nc = 0  # a new nonce starts counting at 1; the same nonce keeps counting (no replayed nc)
         return True
 
     @property
@@ -97,33 +101,14 @@ class Digest:
 # ---- flights.js -----------------------------------------------------------------------------------------------
 
 
+_SLOTS = re.compile(r'(?P<s>"(?:[^"\\]|\\.)*")|(?P<e>,(?=\s*[,\]]))|(?P<b>\[(?=\s*,))|(?P<t>,(?=\s*\}))')
+_SLOT_SUB = {"e": ",null", "b": "[null", "t": ""}
+
+
 def _fill_empty_slots(s: str) -> str:
-    """``[1,,2]`` -> ``[1,null,2]``, ``[,1]`` and ``[1,]`` likewise (outside strings)."""
-    out: list[str] = []
-    in_str = esc = False
-    prev = ""  # the last significant character outside strings
-    for c in s:
-        if in_str:
-            out.append(c)
-            if esc:
-                esc = False
-            elif c == "\\":
-                esc = True
-            elif c == '"':
-                in_str = False
-            continue
-        if c.isspace():
-            out.append(c)
-            continue
-        if c == '"':
-            in_str = True
-        elif c == "," and prev in "[,":
-            out.append("null")
-        elif c == "]" and prev == ",":
-            out.append("null")
-        out.append(c)
-        prev = c
-    return "".join(out)
+    """``[1,,2]`` -> ``[1,null,2]``, ``[,1]`` and ``[1,]`` likewise, ``{"a":1,}`` -> ``{"a":1}`` (never inside
+    strings). One linear regex pass, fast up to the 2 MiB cap."""
+    return _SLOTS.sub(lambda m: m.group() if m.lastgroup == "s" else _SLOT_SUB[m.lastgroup or "s"], s)
 
 
 def parse_flights_js(raw: bytes | str) -> dict[str, list[Any]]:
@@ -152,9 +137,21 @@ def parse_flights_js(raw: bytes | str) -> dict[str, list[Any]]:
 _NUM = r"-?\d+(?:\.\d+)?"
 
 
+_OPEN = re.compile(r"<(script|style)\b", re.I)
+_CLOSE = {"script": re.compile(r"</script[^<>]*>", re.I), "style": re.compile(r"</style[^<>]*>", re.I)}
+
+
 def _lines(page: str) -> list[str]:
-    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", "\n", page)
-    text = html.unescape(re.sub(r"<[^>]*>", "\n", text))
+    parts, i = [], 0
+    while m := _OPEN.search(page, i):  # drop <script>/<style> blocks (an unclosed one ends the page); linear
+        parts.append(page[i:m.start()])
+        c = _CLOSE[m.group(1).lower()].search(page, m.end())
+        if c is None:
+            i = len(page)
+            break
+        i = c.end()
+    parts.append(page[i:])
+    text = html.unescape(re.sub(r"<[^<>]*>", "\n", "\n".join(parts)))
     return [ln for ln in (re.sub(r"\s+", " ", x).strip() for x in text.split("\n")) if ln]
 
 

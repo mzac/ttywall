@@ -73,7 +73,7 @@ class AdsbPlugin(Plugin):
     default_interval = 2.0
     secrets = {"location": "Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; "
                            "it never leaves ttywall: positions are converted to km from it on arrival)",
-               "password": "Password for HTTP Digest/Basic authentication (FR24 receiver box, or a decoder behind "
+               "password": "Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind "
                            "a login)"}
     config_schema = {
         "type": "object",
@@ -91,7 +91,7 @@ class AdsbPlugin(Plugin):
                                      "receiver box (firmware 2.x, port 80, needs username and password)",
                       "x-ttywall": {"order": 1.1}},
             "username": {"type": "string", "title": "Username",
-                         "description": "For HTTP Digest/Basic authentication when the receiver asks for it "
+                         "description": "For HTTP Digest authentication (Basic only over https) when the receiver asks for it "
                                         "(the FR24 box always does); the password is a write-only secret",
                          "x-ttywall": {"order": 1.2}},
             "units": {"enum": ["aviation", "metric"], "default": "aviation", "title": "Units",
@@ -176,34 +176,40 @@ class AdsbPlugin(Plugin):
         return base + "/data/aircraft.json", base + "/data"
 
     async def _fetch(self, ctx: Context, url: str, what: str, accept: str = "application/json") -> bytes:
-        """GET with HTTP Digest (SHA-256 or MD5) or Basic authentication when the server asks for it and a username
-        and password are set. A nonce is kept and reused; a 401 asks for a new one once."""
+        """GET with HTTP Digest (RFC 7616: SHA-256 or MD5) when the server asks for it and a username and password are
+        set; Basic only over https (it would send the password in clear). A nonce is kept and reused with a counting
+        ``nc``; a 401 to a kept nonce (expired, with or without ``stale=true``) takes one new challenge. Requests that
+        carry credentials do not follow redirects. Nothing here logs or quotes a header."""
         user, pw = str(ctx.config.get("username") or ""), ctx.secret("password")
         sp = urlsplit(url)
         uri = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+        fresh = False  # the Digest challenge in use was taken during this call
         for attempt in range(3):
             headers = {"Accept": accept}
-            sent = False
             if self._digest is not None and self._digest.ready:
                 headers["Authorization"] = self._digest.header("GET", uri)
-                sent = True
             elif self._basic:
                 headers["Authorization"] = self._basic
-                sent = True
-            async with ctx.http().get(url, headers=headers) as r:
+            sent = "Authorization" in headers
+            async with ctx.http().get(url, headers=headers, allow_redirects=not sent) as r:
                 if r.status == 401:
                     if not user or not pw:
                         raise AuthError(f"the receiver asks for a username and password ({what}, HTTP 401)")
                     hs = r.headers.getall("WWW-Authenticate", [])
                     dg = self._digest or Digest(user, pw)
-                    stale = dg.is_stale(hs)
-                    if (not sent or stale) and attempt < 2 and dg.accept(hs):
-                        self._digest = dg
+                    renew = not sent or dg.is_stale(hs) or (self._digest is not None and not fresh)
+                    if renew and attempt < 2 and dg.accept(hs):
+                        self._digest, self._basic, fresh = dg, None, True
                         continue
-                    if not sent and attempt < 2 and any(h.lower().startswith("basic") for h in hs):
+                    if not sent and attempt < 2 and any(h.strip().lower().startswith("basic") for h in hs):
+                        if sp.scheme.lower() != "https":
+                            raise AuthError(f"the receiver asks for Basic authentication over plain http ({what}); "
+                                            "ttywall sends a password that way only over https")
                         self._basic = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
                         continue
                     self._digest, self._basic = None, None
+                    if not sent:
+                        raise AuthError(f"the receiver offers no login method ttywall supports ({what}, HTTP 401)")
                     raise AuthError(f"the receiver rejected the username or password ({what}, HTTP 401)")
                 if r.status == 403:
                     raise AuthError(f"the receiver rejected the request for {what} (HTTP 403)")
@@ -280,7 +286,7 @@ class AdsbPlugin(Plugin):
             self._temp = t[-1] if t else None
             self._sats = int(s[-1]) if s else None
         except (AuthError, AttributeError, TypeError, *NET_ERRORS):
-            pass
+            self._rate = self._temp = self._sats = None  # optional; never show old numbers as current
 
     @staticmethod
     def _read_fr24(key: str, v: list[Any], home: tuple[float, float] | None) -> dict[str, Any] | None:

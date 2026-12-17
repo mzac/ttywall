@@ -204,7 +204,11 @@ class RadarWidget:
         sw = canvas.w - (lw + 1 if lw else 0)
         scope = plan_scope(sw, canvas.h, canvas.glyphs.half_blocks)
         if scope is None or sw < MIN_SCOPE[0] or canvas.h < MIN_SCOPE[1]:
-            draw_list(canvas, view, o)  # compact fallback
+            if f.get("no_home") and canvas.h >= 3:  # compact fallback, with the same note on its last row
+                draw_list(canvas.sub(0, 0, canvas.w, canvas.h - 1), view, o)
+                canvas.text_ellipsis(0, canvas.h - 1, "set a location or use a receiver with GPS", canvas.w, C_YELLOW)
+            else:
+                draw_list(canvas, view, o)  # compact fallback
             return
         _draw_scope(canvas.sub(0, 0, sw, canvas.h), scope, view, o)
         if f.get("no_home"):
