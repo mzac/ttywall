@@ -13,8 +13,6 @@ never other attributes (unless listed in ``attributes``).
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import asyncio
 import fnmatch
 import itertools
@@ -33,6 +31,7 @@ import aiohttp
 
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, bar, draw_table, fmt_age, notice, spark)
 

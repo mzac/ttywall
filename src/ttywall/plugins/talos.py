@@ -14,8 +14,6 @@ node list and written to a private temporary file (0600, in a 0700 directory) on
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import asyncio
 import json
 import os
@@ -27,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, notice)
 

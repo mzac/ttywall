@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import time
 from datetime import datetime
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ttywall.plugin_api import Canvas, Context, Plugin, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 
 C_WHITE = 15
 C_GREY = 7

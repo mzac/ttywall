@@ -18,8 +18,6 @@ a flapping warn, loops every 3 min). Durations: seconds or ``"30s"``, ``"5m"``.
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
@@ -27,6 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ttywall.config import parse_duration
 from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
+from ttywall.plugin_api import SizeHints
 
 # private colour table (ANSI order); shared names live in render/widgets.py
 _SEV_FG = {

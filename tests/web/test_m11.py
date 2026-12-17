@@ -411,3 +411,21 @@ async def test_widgets_list(wenv):
     st, d = await call(e, "get", "widgets")
     names = [w["widget"] for w in d["widgets"]]
     assert names[0] == "problems" and any(n.startswith("clk.") for n in names)
+
+
+def test_widget_size_hints_from_plugins_are_checked():
+    """A widget's ``size_hints`` is only used when it is SizeHints-shaped; anything else falls back to the table."""
+    from types import SimpleNamespace as NS
+
+    from ttywall.plugin_api import SizeHints
+    from ttywall.web.api_layout import _hints_of
+
+    class Good:
+        size_hints = SizeHints((10, 2), (40, 6), (80, 12), "width")
+
+    assert _hints_of(Good) == PL.Spec((10, 2), (40, 6), (80, 12), "width")
+    assert _hints_of(object) is None
+    for bad in (NS(min=5, preferred=(4, 4)), NS(min=(1, 1), preferred=("a", 2)), NS(min=(1, 1), preferred=(2, 2), max=(0, 3)),
+                NS(min=(1, 1), preferred=(2, 2), grow="sideways"), NS(min=(1, 1, 1), preferred=(2, 2)),
+                NS(min=(True, 1), preferred=(2, 2)), "nonsense"):
+        assert _hints_of(type("W", (), {"size_hints": bad})) is None, bad

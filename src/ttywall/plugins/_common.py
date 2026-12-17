@@ -7,12 +7,11 @@ third-party plugin copies what it needs (``examples/plugin-template/`` does).
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 
 C_RED, C_GREEN, C_YELLOW, C_BLUE, C_CYAN, C_GREY, C_DIM, C_WHITE = 1, 2, 3, 4, 6, 7, 8, 15
 SEV_FG = {Severity.OK: C_GREEN, Severity.INFO: C_CYAN, Severity.WARN: C_YELLOW,

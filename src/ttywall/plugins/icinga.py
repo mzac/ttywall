@@ -7,8 +7,6 @@ every ``resync`` seconds repairs anything the stream missed and recycles the str
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import asyncio
 import json
 import time
@@ -18,6 +16,7 @@ from typing import Any, Callable, Mapping
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
 

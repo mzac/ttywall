@@ -879,7 +879,7 @@
       var g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r);
       return !((a[2] < mc[0] && a[2] < cur[2]) || (a[3] < mc[1] && a[3] < cur[3]));
     }
-    function resolvePush(at, i, d, g) {
+    function resolvePush(at, i, d, g, swap) {
       at = at.map(function (a) { return a.slice(); });
       var queue = [i];
       while (queue.length) {
@@ -887,6 +887,11 @@
         for (var j = 0; j < at.length; j++) {
           if (j === m || !overlaps(at[m], at[j])) continue;
           if (j === i) return null;
+          if (swap && m === i) {   // a box hit by the dragged one first tries the free space on its other side
+            var c = at[j].slice();
+            if (d === 'down') c[1] = at[i][1] - c[3]; else if (d === 'right') c[0] = at[i][0] - c[2]; else c[0] = at[i][0] + at[i][2];
+            if (inGrid(c, g) && !at.some(function (o, k) { return k !== j && overlaps(c, o); })) { at[j] = c; continue; }
+          }
           if (d === 'down') at[j][1] = at[m][1] + at[m][3];
           else if (d === 'right') at[j][0] = at[m][0] + at[m][2];
           else at[j][0] = at[m][0] - at[j][2];
@@ -920,7 +925,7 @@
       var dirs = [primary].concat(['down', 'right', 'left'].filter(function (d) { return d !== primary; }));
       var start = base.map(function (x) { return x.slice(); }); start[i] = a.slice();
       for (var k = 0; k < dirs.length; k++) {
-        var got = resolvePush(start, i, dirs[k], g);
+        var got = resolvePush(start, i, dirs[k], g, dw === 0 && dh === 0);
         if (got) return keepPlace() ? got : compactAt(got, i);
       }
       return null;
@@ -943,7 +948,11 @@
       api('POST', 'pages/layout', body).then(function (d) {
         if (seq !== moveSeq || allAt().join('|') !== mine) return;  // edited meanwhile
         if (d.at.join('|') !== mine) setAll(d.at);
-      }, function (e) { if (seq === moveSeq) { say(e.message); } });
+      }, function (e) {  // the server refused: back to where the boxes were, unless edited meanwhile
+        if (seq !== moveSeq) return;
+        if (allAt().join('|') === mine) setAll(base);
+        say(e.message);
+      });
     }
     var moveSeq = 0;
     function say(text) {

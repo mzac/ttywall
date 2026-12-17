@@ -275,47 +275,99 @@ def fill_gaps(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None =
     return at
 
 
-def natural(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
-    """New ``at`` for every box (same order as ``boxes``) at the size its widget prefers, packed in rows in box
-    order with the Problems box first; returns it with the number of free cells left. When the preferred sizes do not
-    all fit the boxes shrink together towards their minimums; LayoutError when even that does not fit."""
+def _natural_rows(doc: dict[str, Any], hints: Hints | None, ref: Ref | None) -> tuple[list[list[int]], list[list[int]]]:
+    """:func:`natural`'s packing: ``at`` for every box and the rows (box indexes, left to right) it made."""
     gc, gr = grid_of(doc)
     boxes = _boxes(doc)
     n = len(boxes)
-    if n == 0:
-        return [], gc * gr
     widgets = [str(b.get("widget", "")) for b in boxes]
     order = sorted(range(n), key=lambda i: (_kind(widgets[i]) != "problems", i))
     mins = [min_size(w, gc, gr, hints, ref) for w in widgets]
     prefs = [default_size(w, gc, gr, hints, ref) for w in widgets]
 
-    def pack(scale: float) -> list[list[int]] | None:
+    def pack(scale: float) -> tuple[list[list[int]], list[list[int]]] | None:
         at = [[0, 0, 0, 0] for _ in range(n)]
+        rows: list[list[int]] = [[]]
         x = y = rowh = 0
         for i in order:
             w = min(gc, max(mins[i][0], math.floor(prefs[i][0] * scale)))
             h = min(gr, max(mins[i][1], math.floor(prefs[i][1] * scale)))
             if x + w > gc:
                 x, y, rowh = 0, y + rowh, 0
+                rows.append([])
             if y + h > gr:
                 return None
             at[i] = [x, y, w, h]
+            rows[-1].append(i)
             x += w
             rowh = max(rowh, h)
-        return at
+        return at, [r for r in rows if r]
 
     for k in range(20, -1, -1):
         got = pack(k / 20)
         if got is not None:
-            return got, gc * gr - sum(a[2] * a[3] for a in got)
+            return got
     raise LayoutError("the boxes do not all fit at their minimum sizes: remove a box or enlarge the grid")
 
 
-def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
-    """:func:`natural`, then every box grows into the free cells next to it up to its widget's maximum."""
-    at, _ = natural(doc, hints, ref)
+def natural(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
+    """New ``at`` for every box (same order as ``boxes``) at the size its widget prefers, packed in rows in box
+    order with the Problems box first; returns it with the number of free cells left. When the preferred sizes do not
+    all fit the boxes shrink together towards their minimums; LayoutError when even that does not fit."""
     gc, gr = grid_of(doc)
-    grown = fill_gaps({**doc, "boxes": [{**b, "at": a} for b, a in zip(_boxes(doc), at, strict=True)]}, hints, ref, True)
+    if not _boxes(doc):
+        return [], gc * gr
+    at, _ = _natural_rows(doc, hints, ref)
+    return at, gc * gr - sum(a[2] * a[3] for a in at)
+
+
+def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
+    """:func:`natural`, then the boxes grow to use the page, up to their widget's maximum and only along the axes it
+    grows on: the free width of every row is shared out among its boxes, the free height among the rows, and what is
+    still free afterwards is filled as :func:`fill_gaps` does."""
+    gc, gr = grid_of(doc)
+    boxes = _boxes(doc)
+    if not boxes:
+        return [], gc * gr
+    at, rows = _natural_rows(doc, hints, ref)
+    widgets = [str(b.get("widget", "")) for b in boxes]
+    maxs = [max_size(w, gc, gr, hints, ref) for w in widgets]
+    grows = [spec_of(w, hints).grow for w in widgets]
+
+    def can_w(i: int) -> bool:
+        return grows[i] in ("both", "width") and at[i][2] < maxs[i][0]
+
+    def tall(i: int, rowh: int) -> bool:  # box i would use a taller row
+        return grows[i] in ("both", "height") and maxs[i][1] > rowh
+
+    for row in rows:  # share out the free width of the row, one cell in turn
+        free = gc - sum(at[i][2] for i in row)
+        while free > 0 and any(can_w(i) for i in row):
+            for i in row:
+                if free > 0 and can_w(i):
+                    at[i][2] += 1
+                    free -= 1
+        x = 0
+        for i in row:
+            at[i][0] = x
+            x += at[i][2]
+    heights = [max(at[i][3] for i in row) for row in rows]
+    free = gr - sum(heights)
+    while free > 0 and any(tall(i, heights[r]) for r, row in enumerate(rows) for i in row):
+        for r, row in enumerate(rows):  # share out the free height among the rows that can use it, one cell in turn
+            if free > 0 and any(tall(i, heights[r]) for i in row):
+                heights[r] += 1
+                free -= 1
+    for r, row in enumerate(rows):  # every box that grows in height takes its row's height (up to its maximum)
+        for i in row:
+            if grows[i] in ("both", "height"):
+                at[i][3] = max(at[i][3], min(maxs[i][1], heights[r]))
+    y = 0
+    for r, row in enumerate(rows):
+        for i in row:
+            at[i][1] = y
+        y += heights[r]
+    grown = fill_gaps({**doc, "boxes": [{**b, "at": a} for b, a in zip(boxes, at, strict=True)]}, hints, ref, True)
     return grown, gc * gr - sum(a[2] * a[3] for a in grown)
 
 
@@ -336,9 +388,11 @@ def fit_box(doc: dict[str, Any], i: int, hints: Hints | None = None, ref: Ref | 
 # ---- push and gravity (issue #91) ------------------------------------------------------------------------
 
 
-def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int) -> list[list[int]] | None:
+def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int, swap: bool = False) -> list[list[int]] | None:
     """Every box that overlaps a moved box is moved out of its way in direction ``d`` (``down`` | ``right`` | ``left``),
-    cascading; ``i`` (the box being dragged) never moves. None when a box would leave the grid or hit ``i``."""
+    cascading; ``i`` (the box being dragged) never moves. With ``swap`` (a move, not a resize) a box hit by ``i`` itself
+    first tries the free space on the other side of ``i`` (above it for ``down``), so a box dragged past a neighbour
+    trades places with it. None when a box would leave the grid or hit ``i``."""
     at = [list(a) for a in at]
     queue = [i]
     while queue:
@@ -348,6 +402,18 @@ def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int) -> list[list
                 continue
             if j == i:
                 return None
+            if swap and m == i:
+                c = list(at[j])
+                if d == "down":
+                    c[1] = at[i][1] - c[3]
+                elif d == "right":
+                    c[0] = at[i][0] - c[2]
+                else:
+                    c[0] = at[i][0] + at[i][2]
+                if (c[0] >= 0 and c[1] >= 0 and c[0] + c[2] <= gc and c[1] + c[3] <= gr
+                        and not any(k != j and _overlap(c, o) for k, o in enumerate(at))):
+                    at[j] = c
+                    continue
             if d == "down":
                 at[j][1] = at[m][1] + at[m][3]
             elif d == "right":
@@ -401,7 +467,7 @@ def push(doc: dict[str, Any], i: int, at: list[int], *, gravity: bool = True, di
     base = [list(a) for a in cur]
     base[i] = list(at)
     for d in order:
-        got = _resolve(base, i, d, gc, gr)
+        got = _resolve(base, i, d, gc, gr, swap=dw == 0 and dh == 0)
         if got is not None:
             return compact(got, (i,)) if gravity else got
     raise LayoutError("no room: pushing the other boxes would leave the grid")

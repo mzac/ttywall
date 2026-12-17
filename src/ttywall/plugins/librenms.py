@@ -5,8 +5,6 @@ Polling only (LibreNMS itself polls devices every 5 minutes). Read-only: only ``
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import fnmatch
 import time
 from datetime import datetime, timezone, tzinfo
@@ -14,6 +12,7 @@ from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
 

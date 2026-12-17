@@ -791,11 +791,14 @@ Design: architecture.md sections 9 (M11) and 17.
   `layout` takes at most 100 boxes (422).
   `{op: "arrange", page, sizes: "keep" | "natural" | "fill"}` (default `keep` = the call above) -> `{at, leftover}`: `natural` gives every
   box its widget's preferred size and packs them in rows in box order (Problems first), shrinking them together towards their minimums when
-  they do not all fit (422 when even that fails); `fill` then grows them into free space up to each widget's maximum and only on the axes
-  it grows on; `leftover` = free cells. `{op: "fit", page, index, gravity}` puts one box at its preferred size, pushing neighbours.
+  they do not all fit (422 when even that fails); `fill` then grows them to use the page, up to each widget's maximum and only on the axes
+  it grows on (the free width of each row is shared out among its boxes, the free height among the rows, the rest as `fill`); `leftover` =
+  free cells. `{op: "fit", page, index, gravity}` puts one box at its preferred size, pushing neighbours.
   `{op: "move", page, index, at: [x,y,w,h], gravity: true, direction: "auto"|"down"|"right"|"left"}` -> `{at: [...]}` for every box
   (issue #91, `pagelayout.push`/`compact`): box `index` is placed at `at` and stays there; boxes it overlaps are pushed in `direction`
-  (`auto`: sideways when the change is mostly horizontal, else down; falls back to the other directions) to its edge, cascading; with
+  (`auto`: sideways when the change is mostly horizontal, else down; falls back to the other directions) to its edge, cascading; on a
+  move (not a resize) a box hit by box `index` itself first takes the free space on the other side of it (above it when pushing down), so a
+  box dragged past its neighbour trades places with it; with
   `gravity` every other box then floats up as far as it can. 422 when `at` leaves the grid, goes below the widget's minimum (unless the box
   already was smaller) or when every direction would push a box off the grid (nothing moves). The editor (`config.js`) runs the same
   algorithm live while dragging (pushing from the boxes' places at the start of the drag, so they float back), one undo step per drag, keyboard

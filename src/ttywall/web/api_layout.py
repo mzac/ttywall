@@ -124,17 +124,27 @@ async def themes_list(request: web.Request) -> web.Response:
 # ---- widgets the page editor offers --------------------------------------------------------------
 
 
+def _pair(v: Any) -> tuple[int, int] | None:
+    if (isinstance(v, (tuple, list)) and len(v) == 2
+            and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 10000 for n in v)):
+        return int(v[0]), int(v[1])
+    return None
+
+
 def _hints_of(factory: Any) -> PL.Spec | None:
+    """The widget's ``size_hints`` as a :class:`PL.Spec`; None (the fallback table applies) when it declares none or
+    something that is not a SizeHints-like value (a third-party widget must not break the editor)."""
     h = getattr(factory, "size_hints", None)
-    mn, pf = getattr(h, "min", None), getattr(h, "preferred", None)
-    if mn is None or pf is None:
+    mn, pf = _pair(getattr(h, "min", None)), _pair(getattr(h, "preferred", None))
+    mx, grow = getattr(h, "max", None), getattr(h, "grow", "both")
+    if mn is None or pf is None or (mx is not None and _pair(mx) is None) or grow not in ("both", "width", "height", "none"):
         return None
-    return PL.Spec(tuple(mn), tuple(pf), tuple(h.max) if getattr(h, "max", None) else None, getattr(h, "grow", "both"))
+    return PL.Spec(mn, pf, _pair(mx) if mx is not None else None, grow)
 
 
 def widget_hints(ctx) -> dict[str, PL.Spec]:
-    """``{"<source>.<widget>": Spec}`` for every configured source widget that declares ``size_hints``, plus the
-    built-in ``problems`` box (``pagelayout._SIZES`` is the fallback for the rest)."""
+    """``{"<source>.<widget>": Spec}`` for every configured source widget that declares ``size_hints``
+    (``pagelayout._SIZES`` is the fallback for the rest and for the built-in ``problems`` box)."""
     out: dict[str, PL.Spec] = {}
     reg = ctx.plugin_registry
     for p in ctx.config_getter().plugins:

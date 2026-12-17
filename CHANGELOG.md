@@ -8,7 +8,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ### Added
 - Page editor, Grafana-style (#91): moving or resizing a box pushes the boxes in its way (down, or sideways for a mostly
-  horizontal move, cascading) and the others float up into the space left; "Keep boxes where they are" turns that off;
+  horizontal move, cascading; a box dragged past its neighbour trades places with it) and the others float up into the
+  space left; "Keep boxes where they are" turns that off;
   one undo step per drag; keyboard and buttons follow the same rules; a push that would leave the grid is refused
   (`POST /pages/layout` `op: "move"`, `core/pagelayout.py` `push`/`compact`).
 - Page editor sizes (#88): Auto-arrange with Keep sizes / Natural sizes / Fill the page, "Size to fit" for one box,

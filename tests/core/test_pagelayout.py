@@ -100,16 +100,29 @@ def test_push_gravity_floats_up_and_keep_mode_does_not():
 
 
 def test_push_sideways_when_the_move_is_horizontal():
-    d = page(("a", (0, 0, 3, 4)), ("b", (6, 0, 3, 4)), ("c", (9, 0, 3, 4)))
-    got = PL.push(d, 0, [4, 0, 3, 4], gravity=False)  # mostly horizontal: b moves right, c is pushed too
-    assert got[0] == [4, 0, 3, 4] and got[1] == [7, 0, 3, 4] and got[2] == [10, 0, 3, 4] or no_overlap(d, got)
+    d = page(("a", (0, 0, 3, 4)), ("b", (4, 0, 3, 4)), ("c", (7, 0, 3, 4)))
+    got = PL.push(d, 0, [2, 0, 3, 4], gravity=False)  # mostly horizontal: b moves right, c is pushed too
+    assert got == [[2, 0, 3, 4], [5, 0, 3, 4], [8, 0, 3, 4]]
     assert no_overlap(d, got)
 
 
+def test_dragging_a_box_past_its_neighbour_swaps_them():
+    d = page(("a", (0, 0, 6, 4)), ("b", (0, 4, 6, 3)), cols=12, rows=12)
+    # moved less than b's height: b is pushed down (there is no room above a)
+    assert PL.push(d, 0, [0, 2, 6, 4], gravity=False) == [[0, 2, 6, 4], [0, 6, 6, 3]]
+    # moved by b's height: b takes the space a left (above it) instead of being pushed to the bottom
+    assert PL.push(d, 0, [0, 3, 6, 4], gravity=False) == [[0, 3, 6, 4], [0, 0, 6, 3]]
+    # sideways too
+    s = page(("a", (0, 0, 4, 4)), ("b", (4, 0, 4, 4)), cols=12, rows=12)
+    assert PL.push(s, 0, [4, 0, 4, 4], gravity=False) == [[4, 0, 4, 4], [0, 0, 4, 4]]
+    # a resize never swaps: growing a pushes b down
+    assert PL.push(d, 0, [0, 0, 6, 7], gravity=False)[1] == [0, 7, 6, 3]
+
+
 def test_push_leftwards():
-    d = page(("a", (9, 0, 3, 4)), ("b", (3, 0, 3, 4)))
-    got = PL.push(d, 0, [5, 0, 3, 4], gravity=False, direction="left")
-    assert got[1][0] == 2 and no_overlap(d, got)
+    d = page(("a", (9, 0, 3, 4)), ("b", (5, 0, 3, 4)))
+    got = PL.push(d, 0, [7, 0, 3, 4], gravity=False, direction="left")
+    assert got[1] == [4, 0, 3, 4] and no_overlap(d, got)
 
 
 def test_push_refused_at_the_grid_edge():
@@ -192,3 +205,20 @@ def test_fit_box_pushes_neighbours():
     got = PL.fit_box(d, 0)
     dw, dh = PL.default_size("a.clock", 12, 12)
     assert got[0][2:] == [dw, dh] and no_overlap(d, got)
+
+
+@pytest.mark.parametrize("cols,rows", [(160, 45), (240, 67), (320, 90)])
+def test_natural_fill_uses_the_page(cols, rows):
+    ref = (cols, rows - 2)
+    # widgets without a maximum use the whole page
+    d = page(("problems", (0, 0, 1, 1)), ("x.other", (0, 0, 1, 1)), ("y.other", (0, 0, 1, 1)), cols=24, rows=24)
+    at, left = PL.natural_fill(d, None, ref)
+    assert left == 0 and no_overlap(d, at)
+    # a widget with a maximum stops there; the others take the rest of their row and the free rows
+    hd = {"c.clock": PL.Spec((16, 3), (30, 6), (80, 16), "both")}
+    d = page(("problems", (0, 0, 1, 1)), ("c.clock", (0, 0, 1, 1)), cols=12, rows=12)
+    at, left = PL.natural_fill(d, hd, ref)
+    mw, mh = PL.max_size("c.clock", 12, 12, hd, ref)
+    assert at[1][2] <= mw and at[1][3] <= mh and no_overlap(d, at)
+    assert at[0][:2] == [0, 0] and at[0][3] == 12 and at[0][2] + at[1][2] == 12
+    assert left == (12 - at[1][3]) * at[1][2]

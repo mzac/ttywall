@@ -7,8 +7,6 @@ devices list; the only other request is the OAuth token exchange (a ``POST`` tha
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import fnmatch
 import time
 from datetime import datetime, timezone
@@ -16,6 +14,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
 

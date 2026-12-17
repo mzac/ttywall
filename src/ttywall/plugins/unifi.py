@@ -8,8 +8,6 @@ the official Integration API ``/proxy/network/integration/v1/...``. Read-only: o
 
 from __future__ import annotations
 
-from ttywall.plugin_api import SizeHints
-
 import asyncio
 import ssl
 import time
@@ -19,6 +17,7 @@ from urllib.parse import quote
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, notice)
 

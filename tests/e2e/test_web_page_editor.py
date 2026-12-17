@@ -273,17 +273,27 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             pg.wait_for_function("() => document.querySelector('#pe-overlay').dataset.bad == 'no'")
             cw, ch = cell_px(pg)
             x, y, _ = centre(pg, 0)
-            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.5, steps=4); pg.mouse.move(x, y + ch * 3.1, steps=4)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.2, steps=4); pg.mouse.move(x, y + ch * 2.1, steps=4)
             during = pg.evaluate(BOXES)  # live, before the button is released
-            assert during[0][1] == 3 and during[1][1] >= 7 and overlap_free(during), during
+            assert during[0][1] == 2 and during[1][1] >= 6 and overlap_free(during), during
             pg.mouse.up()
             after = pg.evaluate(BOXES)
-            assert after[0] == [0, 3, 6, 4] and after[1][1] >= 7 and overlap_free(after), after
+            assert after[0] == [0, 2, 6, 4] and after[1][1] >= 6 and overlap_free(after), after
             assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
             # the server agrees (the answer to the same move is what the editor shows)
             pg.wait_for_timeout(600)
             assert pg.evaluate(BOXES) == after
             # one drag = one undo step: both boxes are back
+            pg.click("#pe-undo")
+            assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
+            # dragged further down, past the lower box: the two trade places (live and after the server answered)
+            x, y, _ = centre(pg, 0)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 2.5, steps=4); pg.mouse.move(x, y + ch * 5.1, steps=4)
+            during = pg.evaluate(BOXES)
+            assert during == [[0, 5, 6, 4], [0, 0, 6, 3]], during
+            pg.mouse.up()
+            pg.wait_for_timeout(600)
+            assert pg.evaluate(BOXES) == [[0, 5, 6, 4], [0, 0, 6, 3]]
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
             # gravity: dragging the upper box away lets the lower one float up
