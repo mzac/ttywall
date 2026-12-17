@@ -24,6 +24,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   warnings; widgets `summary`, `ups`, `problems`.
 - Source plugin `kuma` (#35): Uptime Kuma monitors from `/metrics` (API key as Basic-auth password): down critical,
   pending and maintenance info, certificate expiry warning; widgets `summary`, `monitors`, `problems`.
+- Source plugins `gatus` and `healthchecks` (#25): Gatus endpoint results (`/api/v1/endpoints/statuses`, paged) and
+  Healthchecks checks (`/api/v3/checks/`, read-only API key; down critical, grace warning, paused info); same widgets.
 - Source plugins `adguard` (#20) and `pihole` (#21): blocking on/off (warn, critical after an hour, configurable),
   DNS not running, Pi-hole gravity older than 14 days, queries, blocked %, clients; Pi-hole v6 with one reused session
   (renewed on 401, `DELETE /api/auth` on stop; v5 optional), AdGuard Home with a dedicated user. Widgets `summary` and
