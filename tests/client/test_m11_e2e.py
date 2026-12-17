@@ -178,13 +178,19 @@ async def test_font_change_from_the_web_interface_reflows_within_3_seconds(srv_u
             # and what the device was sent paints exactly that grid (replayed on a terminal model of the biggest size)
             await settle(scr, 1.2)
             model = TermModel(240, 67, linux=True)
-            data = scr.buf
-            assert b"\n" not in data.replace(b"\r\n", b"")
-            model.feed(data)
-            m = await mirror(srv_ui, "wall-a")
-            want = mirror_text(m)
-            got = model.grid.text_lines()
-            assert [row[:cols] for row in got[:rows]] == want, face
+            fed = 0
+            for _attempt in range(4):
+                # the footer clock ("connected 00:00:02") can tick between the bytes and the mirror: read again
+                data = scr.buf
+                assert b"\n" not in data.replace(b"\r\n", b"")
+                model.feed(data[fed:])
+                fed = len(data)
+                want = mirror_text(await mirror(srv_ui, "wall-a"))
+                got = [row[:cols] for row in model.grid.text_lines()[:rows]]
+                if got == want:
+                    break
+                await settle(scr, 1.2)
+            assert got == want, face
         # the setting is kept: a reconnecting client is asked once, before the first paint
         _, doc = await srv_ui.api("GET", "displays/wall-a")
         assert doc["font"] == "Uni2-Terminus16"
