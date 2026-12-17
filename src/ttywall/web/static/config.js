@@ -89,7 +89,11 @@
   function tr(cells) { return el('tr', {}, cells.map(function (c) { return el('td', {}, c == null ? [] : [c instanceof Node ? c : String(c)]); })); }
   function btn(text, fn, cls) { var b = el('button', { type: 'button', text: text, 'class': cls || '' }); b.addEventListener('click', fn); return b; }
   function lockNote(o) { return o.locked ? ' (managed by the configuration file)' : ''; }
-  var SIZES = [['240x67', '240 x 67 (8x16 at 1080p)'], ['160x45', '160 x 45'], ['120x33', '120 x 33 (16x32 at 1080p)']];
+  // preview sizes: the grid a 1920x1080 console gets per Terminus size (17.4), plus 4K and small screens
+  var SIZES = [['320x90', '320 x 90 (6x12 at 1080p, most detail)'], ['240x77', '240 x 77 (8x14 at 1080p)'],
+    ['240x67', '240 x 67 (8x16 at 1080p, default)'], ['192x54', '192 x 54 (10x20 at 1080p)'],
+    ['160x45', '160 x 45 (12x24 at 1080p)'], ['120x33', '120 x 33 (16x32 at 1080p)'],
+    ['480x135', '480 x 135 (8x16 at 4K)']];
   function sizeOptions(displays) {
     var o = SIZES.map(function (x) { return { value: x[0], label: x[1] }; });
     (displays || []).forEach(function (d) { if (d.size) o.push({ value: 'display:' + d.id, label: (d.name || d.id) + ' (' + d.size[0] + 'x' + d.size[1] + ')' }); });

@@ -28,7 +28,7 @@ from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 
 OBJ_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
-PREVIEW_MIN, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS = (20, 6), 400, 200
+PREVIEW_MIN, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS = (20, 6), 500, 200
 KINDS = {"dashboards": "dashboard", "pages": "page", "themes": "theme", "schedules": "schedule"}
 
 
