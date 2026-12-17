@@ -56,10 +56,13 @@ class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, *, headers: dict[str, str] | None = None) -> None:
         super().__init__(message)
         self.status, self.code, self.message, self.headers = status, code, message, headers or {}
+        self.refs: list[Any] | None = None  # in_use: where a source is used
 
     def response(self) -> web.Response:
-        return web.json_response({"error": {"code": self.code, "message": self.message}}, status=self.status,
-                                 headers=self.headers)
+        err: dict[str, Any] = {"code": self.code, "message": self.message}
+        if self.refs is not None:
+            err["references"] = self.refs
+        return web.json_response({"error": err}, status=self.status, headers=self.headers)
 
 
 def require(level: str = "read", *, allow_must_change: bool = False):

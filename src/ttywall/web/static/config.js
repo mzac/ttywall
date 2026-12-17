@@ -420,6 +420,18 @@
         }, function (e) { note('src-test-result', ''); err(e); });
       }
     });
+    // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where
+    function inUse(id, refs) {
+      var ul = el('ul', { 'class': 'refs', id: 'in-use-list' }, refs.map(function (r) {
+        return el('li', {}, [el('a', { href: r.link, text: r.text })]);
+      }));
+      var body = el('div', {}, [el('p', { text: id + ' cannot be deleted: it is still used by' }), ul,
+        el('p', { text: 'Remove those boxes and settings first, then delete the source.' })]);
+      var close = el('button', { type: 'button', 'class': 'primary', text: 'Close' });
+      var foot = el('div', { 'class': 'modal-actions' }, [close]);
+      var m = M.open({ title: 'Source in use', body: body, footer: foot, small: true, alert: true, focus: close, dirty: function () { return false; } });
+      close.addEventListener('click', function () { M.close(m); });
+    }
     document.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button.src');
       if (!b) return;
@@ -428,7 +440,10 @@
       if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
       else if (act === 'test') { note('test-result', 'testing ' + id + '...'); api('POST', 'plugins/' + eid + '/test', {}).then(function (d) { note('test-result', id + ': ' + (d.ok ? 'OK: ' : 'failed: ') + d.message); }, err); }
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
-      else if (act === 'delete') ask('Delete source', 'Delete the source ' + id + ' and its stored secrets?', 'Delete source', function () { return api('DELETE', 'plugins/' + eid).then(reload, err); });
+      else if (act === 'delete') api('GET', 'plugins/' + eid + '/references').then(function (d) {
+        if (!d.references.length) return ask('Delete source', 'Delete the source ' + id + ' and its stored secrets?', 'Delete source', function () { return api('DELETE', 'plugins/' + eid).then(reload, err); });
+        return inUse(id, d.references);
+      }, err);
     });
   }
 

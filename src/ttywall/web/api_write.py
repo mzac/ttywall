@@ -22,6 +22,7 @@ import yaml
 from aiohttp import web
 
 from ttywall.config import ConfigError
+from ttywall.settings.refs import SourceInUse, source_refs
 from ttywall.settings.store import SECTIONS, LockedError
 from ttywall.web.api_config import source_docs
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
@@ -50,7 +51,15 @@ def guard_locked(what: str, origin: str | None) -> None:
         raise ApiError(409, "managed_by_file", f"{what} is managed by the configuration file: change it there")
 
 
+def _in_use(e: Any) -> ApiError:
+    err = ApiError(409, "in_use", f"{e}. Remove those boxes and settings first.")
+    err.refs = e.refs
+    return err
+
+
 def _fail(e: Exception) -> ApiError:
+    if isinstance(e, SourceInUse):
+        return _in_use(e)
     if isinstance(e, LockedError):
         return ApiError(409, "managed_by_file", f"{e}: change it in the configuration file")
     if isinstance(e, KeyError):
@@ -296,6 +305,15 @@ async def plugin_patch(request: web.Request) -> web.Response:
     _audit(ctx, request, "source_enable" if body["enabled"] else "source_disable", pid)
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def plugin_references(request: web.Request) -> web.Response:
+    """Where the source is used (pages and boxes, dashboards, rules, alert overrides); empty: it may be deleted."""
+    ctx = request.app[CTX]
+    pid = request.match_info["id"]
+    _row_or_404(ctx, pid)
+    return web.json_response({"id": pid, "references": source_refs(ctx.settings, pid)})
 
 
 @require("admin")
@@ -1109,6 +1127,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_put(prefix + "/plugins/{id}", plugin_put)
     r.add_patch(prefix + "/plugins/{id}", plugin_patch)
     r.add_delete(prefix + "/plugins/{id}", plugin_delete)
+    r.add_get(prefix + "/plugins/{id}/references", plugin_references)
     r.add_post(prefix + "/plugins/{id}/test", plugin_test)
     r.add_post(prefix + "/plugins/{id}/choices", plugin_choices)
     r.add_post(prefix + "/settings/mqtt/test", mqtt_test)

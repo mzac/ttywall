@@ -16,6 +16,7 @@ from typing import Any, Sequence
 import yaml
 
 from ttywall.config import ConfigError
+from ttywall.settings.refs import SourceInUse
 from ttywall.settings.db import StoreUnusable
 from ttywall.settings.process import ProcessSettings, resolve_data_dir
 from ttywall.settings.secrets import MasterKeyError
@@ -91,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("value")
     d = sub.add_parser("delete", help="delete a section or object")
     d.add_argument("path")
+    d.add_argument("--force", action="store_true",
+                   help="delete a source that pages, dashboards or alert settings still use (they are left dangling)")
     i = sub.add_parser("import", help="load a YAML file as ui objects (file-managed ones are skipped)")
     i.add_argument("file")
     i.add_argument("--replace", action="store_true", help="also delete ui objects the file does not declare")
@@ -249,7 +252,13 @@ def run(args: argparse.Namespace, st: SettingsStore, out) -> int:
         if t == "section":
             st.delete_section(a, actor=actor)
         elif t == "object":
-            st.delete_object(a, b or "", actor=actor)
+            force = bool(getattr(args, "force", False))
+            if a == "plugins" and force:
+                from ttywall.settings.refs import source_refs
+
+                for r in source_refs(st, b or ""):
+                    out.write(f"warning: still referenced by {r['text']}\n")
+            st.delete_object(a, b or "", actor=actor, force=force)
         else:
             raise ConfigError("give an object path such as plugins/<id>")
         out.write(f"ok (revision {st.revision})\n")
@@ -315,6 +324,10 @@ def main(argv: Sequence[str], out=None) -> int:
     except KeyError as e:
         print(f"ttywall config: not found: {e.args[0]}", file=sys.stderr)
         return 1
+    except SourceInUse as e:
+        print(f"ttywall config: in use: {e}\nRemove those boxes and settings first, or repeat with --force "
+              "(they are left pointing at a missing source).", file=sys.stderr)
+        return 2
     except ConfigError as e:
         print(f"ttywall config: {e}", file=sys.stderr)
         return 2

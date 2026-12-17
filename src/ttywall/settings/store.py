@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from ttywall.config import Config, ConfigError, get_secret, validate_dict
+from ttywall.settings.refs import SourceInUse, source_refs
 from ttywall.settings.db import Database
 from ttywall.settings.process import ProcessSettings
 from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
@@ -360,7 +361,9 @@ class SettingsStore:
         self._notify(rev)
         return [f"{k}/{o.id}" for k, o, _ in changed]
 
-    def delete_object(self, kind: str, oid: str, *, actor: str = "system") -> int:
+    def delete_object(self, kind: str, oid: str, *, actor: str = "system", force: bool = False) -> int:
+        """Delete a ``ui`` object. A source that pages, dashboards or alert settings still use raises
+        ``SourceInUse`` (409 in the web interface) unless ``force``."""
         t = self._table(kind)
         with self.db.transaction():
             cur = self.get_object(kind, oid)
@@ -368,6 +371,10 @@ class SettingsStore:
                 raise KeyError(f"{kind}/{oid}")
             if cur.locked:
                 raise LockedError(f"{kind}/{oid} is managed by the configuration file")
+            if kind == "plugins" and not force:
+                refs = source_refs(self, oid)
+                if refs:
+                    raise SourceInUse(oid, refs)
             self.db.execute(f"DELETE FROM {t} WHERE id=?", (oid,))
             self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", (kind, oid))
             self._check()
@@ -657,6 +664,10 @@ class SettingsStore:
                         self.db.execute("DELETE FROM secrets WHERE kind='settings' AND owner=?", (s,))
                         rep.removed.append(f"section {s}")
             self._check()
+            for rid in [r.split("/", 1)[1] for r in rep.removed if r.startswith("plugins/")]:
+                refs = source_refs(self, rid)  # after the whole document: pages it removes or rewrites count
+                if refs:
+                    raise SourceInUse(rid, refs)
             if dry_run:
                 import difflib
 
