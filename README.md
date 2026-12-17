@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-early%20development-orange" alt="Status: early development">
   <a href="#quick-start"><img src="https://img.shields.io/badge/self--hosted-yes-2ea44f?logo=homeassistantcommunitystore&logoColor=white" alt="Self-hosted"></a>
   <img src="https://img.shields.io/badge/privacy-no%20cloud%20%C2%B7%20no%20telemetry-2ea44f" alt="Privacy: no cloud, no telemetry">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
@@ -26,29 +25,6 @@
   <b>No browser, no desktop, no load on the display.</b> The server collects and renders everything; the screen
   side is a Raspberry Pi (or a mini PC, or an old laptop) that only writes the bytes it receives to its text console.
 </p>
-
-```
- TTYWALL  page 1/2 OVERVIEW      Thu 2026-12-17   00:19:37       CRIT 1   WARN 1   UNKNOWN 0   ACKED 0   OK 1
-╔═ PROBLEMS ═══════════════════════════════════════════════════ 1 crit ═╗┌─ clock clock ──────────────── ok ─┐
-║SEV   SOURCE    OBJECT        AGE  DETAIL                              ║│                                   │
-║CRIT  selftest  Demo disk     15s  volume 98% full                     ║│             00:19:37              │
-║WARN  selftest  Demo flapper   3s  latency high                        ║│        Thursday 2026-12-17        │
-║                                                                       ║│                UTC                │
-║                                                                       ║└───────────────────────────────────┘
-║                                                                       ║╔═ selftest summary ═══════ 1 crit ═╗
-║                                                                       ║║CRIT                               ║
-║                                                                       ║║crit 1  warn 1  unknown 0  info 0  ║
-║                                                                       ║║fresh 1s ago                       ║
-╚═══════════════════════════════════════════════════════════════════════╝╚═══════════════════════════════════╝
- ALERT  display view (110x26)   connected 00:00:02   screen on   flash on   sources 2/2 fresh
-```
-<p align="center"><sub>A real frame from today's build, with the built-in demo source, shortened. The target layout for a 1080p screen (240&times;67 cells) is in <a href="docs/architecture.md#7-layout-proposal-240-x-67-terminus-8x16">docs/architecture.md</a>.</sub></p>
-
-> [!NOTE]
-> **ttywall is in early development and not released yet.** Everything listed under [Features](#features) is built
-> and covered by automated tests, but it has only run against fake servers, in containers and in a simulated Home
-> Assistant app, not yet on a real Raspberry Pi, a real Home Assistant OS or a real cluster. No image is published
-> yet: build it from this repository. See [Status](#status).
 
 ## Screenshots
 
@@ -150,22 +126,6 @@ Not built yet (see the [architecture](docs/architecture.md), section 9):
   certificates, UPS, then common home-lab services such as AdGuard Home, Pi-hole, Docker, TrueNAS, Netdata and
   Frigate; external plugin types `exec` and `http_snapshot`.
 
-## Status
-
-| Area | State |
-|---|---|
-| Renderer, layout, problem model, alert behaviour | ✅ built, golden-frame tests |
-| Display API (TLS, pairing, API keys, WebSocket), client, installer, DISCONNECTED handling, console fonts | ✅ built, tested against the server on ptys and in Docker; not yet on a real Pi (M0) |
-| Settings store (SQLite, encrypted secrets, command line) | ✅ built |
-| Web interface: sign-in, users and roles, every configuration page, text mirror | ✅ built, browser-tested at desktop and phone size |
-| Dashboards, rotation, themes, fonts, schedules | ✅ built |
-| Backup and restore | ✅ built |
-| Source plugins: Home Assistant, Kubernetes, Icinga, UniFi, LibreNMS, Tailscale, Talos, Alerts, PromQL, HTTP JSON | ✅ built, tested against fake servers; not yet tried against real instances |
-| Home Assistant MQTT discovery and control | ✅ built, tested against Mosquitto; not yet checked in a real Home Assistant |
-| Docker image, compose, Helm chart, kustomize manifests, Home Assistant app entry, multi-arch publish in CI | ✅ built; not yet run on Home Assistant OS or a real cluster; no image published yet |
-| OIDC / proxy sign-in, API tokens, signed releases | 🚧 next (M13) |
-| More source plugins (Prometheus alerts, Proxmox, …) | 🚧 later (S3) |
-
 ## Quick start
 
 No image is published yet, so every way below builds it from this repository first.
@@ -237,17 +197,7 @@ default password is unchanged, sign-in works only when the page is opened by IP 
 
 ## How it works
 
-```
- sources                         ttywall server (one container)                       display
- Kubernetes ─watch─┐        ┌───────────┐   ┌──────────────┐   ┌────────────┐      ┌──────────────────┐
- Icinga ──stream───┼──────▶ │  plugins  │ ─▶│ state store  │ ─▶│  renderer  │ ───▶ │ Pi / mini PC     │
- Home Assistant ws─┤        └───────────┘   │ problems,    │   │ cell grid, │ only │ ttywall-tty      │
- UniFi ──poll──────┘                        │ ack, mute    │   │ diff, ANSI │ diffs│ → Linux console  │
-                                            └──────┬───────┘   └────────────┘      └──────────────────┘
-                                                   │ MQTT discovery, state, commands
-                                                   ▼
-                                     MQTT broker ◀──▶ Home Assistant (buttons, presence, automations)
-```
+<p align="center"><img src="docs/images/how-it-works.svg" alt="Sources feed plugins in the ttywall server; the store and renderer send only changed cells to the display; MQTT links to Home Assistant"></p>
 
 Each plugin publishes items with a severity. The store turns them into problems, applies your rules and
 acknowledgements, and wakes the renderer. The renderer draws each display's page into a grid of character
@@ -298,8 +248,6 @@ About 850 pytest tests, no hardware needed:
 - **Not an alerting system.** It sends no notifications and has no escalation. Home Assistant can notify from
   the *Problem* sensor.
 - **Not a time-series store.** Sparklines come from a few hours kept in memory.
-- **Not interactive.** The display has no keyboard or mouse. You control it from Home Assistant and the web
-  interface.
 - **16 colours and one console font** on the Linux console, so the layouts are designed for that.
 - **Shows what your systems already know.** Where Icinga, LibreNMS or Prometheus already check something,
   ttywall shows their verdict instead of checking again.

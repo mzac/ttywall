@@ -97,6 +97,35 @@ def _delete(kind: str):
     return handler
 
 
+@require("admin")
+async def page_rename(request: web.Request) -> web.Response:
+    """``{"to": "<new name>"}``: rename a page and every dashboard, display assignment and schedule that names it."""
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    old = request.match_info["id"]
+    body = await read_json(request)
+    new = body.get("to") if isinstance(body, dict) else None
+    if not isinstance(new, str) or not OBJ_ID.match(new):
+        raise ApiError(422, "invalid", "to: letters, digits, '-', '_' and '.' (at most 40, starting with a letter or digit)")
+    cur = ctx.settings.get_object("pages", old)
+    if cur is None:
+        raise ApiError(404, "not_found", "no such page")
+    guard_locked(f"page {old!r}", cur.origin)
+    if new == old:
+        return web.json_response({"id": old, "updated": []})
+    if ctx.settings.get_object("pages", new) is not None:
+        raise ApiError(409, "exists", f"a page named {new!r} exists already")
+    try:
+        refs = ctx.settings.rename_page(old, new, actor=request[PRINCIPAL].actor)
+    except LockedError as e:
+        raise ApiError(409, "managed_by_file", str(e)) from None
+    except (ConfigError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "page_rename", f"{old} -> {new}")
+    await _changed(ctx)
+    return web.json_response({"id": new, "updated": refs})
+
+
 def _list(kind: str):
     @require("admin")
     async def handler(request: web.Request) -> web.Response:
@@ -452,6 +481,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     for kind in ("dashboards", "schedules"):
         r.add_get(f"{prefix}/{kind}", _list(kind))
     r.add_put(prefix + "/pages/{id}", _put("pages"))
+    r.add_post(prefix + "/pages/{id}/rename", page_rename)
     r.add_delete(prefix + "/pages/{id}", _delete("pages"))
     r.add_put(prefix + "/dashboards/{id}", _put("dashboards"))
     r.add_delete(prefix + "/dashboards/{id}", _delete("dashboards"))

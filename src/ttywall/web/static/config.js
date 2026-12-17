@@ -940,12 +940,18 @@
 
     // ---- pages ----
     var pageLocked = false, pageTimer = null;
+    function renamePage(o) {
+      M.prompt({ title: 'Rename page', label: 'New name (dashboards, displays and schedules that use it follow)', value: o.id, confirmText: 'Rename', maxlength: 40 }).then(function (n) {
+        n = (n || '').trim(); if (!n || n === o.id) return;
+        api('POST', 'pages/' + encodeURIComponent(o.id) + '/rename', { to: n }).then(reload, err);
+      });
+    }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
         tb.appendChild(tr([o.id + lockNote(o), (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length,
-          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
+          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
       });
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
     }

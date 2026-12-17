@@ -467,3 +467,18 @@ def test_widget_size_hints_from_plugins_are_checked():
                 NS(min=(1, 1), preferred=(2, 2), grow="sideways"), NS(min=(1, 1, 1), preferred=(2, 2)),
                 NS(min=(True, 1), preferred=(2, 2)), "nonsense"):
         assert _hints_of(type("W", (), {"size_hints": bad})) is None, bad
+
+
+async def test_renaming_a_page_updates_every_reference(wenv):
+    e = wenv
+    await seed(e)  # dashboard "day" uses pages main and net (dwell for net)
+    st, d = await call(e, "post", "pages/net/rename", {"to": "network"})
+    assert st == 200 and d["id"] == "network" and "dashboards/day" in d["updated"]
+    cfg = e.ctx.config_getter()
+    assert "net" not in cfg.pages and "network" in cfg.pages
+    assert cfg.dashboards["day"].pages == ("main", "network") and cfg.dashboards["day"].dwell == {"network": 40}
+    # refused: an existing name, a bad name, an unknown page; nothing changes
+    assert (await call(e, "post", "pages/network/rename", {"to": "main"}))[0] == 409
+    assert (await call(e, "post", "pages/network/rename", {"to": "bad name"}))[0] == 422
+    assert (await call(e, "post", "pages/nope/rename", {"to": "x"}))[0] == 404
+    assert "network" in e.ctx.config_getter().pages
