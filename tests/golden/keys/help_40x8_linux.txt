@@ -14,7 +14,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbeeeeeeeeb
-cccccccbbbbbbbbbbbbbbbbbbbbbbbdddeeeeeeb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddbbbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0

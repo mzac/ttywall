@@ -14,7 +14,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-cccccccbbbbbbbbbbbbbbbbbbbbbbbdddggggggb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddbbbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0
@@ -22,4 +22,3 @@ c = 15,1,1
 d = 15,0,1
 e = 0,7,0
 f = 0,7,1
-g = 8,0,0

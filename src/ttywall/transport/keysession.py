@@ -264,6 +264,9 @@ class Keyboard:
             action = K.resolve(name, ctx)
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
+        if ctx == K.PAGE and action in K.TEXT_ONLY and getattr(v, "gfx_pump", None) is not None:
+            self._say(ks, "text pages only", now)  # a picture has no selection, boxes, details or help layer
+            return
         getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
                                 else "page_n"))(v, ks, now, action)
 
@@ -542,16 +545,18 @@ class Keyboard:
 
     # ---- the footer and the layer ----------------------------------------------------------------------------
 
-    def footer(self, v: "Viewer", now: float) -> tuple[tuple, str, str]:
-        """(hints, message, hold text) for the footer row."""
+    def footer(self, v: "Viewer", now: float, *, graphics: bool = False) -> tuple[tuple, str, str]:
+        """(hints, message, hold text) for the footer row; ``graphics``: for the picture of a graphics page (the page
+        context only, without the keys that need a text layer)."""
         ks = v.keys
         if ks is None:
             return (), "", ""
         hints: tuple = ()
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
         if show:
-            ctx = ks.overlay.kind if ks.overlay else K.PAGE
-            hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1))
+            ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
+            hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
+                                      graphics=graphics))
         msg = ks.message if now < ks.message_until else ""
         hold = ""
         if ks.paused(now):

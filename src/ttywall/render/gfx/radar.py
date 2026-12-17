@@ -37,6 +37,7 @@ from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, Til
                                     render_vector)
 from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
 from ttywall.render.gfx.scene import font
+from ttywall.render.widgets import hint_key_text
 
 log = logging.getLogger(__name__)
 
@@ -207,6 +208,8 @@ class RadarScene:
         self._panel_key: tuple | None = None
         self._panel: Image.Image | None = None
         self._slow: tuple[float, float] | None = None       # (stale since, beam fraction then)
+        self._hints: tuple = ((), "", "")                    # key hints, state note, last answer (set_hints)
+        self._hint_img: tuple | None = None                  # (key, image, x, y) of the drawn strip
 
     # ---- inputs --------------------------------------------------------------------------------------------------
     def palette(self) -> bytes:
@@ -217,6 +220,12 @@ class RadarScene:
         flashes, not muted, not acknowledged, flashing not switched off for the display); else the border is steady."""
         self.alert = (int(crit), int(warn), bool(muted), int(unknown))
         self.flash = bool(flash)
+
+    def set_hints(self, items=(), note: str = "", message: str = "") -> None:
+        """The keyboard hints of the display (same items as the text footer, docs/INTERFACES.md 16): ``(key, label,
+        rank)`` in display order, the state ``note`` (PAUSED, HOLD m:ss) and the answer to the last key. Drawn at the
+        bottom right, outside the scope circle."""
+        self._hints = (tuple(items), str(note), str(message))
 
     def update(self, facts: Mapping[str, Any], at: float) -> None:
         """New ``adsb`` facts received at ``at`` (epoch s). Aircraft are keyed by hex; a fix is dated ``at - age``."""
@@ -619,12 +628,79 @@ class RadarScene:
         else:
             hud = self._hud(t)
             out.paste(hud, (self.m, self.m))
+        self._paste_hints(out)
         crit, warn = self.alert[:2]
         if crit or warn:
             ph = int(t) % 2 if self.flash else 1             # two phases at 1 Hz, border cells only
             col = (self.emc if crit else AMBER) + (3 if ph else 1)
             ImageDraw.Draw(out).rectangle((0, 0, self.w - 1, self.h - 1), outline=col, width=max(4, self.m // 6))
         return out
+
+    # ---- key hints -------------------------------------------------------------------------------------------------
+    def _hint_strip(self, items: tuple, note: str, message: str) -> tuple[Image.Image, int, int] | None:
+        """(strip, x, y): the hints right-aligned at the bottom of the panel (or of the picture when there is none),
+        least important hints dropped until the strip fits and stays clear of the scope circle."""
+        lay = self.layout
+        f = self.f_list
+        bx, by, bw, bh = lay.box if lay.box else (0, 0, self.w, self.h)
+        right, bottom = (bx + bw - 24, by + bh) if lay.box else (self.w - self.m, self.h - self.m)
+        left_lim = bx + (24 if lay.box else self.m)
+        gap = f.size
+        draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+        chosen = list(items)
+        while True:
+            segs: list[tuple[str, str]] = []   # (kind, text): k key, l label, n note, m message
+            if message:
+                segs.append(("m", message))
+            else:
+                for key, label, _r in sorted(chosen, key=lambda h: items.index(h)):
+                    segs += [("k", hint_key_text(key, True)), ("l", label)] if label else [("k", hint_key_text(key, True))]
+            if note:
+                segs.insert(0, ("n", note))
+            if not segs:
+                return None
+            xs, x = [], 0
+            for i, (kind, text) in enumerate(segs):
+                if i and (kind in ("k", "n", "m") or segs[i - 1][0] in ("n", "m")):
+                    x += gap * 2
+                elif i:
+                    x += round(gap * 0.5)
+                xs.append(x)
+                x += round(draw.textlength(text, font=f))
+            wd, hh = x, f.size + 8
+            x0, y0 = right - wd, bottom - hh
+            ok = x0 >= left_lim
+            if ok and not lay.box:                           # no panel: keep clear of the scope and its compass
+                rad = self.S // 2 - self.m
+                ccx, ccy = self.ox + self.cx, self.cy
+                nx, ny = min(max(ccx, x0), x0 + wd), min(max(ccy, y0), y0 + hh)
+                ok = math.hypot(nx - ccx, ny - ccy) > rad + 4
+            if ok:
+                break
+            drop = [h for h in chosen if h[2] > 0]
+            if message or not drop:
+                return None
+            chosen.remove(max(drop, key=lambda h: h[2]))
+        im = Image.new("L", (wd + 8, hh), 0)
+        for (kind, text), sx in zip(segs, xs):
+            if kind == "k":
+                self._accent(im, (sx, 2), text, f, AMBER)
+            elif kind == "l":
+                ImageDraw.Draw(im).text((sx, 2), text, font=f, fill=self.cv(150))
+            else:
+                self._accent(im, (sx, 2), text, f, self.emc if kind == "m" else AMBER)
+        return (im.point(self.canon) if self.canon else im), x0, y0
+
+    def _paste_hints(self, out: Image.Image) -> None:
+        if not any(self._hints):
+            return
+        key = (self._hints, self.layout, self.size)
+        if self._hint_img is None or self._hint_img[0] != key:
+            got = self._hint_strip(*self._hints)
+            self._hint_img = (key, *(got or (None, 0, 0)))
+        _, im, x, y = self._hint_img
+        if im is not None:
+            out.paste(im, (x, y))
 
     # ---- text and accents ------------------------------------------------------------------------------------------
     def _accent(self, im: Image.Image, xy, text: str, font_, base: int, anchor: str = "la") -> None:
@@ -670,7 +746,7 @@ class RadarScene:
 
     def _draw_panel(self, t: float, shown: list) -> None:
         lay = self.layout
-        key = (int(t), self.alert, self._gen, self.no_data_since, self._static_key)
+        key = (int(t), self.alert, self._gen, self.no_data_since, self._static_key, any(self._hints))
         if key == self._panel_key and self._panel:
             return
         self._panel_key = key
@@ -713,7 +789,7 @@ class RadarScene:
             y += fs.size + 8
             lst = sorted(shown, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1][0][1], b[1][0][2])))
             for tr, hits in lst:
-                if y > H - fs.size - 12:
+                if y > H - fs.size - 12 - (fl_.size + 14 if any(self._hints) else 0):   # room for the key hints
                     break
                 ac = tr.ac
                 _, e, n = hits[0]

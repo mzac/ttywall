@@ -123,6 +123,15 @@ administrator (Displays > Settings > Keyboard, or `displays.<id>.keyboard` in th
 | `navigate` (default) | Change page (Left/Right, `p`/`n`, `1`-`9`, `0`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (`r`, F5), wake the screen. Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
 | `operate` | The above, plus `a` acknowledge the selected problem, `A` acknowledge all (Enter confirms), `m` mute / unmute, `b` screen off. |
 
+The hint bar is at the bottom right of the footer: the key in bright bold, its label in normal grey, with real arrows
+(`← → ↑ ↓`) where the glyph set has them (a terminal with Unicode, or the console with the client's patched font:
+`glyphs: blocks`) and `< > ^ v` on the stock console font. On narrow screens footer fields yield first, then the least
+important hints; `? help` stays longest. On a graphics page (a radar picture) the same hints are drawn at the bottom
+right of the picture, in the panel and never over the scope circle, with the same `hints` setting and idle time, and
+a `PAUSED` / `HOLD m:ss` note. Only the keys that work on a picture are listed (pages, `1`-`9`, Space, and `a` / `m` in
+`operate`); selection, boxes, details, the dashboard chooser and help need the text layer, so those keys answer "text
+pages only" on a graphics page.
+
 Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
 until pressed again, at most 60 min), `wake` and `wake_for` (a key wakes a dark screen; it goes off again 10 min after

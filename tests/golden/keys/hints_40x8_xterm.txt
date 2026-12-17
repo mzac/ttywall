@@ -14,7 +14,7 @@ fffffbbbbbbbbbbhhhhhhhhhhhhhhhhbbbbbbbbf
 eeeeeiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiif
 fjjjjbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
 dffffffffffffffffffffffffffffffffffffffd
-cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbklllllb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbkbbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0
@@ -27,4 +27,3 @@ h = 15,0,0
 i = 0,7,0
 j = 11,0,1
 k = 15,0,1
-l = 8,0,0

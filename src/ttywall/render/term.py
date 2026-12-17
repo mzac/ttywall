@@ -34,6 +34,7 @@ class GlyphSet:
     ellipsis: str = "…"
     bullet: str = "•"
     half_blocks: bool = False  # ▀ ▄ exist in the font (xterm, or the patched console font)
+    arrows: bool = False  # ← → ↑ ↓ exist (xterm, or the patched console font); else the hint bar uses < > ^ v
 
     def box(self, style: str) -> BoxChars:
         try:
@@ -53,6 +54,7 @@ UNICODE_GLYPHS = GlyphSet(
     shades=" ░▒▓█",
     spark="▁▂▃▄▅▆▇█",
     half_blocks=True,
+    arrows=True,
 )
 
 # Linux console + a stock Terminus console font (Uni1/2/3, Lat*): measured on a Raspberry Pi (M0, Debian 13 fonts):
@@ -79,6 +81,7 @@ LINUX_BLOCKS_GLYPHS = GlyphSet(
     ellipsis="…",
     bullet="•",
     half_blocks=True,
+    arrows=True,
 )
 
 # Pure 7-bit fallback.

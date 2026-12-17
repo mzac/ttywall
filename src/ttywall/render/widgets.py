@@ -489,13 +489,20 @@ def draw_header(
             canvas.text(rx, 0, right, ff, fb, fbold)
 
 
-def _hint_runs(hints: Sequence[tuple[str, str, int]]) -> list[tuple[str, int, bool]]:
-    """Styled runs of a hint bar: the key bright, its label dim, two spaces between hints."""
+def hint_key_text(key: str, arrows: bool) -> str:
+    """The text of a hint's key name: ``</>`` and ``^v`` become real arrows where the glyph set has them."""
+    if arrows:
+        return key.replace("</>", "\u2190\u2192").replace("^v", "\u2191\u2193")
+    return key
+
+
+def _hint_runs(hints: Sequence[tuple[str, str, int]], arrows: bool = False) -> list[tuple[str, int, bool]]:
+    """Styled runs of a hint bar: the key bright and bold, its label in normal grey, two spaces between hints."""
     runs: list[tuple[str, int, bool]] = []
     for i, (key, label, _rank) in enumerate(hints):
-        runs.append(((" " * 2 if i else "") + key, C_WHITE, True))
+        runs.append(((" " * 2 if i else "") + hint_key_text(key, arrows), C_WHITE, True))
         if label:
-            runs.append((" " + label, C_DIM, False))
+            runs.append((" " + label, C_GREY, False))
     return runs
 
 
@@ -569,7 +576,7 @@ def _draw_footer_keys(canvas: Canvas, info: HeaderInfo, parts: list[str], x0: in
         chosen = list(hints)
 
         def runs() -> list[tuple[str, int, bool]]:
-            return _hint_runs(sorted(chosen, key=lambda h: info.hints.index(h)))
+            return _hint_runs(sorted(chosen, key=lambda h: info.hints.index(h)), canvas.glyphs.arrows)
 
         while not fits(parts, _runs_len(runs())):
             # footer fields yield first, from the right (the name and the hold marker last); then hints, the

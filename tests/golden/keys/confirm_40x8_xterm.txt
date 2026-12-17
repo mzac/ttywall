@@ -14,10 +14,9 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-cccccccbbbbbbbbbbbbbbbbbbbbbbbdddddeeeeb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddddbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0
 c = 15,1,1
 d = 15,0,1
-e = 8,0,0

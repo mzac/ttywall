@@ -277,3 +277,58 @@ async def test_bandwidth_cap_skips_ticks():
         sent += bool(await p.tick())
     assert 1 <= sent <= 5 and p.capped > 40 and p.stats()["capped"] == p.capped
     assert p.skipped >= p.capped
+
+
+# ---- key hints on the picture (docs/INTERFACES.md 16) ------------------------------------------------------------
+
+
+def _kb_rig(clock, hints="always", mode="operate", **kw):
+    config = cfg("graphics", keyboard={"mode": mode, "hints": hints, **kw})
+    r = Rig(clock, config)
+    r.v.caps = ("keys",)
+    r.sky()
+    r.reg.add(r.v)
+    r.go("radar")
+    return r
+
+
+def _shown(r):
+    return r.pumps[0].scene._hints
+
+
+def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
+    r = _kb_rig(clock)
+    items, note, msg = _shown(r)
+    keys = [i[0] for i in items]
+    assert "</>" in keys and "a" in keys and "m" in keys and "Space" in keys
+    assert not {"?", "Tab", "Enter", "^v", "d"} & set(keys)  # keys that need a text layer are not offered
+    assert (note, msg) == ("", "")
+
+
+def test_hints_off_and_navigate_mode(clock):
+    assert _shown(_kb_rig(clock, hints="off"))[0] == ()
+    keys = [i[0] for i in _shown(_kb_rig(clock, mode="navigate"))[0]]
+    assert "a" not in keys and "m" not in keys and "</>" in keys
+
+
+def test_auto_hints_appear_on_a_key_and_go_after_the_idle_time(clock):
+    r = _kb_rig(clock, hints="auto", idle=20)
+    assert _shown(r)[0] == ()
+    r.reg.keyboard.on_key(r.v, "space")
+    clock.advance(0.3)
+    r.reg.render_pass()
+    items, note, _ = _shown(r)
+    assert items and note == "PAUSED"
+    clock.advance(25)
+    r.reg.render_pass()
+    assert _shown(r)[0] == ()
+
+
+def test_text_only_keys_answer_on_a_graphics_page(clock):
+    r = _kb_rig(clock)
+    for k in ("?", "enter", "tab", "d"):
+        r.reg.keyboard.on_key(r.v, k)
+        clock.advance(0.3)
+        r.reg.render_pass()
+        assert _shown(r)[2] == "text pages only", k
+        assert r.v.keys.overlay is None

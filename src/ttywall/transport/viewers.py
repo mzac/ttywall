@@ -746,10 +746,14 @@ class ViewerRegistry:
         # the border flashes as the text pages do: flash policy, ack, mute, the display's own flash switch
         flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
 
+        hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
+
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             if getattr(scene, "map_mode", "none") != "none":
                 scene.set_home(home_of(src))
+            if hasattr(scene, "set_hints"):  # a hint change is a picture change: the pump draws every tick
+                scene.set_hints(hints[0], hints[2], hints[1])
             if fed != v.gfx_fed:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))
