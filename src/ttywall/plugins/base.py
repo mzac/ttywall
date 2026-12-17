@@ -56,6 +56,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "dns": "ttywall.plugins.dns:DnsPlugin",
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
+    "ping": "ttywall.plugins.ping:PingPlugin",
 }
 
 log = logging.getLogger(__name__)
