@@ -49,6 +49,10 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "kuma": "ttywall.plugins.kuma:KumaPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
     "healthchecks": "ttywall.plugins.healthchecks:HealthchecksPlugin",
+    "netdata": "ttywall.plugins.netdata:NetdataPlugin",
+    "glances": "ttywall.plugins.glances:GlancesPlugin",
+    "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
+    "dns": "ttywall.plugins.dns:DnsPlugin",
 }
 
 log = logging.getLogger(__name__)
