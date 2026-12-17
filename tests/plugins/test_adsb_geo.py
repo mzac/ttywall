@@ -61,8 +61,20 @@ def test_auto_range_hysteresis():
     assert r.update(1000, []) == 20  # an empty sky changes nothing
 
 
+def test_auto_range_zooms_in_only_with_a_margin():
+    r = A.AutoRange([10, 20, 50, 100], hold=0)
+    assert r.update(0, [60]) == 100
+    assert r.update(1, [49]) == 100 and r.update(2, [49]) == 100  # 49 of 50 is too close to the edge
+    r.update(3, [42])
+    assert r.update(4, [42]) == 50  # within 85%: zooms in (after the hold)
+    assert r.update(5, [49]) == 50 and r.update(6, [49]) == 50  # and stays while it fits
+    r.update(7, [51])
+    assert r.update(8, [51]) == 100  # zooming out needs no margin
+    assert A.AutoRange(A.RANGE_STEPS).update(0, []) == 100  # an empty sky starts at 100 (nm or km)
+
+
 def test_range_steps_follow_the_unit():
-    assert A.range_steps_km("aviation")[3] == pytest.approx(185.2) and A.range_steps_km("metric")[3] == 100
+    assert A.range_steps_km("aviation")[5] == pytest.approx(185.2) and A.range_steps_km("metric")[5] == 100
 
 
 def test_formatting():

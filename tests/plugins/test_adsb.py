@@ -247,7 +247,7 @@ async def test_trails_grow_are_capped_and_forgotten(fake, run):
 async def test_auto_range_fact_follows_traffic_with_hold(fake, run):
     r = run(range_hold=10)
     first = (await r.poll()).facts["range_auto_km"]
-    assert first == pytest.approx(100 * 1.852, abs=0.1)  # farthest plane 117 km = 63 nm: the 100 nm step
+    assert first == pytest.approx(75 * 1.852, abs=0.1)  # farthest plane 117 km = 63 nm: the 75 nm step
     fake.planes = [Plane("a00001", "TST101", 5, 5, 0, 100)]
     assert (await r.tick(2)).facts["range_auto_km"] == first  # wanted, not yet held for 10 s
     for _ in range(6):

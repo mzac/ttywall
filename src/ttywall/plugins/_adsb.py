@@ -37,7 +37,8 @@ F_NOPOS, F_GROUND, F_MIL, F_INT, F_EMERG, F_STALE = 1, 2, 4, 8, 16, 32
 STALE_POSITION_S = 15.0
 EMERGENCY_SQUAWKS = {7500: "hijack", 7600: "radio failure", 7700: "emergency"}
 EMERGENCY_CODES = {"general", "minfuel", "nordo", "unlawful", "downed"}  # ``emergency`` values of aircraft.json
-RANGE_STEPS = (10, 20, 50, 100, 150, 200, 300, 400)  # in the display unit (nm or km)
+RANGE_STEPS = (10, 20, 30, 50, 75, 100, 150, 200, 300, 400)  # in the display unit (nm or km)
+SHRINK_MARGIN = 0.85  # zoom in only when the traffic fits in 85% of the smaller range
 MAX_AIRCRAFT = 500
 
 
@@ -71,7 +72,9 @@ def bearing_deg(e: float, n: float) -> float:
 
 class AutoRange:
     """The smallest of ``steps_km`` that holds the 95th percentile of the distances, changed only after the
-    wish for a different one has lasted ``hold`` seconds (a range change repaints the scope, so it must not flap)."""
+    wish for a different one has lasted ``hold`` seconds (a range change repaints the scope, so it must not flap).
+    Zooming in also needs a margin: the smaller range must hold the traffic within ``SHRINK_MARGIN`` of its radius,
+    so traffic near a step boundary does not flip the range back and forth."""
 
     def __init__(self, steps_km: Sequence[float], hold: float = 60.0) -> None:
         self.steps = sorted(steps_km)
@@ -89,8 +92,10 @@ class AutoRange:
     def update(self, now: float, dists: Sequence[float]) -> float:
         want = self.wanted(dists)
         if self.current is None:
-            self.current = want if want is not None else self.steps[min(3, len(self.steps) - 1)]
+            self.current = want if want is not None else self.steps[min(5, len(self.steps) - 1)]
             return self.current
+        if want is not None and want < self.current:
+            want = self.wanted([d / SHRINK_MARGIN for d in dists])
         if want is None or want == self.current:
             self._want = None
         elif self._want is None or self._want[0] != want:
