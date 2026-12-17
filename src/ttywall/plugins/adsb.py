@@ -91,18 +91,19 @@ class AdsbPlugin(Plugin):
             "url": {"type": "string", "format": "uri", "title": "Receiver URL",
                     "description": "Required except for the sbs input. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
                                    "http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL "
-                                   "already ends in .json). fr24_receiver: the Flightradar24 receiver box, "
-                                   "e.g. http://192.0.2.10 (its host is also where the SBS stream is read)",
+                                   "already ends in .json). fr24_receiver: the box's web page without a port, "
+                                   "e.g. http://192.0.2.10; aircraft are read live from the same host on the SBS "
+                                   "stream port below (30003)",
                     "x-ttywall": {"order": 1}},
             "input": {"enum": ["aircraft_json", "sbs", "fr24_receiver"], "default": "aircraft_json", "title": "Input",
                       "description": "aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream "
                                      "(TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 "
                                      "receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a "
                                      "username and password, its status and GPS position from port 80",
-                      "x-ttywall": {"order": 1.1}},
+                      "x-ttywall": {"order": 0.9}},
             "host": {"type": "string", "title": "Receiver host",
-                     "description": "sbs input only: host name or address of the receiver, e.g. 192.0.2.10; "
-                                    "the stream is read from the port below",
+                     "description": "sbs input only: host name or address of the receiver, e.g. 192.0.2.10 "
+                                    "(no http://, no port); the stream is read from the SBS port below (30003)",
                      "x-ttywall": {"order": 1.15}},
             "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": SBS_PORT, "title": "SBS port",
                      "description": "sbs input only: TCP port of the SBS-1 / BaseStation stream (usually 30003)",
@@ -287,6 +288,13 @@ class AdsbPlugin(Plugin):
         base = str(cfg.get("url") or "").rstrip("/")
         if not base:
             raise ValueError("the 'url' option is required for this input")
+        sp = urlsplit(base)
+        stream = cfg.get("stream_port")
+        stream = SBS_PORT if stream is None else int(stream)
+        if sp.port is not None and sp.port in {SBS_PORT, stream} - {0}:
+            # the stream's address typed as the URL (http://box:30003): the box's web pages are on the default port
+            host = sp.hostname or ""
+            base = f"{sp.scheme}://{'[' + host + ']' if ':' in host else host}{sp.path}".rstrip("/")
         return base
 
     async def _fr24_status(self, ctx: Context, now: float) -> None:

@@ -338,3 +338,12 @@ async def test_missing_url_is_a_clear_error(harnesses):
     h = make(harnesses, {"input": "aircraft_json"})
     with pytest.raises(ValueError, match="'url' option is required"):
         await h.plugin.poll(h.ctx)
+
+
+def test_fr24_url_with_the_stream_port_still_reaches_the_web_page():
+    """Owner typed http://box:30003 as the URL: the stream host is the same, the status pages stay on port 80."""
+    from ttywall.plugins.adsb import AdsbPlugin
+    cfg = {"input": "fr24_receiver", "url": "http://192.0.2.10:30003"}
+    assert AdsbPlugin._fr24_base(cfg) == "http://192.0.2.10"
+    assert AdsbPlugin._stream_target(cfg) == ("192.0.2.10", 30003)
+    assert AdsbPlugin._fr24_base({"input": "fr24_receiver", "url": "http://192.0.2.10:8080/fr24/"}) == "http://192.0.2.10:8080/fr24"
