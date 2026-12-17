@@ -31,7 +31,7 @@ STATIC = Path(__file__).parent / "static"
 
 # (href, label, level needed to see the entry)
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("sources", "Sources", "admin"),
-       ("displays", "Displays", "admin"), ("dashboards", "Dashboards", "admin"), ("themes", "Themes", "admin"),
+       ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
        ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
@@ -183,14 +183,17 @@ async def displays_page(request: web.Request) -> web.Response:
                            "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages"),
                            "connected": bool(d.get("connected"))}
     cfg = ctx.config_getter()
-    return render(request, "displays.html", title="Displays", page="displays", displays=docs,
+    layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
+              "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
+              "page_names": list(cfg.pages), "readonly": ctx.readonly}
+    return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())
 
 
 @require("admin")
 async def pages_page(request: web.Request) -> web.Response:
-    raise web.HTTPFound("dashboards")  # the page editor is part of Dashboards since M11
+    raise web.HTTPFound("displays#pages")  # displays, dashboards and pages are one top-menu entry
 
 
 def _layout_displays(ctx) -> list[dict[str, Any]]:
@@ -201,12 +204,7 @@ def _layout_displays(ctx) -> list[dict[str, Any]]:
 
 @require("admin")
 async def dashboards_page(request: web.Request) -> web.Response:
-    ctx = request.app[CTX]
-    cfg = ctx.config_getter()
-    data = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
-            "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
-            "page_names": list(cfg.pages), "readonly": ctx.readonly}
-    return render(request, "dashboards.html", title="Dashboards", page="dashboards", data=data)
+    raise web.HTTPFound("displays#dashboards")
 
 
 @require("read")

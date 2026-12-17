@@ -152,7 +152,7 @@ def test_light_palette_contrast(base):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, SIZES[0], "light")
-            pg.goto(base + "dashboards")
+            pg.goto(base + "displays#dashboards")
             vals = pg.evaluate("""() => { const s = getComputedStyle(document.documentElement), o = {};
               for (const k of ['bg','panel','fg','dim','green','red','amber','cyan','on-accent','warn-bg']) o[k] = s.getPropertyValue('--' + k).trim();
               return o; }""")
@@ -192,10 +192,10 @@ def test_open_dashboard_in_new_tab(base, size):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "dashboards")
+            pg.goto(base + "displays#dashboards")
             link = pg.locator("#dashboards a.button", has_text="Open").first
             assert link.get_attribute("target") == "_blank"
-            assert pg.locator("#pages a.button", has_text="Open").count() == 2
+            assert pg.locator("#pages a.button", has_text="Open").count() == 2  # hidden in the other tab, still there
             with ctx.expect_page() as newp:
                 link.click()
             v = newp.value

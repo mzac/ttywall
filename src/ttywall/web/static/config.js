@@ -614,7 +614,7 @@
     renderRules();
   }
 
-  // ================= sub-tabs of settings and displays (kept in the URL hash) =================
+  // ================= sub-tabs of settings and displays (displays, add, dashboards, pages) (kept in the URL hash) =================
   var st_tabs = $('settings-tabs') || $('displays-tabs');
   if (st_tabs) {
     var st_links = st_tabs.querySelectorAll('a[data-tab]');
@@ -866,7 +866,7 @@
 
 
   // ================= dashboards and the page editor (M11) =================
-  if (page === 'dashboards' && layout) {
+  if (page === 'displays' && layout) {
     var ro = layout.readonly;
     var dashDoc = null, dashLocked = false, dashPages = [];  // [{name, rotates, dwell}]
     function themeOpts(withEmpty) {
@@ -1666,7 +1666,7 @@
       }, function (e) { $('font-try').disabled = false; $('assign-font-info').textContent = visible(e.message); });
     });
     document.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('button.act'); if (!b) return;
+      var b = ev.target.closest && ev.target.closest('#displays button.act'); if (!b) return;
       var act = b.dataset.act, id = b.closest('tr').dataset.id, info = dd.displays[id] || {};
       if (act !== 'rename' && act !== 'assign') return;
       ev.stopImmediatePropagation();  // app.js handles the other buttons

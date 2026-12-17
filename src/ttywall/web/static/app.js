@@ -133,7 +133,7 @@
         rows[i].classList.add('fresh'); rows[i].scrollIntoView({ block: 'nearest' }); break;
       }
     }
-    setInterval(refreshPairing, 3000);
+    setInterval(function () { if (!/^#(dashboards|pages)$/.test(location.hash)) refreshPairing(); }, 3000);  // not while the dashboards or pages tab is open
     $('window-open').addEventListener('click', function () { api('POST', 'pairing/window', { open: true }).then(renderPairing, showError); });
     $('window-close').addEventListener('click', function () { api('POST', 'pairing/window', { open: false }).then(renderPairing, showError); });
     $('create-key').addEventListener('click', function () {
@@ -154,7 +154,7 @@
         else api('POST', 'pairing/requests/' + id + '/deny', {}).then(function () { tr.remove(); }, showError);
         return;
       }
-      b = ev.target.closest && ev.target.closest('button.act');
+      b = ev.target.closest && ev.target.closest('#displays button.act');
       if (!b) return;
       var id2 = encodeURIComponent(b.closest('tr').dataset.id), act = b.dataset.act, p;
       if (act === 'identify' || act === 'reconnect') p = api('POST', 'displays/' + id2 + '/command', { command: act });

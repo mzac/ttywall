@@ -567,7 +567,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
-| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`, chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts`, `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`, chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
 **Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
@@ -659,7 +659,7 @@ control and returns to the opener; a click on the backdrop closes like Esc (aski
 Save/Cancel row of a long form stays visible at the bottom of the dialog; an error shown in a dialog is scrolled into view. At 640 px and below a
 dialog is a full-screen sheet (a confirm is a bottom sheet). Text is set with `textContent` only. Pages using it: Sources (add/edit, Test, clear
 secret, delete), Displays (assign + "right now", rename prompt, revoke/delete), Alerts rules (a list on the page; add/edit in a dialog,
-every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Dashboards, Themes, Schedules, Users (add), every
+every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Displays (dashboards, pages), Themes, Schedules, Users (add), every
 delete/restore/import confirmation (Settings > MQTT, Backup, Import; History revert). A locked form (file-managed or read-only) keeps its Cancel
 button. Still inline: the page-level Alerts form (severity behaviour, ack/mute, overrides per source/display, one Save), the General/MQTT/backup
 schedule settings, and the Pages editor (next stage). `tests/e2e/test_web_modal.py` covers desktop and phone.
@@ -808,13 +808,13 @@ Design: architecture.md sections 9 (M11) and 17.
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
   user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
   browser to rotate; the header names the page, the status line says `display browser`. The HTML page `/view?dashboard=|page=&size=COLSxROWS` (`web/static/view.js`;
-  Open links on Dashboards (dashboards, pages) and Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
+  Open links on Displays > Dashboards and Pages and on Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
   fit the window (a text-size zoom changes how many) or scales the font so a fixed size fits. Light/dark mode (issue #9):
   CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']` (`light`/`dark`; absent = auto,
   follow `prefers-color-scheme`); the header button cycles auto -> light -> dark -> auto. `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
-- **Page editor** (issues #6, #15): `Dashboards > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
+- **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
   no scroll bars, `ResizeObserver`) and a transparent overlay of one element per box sits over it, positioned with the renderer's own
@@ -858,6 +858,6 @@ Design: architecture.md sections 9 (M11) and 17.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
 - **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules; the page select lists the union of all dashboards' pages.
-- Web: pages Dashboards (with the page editor), Themes, Schedules; `/pages` redirects to `/dashboards`. Tests: `tests/core/test_schedules.py`,
+- Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.

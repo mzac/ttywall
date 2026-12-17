@@ -389,23 +389,24 @@ async def test_file_managed_and_read_only(tmp_path):
     e.settings.close()
 
 
-async def test_the_new_pages_render_and_the_old_pages_url_leads_to_dashboards(wenv):
+async def test_the_new_pages_render_and_the_old_pages_and_dashboards_urls_lead_to_displays(wenv):
     e = wenv
     await seed(e)
     await call(e, "put", "schedules/night", {"start": "23:00", "end": "07:00", "set": {"screen": "off"}})
-    for path, needle in (("/dashboards", "New dashboard"), ("/themes", "New theme"), ("/schedules", "New schedule"),
+    for path, needle in (("/displays", "New dashboard"), ("/displays", "New page"), ("/themes", "New theme"), ("/schedules", "New schedule"),
                          ("/displays", "Right now")):
         r = await e.client.get(path)
         text = await r.text()
         assert r.status == 200 and needle in text, path
         assert 'id="layout-data"' in text or path == "/displays"
-    r = await e.client.get("/pages", allow_redirects=False)
-    assert r.status == 302 and r.headers["Location"] == "dashboards"
-    r = await e.client.get("/dashboards")
+    for old, new in (("/pages", "displays#pages"), ("/dashboards", "displays#dashboards")):
+        r = await e.client.get(old, allow_redirects=False)
+        assert r.status == 302 and r.headers["Location"] == new
+    r = await e.client.get("/displays")
     text = await r.text()
     # data reaches the page as JSON inside a script element: no way to break out of it
     e.settings.put_object("pages", "xss", {"title": "</script><script>alert(1)</script>", "boxes": []}, actor="t")
-    r = await e.client.get("/dashboards")
+    r = await e.client.get("/displays")
     assert "<script>alert(1)" not in await r.text()
     assert PRESET  # (kept: the fixture logs in with the preset password)
 

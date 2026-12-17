@@ -69,7 +69,7 @@ def open_editor(br, base, size, page_id):
     pg.fill("#username", "admin"); pg.fill("#password", PW)
     pg.keyboard.press("Enter")
     pg.wait_for_url(lambda u: not u.endswith("/login"))
-    pg.goto(base + "dashboards")
+    pg.goto(base + "displays#pages")
     pg.click("#page-new")
     pg.wait_for_selector(".modal.modal-editor #page-form")
     pg.fill("#page-id", page_id)
@@ -233,7 +233,8 @@ def test_editor_phone(base):
             ns = no_scrollbars(pg)
             assert ns["page"] and ns["fitX"] and ns["fitY"], ns
             # a page the bootstrap file manages: nothing to edit, but the preview size and theme still change
-            pg.goto(base + "dashboards")
+            pg.goto(base + "displays#pages")
+            pg.reload()  # same URL: a hash-only navigation would keep the open editor
             pg.locator("#pages tbody tr", has_text="fixed").locator("button:has-text('View')").click()
             pg.wait_for_selector("#preview span")
             assert pg.is_disabled("#pe-up") and pg.is_disabled("#page-cols") and not pg.is_disabled("#prev-size")

@@ -125,7 +125,7 @@ def _run(br, server) -> None:
     assert w.take() == []
 
     # ---- the page editor: a box table, previews rendered by the server at three sizes ---------------------------
-    pg.goto(base + "dashboards")
+    pg.goto(base + "displays#pages")
     assert "/pages" not in pg.url
     pg.click("#page-new")
     pg.wait_for_selector("#page-box:not([hidden])")
@@ -159,6 +159,7 @@ def _run(br, server) -> None:
     pg.wait_for_selector(".modal", state="detached")
 
     # ---- a dashboard from those pages ---------------------------------------------------------------------------
+    pg.click("#tabl-dashboards")
     pg.click("#dash-new")
     pg.fill("#dash-id", "ops"); pg.fill("#dash-every", "20")
     pg.select_option("#dash-addpage", "main"); pg.click("#dash-addbtn")
@@ -298,7 +299,7 @@ def _run(br, server) -> None:
             sw = pg.evaluate("document.documentElement.scrollWidth")
             assert sw <= wd, f"{name} at {size} scrolls sideways ({sw} > {wd})"
             assert pg.evaluate(UNLABELLED) == [], name
-        pg.goto(base + "dashboards")
+        pg.goto(base + "displays#pages")
         pg.click("#page-new")
         pg.wait_for_selector("#prev-info:has-text('240x67')")
         assert pg.evaluate("document.documentElement.scrollWidth") <= wd, f"page editor at {size} scrolls sideways"

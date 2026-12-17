@@ -222,7 +222,7 @@ def shoot(base: str, pw: str, out: Path) -> None:
         save(modal, "source-add.png")
         pg.keyboard.press("Escape")
 
-        pg.goto(base + "dashboards")
+        pg.goto(base + "displays#pages")
         pg.wait_for_timeout(800)
         pg.locator("tr", has_text="overview").filter(has_text="12 x 12").get_by_text("Edit").click()
         pg.wait_for_selector(".modal.modal-editor #page-form")
