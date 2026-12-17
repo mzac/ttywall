@@ -589,3 +589,22 @@ def test_group_selection_survives_a_member_resolving(clock):
     key = r.v.keys.sel[box]
     _reboots(r, 3)  # node4 recovers
     assert r.v.keys.sel[box] == key and "node1-3 / Reboot Required (3)" in r.screen_text()
+
+
+def test_group_ack_confirm_acks_only_members_still_open(clock):
+    r = Rig(clock, {"mode": "operate"})
+    _reboots(r, 4)
+    r.key("down", "a")
+    assert r.v.keys.overlay.count == 4
+    _reboots(r, 2)  # node3 and node4 recover while the question is open
+    r.key("enter")
+    assert {p.key for p in r.store.problems() if p.acked} == {f"nas|service/node{i}!reboot" for i in (1, 2)}
+    r.store.publish("nas", Snapshot(items=()))
+    r.pass_()
+    _reboots(r, 3)  # a fresh group; everything goes before the confirm is answered
+    r.key("down", "a")
+    r.store.publish("nas", Snapshot(items=()))
+    r.pass_()
+    n = len(r.audit)
+    r.key("enter")
+    assert len(r.audit) == n  # nothing to acknowledge: no audit entry

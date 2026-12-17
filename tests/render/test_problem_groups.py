@@ -106,3 +106,22 @@ def test_counts_and_flashing_stay_per_problem():
     probs = s.problems()
     assert sum(1 for p in probs if p.title.endswith("Reboot Required")) == 6
     assert W.box_state(probs, s) is W.BoxState.CRIT_FLASH
+
+
+def test_two_columns_selection_covers_one_list_only():
+    from ttywall.render.cells import BoxMark
+    from ttywall.render.overlays import REV_BG, draw_selection
+
+    flat = Store(clock=FakeClock(T0))
+    flat.publish("a", Snapshot(items=tuple(Item(f"i{i}", f"item{i:02d}", Severity.WARN, f"d{i}") for i in range(11))))
+    g = Grid(160, 8)
+    mark = BoxMark(index=0, widget="problems", title="PROBLEMS", source="", x=0, y=0, w=160, h=8)
+    W.draw_problems(Canvas(g, marker=mark), flat.problems(), T0, group="off", columns=2)
+    spans = {k: (x, w) for _y, x, w, k in mark.rows}
+    left, right = spans["a|i0"], spans["a|i6"]
+    assert left[0] == 0 and left[1] < 80 and right[0] > 80 and right[0] + right[1] <= 160
+    assert draw_selection(g, mark, "a|i6")
+    ry = next(y for y, _x, _w, k in mark.rows if k == "a|i6")
+    row = [g.get(x, ry)[2] for x in range(160)]
+    assert ry == next(y for y, _x, _w, k in mark.rows if k == "a|i0")
+    assert row[right[0]] == REV_BG and row[10] != REV_BG  # item06 is beside item00: only the right list is reversed

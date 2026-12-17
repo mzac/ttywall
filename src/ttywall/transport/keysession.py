@@ -542,6 +542,9 @@ class Keyboard:
         if ov is not None and ov.ack_keys:  # one grouped row: its members only
             live = {p.key for p in self.reg.store.problems() if not p.acked}
             todo = [k for k in ov.ack_keys if k in live]
+            if not todo:  # resolved or acknowledged elsewhere while the question was open
+                self._say(ks, "nothing left to acknowledge", now)
+                return
             for k in todo:
                 self.reg.command_by_keyboard(lambda c, k=k: c.ack(k))
             self.reg.store.set_ack_by(todo, self.origin(v))

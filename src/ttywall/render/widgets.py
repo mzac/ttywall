@@ -257,7 +257,7 @@ def table(
         row_keys = list(keys) if keys is not None and len(keys) == len(rows) else _auto_keys(rows)
         canvas.marker.keys, canvas.marker.first, canvas.marker.explicit = row_keys, off, True
     for n, r in enumerate(shown):
-        x = (n // per) * (lw + lgap) if per else 0
+        x = x0 = (n // per) * (lw + lgap) if per else 0
         ry = y + (n % per if per else 0)
         for i, w in plan:
             cell = r[i] if i < len(r) else ""
@@ -271,8 +271,8 @@ def table(
                 text = text[: max(0, w - 1)] + canvas.glyphs.ellipsis
             canvas.text(x, ry, _align(text, w, columns[i].align), cfg, bold=bold, max_w=w)
             x += w + gap
-        if canvas.marker is not None:
-            canvas.row(ry, canvas.marker.keys[off + n])
+        if canvas.marker is not None:  # the selection covers this row's list only, not the one beside it
+            (canvas.sub(x0, 0, lw, canvas.h) if ncols > 1 else canvas).row(ry, canvas.marker.keys[off + n])
     y += per if ncols > 1 and len(shown) > per else min(len(shown), per)
     if reserve and y < canvas.h:
         note = more_label.format(n=overflow) if overflow else ""

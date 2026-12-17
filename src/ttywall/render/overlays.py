@@ -185,11 +185,10 @@ def group_lines(store: Store, g: Any, *, now: float, tz: str) -> list[Any]:
         _kv("check", g.check, W.C_WHITE, True),
         _kv("oldest", f"{W.format_clock(g.since, tz)[1]}  ({_dur(now - g.since)} ago)"),
         _kv("acknowledged", "yes" if g.acked else "no"),
-        "",
-        first.detail or "(no further detail)",
-        "",
-        ("members", W.C_DIM, True),
     ]
+    if len({p.detail for p in g.members}) == 1:  # the same for all; else each member line shows its own
+        lines += ["", first.detail or "(no further detail)"]
+    lines += ["", ("members", W.C_DIM, True)]
     for p in sorted(g.members, key=lambda q: q.since):
         obj = p.title.rpartition(" / ")[0] if " / " in p.title else p.title
         lines.append(f"{obj:<24} {W.fmt_age(now - p.since):>5}  {p.detail}")
