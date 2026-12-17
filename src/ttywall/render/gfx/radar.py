@@ -120,6 +120,24 @@ def plan_layout(w: int, h: int, bar_h: int = 0) -> Layout:
     return Layout(S, m, "none", (w - S) // 2, None, False)
 
 
+def _clip_circle(ax: float, ay: float, bx: float, by: float, cx: float, cy: float,
+                 r: float) -> tuple[float, float, float, float] | None:
+    """The part of segment a-b inside the circle (cx, cy, r), or None."""
+    dx, dy = bx - ax, by - ay
+    fx, fy = ax - cx, ay - cy
+    qa = dx * dx + dy * dy
+    qb = 2 * (fx * dx + fy * dy)
+    qc = fx * fx + fy * fy - r * r
+    disc = qb * qb - 4 * qa * qc
+    if qa == 0 or disc <= 0:                 # a point, or a line that misses the circle
+        return None
+    sq = math.sqrt(disc)
+    t0, t1 = max(0.0, (-qb - sq) / (2 * qa)), min(1.0, (-qb + sq) / (2 * qa))
+    if t0 >= t1:
+        return None
+    return ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1
+
+
 class Track:
     """One aircraft as of its latest fix; positions at other times are dead-reckoned from it."""
     __slots__ = ("ac", "t_fix", "key", "slot", "trail")
@@ -541,6 +559,10 @@ class RadarScene:
                 (ax, ay), (bx, by) = path[k], path[k + 1]
                 if (ax - bx) ** 2 + (ay - by) ** 2 < 0.25:
                     continue
+                seg = _clip_circle(ax, ay, bx, by, cx, cy, R * 0.97)   # a zoomed or panned view: stay in the scope
+                if seg is None:
+                    continue
+                ax, ay, bx, by = seg
                 f = (k + 1) / nseg                   # 0 = oldest segment .. 1 = the one ending at the aircraft
                 d.line((ax, ay, bx, by), fill=cv((TRAIL_MIN + (TRAIL_MAX - TRAIL_MIN) * f) * dm), width=2)
         for tr, x, y, pts, dm in blips:

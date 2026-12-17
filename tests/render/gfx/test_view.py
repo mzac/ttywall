@@ -186,3 +186,23 @@ def test_without_a_panel_a_zoomed_or_panned_view_is_named_under_the_counts():
     assert sc.view_text().startswith("offset ") and sc.view_text().endswith(" NM N")
     # only as wide as its text: the black box never cuts into the scope's rim
     assert sc.m + hud.width < sc.ox + sc.cx - sc.R * 0.6
+
+
+def test_track_history_stays_inside_a_zoomed_scope():
+    """A trail reaching beyond a zoomed or panned view is clipped at the scope's rim (nothing drawn outside it)."""
+    from tests.render.gfx.test_gfx import T, facts
+    from ttywall.render.gfx.radar import RadarScene, _clip_circle
+    assert _clip_circle(-20, 0, 20, 0, 0, 0, 10) == (-10, 0, 10, 0)
+    assert _clip_circle(20, 20, 30, 30, 0, 0, 10) is None
+    assert _clip_circle(-1, 0, 1, 0, 0, 0, 10) == (-1, 0, 1, 0)
+    base = facts(1, emergency=None)
+    sc = RadarScene(1280, 720, sweep=False)
+    sc.update(base, T)
+    e, n = sc.tracks[0].ac.e, sc.tracks[0].ac.n
+    trails = [v for k in range(12, 0, -1) for v in (0, round(e * (1 - 0.07 * k), 2), round(n * (1 - 0.07 * k), 2))]
+    sc.update(dict(base, trails=trails), T)
+    sc.set_view(25.0, e * 0.85, n * 0.85, False)
+    im = sc.render(T)
+    # outside the scope's ring (and its tick marks), left of the scope: the trail would cross here unclipped
+    x0 = sc.ox + sc.cx - sc.R - 40
+    assert x0 > 0 and max(im.crop((0, 0, int(x0), im.height)).getdata()) == 0
