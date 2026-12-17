@@ -221,3 +221,44 @@ tr.row-off td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
 .st-disabled { color:var(--amber) !important; font-weight:bold; }
 #sources-admin button[data-act="disable"] { color:var(--amber); border:1px solid var(--amber); background:var(--panel); }
 #sources-admin button[data-act="enable"] { color:var(--on-accent); background:var(--green); border:1px solid var(--green); }
+/* displays: tabs, compact table (cards on phones), health meters */
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.subtabs .count { color:var(--dim); font-size:.8rem; border:1px solid var(--line); border-radius:9px; padding:0 .4rem; margin-left:.2rem; }
+table.cards { table-layout:auto; }
+table.cards td { vertical-align:top; padding:.55rem .6rem; }
+table.cards .sub { display:block; color:var(--dim); font-size:.82rem; overflow-wrap:anywhere; }
+table.cards .what { display:block; }
+.dname { color:var(--fg); }
+.badge { display:inline-block; padding:0 .5rem; border-radius:9px; border:1px solid var(--line); font-size:.85rem; }
+.badge.ok { color:var(--green); border-color:var(--green); }
+.badge.bad { color:var(--red); border-color:var(--red); }
+.badge.off { color:var(--dim); }
+td.health { white-space:nowrap; }
+td.health .hv { display:block; font-size:.85rem; line-height:1.5; }
+td.health .hv.hw { color:var(--amber); }
+td.health .hv.hc { color:var(--red); font-weight:bold; }
+td.health .hl { display:inline-block; width:2.6rem; }
+td.health meter { width:4.5rem; height:.7rem; vertical-align:middle; }
+table.cards tr.fresh td { background:var(--warn-bg); }
+table.cards .row-acts { max-width:none; flex-wrap:nowrap; }
+td.acts-cell { white-space:nowrap; }
+@media (max-width:1100px) { table.cards .row-acts { flex-wrap:wrap; max-width:11rem; } td.acts-cell { white-space:normal; } }
+@media (max-width:640px) {
+  table.cards, table.cards tbody { display:block; overflow:visible; }
+  table.cards thead { display:none; }
+  table.cards tr { display:block; border:1px solid var(--line); background:var(--panel); margin:0 0 .7rem; padding:.3rem .2rem; }
+  table.cards tr.none { border:0; background:none; }
+  table.cards td { display:block; border:0; padding:.3rem .6rem; }
+  table.cards td::before { content:attr(data-label); display:block; color:var(--dim); font-size:.78rem; text-transform:uppercase; }
+  table.cards td.who-cell { font-size:1.05rem; }
+  table.cards td.who-cell::before, table.cards td.acts-cell::before, table.cards td.empty::before { content:none; }
+  table.cards td.health { white-space:normal; }
+  table.cards .row-acts { max-width:none; flex-wrap:wrap; }
+}
+.stack fieldset { margin:.6rem 0; }
+.stack label { display:block; margin:.35rem 0; }
+.stack label.inline { display:flex; }
+.stack select, .stack input:not([type=checkbox]) { max-width:100%; }
+.grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(14rem, 1fr)); gap:.4rem 1.2rem; }
+#assign-font { min-width:12rem; }
+#install-cmds { overflow-wrap:anywhere; white-space:pre-wrap; }

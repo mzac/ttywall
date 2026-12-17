@@ -153,7 +153,8 @@ async def test_health_reaches_the_api_and_the_displays_page(denv):
                               "host_uptime": 7200}
     page = await (await denv.client.get("/displays")).text()
     row = page.split('data-id="hall"', 1)[1]
-    cell = row.split('<td class="health">', 1)[1].split("</td>", 1)[0]
-    for text in ("83&deg;C", "cpu 91%", "mem 93%", "disk 98%", "load 9.9/4", "under-voltage"):
+    cell = row.split('class="health">', 1)[1].split("</td>", 1)[0]
+    for text in ("83&deg;C", "</meter> 91%", "</meter> 93%", "</meter> 98%", "load 9.9 of 4 cores", "under-voltage",
+                 'class="hv hc"'):
         assert text in cell
     assert "<b>x" not in page

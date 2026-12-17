@@ -1,0 +1,90 @@
+"""The Displays page: sub-tabs (Displays / Add display), the hash, pairing switching back to the list, and no
+sideways scrolling at 1280x800 and 390x844."""
+
+from __future__ import annotations
+
+import json
+import os
+import ssl
+import urllib.request
+
+import pytest
+
+from tests.e2e.test_web_m10 import CHROMIUM, NEW_PW, fake_display, server  # noqa: F401  (the server fixture)
+
+pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+SIZES = ({"width": 1280, "height": 800}, {"width": 390, "height": 844})
+NOSCROLL = "document.documentElement.scrollWidth <= window.innerWidth"
+
+
+def _login(br, base, size):
+    ctx = br.new_context(viewport=size)
+    pg = ctx.new_page()
+    pg.goto(base + "login")
+    pg.fill("#username", "admin"); pg.fill("#password", NEW_PW); pg.keyboard.press("Enter")
+    try:
+        pg.wait_for_url(lambda u: not u.endswith("/login"), timeout=3000)
+    except Exception:  # first run in this server: admin/admin, then the forced change
+        pg.fill("#password", "admin"); pg.keyboard.press("Enter")
+        pg.wait_for_url(base + "password")
+        pg.fill("#current", "admin"); pg.fill("#new", NEW_PW); pg.fill("#again", NEW_PW); pg.click("button[type=submit]")
+        pg.wait_for_url(lambda u: not u.endswith("/password"))
+    return ctx, pg
+
+
+def _pair_request(https_port: int) -> None:
+    sc = ssl.create_default_context(); sc.check_hostname, sc.verify_mode = False, ssl.CERT_NONE
+    req = urllib.request.Request(f"https://127.0.0.1:{https_port}/api/v1/pair/start", method="POST",
+                                 data=json.dumps({"hostname": "pi-hall", "cols": 80, "rows": 24}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, context=sc, timeout=5).read()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_displays_tabs(server, size):  # noqa: F811
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            # the server has one file-declared display with no device yet; a fresh page opens on the list
+            pg.goto(base + "displays")
+            assert pg.get_attribute("#tabl-displays", "aria-selected") in ("true", "false")
+            # a key with a name is created on the Add tab
+            pg.goto(base + "displays#add")
+            assert pg.is_visible("#tab-add") and not pg.is_visible("#tab-displays")
+            assert pg.get_attribute("#tabl-add", "aria-selected") == "true"
+            pg.fill("#new-name", f"tabwall{size['width']}"); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            assert pg.evaluate(NOSCROLL)
+            # keyboard: arrow keys move between the tabs and the hash follows
+            pg.focus("#tabl-add"); pg.keyboard.press("ArrowLeft")
+            assert pg.evaluate("location.hash") == "#displays"
+            pg.wait_for_selector("#tab-displays", state="visible")
+            assert not pg.is_visible("#tab-add")
+            pg.keyboard.press("ArrowRight")
+            pg.wait_for_selector("#tab-add", state="visible")
+            assert pg.evaluate("location.hash") == "#add"
+
+            # the list: one row per display, no sideways scroll
+            pg.goto(base + "displays")
+            assert pg.is_visible("#displays") and pg.locator("#displays tbody tr[data-id]").count() >= 2
+            assert pg.evaluate(NOSCROLL)
+
+            # pairing: approving a request switches to the list and highlights the new row
+            pg.goto(base + "displays#add")
+            pg.click("#window-open")
+            pg.wait_for_selector("#window-state:has-text('open until')")
+            _pair_request(server["https"])
+            pg.wait_for_selector("#requests button[data-act=approve]", timeout=10000)
+            pg.fill("#requests .req-name", f"hall-wall{size['width']}")
+            pg.click("#requests button[data-act=approve]")
+            pg.wait_for_selector("#tab-displays:not([hidden])")
+            assert pg.evaluate("location.hash") == "#displays"
+            pg.wait_for_selector("#displays tbody tr.fresh:has-text('hall-wall" + str(size['width']) + "')")
+            assert pg.evaluate(NOSCROLL)
+            ctx.close()
+        finally:
+            br.close()

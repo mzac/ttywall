@@ -614,15 +614,15 @@
     renderRules();
   }
 
-  // ================= settings: sub-tabs (kept in the URL hash) =================
-  var st_tabs = $('settings-tabs');
+  // ================= sub-tabs of settings and displays (kept in the URL hash) =================
+  var st_tabs = $('settings-tabs') || $('displays-tabs');
   if (st_tabs) {
     var st_links = st_tabs.querySelectorAll('a[data-tab]');
     var st_panels = document.querySelectorAll('[data-tabpanel]');
     var st_names = [].map.call(st_links, function (a) { return a.getAttribute('data-tab'); });
     var st_showTab = function () {
       var want = (location.hash || '').replace(/^#/, '');
-      var cur = st_names.indexOf(want) >= 0 ? want : st_names[0];
+      var cur = st_names.indexOf(want) >= 0 ? want : (st_names.indexOf(st_tabs.getAttribute('data-default')) >= 0 ? st_tabs.getAttribute('data-default') : st_names[0]);
       [].forEach.call(st_panels, function (p) { p.hidden = p.getAttribute('data-tabpanel') !== cur; });
       [].forEach.call(st_links, function (a) {
         var on = a.getAttribute('data-tab') === cur;

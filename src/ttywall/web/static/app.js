@@ -97,12 +97,12 @@
       var typing = tb.querySelector('input:focus');  // do not rebuild the row somebody is typing in
       if (!typing) fill(tb, d.requests, 6, function (r) {
         var tr = document.createElement('tr');
-        cell(tr, r.code, 'code'); cell(tr, r.hostname || '-'); cell(tr, r.address);
-        cell(tr, r.cols ? r.cols + 'x' + r.rows : '-');
+        cell(tr, r.code, 'code').dataset.label = 'Code'; cell(tr, r.hostname || '-').dataset.label = 'Host name'; cell(tr, r.address).dataset.label = 'Address';
+        cell(tr, r.cols ? r.cols + 'x' + r.rows : '-').dataset.label = 'Size';
         var td = document.createElement('td'), inp = document.createElement('input');
         inp.type = 'text'; inp.maxLength = 40; inp.size = 16; inp.className = 'req-name';
         inp.value = (r.hostname || 'display').replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 40) || 'display';
-        td.appendChild(inp); tr.appendChild(td);
+        td.dataset.label = 'Name for the display'; td.appendChild(inp); tr.appendChild(td);
         var ta = document.createElement('td');
         [['Approve', 'approve'], ['Deny', 'deny']].forEach(function (a) {
           var b = document.createElement('button'); b.type = 'button'; b.className = 'req'; b.dataset.id = r.id;
@@ -125,6 +125,14 @@
   if (document.body.dataset.page === 'displays') {
     var refreshPairing = function () { api('GET', 'pairing/requests').then(renderPairing, showError); };
     refreshPairing();
+    var fresh = null;
+    try { fresh = sessionStorage.getItem('ttw-new-display'); sessionStorage.removeItem('ttw-new-display'); } catch (e) { fresh = null; }
+    if (fresh) {
+      var rows = document.querySelectorAll('#displays tbody tr[data-id]');
+      for (var i = 0; i < rows.length; i++) if (rows[i].dataset.id === fresh) {
+        rows[i].classList.add('fresh'); rows[i].scrollIntoView({ block: 'nearest' }); break;
+      }
+    }
     setInterval(refreshPairing, 3000);
     $('window-open').addEventListener('click', function () { api('POST', 'pairing/window', { open: true }).then(renderPairing, showError); });
     $('window-close').addEventListener('click', function () { api('POST', 'pairing/window', { open: false }).then(renderPairing, showError); });
@@ -138,7 +146,11 @@
       var b = ev.target.closest && ev.target.closest('button.req');
       if (b) {
         var tr = b.closest('tr'), id = b.dataset.id;
-        if (b.dataset.act === 'approve') api('POST', 'pairing/requests/' + id + '/approve', { name: tr.querySelector('.req-name').value }).then(reload, showError);
+        if (b.dataset.act === 'approve') api('POST', 'pairing/requests/' + id + '/approve', { name: tr.querySelector('.req-name').value }).then(function (r) {
+          try { sessionStorage.setItem('ttw-new-display', r.display.id); } catch (e) { /* private mode */ }
+          if (location.hash !== '#displays') location.hash = 'displays';
+          reload();
+        }, showError);
         else api('POST', 'pairing/requests/' + id + '/deny', {}).then(function () { tr.remove(); }, showError);
         return;
       }

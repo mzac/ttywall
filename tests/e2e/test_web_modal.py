@@ -198,7 +198,7 @@ def test_modal_behaviour(base, size):
             pg.wait_for_selector(".modal", state="detached")
 
             # displays: Add display stays on the page; a dashboard-less display row has nothing to rename yet
-            pg.goto(base + "displays")
+            pg.goto(base + "displays#add")
             pg.fill("#new-name", "wall1")
             pg.click("#create-key")
             pg.wait_for_selector("#new-key:has-text('ttw_')")

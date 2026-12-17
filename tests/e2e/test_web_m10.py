@@ -292,7 +292,7 @@ def _run(br, base: str, server) -> None:
     assert w.take() == []
 
     # ---- displays: create a key, a display connects, mirror, assign ------------------------------------------
-    pg.goto(base + "displays")
+    pg.goto(base + "displays#add")
     pg.fill("#new-name", "e2e-wall"); pg.click("#create-key")
     pg.wait_for_selector("#new-key:has-text('ttw_')")
     key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))

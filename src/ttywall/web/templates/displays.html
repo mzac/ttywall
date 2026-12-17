@@ -4,26 +4,30 @@
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
 <script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign, "dashboards": dashboard_names, "themes": theme_names}|tojson }}</script>
-<section>
-<h2>Displays</h2>
-<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Dashboard</th><th>Theme</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th>Health</th><th></th></tr></thead>
-<tbody>{% for d in displays %}<tr data-id="{{ d.id|ident }}">
-<td>{{ d.name }}{% if not d.paired %} (configuration only){% endif %}</td>
-<td>{% if not d.enabled %}disabled{% elif d.connected %}connected{% else %}offline{% endif %}</td>
-<td>{{ d.size[0] ~ "x" ~ d.size[1] if d.size else "-" }}</td>
-<td>{{ d.page or "-" }}{% if d.too_small_pages %} <span class="warn-text" title="too small for: {% for t in d.too_small_pages %}{{ t.page }} ({{ t.needs[0] }}x{{ t.needs[1] }}) {% endfor %}">small</span>{% endif %}</td>
-<td>{{ d.effective.dashboard or "-" }}</td><td>{{ d.effective.theme or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td>
-<td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
-<td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
-<td class="health">{% set h = d.health or {} %}{% if h or d.temp_c is not none %}
-{%- if d.temp_c is not none %}<span>{{ "%.0f"|format(d.temp_c) }}&deg;C</span> {% endif %}
-{%- if h.cpu_pct is defined %}<span>cpu {{ "%.0f"|format(h.cpu_pct) }}%</span> {% endif %}
-{%- if h.mem_pct is defined %}<span>mem {{ "%.0f"|format(h.mem_pct) }}%</span> {% endif %}
-{%- if h.disk_pct is defined %}<span>disk {{ "%.0f"|format(h.disk_pct) }}%</span> {% endif %}
-{%- if h.load1 is defined %}<span>load {{ "%.1f"|format(h.load1) }}{% if h.cores is defined %}/{{ h.cores }}{% endif %}</span> {% endif %}
-{%- if d.throttled and d.throttled % 2 == 1 %}<span class="warn-text">under-voltage</span>{% endif %}
-{%- else %}-{% endif %}</td>
-<td>{% if d.paired %}
+<nav class="subtabs" id="displays-tabs" role="tablist" aria-label="Displays sections"{% if not displays %} data-default="add"{% endif %}>
+<a href="#displays" role="tab" id="tabl-displays" aria-controls="tab-displays" data-tab="displays">Displays{% if displays %} <span class="count">{{ displays|length }}</span>{% endif %}</a>
+<a href="#add" role="tab" id="tabl-add" aria-controls="tab-add" data-tab="add">Add display</a>
+</nav>
+
+<section id="tab-displays" data-tabpanel="displays" role="tabpanel" aria-labelledby="tabl-displays">
+<table id="displays" class="cards"><thead><tr><th>Display</th><th>State</th><th>Showing</th><th>Health</th><th><span class="sr">Actions</span></th></tr></thead>
+<tbody>{% for d in displays %}{% set h = d.health or {} %}<tr data-id="{{ d.id|ident }}">
+<td data-label="Display" class="who-cell"><strong class="dname">{{ d.name }}</strong>{% if not d.paired %} <span class="dim">(configuration only)</span>{% endif %}
+<span class="sub">{{ d.client or "no client yet" }}{% if d.last_address %} &middot; {{ d.last_address }}{% endif %}</span>
+{% if d.key_id %}<span class="sub">key {{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}</span>{% elif d.paired %}<span class="sub warn-text">key revoked</span>{% endif %}</td>
+<td data-label="State">{% if not d.enabled %}<span class="badge off">disabled</span>{% elif d.connected %}<span class="badge ok">connected</span>{% else %}<span class="badge bad">offline</span>{% endif %}
+<span class="sub">{% if d.connected %}{{ "screen on" if d.screen_on else "screen off" }}{% elif d.last_seen %}seen {{ d.last_seen|ts }}{% else %}never seen{% endif %}</span></td>
+<td data-label="Showing">{% set kind = "dashboard" if d.effective and d.effective.dashboard else ("page" if d.page else "") %}<span class="what{% if not kind %} dim{% endif %}">{{ (d.effective.dashboard if kind == "dashboard" else d.page) if kind else "-" }}</span>
+<span class="sub">{{ [kind, d.effective.theme if d.effective else "", (d.size[0] ~ "x" ~ d.size[1]) if d.size else ""]|select|join(" &middot; ")|safe }}</span>
+{% if d.too_small_pages %}<span class="warn-text sub" title="too small for: {% for t in d.too_small_pages %}{{ t.page }} ({{ t.needs[0] }}x{{ t.needs[1] }}) {% endfor %}">too small for some pages</span>{% endif %}</td>
+<td data-label="Health" class="health">{% if h or d.temp_c is not none %}
+{%- if d.temp_c is not none %}<span class="hv{% if d.temp_c >= 80 %} hc{% elif d.temp_c >= 70 %} hw{% endif %}" title="temperature">{{ "%.0f"|format(d.temp_c) }}&deg;C</span>{% endif %}
+{%- if h.cpu_pct is defined %}<span class="hv{% if h.cpu_pct >= 90 %} hc{% elif h.cpu_pct >= 70 %} hw{% endif %}" title="cpu {{ '%.0f'|format(h.cpu_pct) }}%{% if h.load1 is defined %}, load {{ '%.1f'|format(h.load1) }}{% if h.cores is defined %} of {{ h.cores }} cores{% endif %}{% endif %}"><span class="hl">cpu</span><meter min="0" max="100" low="70" high="90" optimum="0" value="{{ h.cpu_pct }}"></meter> {{ "%.0f"|format(h.cpu_pct) }}%</span>{% endif %}
+{%- if h.mem_pct is defined %}<span class="hv{% if h.mem_pct >= 90 %} hc{% elif h.mem_pct >= 80 %} hw{% endif %}" title="memory {{ '%.0f'|format(h.mem_pct) }}%"><span class="hl">mem</span><meter min="0" max="100" low="80" high="90" optimum="0" value="{{ h.mem_pct }}"></meter> {{ "%.0f"|format(h.mem_pct) }}%</span>{% endif %}
+{%- if h.disk_pct is defined %}<span class="hv{% if h.disk_pct >= 95 %} hc{% elif h.disk_pct >= 85 %} hw{% endif %}" title="disk {{ '%.0f'|format(h.disk_pct) }}%"><span class="hl">disk</span><meter min="0" max="100" low="85" high="95" optimum="0" value="{{ h.disk_pct }}"></meter> {{ "%.0f"|format(h.disk_pct) }}%</span>{% endif %}
+{%- if d.throttled and d.throttled % 2 == 1 %}<span class="hv hc">under-voltage</span>{% endif %}
+{%- else %}<span class="dim">-</span>{% endif %}</td>
+<td data-label="" class="acts-cell">{% if d.paired %}
 <div class="row-acts">
 <button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
 <button type="button" class="act" data-act="mirror" title="see what this display shows right now, as text">Live view</button>
@@ -39,23 +43,30 @@
 <button type="button" class="act danger" data-act="delete">Delete</button>
 </div></details></div>
 {% endif %}</td></tr>
-{% else %}<tr><td colspan="12" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr class="none"><td colspan="5" class="empty">No displays yet. Open the <a href="#add">Add display</a> tab to pair a device or create a key.</td></tr>{% endfor %}</tbody></table>
 </section>
 
 <section id="assign-box" hidden>
 <h2 id="assign-title">Display settings</h2>
-<form id="assign-form" novalidate>
-<p class="actions"><label>Dashboard <select id="assign-dashboard" aria-label="dashboard of this display"></select></label>
-<label>Theme (empty = the dashboard's) <select id="assign-theme" aria-label="theme of this display"></select></label>
-<label><input type="checkbox" id="assign-schedules"> schedules act on this display</label></p>
-<p class="actions"><label>Console font <select id="assign-font" aria-label="console font"></select></label> <button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button> <span class="dim" id="assign-font-info"></span></p>
+<form id="assign-form" class="stack" novalidate>
+<fieldset><legend>What it shows</legend>
+<div class="grid2">
+<label>Dashboard <select id="assign-dashboard" aria-label="dashboard of this display"></select><span class="field-help">A dashboard replaces the pages below.</span></label>
+<label>Theme <select id="assign-theme" aria-label="theme of this display"></select><span class="field-help">Empty = the dashboard's own theme.</span></label>
+</div>
+<label class="inline"><input type="checkbox" id="assign-schedules"> time schedules act on this display</label>
+</fieldset>
+<fieldset><legend>Console font</legend>
+<div class="actions"><select id="assign-font" aria-label="console font"></select> <button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button></div>
+<span class="field-help" id="assign-font-info"></span>
+</fieldset>
 <fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
 <div id="assign-pages" class="checks"></div>
-<label>Rotate through the pages every (seconds, empty = only on command) <input id="assign-rotate" type="number" min="0" step="1"></label>
+<label>Rotate through the pages every (seconds) <input id="assign-rotate" type="number" min="0" step="1" placeholder="empty = only on command"></label>
 </fieldset>
 <p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
 </form>
-<fieldset><legend>Right now (does not change the assignment)</legend>
+<fieldset class="stack"><legend>Right now (does not change the assignment)</legend>
 <p class="actions"><label>Dashboard <select id="now-dashboard" aria-label="dashboard now"></select></label> <button type="button" id="now-dashboard-set">Show it</button></p>
 <p class="actions"><label>Theme <select id="now-theme" aria-label="theme now"></select></label> <button type="button" id="now-theme-set">Use it</button></p>
 <p class="dim">Choose "as assigned" to go back to what is set above.</p>
@@ -67,15 +78,15 @@
 <pre id="mirror" class="mirror" aria-label="what the display shows"></pre>
 </section>
 
-<section id="pairing">
-<h2>Add display</h2>
+<section id="tab-add" data-tabpanel="add" role="tabpanel" aria-labelledby="tabl-add" hidden>
+<div id="pairing">
 <p>Pairing is only possible while a window is open (10 minutes). The device shows a code; approve the request with the same code.</p>
 <p class="actions">
   <button type="button" id="window-open">Open pairing window</button>
   <button type="button" id="window-close">Close it</button>
   <span id="window-state">closed</span>
 </p>
-<table id="requests"><thead><tr><th>Code</th><th>Host name</th><th>Address</th><th>Size</th><th>Name for the display</th><th></th></tr></thead>
+<table id="requests" class="cards"><thead><tr><th>Code</th><th>Host name</th><th>Address</th><th>Size</th><th>Name for the display</th><th></th></tr></thead>
 <tbody><tr><td colspan="6" class="empty">no pairing requests</td></tr></tbody></table>
 <h3>Install the client on the device</h3>
 <p>Download, check the checksum, run (as root on the device). The server certificate's fingerprint is the pin:</p>
@@ -84,5 +95,6 @@
 <p class="actions"><input id="new-name" type="text" aria-label="name of the new display" placeholder="display name" maxlength="40" size="20">
 <button type="button" id="create-key">Create key</button></p>
 <pre class="doc" id="new-key" hidden></pre>
+</div>
 </section>
 {% endblock %}

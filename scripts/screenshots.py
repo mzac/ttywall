@@ -203,8 +203,7 @@ def shoot(base: str, pw: str, out: Path) -> None:
 
         pg.goto(base + "displays")
         pg.wait_for_timeout(1500)
-        save(pg.locator("main table").first if pg.locator("main table").count() else pg.locator("table").first,
-             "displays.png")
+        save(pg.locator("#displays"), "displays.png")
 
         pg.goto(base + "sources")
         pg.wait_for_timeout(1500)
