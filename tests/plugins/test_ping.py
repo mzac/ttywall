@@ -297,7 +297,7 @@ def test_widget_golden_frames():
             _row("gateway", "warn", 95.0, loss=33.3, jitter=12.0, hist=h2),
             _row("printer", "down", None, loss=100.0, hist=[None] * 5), _row("web", "ok", 14.0, method="tcp", hist=h1)]
     view = view_of(Snapshot(items=(), facts=_facts(rows)), now=NOW)
-    for name in ("list", "summary"):
+    for name in ("list", "summary", "tiles"):
         check_golden(f"ping_{name}", PingPlugin.widgets[name]({}), view)
     # nothing lost, no jitter: those columns are hidden
     plain = [_row("router", "ok", 3.0, hist=h1), _row("nas", "ok", 1.2, hist=[1.2] * 10)]
@@ -320,6 +320,34 @@ def test_widgets_survive_tiny_empty_and_stale_views():
         for w in PingPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67), (60, 3)):
                 render(w({}), view, *size, LINUX)
+
+
+def test_list_sparklines_never_cover_the_more_line_and_names_sort_naturally():
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+
+    rows = [_row(f"ap{n}", "ok", 3.0, hist=[3.0, 4.0, 5.0]) for n in (10, 2, 1, 11, 3, 9, 8, 7, 6, 5, 4)]
+    view = view_of(Snapshot(items=(), facts=_facts(rows)), now=NOW)
+    text = render(PingPlugin.widgets["list"]({}), view, 80, 8, LINUX).split("--- fg")[0].splitlines()
+    assert [ln.split()[0] for ln in text[1:7]] == ["ap1", "ap2", "ap3", "ap4", "ap5", "ap6"]
+    assert text[7].rstrip() == "+5 more"  # no sparkline drawn over the overflow line
+    tiles = render(PingPlugin.widgets["tiles"]({}), view, 48, 6, LINUX).split("--- fg")[0].splitlines()
+    assert tiles[0].split() == ["ap1", "ap2", "ap3"] and tiles[1].split() == ["UP", "3.0", "ms"] * 3
+    assert tiles[5].rstrip().endswith("+5")
+
+
+async def test_real_icmp_socket_on_loopback_when_the_kernel_allows_it():
+    """The real (not injected) unprivileged ICMP path; skipped where ``ping_group_range`` excludes this process."""
+    import asyncio
+
+    from ttywall.plugins._icmp import icmp_probes, open_icmp_socket
+
+    try:
+        open_icmp_socket(socket.AF_INET, "127.0.0.1").close()
+    except IcmpUnavailable:
+        pytest.skip("net.ipv4.ping_group_range does not include this process's group")
+    rtts = await asyncio.wait_for(icmp_probes(open_icmp_socket, socket.AF_INET, "127.0.0.1", 2, 1.0, 0.0), 5)
+    assert all(r is not None and r >= 0 for r in rtts)
 
 
 async def test_nothing_is_sent_and_nothing_secret_is_logged(tcp, caplog):

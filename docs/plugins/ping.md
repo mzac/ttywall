@@ -27,9 +27,9 @@ without `port` tries 443 and 80, and a TCP reset counts as "the host is up" (it 
 
 | Where | How |
 |---|---|
-| Docker / compose | `sysctls: ["net.ipv4.ping_group_range=0 2147483647"]` on the service (it is a namespaced sysctl, so no privileges are needed). The container runs as uid 10001, so the range must include its gid |
+| Docker / compose | Docker 20.10 and later already set `0 2147483647` in every container with its own network, so ICMP usually just works. Older Docker, Podman or a host-network container: `sysctls: ["net.ipv4.ping_group_range=0 2147483647"]` on the service (a namespaced sysctl, no privileges needed; not allowed with `network_mode: host`). The container runs as uid/gid 10001, so the range must include it |
 | Kubernetes | `net.ipv4.ping_group_range` is one of the *safe* sysctls since Kubernetes 1.18, so a pod may set it without kubelet flags and Pod Security `baseline`/`restricted` accept it: `securityContext.sysctls: [{name: net.ipv4.ping_group_range, value: "0 2147483647"}]`. Where a policy engine refuses it, use method `tcp` |
-| Home Assistant app | Not available (apps cannot set sysctls): the plugin falls back to TCP. Or set `method=tcp` explicitly with the port of a service |
+| Home Assistant app | The app cannot set sysctls. The Supervisor runs it under Docker, which usually allows ICMP already (see above); where it does not, the plugin falls back to TCP on its own. Or set `method=tcp` with the port of a service |
 | Plain Linux host | `sysctl -w net.ipv4.ping_group_range="0 2147483647"` (persist it under `/etc/sysctl.d/`). IPv6 uses the same range |
 
 `CAP_NET_RAW` would also work for the kernel, but ttywall never needs it and never asks for it.
@@ -71,8 +71,8 @@ set (a link to a satellite should not warn at 600 ms unless you say so).
 
 | Condition | Severity (key in `severity`) |
 |---|---|
-| No probe answered for `fail_after` polls in a row (default 3), or the name does not resolve | crit (`down`) |
-| No answer yet, fewer polls in a row than that | info, not a problem yet ("no reply (1 of 3)") |
+| No probe answered, or the name did not resolve, for `fail_after` polls in a row (default 3) | crit (`down`) |
+| The same, fewer polls in a row than that | info, not a problem yet ("no reply (1 of 3)", "cannot resolve the name (1 of 3)") |
 | Loss in one poll at or above `loss_crit` (default 60%), or average round trip at or above `crit_ms` | crit |
 | Loss at or above `loss_warn` (default 20%) | warn (`loss`) |
 | Average round trip at or above `warn_ms` | warn (`slow`) |
@@ -84,8 +84,9 @@ One item per target (`target/<name>`), cleared by the next good poll.
 
 | Widget | Shows |
 |---|---|
-| `list` | One row per target, worst first: state (`UP`, `SLOW`, `BAD`, `DOWN`), round trip, loss, jitter, the method when ICMP and TCP are mixed, and a sparkline of the latest polls. Columns that have nothing to show (no loss anywhere, no jitter) are left out. Renders from 40x8 |
+| `list` | One row per target, worst first: state (`UP`, `SLOW`, `BAD`, `DOWN`), round trip, loss, jitter, the method when ICMP and TCP are mixed, and a sparkline of the latest polls. Columns that have nothing to show (no loss anywhere, no jitter) are left out. Renders from 40x8. A lost poll draws at the top of the sparkline, so it reads as a spike |
 | `summary` | "12/12 up, avg 3 ms", then the targets that are not fine |
+| `tiles` | A grid of tiles, worst first: the name, the state with the round trip (`UP 3.0 ms`, `DOWN`), and the loss or `via tcp` under it; `+N` when not all fit |
 | `problems` | The problems of this source |
 
 ## Request rate

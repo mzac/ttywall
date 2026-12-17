@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import shlex
 from collections import deque
 from typing import Any, Mapping
@@ -19,7 +20,7 @@ from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, 
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._icmp import IcmpUnavailable, SockFactory, icmp_probes, open_icmp_socket, resolve
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
-                                     draw_table, notice, parse_options, spark)
+                                     Tile, draw_table, draw_tiles, notice, parse_options, plan_columns, spark)
 
 log = logging.getLogger(__name__)
 
@@ -240,7 +241,7 @@ class PingPlugin(Plugin):
                 why = r["note"] if r["note"] == "cannot resolve the name" else "no reply"
                 if n >= fail_after:
                     state = "down"
-                    items.append(Item(key, title, Severity.parse(sev["down"]), f"{why} ({n} polls in a row)", labels=labels))
+                    items.append(Item(key, title, Severity.parse(sev["down"]), f"{why} ({n} poll{'' if n == 1 else 's'} in a row)", labels=labels))
                 else:
                     state = "pending"
                     items.append(Item(key, title, Severity.INFO, f"{why} ({n} of {fail_after})", labels=labels))
@@ -248,7 +249,7 @@ class PingPlugin(Plugin):
                 self._fails.pop(name, None)
                 state, reason = classify(avg, loss, t.get("warn_ms", d_warn), t.get("crit_ms", d_crit),
                                          float(t.get("loss_warn", d_lw)), float(t.get("loss_crit", d_lc)))
-                head = f"{avg:.0f} ms, {loss:g}% loss"
+                head = f"{_ms(avg)} ms, {loss:g}% loss"
                 if state == "ok":
                     items.append(Item(key, title, Severity.OK, head, labels=labels))
                 else:
@@ -295,6 +296,13 @@ def _ms(v: float | None) -> str:
     return "-" if v is None else (f"{v:.0f}" if v >= 10 else f"{v:.1f}")
 
 
+def _worst_first(rows: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Worst state first, then by name with numbers in natural order (ap2 before ap10)."""
+    def natural(name: str) -> list[Any]:
+        return [(0, int(p), "") if p.isdigit() else (1, 0, p.lower()) for p in re.split(r"(\d+)", name) if p]
+    return sorted(rows, key=lambda r: (STATE_ORDER.get(r["state"], 9), natural(str(r["name"]))))
+
+
 class ListWidget:
     """One row per target: state, round trip, loss, jitter and a sparkline of the latest polls. A column that has
     nothing to show (no loss anywhere, no jitter) is left out."""
@@ -308,7 +316,7 @@ class ListWidget:
             notice(canvas, view, "no data")
             return
         stale = view.status.state.value != "fresh"
-        rows = sorted(rows, key=lambda r: (STATE_ORDER.get(r["state"], 9), r["name"]))
+        rows = _worst_first(rows)
         any_loss = any(r["loss"] for r in rows)
         any_jitter = any(r["jitter"] for r in rows)
         any_method = len({r["method"] for r in rows}) > 1
@@ -319,7 +327,7 @@ class ListWidget:
         if any_loss:
             cols.append(Column("LOSS", 5, 6, "r"))
         if any_jitter:
-            cols.append(Column("JITTER", 6, 3, "r"))
+            cols.append(Column("JITTER", 7, 3, "r"))
         if any_method:
             cols.append(Column("VIA", 4, 2))
         if spark_w:
@@ -332,25 +340,25 @@ class ListWidget:
             if any_loss:
                 line.append(Cell(f"{r['loss']:g}%", C_YELLOW if r["loss"] and not stale else C_DIM))
             if any_jitter:
-                line.append(Cell("-" if r["jitter"] is None else _ms(r["jitter"]), C_DIM))
+                line.append(Cell("-" if r["jitter"] is None else _ms(r["jitter"]) + " ms", C_DIM))
             if any_method:
                 line.append(Cell(r["method"], C_DIM))
             if spark_w:
                 line.append(Cell(" " * spark_w))
             cells.append(tuple(line))
         draw_table(canvas, tuple(cols), cells)
-        if spark_w:
-            self._sparks(canvas, rows, cols, cells, spark_w)
+        if spark_w and canvas.h > 1:
+            room = canvas.h - 1  # below the header; with more rows than room the last line is "+N more"
+            shown = len(rows) if len(rows) <= room else max(0, room - 1)
+            self._sparks(canvas, rows[:shown], cols, cells)
 
     @staticmethod
-    def _sparks(canvas: Canvas, rows: list[Mapping[str, Any]], cols: list[Column], cells: list[Any], spark_w: int) -> None:
-        from ttywall.plugins._common import plan_columns
-
+    def _sparks(canvas: Canvas, rows: list[Mapping[str, Any]], cols: list[Column], cells: list[Any]) -> None:
         plan = plan_columns(cols, cells, canvas.w)
         x = 0
         for i, w in plan:
             if cols[i].title == "HISTORY":
-                for y, r in enumerate(rows[: max(0, canvas.h - 1)], 1):
+                for y, r in enumerate(rows, 1):
                     vals = [v for v in r["history"] if v is not None]
                     if len(vals) < 2:
                         continue
@@ -379,8 +387,7 @@ class SummaryWidget:
         fg = C_GREY if stale else (C_GREEN if not down else C_RED)
         canvas.text_ellipsis(0, 0, text, canvas.w, fg, bold=True)
         y = 1
-        bad = [r for r in sorted(f["targets"], key=lambda r: (STATE_ORDER.get(r["state"], 9), r["name"]))
-               if r["state"] != "ok"]
+        bad = [r for r in _worst_first(f["targets"]) if r["state"] != "ok"]
         room = canvas.h - 1
         for r in bad[: max(0, room if len(bad) <= room else room - 1)]:
             word, wfg = STATE_WORD.get(r["state"], ("?", C_GREY))
@@ -392,9 +399,32 @@ class SummaryWidget:
             canvas.text_ellipsis(0, y, f["notes"][0], canvas.w, C_DIM)
 
 
-PingPlugin.widgets = {"list": ListWidget, "summary": SummaryWidget, "problems": ProblemsWidget}
+class TilesWidget:
+    """A grid of up/down tiles, worst first: name, state and round trip, and the loss (or the TCP method) under it."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows = view.facts.get("targets")
+        if not rows:
+            notice(canvas, view, "no data")
+            return
+        stale = view.status.state.value != "fresh"
+        tiles = []
+        for r in _worst_first(rows):
+            word, fg = STATE_WORD.get(r["state"], ("?", C_GREY))
+            value = word if r["rtt"] is None else f"{word} {_ms(r['rtt'])} ms"
+            note = f"{r['loss']:g}% loss" if r["loss"] and r["state"] != "down" else (
+                "via tcp" if r["method"] == "tcp" else "")
+            tiles.append(Tile(str(r["name"]), "STALE" if stale else value, C_GREY if stale else fg, note))
+        draw_tiles(canvas, tiles, 16)
+
+
+PingPlugin.widgets = {"list": ListWidget, "summary": SummaryWidget, "tiles": TilesWidget, "problems": ProblemsWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 ListWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
 SummaryWidget.size_hints = SizeHints((24, 3), (40, 6), (80, 20), "both")
+TilesWidget.size_hints = SizeHints((16, 3), (64, 9), None, "both")
