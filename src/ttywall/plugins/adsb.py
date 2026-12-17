@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping
 
 import aiohttp
 
-from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
+from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, SizeHints, Snapshot
 from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EMERGENCY_SQUAWKS, F_EMERG, F_GROUND, F_INT,
                                    F_MIL, F_NOPOS, F_STALE, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
@@ -428,3 +428,8 @@ class AdsbPlugin(Plugin):
 
 
 AdsbPlugin.widgets = {"list": ListWidget, "stats": StatsWidget, "radar": RadarWidget}
+
+# page editor sizes in characters (docs/plugins.md, size_hints); the radar wants room: its list sits on the right from 110x20
+ListWidget.size_hints = SizeHints((40, 8), (80, 20), None, "both")
+StatsWidget.size_hints = SizeHints((40, 8), (80, 12), (160, 20), "both")
+RadarWidget.size_hints = SizeHints((40, 12), (120, 40), None, "both")

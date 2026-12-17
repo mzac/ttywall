@@ -29,11 +29,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 2)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 3)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 2)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 3)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
 | `Column` | class | Table column. |
