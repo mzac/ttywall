@@ -243,13 +243,13 @@ class HomeAssistantPlugin(Plugin):
                            "x-ttywall": {"order": 1.5, "group": "Connection", "advanced": True}},
             "display_label": {"type": "string", "default": "ttywall", "title": "Display label",
                               "description": "Entities with this label are shown by the widgets",
-                              "x-ttywall": {"order": 2, "group": "Selection"}},
+                              "x-ttywall": {"order": 2, "group": "Selection", "choices": "labels"}},
             "alert_label": {"type": "string", "default": "ttywall-alert", "title": "Alert label",
                             "description": "Entities with this label count as problems when they fail",
-                            "x-ttywall": {"order": 3, "group": "Selection"}},
+                            "x-ttywall": {"order": 3, "group": "Selection", "choices": "labels"}},
             "entities": {"type": "array", "items": {"type": "string"}, "title": "Extra entities",
                          "description": "Entity ids or globs (sensor.*_temperature) to show, besides the label",
-                         "x-ttywall": {"order": 4, "group": "Selection"}},
+                         "x-ttywall": {"order": 4, "group": "Selection", "choices": "entities"}},
             "unavailable_after": {"type": "number", "minimum": 0, "default": 120, "title": "Unavailable after",
                                   "description": "Seconds an alert entity may be unavailable before it is a problem",
                                   "x-ttywall": {"order": 5, "group": "Problems", "unit": "s"}},
@@ -266,7 +266,7 @@ class HomeAssistantPlugin(Plugin):
                          "description": "person.* states for the presence widget (visitors can see the monitor)",
                          "x-ttywall": {"order": 9, "group": "Display"}},
             "weather_entity": {"type": "string", "title": "Weather entity", "description": "weather.* entity id",
-                               "x-ttywall": {"order": 10, "group": "Display"}},
+                               "x-ttywall": {"order": 10, "group": "Display", "choices": "weather"}},
             "weather_interval": {"type": "integer", "minimum": 300, "default": 1800, "title": "Forecast interval",
                                  "x-ttywall": {"order": 11, "group": "Display", "unit": "s", "advanced": True}},
             "energy": {"type": "object", "additionalProperties": False, "title": "Energy sensors",
@@ -365,6 +365,64 @@ class HomeAssistantPlugin(Plugin):
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
             await ws.close()
+
+    async def choices(self, ctx: Context, field: str) -> list[dict[str, Any]]:
+        """Read-only lists for the web form: ``entities``, ``weather`` (weather.* entities) and ``labels`` (names).
+        Registry and states are read once over the same connection as ``test``; nothing is subscribed or stored."""
+        if field not in ("entities", "weather", "labels"):
+            raise NotImplementedError(field)
+        ws, conn = await self._connect(ctx)
+        reader = asyncio.create_task(conn.read_loop())
+        try:
+            try:
+                labels = await conn.call({"type": "config/label_registry/list"})
+                if field == "labels":
+                    return [{"value": str(x.get("name") or x["label_id"]), "label": str(x.get("name") or x["label_id"]),
+                             "detail": str(x["label_id"]) if x.get("name") != x["label_id"] else ""} for x in labels]
+                areas = await conn.call({"type": "config/area_registry/list"})
+                devices = await conn.call({"type": "config/device_registry/list"})
+                registry = await conn.call({"type": "config/entity_registry/list"})
+            except HAError as e:
+                if e.code != "unauthorized":
+                    raise
+                if field == "labels":
+                    return []
+                labels, areas, devices, registry = [], [], [], []
+            states = await conn.call({"type": "get_states"})
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            await ws.close()
+        lname = {str(x["label_id"]): str(x.get("name") or x["label_id"]) for x in labels}
+        aname = {str(x["area_id"]): str(x.get("name") or x["area_id"]) for x in areas}
+        dev = {str(x["id"]): x for x in devices}
+        reg = {str(e["entity_id"]): e for e in registry if not (e.get("disabled_by") or e.get("hidden_by"))}
+        off = {str(e["entity_id"]) for e in registry} - set(reg)  # disabled / hidden: not offered
+        st = {str(x["entity_id"]): x for x in states if isinstance(x, dict) and "entity_id" in x and str(x["entity_id"]) not in off}
+        out: list[dict[str, Any]] = []
+        for eid in sorted(set(reg) | set(st)):
+            domain = eid.split(".", 1)[0]
+            if field == "weather" and domain != "weather":
+                continue
+            e, s = reg.get(eid) or {}, st.get(eid) or {}
+            attrs = s.get("attributes") or {}
+            d = dev.get(str(e.get("device_id") or "")) or {}
+            area = e.get("area_id") or d.get("area_id")
+            name = e.get("name") or attrs.get("friendly_name") or e.get("original_name") or eid
+            value = str(s.get("state", "")) if s else "(no state)"
+            unit = attrs.get("unit_of_measurement")
+            facets: dict[str, list[str]] = {"domain": [domain]}
+            if area:
+                facets["area"] = [aname.get(str(area), str(area))]
+            if e.get("labels"):
+                facets["label"] = [lname.get(str(x), str(x)) for x in e["labels"]]
+            dn = d.get("name_by_user") or d.get("name")
+            if dn:
+                facets["device"] = [str(dn)]
+            out.append({"value": eid, "label": str(name),
+                        "detail": f"{eid} = {value}{' ' + str(unit) if unit else ''}"[:200],
+                        "group": domain, "facets": facets})
+        return out
 
     async def run(self, ctx: Context) -> None:
         self._reset()

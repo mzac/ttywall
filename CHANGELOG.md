@@ -37,6 +37,12 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   administrator), list and revoke sessions, manage SSH viewer keys. API tokens (#64): create (shown once), list, revoke in
   Users or `/api/v1/tokens`, scopes read/control/admin enforced on every route, `ttywall tokens create|list|revoke`; a token follows its owner (a disabled owner ends it, a demoted one caps it).
   Session idle and absolute time-outs are settings (`general.session_idle_days`, `session_absolute_days`).
+- Home Assistant source (#50): "Choose from the list..." pickers for the extra entities (searchable, checkboxes,
+  grouped by domain, filters for domain, area, label and device, friendly name, id and current value), the weather
+  entity and the display and alert labels; saved values the list does not know (globs) stay visible and kept. Works
+  with a not-yet-saved source (type the URL and token, then pick). New generic, read-only plugin hook
+  `Plugin.choices(ctx, field)` (a property marked `"x-ttywall": {"choices": "<name>"}`), served by the admin-only
+  `POST /api/v1/plugins/{id}/choices`. Not done: per-widget pickers in the page editor.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
   on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page

@@ -177,7 +177,92 @@
         input.value = value == null ? '' : value;
       }
       if (s.default !== undefined) input.setAttribute('placeholder', 'default: ' + JSON.stringify(s.default));
-      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+      var xt = s['x-ttywall'] || {}, pick = null;
+      if (xt.choices && (input.tagName === 'INPUT' || input.dataset.kind === 'lines')) {
+        // a list the source can read (entities, labels...): the typed value stays editable, the button picks from the list
+        pick = el('button', { type: 'button', 'class': 'pick-choices', 'data-choices': xt.choices, 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose from the list...' });
+      }
+      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, pick]);
+    }
+    // the picker: a searchable, filterable list with checkboxes (several values) or radio buttons (one), in its own dialog
+    function openPicker(btn) {
+      var input = $(btn.dataset.for), multi = btn.dataset.multi === 'yes', t = byType[current.type];
+      var g; try { g = gather(); } catch (e) { err(e); return; }
+      var id = current.mode === 'add' ? (($('src-id') && $('src-id').value.trim()) || 'test') : current.id;
+      var old = btn.textContent; btn.disabled = true; btn.textContent = 'reading the list...'; clearErr();
+      api('POST', 'plugins/' + encodeURIComponent(id) + '/choices', { type: current.type, field: btn.dataset.choices, config: g.config, secrets: g.secrets }).then(function (d) {
+        showPicker(input, multi, btn.dataset.title || t.title, d.choices || [], !!d.truncated);
+      }, err).then(function () { btn.disabled = false; btn.textContent = old; });
+    }
+    function showPicker(input, multi, title, options, truncated) {
+      var chosen = {}, order = [];
+      function setVals(list) { chosen = {}; order = []; list.forEach(function (v) { if (!chosen[v]) { chosen[v] = true; order.push(v); } }); }
+      var cur = multi ? input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) : (input.value.trim() ? [input.value.trim()] : []);
+      setVals(cur);
+      var known = {}; options.forEach(function (o) { known[o.value] = true; });
+      var unknown = cur.filter(function (v) { return !known[v]; });  // saved values the source does not list (globs, removed entities): kept
+      var all = options.concat(unknown.map(function (v) { return { value: v, label: v, detail: '', group: 'Saved, not in the list', facets: {} }; }));
+      var q = el('input', { type: 'search', 'class': 'pick-search', placeholder: 'search name or id', autocomplete: 'off', 'aria-label': 'search the list' });
+      var facetNames = []; options.forEach(function (o) { Object.keys(o.facets || {}).forEach(function (k) { if (facetNames.indexOf(k) < 0) facetNames.push(k); }); });
+      facetNames.sort(function (a, b) { return a === 'domain' ? -1 : b === 'domain' ? 1 : a < b ? -1 : 1; });
+      var facetSel = {};
+      var bar = el('div', { 'class': 'pick-bar' }, [q]);
+      facetNames.forEach(function (k) {
+        var vals = {}; options.forEach(function (o) { (o.facets[k] || []).forEach(function (v) { vals[v] = true; }); });
+        var sel = el('select', { 'data-facet': k, 'aria-label': 'filter by ' + k }, [el('option', { value: '', text: 'any ' + k })].concat(Object.keys(vals).sort().map(function (v) { return el('option', { value: v, text: v }); })));
+        sel.addEventListener('change', render); facetSel[k] = sel; bar.appendChild(sel);
+      });
+      var list = el('div', { 'class': 'pick-list', role: 'group', 'aria-label': 'choices' });
+      var count = el('span', { 'class': 'note', role: 'status' });
+      var LIMIT = 300;
+      function visibleOpts() {
+        var needle = q.value.trim().toLowerCase();
+        return all.filter(function (o) {
+          if (needle && (o.label + ' ' + o.value + ' ' + o.detail).toLowerCase().indexOf(needle) < 0) return false;
+          for (var i = 0; i < facetNames.length; i++) { var f = facetSel[facetNames[i]].value; if (f && (o.facets[facetNames[i]] || []).indexOf(f) < 0) return false; }
+          return true;
+        });
+      }
+      function render() {
+        var vis = visibleOpts(), shown = vis.slice(0, LIMIT), grp = null;
+        list.textContent = '';
+        shown.forEach(function (o) {
+          if (o.group !== grp) { grp = o.group; list.appendChild(el('div', { 'class': 'pick-group', text: grp || 'Other' })); }
+          var inp = el('input', { type: multi ? 'checkbox' : 'radio', name: 'pick', value: o.value, checked: !!chosen[o.value] });
+          inp.addEventListener('change', function () {
+            if (multi) { if (inp.checked) { if (!chosen[o.value]) { chosen[o.value] = true; order.push(o.value); } } else { delete chosen[o.value]; order = order.filter(function (v) { return v !== o.value; }); } } else { setVals([o.value]); }
+            tally();
+          });
+          list.appendChild(el('label', { 'class': 'pick-row' }, [inp, el('span', { 'class': 'pick-name', text: o.label }), el('span', { 'class': 'pick-detail dim', text: o.detail || o.value })]));
+        });
+        if (!vis.length) list.appendChild(el('p', { 'class': 'dim', text: options.length ? 'Nothing matches.' : 'The source lists nothing.' }));
+        if (vis.length > shown.length) list.appendChild(el('p', { 'class': 'dim', text: (vis.length - shown.length) + ' more: narrow the search or the filters.' }));
+        tally(vis.length);
+      }
+      var lastVis = 0;
+      function tally(n) { if (typeof n === 'number') lastVis = n; count.textContent = order.length + ' selected, ' + lastVis + ' shown of ' + all.length + (truncated ? ' (list cut off)' : ''); }
+      q.addEventListener('input', render);
+      var body = el('div', { 'class': 'pick' }, [bar, list]);
+      var foot = el('div', { 'class': 'pick-foot' });
+      var apply = el('button', { type: 'button', 'class': 'pick-apply', text: 'Use selection' });
+      var cancel = el('button', { type: 'button', text: 'Cancel' });
+      var m = M.open({ title: 'Choose: ' + title, body: body, footer: foot, wide: true, dirty: function () { return false; }, focus: q });
+      if (multi) {
+        var vis1 = el('button', { type: 'button', text: 'Select all matching' }), none = el('button', { type: 'button', text: 'Clear all' });
+        vis1.addEventListener('click', function () { visibleOpts().forEach(function (o) { if (!chosen[o.value]) { chosen[o.value] = true; order.push(o.value); } }); render(); });
+        none.addEventListener('click', function () { setVals([]); render(); });
+        foot.appendChild(vis1); foot.appendChild(none);
+      } else {
+        var clr = el('button', { type: 'button', text: 'No value' }); clr.addEventListener('click', function () { setVals([]); render(); }); foot.appendChild(clr);
+      }
+      foot.appendChild(count); foot.appendChild(cancel); foot.appendChild(apply);
+      cancel.addEventListener('click', function () { M.close(m, true); });
+      apply.addEventListener('click', function () {
+        input.value = multi ? order.join('\n') : (order[0] || '');
+        input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+        M.close(m, true);
+      });
+      render();
     }
     function collect(root) {
       var out = {};
@@ -315,6 +400,7 @@
       var b = ev.target.closest && ev.target.closest('button');
       if (!b) return;
       if (b.id === 'src-cancel') { M.close(box); return; }
+      if (b.classList.contains('pick-choices')) { openPicker(b); return; }
       if (b.classList.contains('read-contexts')) {
         var ta2 = form.querySelector('[data-secret="' + b.dataset.secretName + '"]');
         readContexts(byType[current.type], ta2, !!(current.src && current.src.secrets.filter(function (x) { return x.name === b.dataset.secretName; })[0]));

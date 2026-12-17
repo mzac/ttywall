@@ -237,6 +237,16 @@ class Plugin:
         Returns names only, never credentials; raises ``ValueError`` (message must not quote the file)."""
         raise NotImplementedError
 
+    async def choices(self, ctx: Context, field: str) -> list[dict[str, Any]]:
+        """Optional, read-only lookup for the web form. A ``config_schema`` property marked
+        ``"x-ttywall": {"choices": "<name>"}`` gets a "Choose from the list" button; the web interface then calls
+        ``choices(ctx, "<name>")`` with the unsaved form (typed secrets included, for this call only) and shows the
+        result in a searchable picker. Return a list of ``{"value": str, "label": str, "detail": str = "",
+        "group": str = "", "facets": {"area": ["Office"], ...}}``: ``value`` is what is stored in the option,
+        ``facets`` become filter drop-downs. Return names and current values only, never credentials. Raise
+        ``AuthError`` or any exception for a failure (the message is redacted before it is shown). Limit: 5000 entries."""
+        raise NotImplementedError(f"plugin {self.name!r} has no choices")
+
     @staticmethod
     def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
         """Called by the web interface before it stores a pasted secret (a multiline one). Raise

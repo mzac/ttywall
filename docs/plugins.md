@@ -53,6 +53,7 @@ internal and changes without notice.
 ```python
 class Plugin:
     def check_secret(name: 'str', text: 'str', config: 'Mapping[str, Any]') -> 'None'
+    async def choices(self, ctx: Context, field: 'str') -> 'list[dict[str, Any]]'
     async def collect(self, ctx: Context) -> 'AsyncIterator[Snapshot]'
     def contexts(text: 'str') -> 'tuple[list[str], str | None]'
     async def poll(self, ctx: Context) -> 'Snapshot'
@@ -253,6 +254,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `group` | form section the field belongs to |
 | `advanced` | true: collapsed under 'Advanced' |
 | `unit` | text shown after the input (s, %, h) |
+| `choices` | name of a list the plugin offers through choices() (a Choose from the list button) |
 <!-- END GENERATED:form-keywords -->
 
 Anything else (`oneOf`, `$ref`, arrays of objects, objects inside objects) does not render: `plugin-check` fails
@@ -399,6 +401,14 @@ Things a plugin author will notice; they are tracked, not hidden.
   (`POST /api/v1/plugin-types/<type>/contexts`). `check_secret(name, text, config)` may refuse a pasted file at
   save time (`ValueError`). Write the text to a 0600 file in a 0700 directory only while a subprocess needs it
   and remove it afterwards.
+- **Pick lists** (read-only): mark a `config_schema` property `"x-ttywall": {"choices": "<name>"}` and implement
+  `async def choices(self, ctx, field) -> list[dict]`. The form then shows "Choose from the list..." next to the
+  field (several values for an array of strings, one for a string) and calls
+  `POST /api/v1/plugins/<id>/choices` (admin only) with the unsaved form and typed secrets; `ctx` is built like
+  Test's, so use `ctx.http()` and `ctx.secret()`. Return `{"value", "label", "detail", "group", "facets":
+  {"area": ["Office"]}}` per entry (`value` is stored; `facets` become filter drop-downs; at most 5000, text only,
+  names and current values never credentials). Values the list does not contain stay in the field. Raise for a
+  failure (redacted before display). The Home Assistant plugin uses it for entities, labels and the weather entity.
 - `plugin-check` rejects `import subprocess` even for a real need; use `asyncio.create_subprocess_exec` (section 2).
 - External plugin types (`exec`, `http_snapshot`) and `docs/snapshot.schema.json` are planned, not built.
 

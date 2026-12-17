@@ -388,21 +388,20 @@ async def plugin_contexts(request: web.Request) -> web.Response:
     return web.json_response({"contexts": names[:200], "current": current if current in names else None})
 
 
-@require("admin")
-async def plugin_test(request: web.Request) -> web.Response:
-    """Run the plugin's ``test`` once with the stored configuration, or with the form's unsaved one
-    (``config``, ``secrets``, ``type``). Typed secrets are used for this call only. Never changes anything."""
+class _BadOptions(Exception):
+    pass
+
+
+async def _probe_setup(request: web.Request, body: dict[str, Any]):
+    """The plugin class, document and secret lookup of a stored source or of the form's unsaved one
+    (``type``, ``config``, typed ``secrets``), for the calls that talk to the source without saving anything
+    (Test, choices). Typed secrets are for this call only. Raises ``_BadOptions`` for options that do not validate."""
     from ttywall.config import get_secret
-    from ttywall.core.httpclient import HttpSessions
-    from ttywall.core.scheduler import _secret_values, redact as redact_text
-    from ttywall.plugin_api import AuthError
-    from ttywall.plugins.base import Context
 
     ctx = request.app[CTX]
     pid = request.match_info["id"]
     if not ID_RE.match(pid):
         raise ApiError(422, "invalid", "bad id")
-    body = await read_json(request) if request.can_read_body else {}
     row = ctx.settings.get_object("plugins", pid)
     if row is not None and body.get("type") not in (None, row.doc.get("type")):
         row = None  # an unsaved source of another type that happens to share the name: never the stored secrets
@@ -430,7 +429,7 @@ async def plugin_test(request: web.Request) -> web.Response:
     except jsonschema.ValidationError as e:
         from ttywall.plugins.base import describe_invalid
 
-        return web.json_response({"ok": False, "message": f"invalid option {describe_invalid(e)}"})
+        raise _BadOptions(f"invalid option {describe_invalid(e)}") from None
     store_lookup = ctx.settings.secret_lookup("plugins", pid) if row is not None else None
 
     def lookup(config: Mapping[str, Any], name: str) -> str | None:
@@ -438,6 +437,24 @@ async def plugin_test(request: web.Request) -> web.Response:
             return typed[name]
         return store_lookup(config, name) if store_lookup else get_secret(config, name)
 
+    return pid, cls, doc, lookup
+
+
+@require("admin")
+async def plugin_test(request: web.Request) -> web.Response:
+    """Run the plugin's ``test`` once with the stored configuration, or with the form's unsaved one
+    (``config``, ``secrets``, ``type``). Typed secrets are used for this call only. Never changes anything."""
+    from ttywall.core.httpclient import HttpSessions
+    from ttywall.core.scheduler import _secret_values, redact as redact_text
+    from ttywall.plugin_api import AuthError
+    from ttywall.plugins.base import Context
+
+    ctx = request.app[CTX]
+    body = await read_json(request) if request.can_read_body else {}
+    try:
+        pid, cls, doc, lookup = await _probe_setup(request, body)
+    except _BadOptions as e:
+        return web.json_response({"ok": False, "message": str(e)})
     plugin = cls()
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
@@ -459,6 +476,78 @@ async def plugin_test(request: web.Request) -> web.Response:
         await sessions.close()
     _audit(ctx, request, "source_test", pid)
     return web.json_response(out)
+
+
+CHOICES_MAX = 5000
+
+
+def _choice_names(cls) -> set[str]:
+    props = (getattr(cls, "config_schema", {}) or {}).get("properties") or {}
+    return {str(v["x-ttywall"]["choices"]) for v in props.values()
+            if isinstance(v, dict) and isinstance(v.get("x-ttywall"), dict) and v["x-ttywall"].get("choices")}
+
+
+def _clean_choice(c: Any) -> dict[str, Any] | None:
+    """One option of a plugin's ``choices``, cut down to the documented shape (text only, bounded)."""
+    if not isinstance(c, dict) or not isinstance(c.get("value"), str) or not c["value"]:
+        return None
+
+    def txt(v: Any, n: int) -> str:
+        return "".join(ch for ch in str(v if v is not None else "") if ch.isprintable())[:n]
+
+    out: dict[str, Any] = {"value": txt(c["value"], 200), "label": txt(c.get("label") or c["value"], 120),
+                           "detail": txt(c.get("detail", ""), 200), "group": txt(c.get("group", ""), 60)}
+    facets = c.get("facets")
+    out["facets"] = ({txt(k, 30): [txt(x, 80) for x in (v if isinstance(v, (list, tuple)) else [v]) if x][:20]
+                      for k, v in list(facets.items())[:8]} if isinstance(facets, dict) else {})
+    return out
+
+
+@require("admin")
+async def plugin_choices(request: web.Request) -> web.Response:
+    """The plugin's read-only lookup for a form field (``{"field": <name>, "type", "config", "secrets"}``, the unsaved
+    form like Test). Answers ``{"choices": [{value, label, detail, group, facets}]}``; a failure is 502 with the
+    redacted message. Changes nothing."""
+    from ttywall.core.httpclient import HttpSessions
+    from ttywall.core.scheduler import _secret_values, redact as redact_text
+    from ttywall.plugin_api import AuthError
+    from ttywall.plugins.base import Context
+
+    ctx = request.app[CTX]
+    body = await read_json(request) if request.can_read_body else {}
+    field = body.get("field")
+    try:
+        pid, cls, doc, lookup = await _probe_setup(request, body)
+    except _BadOptions as e:
+        raise ApiError(422, "invalid", str(e)) from None
+    if not isinstance(field, str) or field not in _choice_names(cls):
+        raise ApiError(404, "not_found", "this source type has no such list")
+    plugin = cls()
+    sessions = HttpSessions()
+    c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
+                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup)
+    secret_values = _secret_values(plugin, doc, lookup)
+    try:
+        try:
+            raw = await asyncio.wait_for(plugin.choices(c, field), TEST_TIMEOUT)
+            if not isinstance(raw, (list, tuple)):
+                raise TypeError("choices() must return a list")
+        except NotImplementedError:
+            raise ApiError(404, "not_found", "this source type has no such list") from None
+        except asyncio.TimeoutError:
+            raise ApiError(502, "upstream", f"no answer within {TEST_TIMEOUT:g} s") from None
+        except AuthError as e:
+            raise ApiError(502, "upstream", redact_text("authentication failed: " + str(e), secret_values)[:300]) from None
+        except ApiError:
+            raise
+        except Exception as e:  # noqa: BLE001 whatever the plugin raises: the message is redacted
+            raise ApiError(502, "upstream",
+                           redact_text(f"{type(e).__name__}: {e}", secret_values).rstrip(": ")[:300]) from None
+    finally:
+        await sessions.close()
+    out = [x for x in (_clean_choice(r) for r in raw[:CHOICES_MAX]) if x]
+    _audit(ctx, request, "source_choices", f"{pid}/{field}")
+    return web.json_response({"choices": out, "truncated": len(raw) > CHOICES_MAX})
 
 
 MQTT_TEST_TIMEOUT = 8.0
@@ -987,6 +1076,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_patch(prefix + "/plugins/{id}", plugin_patch)
     r.add_delete(prefix + "/plugins/{id}", plugin_delete)
     r.add_post(prefix + "/plugins/{id}/test", plugin_test)
+    r.add_post(prefix + "/plugins/{id}/choices", plugin_choices)
     r.add_post(prefix + "/settings/mqtt/test", mqtt_test)
     r.add_get(prefix + "/settings/mqtt/status", mqtt_status)
     r.add_post(prefix + "/plugin-types/{type}/contexts", plugin_contexts)
