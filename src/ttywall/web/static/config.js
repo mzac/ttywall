@@ -1618,6 +1618,7 @@
         $('assign-rotate').value = info.rotate || '';
         fillSelect($('assign-dashboard'), [{ value: '', label: '(none: its own pages)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), info.dashboard || '');
         fillSelect($('assign-theme'), [{ value: '', label: '(the dashboard\'s)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), info.theme || '');
+        ownPagesState();
         $('assign-schedules').checked = info.schedules !== false;
         var fo = info.fonts || { options: [] }, fopts = [{ value: '', label: '(leave the device\'s font)' }];
         fo.options.forEach(function (f) { fopts.push({ value: f.file, label: f.file + (f.grid ? ' -> ' + f.grid[0] + 'x' + f.grid[1] : '') }); });
@@ -1632,6 +1633,12 @@
         M.openBox($('assign-box'), { wide: true });
       }
     }, true);
+    // the own pages count only without a dashboard: say so and dim them (they stay editable and are saved)
+    function ownPagesState() {
+      var dash = !!$('assign-dashboard').value;
+      $('assign-own').classList.toggle('muted', dash); $('assign-own-note').hidden = !dash;
+    }
+    $('assign-dashboard').addEventListener('change', ownPagesState);
     function nowCmd(cmd, field, id) {
       var body = { command: cmd }; body[field] = $(id).value || null;
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); location.reload(); }, err);

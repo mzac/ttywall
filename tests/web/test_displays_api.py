@@ -158,3 +158,26 @@ async def test_health_reaches_the_api_and_the_displays_page(denv):
                  'class="hv hc"'):
         assert text in cell
     assert "<b>x" not in page
+
+
+async def test_displays_page_opens_on_add_until_there_is_a_display(tmp_path):
+    import dataclasses
+
+    from tests.control.helpers import make_config
+    denv = await build_env(data_dir=str(tmp_path / "data"), trusted=("127.0.0.1",),
+                           config=dataclasses.replace(make_config(), displays={}))
+    await denv.login()
+    try:
+        await _opens_on_add(denv)
+    finally:
+        await denv.client.close()
+        denv.settings.close()
+
+
+async def _opens_on_add(denv):
+    page = await (await denv.client.get("/displays")).text()
+    assert 'id="displays-tabs"' in page and 'data-default="add"' in page
+    r = await denv.client.post("/api/v1/displays", json={"name": "desk"}, headers=denv.hdr())
+    assert r.status in (200, 201)
+    page = await (await denv.client.get("/displays")).text()
+    assert 'data-default="add"' not in page and 'data-id="desk"' in page

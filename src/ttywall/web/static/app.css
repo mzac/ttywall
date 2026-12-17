@@ -228,6 +228,9 @@ table.cards { table-layout:auto; }
 table.cards td { vertical-align:top; padding:.55rem .6rem; }
 table.cards .sub { display:block; color:var(--dim); font-size:.82rem; overflow-wrap:anywhere; }
 table.cards .what { display:block; }
+table.cards .sub.nw { white-space:nowrap; }
+table.cards .sub.warn-text { color:var(--amber); }
+table.cards details.menu > summary { padding:.1rem .5rem; margin:.1rem; }
 .dname { color:var(--fg); }
 .badge { display:inline-block; padding:0 .5rem; border-radius:9px; border:1px solid var(--line); font-size:.85rem; }
 .badge.ok { color:var(--green); border-color:var(--green); }
@@ -244,7 +247,11 @@ table.cards .row-acts { max-width:none; flex-wrap:nowrap; }
 td.acts-cell { white-space:nowrap; }
 @media (max-width:1100px) { table.cards .row-acts { flex-wrap:wrap; max-width:11rem; } td.acts-cell { white-space:normal; } }
 @media (max-width:640px) {
-  table.cards, table.cards tbody { display:block; overflow:visible; }
+  table.cards, table.cards tbody { display:block; overflow:visible; border:0; background:none; }
+  table.cards tr[data-id] { display:grid; grid-template-columns:1fr 1fr; }
+  table.cards tr[data-id] td.who-cell, table.cards tr[data-id] td.health, table.cards tr[data-id] td.acts-cell { grid-column:1 / -1; }
+  table.cards tr[data-id] td.health { display:grid; grid-template-columns:repeat(auto-fill, minmax(9.5rem, 1fr)); column-gap:1rem; }
+  table.cards tr[data-id] td.health::before { grid-column:1 / -1; }
   table.cards thead { display:none; }
   table.cards tr { display:block; border:1px solid var(--line); background:var(--panel); margin:0 0 .7rem; padding:.3rem .2rem; }
   table.cards tr.none { border:0; background:none; }
@@ -261,4 +268,16 @@ td.acts-cell { white-space:nowrap; }
 .stack select, .stack input:not([type=checkbox]) { max-width:100%; }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(14rem, 1fr)); gap:.4rem 1.2rem; }
 #assign-font { min-width:12rem; }
+#assign-rotate { max-width:14rem; }
+.now-row { display:flex; align-items:flex-end; gap:.5rem; flex-wrap:wrap; }
+.now-row label { flex:1 1 10rem; margin:0; }
+.now-row select { width:100%; }
+.now-row > select { width:auto; flex:0 1 auto; margin:0; }
+.now-row button { margin-bottom:.1rem; white-space:nowrap; }
+.now-box .grid2 { margin:.3rem 0 .5rem; }
+fieldset.muted > :not(legend):not(#assign-own-note) { opacity:.55; }
 #install-cmds { overflow-wrap:anywhere; white-space:pre-wrap; }
+fieldset > p.field-help { margin:.2rem 0 .5rem; }
+#requests td { vertical-align:middle; }
+#requests input.req-name { margin-top:0; }
+#tab-add h3:first-child { margin-top:.6rem; }
