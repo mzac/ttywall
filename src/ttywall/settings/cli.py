@@ -22,7 +22,8 @@ from ttywall.settings.secrets import MasterKeyError
 from ttywall.settings.store import SECTIONS, LockedError, SettingsStore
 
 KIND_ALIAS = {"plugins": "plugins", "pages": "pages", "displays": "display_configs",
-              "display_configs": "display_configs"}
+              "display_configs": "display_configs", "dashboards": "dashboards", "themes": "themes",
+              "schedules": "schedules"}
 
 
 def _parse_path(path: str) -> tuple[str, str, str | None]:
@@ -33,7 +34,7 @@ def _parse_path(path: str) -> tuple[str, str, str | None]:
     if kind in KIND_ALIAS:
         return ("object", KIND_ALIAS[kind], oid) if oid else ("kind", KIND_ALIAS[kind], None)
     raise ConfigError(f"unknown path {path!r}: use a section ({', '.join(SECTIONS)}) or "
-                      "plugins/<id>, pages/<id>, displays/<id>")
+                      "plugins/<id>, pages/<id>, displays/<id>, dashboards/<id>, themes/<id>, schedules/<id>")
 
 
 def _owner(path: str) -> tuple[str, str]:
@@ -205,7 +206,7 @@ def run(args: argparse.Namespace, st: SettingsStore, out) -> int:
         if args.path is None:
             for name, (_doc, origin) in st.sections().items():
                 out.write(f"{name}\t{origin}{' (locked)' if origin == 'file' else ''}\n")
-            for kind in ("plugins", "pages", "display_configs"):
+            for kind in ("plugins", "pages", "display_configs", "dashboards", "themes", "schedules"):
                 for o in st.list_objects(kind):
                     k = "displays" if kind == "display_configs" else kind
                     out.write(f"{k}/{o.id}\t{o.origin}{' (locked)' if o.locked else ''}\n")

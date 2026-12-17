@@ -6,6 +6,9 @@ is the copy to put into the owner's `mzac/ha-apps` repository). It builds nothin
 
 ## Install
 
+Not installable yet: the entry is on the `ttywall` branch of `mzac/ha-apps` and is merged once the first
+`ghcr.io/mzac/ttywall` image is published. The steps below apply from then on.
+
 1. Add the repository to Home Assistant (Settings > Apps > App store > menu > Repositories): `https://github.com/mzac/ha-apps`.
 2. Install **ttywall**, start it, open **ttywall** in the sidebar. You are signed in with your Home Assistant account.
 3. Displays connect to port **8443** of the Home Assistant host (published by default). The address and the

@@ -25,8 +25,9 @@ import aiomqtt
 
 from ttywall import __version__
 from ttywall.config import Config, ConfigError, get_secret, get_value
-from ttywall.control.controller import Controller, StoreController
+from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
+from ttywall.core.dashboards import effective_dashboard, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 
@@ -105,6 +106,16 @@ def _origin() -> dict[str, str]:
     return {"name": "ttywall", "sw_version": __version__, "support_url": PROJECT_URL}
 
 
+def page_options(config: Config, display: str) -> list[str]:
+    """Options of the Page select: the pages of the display's dashboard, and of every dashboard when a command
+    or schedule can switch it (the option list must not change while the display's dashboard does)."""
+    out = config.page_names_for(display)
+    if config.dashboards:
+        for d in config.dashboards.values():
+            out += [p for p in d.pages if p not in out]
+    return out
+
+
 def discovery_messages(config: Config, displays: list[str] | None = None) -> list[Message]:
     """Retained discovery configs for the server device and every display."""
     n = Names.of(config)
@@ -173,7 +184,16 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
         add("switch", dev, dev_block, "screen", "Screen", both, command_topic=n.d_entity_set(d, "screen"),
             state_topic=n.d_entity_state(d, "screen"), payload_on="ON", payload_off="OFF", icon="mdi:monitor")
         add("select", dev, dev_block, "page", "Page", both, command_topic=n.d_entity_set(d, "page"),
-            state_topic=n.d_entity_state(d, "page"), options=config.page_names_for(d), icon="mdi:book-open-page-variant")
+            state_topic=n.d_entity_state(d, "page"), options=page_options(config, d) or [""],
+            icon="mdi:book-open-page-variant")
+        if config.dashboards:
+            add("select", dev, dev_block, "dashboard", "Dashboard", both, command_topic=n.d_entity_set(d, "dashboard"),
+                state_topic=n.d_entity_state(d, "dashboard"), options=list(config.dashboards), icon="mdi:view-dashboard")
+        add("select", dev, dev_block, "theme", "Theme", both, command_topic=n.d_entity_set(d, "theme"),
+            state_topic=n.d_entity_state(d, "theme"), options=config.theme_names(), icon="mdi:palette")
+        add("switch", dev, dev_block, "schedules", "Schedules", both, command_topic=n.d_entity_set(d, "schedules"),
+            state_topic=n.d_entity_state(d, "schedules"), payload_on="ON", payload_off="OFF",
+            icon="mdi:calendar-clock")
         add("button", dev, dev_block, "next_page", "Next page", both,
             command_topic=n.d_entity_set(d, "next_page"), payload_press="PRESS", icon="mdi:page-next")
         add("switch", dev, dev_block, "rotate", "Rotate pages", both,
@@ -290,7 +310,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         v = registry.get(d) if registry is not None else None
         status = (getattr(v, "status", None) or {}) if v is not None else {}
         ds = store.display_state(d)
-        pages = config.page_names_for(d)
+        pages = config.page_names_for(d, dashboard=ds.get("dashboard"))
         page = getattr(v, "page", None) if v is not None else ds.get("page")
         if page not in pages:
             page = pages[0] if pages else ""
@@ -306,6 +326,13 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "screen"), _onoff(_status_screen(v, store, d)), True))
         out.append((n.d_entity_state(d, "page"), page, True))
         out.append((n.d_entity_state(d, "rotate"), _onoff(bool(getattr(v, "rotating", False))), True))
+        dash = effective_dashboard(config, ds, d)
+        if dash is not None:
+            out.append((n.d_entity_state(d, "dashboard"), dash.id, True))
+        theme = effective_theme_name(config, ds, d)
+        if theme in config.theme_names():
+            out.append((n.d_entity_state(d, "theme"), theme, True))
+        out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
     return out
 
 
@@ -314,7 +341,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
 
 @dataclass(frozen=True)
 class Command:
-    name: str  # screen, page, next_page, rotate, identify, ack_all, mute, mute_minutes, flashing
+    name: str  # screen, page, next_page, rotate, identify, dashboard, theme, schedules, ack_all, mute, ...
     display: str | None
     value: Any = None
 
@@ -337,7 +364,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "rotate", "identify"}
+        valid = {"screen", "page", "next_page", "rotate", "identify", "dashboard", "theme", "schedules"}
     elif len(parts) == 1:
         entity = parts[0]
         valid = {"ack_all", "mute", "mute_minutes", "flashing"}
@@ -346,13 +373,17 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity not in valid:
         return None
     p = payload.strip()
-    if entity in ("screen", "rotate", "mute", "flashing"):
+    if entity in ("screen", "rotate", "mute", "flashing", "schedules"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
     if entity in ("next_page", "identify", "ack_all"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
-        return Command(entity, display, p) if p in config.page_names_for(display or "") else None
+        return Command(entity, display, p) if p in page_options(config, display or "") else None
+    if entity == "dashboard":
+        return Command(entity, display, p) if p in config.dashboards else None
+    if entity == "theme":
+        return Command(entity, display, p) if p in config.theme_names() else None
     try:
         m = float(p)
     except ValueError:
@@ -440,18 +471,22 @@ class MqttBridge:
         and push fresh state. Connection settings stay (see restart_needed)."""
         if config.mqtt is None:
             return
-        old_displays = set(self.config.displays)
+        old_config = self.config
+        old_displays = set(old_config.displays)
         self.config = config
         client = self._client
         if client is None:
             return  # the next session announces with the new config
         gone = sorted(old_displays - set(config.displays))
         try:
+            # every entity that is no longer announced gets an empty retained config (5.1): the displays that are
+            # gone, and entities that exist only with some settings (the Dashboard select needs a dashboard)
+            new_topics = {t for t, _, _ in discovery_messages(config)}
+            old_topics = {t for t, _, _ in discovery_messages(old_config, sorted(old_displays))}
+            old_topics |= {t for t, _, _ in discovery_messages(config, gone)}
+            for topic in sorted(old_topics - new_topics):
+                await client.publish(topic, b"", qos=1, retain=True)
             if gone:
-                server_only = {t for t, _, _ in discovery_messages(config, [])}
-                old = {t for t, _, _ in discovery_messages(config, gone)} - server_only
-                for topic in sorted(old):
-                    await client.publish(topic, b"", qos=1, retain=True)
                 for d in gone:
                     await client.publish(self.names.d_availability(d), "offline", qos=1, retain=True)
             await self._announce(client)
@@ -470,28 +505,38 @@ class MqttBridge:
             return False
         c, d, v = self.controller, cmd.display, cmd.value
         try:
-            if cmd.name == "screen":
-                c.set_screen(d, v)  # type: ignore[arg-type]
-            elif cmd.name == "page":
-                c.set_page(d, v)  # type: ignore[arg-type]
-            elif cmd.name == "next_page":
-                c.next_page(d)  # type: ignore[arg-type]
-            elif cmd.name == "rotate":
-                c.rotate(d, v)  # type: ignore[arg-type]
-            elif cmd.name == "identify":
-                c.identify(d)  # type: ignore[arg-type]
-            elif cmd.name == "ack_all":
-                c.ack_all()
-            elif cmd.name == "mute":
-                c.mute(self.mute_minutes) if v else c.unmute()
-            elif cmd.name == "mute_minutes":
-                self.mute_minutes = v
-            elif cmd.name == "flashing":
-                c.set_flashing(v)
+            with command_source("MQTT command"):
+                self._dispatch(c, cmd, d, v)
         except Exception:
             log.exception("mqtt command %s failed", cmd.name)
             return False
         return True
+
+    def _dispatch(self, c: Controller, cmd: Command, d: str | None, v: Any) -> None:
+        if cmd.name == "screen":
+            c.set_screen(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "page":
+            c.set_page(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "next_page":
+            c.next_page(d)  # type: ignore[arg-type]
+        elif cmd.name == "rotate":
+            c.rotate(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "identify":
+            c.identify(d)  # type: ignore[arg-type]
+        elif cmd.name == "dashboard":
+            c.set_dashboard(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "theme":
+            c.set_theme(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "schedules":
+            c.set_schedules(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "ack_all":
+            c.ack_all()
+        elif cmd.name == "mute":
+            c.mute(self.mute_minutes) if v else c.unmute()
+        elif cmd.name == "mute_minutes":
+            self.mute_minutes = v
+        elif cmd.name == "flashing":
+            c.set_flashing(v)
 
     # -- publishing --
 

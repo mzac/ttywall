@@ -3,15 +3,16 @@
 <h1>Displays</h1>
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
-<script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign}|tojson }}</script>
+<script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign, "dashboards": dashboard_names, "themes": theme_names}|tojson }}</script>
 <section>
 <h2>Displays</h2>
-<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th></th></tr></thead>
+<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Dashboard</th><th>Theme</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th></th></tr></thead>
 <tbody>{% for d in displays %}<tr data-id="{{ d.id|ident }}">
 <td>{{ d.name }}{% if not d.paired %} (configuration only){% endif %}</td>
 <td>{% if not d.enabled %}disabled{% elif d.connected %}connected{% else %}offline{% endif %}</td>
 <td>{{ d.size[0] ~ "x" ~ d.size[1] if d.size else "-" }}</td>
-<td>{{ d.page or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td>
+<td>{{ d.page or "-" }}{% if d.too_small_pages %} <span class="warn-text" title="too small for: {% for t in d.too_small_pages %}{{ t.page }} ({{ t.needs[0] }}x{{ t.needs[1] }}) {% endfor %}">small</span>{% endif %}</td>
+<td>{{ d.effective.dashboard or "-" }}</td><td>{{ d.effective.theme or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td>
 <td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
 <td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
 <td>{% if d.paired %}
@@ -25,16 +26,27 @@
 <button type="button" class="act" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
 <button type="button" class="act" data-act="delete">Delete</button>
 {% endif %}</td></tr>
-{% else %}<tr><td colspan="10" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="12" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
 </section>
 
 <section id="assign-box" hidden>
 <h2 id="assign-title">Assign</h2>
 <form id="assign-form" novalidate>
+<p class="actions"><label>Dashboard <select id="assign-dashboard" aria-label="dashboard of this display"></select></label>
+<label>Theme (empty = the dashboard's) <select id="assign-theme" aria-label="theme of this display"></select></label>
+<label><input type="checkbox" id="assign-schedules"> schedules act on this display</label></p>
+<p class="actions"><label>Console font <select id="assign-font" aria-label="console font"></select></label> <span class="dim" id="assign-font-info"></span></p>
+<fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
 <div id="assign-pages" class="checks"></div>
 <label>Rotate through the pages every (seconds, empty = only on command) <input id="assign-rotate" type="number" min="0" step="1"></label>
+</fieldset>
 <p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
 </form>
+<fieldset><legend>Right now (does not change the assignment)</legend>
+<p class="actions"><label>Dashboard <select id="now-dashboard" aria-label="dashboard now"></select></label> <button type="button" id="now-dashboard-set">Show it</button></p>
+<p class="actions"><label>Theme <select id="now-theme" aria-label="theme now"></select></label> <button type="button" id="now-theme-set">Use it</button></p>
+<p class="dim">Choose "as assigned" to go back to what is set above.</p>
+</fieldset>
 </section>
 <section id="mirror-box" hidden>
 <h2 id="mirror-title">Text mirror</h2>

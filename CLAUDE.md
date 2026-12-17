@@ -8,21 +8,49 @@ Repo: `github.com/mzac/ttywall` (branch `main`). The design is `docs/architectur
 (decisions D1-D22) before any work, section 9 for milestones and acceptance tests, and **section 18 for what
 changes in the existing code, in order**. Decisions marked "O" there are the owner's and are not to be reopened.
 
-The code is behind the design. M6 (settings store) is built: `src/ttywall/settings/` (SQLite `ttywall.db`, origins
-file|ui, AES-256-GCM secrets, snapshot -> `Config`, `ttywall config` CLI), `ttywall.plugin_api`, runtime state in the
-DB. M7 (web foundation) is built: `src/ttywall/web/` (login, first-run `admin`/`admin` with forced change, scrypt users, server-side
-sessions, CSRF + cross-site checks, roles, audit, throttling, Jinja2 shell with Status/Problems and read-only views, `/api/v1`
-skeleton; authorisation model in docs/INTERFACES.md section 12). Built before: the PoC core (renderer, state/problem model, plugin runtime with
-`clock`/`selftest`, MQTT, HTTP
-probes/metrics/state, container, compose, Helm chart), configured by one YAML file. M8 (display API) is built: TLS listener (`web/tls.py`, self-signed, pin on About), pairing + hashed API keys + WebSocket stream
-(`transport/pairing.py`, `displayws.py`, `web/api_displays.py`), the new stdlib-only client `client/ttywall-tty` (wire v2), the
-generated installer (`client/install/install.sh.in`, `web/clientpack.py`, `scripts/build-installer.py`); SSH framed mode is gone and the pty viewer is
-optional/off by default. M10 (configuring in the web interface) is built: `web/api_write.py` (sources with forms generated from `config_schema` and write-only secrets, Test, alerts/rules/MQTT/general sections, display assignment and text mirror, YAML export/import with dry-run diff, history revert; `TTYWALL_CONFIG_READONLY` and file-managed objects answer 409 `managed_by_file`), pages `sources`/`alerts`/`settings`/`history`, `static/config.js`; the extended alert policy (calm-to-solid, whole-screen signal, flash rate, per source/display overrides) is in `core/state.py`/`config.py`; `ttywall users reset-password` and `ttywall secrets rekey` (`admin_cli.py`); `TTYWALL_ALLOWED_HOSTS` guards the default login. M12 (backup and restore) is built: `settings/backup.py` (zip archives, passphrase-wrapped keys, staged restore with roll-back, retention, daily schedule, pre-migration backup), `web/api_backup.py` (`/system/backups`, `/system/restore`, Settings > Backup), `ttywall backup create|list|restore` (`backup_cli.py`); store writes stay on one locked connection (the writer-thread design of 16.1 is deliberately not built, see docs/INTERFACES.md 13.1). M9 (three deployments) is built: `entrypoint.py` (root drops to uid 10001 after fixing `/data`, called from `__main__`), `hamode.py` (app mode: options file, Supervisor MQTT, ingress peer `172.30.32.2`), ingress sign-in in `web/auth.py` (`X-Remote-User-*` believed only from that peer; no first-run admin in app mode; `POST /api/v1/users`), the `homeassistant` plugin's optional Supervisor proxy, the app entry `deploy/homeassistant/ttywall/`, `.github/workflows/` (CI, multi-arch publish), reworked `compose.yml`/chart/`deploy/kubernetes`, docs `docs/home-assistant.md`, `docker.md`, `kubernetes.md`. Not built yet: dashboards/themes/schedules (M11), themes/fonts (M11), OIDC/proxy sign-in (M13), the S3 source plugins. Built (S2): `icinga`, `unifi`, `librenms`, `tailscale`, `talos`
-(docs/plugins/<name>.md; `talos` runs `talosctl` with a fixed read allow-list). Built (S1): the `homeassistant` and
-`kubernetes` source plugins, `examples/plugin-template/`, `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`; a plugin's
-`config_schema` holds only its own options (the runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env`
-references) and is checked on every settings write and at start (`validate_options`). Until a milestone lands, the
-"Commands" section and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
+Built (milestones of docs/architecture.md section 9; acceptance on real hardware, a real Home Assistant OS and a
+real cluster is still open everywhere):
+
+- PoC core: renderer (`render/`), state/problem model (`core/`), plugin runtime with `clock`/`selftest`, MQTT
+  (`control/`), HTTP probes/metrics, container, compose, Helm chart.
+- M6 settings store: `src/ttywall/settings/` (SQLite `ttywall.db`, origins file|ui, AES-256-GCM secrets, snapshot ->
+  `Config`, `ttywall config` CLI), `ttywall.plugin_api`, runtime state in the DB.
+- M7 web foundation: `src/ttywall/web/` (login, first-run `admin`/`admin` with forced change, scrypt users,
+  server-side sessions, CSRF + cross-site checks, roles, audit, throttling, Jinja2 shell, `/api/v1`; authorisation
+  model in docs/INTERFACES.md section 12).
+- M8 display API: TLS listener (`web/tls.py`, self-signed, pin on About), pairing + hashed API keys + WebSocket stream
+  (`transport/pairing.py`, `displayws.py`, `web/api_displays.py`), the stdlib-only client `client/ttywall-tty` (wire
+  v2), the generated installer (`client/install/install.sh.in`, `web/clientpack.py`, `scripts/build-installer.py`);
+  SSH framed mode is gone, the pty viewer is optional/off by default.
+- M9 three deployments: `entrypoint.py` (root drops to uid 10001 after fixing `/data`; CLIs started as root act as
+  the data directory's owner), `hamode.py` (app mode: options file, Supervisor MQTT, ingress peer `172.30.32.2`),
+  ingress sign-in in `web/auth.py`, the app entry `deploy/homeassistant/ttywall/` (also on branch `ttywall` of
+  `mzac/ha-apps`, not merged), `.github/workflows/` (CI, multi-arch publish), compose/chart/`deploy/kubernetes`,
+  docs `docs/home-assistant.md`, `docker.md`, `kubernetes.md`.
+- M10 configuring in the web interface: `web/api_write.py` (sources with generated forms, write-only secrets, Test;
+  alerts/rules/MQTT/general; display assignment and text mirror; YAML export/import with dry-run diff; history revert;
+  `TTYWALL_CONFIG_READONLY`; file-managed objects answer 409 `managed_by_file`; web writes cannot add `_file`/`_env`
+  secret references), extended alert policy in `core/state.py`/`config.py`, `admin_cli.py` (`ttywall users
+  reset-password`, `ttywall secrets rekey`), `TTYWALL_ALLOWED_HOSTS` guards the default login.
+- M11 dashboards, rotation, themes, fonts, schedules: `core/dashboards.py`, `core/schedules.py` (a boundary acts
+  only if it is later than the property's last command; provenance in `Store._prov`), `render/themes.py` (dark16 +
+  five built-in looks, custom palettes, `ESC ] P` on linux, OSC 4/104 on xterm), `web/api_layout.py` (CRUD +
+  server-rendered previews), per-display dashboard/theme/font/schedules and MQTT entities, console font applied by
+  the client with `setfont` (server waits 2 s for its `S` frame; the client remembers it in `<state dir>/font`);
+  docs/INTERFACES.md section 15.
+- M12 backup and restore: `settings/backup.py`, `web/api_backup.py` (Settings > Backup), `ttywall backup
+  create|list|restore` (`backup_cli.py`); store writes stay on one locked connection (the 16.1 writer thread is
+  deliberately not built, docs/INTERFACES.md 13.1).
+- S1 + S2 source plugins: `homeassistant`, `kubernetes`, `icinga`, `unifi`, `librenms`, `tailscale`, `talos`
+  (docs/plugins/<name>.md; `talos` runs `talosctl` with a fixed read allow-list), `examples/plugin-template/`,
+  `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`; a plugin's `config_schema` holds only its own options (the
+  runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env` references) and is checked on every settings
+  write and at start (`validate_options`).
+
+Not built: M13 (OIDC, trusted proxy header, API tokens with scopes (the `api_tokens` table and bearer check exist,
+there is no way to create one), signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
+(device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.
+"Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by
 `docs/architecture.md` where they differ; its Appendix A is private (rules below).
@@ -61,11 +89,11 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   Ack is ttywall's own (ends on resolve, severity rise, or `ack_ttl`); `upstream_ack` counts as acked. Mute is
   global and timed. User `rules` (ignore/cap/raise/rename/`for:`) apply after the plugin. Losing runtime state
   must fail safe (problems flash again).
-- **Settings store** (target: `settings/`, SQLite `/data/ttywall.db`, stdlib `sqlite3`, no ORM): all application
+- **Settings store** (`settings/`, SQLite `/data/ttywall.db`, stdlib `sqlite3`, no ORM): all application
   settings, users, sessions, displays (API key hashes), secrets (AES-256-GCM, master key from
   `TTYWALL_SECRET_KEY[_FILE]` or `/data/secret.key`), runtime state, history, audit. The YAML file is an optional
   bootstrap: objects it declares have origin `file`, win, and are locked in the web interface. The store builds
-  the typed `Config` snapshot the rest of the code runs on. Today: YAML only, `/data/state.json`.
+  the typed `Config` snapshot the rest of the code runs on (built, M6).
 - **Renderer** (`render/`): own cell grid (flat arrays) + per-viewer differ to ANSI; **no TUI framework, no
   curses/terminfo**. Constraints come from the Linux framebuffer console (`TERM=linux`): 16 colours only, no
   blink (flashing = server redraws border cells at ≤1 Hz in two phases), 512-glyph font with ASCII fallbacks
@@ -80,9 +108,9 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   `S` status, `R` repaint. TLS required for displays (self-signed cert pinned at pairing, or public cert via
   proxy). Client treats 10 s without a frame as disconnected. SSH (`asyncssh`) is only an optional pty
   viewer (off unless `server.ssh.listen`; keys in the `viewer_keys` table). Built (M8).
-- **Web** (target: `web/`, aiohttp + Jinja2, no front-end build): web interface for all configuration and
+- **Web** (`web/`, aiohttp + Jinja2, no front-end build): web interface for all configuration and
   control (it never draws the dashboard: D2; only a text mirror), REST `/api/v1`, login (local users with scrypt,
-  setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC / proxy header).
+  setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC / proxy header: M13, not built).
   `/livez`, `/readyz`, `/metrics` stay unauthenticated.
 - **Control** (`control/`): MQTT discovery for Home Assistant (conventions in docs/architecture.md 5.1: stable
   `unique_id`s, random-suffix client id — never fixed, retained availability/LWT). Commands from MQTT, web, API
@@ -114,6 +142,7 @@ Dev environment: `.venv/` (create with `python3 -m venv .venv && .venv/bin/pip i
 - `scripts/ptycap.py` records an SSH viewer session on a pty, reports bytes/s and replays the screen (`--replay linux --snap T`); `scripts/picheck.py` drives `client/ttywall-tty` against compose (stop/pause recovery). `scripts/build-installer.py [--out DIR]` builds `ttywall-client-install.sh` (+ `SHA256SUMS`); the server serves the same bytes at `/client/install.sh`. Installer tests run under `--root` without root (`tests/installer/`); client + server end to end in `tests/client/`.
 - `ttywall backup [--data-dir D] create [--with-keys|--passphrase-env V|--passphrase-file F] [-o FILE] | list | restore [--check] FILE`: backups in `<data dir>/backups` (`restore` only with the server stopped: it refuses while another process has the database open; exit 1 = archive refused or database in use, 2 = usage/IO). A restore done in the web interface makes the server exit with status 75 after staging, so the platform restarts it (in the Home Assistant app it re-executes itself instead: the Supervisor restarts an exited app only with its watchdog on).
 - `ttywall config [--data-dir D] get|set|delete|import|export|history|secret ...` edits the settings database (server picks changes up within 2 s); secret values come from stdin / `--from-env` / `--from-file`, never argv. Data dir: `--data-dir`, `$TTYWALL_DATA_DIR`, dir of `server.state_file`, else `/data`, else in-memory. Master key: `$TTYWALL_SECRET_KEY[_FILE]` else `<data dir>/secret.key`.
+- `ttywall users reset-password <name> [--force-change] [--enable]` and `ttywall secrets rekey [--generate] [--drop-undecryptable]` (`admin_cli.py`) work on the database directly; values from a prompt, stdin, `--from-env` or `--from-file`. There is no command that creates a user: users are added in the web interface (Users) or with `POST /api/v1/users`. Started as root, `config`/`users`/`secrets`/`backup` import their module first and then switch to the data directory's owner.
 - Web interface: `http://127.0.0.1:18080/` (HTTP port of the dev server). First run signs in as `admin`/`admin` and forces a new password; `TTYWALL_ADMIN_PASSWORD[_FILE]` presets it. `/api/state` and `/api/v1/*` answer 401 without a session or token (`tests/web/`).
 - Browser tests: `tests/e2e/` (Playwright from the venv driving `/usr/bin/chromium`, skipped without it) start a real server on ephemeral ports and click through the web pages at 1280x800 and 390x844; `TTYWALL_E2E_SCREENS=.dev/screens/<milestone>` keeps the screenshots.
 - Golden frames live in `tests/golden/` (dashboard) and `tests/plugins/golden/` (plugin widgets); regenerate only on intended visual changes (`UPDATE_GOLDEN=1`).

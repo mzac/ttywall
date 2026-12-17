@@ -8,7 +8,7 @@ import unicodedata
 from ttywall.render.cells import ATTR_BOLD, Grid
 from ttywall.render.term import TermProfile
 
-_TOKEN = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])|\x1b\]P[0-9A-Fa-f]{7}|(.)", re.S)
+_TOKEN = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])|\x1b\]P[0-9A-Fa-f]{7}|\x1b\][0-9;]*[^\x1b\x07]*(?:\x1b\\|\x07)|(.)", re.S)
 
 
 class TermModel:

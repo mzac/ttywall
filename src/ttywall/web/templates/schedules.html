@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Schedules</h1>
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<script type="application/json" id="layout-data">{{ data|tojson }}</script>
+
+<section>
+<h2>Rules</h2>
+<p class="dim">A schedule acts at its start and at its end, like a command sent at those two moments. Between them the latest command wins, whoever sent it (Home Assistant, the web interface, the API or another schedule). At its end a schedule returns what it set to the baseline. Times are in the server's time zone (<span id="tz"></span>).</p>
+<table id="schedules"><thead><tr><th>Name</th><th>Displays</th><th>Days</th><th>From</th><th>To</th><th>Sets</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="sched-new" class="cfg">New schedule</button></p>
+</section>
+
+<section id="sched-box" hidden>
+<h2 id="sched-title">Schedule</h2>
+<form id="sched-form" novalidate>
+<p class="actions"><label>Name <input id="sched-id" type="text" maxlength="40" size="20" aria-label="schedule name"></label>
+<label>Title <input id="sched-title-in" type="text" maxlength="60" size="24" aria-label="schedule title"></label>
+<label>From <input id="sched-start" type="time" aria-label="start time"></label>
+<label>To <input id="sched-end" type="time" aria-label="end time"></label></p>
+<fieldset><legend>Displays (none ticked = all)</legend><div id="sched-displays" class="checks"></div></fieldset>
+<fieldset><legend>Days the window starts on</legend><div id="sched-days" class="checks"></div></fieldset>
+<fieldset><legend>Set at the start (leave unchanged where nothing is wanted)</legend>
+<p class="actions"><label>Screen <select id="set-screen" aria-label="screen"><option value="">(unchanged)</option><option value="on">on</option><option value="off">off</option></select></label>
+<label>Dashboard <select id="set-dashboard" aria-label="dashboard"></select></label>
+<label>Page <select id="set-page" aria-label="page"></select></label>
+<label>Theme <select id="set-theme" aria-label="theme"></select></label>
+<label>Rotate pages <select id="set-rotate" aria-label="rotate pages"><option value="">(unchanged)</option><option value="true">on</option><option value="false">off</option></select></label>
+<label>Flashing <select id="set-flash" aria-label="flashing"><option value="">(unchanged)</option><option value="true">on</option><option value="false">off</option></select></label></p></fieldset>
+<p><button type="submit" class="cfg">Save schedule</button> <button type="button" id="sched-cancel">Cancel</button></p>
+</form>
+</section>
+
+<section>
+<h2>Why is each display in this state?</h2>
+<p class="dim">Per display: what each property is now, who set it and when, which schedules are active, and today's start and end times.</p>
+<div id="why">loading...</div>
+</section>
+{% endblock %}

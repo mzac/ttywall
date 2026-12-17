@@ -1,14 +1,56 @@
 # Changelog
 
-All notable changes to ttywall. Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant
-app's `version` follows them.
+All notable changes to ttywall are documented in this file. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant app's `version` follows them.
 
-## 0.2.0 (not released yet)
+## [Unreleased]
 
-* The settings store (SQLite in `/data`, encrypted secrets) and the web interface: sign-in, first-run setup,
-  sources, alerts, MQTT and general settings, displays, history, backup and restore.
-* Display devices pair with the server and connect over TLS (WebSocket, protocol v2); one installer script.
-* Source plugins: Home Assistant, Kubernetes, Icinga, UniFi, LibreNMS, Tailscale, Talos.
-* Three deployments from one image (amd64, aarch64): Home Assistant app (ingress sign-in, MQTT from the
-  Supervisor), Docker Compose, Kubernetes (Helm chart and plain manifests). The image starts as root only to
-  fix `/data` ownership and then runs as uid 10001.
+Planned as 0.2.0 (the version in `pyproject.toml` and the Home Assistant app entry). Nothing has been released or
+published yet.
+
+### Added
+
+- Settings store: one SQLite database in `/data` for settings, users, sessions, displays, runtime state, history and
+  audit; secrets encrypted with AES-256-GCM under a master key from `TTYWALL_SECRET_KEY[_FILE]` or `/data/secret.key`;
+  the YAML file is an optional bootstrap whose objects are locked in the web interface; `ttywall config`.
+- Web interface (aiohttp and Jinja2, no front-end build): sign-in with local users (first run `admin`/`admin` with a
+  forced change, or `TTYWALL_ADMIN_PASSWORD[_FILE]`), server-side sessions, CSRF and cross-site checks, a
+  DNS-rebinding guard for the default password (`TTYWALL_ALLOWED_HOSTS`), roles, audit log, login throttling.
+- Configuration in the web interface: sources with forms generated from each plugin's `config_schema`, write-only
+  secrets and Test; alert behaviour per severity (flash until acknowledged, calm to solid, whole-screen signal, flash
+  rate) with per-source and per-display overrides; rules; MQTT; general settings; users; configuration history with
+  revert; YAML export and import with a dry-run diff. `TTYWALL_CONFIG_READONLY` makes it read-only.
+- Display API: an HTTPS listener with a self-signed certificate pinned by the client, pairing with a code approved in
+  the web interface, one hashed API key per display (rotate, revoke), the WebSocket stream (protocol v2,
+  `docs/wire.md`) and a text mirror of each display in the web interface.
+- New display client `client/ttywall-tty` (one file, standard library only) and a generated installer
+  (`ttywall-client-install.sh`: install, upgrade, pair, status, uninstall), served at `/client/install.sh`.
+- Dashboards (ordered pages with rotation and hold-on-critical), a page editor with a server-rendered preview at
+  any size, themes (dark16 and five more built in, custom 16-colour palettes; `ESC ] P` on the Linux console, OSC 4
+  in xterm), a console font per display chosen by the server and applied by the client with `setfont`, and
+  schedules with the precedence rule of docs/architecture.md 17.5.
+- MQTT entities for Home Assistant: flashing on/off, and per display dashboard, theme, page rotation and schedules.
+- Backup and restore: manual and daily backups with retention, download, restore from an upload or with
+  `ttywall backup restore` (checked first, staged, rolled back on failure; the server restarts itself), a backup
+  before each database migration, an optional passphrase that also wraps the master key.
+- Operator commands `ttywall users reset-password` and `ttywall secrets rekey`.
+- Source plugins, all read-only: `homeassistant`, `kubernetes`, `icinga`, `unifi`, `librenms`, `tailscale` and
+  `talos` (runs `talosctl` with a fixed read allow-list); the public plugin contract `ttywall.plugin_api`
+  (`API_VERSION` 1), a plugin template, `scripts/plugin-check`, `docs/plugins.md` and `AGENTS.md`.
+- Three deployments from one image (amd64, arm64): a Home Assistant app entry (ingress sign-in through Home
+  Assistant, MQTT broker taken from the Supervisor, optional Supervisor proxy for the `homeassistant` source),
+  Docker Compose, Kubernetes (Helm chart with a required `existingSecret` for the key and the admin password, a PVC by
+  default and a read-only ClusterRole; plain kustomize manifests). CI and a multi-arch publish workflow.
+
+### Changed
+
+- The image starts as root only to fix the ownership of `/data` and then runs as uid 10001; it also runs as any
+  non-root user with a read-only root file system. `ttywall config|users|secrets|backup` started as root act as the
+  owner of the data directory.
+- Runtime state (acknowledgements, mutes, display state) moved from `/data/state.json` into the database; an existing
+  file is imported once.
+
+### Removed
+
+- The SSH framed display mode (protocol v1). The SSH pty viewer stays as an option and is off by default.

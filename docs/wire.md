@@ -182,10 +182,16 @@ The MQTT bridge maps `temp_c` to the display's "Temperature" sensor and bit 0 of
 Right after the client's `J`, the server sends, in this order:
 
 1. v2: `C {"name": ...}`.
-2. `C {"screen": "on"|"off"}`: the desired state of that display, as kept on the server.
-3. v2, when the display's configured font differs from `J.font` and the client has the `font` capability:
-   `C {"font": ...}`. The server then waits up to 2 s for an `S` frame with the new size.
+2. v2, when the display's configured font differs from `J.font`, is listed in `J.fonts` and the client has the
+   `font` capability: `C {"font": ...}`. The server then waits up to 2 s for an `S` frame with that font (or a
+   `font_error`) and lays out for the size it carries.
+3. `C {"screen": "on"|"off"}`: the desired state of that display, as kept on the server.
 4. The first `D` frame: terminal reset, palette, hide cursor, wrap off, clear, full paint.
+
+A font setting changed during a session is sent the same way; the server then paints nothing for that display
+until the `S` frame with the new font arrives (at most 2 s), followed by a full repaint at the new size. The
+client remembers the last font it loaded (`<state dir>/font`) and loads it again at start, before it draws
+anything, so its own screens have the dashboard's size; it then reports it as `J.font`.
 
 The client keeps its screen state across reconnects and changes it only on a `C` frame. A client that is dark
 and receives a `D` frame before any `C` frame in that session turns its screen on.

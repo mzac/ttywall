@@ -45,10 +45,10 @@
 <p align="center"><sub>A real frame from today's build, with the built-in demo source, shortened. The target layout for a 1080p screen (240&times;67 cells) is in <a href="docs/architecture.md#7-layout-proposal-240-x-67-terminus-8x16">docs/architecture.md</a>.</sub></p>
 
 > [!NOTE]
-> **ttywall is in early development.** The rendering engine, the display client and its pairing, Home Assistant
-> MQTT control, the settings store, the web interface's sign-in and status views, and the Home Assistant and
-> Kubernetes source plugins work and are tested. Configuration forms in the web interface, dashboards, the
-> Home Assistant app and the other source plugins are being built. See [Status](#status). Not ready for daily use yet.
+> **ttywall is in early development and not released yet.** Everything listed under [Features](#features) is built
+> and covered by automated tests, but it has only run against fake servers, in containers and in a simulated Home
+> Assistant app, not yet on a real Raspberry Pi, a real Home Assistant OS or a real cluster. No image is published
+> yet: build it from this repository. See [Status](#status).
 
 ---
 
@@ -70,108 +70,145 @@
 
 ## Features
 
-Built and tested today:
+Built and tested:
 
 - **Cell-grid renderer** with per-display frame diffing, 16-colour Linux console and xterm profiles, ASCII
   fallbacks for missing glyphs, and layouts that reflow from 80&times;24 up to 320&times;90.
 - **Problem model**: acknowledge (one problem or all), timed mute, acknowledgements that end when a problem
-  clears or gets worse, user rules (ignore, cap, raise, rename, "must last 5 minutes").
+  clears or gets worse, user rules (ignore, cap, raise, rename, "must last 5 minutes"), and alert behaviour per
+  severity (flash until acknowledged, calm to solid after N minutes, whole-screen signal, flash rate), with
+  overrides per source and per display.
 - **Display client** (`client/ttywall-tty`): one Python file, standard library only, runs as a systemd service on
   tty1. It connects over TLS with a pinned certificate, pairs with a code you approve in the web interface, and keeps
   an API key (stored hashed on the server). Watchdog, local DISCONNECTED screen, automatic reconnect, screen blanking
-  on command, and it reports the Pi's temperature and under-voltage. One generated installer script sets the device up.
-- **Home Assistant control over MQTT discovery**: problem counts, a *problem* binary sensor for automations,
-  acknowledge-all and mute, and per display: screen on/off, page select, next page, identify.
-- **Web interface** (no front-end build): sign-in with local users (first run `admin` / `admin`, then a forced
-  password change), Status, Problems with acknowledge, read-only views of the configuration, and the Displays page
-  where you approve pairing requests, rotate or revoke a display's key and copy the install command.
+  and console font (`setfont`) on command, and it reports the Pi's temperature and under-voltage. One generated
+  installer script sets the device up and undoes it.
+- **Web interface** (server-rendered, no front-end build, works on a phone): sign-in with local users (first run
+  `admin` / `admin`, then a forced password change), Status, Problems with acknowledge and mute, and configuration of
+  everything:
+  - **Sources** with forms generated from each plugin's schema, write-only secrets and a Test button;
+  - **Displays**: pairing, assignment, rename, identify, key rotation and revocation, and a live text mirror;
+  - **Dashboards and pages** with a page editor and a server-rendered preview at any screen size, page rotation
+    with dwell times that pauses on a page holding an unacknowledged critical problem;
+  - **Themes**: six built in (dark, light, high contrast, amber, green, colour-blind) and your own 16-colour palettes;
+  - **Schedules** (screen off at night, another dashboard on weekends) with a clear precedence rule: a schedule acts
+    at its start and end, in between the latest command wins;
+  - **Alerts and rules**, **MQTT**, **Users** and roles, **History** with revert, **YAML export and import** with a
+    dry-run diff, and **Backup and restore**.
 - **Settings store**: one SQLite database for settings, users, displays and runtime state; secrets encrypted with
-  AES-256-GCM; an optional YAML bootstrap file whose objects win and are locked; the `ttywall config` command line.
-- **Source plugins**: `homeassistant` (WebSocket API: labelled entities, leak/threshold/unavailable problems,
-  weather, climate, energy) and `kubernetes` (watches: nodes, pods, workloads, CronJobs), both read-only, plus a
-  plugin template, `scripts/plugin-check` and an author guide ([docs/plugins.md](docs/plugins.md)).
-- **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind the web interface sign-in (`/api/v1/state`).
-- **One container** for Docker or Kubernetes: non-root, read-only root filesystem, Helm chart with a
-  read-only ClusterRole.
+  AES-256-GCM; an optional YAML bootstrap file whose objects win and are locked; `ttywall config`, `ttywall users
+  reset-password`, `ttywall secrets rekey` and `ttywall backup` on the command line.
+- **Backup and restore**: manual and daily backups with retention, download, restore from an upload or the command
+  line (checked before anything is touched, rolled back on failure), a backup before every database migration, and
+  an optional passphrase that also wraps the master key. A backup without the key contains no credential in clear.
+- **Source plugins** (all read-only, tested against fake servers):
+  [Home Assistant](docs/plugins/homeassistant.md), [Kubernetes](docs/plugins/kubernetes.md),
+  [Icinga 2](docs/plugins/icinga.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md),
+  [Tailscale](docs/plugins/tailscale.md) and [Talos](docs/plugins/talos.md) (`talosctl` with a fixed read-only
+  allow-list), plus a plugin template, `scripts/plugin-check` and an author guide ([docs/plugins.md](docs/plugins.md),
+  [AGENTS.md](AGENTS.md)).
+- **Home Assistant control over MQTT discovery**: problem counts, a *problem* binary sensor for automations,
+  acknowledge-all, mute and flashing on/off, and per display: screen on/off, dashboard, page, theme, page rotation,
+  schedules on/off, next page, identify.
+- **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind sign-in
+  (`/api/v1/state`).
+- **One image, three ways to run it** (amd64 and arm64): a Home Assistant app (sign-in through Home Assistant,
+  MQTT broker taken from the Supervisor), Docker Compose, and Kubernetes (Helm chart and plain manifests). The image
+  starts as root only to fix the ownership of `/data` and then runs as uid 10001; it also runs non-root with a
+  read-only root file system.
 
-On the way (see the [architecture](docs/architecture.md)):
+Not built yet (see the [architecture](docs/architecture.md), section 9):
 
-- **More source plugins**: Talos, Icinga, LibreNMS, UniFi and Tailscale next, then
-  Prometheus alerts, Proxmox, Longhorn, Argo CD, certificates and UPS, then common home-lab services such as
-  AdGuard Home, Pi-hole, Docker, TrueNAS, Netdata and Frigate.
-- **Configuration in the web interface**: forms for sources, dashboards per display, page rotation, colours, fonts,
-  schedules and alert behaviour, a text mirror of each display, backups, Home Assistant and OIDC sign-in.
-- **Runs three ways**: as a Home Assistant app, a Docker container or on Kubernetes.
+- **Sign-in options**: OIDC, a trusted reverse-proxy header, API tokens with scopes (M13).
+- **Release work**: published and signed images, signed installer, chart in an OCI registry, `SECURITY.md` (M13).
+- **More source plugins** (S3): Prometheus alerts, PromQL, generic HTTP JSON, Proxmox, Longhorn, Argo CD,
+  certificates, UPS, then common home-lab services such as AdGuard Home, Pi-hole, Docker, TrueNAS, Netdata and
+  Frigate; external plugin types `exec` and `http_snapshot`.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Renderer, layout, problem model | ✅ built, golden-frame tests |
-| Display API (TLS, pairing, API keys, WebSocket) and client, installer, DISCONNECTED handling | ✅ built, tested against Docker; real Pi bring-up next |
-| Settings store (SQLite, encrypted secrets, `ttywall config`) | ✅ built |
-| Web interface: sign-in, users and roles, Status, Problems, Displays, read-only configuration views | ✅ built |
-| Source plugins: Home Assistant, Kubernetes (plus template and author guide) | ✅ built, tested against fake servers; not yet tried against a real instance |
-| Home Assistant MQTT discovery and control | ✅ built, tested against Mosquitto |
-| Docker image, compose, Helm chart, kustomize manifests, Home Assistant app entry, multi-arch publish in CI | ✅ built (docs: `docs/docker.md`, `docs/kubernetes.md`, `docs/home-assistant.md`); not yet run on a real cluster or Home Assistant OS |
-| Configuration forms, text mirror, dashboards per display, schedules | 🚧 next |
-| Other source plugins (Icinga, UniFi, Talos, …) | 🚧 next |
-| OIDC / proxy sign-in | 🚧 later |
+| Renderer, layout, problem model, alert behaviour | ✅ built, golden-frame tests |
+| Display API (TLS, pairing, API keys, WebSocket), client, installer, DISCONNECTED handling, console fonts | ✅ built, tested against the server on ptys and in Docker; not yet on a real Pi (M0) |
+| Settings store (SQLite, encrypted secrets, command line) | ✅ built |
+| Web interface: sign-in, users and roles, every configuration page, text mirror | ✅ built, browser-tested at desktop and phone size |
+| Dashboards, rotation, themes, fonts, schedules | ✅ built |
+| Backup and restore | ✅ built |
+| Source plugins: Home Assistant, Kubernetes, Icinga, UniFi, LibreNMS, Tailscale, Talos | ✅ built, tested against fake servers; not yet tried against real instances |
+| Home Assistant MQTT discovery and control | ✅ built, tested against Mosquitto; not yet checked in a real Home Assistant |
+| Docker image, compose, Helm chart, kustomize manifests, Home Assistant app entry, multi-arch publish in CI | ✅ built; not yet run on Home Assistant OS or a real cluster; no image published yet |
+| OIDC / proxy sign-in, API tokens, signed releases | 🚧 next (M13) |
+| More source plugins (Prometheus alerts, Proxmox, …) | 🚧 later (S3) |
 
 ## Quick start
 
-Today ttywall runs from source with demo data (a clock and a demo source with a problem that comes and goes).
-You need Python 3.13, and Docker for the compose stack.
+No image is published yet, so every way below builds it from this repository first.
+
+### Docker Compose
 
 ```bash
 git clone https://github.com/mzac/ttywall && cd ttywall
-python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
-scripts/dev.sh run        # server: web 127.0.0.1:18080, displays (TLS) 127.0.0.1:18443, data in .dev/data
-scripts/dev.sh view       # in another terminal: watch the display stream (the client in --view mode)
+export TTYWALL_SECRET_KEY=$(openssl rand -base64 32)      # master key for stored secrets; keep a copy outside the volume
+export TTYWALL_ADMIN_PASSWORD='choose at least 10 characters'
+docker compose up -d --build
 ```
 
-1. Open http://127.0.0.1:18080. The first sign-in is `admin` / `admin` (the login page offers to fill it in);
-   you must choose a new password before anything else works. `TTYWALL_ADMIN_PASSWORD[_FILE]` presets it instead.
-   While the default password is unchanged, sign-in works only when the page is opened by IP address or as `localhost`
-   (protection against DNS rebinding); to use a host name on a fresh install list it in `TTYWALL_ALLOWED_HOSTS`.
-   Locked out later: `ttywall users reset-password <name>` on the server.
-2. `scripts/dev.sh view` shows the display stream in your terminal (q quits). It makes its own display key, so no
-   pairing is needed for it.
-3. To add a real display, open Displays, start pairing and run the install command shown there on the device
-   (see "Raspberry Pi display" below). The device shows a code; approve it in the web interface.
+Open http://127.0.0.1:8080 and sign in as `admin` with that password. Add sources under **Sources** and displays
+under **Displays**. Displays connect to `https://<this host>:8443`; both ports are bound to 127.0.0.1 until you set
+`TTYWALL_DISPLAY_BIND=0.0.0.0`. Without `TTYWALL_ADMIN_PASSWORD` the first sign-in is `admin` / `admin` and must be
+changed at once. Details: [docs/docker.md](docs/docker.md).
 
-<details>
-<summary><b>Docker Compose (with an MQTT broker)</b></summary>
+### Home Assistant app
+
+The app entry is in [`deploy/homeassistant/ttywall`](deploy/homeassistant/ttywall). It is on the `ttywall` branch of
+the [mzac/ha-apps](https://github.com/mzac/ha-apps) app repository and will be merged there once the image is public;
+until then it cannot be installed from the app store. When it is: add the repository in Home Assistant, install
+**ttywall** and open it from the sidebar (you are signed in with your Home Assistant account). Displays connect to
+port 8443 of the Home Assistant host. Details: [docs/home-assistant.md](docs/home-assistant.md).
+
+### Kubernetes
 
 ```bash
-scripts/dev.sh docker-build
-scripts/dev.sh up         # ttywall + Mosquitto
-COMPOSE=1 scripts/dev.sh view   # watch the stream; key made inside the container
-scripts/dev.sh down
+docker build -t <your registry>/ttywall:dev . && docker push <your registry>/ttywall:dev
+kubectl create namespace ttywall
+kubectl -n ttywall create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
+kubectl -n ttywall create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
+helm install ttywall charts/ttywall -n ttywall \
+  --set image.repository=<your registry>/ttywall --set image.tag=dev \
+  --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin
 ```
 
-The HTTP endpoints (`/livez`, `/readyz`, `/metrics`) and the web interface are on http://127.0.0.1:18080. First run: sign in as `admin` / `admin` (the login page offers to fill it in) and choose a new password; or set `TTYWALL_ADMIN_PASSWORD[_FILE]`.
-</details>
+One replica, a PVC for `/data`, a read-only ClusterRole with no access to Secrets, Pod Security `restricted`.
+Plain manifests are in [deploy/kubernetes](deploy/kubernetes). Details: [docs/kubernetes.md](docs/kubernetes.md).
 
-<details>
-<summary><b>Raspberry Pi display</b></summary>
+### A display (Raspberry Pi or any Linux console)
 
-See [docs/display-device.md](docs/display-device.md). On the device, as root:
+On the device, as root (the exact commands, with your server's address and certificate pin filled in, are on the
+**Displays** page):
 
-    curl -fsSk https://SERVER:8443/client/install.sh -o install.sh
-    sh install.sh --server https://SERVER:8443 --pin sha256:...
+    curl -fsSLk -o ttywall-client-install.sh https://SERVER:8443/client/install.sh
+    sh ttywall-client-install.sh --server https://SERVER:8443 --pin sha256:...
 
-The pin is on the web interface's About page. The screen then shows a code; approve it under Displays. The installer
-(also a release asset, `scripts/build-installer.py`) sets up the console, font, tty1 service, blanking and a quiet,
-low-write system, and `--uninstall` restores every file it changed.
-</details>
+Open a pairing window under **Displays**; the screen shows a code, approve it there. The installer sets up the
+console, font, a tty1 service, blanking and a quiet, low-write system; `--uninstall` restores every file it changed.
+Details: [docs/display-device.md](docs/display-device.md).
 
-<details>
-<summary><b>Kubernetes</b></summary>
+### From source, for development
 
-A Helm chart is in [charts/ttywall](charts/ttywall). It runs one replica with a read-only ClusterRole
-(no access to Secrets) under the `restricted` Pod Security profile. Not yet tested on a real cluster.
-</details>
+You need Python 3.13.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
+scripts/dev.sh run        # server with demo data: web 127.0.0.1:18080, displays (TLS) 127.0.0.1:18443, data in .dev/data
+scripts/dev.sh view       # in another terminal: watch the display stream (q quits)
+scripts/dev.sh test       # the test suite
+```
+
+The first sign-in is `admin` / `admin` (the login page offers to fill it in) and forces a new password. While the
+default password is unchanged, sign-in works only when the page is opened by IP address or as `localhost`
+(protection against DNS rebinding; `TTYWALL_ALLOWED_HOSTS` lists host names to allow). Locked out later:
+`ttywall users reset-password <name>` on the server. More commands are in [CLAUDE.md](CLAUDE.md) ("Commands").
 
 ## How it works
 
@@ -203,23 +240,32 @@ ttywall shows up in Home Assistant through MQTT discovery, with no YAML:
 | **Problem** (binary sensor) | Turn a desk light red, send a notification |
 | **Problems**, **Critical problems**, **Warnings**, **Top problem** (sensors) | Dashboards, conditions |
 | **Acknowledge all** (button), **Mute** (switch) | A Zigbee button on the desk |
-| Per display: **Screen** (switch), **Page** (select), **Next page**, **Identify** | Screen off when the office is empty or at night |
+| **Flashing** (switch) | Calm the wall during a meeting |
+| Per display: **Screen**, **Rotate pages**, **Schedules** (switches), **Dashboard**, **Page**, **Theme** (selects), **Next page**, **Identify** (buttons) | Screen off when the office is empty, another dashboard at night |
 
 Example automations are in [examples/ha-automations.yaml](examples/ha-automations.yaml).
 
 ## What's tested
 
-About 500 pytest tests, no hardware needed:
+About 850 pytest tests, no hardware needed:
 
 - **Golden frames** at 80&times;24, 160&times;45 and 240&times;67, and a small terminal model that replays the
   emitted bytes and checks they produce exactly the intended screen.
 - **Byte budgets**: an idle screen sends under 100 B/s, and a flash phase change at 240&times;67 is about 200 bytes.
-- **The display client against the real server**: pairing, pinning, a changed certificate refused before the key
-  is sent, key rotation and revocation, watchdog and DISCONNECTED, malformed WebSocket frames.
+- **The display client against the real server** on ptys: pairing, pinning, a changed certificate refused before the
+  key is sent, key rotation and revocation, watchdog and DISCONNECTED, malformed WebSocket frames, font changes and
+  reflow, theme palettes on both terminal profiles, two displays with different dashboards and sizes.
 - **The installer** under a fake root: a second run changes nothing, uninstall restores every file byte for byte.
-- **The web interface**: every route refused without sign-in, CSRF and cross-site checks, throttling, roles, and an
-  automated walk that no answer contains a secret.
-- **Source plugins** against fake Home Assistant and Kubernetes servers, including that they only read.
+- **The web interface**: every route refused without sign-in, CSRF and cross-site checks, DNS-rebinding guard,
+  throttling, roles, an automated walk that no answer contains a secret, and browser tests (Playwright and
+  Chromium) of every page at desktop and phone size.
+- **Schedules** with an injectable clock: precedence, midnight crossing, restarts in the middle of a window.
+- **Backup and restore**: backup, new instance, restore, with and without the key; damaged, truncated and newer
+  archives refused with nothing touched; no credential in clear in a key-less archive.
+- **Source plugins** against fake servers for each of the seven services, including that they only read, that wrong
+  credentials show "auth failed" without the secret in the log, and that escape sequences from a source reach the
+  screen only as printable text.
+- **Deployment**: the Helm chart's RBAC stays read-only, the app entry matches its linters, every CI action is pinned.
 - **MQTT** topic and payload generation, plus a broker integration test.
 
 ## Limits (by design)
@@ -235,7 +281,7 @@ About 500 pytest tests, no hardware needed:
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Display devices](docs/display-device.md) · [Writing plugins](docs/plugins.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Display devices](docs/display-device.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
 ## License
 

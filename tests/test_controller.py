@@ -24,7 +24,7 @@ def test_controller(clock):
     c.next_page("d")
     c.rotate("d", True)
     c.identify("d")
-    assert s.display_state("d") == {"screen": False, "page": "net"}
+    assert s.display_state("d") == {"screen": False, "page": "net", "rotate": True}
     assert [x[0] for x in v.calls] == ["screen", "page", "next", "rotate", "identify"]
     s.publish("a", Snapshot(items=[Item("k", "t", Severity.CRIT)]))
     c.ack_all()

@@ -18,6 +18,7 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
+from ttywall.core.dashboards import FONT_NAME
 from ttywall.render.term import profile_for_term
 from ttywall.transport import wire
 from ttywall.transport.viewers import Viewer
@@ -30,6 +31,7 @@ TICK = 2.0  # heartbeat interval and key re-check interval
 WRITE_BUFFER_LIMIT = 256 * 1024
 MAX_DIM = 1000
 DATA_CHUNK = 64 * 1024
+FONT_WAIT = 2.0  # seconds to wait for the client to report a font change before the first paint
 RECORD_EVERY = 5.0  # at most one database write per display every few seconds
 
 CLOSE_SHUTDOWN, CLOSE_PROTOCOL, CLOSE_REVOKED, CLOSE_DISABLED, CLOSE_REPLACED = 1001, 4400, 4401, 4403, 4409
@@ -146,6 +148,7 @@ class DisplaySession:
         self.dead = False
         self.viewer: Viewer | None = None
         self.caps: list[str] = []
+        self.fonts: tuple[str, ...] = ()
         self.hello: dict[str, Any] = {}
         self.close_code: int | None = None
         self.pending_key: tuple[str, str] | None = None  # (key id, hash) sent in a rekey, not yet confirmed
@@ -252,12 +255,35 @@ class DisplaySession:
         term = hello.get("term")
         caps = hello.get("caps")
         self.caps = [c for c in caps if isinstance(c, str)][:16] if isinstance(caps, list) else []
-        self.hello = {k: hello[k] for k in ("client", "cols", "rows", "term", "hostname", "font") if k in hello}
+        self.hello = {k: hello[k] for k in ("client", "cols", "rows", "term", "hostname") if k in hello}
+        if isinstance(hello.get("font"), str) and FONT_NAME.match(hello["font"]):
+            self.hello["font"] = hello["font"]
+        fonts = hello.get("fonts")
+        self.fonts = tuple(f for f in fonts[:200] if isinstance(f, str) and FONT_NAME.match(f)) \
+            if isinstance(fonts, list) else ()
+        if self.fonts:
+            self.hello["fonts"] = [f for f in self.fonts if len(f) <= 40][:60]
+        if self.caps:
+            self.hello["caps"] = list(self.caps)
         ctx = self.ctx
+        self.send_control({"name": self.row.name})
+        font = self.hello.get("font", "")
+        want = self._wanted_font()
+        requested = ""
+        if want and want != font and "font" in self.caps and want in self.fonts:
+            # 17.4: the display's configured font differs from the one it runs: change it BEFORE the first paint
+            # and lay out for the new size (up to 2 s; a client that does not answer keeps its old size)
+            self.send_control({"font": {"file": want}})
+            requested = want
+            got = await self._wait_font(want)
+            if got is not None:
+                cols, rows = got.get("cols", cols), got.get("rows", rows)
+                font = got.get("font", font) or font
+                self.hello.update(cols=cols, rows=rows, font=font)
         v = Viewer(display_id=self.row.id, cols=cols, rows=rows, profile=profile_for_term(term if isinstance(term, str) else ""),
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
-                   framed=True, close=self._replaced)
-        self.send_control({"name": self.row.name})
+                   framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
+                   font_requested=requested)
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
             self.close(CLOSE_OVERLOAD, "too many viewers")
@@ -266,6 +292,39 @@ class DisplaySession:
         ctx.hub.sessions[self.row.id] = self
         ctx.displays.record_seen(self.row.id, self.address, hello=self.hello)
         return hello
+
+    def _wanted_font(self) -> str:
+        try:
+            d = self.ctx.config_getter().displays.get(self.row.id)
+        except Exception:  # noqa: BLE001
+            return ""
+        return (d.font or "") if d else ""
+
+    async def _wait_font(self, want: str, timeout: float = FONT_WAIT) -> dict | None:
+        """Read frames until the client reports the font change (an ``S`` frame with the new font, or a
+        ``font_error``); returns that status, or None on timeout. Other frames are ignored."""
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                msg = await asyncio.wait_for(self.ws.receive(), left)
+            except asyncio.TimeoutError:
+                return None
+            if msg.type != WSMsgType.BINARY:
+                return None
+            try:
+                ftype, payload = wire.split_frame(msg.data)
+                if ftype == b"S":
+                    st = _clean_status(wire.parse_json(payload))
+                    if st.get("font") == want or st.get("font_error"):
+                        for k in ("cols", "rows"):
+                            if not (isinstance(st.get(k), int) and 1 <= st[k] <= MAX_DIM):
+                                st.pop(k, None)
+                        return st
+            except wire.WireError:
+                return None
 
     async def _protocol_error(self, why: str) -> None:
         log.warning("display %s: protocol error: %s", self.row.id, why)
@@ -325,6 +384,7 @@ class DisplaySession:
 
     def _status(self, v: Viewer, st: dict[str, Any]) -> None:
         reg, ctx = self.ctx.registry, self.ctx
+        st = _clean_status(st)
         reg.set_status(v, st)
         cols, rows = st.get("cols"), st.get("rows")
         if (isinstance(cols, int) and isinstance(rows, int) and 1 <= cols <= MAX_DIM and 1 <= rows <= MAX_DIM
@@ -341,6 +401,18 @@ class DisplaySession:
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
                                        "font_error", "key_id", "blank_method") if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
+
+
+def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
+    """The fields of a status frame that are shown or stored, in a known shape: a font name that is not a font
+    name is dropped, an error text is cut short and printable (it comes from the device)."""
+    st = dict(st)
+    if "font" in st and not (isinstance(st["font"], str) and FONT_NAME.match(st["font"])):
+        del st["font"]
+    if "font_error" in st:
+        fe = st["font_error"]
+        st["font_error"] = "".join(ch for ch in fe if ch.isprintable())[:100] if isinstance(fe, str) else "error"
+    return st
 
 
 async def display_ws(request: web.Request) -> web.StreamResponse:

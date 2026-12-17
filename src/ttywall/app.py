@@ -35,6 +35,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+async def _schedule_loop(engine: Any) -> None:
+    """Time schedules (17.5): the first pass at start applies the last boundary of each property unless a later
+    command exists (the restart rule); then once a second."""
+    while True:
+        try:
+            engine.evaluate()
+        except Exception:  # never let the schedules die
+            log.exception("schedule evaluation failed")
+        await asyncio.sleep(1.0)
+
+
 async def _tick_loop(store: Store) -> None:
     while True:
         try:
@@ -76,6 +87,12 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
         applied.append("rules")
     if new.displays != old.displays or new.max_viewers != old.max_viewers or new.timezone != old.timezone:
         applied.append("displays")
+    if new.dashboards != old.dashboards:
+        applied.append("dashboards")
+    if dict(new.themes) != dict(old.themes):
+        applied.append("themes")
+    if new.schedules != old.schedules:
+        applied.append("schedules")
     moved = registry.reconfigure(new)
     if moved:
         applied.append("viewers moved/closed: " + ", ".join(moved))
@@ -323,8 +340,18 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         web_ctx.displays.on_change(lambda _id: loop_ref.call_soon_threadsafe(
             lambda: asyncio.ensure_future(reapply("displays changed"))))
 
+    from ttywall.core.schedules import ScheduleEngine
+
+    engine = ScheduleEngine(store, controller, lambda: current["config"])
+    if web_ctx is not None:
+        web_ctx.schedule_engine = engine
+    try:
+        engine.evaluate()  # before any display attaches: a restart inside a window restores the scheduled state
+    except Exception:
+        log.exception("schedule evaluation at start failed")
     tasks: list[asyncio.Task] = [
         asyncio.create_task(_tick_loop(store), name="tick"),
+        asyncio.create_task(_schedule_loop(engine), name="schedules"),
         asyncio.create_task(registry.run(), name="viewers"),
     ]
     if settings is not None:
@@ -387,21 +414,24 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in ("config", "backup", "users", "secrets"):
+        # Import the command first: after the switch to the data directory's owner the source tree may no
+        # longer be readable (a checkout under /root), and imports would fail half-way.
+        if argv[0] == "config":
+            from ttywall.settings.cli import main as cli_main
+
+            cli_argv = argv[1:]
+        elif argv[0] == "backup":
+            from ttywall.backup_cli import main as cli_main
+
+            cli_argv = argv[1:]
+        else:
+            from ttywall.admin_cli import main as cli_main
+
+            cli_argv = argv
         from ttywall.entrypoint import cli_as_data_owner
 
         cli_as_data_owner(argv[1:])  # as root: act as the data directory's owner (docs/architecture.md 3.8)
-    if argv and argv[0] == "config":
-        from ttywall.settings.cli import main as config_main
-
-        return config_main(argv[1:])
-    if argv and argv[0] == "backup":
-        from ttywall.backup_cli import main as backup_main
-
-        return backup_main(argv[1:])
-    if argv and argv[0] in ("users", "secrets"):
-        from ttywall.admin_cli import main as admin_main
-
-        return admin_main(argv)
+        return cli_main(cli_argv)
     args = parse_args(argv)
     from ttywall import hamode
 

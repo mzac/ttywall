@@ -675,7 +675,8 @@ Revisit if a write is ever seen to take long on slow storage.
   writable. `TTYWALL_NO_DROP=1` skips the drop (development).
 - `entrypoint.cli_as_data_owner(argv)` is called by `app.main()` for `config|backup|users|secrets`: started as root
   (`docker exec` into a root-started container) they switch to the uid/gid owning the data directory (`--data-dir`,
-  `$TTYWALL_DATA_DIR`, else `/data`), so nothing they write is left owned by root. A root-owned data directory
+  `$TTYWALL_DATA_DIR`, else `/data`), so nothing they write is left owned by root. The command's module is imported before the switch (the source
+  tree may be unreadable afterwards, e.g. a checkout under `/root`). A root-owned data directory
   (development checkout) or `TTYWALL_NO_DROP=1` changes nothing. `POST /api/v1/users` answers 409 also when a
   concurrent request took the name while the password was being hashed.
 - `ttywall.hamode`: `HaMode(enabled, options, ingress_peers, supervisor_url)`; `load()` caches the first detection;
@@ -698,3 +699,45 @@ Revisit if a write is ever seen to take long on slow storage.
 - Packaging: `Dockerfile` has no `USER`; `compose.yml` (named volume, `user: 10001:10001`, ports on 127.0.0.1);
   `deploy/dev/compose.dev.yml`; `charts/ttywall` (`secretKey.existingSecret` and `adminPasswordSecret.existingSecret`
   required, PVC default on); `deploy/kubernetes` (kustomize); `deploy/homeassistant/ttywall/` (app entry).
+
+## 15. Dashboards, rotation, themes, fonts, schedules (M11)
+
+Design: architecture.md sections 9 (M11) and 17.
+
+- **Objects** (settings store kinds `dashboards`, `themes`, `schedules`, plus `pages`; YAML keys of the same names; per-display
+  `dashboard`, `font`, `theme`, `schedules` live in `displays.<id>` / the `display_configs` object). Cross references are
+  checked in `config._layout_objects` (unknown page, theme or dashboard raises `ConfigError`). Times are quoted `"HH:MM"`.
+- **`core/dashboards.py`**: `Dashboard` (`pages`, `every`, `rotate_pages`, `dwell`, `hold_on_problem` default on, `theme`),
+  `effective_dashboard/effective_theme_name`, `holding_pages(store, config, pages)` (pages holding an unacknowledged crit),
+  `font_cell(name)` and `grid_for_font((w, h), name)` (cell size from the Terminus name: `Uni2-Terminus24x12` is 12 wide, 24 high).
+- **`core/schedules.py`**: `Schedule`, `boundaries`, `ScheduleEngine(store, controller, config_getter, clock).evaluate(now)` and
+  `explain(display, now)`. A boundary is applied to a display property (`screen`, `dashboard`, `page`, `theme`, `rotate`, `flash`)
+  only if it is later than that property's `at` in `Store.display_prov`; at a window end the property goes back to the baseline
+  or to another covering schedule. `evaluate` is idempotent: it runs once at start (restart rule) and every second (`app._schedule_loop`).
+- **`control/controller.py`**: `command_source("label")` ContextVar stamps who commanded (`web (actor)`, `MQTT command`); `set_dashboard`,
+  `set_theme`, `set_schedules`, `set_flash`, `set_rotate_override`; `by=`/`at=` on `set_screen/set_page/rotate`. The rotate command is now persisted.
+- **`render/themes.py`**: `Theme` (palette, `roles` onto console slots, `lines` default|single|ascii), `BUILTIN` (dark16, light16,
+  high-contrast, amber, green, colour-blind), `resolve(name, customs)` never fails (falls back to dark16), `apply_profile`, `recolour`.
+  `render/diff.py: palette_sequence(profile, reset=False)`; `attach_sequence` sends the palette, `detach_sequence` resets it.
+- **`transport/viewers.py`**: per-viewer `font/fonts/caps/theme_key/pause_until`; `Registry.refresh/_reselect/sync_font/_retheme`; rotation is
+  dashboard aware (`dwell`, pages with `min_size` bigger than the display skipped, hold on crit pauses; a manual page command pauses for one dwell).
+  The render cache key includes the theme key.
+- **Fonts** (wire.md): `hello.fonts`, `hello.font`, `caps: ["font"]`; `displayws` sends `C {"font": {"file": ...}}` before the first paint
+  when the setting differs and the device lists it, then waits up to `FONT_WAIT` (2 s) for the `S` frame carrying the new cols/rows.
+  During a session `Registry.sync_font` sets `Viewer.font_wait_until` (no paint for up to 2 s, cleared by the `S` frame with the font or
+  a `font_error`, then a full repaint). Font names from the device (`J.font`, `S.font`) must match `FONT_NAME`; `font_error` is cut to
+  100 printable characters. The client keeps the font in `<state dir>/font` and loads it at start (`Client.load_saved_font`).
+- **MQTT reload**: `MqttBridge.reconfigure` clears (empty retained config) every discovery topic of the old configuration that the new
+  one no longer announces (a deleted display, the Dashboard select after the last dashboard is deleted).
+- **Web**: objects managed by the file (or everything under `TTYWALL_CONFIG_READONLY`) list a View button and no Delete; schedule times on
+  the Schedules page are shown in the server's time zone; the text mirror answers `screen_on` also before the first frame.
+- **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the
+  bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes|widgets`,
+  `GET /schedules/status` (the "why" table), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
+  `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `api_displays` adds the commands `dashboard`, `theme`,
+  `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
+  `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
+- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules; the page select lists the union of all dashboards' pages.
+- Web: pages Dashboards (with the page editor), Themes, Schedules; `/pages` redirects to `/dashboards`. Tests: `tests/core/test_schedules.py`,
+  `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
+  `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.

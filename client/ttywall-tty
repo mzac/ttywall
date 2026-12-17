@@ -594,6 +594,32 @@ def load_credentials(state_dir: str) -> Credentials:
     return c
 
 
+def font_path(state_dir: str) -> str:
+    return os.path.join(state_dir, "font")
+
+
+def load_font(state_dir: str) -> str:
+    """The console font the server last chose (17.4), loaded again at start so that the DISCONNECTED screen has
+    the dashboard's size. Empty when there is none or the file is not a plain font name."""
+    try:
+        with open(font_path(state_dir), encoding="utf-8") as fh:
+            name = fh.read(80).strip()
+    except OSError:
+        return ""
+    return name if FONT_RE.match(name) else ""
+
+
+def save_font(state_dir: str, name: str) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = font_path(state_dir)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(name + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
 def save_credentials(state_dir: str, c: Credentials) -> None:
     """Atomic replace, mode 0600. Written at pairing, at key rotation, when the display is renamed, and at
     no other time."""
@@ -1147,7 +1173,7 @@ class Client:
         self.creds.extra_pins = (self.creds.extra_pins + [pin])[-2:]
         self._save()
 
-    async def apply_font(self, face: Any) -> None:
+    async def apply_font(self, face: Any, remember: bool = True) -> None:
         err = ""
         if not isinstance(face, str) or not FONT_RE.match(face):
             err = "bad font name"
@@ -1171,7 +1197,22 @@ class Client:
             self.font = face
             self._font_error = ""
             self._refresh_size()
+            if remember:
+                try:
+                    save_font(self.s.state_dir, face)
+                except OSError as e:
+                    sys.stderr.write(f"cannot remember the font: {e.strerror}\n")
         self._status_now.set()
+
+    async def load_saved_font(self) -> None:
+        """17.4 (5): the font the server chose last time, before anything is drawn. A font that is gone or fails
+        is left alone (the server asks again once connected)."""
+        if not self.tty.owned:
+            return
+        face = load_font(self.s.state_dir)
+        if face:
+            await self.apply_font(face, remember=False)
+            self._font_error = ""
 
     _font_error = ""
 
@@ -1524,6 +1565,7 @@ class Client:
 
     # -- the main loop
     async def run(self) -> None:
+        await self.load_saved_font()
         sd_notify("READY=1")
         await self._draw(render_connecting(self.cols, self.rows))
         while not self.stop.is_set():

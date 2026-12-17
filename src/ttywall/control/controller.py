@@ -1,13 +1,29 @@
-"""Controller: the single command surface used by MQTT (and later the web page).
+"""Controller: the single command surface used by MQTT, the web interface and the API (and, through
+``core.schedules``, by time schedules).
 
 All methods are synchronous and non-blocking (they may schedule work).
 """
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+import contextlib
+import contextvars
+from typing import Any, Iterator, Protocol, runtime_checkable
 
 from ttywall.core.state import Store
+
+# Who is giving the command (17.5: the Schedules page shows "screen on: MQTT command at 23:31"). The caller of
+# the controller sets it for the duration of the call; a schedule passes ``by=`` explicitly.
+_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar("ttywall_command_source", default="command")
+
+
+@contextlib.contextmanager
+def command_source(label: str) -> Iterator[None]:
+    token = _SOURCE.set(label[:80])
+    try:
+        yield
+    finally:
+        _SOURCE.reset(token)
 
 
 @runtime_checkable
@@ -17,6 +33,9 @@ class Controller(Protocol):
     def next_page(self, display: str) -> None: ...
     def rotate(self, display: str, on: bool) -> None: ...
     def identify(self, display: str) -> None: ...
+    def set_dashboard(self, display: str, dashboard: str | None) -> None: ...
+    def set_theme(self, display: str, theme: str | None) -> None: ...
+    def set_schedules(self, display: str, on: bool) -> None: ...
     def ack(self, key: str) -> bool: ...
     def ack_all(self) -> None: ...
     def mute(self, minutes: float) -> None: ...
@@ -29,7 +48,8 @@ class ViewerControl(Protocol):
     """What the Controller needs from transport/viewers.ViewerRegistry.
 
     Every method is a no-op returning False when the display has no live
-    session; otherwise it applies the change and returns True.
+    session; otherwise it applies the change and returns True. ``refresh(display)`` (optional) tells the
+    registry that a dashboard, theme, flash or rotation override changed.
     """
 
     def command_screen(self, display: str, on: bool) -> bool: ...  # sends C {"screen": ...}
@@ -42,22 +62,27 @@ class ViewerControl(Protocol):
 class StoreController:
     """Concrete Controller over a Store and (optionally) a ViewerRegistry.
 
-    Desired per-display state (page, screen) is written to the Store so it
+    Desired per-display state (page, screen, ...) is written to the Store so it
     survives restarts and is re-applied when a viewer attaches; ``viewers`` may
-    be None (or a stub) in tests.
+    be None (or a stub) in tests. Every command is stamped with who gave it and when (``by``, ``at``):
+    schedules compare that stamp with their own boundaries (docs/architecture.md 17.5).
     """
 
     def __init__(self, store: Store, viewers: ViewerControl | None = None) -> None:
         self.store = store
         self.viewers = viewers
 
-    def set_screen(self, display: str, on: bool) -> None:
-        self.store.set_display_state(display, screen=on)
+    @staticmethod
+    def _by(by: str | None) -> str:
+        return by if by is not None else _SOURCE.get()
+
+    def set_screen(self, display: str, on: bool, *, by: str | None = None, at: float | None = None) -> None:
+        self.store.set_display_state(display, screen=on, by=self._by(by), at=at)
         if self.viewers:
             self.viewers.command_screen(display, on)
 
-    def set_page(self, display: str, page: str) -> None:
-        self.store.set_display_state(display, page=page)
+    def set_page(self, display: str, page: str, *, by: str | None = None, at: float | None = None) -> None:
+        self.store.set_display_state(display, page=page, by=self._by(by), at=at)
         if self.viewers:
             self.viewers.command_page(display, page)
 
@@ -65,13 +90,50 @@ class StoreController:
         if self.viewers:
             self.viewers.command_next_page(display)
 
-    def rotate(self, display: str, on: bool) -> None:
+    def rotate(self, display: str, on: bool, *, by: str | None = None, at: float | None = None) -> None:
+        self.store.set_display_state(display, rotate=on, by=self._by(by), at=at)
         if self.viewers:
             self.viewers.command_rotate(display, on)
 
     def identify(self, display: str) -> None:
         if self.viewers:
             self.viewers.command_identify(display)
+
+    # ---- M11: what a display shows now (an override of its assignment; None goes back to the assignment) -----
+
+    def _refresh(self, display: str) -> None:
+        refresh = getattr(self.viewers, "refresh", None)
+        if refresh:
+            refresh(display)
+
+    def _override(self, display: str, prop: str, value: Any, by: str | None, at: float | None) -> None:
+        if value is None:
+            self.store.clear_display_state(display, prop, by=self._by(by), at=at)
+        else:
+            self.store.set_display_state(display, **{prop: value}, by=self._by(by), at=at)
+        self._refresh(display)
+
+    def set_dashboard(self, display: str, dashboard: str | None, *, by: str | None = None,
+                      at: float | None = None) -> None:
+        self._override(display, "dashboard", dashboard, by, at)
+
+    def set_theme(self, display: str, theme: str | None, *, by: str | None = None, at: float | None = None) -> None:
+        self._override(display, "theme", theme, by, at)
+
+    def set_flash(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
+        self._override(display, "flash", on, by, at)
+
+    def set_rotate_override(self, display: str, on: bool | None, *, by: str | None = None,
+                            at: float | None = None) -> None:
+        """A schedule's rotate: None = as assigned (the dashboard's ``every`` decides)."""
+        if on is None:
+            self.store.clear_display_state(display, "rotate", by=self._by(by), at=at)
+            self._refresh(display)
+        else:
+            self.rotate(display, on, by=by, at=at)
+
+    def set_schedules(self, display: str, on: bool) -> None:
+        self.store.set_display_state(display, schedules=on)
 
     def ack(self, key: str) -> bool:
         return self.store.ack(key)

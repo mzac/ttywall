@@ -19,7 +19,9 @@ from typing import Any, Callable
 
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
+from ttywall.core import dashboards as dash
 from ttywall.core.state import Store
+from ttywall.render import themes
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
@@ -29,6 +31,7 @@ log = logging.getLogger(__name__)
 MIN_PASS_INTERVAL = 0.1  # at most 10 render passes per second
 FULL_REPAINT_EVERY = 300.0  # seconds
 IDENTIFY_SECONDS = 5.0
+FONT_WAIT = 2.0  # seconds a viewer is not painted while its client loads a new console font (17.4)
 
 
 @dataclass(eq=False)
@@ -47,7 +50,16 @@ class Viewer:
     screen_on: bool = True
     rotating: bool = False
     close: Callable[[], None] | None = None
+    # what the client told us (hello): console font in use, fonts it has, capabilities (17.4)
+    font: str = ""
+    fonts: tuple[str, ...] = ()
+    caps: tuple[str, ...] = ()
+    font_requested: str = ""  # the font the server last asked for (no second request until the setting changes)
+    font_wait_until: float = 0.0  # no paint until the client reports the new font (or this time passes)
     # private render bookkeeping
+    base_profile: TermProfile | None = None  # the terminal's own profile; ``profile`` is it plus the theme
+    theme_key: tuple[str, str] | None = None
+    pause_until: float = 0.0  # a page command pauses rotation (and hold-on-problem) until then
     identify_until: float = 0.0
     next_rotate: float = 0.0
     next_full: float = 0.0
@@ -137,6 +149,7 @@ class ViewerRegistry:
                 self._set_page(v, self.initial_page(v.display_id))
                 touched.append(v.display_id)
             v.last_grid = None  # page definitions may have changed: full repaint
+            self.sync_font(v)
         self._init_display_metrics()
         self._wake.set()
         return touched
@@ -151,7 +164,24 @@ class ViewerRegistry:
     # ---- registry ---------------------------------------------------------------------
 
     def pages_for(self, display_id: str) -> list[str]:
-        return self.config.page_names_for(display_id)
+        """The pages a display can show now: its dashboard (a command's or schedule's override, else the
+        assignment), else its own list, else all pages."""
+        return self.config.page_names_for(display_id, dashboard=self.store.display_state(display_id).get("dashboard"))
+
+    def dashboard_for(self, display_id: str) -> dash.Dashboard | None:
+        return dash.effective_dashboard(self.config, self.store.display_state(display_id), display_id)
+
+    def theme_for(self, display_id: str) -> themes.Theme:
+        name = dash.effective_theme_name(self.config, self.store.display_state(display_id), display_id)
+        return themes.resolve(name, self.config.themes)
+
+    def rotation_pages(self, v: Viewer) -> list[str]:
+        """The pages that rotate for this viewer: the dashboard's rotating subset, minus pages the display is
+        too small for (17.1: skipped rather than shown broken)."""
+        d = self.dashboard_for(v.display_id)
+        names = list(d.rotation_pages()) if d else self.pages_for(v.display_id)
+        names = [n for n in names if n in self.config.pages or not self.config.pages]
+        return [n for n in names if dash.page_fits(self.config, n, v.cols, v.rows)]
 
     def initial_page(self, display_id: str) -> str:
         pages = self.pages_for(display_id)
@@ -179,10 +209,13 @@ class ViewerRegistry:
             v.page = self.initial_page(v.display_id)
         v.screen_on = bool(st.get("screen", True))
         v.connected_since = v.connected_since or now
-        rot = self._rotate_interval(v.display_id)
-        v.rotating = rot > 0
+        rot = self._rotate_interval(v.display_id, v.page)
+        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
         v.next_rotate = now + rot
         v.next_full = now + FULL_REPAINT_EVERY
+        v.base_profile = v.base_profile or v.profile
+        th = self.theme_for(v.display_id)
+        v.profile, v.theme_key = themes.apply_profile(v.base_profile, th), th.key
         v.last_grid = None
         if v.send_control:
             # screen state first: a client kept dark across a reconnect must not
@@ -190,6 +223,7 @@ class ViewerRegistry:
             self._safe_control(v, {"screen": "on" if v.screen_on else "off"})
         self._safe_send(v, self._attach(v.profile))
         v.attached = True
+        self.sync_font(v)
         self._m_viewers.set(len(self._viewers))
         self._m_conn.set(1, display=v.display_id)
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
@@ -222,27 +256,41 @@ class ViewerRegistry:
 
     def set_status(self, v: Viewer, status: dict) -> None:
         v.status = dict(status)
+        if isinstance(status.get("font"), str):
+            v.font = status["font"]
+        if v.font_wait_until and (v.font == v.font_requested or status.get("font_error")):
+            # the font change is done (or failed): lay out for the size this status carries, repaint in full
+            v.font_wait_until = 0.0
+            v.last_grid = None
+            self._wake.set()
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
 
     # ---- page control -------------------------------------------------------------------
 
-    def _rotate_interval(self, display_id: str) -> float:
-        d = self.config.displays.get(display_id)
-        return d.rotate if d else 0.0
+    def _rotate_interval(self, display_id: str, page: str | None = None) -> float:
+        """Seconds per page: the dashboard's ``every`` (a page's ``dwell`` overrides it), else the display's own."""
+        d = self.dashboard_for(display_id)
+        if d is not None:
+            return d.dwell_for(page) if page else d.every
+        c = self.config.displays.get(display_id)
+        return c.rotate if c else 0.0
 
-    def _set_page(self, v: Viewer, page: str) -> None:
+    def _set_page(self, v: Viewer, page: str, *, manual: bool = False) -> None:
         if page != v.page:
             v.page = page
             v.last_grid = None
             self.store.set_display_state(v.display_id, page=page)
-        v.next_rotate = self.clock() + self._rotate_interval(v.display_id)
+        now = self.clock()
+        v.next_rotate = now + self._rotate_interval(v.display_id, page)
+        if manual:  # a command shows the page and pauses rotation for one period (17.2)
+            v.pause_until = v.next_rotate
         self._wake.set()
 
     def select_page_index(self, v: Viewer, index: int) -> bool:
         """Select the ``index``-th (0-based) page of the display; False if out of range."""
         pages = self.pages_for(v.display_id)
         if 0 <= index < len(pages):
-            self._set_page(v, pages[index])
+            self._set_page(v, pages[index], manual=True)
             return True
         return False
 
@@ -254,7 +302,7 @@ class ViewerRegistry:
             i = pages.index(v.page)
         except ValueError:
             i = -1
-        self._set_page(v, pages[(i + 1) % len(pages)])
+        self._set_page(v, pages[(i + 1) % len(pages)], manual=True)
 
     # ---- ViewerControl --------------------------------------------------------------------
 
@@ -275,7 +323,7 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         if v is None or page not in self.pages_for(display):
             return False
-        self._set_page(v, page)
+        self._set_page(v, page, manual=True)
         return True
 
     def command_next_page(self, display: str) -> bool:
@@ -290,9 +338,30 @@ class ViewerRegistry:
         if v is None:
             return False
         v.rotating = on
-        v.next_rotate = self.clock() + (self._rotate_interval(display) or 10.0)
+        v.next_rotate = self.clock() + (self._rotate_interval(display, v.page) or 10.0)
+        v.pause_until = 0.0
         self._wake.set()
         return True
+
+    def refresh(self, display: str) -> bool:
+        """A dashboard, theme, flash or rotation override changed (command or schedule): the next pass picks up
+        the theme and flashing; pages and rotation are re-read here."""
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        self._reselect(v)
+        self._wake.set()
+        return True
+
+    def _reselect(self, v: Viewer) -> None:
+        """After a dashboard change: stay on the page when the new dashboard has it, else go to its first page;
+        take the rotation setting again."""
+        st = self.store.display_state(v.display_id)
+        if v.page not in self.pages_for(v.display_id):
+            self._set_page(v, self.initial_page(v.display_id))
+        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
+        v.next_rotate = self.clock() + (self._rotate_interval(v.display_id, v.page) or 10.0)
+        v.pause_until = 0.0
 
     def command_identify(self, display: str) -> bool:
         v = self._viewers.get(display)
@@ -322,10 +391,53 @@ class ViewerRegistry:
         except Exception:
             log.exception("control send to viewer %s failed", v.display_id)
 
+    def sync_font(self, v: Viewer) -> None:
+        """17.4: ask the client for the font configured for this display when it differs from the one in use. A
+        font the device did not list is never requested; one request per setting (a failed one is not retried
+        until the setting changes). The client's status frame then carries the new size and the layout reflows."""
+        c = self.config.displays.get(v.display_id)
+        want = (c.font or "") if c else ""
+        if not want or not v.send_control or "font" not in v.caps or want == v.font or want == v.font_requested:
+            return
+        if v.fonts and want not in v.fonts:
+            return
+        v.font_requested = want
+        # 17.4: the server waits up to 2 s for the status frame with the new size before it paints again, so no
+        # frame laid out for the old grid lands on the resized console
+        v.font_wait_until = self.clock() + FONT_WAIT
+        self._safe_control(v, {"font": {"file": want}})
+
     def _rotate_due(self, now: float) -> None:
+        """Rotation (17.2). While a page holds an unacknowledged crit (``hold_on_problem``) the display jumps to it
+        and stays; otherwise the next page comes after the dwell time. A page command pauses both for one period."""
         for v in list(self._viewers.values()):
-            if v.rotating and now >= v.next_rotate:
-                self.next_page(v)
+            if not v.rotating or now < v.pause_until:
+                continue
+            d = self.dashboard_for(v.display_id)
+            if d is not None and d.hold_on_problem:
+                held = dash.holding_pages(self.store, self.config, [
+                    n for n in d.pages if dash.page_fits(self.config, n, v.cols, v.rows)])
+                if held:
+                    if v.page not in held:
+                        self._set_page(v, held[0])
+                    else:
+                        v.next_rotate = now + (self._rotate_interval(v.display_id, v.page) or 10.0)
+                    continue
+            if now >= v.next_rotate:
+                if self._rotate_interval(v.display_id) <= 0:
+                    continue  # rotation switched on by hand on a dashboard with no ``every``: stay
+                self._rotate_next(v)
+
+    def _rotate_next(self, v: Viewer) -> None:
+        names = self.rotation_pages(v)
+        if not names:
+            v.next_rotate = self.clock() + (self._rotate_interval(v.display_id) or 10.0)
+            return
+        try:
+            i = names.index(v.page)
+        except ValueError:
+            i = -1
+        self._set_page(v, names[(i + 1) % len(names)])
 
     def render_pass(self) -> None:
         """Render every viewer once (synchronous; ``run`` calls this)."""
@@ -338,6 +450,8 @@ class ViewerRegistry:
         for v in list(self._viewers.values()):
             if not v.screen_on and v.framed:
                 continue  # the client blanks its own screen; nothing to draw
+            if now < v.font_wait_until:
+                continue  # a console font is being loaded (sync_font)
             try:
                 pages = self.pages_for(v.display_id)
                 try:
@@ -345,6 +459,11 @@ class ViewerRegistry:
                 except ValueError:
                     idx = 0
                 dp = self.store.policy.displays.get(v.display_id)
+                dstate = self.store.display_state(v.display_id)
+                theme = self.theme_for(v.display_id)
+                if theme.key != v.theme_key:
+                    self._retheme(v, theme)
+                self.sync_font(v)
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -356,15 +475,17 @@ class ViewerRegistry:
                     screen_on=v.screen_on,
                     rotating=v.rotating,
                     identify=now < v.identify_until,
-                    no_flash=bool(dp and dp.never_flash),
+                    no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
                 )
-                key = (v.page, v.cols, v.rows, v.profile.name, phase, info)
+                key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key)
                 grid = cache.get(key)
                 if grid is None:
-                    grid = cache[key] = self._render(
-                        self.store, v.page, v.cols, v.rows, v.profile, phase, info
-                    )
+                    grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
+                    remap = theme.remap()
+                    if remap != themes.IDENTITY:
+                        grid = themes.recolour(grid, remap)
+                    cache[key] = grid
                 if now >= v.next_full:
                     v.last_grid = None
                     v.next_full = now + FULL_REPAINT_EVERY
@@ -379,6 +500,17 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    def _retheme(self, v: Viewer, theme: themes.Theme) -> None:
+        """A theme change (17.3): new palette to the terminal, then one full repaint."""
+        from ttywall.render.diff import palette_sequence
+
+        v.base_profile = v.base_profile or v.profile
+        v.profile = themes.apply_profile(v.base_profile, theme)
+        v.theme_key = theme.key
+        self._safe_send(v, palette_sequence(v.profile, reset=True))
+        v.last_grid = None
+        self._m_full.inc(display=v.display_id)
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()

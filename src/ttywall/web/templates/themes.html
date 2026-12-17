@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Themes</h1>
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<script type="application/json" id="layout-data">{{ data|tojson }}</script>
+
+<section>
+<h2>Themes</h2>
+<p class="dim">A theme is 16 palette colours, a role mapping and a line style. The built-in ones cannot be changed: copy one to make your own. Set a theme per dashboard or per display.</p>
+<table id="themes"><thead><tr><th>Name</th><th>Palette</th><th>Lines</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="theme-new" class="cfg">New theme</button></p>
+</section>
+
+<section id="theme-box" hidden>
+<h2 id="theme-title">Theme</h2>
+<form id="theme-form" novalidate>
+<p class="actions"><label>Name <input id="theme-id" type="text" maxlength="40" size="20" aria-label="theme name"></label>
+<label>Title <input id="theme-title-in" type="text" maxlength="60" size="24" aria-label="theme title"></label>
+<label>Start from <select id="theme-base" aria-label="copy the palette of"></select></label>
+<label>Lines <select id="theme-lines" aria-label="line style"></select></label></p>
+<fieldset><legend>Palette (16 colours of the console)</legend><div id="theme-palette" class="palette"></div></fieldset>
+<fieldset><legend>Roles: which palette entry draws what (empty = the role's own entries)</legend><div id="theme-roles" class="checks"></div></fieldset>
+<h3>Preview</h3>
+<p class="actions"><label>Page <select id="prev-page" aria-label="preview page"></select></label>
+<label>Size <select id="prev-size" aria-label="preview size"></select></label>
+<button type="button" id="prev-go">Refresh preview</button></p>
+<p class="dim" id="prev-info"></p>
+<pre id="preview" class="mirror" aria-label="preview of the theme"></pre>
+<p><button type="submit" class="cfg">Save theme</button> <button type="button" id="theme-cancel">Cancel</button></p>
+</form>
+</section>
+{% endblock %}

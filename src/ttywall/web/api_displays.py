@@ -12,6 +12,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ttywall.control.controller import command_source
 from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
 from ttywall.transport.pairing import WINDOW_SECONDS
 from ttywall.web import clientpack
@@ -19,7 +20,7 @@ from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
-COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate")
+COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate", "dashboard", "theme", "schedules")
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -35,6 +36,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         lv = live.get(did, {"connected": False, "size": None, "page": None, "screen_on": True})
         doc = {"id": did, "paired": row is not None, "pages": list(d.pages) or list(cfg.pages), "rotate": d.rotate,
                "connected": lv["connected"], "size": lv["size"], "page": lv["page"], "screen_on": lv["screen_on"]}
+        doc.update(_layout_doc(ctx, cfg, did, d, row, lv))
         if row is not None:
             doc.update(row.public())
         else:
@@ -45,8 +47,46 @@ def display_docs(ctx) -> list[dict[str, Any]]:
     for did, row in paired.items():  # paired just now, not yet in the running configuration
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
-                        "size": None, "page": None, "screen_on": True, **row.public()})
+                        "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
+                        "schedules": True, "effective": {"dashboard": None, "theme": cfg.theme, "schedules": True,
+                                                         "rotating": None},
+                        "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
+                        "too_small_pages": [], **row.public()})
     return out
+
+
+def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
+    """M11: dashboard, font, theme and schedules of a display: what is assigned, what is in force now, the fonts
+    the device offers with the grid each would give, and pages the display is too small for."""
+    from ttywall.core import dashboards as dash
+    from ttywall.web.api_layout import font_options
+
+    state = ctx.store.display_state(did)
+    eff = dash.effective_dashboard(cfg, state, did)
+    size = lv["size"]
+    hello = dict(row.hello) if row is not None else {}
+    status = dict(row.status) if row is not None else {}
+    v = ctx.registry.get(did) if ctx.registry is not None else None
+    if v is not None:  # live values beat what was stored at the last report
+        vs = getattr(v, "status", None) or {}
+        status.update({k: vs[k] for k in ("font", "cols", "rows") if k in vs})
+        if getattr(v, "fonts", ()):
+            hello["fonts"] = list(v.fonts)[:60]
+        hello["caps"] = list(getattr(v, "caps", ())) or hello.get("caps") or []
+        if getattr(v, "font", ""):
+            hello.setdefault("font", v.font)
+    fonts = font_options(hello, status, size[0] if size else None, size[1] if size else None)
+    cols, rows = (size or [None, None])[:2] if size else (hello.get("cols"), hello.get("rows"))
+    small = []
+    if cols and rows:
+        names = list(eff.pages) if eff else cfg.page_names_for(did)
+        small = [{"page": n, "needs": list(dash.page_min_size(cfg, n))} for n in names
+                 if not dash.page_fits(cfg, n, cols, rows)]
+    return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
+            "effective": {"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
+                          "schedules": dash.schedules_enabled(cfg, state, did), "rotating": bool(getattr(v, "rotating", False))
+                          if v is not None else None},
+            "fonts": fonts, "too_small_pages": small}
 
 
 def _server_urls(ctx, request: web.Request) -> dict[str, Any]:
@@ -161,9 +201,17 @@ async def display_command(request: web.Request) -> web.Response:
     cmd = body.get("command")
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
-    if not ctx.hub.connected(row.id):
+    # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
+    if cmd not in ("dashboard", "theme", "schedules") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
+    with command_source(f"web ({p.actor})"):
+        _run_command(ctx, c, row, cmd, body)
+    ctx.settings.audit(p.actor, "display_command", f"{row.id}: {cmd}", ctx.auth.client_ip(request))
+    return web.json_response({"ok": True})
+
+
+def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
     if cmd == "screen":
         if not isinstance(body.get("on"), bool):
             raise ApiError(400, "bad_request", 'send {"command": "screen", "on": true|false}')
@@ -178,12 +226,22 @@ async def display_command(request: web.Request) -> web.Response:
         c.set_page(row.id, body["page"])
     elif cmd == "next_page":
         c.next_page(row.id)
+    elif cmd in ("dashboard", "theme"):
+        value = body.get(cmd)
+        if value is not None and not isinstance(value, str):
+            raise ApiError(400, "bad_request", f'send {{"command": "{cmd}", "{cmd}": "<name>" or null (as assigned)}}')
+        cfg = ctx.config_getter()
+        if value is not None and value not in (cfg.dashboards if cmd == "dashboard" else cfg.theme_names()):
+            raise ApiError(422, "invalid", f"unknown {cmd}")
+        (c.set_dashboard if cmd == "dashboard" else c.set_theme)(row.id, value)
+    elif cmd == "schedules":
+        if not isinstance(body.get("on"), bool):
+            raise ApiError(400, "bad_request", 'send {"command": "schedules", "on": true|false}')
+        c.set_schedules(row.id, body["on"])
     else:
         if not isinstance(body.get("on"), bool):
             raise ApiError(400, "bad_request", 'send {"command": "rotate", "on": true|false}')
         c.rotate(row.id, body["on"])
-    ctx.settings.audit(p.actor, "display_command", f"{row.id}: {cmd}", ctx.auth.client_ip(request))
-    return web.json_response({"ok": True})
 
 
 # ---- pairing, administrator side --------------------------------------------------------------------------------

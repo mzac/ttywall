@@ -216,6 +216,8 @@ class Store:
         self._muted_at: float | None = None
         self._flashing_enabled = self.policy.flashing
         self._display: dict[str, dict[str, Any]] = {}
+        # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
+        self._prov: dict[str, dict[str, dict[str, Any]]] = {}
         self._version = 0
         self._event = asyncio.Event()
         if self.path or self._runtime is not None:
@@ -627,17 +629,51 @@ class Store:
     # ---- per display state ---------------------------------------------------------
 
     def set_display_state(
-        self, display_id: str, *, page: str | None = None, screen: bool | None = None
+        self, display_id: str, *, page: str | None = None, screen: bool | None = None,
+        dashboard: str | None = None, theme: str | None = None, rotate: bool | None = None,
+        flash: bool | None = None, schedules: bool | None = None, by: str | None = None, at: float | None = None,
     ) -> None:
+        """Set the desired state of a display (kept across restarts and applied when it attaches). With ``by``
+        the change is a COMMAND or a schedule boundary: it is remembered (who, when) for the precedence rule of
+        17.5 and the Schedules page. Without it (the rotation timer, a display's own page change) it is not."""
         d = self._display.setdefault(display_id, {})
         before = dict(d)
-        if page is not None:
-            d["page"] = page
-        if screen is not None:
-            d["screen"] = bool(screen)
+        for name, value in (("page", page), ("screen", screen), ("dashboard", dashboard), ("theme", theme),
+                            ("rotate", rotate), ("flash", flash), ("schedules", schedules)):
+            if value is not None:
+                d[name] = value if isinstance(value, str) else bool(value)
+                if by is not None and name != "schedules":
+                    self._stamp(display_id, name, by, at)
         if d != before:
             self._dirty_save()
             self._bump()
+        elif by is not None:
+            self._dirty_save()
+
+    def clear_display_state(self, display_id: str, *props: str, by: str | None = None, at: float | None = None) -> None:
+        """Drop runtime overrides (the display goes back to its assignment for those properties)."""
+        d = self._display.setdefault(display_id, {})
+        changed = False
+        for name in props:
+            if name in d:
+                del d[name]
+                changed = True
+            if by is not None:
+                self._stamp(display_id, name, by, at)
+        if changed:
+            self._bump()
+        if changed or by is not None:
+            self._dirty_save()
+
+    def _stamp(self, display_id: str, prop: str, by: str, at: float | None) -> None:
+        self._prov.setdefault(display_id, {})[prop] = {"by": by, "at": float(self.clock() if at is None else at)}
+
+    def stamp_display_prop(self, display_id: str, prop: str, by: str, at: float | None = None) -> None:
+        self._stamp(display_id, prop, by, at)
+        self._dirty_save()
+
+    def display_prov(self, display_id: str) -> dict[str, dict[str, Any]]:
+        return {k: dict(v) for k, v in self._prov.get(display_id, {}).items()}
 
     def display_state(self, display_id: str) -> dict[str, Any]:
         return dict(self._display.get(display_id, {}))
@@ -668,6 +704,7 @@ class Store:
                 else None
             ),
             "displays": self._display,
+            "provenance": self._prov,
         }
         if self._runtime is not None:
             self._runtime.runtime_write(data)
@@ -697,8 +734,12 @@ class Store:
                 self._muted_at = float(m.get("at", self.clock()))
             for did, d in data.get("displays", {}).items():
                 self._display[str(did)] = {
-                    k: v for k, v in d.items() if k in ("page", "screen")
+                    k: v for k, v in d.items()
+                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules")
                 }
+            for did, props in (data.get("provenance") or {}).items():
+                self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}
+                                        for k, v in props.items()}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
@@ -707,6 +748,7 @@ class Store:
             self._acks.clear()
             self._muted_until = self._muted_at = None
             self._display.clear()
+            self._prov.clear()
 
 
 def _fmt_age(seconds: int) -> str:

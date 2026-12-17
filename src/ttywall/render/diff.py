@@ -122,14 +122,25 @@ def diff(prev: Grid | None, new: Grid, profile: TermProfile) -> bytes:
     return "".join(out).encode("utf-8")
 
 
+def palette_sequence(profile: TermProfile, *, reset: bool = False) -> bytes:
+    """Set the 16-colour palette of ``profile``: ``ESC ] P`` on the linux console, OSC 4 on xterm-like terminals.
+    With ``reset`` and no palette on an xterm profile: OSC 104 (back to the terminal's own colours). Empty when
+    there is nothing to say (the linux profile without a palette)."""
+    if _is_linux(profile):
+        if not profile.palette:
+            return b""
+        return "".join(f"{ESC}]P{n:X}{rgb}" for n, rgb in enumerate(profile.palette[:16])).encode("ascii")
+    if profile.palette:
+        return "".join(f"{ESC}]4;{n};rgb:{rgb[0:2]}/{rgb[2:4]}/{rgb[4:6]}{ESC}\\"
+                       for n, rgb in enumerate(profile.palette[:16])).encode("ascii")
+    return f"{ESC}]104{ESC}\\".encode("ascii") if reset else b""
+
+
 def attach_sequence(profile: TermProfile) -> bytes:
-    parts = [f"{ESC}[0m"]
-    if _is_linux(profile) and profile.palette:
-        for n, rgb in enumerate(profile.palette[:16]):
-            parts.append(f"{ESC}]P{n:X}{rgb}")
-    parts += [f"{ESC}[?25l", f"{ESC}[?7l", f"{ESC}[2J", f"{ESC}[H"]
-    return "".join(parts).encode("ascii")
+    pal = palette_sequence(profile).decode("ascii")
+    return f"{ESC}[0m{pal}{ESC}[?25l{ESC}[?7l{ESC}[2J{ESC}[H".encode("ascii")
 
 
 def detach_sequence(profile: TermProfile) -> bytes:
-    return f"{ESC}[0m{ESC}[?7h{ESC}[?25h{ESC}[2J{ESC}[H".encode("ascii")
+    reset = f"{ESC}]104{ESC}\\" if not _is_linux(profile) and profile.palette else ""
+    return f"{ESC}[0m{ESC}[?7h{ESC}[?25h{reset}{ESC}[2J{ESC}[H".encode("ascii")

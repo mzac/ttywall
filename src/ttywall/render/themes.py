@@ -1,0 +1,201 @@
+"""Themes (docs/architecture.md 17.3): a palette of 16 colours, a role mapping and a line style.
+
+Widgets draw with the 16 console colour slots (``render.widgets`` and ``plugins._common`` name them). A theme
+changes what those slots look like, in two ways that can be combined:
+
+* the **palette**: sent to the framebuffer console once at attach (``ESC ] P``; OSC 4 on xterm), so the slots
+  themselves change colour and a repaint follows;
+* the **roles**: ``roles: {crit: 3}`` makes every slot a widget uses for "crit" (red, bright red) draw with palette
+  entry 3 instead. The roles are the closed list ``ROLE_SLOTS``; a role left out keeps its own slots.
+
+The line style is ``default`` (single boxes, double for a flashing alert), ``single`` (never double) or ``ascii``
+(the 7-bit glyph set, also for terminals without box drawing).
+
+A theme is pure data: ``Theme`` is frozen and hashable, so a render cache can key on it. Custom themes live in the
+settings store (``themes`` objects); the five built in plus the default cannot be edited.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import re
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from ttywall.render.cells import Grid
+from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, TermProfile
+
+# role -> the console colour slots widgets use for it (ANSI order, see render/widgets.py and plugins/_common.py)
+ROLE_SLOTS: dict[str, tuple[int, ...]] = {
+    "background": (0,),
+    "text": (7,),
+    "dim": (8,),
+    "title": (15,),
+    "crit": (1, 9),
+    "ok": (2, 10),
+    "warn": (3, 11),
+    "info": (4, 6, 12, 14),
+    "accent": (5, 13),
+}
+LINE_STYLES = ("default", "single", "ascii")
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+THEME_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+
+
+class ThemeError(ValueError):
+    """A theme document that cannot be used (the message names the field, never echoes a long value)."""
+
+
+@dataclass(frozen=True)
+class Theme:
+    id: str
+    title: str
+    palette: tuple[str, ...]  # 16 x rrggbb
+    roles: tuple[tuple[str, int], ...] = ()
+    lines: str = "default"
+    builtin: bool = False
+    digest: str = field(default="", compare=False)
+
+    def remap(self) -> tuple[int, ...]:
+        table = list(range(16))
+        for role, idx in self.roles:
+            for slot in ROLE_SLOTS[role]:
+                table[slot] = idx
+        return tuple(table)
+
+    @property
+    def is_default_palette(self) -> bool:
+        return self.palette == DARK16_PALETTE
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """What a render cache keys on: changes whenever any part of the theme changes."""
+        return self.id, self.digest
+
+    def doc(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"title": self.title, "palette": list(self.palette)}
+        if self.roles:
+            d["roles"] = dict(self.roles)
+        if self.lines != "default":
+            d["lines"] = self.lines
+        return d
+
+
+def _make(tid: str, title: str, palette: tuple[str, ...], roles: tuple[tuple[str, int], ...] = (),
+          lines: str = "default", builtin: bool = False) -> Theme:
+    raw = repr((palette, roles, lines)).encode()
+    return Theme(tid, title, palette, roles, lines, builtin, hashlib.sha1(raw).hexdigest()[:10])
+
+
+def _mono(base: tuple[int, int, int]) -> tuple[str, ...]:
+    """A one-colour look: every slot is the base colour at a brightness. Severity is then carried by the words,
+    the borders and intensity (bold = the bright half of the slots), which every widget supports (section 7)."""
+    levels = (0.0, 0.40, 0.58, 0.62, 0.50, 0.55, 0.66, 0.80, 0.40, 1.0, 0.72, 0.92, 0.78, 0.62, 0.70, 1.0)
+    out = []
+    for i, lv in enumerate(levels):
+        out.append("".join(f"{min(255, round(c * lv)):02x}" for c in base))
+    return tuple(out)
+
+
+_LIGHT = ("f4f1e8", "f0b4af", "1f7a3a", "8a5a00", "1f4fa3", "7a3a9a", "0e7080", "2a2e36",
+          "6b7280", "c0261f", "17692f", "9a5b00", "1d4ed8", "8e44ad", "0f766e", "000000")
+_CONTRAST = ("000000", "990000", "00cc00", "cc9900", "5555ff", "ff55ff", "00cccc", "ffffff",
+             "bbbbbb", "ff3030", "40ff40", "ffff00", "55ccff", "ff77ff", "00ffff", "ffffff")
+_COLOURBLIND = ("0b0e14", "7a3300", "0072b2", "c8a000", "3a6fd0", "cc79a7", "56b4e9", "b8bcc4",
+                "4b5160", "ff8a3d", "56b4e9", "f0e442", "9ac8f0", "e0a0c8", "7fd0ff", "f0f2f5")
+
+BUILTIN: dict[str, Theme] = {t.id: t for t in (
+    _make("dark16", "Dark (default)", DARK16_PALETTE, builtin=True),
+    _make("light16", "Light", _LIGHT, builtin=True),
+    _make("high-contrast", "High contrast", _CONTRAST, builtin=True),
+    _make("amber", "Amber monochrome", _mono((255, 176, 0)), builtin=True),
+    _make("green", "Green monochrome", _mono((51, 255, 102)), builtin=True),
+    _make("colour-blind", "Colour-blind safe (blue and orange)", _COLOURBLIND, builtin=True),
+)}
+DEFAULT = BUILTIN["dark16"]
+
+
+def normalise_palette(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)) or len(value) != 16:
+        raise ThemeError("palette must be a list of exactly 16 colours (rrggbb)")
+    out = []
+    for i, c in enumerate(value):
+        m = _HEX.match(c) if isinstance(c, str) else None
+        if not m:
+            raise ThemeError(f"palette[{i}] must be a colour such as #1a2b3c")
+        out.append(m.group(1).lower())
+    return tuple(out)
+
+
+def validate_theme_doc(doc: Any) -> None:
+    """Raise ``ThemeError`` unless ``doc`` is a usable custom theme."""
+    theme_from_doc("x", doc)
+
+
+def theme_from_doc(tid: str, doc: Any) -> Theme:
+    if not isinstance(doc, Mapping):
+        raise ThemeError("a theme is an object")
+    extra = set(doc) - {"title", "palette", "roles", "lines"}
+    if extra:
+        raise ThemeError("unknown theme field " + ", ".join(repr(str(k)[:30]) for k in sorted(extra, key=str)[:3]))
+    palette = normalise_palette(doc.get("palette"))
+    roles_in = doc.get("roles") or {}
+    if not isinstance(roles_in, Mapping):
+        raise ThemeError("roles must be an object")
+    roles = []
+    for role, idx in roles_in.items():
+        if role not in ROLE_SLOTS:
+            raise ThemeError(f"unknown role {str(role)[:30]!r} (roles: {', '.join(ROLE_SLOTS)})")
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx <= 15:
+            raise ThemeError(f"role {role!r} must be a palette entry from 0 to 15")
+        roles.append((role, idx))
+    lines = doc.get("lines", "default")
+    if lines not in LINE_STYLES:
+        raise ThemeError("lines is one of: " + ", ".join(LINE_STYLES))
+    title = doc.get("title", tid)
+    if not isinstance(title, str):
+        raise ThemeError("title must be text")
+    return _make(tid, title[:80] or tid, palette, tuple(sorted(roles)), lines)
+
+
+def resolve(name: str | None, customs: Mapping[str, Any] | None = None) -> Theme:
+    """The theme called ``name``: a custom one wins over a built-in of the same name; unknown or broken names
+    give the default (a theme must never stop a display from drawing)."""
+    if name and customs and name in customs:
+        try:
+            return theme_from_doc(name, customs[name])
+        except ThemeError:
+            return DEFAULT
+    return BUILTIN.get(name or "", DEFAULT)
+
+
+def all_names(customs: Mapping[str, Any] | None = None) -> list[str]:
+    return list(BUILTIN) + [k for k in (customs or {}) if k not in BUILTIN]
+
+
+def apply_profile(profile: TermProfile, theme: Theme) -> TermProfile:
+    """The profile a viewer renders with: the theme's palette and line style on the viewer's terminal type.
+
+    An xterm profile only carries a palette when the theme differs from the default one (so a terminal window
+    is left alone unless asked): ``attach`` and theme changes then set it with OSC 4."""
+    g = profile.glyphs
+    if theme.lines == "ascii":
+        g = ASCII_GLYPHS
+    elif theme.lines == "single":
+        g = dataclasses.replace(g, double=g.single)
+    is_linux = profile.name.startswith("linux")
+    palette = theme.palette if (is_linux or not theme.is_default_palette) else None
+    return dataclasses.replace(profile, palette=palette, glyphs=g)
+
+
+def recolour(grid: Grid, remap: tuple[int, ...]) -> Grid:
+    """A copy of ``grid`` with fg and bg slots mapped through ``remap`` (the role mapping)."""
+    out = grid.copy()
+    table = bytes(remap) + bytes(range(16, 256))
+    out.fg = bytearray(out.fg.translate(table))
+    out.bg = bytearray(out.bg.translate(table))
+    return out
+
+
+IDENTITY = tuple(range(16))

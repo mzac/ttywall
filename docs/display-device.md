@@ -14,7 +14,8 @@ getty and no login. It connects to the ttywall server over TLS and a WebSocket (
 2. Without a key it asks to pair and shows a code (`XXXX-XXXX`) on the console. An administrator approves the code in the
    web interface (Displays). The key is stored in `/var/lib/ttywall/credentials.json` (0600); the server keeps only its hash.
 3. It writes the server's `D` frames to the console unchanged, answers `C` control frames (screen on or off, identify,
-   reconnect, name, font, key rotation, pin), and sends `S` status and `R` repaint frames.
+   reconnect, name, font, key rotation, pin), and sends `S` status and `R` repaint frames. The console font the server
+   chose (Displays > Assign) is loaded with `setfont`, remembered in `/var/lib/ttywall/font` and loaded again at start.
 4. If the connection drops or no frame arrives for 10 s, it draws `DISCONNECTED since HH:MM` itself, then a small moving
    notice after `dim_after` seconds (burn-in protection), and reconnects with back-off.
 5. If the key is revoked, it shows `key revoked` within 2 s and goes back to pairing.

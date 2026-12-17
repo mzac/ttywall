@@ -496,7 +496,8 @@ async def flashing_put(request: web.Request) -> web.Response:
 
 @require("admin")
 async def display_assign(request: web.Request) -> web.Response:
-    """Which pages a display shows and its rotation: the ``displays.<id>`` settings object."""
+    """What a display is set up to show: the ``displays.<id>`` settings object (pages and rotation of its own, or a
+    dashboard; console font; theme override; schedules switch)."""
     ctx = request.app[CTX]
     guard_readonly(ctx)
     did = request.match_info["id"]
@@ -506,9 +507,10 @@ async def display_assign(request: web.Request) -> web.Response:
     cur = ctx.settings.get_object("display_configs", did)
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
-    unknown = set(body) - {"pages", "rotate"}
+    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules"}
     if unknown:
-        raise ApiError(400, "bad_request", 'send "pages" (a list of page names) and/or "rotate" (a duration)')
+        raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
+                                           '"font", "theme" and/or "schedules" (true|false)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
         pages = body["pages"]
@@ -523,13 +525,29 @@ async def display_assign(request: web.Request) -> web.Response:
             doc.pop("rotate", None)
         else:
             doc["rotate"] = body["rotate"]
+    for key in ("dashboard", "font", "theme"):
+        if key in body:
+            if body[key] in (None, ""):
+                doc.pop(key, None)
+            elif isinstance(body[key], str):
+                doc[key] = body[key]
+            else:
+                raise ApiError(422, "invalid", f"{key} is a name")
+    if "schedules" in body:
+        if not isinstance(body["schedules"], bool):
+            raise ApiError(422, "invalid", "schedules is true or false")
+        if body["schedules"]:
+            doc.pop("schedules", None)
+        else:
+            doc["schedules"] = False
     try:
         ctx.settings.put_object("display_configs", did, doc, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
         raise _fail(e) from None
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
-    return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0)})
+    return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
+                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules") if k in doc}})
 
 
 def grid_runs(grid) -> list[list[list[Any]]]:
@@ -563,10 +581,12 @@ async def display_screen(request: web.Request) -> web.Response:
     grid = getattr(v, "last_grid", None) if v is not None else None
     if v is None or grid is None:
         return web.json_response({"id": did, "connected": v is not None, "cols": None, "rows": None, "lines": [],
-                                  "page": getattr(v, "page", None)})
+                                  "page": getattr(v, "page", None),
+                                  "screen_on": bool(getattr(v, "screen_on", True)) if v is not None else None})
+    theme = ctx.registry.theme_for(did) if hasattr(ctx.registry, "theme_for") else None
     return web.json_response({"id": did, "connected": True, "cols": grid.cols, "rows": grid.rows,
                               "page": getattr(v, "page", None), "screen_on": bool(getattr(v, "screen_on", True)),
-                              "lines": grid_runs(grid)})
+                              "lines": grid_runs(grid), "palette": list(theme.palette) if theme else None})
 
 
 # ---- YAML export, import, history ------------------------------------------------------------------

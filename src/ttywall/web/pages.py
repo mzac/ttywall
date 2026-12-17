@@ -17,7 +17,9 @@ from aiohttp import web
 
 from ttywall import __version__
 from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
+from ttywall.render import themes as T
 from ttywall.web.api_displays import display_docs
+from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
 from ttywall.web.api_status import state_doc
 from ttywall.web.auth import PRINCIPAL, public_open, require
 from ttywall.web.context import CTX, JINJA, redact, visible
@@ -27,7 +29,8 @@ STATIC = Path(__file__).parent / "static"
 
 # (href, label, level needed to see the entry)
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("sources", "Sources", "admin"),
-       ("displays", "Displays", "admin"), ("pages", "Pages", "admin"), ("alerts", "Alerts", "admin"),
+       ("displays", "Displays", "admin"), ("dashboards", "Dashboards", "admin"), ("themes", "Themes", "admin"),
+       ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("users", "Users", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
 
@@ -153,18 +156,56 @@ async def displays_page(request: web.Request) -> web.Response:
     for d in docs:
         o = cfgs.get(d["id"])
         d["config_locked"] = bool(o and o.locked)
-        assign[d["id"]] = {"name": d["name"], "pages": list(o.doc.get("pages", [])) if o else [],
-                           "rotate": d.get("rotate") or 0}
+        doc = o.doc if o else {}
+        assign[d["id"]] = {"name": d["name"], "pages": list(doc.get("pages", [])),
+                           "rotate": d.get("rotate") or 0, "dashboard": doc.get("dashboard"), "font": doc.get("font"),
+                           "theme": doc.get("theme"), "schedules": doc.get("schedules", True),
+                           "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages")}
+    cfg = ctx.config_getter()
     return render(request, "displays.html", title="Displays", page="displays", displays=docs,
-                  plaintext=ctx.config_getter().allow_plaintext_displays, assign=assign,
-                  page_names=list(ctx.config_getter().pages))
+                  plaintext=cfg.allow_plaintext_displays, assign=assign,
+                  page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())
 
 
 @require("admin")
 async def pages_page(request: web.Request) -> web.Response:
-    ps = page_docs(request.app[CTX])
-    return _doc_page(request, "Pages", [{"title": p["id"] + (" (" + _lock(p) + ")" if p["locked"] else ""),
-                                         "doc": p["page"]} for p in ps] or [{"title": "No pages", "doc": {}}])
+    raise web.HTTPFound("dashboards")  # the page editor is part of Dashboards since M11
+
+
+def _layout_displays(ctx) -> list[dict[str, Any]]:
+    cfg = ctx.config_getter()
+    live = {d["id"]: d for d in display_docs(ctx)}
+    return [{"id": d, "name": live.get(d, {}).get("name", d), "size": live.get(d, {}).get("size")} for d in cfg.displays]
+
+
+@require("admin")
+async def dashboards_page(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    data = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
+            "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
+            "page_names": list(cfg.pages), "readonly": ctx.readonly}
+    return render(request, "dashboards.html", title="Dashboards", page="dashboards", data=data)
+
+
+@require("admin")
+async def themes_page(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    data = {"themes": theme_docs(ctx), "roles": {k: list(v) for k, v in T.ROLE_SLOTS.items()},
+            "lines": list(T.LINE_STYLES), "page_names": list(cfg.pages), "displays": _layout_displays(ctx),
+            "readonly": ctx.readonly}
+    return render(request, "themes.html", title="Themes", page="themes", data=data)
+
+
+@require("admin")
+async def schedules_page(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    data = {"schedules": object_docs(ctx, "schedules"), "displays": _layout_displays(ctx),
+            "dashboards": list(cfg.dashboards), "pages": list(cfg.pages), "themes": cfg.theme_names(),
+            "timezone": cfg.timezone, "readonly": ctx.readonly}
+    return render(request, "schedules.html", title="Schedules", page="schedules", data=data)
 
 
 def _section(st, name: str, default: Any) -> tuple[Any, bool]:
@@ -239,6 +280,9 @@ def add_routes(app: web.Application) -> None:
     g("/sources", sources_page)
     g("/displays", displays_page)
     g("/pages", pages_page)
+    g("/dashboards", dashboards_page)
+    g("/themes", themes_page)
+    g("/schedules", schedules_page)
     g("/alerts", alerts_page)
     g("/settings", settings_page)
     g("/users", users_page)

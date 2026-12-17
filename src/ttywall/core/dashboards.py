@@ -1,0 +1,125 @@
+"""Dashboards, rotation and what a display shows right now (docs/architecture.md 17.1, 17.2, 17.4).
+
+A dashboard is an ordered list of pages, rotation settings and a theme. A display is assigned one (or none: the
+older ``pages`` + ``rotate`` of the display itself still work). What it shows *now* may differ from the assignment:
+a command or a schedule sets a runtime override (``Store.display_state``) that the effective-value helpers here
+read first. Pure functions over ``Config`` and ``Store``; no I/O.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from ttywall.core.severity import Severity
+
+
+@dataclass(frozen=True)
+class Dashboard:
+    id: str
+    pages: tuple[str, ...]
+    title: str = ""
+    every: float = 0.0  # seconds per page; 0 = no rotation
+    dwell: Mapping[str, float] = field(default_factory=dict)  # per-page override of ``every``
+    rotate_pages: tuple[str, ...] | None = None  # the subset that rotates (the rest: on command only)
+    hold_on_problem: bool = True
+    theme: str | None = None
+
+    def rotation_pages(self) -> tuple[str, ...]:
+        return self.rotate_pages if self.rotate_pages else self.pages
+
+    def dwell_for(self, page: str) -> float:
+        return float(self.dwell.get(page, self.every))
+
+
+def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboard:
+    return Dashboard(
+        id=did,
+        pages=tuple(doc.get("pages", ())),
+        title=str(doc.get("title") or ""),
+        every=parse_duration(doc.get("every", 0)),
+        dwell={p: parse_duration(v) for p, v in (doc.get("dwell") or {}).items()},
+        rotate_pages=tuple(doc["rotate_pages"]) if doc.get("rotate_pages") else None,
+        hold_on_problem=bool(doc.get("hold_on_problem", True)),
+        theme=doc.get("theme"),
+    )
+
+
+# ---- what a display shows now ------------------------------------------------------------------------------
+
+
+def effective_dashboard(config: Any, state: Mapping[str, Any], display_id: str) -> Dashboard | None:
+    """The dashboard in force: a command's or schedule's override, else the display's assignment."""
+    d = config.displays.get(display_id)
+    for name in (state.get("dashboard"), d.dashboard if d else None):
+        if name and name in config.dashboards:
+            return config.dashboards[name]
+    return None
+
+
+def effective_theme_name(config: Any, state: Mapping[str, Any], display_id: str) -> str | None:
+    """Override (command, schedule) > the display's own theme > the dashboard's theme > the server default."""
+    d = config.displays.get(display_id)
+    dash = effective_dashboard(config, state, display_id)
+    return state.get("theme") or (d.theme if d else None) or (dash.theme if dash else None) or config.theme
+
+
+def schedules_enabled(config: Any, state: Mapping[str, Any], display_id: str) -> bool:
+    d = config.displays.get(display_id)
+    return bool(state["schedules"]) if "schedules" in state else (d.schedules if d else True)
+
+
+def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
+    """Pages (in order) that hold an unacknowledged crit: a ``problems`` box while any crit is open, or a box
+    of a source that has one. Used for hold-on-problem."""
+    crit = [p for p in store.problems() if p.severity is Severity.CRIT and not p.acked]
+    if not crit:
+        return []
+    sources = {p.source_id for p in crit}
+    out = []
+    for name in pages:
+        raw = config.pages.get(name) or {}
+        for b in raw.get("boxes") or []:
+            w = str(b.get("widget", ""))
+            if w == "problems" or w.partition(".")[0] in sources:
+                out.append(name)
+                break
+    return out
+
+
+def page_min_size(config: Any, page: str) -> tuple[int, int]:
+    ms = (config.pages.get(page) or {}).get("min_size") or {}
+    return int(ms.get("cols", 0)), int(ms.get("rows", 0))
+
+
+def page_fits(config: Any, page: str, cols: int, rows: int) -> bool:
+    mc, mr = page_min_size(config, page)
+    return cols >= mc and rows >= mr
+
+
+# ---- console fonts (17.4) ----------------------------------------------------------------------------------
+
+_TERMINUS_W = {12: 6, 14: 8, 16: 8, 18: 10, 20: 10, 22: 11, 24: 12, 28: 14, 32: 16}
+_FONT_NUM = re.compile(r"(\d+)(?:x(\d+))?$")
+FONT_NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def font_cell(name: str) -> tuple[int, int] | None:
+    """(width, height) in pixels of a console font from its file name (``Uni2-Terminus16`` is 8x16,
+    ``Uni2-Terminus24x12`` is 12 wide and 24 high), or None when the name does not say."""
+    m = _FONT_NUM.search(name or "")
+    if not m:
+        return None
+    h = int(m.group(1))
+    if not 6 <= h <= 64:
+        return None
+    w = int(m.group(2)) if m.group(2) else _TERMINUS_W.get(h, (h + 1) // 2)
+    return (w, h) if w >= 4 else None
+
+
+def grid_for_font(pixels: tuple[int, int], font: str) -> tuple[int, int] | None:
+    cell = font_cell(font)
+    if cell is None:
+        return None
+    return pixels[0] // cell[0], pixels[1] // cell[1]

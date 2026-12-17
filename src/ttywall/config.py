@@ -19,6 +19,8 @@ from typing import Any, Mapping
 import jsonschema
 import yaml
 
+from ttywall.core.dashboards import FONT_NAME, Dashboard, parse_dashboard
+from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
 from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, SourceAlertPolicy
 
@@ -149,7 +151,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 },
                 "trusted_proxies": {"type": "array", "items": {"type": "string"}},
                 "timezone": {"type": "string"},
-                "theme": {"enum": ["dark16"]},
+                "theme": {"type": "string", "minLength": 1},
                 "max_viewers": {"type": "integer", "minimum": 1},
                 "state_file": {"type": "string"},
             },
@@ -175,6 +177,62 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "pages": {"type": "array", "items": {"type": "string"}},
                     "rotate": {"$ref": "#/$defs/duration"},
+                    "dashboard": {"type": "string", "minLength": 1},
+                    "font": {"type": "string", "pattern": FONT_NAME.pattern},
+                    "theme": {"type": "string", "minLength": 1},
+                    "schedules": {"type": "boolean"},
+                },
+            },
+        },
+        "dashboards": {
+            "type": "object",
+            "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"},
+            "additionalProperties": {
+                "type": "object",
+                "required": ["pages"],
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string"},
+                    "pages": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                    "every": {"$ref": "#/$defs/duration"},
+                    "dwell": {"type": "object", "additionalProperties": {"$ref": "#/$defs/duration"}},
+                    "rotate_pages": {"type": "array", "items": {"type": "string"}},
+                    "hold_on_problem": {"type": "boolean"},
+                    "theme": {"type": "string", "minLength": 1},
+                },
+            },
+        },
+        "themes": {
+            "type": "object",
+            "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"},
+            "additionalProperties": {"type": "object"},  # palette, roles, lines: checked by render.themes
+        },
+        "schedules": {
+            "type": "object",
+            "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"},
+            "additionalProperties": {
+                "type": "object",
+                "required": ["start", "end", "set"],
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string"},
+                    "displays": {"type": "array", "items": {"type": "string"}},
+                    "days": {"type": "array", "items": {"enum": list(DAYS)}, "uniqueItems": True},
+                    "start": {"type": "string", "pattern": HHMM.pattern},
+                    "end": {"type": "string", "pattern": HHMM.pattern},
+                    "set": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "additionalProperties": False,
+                        "properties": {
+                            "screen": {"oneOf": [{"type": "boolean"}, {"enum": ["on", "off"]}]},
+                            "dashboard": {"type": "string", "minLength": 1},
+                            "page": {"type": "string", "minLength": 1},
+                            "theme": {"type": "string", "minLength": 1},
+                            "rotate": {"type": "boolean"},
+                            "flash": {"type": "boolean"},
+                        },
+                    },
                 },
             },
         },
@@ -284,6 +342,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
                 "properties": {
                     "title": {"type": "string"},
+                    "min_size": {  # below this size the page is skipped in rotation (17.1)
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"cols": {"type": "integer", "minimum": 1},
+                                       "rows": {"type": "integer", "minimum": 1}},
+                    },
                     "grid": {
                         "type": "object",
                         "additionalProperties": False,
@@ -328,6 +392,10 @@ class DisplayConfig:
     id: str
     pages: tuple[str, ...] = ()  # empty = all pages in config order
     rotate: float = 0.0  # seconds, 0 = only on command
+    dashboard: str | None = None  # assigned dashboard (17.1); None = ``pages`` / ``rotate`` above
+    font: str | None = None  # console font file name (17.4); None = leave the device's font
+    theme: str | None = None  # theme override for this display
+    schedules: bool = True  # the "Schedules" switch of the display
 
 
 @dataclass(frozen=True)
@@ -363,6 +431,9 @@ class Config:
     plugins: list[PluginConfig] = field(default_factory=list)
     rules: list[Mapping[str, Any]] = field(default_factory=list)
     pages: Mapping[str, Any] = field(default_factory=dict)
+    dashboards: dict[str, Dashboard] = field(default_factory=dict)
+    themes: Mapping[str, Any] = field(default_factory=dict)  # custom themes (documents), by id
+    schedules: list[Schedule] = field(default_factory=list)
     data_dir: str | None = None
     revision: int = 0  # settings store revision this snapshot was built from
     displays_revision: int = 0  # revision of the paired-displays table this snapshot was built from
@@ -373,11 +444,21 @@ class Config:
         f = self.secret_lookup_factory
         return f(kind, owner) if f is not None else None
 
-    def page_names_for(self, display_id: str) -> list[str]:
+    def page_names_for(self, display_id: str, dashboard: str | None = None) -> list[str]:
+        """The pages a display can show: ``dashboard`` (an override), else its assigned dashboard, else its own
+        ``pages`` list, else every page."""
         d = self.displays.get(display_id)
+        for name in (dashboard, d.dashboard if d is not None else None):
+            if name and name in self.dashboards:
+                return list(self.dashboards[name].pages)
         if d is not None and d.pages:
             return list(d.pages)
         return list(self.pages)
+
+    def theme_names(self) -> list[str]:
+        from ttywall.render.themes import all_names
+
+        return all_names(self.themes)
 
 
 def _fmt_error(e: jsonschema.ValidationError) -> str:
@@ -431,6 +512,10 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             id=did,
             pages=names,
             rotate=parse_duration(d.get("rotate", 0)),
+            dashboard=d.get("dashboard"),
+            font=d.get("font"),
+            theme=d.get("theme"),
+            schedules=bool(d.get("schedules", True)),
         )
 
     seen: set[str] = set()
@@ -448,6 +533,8 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             x, y, w, h = box["at"]
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
                 raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty")
+
+    dashboards, themes, schedules = _layout_objects(data, pages, displays)
 
     return Config(
         raw=data,
@@ -472,8 +559,65 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         plugins=plugins,
         rules=list(data.get("rules", [])),
         pages=pages,
+        dashboards=dashboards,
+        themes=themes,
+        schedules=schedules,
         data_dir=data_dir,
     )
+
+
+def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays: Mapping[str, DisplayConfig]):
+    """Dashboards, custom themes and schedules, checked against each other and against the pages."""
+    from ttywall.render.themes import BUILTIN, ThemeError, theme_from_doc
+
+    themes = dict(data.get("themes", {}))
+    for tid, doc in themes.items():
+        try:
+            theme_from_doc(tid, doc)
+        except ThemeError as e:
+            raise ConfigError(f"themes.{tid}: {e}") from None
+    known_themes = set(BUILTIN) | set(themes)
+
+    def need_page(where: str, name: str) -> None:
+        if name not in pages:
+            raise ConfigError(f"{where}: unknown page {name!r}")
+
+    def need_theme(where: str, name: str) -> None:
+        if name not in known_themes:
+            raise ConfigError(f"{where}: unknown theme {name!r}")
+
+    dashboards: dict[str, Dashboard] = {}
+    for did, doc in data.get("dashboards", {}).items():
+        for key in ("pages", "rotate_pages"):
+            for n in doc.get(key) or ():
+                need_page(f"dashboards.{did}.{key}", n)
+        for n in doc.get("dwell") or {}:
+            need_page(f"dashboards.{did}.dwell", n)
+        if doc.get("theme"):
+            need_theme(f"dashboards.{did}.theme", doc["theme"])
+        dashboards[did] = parse_dashboard(did, doc, parse_duration)
+    for did, d in displays.items():
+        if d.dashboard and d.dashboard not in dashboards:
+            raise ConfigError(f"displays.{did}.dashboard: unknown dashboard {d.dashboard!r}")
+        if d.theme:
+            need_theme(f"displays.{did}.theme", d.theme)
+    if (name := (data.get("server") or {}).get("theme")):
+        need_theme("server.theme", name)
+    schedules: list[Schedule] = []
+    for sid, doc in data.get("schedules", {}).items():
+        sets = normalise_set(doc["set"])
+        if sets.get("dashboard") and sets["dashboard"] not in dashboards:
+            raise ConfigError(f"schedules.{sid}.set.dashboard: unknown dashboard {sets['dashboard']!r}")
+        if sets.get("theme"):
+            need_theme(f"schedules.{sid}.set.theme", sets["theme"])
+        if sets.get("page"):
+            need_page(f"schedules.{sid}.set.page", sets["page"])
+        try:
+            sch = parse_schedule(sid, {**doc, "set": sets})
+        except ValueError as e:
+            raise ConfigError(f"schedules.{sid}: {e}") from None
+        schedules.append(sch)
+    return dashboards, themes, schedules
 
 
 def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> FlashPolicy:

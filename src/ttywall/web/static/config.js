@@ -57,6 +57,52 @@
   function durMinutes(n) { return n + 'm'; }
   function numOrNull(id) { var v = $(id).value.trim(); return v === '' ? null : Number(v); }
 
+
+  // the 16 colours of a theme painted in a <pre>: bold makes slots 0-7 bright and a bright background folds, like the linux console
+  function drawRuns(pre, lines, palette) {
+    pre.textContent = '';
+    pre.style.background = palette ? '#' + palette[0] : '';
+    lines.forEach(function (runs) {
+      runs.forEach(function (r) {
+        var sp = document.createElement('span');
+        if (palette) {
+          var fg = r[3] && r[1] < 8 ? r[1] + 8 : r[1], bg = r[2] >= 8 ? r[2] - 8 : r[2];
+          sp.style.color = '#' + palette[fg % 16]; sp.style.background = '#' + palette[bg % 16];
+          if (r[3]) sp.style.fontWeight = 'bold';
+        } else {
+          sp.className = 'f' + (r[1] % 16) + ' b' + (r[2] % 16) + (r[3] ? ' bold' : '');
+        }
+        sp.textContent = r[0]; pre.appendChild(sp);
+      });
+      pre.appendChild(document.createTextNode('\n'));
+    });
+  }
+  function fillSelect(sel, opts, value) {
+    sel.textContent = '';
+    opts.forEach(function (o) {
+      if (typeof o === 'string') o = { value: o, label: o };
+      sel.appendChild(el('option', { value: o.value, text: o.label }));
+    });
+    sel.value = value == null ? '' : value;
+    if (sel.value !== (value == null ? '' : String(value))) sel.value = opts.length ? (typeof opts[0] === 'string' ? opts[0] : opts[0].value) : '';
+  }
+  function tr(cells) { return el('tr', {}, cells.map(function (c) { return el('td', {}, c == null ? [] : [c instanceof Node ? c : String(c)]); })); }
+  function btn(text, fn, cls) { var b = el('button', { type: 'button', text: text, 'class': cls || '' }); b.addEventListener('click', fn); return b; }
+  function lockNote(o) { return o.locked ? ' (managed by the configuration file)' : ''; }
+  var SIZES = [['240x67', '240 x 67 (8x16 at 1080p)'], ['160x45', '160 x 45'], ['120x33', '120 x 33 (16x32 at 1080p)']];
+  function sizeOptions(displays) {
+    var o = SIZES.map(function (x) { return { value: x[0], label: x[1] }; });
+    (displays || []).forEach(function (d) { if (d.size) o.push({ value: 'display:' + d.id, label: (d.name || d.id) + ' (' + d.size[0] + 'x' + d.size[1] + ')' }); });
+    return o;
+  }
+  function sizeBody(v) {
+    if (v.indexOf('display:') === 0) return { display: v.slice(8) };
+    var p = v.split('x'); return { cols: Number(p[0]), rows: Number(p[1]) };
+  }
+  var layout = json('layout-data');
+  function saved(what) { note('save-result', what + ' saved.'); clearErr(); }
+  function pretty(o) { return JSON.stringify(o); }
+
   // ================= sources =================
   if (page === 'sources') {
     var types = json('plugin-types') || [];
@@ -552,22 +598,324 @@
     }, err);
   });
 
+
+  // ================= dashboards and the page editor (M11) =================
+  if (page === 'dashboards' && layout) {
+    var ro = layout.readonly;
+    var dashDoc = null, dashLocked = false, dashPages = [];  // [{name, rotates, dwell}]
+    function themeOpts(withEmpty) {
+      var o = layout.themes.map(function (t) { return { value: t.id, label: t.id + (t.builtin ? '' : ' (custom)') }; });
+      return withEmpty ? [{ value: '', label: '(server default)' }].concat(o) : o;
+    }
+    function renderDashList() {
+      var tb = $('dashboards').querySelector('tbody'); tb.textContent = '';
+      layout.dashboards.forEach(function (o) {
+        var d = o.doc;
+        tb.appendChild(tr([o.id + lockNote(o), (d.pages || []).join(', '), d.every ? d.every + ' s' : 'no rotation',
+          d.hold_on_problem === false ? 'no' : 'yes', d.theme || '-',
+          el('span', {}, [btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]));
+      });
+      if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
+    }
+    function delObj(kind, o) {
+      if (!confirm('Delete ' + o.id + '?')) return;
+      api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err);
+    }
+    function renderDashPages() {
+      var tb = $('dash-pages').querySelector('tbody'); tb.textContent = '';
+      dashPages.forEach(function (p, i) {
+        var rot = el('input', { type: 'checkbox', 'aria-label': 'rotates: ' + p.name }); rot.checked = p.rotates;
+        rot.addEventListener('change', function () { p.rotates = rot.checked; });
+        var dw = el('input', { type: 'number', min: 0, step: 1, 'aria-label': 'dwell seconds: ' + p.name }); dw.value = p.dwell == null ? '' : p.dwell;
+        dw.addEventListener('input', function () { p.dwell = dw.value === '' ? null : Number(dw.value); });
+        tb.appendChild(tr([p.name, rot, dw, el('span', {}, [
+          btn('Up', function () { if (i) { dashPages.splice(i - 1, 0, dashPages.splice(i, 1)[0]); renderDashPages(); } }),
+          btn('Down', function () { if (i < dashPages.length - 1) { dashPages.splice(i + 1, 0, dashPages.splice(i, 1)[0]); renderDashPages(); } }),
+          btn('Remove', function () { dashPages.splice(i, 1); renderDashPages(); })])]));
+      });
+    }
+    function editDash(o) {
+      var d = o ? o.doc : {}; dashLocked = !!(o && o.locked) || ro;
+      $('dash-box').hidden = false; $('dash-title').textContent = visible(o ? 'Dashboard ' + o.id + lockNote(o) : 'New dashboard');
+      $('dash-id').value = o ? o.id : ''; $('dash-id').disabled = !!o || dashLocked;
+      $('dash-title-in').value = d.title || ''; $('dash-every').value = d.every == null ? 0 : d.every;
+      fillSelect($('dash-theme'), themeOpts(true), d.theme || '');
+      $('dash-hold').checked = d.hold_on_problem !== false;
+      var rp = d.rotate_pages || null;
+      dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
+      fillSelect($('dash-addpage'), layout.page_names, '');
+      renderDashPages();
+      $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
+      $('dash-box').scrollIntoView();
+    }
+    function toSeconds(v) { return v === '' || v == null ? 0 : Number(v); }
+    $('dash-new').addEventListener('click', function () { editDash(null); });
+    $('dash-cancel').addEventListener('click', function () { $('dash-box').hidden = true; });
+    $('dash-addbtn').addEventListener('click', function () {
+      var n = $('dash-addpage').value; if (n) { dashPages.push({ name: n, rotates: true, dwell: null }); renderDashPages(); }
+    });
+    $('dash-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      var id = $('dash-id').value.trim(); if (!id) return err(new Error('give the dashboard a name'));
+      var doc = { pages: dashPages.map(function (p) { return p.name; }), every: toSeconds($('dash-every').value), hold_on_problem: $('dash-hold').checked };
+      if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
+      if ($('dash-theme').value) doc.theme = $('dash-theme').value;
+      var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
+      if (rot.length && rot.length < dashPages.length) doc.rotate_pages = rot;
+      var dw = {}; dashPages.forEach(function (p) { if (p.dwell != null) dw[p.name] = p.dwell; });
+      if (Object.keys(dw).length) doc.dwell = dw;
+      api('PUT', 'dashboards/' + encodeURIComponent(id), doc).then(reload, err);
+    });
+
+    // ---- pages ----
+    var pageLocked = false, pageTimer = null;
+    function renderPageList() {
+      var tb = $('pages').querySelector('tbody'); tb.textContent = '';
+      layout.pages.forEach(function (o) {
+        var g = o.doc.grid || {};
+        tb.appendChild(tr([o.id + lockNote(o), (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length,
+          el('span', {}, [btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
+      });
+      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
+    }
+    function widgetSelect(value) {
+      var sel = el('select', { 'aria-label': 'widget' });
+      var known = layout.widgets.map(function (w) { return w.widget; });
+      if (value && known.indexOf(value) < 0) known.push(value);
+      known.forEach(function (w) { sel.appendChild(el('option', { value: w, text: w })); });
+      sel.value = value || 'problems'; return sel;
+    }
+    function addBox(b) {
+      var tb = $('page-boxes').querySelector('tbody');
+      var at = b.at || [0, 0, 1, 1];
+      var row = el('tr', { 'class': 'box' });
+      function num(v, label) { var i = el('input', { type: 'number', min: 0, step: 1, 'aria-label': label }); i.value = v; i.addEventListener('input', schedulePreview); return i; }
+      var w = widgetSelect(b.widget); w.addEventListener('change', schedulePreview);
+      var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title || ''; title.addEventListener('input', schedulePreview);
+      var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.options && Object.keys(b.options).length ? pretty(b.options) : ''; opts.addEventListener('input', schedulePreview);
+      var cells = [w, num(at[0], 'x'), num(at[1], 'y'), num(at[2], 'width'), num(at[3], 'height'), title, opts, btn('Remove', function () { row.remove(); schedulePreview(); })];
+      cells.forEach(function (c) { row.appendChild(el('td', {}, [c])); });
+      tb.appendChild(row);
+    }
+    function collectPage() {
+      var doc = { grid: { cols: Number($('page-cols').value) || 12, rows: Number($('page-rows').value) || 12 }, boxes: [] };
+      if ($('page-title-in').value.trim()) doc.title = $('page-title-in').value.trim();
+      var mc = Number($('page-mincols').value) || 0, mr = Number($('page-minrows').value) || 0;
+      if (mc || mr) doc.min_size = { cols: mc || 1, rows: mr || 1 };
+      $('page-boxes').querySelectorAll('tbody tr.box').forEach(function (r) {
+        var c = r.querySelectorAll('input,select');
+        var box = { widget: c[0].value, at: [Number(c[1].value) || 0, Number(c[2].value) || 0, Number(c[3].value) || 0, Number(c[4].value) || 0] };
+        if (c[5].value.trim()) box.title = c[5].value.trim();
+        if (c[6].value.trim()) { try { box.options = JSON.parse(c[6].value); } catch (e) { throw new Error('options of box "' + c[0].value + '" are not valid JSON'); } }
+        doc.boxes.push(box);
+      });
+      return doc;
+    }
+    function schedulePreview() { if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 400); }
+    function preview() {
+      var doc;
+      try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
+      var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null;
+      api('POST', 'pages/preview', body).then(function (d) {
+        $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme);
+        drawRuns($('preview'), d.lines, d.palette);
+      }, function (e) { $('prev-info').textContent = visible(e.message); });
+    }
+    function editPage(o) {
+      var d = o ? o.doc : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
+      pageLocked = !!(o && o.locked) || ro;
+      $('page-box').hidden = false; $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
+      $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
+      $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
+      $('page-mincols').value = (d.min_size || {}).cols || ''; $('page-minrows').value = (d.min_size || {}).rows || '';
+      $('page-boxes').querySelector('tbody').textContent = '';
+      (d.boxes || []).forEach(addBox);
+      fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67');
+      fillSelect($('prev-theme'), themeOpts(true), '');
+      $('page-form').dataset.locked = pageLocked ? 'yes' : 'no'; lockAll($('page-form'));
+      $('page-box').scrollIntoView(); preview();
+    }
+    $('page-new').addEventListener('click', function () { editPage(null); });
+    $('page-cancel').addEventListener('click', function () { $('page-box').hidden = true; });
+    $('box-add').addEventListener('click', function () { addBox({ widget: 'problems', at: [0, 0, 1, 1] }); schedulePreview(); });
+    ['page-cols', 'page-rows', 'prev-size', 'prev-theme'].forEach(function (id) { $(id).addEventListener('change', schedulePreview); });
+    $('prev-go').addEventListener('click', preview);
+    $('page-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
+      var doc; try { doc = collectPage(); } catch (e) { return err(e); }
+      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(reload, err);
+    });
+    renderDashList(); renderPageList();
+  }
+
+  // ================= themes (M11) =================
+  if (page === 'themes' && layout) {
+    var themeLocked = false, themeTimer = null, ROLE_NAMES = Object.keys(layout.roles);
+    var SLOT_NAMES = ['black', 'red', 'green', 'brown', 'blue', 'magenta', 'cyan', 'grey', 'dark grey', 'bright red', 'bright green', 'yellow', 'bright blue', 'bright magenta', 'bright cyan', 'white'];
+    function renderThemeList() {
+      var tb = $('themes').querySelector('tbody'); tb.textContent = '';
+      layout.themes.forEach(function (o) {
+        var sw = el('span', {}, (o.doc.palette || []).map(function (c) { var s = el('span', { 'class': 'swatch', title: c }); s.style.background = '#' + c; return s; }));
+        tb.appendChild(tr([o.id + (o.builtin ? ' (built in)' : '') + lockNote(o.builtin ? {} : o), sw, o.doc.lines || 'default',
+          el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]));
+      });
+    }
+    function delTheme(o) { if (!confirm('Delete ' + o.id + '?')) return; api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }
+    function paletteInputs() { return Array.prototype.slice.call($('theme-palette').querySelectorAll('input[type=color]')); }
+    function setPalette(pal) {
+      var box = $('theme-palette'); box.textContent = '';
+      pal.forEach(function (c, i) {
+        var inp = el('input', { type: 'color', 'aria-label': 'palette entry ' + i + ' (' + SLOT_NAMES[i] + ')' }); inp.value = '#' + c;
+        inp.addEventListener('input', scheduleThemePreview);
+        box.appendChild(el('label', { 'class': 'inline' }, [inp, i + ' ' + SLOT_NAMES[i]]));
+      });
+    }
+    function setRoles(roles) {
+      var box = $('theme-roles'); box.textContent = '';
+      ROLE_NAMES.forEach(function (r) {
+        var sel = el('select', { 'data-role': r, 'aria-label': 'palette entry for role ' + r });
+        sel.appendChild(el('option', { value: '', text: '(own)' }));
+        for (var i = 0; i < 16; i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + SLOT_NAMES[i] }));
+        sel.value = roles && roles[r] != null ? String(roles[r]) : '';
+        sel.addEventListener('change', scheduleThemePreview);
+        box.appendChild(el('label', {}, [r, sel]));
+      });
+    }
+    function collectTheme() {
+      var doc = { palette: paletteInputs().map(function (i) { return i.value.replace('#', ''); }) };
+      if ($('theme-title-in').value.trim()) doc.title = $('theme-title-in').value.trim();
+      var roles = {};
+      $('theme-roles').querySelectorAll('select').forEach(function (s) { if (s.value !== '') roles[s.dataset.role] = Number(s.value); });
+      if (Object.keys(roles).length) doc.roles = roles;
+      if ($('theme-lines').value !== 'default') doc.lines = $('theme-lines').value;
+      return doc;
+    }
+    function scheduleThemePreview() { if (themeTimer) clearTimeout(themeTimer); themeTimer = setTimeout(themePreview, 300); }
+    function themePreview() {
+      var body = sizeBody($('prev-size').value); body.theme_doc = collectTheme();
+      if ($('prev-page').value) body.page = $('prev-page').value;
+      api('POST', 'themes/preview', body).then(function (d) {
+        $('prev-info').textContent = visible(d.cols + 'x' + d.rows); drawRuns($('preview'), d.lines, d.palette);
+      }, function (e) { $('prev-info').textContent = visible(e.message); });
+    }
+    function editTheme(o, viewOnly) {
+      var own = o && !o.builtin && !o.locked;
+      themeLocked = ro || (viewOnly && false);
+      $('theme-box').hidden = false;
+      $('theme-title').textContent = visible(own ? 'Theme ' + o.id : (o ? 'New theme from ' + o.id : 'New theme'));
+      $('theme-id').value = own ? o.id : ''; $('theme-id').disabled = !!own || themeLocked;
+      var doc = o ? o.doc : layout.themes[0].doc;
+      $('theme-title-in').value = own ? (doc.title || '') : '';
+      fillSelect($('theme-base'), layout.themes.map(function (t) { return { value: t.id, label: t.id }; }), o ? o.id : 'dark16');
+      fillSelect($('theme-lines'), layout.lines, doc.lines || 'default');
+      setPalette(doc.palette); setRoles(doc.roles || {});
+      fillSelect($('prev-page'), [{ value: '', label: '(first page)' }].concat(layout.page_names.map(function (n) { return { value: n, label: n }; })), '');
+      fillSelect($('prev-size'), sizeOptions(layout.displays), '160x45');
+      $('theme-form').dataset.locked = themeLocked ? 'yes' : 'no'; lockAll($('theme-form'));
+      $('theme-box').scrollIntoView(); themePreview();
+    }
+    $('theme-base').addEventListener('change', function () {
+      var t = layout.themes.filter(function (x) { return x.id === $('theme-base').value; })[0];
+      if (t) { setPalette(t.doc.palette); setRoles(t.doc.roles || {}); fillSelect($('theme-lines'), layout.lines, t.doc.lines || 'default'); themePreview(); }
+    });
+    ['theme-lines', 'prev-page', 'prev-size'].forEach(function (id) { $(id).addEventListener('change', scheduleThemePreview); });
+    $('prev-go').addEventListener('click', themePreview);
+    $('theme-new').addEventListener('click', function () { editTheme(null, false); });
+    $('theme-cancel').addEventListener('click', function () { $('theme-box').hidden = true; });
+    $('theme-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      var id = $('theme-id').value.trim(); if (!id) return err(new Error('give the theme a name'));
+      api('PUT', 'themes/' + encodeURIComponent(id), collectTheme()).then(reload, err);
+    });
+    renderThemeList();
+  }
+
+  // ================= schedules (M11) =================
+  if (page === 'schedules' && layout) {
+    var DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], ro2 = layout.readonly, schedLocked = false;
+    $('tz').textContent = visible(layout.timezone);
+    function setSummary(set) { return Object.keys(set || {}).map(function (k) { return k + ': ' + (set[k] === true ? 'on' : set[k] === false ? 'off' : set[k]); }).join(', '); }
+    function renderSchedList() {
+      var tb = $('schedules').querySelector('tbody'); tb.textContent = '';
+      layout.schedules.forEach(function (o) {
+        var d = o.doc;
+        tb.appendChild(tr([o.id + lockNote(o), (d.displays || []).join(', ') || 'all', (d.days || DAYS).join(' '), d.start, d.end, setSummary(d.set),
+          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { if (confirm('Delete ' + o.id + '?')) api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }, 'act')]))]));
+      });
+      if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
+    }
+    function checks(box, names, labelOf, chosen) {
+      box.textContent = '';
+      names.forEach(function (n) {
+        var cb = el('input', { type: 'checkbox', value: n, 'aria-label': labelOf(n) }); cb.checked = chosen.indexOf(n) >= 0;
+        box.appendChild(el('label', {}, [cb, labelOf(n)]));
+      });
+    }
+    function chosenOf(box) { return Array.prototype.slice.call(box.querySelectorAll('input:checked')).map(function (c) { return c.value; }); }
+    function editSched(o) {
+      var d = o ? o.doc : { start: '23:00', end: '07:00', set: { screen: 'off' } }, set = d.set || {};
+      schedLocked = !!(o && o.locked) || ro2;
+      $('sched-box').hidden = false; $('sched-title').textContent = visible(o ? 'Schedule ' + o.id + lockNote(o) : 'New schedule');
+      $('sched-id').value = o ? o.id : ''; $('sched-id').disabled = !!o || schedLocked;
+      $('sched-title-in').value = d.title || ''; $('sched-start').value = d.start; $('sched-end').value = d.end;
+      checks($('sched-displays'), layout.displays.map(function (x) { return x.id; }), function (n) { return n; }, d.displays || []);
+      checks($('sched-days'), DAYS, function (n) { return n; }, d.days || DAYS);
+      $('set-screen').value = set.screen === true || set.screen === 'on' ? 'on' : set.screen === false || set.screen === 'off' ? 'off' : '';
+      fillSelect($('set-dashboard'), [{ value: '', label: '(unchanged)' }].concat(layout.dashboards.map(function (n) { return { value: n, label: n }; })), set.dashboard || '');
+      fillSelect($('set-page'), [{ value: '', label: '(unchanged)' }].concat(layout.pages.map(function (n) { return { value: n, label: n }; })), set.page || '');
+      fillSelect($('set-theme'), [{ value: '', label: '(unchanged)' }].concat(layout.themes.map(function (n) { return { value: n, label: n }; })), set.theme || '');
+      $('set-rotate').value = set.rotate == null ? '' : String(set.rotate); $('set-flash').value = set.flash == null ? '' : String(set.flash);
+      $('sched-form').dataset.locked = schedLocked ? 'yes' : 'no'; lockAll($('sched-form'));
+      $('sched-box').scrollIntoView();
+    }
+    $('sched-new').addEventListener('click', function () { editSched(null); });
+    $('sched-cancel').addEventListener('click', function () { $('sched-box').hidden = true; });
+    $('sched-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      var id = $('sched-id').value.trim(); if (!id) return err(new Error('give the schedule a name'));
+      var set = {};
+      if ($('set-screen').value) set.screen = $('set-screen').value;
+      ['dashboard', 'page', 'theme'].forEach(function (k) { if ($('set-' + k).value) set[k] = $('set-' + k).value; });
+      ['rotate', 'flash'].forEach(function (k) { if ($('set-' + k).value) set[k] = $('set-' + k).value === 'true'; });
+      if (!Object.keys(set).length) return err(new Error('choose at least one thing for the schedule to set (screen, dashboard, page, theme, rotation or flashing)'));
+      var doc = { start: $('sched-start').value, end: $('sched-end').value, set: set };
+      if ($('sched-title-in').value.trim()) doc.title = $('sched-title-in').value.trim();
+      var ds = chosenOf($('sched-displays')); if (ds.length) doc.displays = ds;
+      var days = chosenOf($('sched-days')); if (days.length && days.length < 7) doc.days = days;
+      api('PUT', 'schedules/' + encodeURIComponent(id), doc).then(reload, err);
+    });
+    // times are shown in the server's time zone: the one schedules run in (a browser elsewhere would shift them)
+    function tzOpt(o) { try { new Date().toLocaleString([], { timeZone: layout.timezone }); o.timeZone = layout.timezone; } catch (e) { /* unknown zone: the browser's */ } return o; }
+    function when(ts) { return ts ? new Date(ts * 1000).toLocaleString([], tzOpt({})) : '-'; }
+    function renderWhy(d) {
+      var box = $('why'); box.textContent = '';
+      d.displays.forEach(function (x) {
+        var rows = Object.keys(x.properties).map(function (k) {
+          var p = x.properties[k], v = p.value === true ? 'on' : p.value === false ? 'off' : (p.value == null ? '(as assigned)' : p.value);
+          return tr([k, v, p.set_by || 'baseline', p.at ? when(p.at) : '-']);
+        });
+        var t = el('table', {}, [el('thead', {}, [el('tr', {}, ['Property', 'Now', 'Set by', 'When'].map(function (h) { return el('th', { text: h }); }))]), el('tbody', {}, rows)]);
+        var tl = (x.today || []).map(function (e) { return new Date(e.at * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })) + ' ' + e.kind + ' ' + e.schedule + (e.kind === 'start' ? ' (' + setSummary(e.set) + ')' : ' (back to baseline)'); });
+        box.appendChild(el('h3', { text: x.display + (x.schedules_on ? '' : ' (schedules switched off)') }));
+        box.appendChild(t);
+        box.appendChild(el('p', { 'class': 'dim', text: 'Active now: ' + (x.active.join(', ') || 'none') + '. Today: ' + (tl.join('; ') || 'nothing') }));
+      });
+      if (!d.displays.length) box.textContent = 'no displays yet';
+    }
+    api('GET', 'schedules/status').then(renderWhy, function (e) { $('why').textContent = visible(e.message); });
+    renderSchedList();
+  }
+
   // ================= displays: assign, rename, text mirror =================
   var dd = json('display-data');
   if (page === 'displays' && dd) {
     var assignFor = null, mirrorFor = null, timer = null;
     var PAL = 16;
     function renderMirror(d) {
-      var pre = $('mirror'); pre.textContent = '';
-      $('mirror-info').textContent = d.connected ? (d.cols ? visible(d.cols + 'x' + d.rows + ', page ' + (d.page || '-') + (d.screen_on === false ? ', screen off' : '')) : 'connected, waiting for the first frame') : 'this display is not connected';
-      (d.lines || []).forEach(function (runs) {
-        runs.forEach(function (r) {
-          var s = document.createElement('span');
-          s.className = 'f' + (r[1] % PAL) + ' b' + (r[2] % PAL) + (r[3] ? ' bold' : '');
-          s.textContent = r[0]; pre.appendChild(s);
-        });
-        pre.appendChild(document.createTextNode('\n'));
-      });
+      var pre = $('mirror');
+      $('mirror-info').textContent = d.connected ? (d.cols ? visible(d.cols + 'x' + d.rows + ', page ' + (d.page || '-') + (d.screen_on === false ? ', screen off' : '')) : (d.screen_on === false ? 'connected, screen off (nothing is drawn while it is dark)' : 'connected, waiting for the first frame')) : 'this display is not connected';
+      drawRuns(pre, d.lines || [], d.palette);
     }
     function pollMirror() {
       if (!mirrorFor) return;
@@ -592,16 +940,34 @@
         });
         if (!dd.pages.length) box.textContent = 'there are no pages yet';
         $('assign-rotate').value = info.rotate || '';
-        $('assign-title').textContent = visible('Assign pages - ' + (info.name || id) + ' (none ticked = all pages)');
+        fillSelect($('assign-dashboard'), [{ value: '', label: '(none: its own pages)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), info.dashboard || '');
+        fillSelect($('assign-theme'), [{ value: '', label: '(the dashboard\'s)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), info.theme || '');
+        $('assign-schedules').checked = info.schedules !== false;
+        var fo = info.fonts || { options: [] }, fopts = [{ value: '', label: '(leave the device\'s font)' }];
+        fo.options.forEach(function (f) { fopts.push({ value: f.file, label: f.file + (f.grid ? ' -> ' + f.grid[0] + 'x' + f.grid[1] : '') }); });
+        fillSelect($('assign-font'), fopts, info.font || '');
+        $('assign-font').disabled = !fo.can_change && !info.font;
+        $('assign-font-info').textContent = visible(fo.options.length ? 'now ' + (fo.current || '?') + ' (the grid is for this display\'s resolution)' : 'the device has not reported fonts: connect it with the client of this version');
+        fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
+        fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
+        $('assign-title').textContent = visible('Assign - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
         $('assign-box').hidden = false; $('assign-box').scrollIntoView();
       }
     }, true);
+    function nowCmd(cmd, field, id) {
+      var body = { command: cmd }; body[field] = $(id).value || null;
+      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); location.reload(); }, err);
+    }
+    $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
+    $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var pages = Array.prototype.slice.call($('assign-pages').querySelectorAll('input:checked')).map(function (c) { return c.value; });
       var rot = $('assign-rotate').value.trim();
-      api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot) }).then(reload, err);
+      api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
+        dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
+        schedules: $('assign-schedules').checked }).then(reload, err);
     });
     $('assign-cancel').addEventListener('click', function () { $('assign-box').hidden = true; });
   }

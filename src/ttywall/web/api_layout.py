@@ -1,0 +1,317 @@
+"""Dashboards, pages, themes, schedules and display layout settings (M11, docs/architecture.md 13 and 17).
+
+The same rules as ``web/api_write`` apply: every write goes through the settings store (validated, one
+transaction, history), ``TTYWALL_CONFIG_READONLY`` and objects of origin ``file`` answer 409 ``managed_by_file``,
+errors of invalid input are 422 ``invalid``. The body of ``PUT /dashboards/{id}``, ``/pages/{id}``, ``/themes/{id}``
+and ``/schedules/{id}`` is the object's document itself, in the bootstrap file's shape.
+
+Previews are rendered by the server with the real renderer (``render.layout.render_page``) against the live
+store, as rows of styled text runs plus the theme's 16 colours: what a display of that size would show.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from aiohttp import web
+
+from ttywall.config import ConfigError
+from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
+from ttywall.render import themes as T
+from ttywall.render.cells import Grid
+from ttywall.render.info import HeaderInfo
+from ttywall.render.term import LINUX
+from ttywall.settings.store import LockedError
+from ttywall.web.api_write import _audit, _changed, _fail, grid_runs, guard_locked, guard_readonly
+from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
+from ttywall.web.context import CTX
+
+OBJ_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+PREVIEW_MIN, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS = (20, 6), 400, 200
+KINDS = {"dashboards": "dashboard", "pages": "page", "themes": "theme", "schedules": "schedule"}
+
+
+# ---- generic object routes -----------------------------------------------------------------------
+
+
+def object_docs(ctx, kind: str) -> list[dict[str, Any]]:
+    return [{"id": o.id, "origin": o.origin, "locked": o.locked, "doc": o.doc} for o in ctx.settings.list_objects(kind)]
+
+
+def _put(kind: str):
+    label = KINDS[kind]
+
+    @require("admin")
+    async def handler(request: web.Request) -> web.Response:
+        ctx = request.app[CTX]
+        guard_readonly(ctx)
+        oid = request.match_info["id"]
+        if not OBJ_ID.match(oid):
+            raise ApiError(422, "invalid", "id: letters, digits, '-', '_' and '.' (at most 40, starting with a letter or digit)")
+        cur = ctx.settings.get_object(kind, oid)
+        guard_locked(f"{label} {oid!r}", cur.origin if cur else None)
+        doc = await read_json(request)
+        if kind == "themes" and isinstance(doc, dict):
+            try:  # stored the same way however it was typed (#AABBCC, aabbcc)
+                doc = {**doc, "palette": list(T.normalise_palette(doc.get("palette")))}
+            except T.ThemeError:
+                pass  # the store's own check reports it
+        try:
+            ctx.settings.put_object(kind, oid, doc, actor=request[PRINCIPAL].actor)
+        except (ConfigError, LockedError, KeyError) as e:
+            raise _fail(e) from None
+        _audit(ctx, request, f"{label}_{'edit' if cur else 'add'}", oid)
+        await _changed(ctx)
+        o = ctx.settings.get_object(kind, oid)
+        return web.json_response({"id": oid, "origin": o.origin, "locked": o.locked, "doc": o.doc}, status=200 if cur else 201)
+
+    return handler
+
+
+def _delete(kind: str):
+    label = KINDS[kind]
+
+    @require("admin")
+    async def handler(request: web.Request) -> web.Response:
+        ctx = request.app[CTX]
+        guard_readonly(ctx)
+        oid = request.match_info["id"]
+        cur = ctx.settings.get_object(kind, oid)
+        if cur is None:
+            raise ApiError(404, "not_found", f"no such {label}")
+        guard_locked(f"{label} {oid!r}", cur.origin)
+        try:
+            ctx.settings.delete_object(kind, oid, actor=request[PRINCIPAL].actor)
+        except (ConfigError, LockedError, KeyError) as e:
+            raise _fail(e) from None
+        _audit(ctx, request, f"{label}_delete", oid)
+        await _changed(ctx)
+        return web.json_response({"deleted": oid})
+
+    return handler
+
+
+def _list(kind: str):
+    @require("admin")
+    async def handler(request: web.Request) -> web.Response:
+        return web.json_response({kind: object_docs(request.app[CTX], kind)})
+
+    return handler
+
+
+def theme_docs(ctx) -> list[dict[str, Any]]:
+    out = [{"id": t.id, "title": t.title, "builtin": True, "locked": True, "origin": "builtin", "doc": t.doc()}
+           for t in T.BUILTIN.values()]
+    for o in ctx.settings.list_objects("themes"):
+        d = dict(o.doc)
+        out.append({"id": o.id, "title": d.get("title") or o.id, "builtin": False, "locked": o.locked,
+                    "origin": o.origin, "doc": d})
+    return out
+
+
+@require("admin")
+async def themes_list(request: web.Request) -> web.Response:
+    return web.json_response({"themes": theme_docs(request.app[CTX]), "roles": {k: list(v) for k, v in T.ROLE_SLOTS.items()},
+                              "lines": list(T.LINE_STYLES)})
+
+
+# ---- widgets the page editor offers --------------------------------------------------------------
+
+
+def widget_docs(ctx) -> list[dict[str, Any]]:
+    """Every ``<source>.<widget>`` the configured sources provide, plus the built-in ``problems``."""
+    out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)"}]
+    reg = ctx.plugin_registry
+    for p in ctx.config_getter().plugins:
+        cls = None
+        try:
+            cls = reg.get(p.type) if reg is not None else None
+        except KeyError:
+            cls = None
+        for w in sorted(getattr(cls, "widgets", {}) or {}):
+            out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}"})
+    return out
+
+
+@require("admin")
+async def widgets_list(request: web.Request) -> web.Response:
+    return web.json_response({"widgets": widget_docs(request.app[CTX])})
+
+
+# ---- previews --------------------------------------------------------------------------------------
+
+
+class _PreviewStore:
+    """The live store, but with the page under edit in place of the configured pages."""
+
+    def __init__(self, store: Any, pages: dict[str, Any]) -> None:
+        self._store = store
+        self.pages = pages
+
+    def __getattr__(self, name: str):
+        return getattr(self._store, name)
+
+
+def _size(body: dict[str, Any], ctx) -> tuple[int, int]:
+    did = body.get("display")
+    cols, rows = body.get("cols", 240), body.get("rows", 67)
+    if did is not None:  # a display's real size: the live one, else the one it last reported
+        v = ctx.registry.get(str(did)) if ctx.registry is not None else None
+        row = ctx.displays.get(str(did))
+        if v is not None:
+            cols, rows = v.cols, v.rows
+        elif row is not None and "cols" in row.hello:
+            cols, rows = row.hello["cols"], row.hello["rows"]
+        else:
+            raise ApiError(404, "not_found", "that display has not reported a size yet")
+    if isinstance(cols, bool) or isinstance(rows, bool) or not isinstance(cols, int) or not isinstance(rows, int) \
+            or not PREVIEW_MIN[0] <= cols <= PREVIEW_MAX_COLS or not PREVIEW_MIN[1] <= rows <= PREVIEW_MAX_ROWS:
+        raise ApiError(422, "invalid", f"size: cols {PREVIEW_MIN[0]}-{PREVIEW_MAX_COLS}, rows {PREVIEW_MIN[1]}-{PREVIEW_MAX_ROWS}")
+    return cols, rows
+
+
+def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T.Theme, *, name: str = "preview",
+                   identify: str | None = None) -> dict[str, Any]:
+    from ttywall.render.layout import render_page
+
+    store = _PreviewStore(ctx.store, {"preview": page_doc})
+    profile = T.apply_profile(LINUX, theme)
+    info = HeaderInfo(display_id=name, page_name="preview", page_index=0, page_count=1, now=float(int(ctx.store.clock())),
+                      timezone=ctx.config_getter().timezone, connected_since=None)
+    grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
+    remap = theme.remap()
+    if remap != T.IDENTITY:
+        grid = T.recolour(grid, remap)
+    return {"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
+            "theme": theme.id}
+
+
+def _theme_arg(ctx, body: dict[str, Any]) -> T.Theme:
+    if isinstance(body.get("theme_doc"), dict):  # an unsaved theme
+        try:
+            return T.theme_from_doc("preview", body["theme_doc"])
+        except T.ThemeError as e:
+            raise ApiError(422, "invalid", str(e)) from None
+    name = body.get("theme")
+    if name is not None and not isinstance(name, str):
+        raise ApiError(422, "invalid", "theme is a name")
+    return T.resolve(name, ctx.config_getter().themes)
+
+
+def _page_arg(ctx, body: dict[str, Any]) -> dict[str, Any]:
+    doc = body.get("page")
+    if isinstance(doc, str):  # a stored page by name
+        row = ctx.settings.get_object("pages", doc)
+        cfg = ctx.config_getter()
+        got = row.doc if row else cfg.pages.get(doc)
+        if got is None:
+            raise ApiError(404, "not_found", "no such page")
+        return dict(got)
+    if not isinstance(doc, dict):
+        raise ApiError(400, "bad_request", 'send {"page": {...} or "<name>", "cols": 240, "rows": 67, "theme": ...}')
+    from ttywall.config import validate_dict
+
+    try:
+        validate_dict({"pages": {"preview": doc}})
+        grid = doc.get("grid") or {}
+        gc, gr = grid.get("cols", 12), grid.get("rows", 12)
+        for i, b in enumerate(doc.get("boxes") or []):
+            x, y, w, h = b["at"]
+            if w < 1 or h < 1 or x + w > gc or y + h > gr:
+                raise ConfigError(f"boxes.{i}.at: outside the {gc}x{gr} grid or empty")
+    except ConfigError as e:
+        raise ApiError(422, "invalid", str(e)[:400]) from None
+    return doc
+
+
+@require("admin")
+async def preview(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    cols, rows = _size(body, ctx)
+    return web.json_response(render_preview(ctx, _page_arg(ctx, body), cols, rows, _theme_arg(ctx, body)))
+
+
+@require("admin")
+async def theme_preview(request: web.Request) -> web.Response:
+    """A theme (saved by name, or an unsaved document) drawn on the first page, or the page sent."""
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    cols, rows = _size(body, ctx)
+    if "page" not in body:
+        pages = ctx.config_getter().pages
+        body = {**body, "page": next(iter(pages), None) or {"grid": {"cols": 1, "rows": 1},
+                                                             "boxes": [{"widget": "problems", "at": [0, 0, 1, 1]}]}}
+    page = _page_arg(ctx, body)
+    return web.json_response(render_preview(ctx, page, cols, rows, _theme_arg(ctx, body)))
+
+
+# ---- schedules: what every property of a display is, and why ------------------------------------------
+
+
+@require("admin")
+async def schedules_status(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    eng = ctx.schedule_engine
+    if eng is None:  # explaining needs no running loop
+        from ttywall.core.schedules import ScheduleEngine
+
+        eng = ScheduleEngine(ctx.store, ctx.controller, ctx.config_getter, ctx.store.clock)
+    return web.json_response({"timezone": cfg.timezone, "now": ctx.store.clock(),
+                              "displays": [eng.explain(d, ctx.store.clock()) for d in cfg.displays]})
+
+
+# ---- fonts (17.4) ------------------------------------------------------------------------------------
+
+
+# resolutions a pixel size is snapped to when it is within one cell of them (a 67-row console at 8x16 is 1072
+# pixels high on a 1080p panel: the cells do not divide the panel evenly)
+_STANDARD = ((1920, 1080), (1280, 720), (3840, 2160), (2560, 1440), (1600, 900), (1366, 768), (1280, 1024),
+             (1024, 768), (1680, 1050), (1920, 1200), (2560, 1600), (800, 600), (1280, 800))
+
+
+def snap_resolution(pixels: tuple[int, int], cell: tuple[int, int]) -> tuple[int, int]:
+    for w, h in _STANDARD:
+        if 0 <= w - pixels[0] < cell[0] and 0 <= h - pixels[1] < cell[1]:
+            return w, h
+    return pixels
+
+
+def font_options(hello: dict[str, Any], status: dict[str, Any], cols: int | None, rows: int | None) -> dict[str, Any]:
+    """What the Displays page offers for a display: only the fonts the device reported, each with the grid that
+    results at the display's resolution (worked out from the current grid and font)."""
+    current = status.get("font") or hello.get("font") or ""
+    fonts = [f for f in (hello.get("fonts") or []) if isinstance(f, str) and FONT_NAME.match(f)]
+    cols = status.get("cols") or cols
+    rows = status.get("rows") or rows
+    cell = font_cell(current)
+    assumed = cell is None  # a device that has not said which font it runs: the default 8x16 (17.4 table)
+    cell = cell or (8, 16)
+    pixels = snap_resolution((cols * cell[0], rows * cell[1]), cell) if cols and rows else None
+    opts = []
+    for f in fonts:
+        g = grid_for_font(pixels, f) if pixels else None
+        opts.append({"file": f, "cell": list(font_cell(f) or []) or None, "grid": list(g) if g else None})
+    return {"current": current, "options": opts, "pixels": list(pixels) if pixels else None, "assumed": assumed,
+            "can_change": "font" in (hello.get("caps") or [])}
+
+
+def add_routes(app: web.Application, prefix: str) -> None:
+    r = app.router
+    for kind in ("dashboards", "schedules"):
+        r.add_get(f"{prefix}/{kind}", _list(kind))
+    r.add_put(prefix + "/pages/{id}", _put("pages"))
+    r.add_delete(prefix + "/pages/{id}", _delete("pages"))
+    r.add_put(prefix + "/dashboards/{id}", _put("dashboards"))
+    r.add_delete(prefix + "/dashboards/{id}", _delete("dashboards"))
+    r.add_get(prefix + "/themes", themes_list)
+    r.add_put(prefix + "/themes/{id}", _put("themes"))
+    r.add_delete(prefix + "/themes/{id}", _delete("themes"))
+    r.add_put(prefix + "/schedules/{id}", _put("schedules"))
+    r.add_delete(prefix + "/schedules/{id}", _delete("schedules"))
+    r.add_get(prefix + "/schedules/status", schedules_status)
+    r.add_get(prefix + "/widgets", widgets_list)
+    r.add_post(prefix + "/pages/preview", preview)
+    r.add_post(prefix + "/themes/preview", theme_preview)

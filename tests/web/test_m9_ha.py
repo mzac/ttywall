@@ -306,3 +306,29 @@ def test_cli_as_root_acts_as_the_data_directory_owner(tmp_path, monkeypatch):
     assert dropped == [(10001, 10001)]
     entrypoint.cli_as_data_owner([], env={"TTYWALL_DATA_DIR": str(d)})
     assert dropped == [(10001, 10001)] * 2
+
+
+def test_cli_command_is_imported_before_the_switch_to_the_data_owner(monkeypatch):
+    """After the switch the source tree may be unreadable (a checkout under /root): the command's module must
+    already be loaded, or the command dies with ModuleNotFoundError."""
+    import sys
+
+    from ttywall import app, entrypoint
+
+    seen = {}
+
+    def fake_switch(argv, env=None):
+        seen["loaded"] = {m for m in ("ttywall.admin_cli", "ttywall.backup_cli", "ttywall.settings.cli")
+                          if m in sys.modules}
+        raise SystemExit(0)
+
+    monkeypatch.setattr(entrypoint, "cli_as_data_owner", fake_switch)
+    for cmd, mod in (("users", "ttywall.admin_cli"), ("backup", "ttywall.backup_cli"),
+                     ("config", "ttywall.settings.cli")):
+        monkeypatch.delitem(sys.modules, mod, raising=False)
+        seen.clear()
+        try:
+            app.main([cmd, "--help"])
+        except SystemExit:
+            pass
+        assert mod in seen["loaded"], cmd

@@ -32,6 +32,10 @@ def snapshot_data(store: Any) -> dict[str, Any]:
     pages = {o.id: o.doc for o in store.list_objects("pages", only_enabled=True)}
     if pages:
         data["pages"] = pages
+    for kind in ("dashboards", "themes", "schedules"):
+        objs = {o.id: o.doc for o in store.list_objects(kind, only_enabled=True)}
+        if objs:
+            data[kind] = objs
     displays = {o.id: o.doc for o in store.list_objects("display_configs", only_enabled=True)}
     # paired displays (the ``displays`` table) are displays too: the settings object of the same id or name
     # (pages, rotate) applies to them, and a paired display with none gets the defaults
