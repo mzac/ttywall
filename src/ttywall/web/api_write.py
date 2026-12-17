@@ -1,0 +1,797 @@
+"""Configuration writes of the web interface (M10): sources, settings sections, display assignment, YAML
+export/import, history and revert, the text mirror.
+
+Every write goes through the settings store (validated, in one transaction, with history). Rules that apply to ALL
+of them:
+
+* ``TTYWALL_CONFIG_READONLY`` (``ctx.readonly``) and objects/sections of origin ``file`` answer 409
+  ``managed_by_file`` with the reason; nothing is written.
+* Secrets are write-only: they are accepted in a ``secrets`` object (a blank value keeps the stored one), stored
+  encrypted, and never returned, logged or audited with their value.
+* Errors of invalid input are 422 ``invalid`` with a message that never quotes a value.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any, Mapping
+
+import yaml
+from aiohttp import web
+
+from ttywall.config import ConfigError
+from ttywall.settings.store import SECTIONS, LockedError
+from ttywall.web.api_config import source_docs
+from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
+from ttywall.web.context import CTX, redact
+
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt")
+SECTION_SECRETS = {"mqtt": ("password", "username")}  # secret names a section accepts besides its own keys
+MAX_IMPORT_BYTES = 1024 * 1024
+TEST_TIMEOUT = 20.0
+_URL_CREDS = re.compile(r"://[^/@\s]*:[^/@\s]*@")
+_REF_SUFFIXES = ("_file", "_env")
+
+
+# ---- shared helpers ------------------------------------------------------------------
+
+
+def guard_readonly(ctx) -> None:
+    if ctx.readonly:
+        raise ApiError(409, "managed_by_file",
+                       "configuration is read-only (TTYWALL_CONFIG_READONLY): it is managed outside the web interface")
+
+
+def guard_locked(what: str, origin: str | None) -> None:
+    if origin == "file":
+        raise ApiError(409, "managed_by_file", f"{what} is managed by the configuration file: change it there")
+
+
+def _fail(e: Exception) -> ApiError:
+    if isinstance(e, LockedError):
+        return ApiError(409, "managed_by_file", f"{e}: change it in the configuration file")
+    if isinstance(e, KeyError):
+        return ApiError(404, "not_found", "no such object")
+    if isinstance(e, ConfigError):
+        return ApiError(422, "invalid", str(e)[:600])
+    raise e
+
+
+async def _changed(ctx) -> None:
+    """Apply the new configuration now (the server also notices a revision within 2 s)."""
+    fn = getattr(ctx, "reapply", None)
+    if fn is not None:
+        await fn("web")
+
+
+def _audit(ctx, request: web.Request, action: str, target: str | None = None) -> None:
+    ctx.settings.audit(request[PRINCIPAL].actor, action, target, ctx.auth.client_ip(request))
+
+
+def _clean_config(raw: Any, secret_names: set[str]) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ApiError(400, "bad_request", "config must be an object")
+    out: dict[str, Any] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str):
+            raise ApiError(400, "bad_request", "option names are strings")
+        if v is None:
+            continue
+        if k in secret_names:
+            raise ApiError(422, "invalid", f"{k!r} is a secret: send it in 'secrets' (it is stored encrypted)")
+        _no_url_creds(k, v)
+        out[k] = v
+    return out
+
+
+def _no_url_creds(key: str, v: Any) -> None:
+    if isinstance(v, str) and _URL_CREDS.search(v):
+        raise ApiError(422, "invalid", f"option {key!r} contains a password inside a URL: use a secret field instead")
+    if isinstance(v, dict):
+        for k2, v2 in v.items():
+            _no_url_creds(f"{key}.{k2}", v2)
+    elif isinstance(v, list):
+        for v2 in v:
+            _no_url_creds(key, v2)
+
+
+def _secrets_in(body: Mapping[str, Any], allowed: set[str]) -> dict[str, str]:
+    """The secrets to store: blank = keep what is stored. Unknown names are refused."""
+    sec = body.get("secrets") or {}
+    if not isinstance(sec, dict):
+        raise ApiError(400, "bad_request", "secrets must be an object")
+    out: dict[str, str] = {}
+    for k, v in sec.items():
+        if k not in allowed:
+            raise ApiError(422, "invalid", f"{k!r} is not a secret of this object")
+        if v is None or v == "":
+            continue
+        if not isinstance(v, str) or len(v) > 8192:
+            raise ApiError(422, "invalid", f"secret {k!r} must be text of at most 8192 characters")
+        out[k] = v
+    return out
+
+
+def _ref_keys(doc: Mapping[str, Any] | None, legit: set[str]) -> dict[str, Any]:
+    return {k: v for k, v in (doc or {}).items() if isinstance(k, str) and k.endswith(_REF_SUFFIXES) and k not in legit}
+
+
+def _no_new_refs(what: str, new: Mapping[str, Any], old: Mapping[str, Any] | None, legit: set[str]) -> None:
+    """``<x>_file`` / ``<x>_env`` references belong to the bootstrap file (3.9): the web interface keeps the
+    stored ones but cannot add or change one. Otherwise an administrator could point a secret at any file or
+    environment variable of the server (the master key, a Supervisor token) and send it to a host of their
+    choosing with Test."""
+    old_refs = _ref_keys(old, legit)
+    bad = sorted(k for k, v in _ref_keys(new, legit).items() if old_refs.get(k, object()) != v)
+    if bad:
+        raise ApiError(422, "invalid", f"{what}: {', '.join(repr(b[:60]) for b in bad[:5])}: references to files or "
+                                       "environment variables are set in the configuration file, not here; "
+                                       "enter the secret in its write-only field instead")
+
+
+def _plugin_legit(cls) -> set[str]:
+    """Option names ending in ``_file``/``_env`` that are real options (``ca_file``), not secret references."""
+    from ttywall.plugins.base import RUNTIME_OPTIONS
+
+    return set(RUNTIME_OPTIONS) | (set((cls.config_schema or {}).get("properties") or {}) if cls else set())
+
+
+SECTION_LEGIT = {"mqtt": {"ca_file"}}
+
+
+def _keep_refs(old: Mapping[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
+    """``<x>_file`` / ``<x>_env`` references of the stored document survive an edit that does not mention them
+    (the form never shows them; a null in the request removes one)."""
+    if old:
+        for k, v in old.items():
+            if k.endswith(_REF_SUFFIXES) and k not in new:
+                new[k] = v
+    return new
+
+
+def _plugin_cls(ctx, ptype: str):
+    reg = ctx.plugin_registry
+    if reg is not None and ptype in (getattr(reg, "refused", {}) or {}):
+        raise ApiError(422, "invalid", f"plugin type {ptype!r} was refused: {reg.refused[ptype]}")
+    cls = ctx.settings.plugin_class(ptype)
+    if cls is None:
+        raise ApiError(422, "invalid", f"unknown source type {ptype!r}")
+    return cls
+
+
+# ---- sources ------------------------------------------------------------------------------
+
+
+def _row_or_404(ctx, pid: str):
+    row = ctx.settings.get_object("plugins", pid)
+    if row is None:
+        raise ApiError(404, "not_found", "no such source")
+    return row
+
+
+def _source_doc(ctx, pid: str) -> dict[str, Any]:
+    return next(d for d in source_docs(ctx) if d["id"] == pid)
+
+
+@require("admin")
+async def plugin_create(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    body = await read_json(request)
+    pid, ptype = body.get("id"), body.get("type")
+    if not isinstance(pid, str) or not ID_RE.match(pid):
+        raise ApiError(422, "invalid", "id: letters, digits, '-' and '_' (at most 64)")
+    if not isinstance(ptype, str):
+        raise ApiError(422, "invalid", "type is required")
+    cls = _plugin_cls(ctx, ptype)
+    if ctx.settings.get_object("plugins", pid) is not None:
+        raise ApiError(409, "exists", f"a source named {pid!r} exists already")
+    names = set(cls.secrets)
+    doc = _clean_config(body.get("config", {}), names)
+    _no_new_refs(f"source {pid!r}", doc, None, _plugin_legit(cls))
+    doc.pop("id", None), doc.pop("type", None)
+    doc = {"id": pid, "type": ptype, **doc}
+    secrets = _secrets_in(body, names)
+    enabled = body.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ApiError(400, "bad_request", "enabled is true or false")
+    p = request[PRINCIPAL]
+    try:
+        ctx.settings.put_object("plugins", pid, doc, enabled=enabled, actor=p.actor)
+        try:
+            for name, value in secrets.items():
+                ctx.settings.set_secret("plugins", pid, name, value, actor=p.actor)
+        except Exception:
+            ctx.settings.delete_object("plugins", pid, actor=p.actor)
+            raise
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "source_add", pid)
+    await _changed(ctx)
+    return web.json_response(_source_doc(ctx, pid), status=201)
+
+
+@require("admin")
+async def plugin_put(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid = request.match_info["id"]
+    row = _row_or_404(ctx, pid)
+    guard_locked(f"source {pid!r}", row.origin)
+    body = await read_json(request)
+    ptype = str(row.doc.get("type", ""))
+    if "type" in body and body["type"] != ptype:
+        raise ApiError(422, "invalid", "the type of a source cannot change: add a new source")
+    cls = _plugin_cls(ctx, ptype)
+    names = set(cls.secrets)
+    new = _keep_refs(row.doc, _clean_config(body.get("config", {}), names))
+    _no_new_refs(f"source {pid!r}", new, row.doc, _plugin_legit(cls))
+    new.pop("id", None), new.pop("type", None)
+    doc = {"id": pid, "type": ptype, **new}
+    secrets = _secrets_in(body, names)
+    enabled = body["enabled"] if "enabled" in body else row.enabled
+    if not isinstance(enabled, bool):
+        raise ApiError(400, "bad_request", "enabled is true or false")
+    p = request[PRINCIPAL]
+    try:
+        ctx.settings.put_object("plugins", pid, doc, enabled=enabled, actor=p.actor)
+        for name, value in secrets.items():
+            ctx.settings.set_secret("plugins", pid, name, value, actor=p.actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "source_edit", pid)
+    await _changed(ctx)
+    return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def plugin_patch(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid = request.match_info["id"]
+    row = _row_or_404(ctx, pid)
+    guard_locked(f"source {pid!r}", row.origin)
+    body = await read_json(request)
+    if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+        raise ApiError(400, "bad_request", 'send {"enabled": true|false}')
+    try:
+        ctx.settings.set_enabled("plugins", pid, body["enabled"], actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "source_enable" if body["enabled"] else "source_disable", pid)
+    await _changed(ctx)
+    return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def plugin_delete(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid = request.match_info["id"]
+    row = _row_or_404(ctx, pid)
+    guard_locked(f"source {pid!r}", row.origin)
+    try:
+        ctx.settings.delete_object("plugins", pid, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "source_delete", pid)
+    await _changed(ctx)
+    return web.json_response({"deleted": pid})
+
+
+@require("admin")
+async def secret_put(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid, name = request.match_info["id"], request.match_info["name"]
+    row = _row_or_404(ctx, pid)
+    guard_locked(f"source {pid!r}", row.origin)
+    cls = _plugin_cls(ctx, str(row.doc.get("type", "")))
+    if name not in cls.secrets:
+        raise ApiError(404, "not_found", f"{name!r} is not a secret of this source type")
+    body = await read_json(request)
+    value = body.get("value")
+    if not isinstance(value, str) or not value or len(value) > 8192:
+        raise ApiError(422, "invalid", "value must be non-empty text")
+    try:
+        ctx.settings.set_secret("plugins", pid, name, value, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "secret_set", f"plugins/{pid}/{name}")
+    await _changed(ctx)
+    return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def secret_delete(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid, name = request.match_info["id"], request.match_info["name"]
+    row = _row_or_404(ctx, pid)
+    guard_locked(f"source {pid!r}", row.origin)
+    try:
+        ctx.settings.delete_secret("plugins", pid, name, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "secret_delete", f"plugins/{pid}/{name}")
+    await _changed(ctx)
+    return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def plugin_test(request: web.Request) -> web.Response:
+    """Run the plugin's ``test`` once with the stored configuration, or with the form's unsaved one
+    (``config``, ``secrets``, ``type``). Typed secrets are used for this call only. Never changes anything."""
+    from ttywall.config import get_secret
+    from ttywall.core.httpclient import HttpSessions
+    from ttywall.core.scheduler import _secret_values, redact as redact_text
+    from ttywall.plugin_api import AuthError
+    from ttywall.plugins.base import Context
+
+    ctx = request.app[CTX]
+    pid = request.match_info["id"]
+    if not ID_RE.match(pid):
+        raise ApiError(422, "invalid", "bad id")
+    body = await read_json(request) if request.can_read_body else {}
+    row = ctx.settings.get_object("plugins", pid)
+    if row is not None and body.get("type") not in (None, row.doc.get("type")):
+        row = None  # an unsaved source of another type that happens to share the name: never the stored secrets
+    if row is None and not body.get("type"):
+        raise ApiError(404, "not_found", "no such source")
+    if row is None and "config" not in body:
+        raise ApiError(400, "bad_request", "send the unsaved form as config (and type)")
+    ptype = str(row.doc.get("type")) if row is not None else str(body.get("type"))
+    cls = _plugin_cls(ctx, ptype)
+    names = set(cls.secrets)
+    if "config" in body:
+        cfg = _keep_refs(row.doc if row else None, _clean_config(body["config"], names))
+        _no_new_refs(f"source {pid!r}", cfg, row.doc if row else None, _plugin_legit(cls))
+        cfg.pop("id", None), cfg.pop("type", None)
+        doc = {"id": pid, "type": ptype, **cfg}
+    else:
+        doc = dict(row.doc)
+    typed = _secrets_in(body, names)
+    from ttywall.plugins.base import validate_options
+
+    import jsonschema
+
+    try:
+        validate_options(cls, doc)
+    except jsonschema.ValidationError as e:
+        from ttywall.plugins.base import describe_invalid
+
+        return web.json_response({"ok": False, "message": f"invalid option {describe_invalid(e)}"})
+    store_lookup = ctx.settings.secret_lookup("plugins", pid) if row is not None else None
+
+    def lookup(config: Mapping[str, Any], name: str) -> str | None:
+        if name in typed:
+            return typed[name]
+        return store_lookup(config, name) if store_lookup else get_secret(config, name)
+
+    plugin = cls()
+    sessions = HttpSessions()
+    c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
+                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup)
+    secret_values = _secret_values(plugin, doc, lookup)
+    try:
+        try:
+            msg = await asyncio.wait_for(plugin.test(c), TEST_TIMEOUT)
+            out = {"ok": True, "message": redact_text(str(msg), secret_values)[:400]}
+        except NotImplementedError:
+            out = {"ok": False, "supported": False, "message": "this source type has no test"}
+        except asyncio.TimeoutError:
+            out = {"ok": False, "message": f"no answer within {TEST_TIMEOUT:g} s"}
+        except AuthError as e:
+            out = {"ok": False, "message": redact_text("authentication failed: " + str(e), secret_values)[:400]}
+        except Exception as e:  # noqa: BLE001 whatever the plugin raises: the message is redacted
+            out = {"ok": False, "message": redact_text(f"{type(e).__name__}: {e}", secret_values).rstrip(": ")[:400]}
+    finally:
+        await sessions.close()
+    _audit(ctx, request, "source_test", pid)
+    return web.json_response(out)
+
+
+# ---- settings sections ----------------------------------------------------------------------
+
+
+def _section_or_404(name: str) -> str:
+    if name not in WRITABLE_SECTIONS:
+        raise ApiError(404, "not_found", f"no such settings section (writable: {', '.join(WRITABLE_SECTIONS)})")
+    return name
+
+
+@require("admin")
+async def section_put(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    name = _section_or_404(request.match_info["section"])
+    cur = ctx.settings.get_section(name)
+    guard_locked(f"the {name!r} settings", cur[1] if cur else None)
+    body = await read_json(request)
+    if "settings" not in body:
+        raise ApiError(400, "bad_request", 'send {"settings": ..., "secrets": {...}}')
+    doc = body["settings"]
+    if isinstance(doc, dict):
+        doc = {k: v for k, v in doc.items() if v is not None and v != ""}
+        _no_url_creds(name, doc)
+        if name == "mqtt":
+            doc = _keep_refs(cur[0] if cur else None, doc)
+        _no_new_refs(f"the {name!r} settings", doc, cur[0] if cur and isinstance(cur[0], dict) else None,
+                     SECTION_LEGIT.get(name, set()))
+    secrets = _secrets_in(body, set(SECTION_SECRETS.get(name, ())))
+    if "username" in secrets and "username" in doc:
+        raise ApiError(422, "invalid", "give the MQTT user name once: as a plain option or as a secret")
+    p = request[PRINCIPAL]
+    try:
+        ctx.settings.set_section(name, doc, actor=p.actor)
+        for sname, value in secrets.items():
+            ctx.settings.set_secret("settings", name, sname, value, actor=p.actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "settings_edit", name)
+    await _changed(ctx)
+    return web.json_response(section_doc(ctx, name))
+
+
+@require("admin")
+async def section_delete(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    name = _section_or_404(request.match_info["section"])
+    cur = ctx.settings.get_section(name)
+    if cur is None:
+        raise ApiError(404, "not_found", "nothing stored for this section")
+    guard_locked(f"the {name!r} settings", cur[1])
+    try:
+        ctx.settings.delete_section(name, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "settings_reset", name)
+    await _changed(ctx)
+    return web.json_response({"deleted": name})
+
+
+def section_doc(ctx, name: str) -> dict[str, Any]:
+    got = ctx.settings.get_section(name)
+    doc, origin = got if got else (None, None)
+    return {"section": name, "origin": origin, "locked": origin == "file", "settings": redact(doc),
+            "secrets": [{k: s[k] for k in ("name", "set", "updated", "needs_reentry")}
+                        for s in ctx.settings.secret_info("settings", name)]}
+
+
+@require("admin")
+async def section_secret_delete(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    name = _section_or_404(request.match_info["section"])
+    sname = request.match_info["name"]
+    cur = ctx.settings.get_section(name)
+    guard_locked(f"the {name!r} settings", cur[1] if cur else None)
+    try:
+        ctx.settings.delete_secret("settings", name, sname, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "secret_delete", f"settings/{name}/{sname}")
+    await _changed(ctx)
+    return web.json_response(section_doc(ctx, name))
+
+
+@require("control")
+async def flashing_put(request: web.Request) -> web.Response:
+    """The master flash switch (also an MQTT switch): applies now; the stored default is ``problems.flashing``."""
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    if not isinstance(body.get("on"), bool):
+        raise ApiError(400, "bad_request", 'send {"on": true|false}')
+    ctx.controller.set_flashing(body["on"])
+    _audit(ctx, request, "flashing_on" if body["on"] else "flashing_off")
+    return web.json_response({"flashing_enabled": ctx.store.flashing_enabled})
+
+
+# ---- displays: assign (dashboards of a display), text mirror -------------------------------------
+
+
+@require("admin")
+async def display_assign(request: web.Request) -> web.Response:
+    """Which pages a display shows and its rotation: the ``displays.<id>`` settings object."""
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    did = request.match_info["id"]
+    known = {d.id for d in ctx.displays.list()} | set(ctx.config_getter().displays)
+    if did not in known:
+        raise ApiError(404, "not_found", "no such display")
+    cur = ctx.settings.get_object("display_configs", did)
+    guard_locked(f"display {did!r}", cur.origin if cur else None)
+    body = await read_json(request)
+    unknown = set(body) - {"pages", "rotate"}
+    if unknown:
+        raise ApiError(400, "bad_request", 'send "pages" (a list of page names) and/or "rotate" (a duration)')
+    doc = dict(cur.doc) if cur else {}
+    if "pages" in body:
+        pages = body["pages"]
+        if not isinstance(pages, list) or not all(isinstance(x, str) for x in pages):
+            raise ApiError(422, "invalid", "pages must be a list of page names")
+        if pages:
+            doc["pages"] = pages
+        else:
+            doc.pop("pages", None)
+    if "rotate" in body:
+        if body["rotate"] in (None, "", 0):
+            doc.pop("rotate", None)
+        else:
+            doc["rotate"] = body["rotate"]
+    try:
+        ctx.settings.put_object("display_configs", did, doc, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "display_assign", did)
+    await _changed(ctx)
+    return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0)})
+
+
+def grid_runs(grid) -> list[list[list[Any]]]:
+    """The cells of a grid as rows of styled text runs ``[text, fg, bg, bold]`` (what the browser shows in a <pre>)."""
+    rows = []
+    cols = grid.cols
+    for y in range(grid.rows):
+        runs: list[list[Any]] = []
+        for x in range(cols):
+            i = y * cols + x
+            cp = grid.cp[i]
+            ch = chr(cp) if cp >= 32 and cp != 0x7F and not 0x80 <= cp < 0xA0 else " "
+            style = (grid.fg[i], grid.bg[i], bool(grid.attrs[i] & 1))
+            if runs and (runs[-1][1], runs[-1][2], runs[-1][3]) == style:
+                runs[-1][0] += ch
+            else:
+                runs.append([ch, *style])
+        rows.append(runs)
+    return rows
+
+
+@require("read")
+async def display_screen(request: web.Request) -> web.Response:
+    """Text mirror: the cells the device shows right now (the viewer's last frame), as styled runs."""
+    ctx = request.app[CTX]
+    did = request.match_info["id"]
+    cfg = ctx.config_getter()
+    if did not in cfg.displays and ctx.displays.get(did) is None:
+        raise ApiError(404, "not_found", "no such display")
+    v = ctx.registry.get(did) if ctx.registry is not None else None
+    grid = getattr(v, "last_grid", None) if v is not None else None
+    if v is None or grid is None:
+        return web.json_response({"id": did, "connected": v is not None, "cols": None, "rows": None, "lines": [],
+                                  "page": getattr(v, "page", None)})
+    return web.json_response({"id": did, "connected": True, "cols": grid.cols, "rows": grid.rows,
+                              "page": getattr(v, "page", None), "screen_on": bool(getattr(v, "screen_on", True)),
+                              "lines": grid_runs(grid)})
+
+
+# ---- YAML export, import, history ------------------------------------------------------------------
+
+
+def _placeholder_names(ctx, doc: dict[str, Any]) -> list[str]:
+    """Plugin secret placeholders (``<name>_file: /secrets/<id>/<name>``) an export carries."""
+    out = []
+    for p in doc.get("plugins", []):
+        for name in ctx.settings.plugin_secret_names(str(p.get("type", ""))):
+            if p.get(f"{name}_file") == f"/secrets/{p.get('id')}/{name}":
+                out.append(f"plugins/{p.get('id')}/{name}")
+    for sec in SECTIONS:
+        d = doc.get(sec)
+        if isinstance(d, dict):
+            out += [f"{sec}/{k[:-5]}" for k, v in d.items() if k.endswith("_file") and v == f"/secrets/{sec}/{k[:-5]}"]
+    return out
+
+
+def _drop_references(doc: dict[str, Any]) -> list[str]:
+    """Remove ``<x>_file`` / ``<x>_env`` references other than the export's own placeholders; names only are reported."""
+    out = []
+    for owner, d in [(f"plugins/{p.get('id')}", p) for p in doc.get("plugins", [])] + \
+            [(s, doc[s]) for s in SECTIONS if isinstance(doc.get(s), dict)]:
+        oid = owner.split("/", 1)[-1]
+        for k in [k for k in d if k.endswith(_REF_SUFFIXES)]:
+            if k.endswith("_file") and d[k] == f"/secrets/{oid}/{k[:-5]}":
+                continue
+            out.append(f"{owner}: {k}")
+            del d[k]
+    return out
+
+
+@require("admin")
+async def config_export(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    doc = await asyncio.to_thread(ctx.settings.export)
+    need = _placeholder_names(ctx, doc)
+    omitted = _drop_references(doc)
+    head = ("# ttywall configuration export. Secrets are never exported.\n"
+            "# Each '<name>_file: /secrets/...' below stands for a stored secret: after an import the secret is\n"
+            "# marked for re-entry (Sources page), or give the file at that path.\n")
+    if need:
+        head += "# Secrets to re-enter: " + ", ".join(need) + "\n"
+    if omitted:
+        head += ("# Not exported (they point to files or environment variables of this machine; set them again where "
+                 "this is loaded): " + ", ".join(omitted) + "\n")
+    text = head + yaml.safe_dump(doc, sort_keys=False, default_flow_style=False, allow_unicode=True)
+    _audit(ctx, request, "config_export")
+    return web.Response(text=text, content_type="text/yaml", charset="utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="ttywall-config.yaml"'})
+
+
+def _strip_placeholders(ctx, data: dict[str, Any]) -> list[str]:
+    """Drop the export's secret placeholders (they point to files that do not exist here) and return the secrets
+    that need re-entry."""
+    marked = []
+    for p in data.get("plugins", []) if isinstance(data.get("plugins"), list) else []:
+        if not isinstance(p, dict):
+            continue
+        for name in ctx.settings.plugin_secret_names(str(p.get("type", ""))):
+            if p.get(f"{name}_file") == f"/secrets/{p.get('id')}/{name}":
+                del p[f"{name}_file"]
+                marked.append(f"plugins/{p.get('id')}/{name}")
+    for sec in SECTIONS:
+        d = data.get(sec)
+        if isinstance(d, dict):
+            for k in [k for k, v in d.items() if k.endswith("_file") and v == f"/secrets/{sec}/{k[:-5]}"]:
+                del d[k]
+                marked.append(f"{sec}/{k[:-5]}")
+    return marked
+
+
+def _import_refs_unchanged(ctx, data: dict[str, Any]) -> None:
+    """An import through the web interface may not add or change ``<x>_file`` / ``<x>_env`` references (see
+    :func:`_no_new_refs`); the ones already stored may be repeated."""
+    plugins = data.get("plugins")
+    for p in plugins if isinstance(plugins, list) else []:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str):
+            continue
+        cls = ctx.settings.plugin_class(str(p.get("type", "")))
+        legit = _plugin_legit(cls)
+        row = ctx.settings.get_object("plugins", p["id"])
+        _no_new_refs(f"source {p['id']!r}", p, row.doc if row else None, legit)
+    for sec in SECTIONS:
+        d = data.get(sec)
+        if isinstance(d, dict):
+            cur = ctx.settings.get_section(sec)
+            _no_new_refs(f"section {sec}", d, cur[0] if cur and isinstance(cur[0], dict) else None,
+                         SECTION_LEGIT.get(sec, set()))
+
+
+def _truthy(v: Any) -> bool:
+    return v is True or (isinstance(v, str) and v.lower() in ("1", "true", "yes", "on"))
+
+
+@require("admin")
+async def config_import(request: web.Request) -> web.Response:
+    """Body: JSON ``{"yaml": "...", "replace": bool, "dry_run": bool}`` or raw YAML with ``?dry_run=1&replace=1``."""
+    ctx = request.app[CTX]
+    if "json" in request.content_type:
+        body = await read_json(request)
+        text, replace, dry = body.get("yaml"), _truthy(body.get("replace")), _truthy(body.get("dry_run"))
+        if not isinstance(text, str):
+            raise ApiError(400, "bad_request", 'send {"yaml": "<document>", "dry_run": true|false, "replace": ...}')
+    else:
+        raw = await request.read()
+        text = raw.decode("utf-8", "replace")
+        replace, dry = _truthy(request.query.get("replace")), _truthy(request.query.get("dry_run"))
+    if len(text.encode()) > MAX_IMPORT_BYTES:
+        raise ApiError(413, "too_large", "the document is larger than 1 MiB")
+    if not dry:
+        guard_readonly(ctx)
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" (line {mark.line + 1})" if mark else ""
+        raise ApiError(400, "bad_yaml", f"the document is not valid YAML{where}") from None
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ApiError(400, "bad_yaml", "the document must be a YAML mapping")
+    # a document may carry more than the store holds (server:, plugin_dirs:): those are process settings
+    ignored = [k for k in ("server", "plugin_dirs", "timezone") if k in data]
+    for k in ignored:
+        del data[k]
+    reentry = _strip_placeholders(ctx, data)
+    _import_refs_unchanged(ctx, data)
+    p = request[PRINCIPAL]
+    try:
+        rep = await asyncio.to_thread(lambda: ctx.settings.import_document(
+            data, replace=replace, actor=p.actor, dry_run=dry))
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    if not dry:
+        _audit(ctx, request, "config_import", f"{len(rep.added)} added, {len(rep.updated)} updated, "
+                                              f"{len(rep.removed)} removed")
+        await _changed(ctx)
+    return web.json_response({"dry_run": dry, "added": rep.added, "updated": rep.updated, "removed": rep.removed,
+                              "skipped_managed_by_file": rep.skipped, "diff": rep.diff, "ignored": ignored,
+                              "reenter_secrets": reentry})
+
+
+@require("admin")
+async def history_one(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    try:
+        rev = int(request.match_info["rev"])
+    except ValueError:
+        raise ApiError(404, "not_found", "no such revision") from None
+    snap = ctx.settings.history_snapshot(rev)
+    if snap is None:
+        raise ApiError(404, "not_found", "no such revision (old revisions are trimmed)")
+    return web.json_response({"revision": rev, "snapshot": redact(snap)})
+
+
+@require("admin")
+async def history_revert(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    try:
+        rev = int(request.match_info["rev"])
+    except ValueError:
+        raise ApiError(404, "not_found", "no such revision") from None
+    body = await read_json(request) if request.can_read_body else {}
+    dry = _truthy(body.get("dry_run"))
+    if not dry:
+        guard_readonly(ctx)
+    p = request[PRINCIPAL]
+    try:
+        rep = await asyncio.to_thread(lambda: ctx.settings.revert(rev, actor=p.actor, dry_run=dry))
+    except (ConfigError, LockedError, KeyError) as e:
+        if isinstance(e, KeyError):
+            raise ApiError(404, "not_found", "no such revision (old revisions are trimmed)") from None
+        raise _fail(e) from None
+    if not dry:
+        _audit(ctx, request, "config_revert", str(rev))
+        await _changed(ctx)
+    return web.json_response({"dry_run": dry, "revision": rev, "added": rep.added, "updated": rep.updated,
+                              "removed": rep.removed, "skipped_managed_by_file": rep.skipped, "diff": rep.diff})
+
+
+USER_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+
+
+@require("admin")
+async def user_create(request: web.Request) -> web.Response:
+    """A local user (the way to people who sign in on the direct port, notably in Home Assistant app mode,
+    where there is no first-run account)."""
+    from ttywall.web import passwords
+
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    name, pw, role = body.get("name"), body.get("password"), body.get("role", "viewer")
+    if not isinstance(name, str) or not USER_RE.match(name):
+        raise ApiError(422, "invalid", "name: 1-64 letters, digits and . _ @ -")
+    if role not in ("admin", "viewer"):
+        raise ApiError(422, "invalid", "role: admin or viewer")
+    if not isinstance(pw, str) or not (passwords.MIN_LENGTH <= len(pw) <= passwords.MAX_LENGTH):
+        raise ApiError(422, "weak_password", f"the password needs at least {passwords.MIN_LENGTH} characters")
+    if ctx.auth.user_by_name(name) is not None:
+        raise ApiError(409, "exists", "a user with this name exists")
+    h = await ctx.auth._hash(pw)
+    ctx.settings.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) VALUES (?,?,?,0,?)",
+                            (name, h, role, ctx.auth.clock()))
+    _audit(ctx, request, "user_created", name)
+    return web.json_response({"ok": True, "name": name, "role": role}, status=201)
+
+
+def add_routes(app: web.Application, prefix: str) -> None:
+    r = app.router
+    r.add_post(prefix + "/users", user_create)
+    r.add_post(prefix + "/plugins", plugin_create)
+    r.add_put(prefix + "/plugins/{id}", plugin_put)
+    r.add_patch(prefix + "/plugins/{id}", plugin_patch)
+    r.add_delete(prefix + "/plugins/{id}", plugin_delete)
+    r.add_post(prefix + "/plugins/{id}/test", plugin_test)
+    r.add_put(prefix + "/plugins/{id}/secrets/{name}", secret_put)
+    r.add_delete(prefix + "/plugins/{id}/secrets/{name}", secret_delete)
+    r.add_put(prefix + "/settings/{section}", section_put)
+    r.add_delete(prefix + "/settings/{section}", section_delete)
+    r.add_delete(prefix + "/settings/{section}/secrets/{name}", section_secret_delete)
+    r.add_put(prefix + "/flashing", flashing_put)
+    r.add_put(prefix + "/displays/{id}/assignment", display_assign)
+    r.add_get(prefix + "/displays/{id}/screen", display_screen)
+    r.add_get(prefix + "/config/export", config_export)
+    r.add_post(prefix + "/config/import", config_import)
+    r.add_get(prefix + "/config/history/{rev}", history_one)
+    r.add_post(prefix + "/config/history/{rev}/revert", history_revert)

@@ -8,6 +8,14 @@
   <table><thead><tr>{% for h in s.table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
   <tbody>{% for row in s.table.rows %}<tr>{% for c in row %}<td>{{ c if c is not none else "-" }}</td>{% endfor %}</tr>
   {% else %}<tr><td colspan="{{ s.table.head|length }}" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
+  {% elif s.user_form is defined %}
+  <form id="user-form">
+    <label>Name <input id="nu-name" autocomplete="off" required maxlength="64"></label>
+    <label>Password <input id="nu-password" type="password" autocomplete="new-password" required minlength="10"></label>
+    <label>Role <select id="nu-role" aria-label="role"><option>viewer</option><option>admin</option></select></label>
+    <p class="error" id="form-error" role="alert"></p>
+    <button type="submit">Add user</button>
+  </form>
   {% else %}
   <pre class="doc">{{ s.doc|pretty }}</pre>
   {% endif %}

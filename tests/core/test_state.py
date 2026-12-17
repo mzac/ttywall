@@ -175,8 +175,8 @@ def test_mute(clock):
     assert not s.is_muted
 
 
-def test_mute_max_breakthrough(clock):
-    s = Store(clock=clock, policy=ProblemsPolicy(mute_max=120))
+def test_mute_breakthrough(clock):
+    s = Store(clock=clock, policy=ProblemsPolicy(mute_break=120))
     s.mute(30)
     clock.advance(10)
     pub(s, "a", mk("c", Severity.CRIT))

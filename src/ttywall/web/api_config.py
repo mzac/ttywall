@@ -17,8 +17,9 @@ from aiohttp import web
 
 from ttywall import __version__
 from ttywall.plugin_api import API_VERSION
+from ttywall.plugins.base import Plugin as _Base
 from ttywall.web.auth import PRINCIPAL, ApiError, require  # noqa: F401
-from ttywall.web.context import CTX, redact
+from ttywall.web.context import CTX, redact, redact_urls
 
 PAGE_LIMIT = 200
 
@@ -42,6 +43,7 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
                     "config_schema": getattr(cls, "config_schema", {}),
                     "secrets": dict(getattr(cls, "secrets", {}) or {}),
                     "default_interval": getattr(cls, "default_interval", None),
+                    "has_test": getattr(cls, "test", None) is not getattr(_Base, "test", None),
                     "widgets": sorted(getattr(cls, "widgets", {}) or {})})
     return out
 
@@ -56,6 +58,23 @@ def _hidden_for(ctx, ptype: str) -> frozenset[str]:
         return frozenset()
 
 
+_REFS = ("_file", "_env")
+
+
+def _plain_options(doc: dict, secrets: frozenset[str]) -> tuple[dict, dict]:
+    """(the editable options, the secret references): ``id``, ``type``, the secrets and every
+    ``<x>_file`` / ``<x>_env`` are not options a form edits; URLs lose any credentials."""
+    opts, refs = {}, {}
+    for k, v in doc.items():
+        if k in ("id", "type") or k in secrets:
+            continue
+        if k.endswith(_REFS):
+            refs[k.rsplit("_", 1)[0]] = k.rsplit("_", 1)[1]
+            continue
+        opts[k] = redact_urls(v)
+    return opts, refs
+
+
 def source_docs(ctx) -> list[dict[str, Any]]:
     secrets = ctx.settings.secret_info("plugins")
     out = []
@@ -63,9 +82,15 @@ def source_docs(ctx) -> list[dict[str, Any]]:
         doc = row.doc if isinstance(row.doc, dict) else {}
         ptype = str(doc.get("type", ""))
         v = ctx.store.view(row.id) if row.id in ctx.store.source_ids() else None
+        hidden = _hidden_for(ctx, ptype)
+        opts, refs = _plain_options(doc, hidden)
+        stored = {s["name"] for s in secrets if s["owner"] == row.id}
         out.append({
             "id": row.id, "type": ptype, "enabled": row.enabled, "origin": row.origin, "locked": row.locked,
-            "config": redact(doc, _hidden_for(ctx, ptype)),
+            "locked_reason": "managed by the configuration file" if row.locked else None,
+            "config": redact(doc, hidden),
+            "options": opts, "secret_refs": refs,
+            "secrets_missing": sorted(n for n in hidden if n not in stored and n not in refs),
             "secrets": [{k: s[k] for k in ("name", "set", "updated", "needs_reentry")}
                         for s in secrets if s["owner"] == row.id],
             "state": v.status.state.value if v else None,

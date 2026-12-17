@@ -172,6 +172,22 @@ def draw_big_text(canvas: Canvas, text: str, fg: int = W.C_WHITE) -> None:
                     canvas.fill(x0 + ci * 4 * sx + c * sx, y0 + r * sy, sx, sy, full, fg)
 
 
+class _QuietStore:
+    """The store as one display sees it when that display never flashes: nothing flashes."""
+
+    def __init__(self, store: Store) -> None:
+        self._store = store
+
+    def __getattr__(self, name: str):
+        return getattr(self._store, name)
+
+    def is_flashing(self, problem: Problem) -> bool:
+        return False
+
+    def screen_flash(self) -> bool:
+        return False
+
+
 def render_page(
     store: Store,
     page_name: str,
@@ -185,10 +201,13 @@ def render_page(
     root = Canvas(grid, glyphs=profile.glyphs)
     if cols <= 0 or rows <= 0:
         return grid
-    flash = phase if store.screen_flash() else None
+    if header_info.no_flash:
+        store = _QuietStore(store)  # type: ignore[assignment]
+    flash = phase if store.screen_flash() and header_info.screen_signal != "none" else None
     W.draw_header(root.sub(0, 0, cols, 1), store, header_info, flash)
     if rows >= 2:
-        W.draw_footer(root.sub(0, rows - 1, cols, 1), store, header_info, cols, rows, flash)
+        footer_flash = flash if header_info.screen_signal == "border" else None
+        W.draw_footer(root.sub(0, rows - 1, cols, 1), store, header_info, cols, rows, footer_flash)
     area = root.sub(0, 1, cols, max(0, rows - 2))
     if area.h <= 0:
         return grid

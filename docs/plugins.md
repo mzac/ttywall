@@ -69,9 +69,15 @@ class Context:
 ```
 <!-- END GENERATED:signatures -->
 
-A plugin may also import the standard library and `aiohttp` (for types and for `ws_connect`), nothing else;
-`plugin-check` fails any other import. No new dependency without asking. (Built-ins may also use the internal
+A plugin may also import the standard library and `aiohttp` (for types, `ws_connect`, `ClientTimeout`,
+`encode_basic_auth`), nothing else; `plugin-check` fails any other import. No new dependency without asking. (Built-ins may also use the internal
 `ttywall.plugins._common` and PyYAML, which ttywall already depends on.)
+
+**Subprocesses.** `plugin-check` rejects `import subprocess` (and `threading`, `socket`). A source that is only
+reachable through a command line tool (the `talos` plugin runs `talosctl`) uses `asyncio.create_subprocess_exec`
+(never a shell, never `shell=True`): pass a fixed argument vector, give it an empty environment, no stdin and a timeout,
+kill it on timeout or cancellation, and check the vector against an allow-list immediately before the call (see
+`plugins/talos.py`, `check_argv`, and its test that rejects every other command). Say so in the docs page.
 
 ## 3. The plugin class
 
@@ -143,7 +149,7 @@ User rules (ignore, cap, raise, rename, `for:`) are applied by ttywall after the
 | `ctx.interval` | Seconds between polls (the configured `interval`, else `default_interval`). For streams: the keep-alive period. |
 | `ctx.secret(name, required=False)` | The secret's value **at call time**. See section 8. |
 | `ctx.value(name, default)` | A non-secret option that may also come from `<name>_file` / `<name>_env`. |
-| `ctx.http(**options)` | The source's shared `aiohttp.ClientSession`. Options `verify`, `ca_file`, `fingerprint`, `timeout` (call arguments first, then the instance's config). One session per source, **at most 4 concurrent connections**, request metrics, credentials redacted in error text. Never create your own session, never close this one. Use `session.get(...)` as `async with`. For long streams pass a per-request `timeout=aiohttp.ClientTimeout(total=None, sock_read=...)`; `session.ws_connect(...)` works. |
+| `ctx.http(**options)` | The source's shared `aiohttp.ClientSession` (`.get(...)`, `.request("POST", ...)`, `.ws_connect(...)`). Options `verify`, `ca_file`, `fingerprint`, `timeout` (call arguments first, then the instance's config). One session per source, **at most 4 concurrent connections**, request metrics, credentials redacted in error text. Never create your own session, never close this one. Use `session.get(...)` as `async with`. For long streams pass a per-request `timeout=aiohttp.ClientTimeout(total=None, sock_read=...)`; `session.ws_connect(...)` works. |
 | `ctx.publish(snapshot)` | Publish. Cheap; a stream may call it often, but see section 7. |
 | `ctx.set_status(state, error=None)` | `"fresh"` (keep-alive), `"stale"`, `"failed"`, `"auth_failed"`. The error text is redacted but must not hold secrets anyway. |
 | `ctx.logger` | A logger that carries the instance id. Never log request headers, bodies or secret values. |
@@ -162,6 +168,12 @@ fresh is worse than an honest "STALE 3m".
 In every case the previous items stay on screen, marked with the age of the data, and one synthetic `unknown`
 problem per source appears. Messages must not contain secrets; the runtime also strips anything that looks like a
 URL credential, `Authorization` header or a known secret value, as a second line of defence.
+
+**One legitimate exception: a documented grace period.** Some sources time out under normal load (the UniFi gateway). A
+plugin may swallow *transport* failures (timeouts, resets, 5xx) for a stated number of seconds, keep publishing the previous
+picture and the keep-alive, and raise once the grace is exceeded (`unifi`: 180 s, option `unreachable_after`). It must
+raise at once for credentials, malformed answers, an unknown object and certificate mismatches, and state the grace in
+its docs page.
 
 Raise `AuthError` for HTTP 401/403 (and for a WebSocket auth rejection). A 403 on one resource is usually a
 missing permission: say which ("check the ClusterRole"). A malformed answer is `ValueError`, never an empty
@@ -291,7 +303,9 @@ list of all sources. Many plugins also offer their own `problems` widget for the
 There are no `table`/`spark`/`bar` helpers in the public API yet: the built-in plugins share
 `ttywall/plugins/_common.py` (a copy of what you need is in the template widget; copy from there).
 
-Golden frames: render each widget at 40x8 and 80x24 in the `linux` and `xterm` profiles (and one realistic large
+Golden frames (`check_golden(name, widget, view)`; the file is `tests/plugins/golden/<plugin>_<widget>.txt` and the
+check requires that name): the first run of a new test fails on purpose after writing the file; review it, then run again
+(or use `UPDATE_GOLDEN=1`). Render each widget at 40x8 and 80x24 in the `linux` and `xterm` profiles (and one realistic large
 size) into a text file with the foreground colours, commit it, and compare in the test. Regenerate with
 `UPDATE_GOLDEN=1` only after looking at the diff. `tests/plugins/harness.py` has `check_golden`.
 
@@ -311,8 +325,13 @@ Be a polite client; many home-lab APIs are small devices.
 ## 12. Read-only
 
 A plugin only reads. No write, acknowledge, restart or configuration call to the source, ever. Where a source
-needs a POST for a query or an event subscription, or a WebSocket command that returns data, say so in the
-plugin's docs page, and let the fake server in the tests fail on anything else (see `violations` in the fakes).
+needs a POST for a query, an OAuth token exchange or an event subscription (Icinga `POST /v1/events`, Tailscale
+`POST /api/v2/oauth/token`), or a WebSocket command that returns data, say so in the plugin's docs page, and let the
+fake server in the tests fail on anything else (see `violations` in the fakes; `tests/plugins/fakes/base.py` has an
+`allowed(method, path)` hook for exactly that). `plugin-check` flags every `.post()`, `.put()`, `.patch()` and `.delete()`
+call and has **no allowance for a documented read-only POST**: write it as `session.request("POST", url, ...)`, which is
+honest (the docs page and the fake's allow-list carry the justification) and passes the scan. Do not pass `auth=` to
+aiohttp (deprecated): send `{"Authorization": aiohttp.encode_basic_auth(user, password)}` as a header.
 The Home Assistant plugin's only service call is `weather.get_forecasts`, which changes nothing. ttywall's own
 writes are its own acknowledgements, mute state and MQTT topics, none of which a plugin touches.
 
@@ -329,7 +348,16 @@ asserts none); the secret-leak check; golden frames of every widget. `examples/p
 shows each one in under 150 lines; `tests/plugins/harness.py` is a reusable `Context` wired to the real shared
 HTTP sessions.
 
-Drive time with an injected clock (`Plugin.__init__(now=...)`) instead of sleeping.
+Drive time with an injected clock (`Plugin.__init__(now=...)`, and a second `mono=` for a stream that also measures
+outages) instead of sleeping: `tests/plugins/s2_helpers.py` has `Clock` (manual) and `OffsetClock` (real time plus a
+jump, for loops whose keep-alive must keep flowing).
+
+The first-use claims of the acceptance test ("wrong credentials show *auth failed*, an unreachable source shows
+STALE/FAILED with its age") are about the whole chain, not just your `poll`: run the plugin type once through the real
+`Scheduler` and `Store` and look at `store.view(id).status.state` and `.age`. `tests/plugins/s2_helpers.py::scheduled`
+does it in a few lines (secrets as `<name>_env` references; back-off sleeps parked so the failure stays visible).
+`tests/plugins/fakes/base.py` is a base class for fake servers (ephemeral port, request log, `violations`, in-flight
+counter) with an optional TLS listener (`self_signed`) for testing `ca_file` pinning.
 
 ## 14. Versioning
 
@@ -352,6 +380,10 @@ Things a plugin author will notice; they are tracked, not hidden.
 - The public API has no `table`, `kv`, `bar` or `spark` helper and no named theme colours; built-ins use
   `plugins/_common.py`, which is internal.
 - `Context.config` holds only stored options: apply defaults yourself.
+- A credential that is a **file for another program** (a talosconfig, a kubeconfig) is not a secret option: declare a
+  path option (`talosconfig_path`), do not read the file, and state in the docs page that the file is the credential.
+  `ctx.secret("x_file")` would hand you the file's content, which a subprocess cannot use.
+- `plugin-check` rejects `import subprocess` even for a real need; use `asyncio.create_subprocess_exec` (section 2).
 - External plugin types (`exec`, `http_snapshot`) and `docs/snapshot.schema.json` are planned, not built.
 
 ## 16. The checklist ("done")
@@ -367,6 +399,11 @@ Things a plugin author will notice; they are tracked, not hidden.
    no write calls) pass (automated).
 4. Each widget has golden frames at 40x8 and 80x24, `linux` and `xterm` (automated).
 5. `docs/plugins/<name>.md` exists with the generated options table, the account to create at the source and what
-   counts as a problem (automated for existence and table, human for the content).
+   counts as a problem (automated for existence and table, human for the content). Put an empty
+   `<!-- BEGIN GENERATED:options -->` / `<!-- END GENERATED:options -->` pair in the page and run
+   `scripts/plugin-check --write-docs` to fill it; the check fails without the markers, and the section headings
+   must contain the words *account* (or role, permission) and *problem*.
 6. The request rate is stated and reasonable; streams send keep-alives (human).
-7. Registered as a built-in or as an entry point (automated).
+7. Registered as a built-in or as an entry point (automated). In this repository do **both** (the `BUILTIN_PLUGINS`
+   table in `plugins/base.py` and a line in `[project.entry-points."ttywall.plugins"]`): the check reports PASS when only
+   the table entry exists.

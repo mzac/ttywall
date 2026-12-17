@@ -128,6 +128,8 @@ class Database:
                     f"the database {self.path!r} has schema version {v}, but this ttywall only knows up to "
                     f"{SCHEMA_VERSION}. It was written by a newer ttywall: upgrade, or restore a backup."
                 )
+            if 0 < v < SCHEMA_VERSION and self.path != ":memory:":
+                self._pre_migration_backup(v)
             for step in range(v, SCHEMA_VERSION):
                 self._conn.execute("BEGIN IMMEDIATE")
                 try:
@@ -139,6 +141,23 @@ class Database:
                     self._conn.execute("ROLLBACK")
                     raise
                 log.info("settings database migrated to schema %d", step + 1)
+
+    def _pre_migration_backup(self, v: int) -> None:
+        """16.2: a database-only backup in ``<data dir>/backups`` before the schema changes. If it cannot be made
+        the migration does not run (the database stays as it was)."""
+        from ttywall.settings import backup
+
+        try:
+            backup.pre_migration(self, v)
+        except Exception as e:  # noqa: BLE001
+            self._conn.close()
+            raise StoreUnusable(f"cannot make the backup before migrating the database from schema {v} "
+                                f"({type(e).__name__}); nothing was changed") from None
+
+    def snapshot_to(self, dest: sqlite3.Connection) -> None:
+        """A consistent copy of the whole database into ``dest`` (SQLite's online backup API)."""
+        with self._lock:
+            self._conn.backup(dest)
 
     # ---- access -------------------------------------------------------------------
 

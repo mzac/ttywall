@@ -16,6 +16,7 @@ from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_w
 from ttywall.transport.pairing import WINDOW_SECONDS
 from ttywall.web import clientpack
 from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json, require
+from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate")
@@ -77,6 +78,7 @@ async def displays(request: web.Request) -> web.Response:
 async def display_create(request: web.Request) -> web.Response:
     """The alternative to pairing: make a display and its key, shown once, to paste into the installer."""
     ctx, p = request.app[CTX], request[PRINCIPAL]
+    guard_readonly(ctx)
     body = await read_json(request)
     row, key = ctx.displays.create(body.get("name"), actor=p.actor)
     return web.json_response({"display": row.public(), "api_key": key}, status=201)
@@ -100,6 +102,7 @@ async def display_one(request: web.Request) -> web.Response:
 @require("admin")
 async def display_patch(request: web.Request) -> web.Response:
     ctx, p = request.app[CTX], request[PRINCIPAL]
+    guard_readonly(ctx)
     row = _row(ctx, request)
     body = await read_json(request)
     unknown = set(body) - {"name", "enabled"}
@@ -120,6 +123,7 @@ async def display_patch(request: web.Request) -> web.Response:
 @require("admin")
 async def display_delete(request: web.Request) -> web.Response:
     ctx, p = request.app[CTX], request[PRINCIPAL]
+    guard_readonly(ctx)
     row = _row(ctx, request)
     ctx.displays.delete(row.id, actor=p.actor)
     ctx.hub.close_display(row.id, CLOSE_REVOKED, "key revoked")

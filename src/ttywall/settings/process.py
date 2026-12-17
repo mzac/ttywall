@@ -23,13 +23,16 @@ class ProcessSettings:
     config_path: str | None = None
     server: dict[str, Any] = field(default_factory=dict)  # the file's server: block, env applied
     plugin_dirs: tuple[str, ...] = ()
-    readonly: bool = False  # TTYWALL_CONFIG_READONLY: enforced by the web interface (M7)
+    readonly: bool = False  # TTYWALL_CONFIG_READONLY: enforced on every configuration write of the web interface (M10)
     legacy_state_file: str | None = None  # server.state_file: imported once, then renamed
     # Read here so that M7/M8 (web, display API) only consume them. None = variable not set.
     https_listen: str | None = None  # TTYWALL_HTTPS_LISTEN ("" disables)
     tls_cert_file: str | None = None  # TTYWALL_TLS_CERT_FILE
     tls_key_file: str | None = None  # TTYWALL_TLS_KEY_FILE
     trusted_proxies: tuple[str, ...] = ()  # TTYWALL_TRUSTED_PROXIES (CIDRs) or server.trusted_proxies
+    # TTYWALL_ALLOWED_HOSTS (comma/space list of host names): while the default administrator password is unchanged,
+    # sign-in is accepted only for an IP literal, localhost or one of these (DNS rebinding on a fresh install)
+    allowed_hosts: tuple[str, ...] = ()
     admin_password_file: str | None = None  # TTYWALL_ADMIN_PASSWORD_FILE
     # TTYWALL_ADMIN_PASSWORD: a secret, so never in repr()/logs
     admin_password: str | None = field(default=None, repr=False)
@@ -99,6 +102,7 @@ def process_settings(data: Mapping[str, Any] | None, config_path: str | None,
     proxies = env.get("TTYWALL_TRUSTED_PROXIES")
     trusted = ([p for p in proxies.replace(",", " ").split() if p] if proxies is not None
                else list(server.get("trusted_proxies", ())))
+    hosts = tuple(h.lower().rstrip(".") for h in env.get("TTYWALL_ALLOWED_HOSTS", "").replace(",", " ").split() if h)
     https = env.get("TTYWALL_HTTPS_LISTEN")
     if https is None and isinstance(server.get("https"), Mapping):
         https = server["https"].get("listen")
@@ -115,6 +119,7 @@ def process_settings(data: Mapping[str, Any] | None, config_path: str | None,
         tls_cert_file=env.get("TTYWALL_TLS_CERT_FILE") or None,
         tls_key_file=env.get("TTYWALL_TLS_KEY_FILE") or None,
         trusted_proxies=tuple(trusted),
+        allowed_hosts=hosts,
         admin_password_file=env.get("TTYWALL_ADMIN_PASSWORD_FILE") or None,
         admin_password=env.get("TTYWALL_ADMIN_PASSWORD") or None,
         ha_mode=(env.get("TTYWALL_HA_MODE") or "auto").lower(),

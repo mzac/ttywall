@@ -3,6 +3,7 @@
 <h1>Displays</h1>
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
+<script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign}|tojson }}</script>
 <section>
 <h2>Displays</h2>
 <table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th></th></tr></thead>
@@ -14,7 +15,10 @@
 <td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
 <td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
 <td>{% if d.paired %}
+<button type="button" class="act" data-act="mirror">Mirror</button>
 <button type="button" class="act" data-act="identify">Identify</button>
+<button type="button" class="act cfg" data-act="rename"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Rename</button>
+<button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% endif %}>Assign</button>
 <button type="button" class="act" data-act="reconnect">Reconnect</button>
 <button type="button" class="act" data-act="rotate">Rotate key</button>
 <button type="button" class="act" data-act="revoke">Revoke</button>
@@ -22,6 +26,20 @@
 <button type="button" class="act" data-act="delete">Delete</button>
 {% endif %}</td></tr>
 {% else %}<tr><td colspan="10" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
+</section>
+
+<section id="assign-box" hidden>
+<h2 id="assign-title">Assign</h2>
+<form id="assign-form" novalidate>
+<div id="assign-pages" class="checks"></div>
+<label>Rotate through the pages every (seconds, empty = only on command) <input id="assign-rotate" type="number" min="0" step="1"></label>
+<p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
+</form>
+</section>
+<section id="mirror-box" hidden>
+<h2 id="mirror-title">Text mirror</h2>
+<p class="dim" id="mirror-info"></p>
+<pre id="mirror" class="mirror" aria-label="what the display shows"></pre>
 </section>
 
 <section id="pairing">
@@ -38,7 +56,7 @@
 <p>Download, check the checksum, run (as root on the device). The server certificate's fingerprint is the pin:</p>
 <pre class="doc" id="install-cmds">loading...</pre>
 <h3>Or create a key and paste it</h3>
-<p class="actions"><input id="new-name" type="text" placeholder="display name" maxlength="40" size="20">
+<p class="actions"><input id="new-name" type="text" aria-label="name of the new display" placeholder="display name" maxlength="40" size="20">
 <button type="button" id="create-key">Create key</button></p>
 <pre class="doc" id="new-key" hidden></pre>
 </section>

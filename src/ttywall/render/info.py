@@ -19,3 +19,5 @@ class HeaderInfo:
     screen_on: bool = True
     rotating: bool = False
     identify: bool = False  # draw the display id full-screen instead of the page
+    no_flash: bool = False  # this display never flashes (per display override, 17.6)
+    screen_signal: str = "border"  # whole-screen signal of a flashing crit: border | header | none

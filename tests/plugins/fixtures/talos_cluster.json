@@ -1,0 +1,21 @@
+{
+  "vip": "192.0.2.10",
+  "nodes": {
+    "192.0.2.11": {"hostname": "cp1", "role": "controlplane", "version": "v1.9.1", "stage": "running", "ready": true,
+                   "services": {"apid": [true, true], "etcd": [true, true], "kubelet": [true, true], "trustd": [true, true]},
+                   "volumes": {"STATE": ["ready", 104857600, 20971520], "EPHEMERAL": ["ready", 100000000000, 30000000000]},
+                   "extensions": [["iscsi-tools", "v0.1.6"], ["util-linux-tools", "2.40.2"]],
+                   "addresses": ["192.0.2.11/24", "192.0.2.10/32"]},
+    "192.0.2.12": {"hostname": "cp2", "role": "controlplane", "version": "v1.9.1", "stage": "running", "ready": true,
+                   "services": {"apid": [true, true], "etcd": [true, true], "kubelet": [true, true], "trustd": [true, true]},
+                   "volumes": {"STATE": ["ready", 104857600, 20971520], "EPHEMERAL": ["ready", 100000000000, 30000000000]},
+                   "extensions": [["iscsi-tools", "v0.1.6"], ["util-linux-tools", "2.40.2"]],
+                   "addresses": ["192.0.2.12/24"]},
+    "192.0.2.21": {"hostname": "worker1", "role": "worker", "version": "v1.9.1", "stage": "running", "ready": true,
+                   "services": {"apid": [true, true], "kubelet": [true, true]},
+                   "volumes": {"STATE": ["ready", 104857600, 20971520], "EPHEMERAL": ["ready", 100000000000, 40000000000]},
+                   "extensions": [["iscsi-tools", "v0.1.6"], ["util-linux-tools", "2.40.2"]],
+                   "addresses": ["192.0.2.21/24"]}
+  },
+  "etcd": ["cp1", "cp2"]
+}

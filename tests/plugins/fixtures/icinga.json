@@ -1,0 +1,12 @@
+{
+  "hosts": {
+    "core1.example.com": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "PING OK"},
+    "nas1.example.com": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "PING OK"},
+    "web1.example.com": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "PING OK"}
+  },
+  "services": {
+    "nas1.example.com!disk /volume1": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "DISK OK - free space: 1.2 TB"},
+    "web1.example.com!http": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "HTTP OK: 200"},
+    "web1.example.com!load": {"state": 0, "state_type": 1, "last_state_change": 1796000000, "acknowledgement": 0, "downtime_depth": 0, "output": "LOAD OK - 0.1"}
+  }
+}

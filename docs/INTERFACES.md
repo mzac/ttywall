@@ -391,6 +391,21 @@ class Scheduler:
 - Test support: `tests/plugins/harness.py` (`Harness`, `check_golden`, `view_of`), fakes `tests/plugins/fakes/ha.py`
   and `k8s.py` (record violations: any non-read request), fixtures `tests/plugins/fixtures/*.json` (synthetic).
 
+### 10.2 Source plugins built in S2
+
+- `plugins/icinga.py` (`IcingaPlugin`, `run`: REST resync every `resync` s + `POST /v1/events` stream, opened before
+  each resync; stream lost > 60 s -> `set_status("stale")`), `plugins/unifi.py` (`UnifiPlugin`, `run`: per-endpoint
+  rates, at most 2 requests in flight, transport failures tolerated for `unreachable_after` s, TLS/fingerprint
+  mismatches never), `plugins/librenms.py` (`LibreNMSPlugin`, `poll`; `timezone` option for its zone-less times),
+  `plugins/tailscale.py` (`TailscalePlugin`, `poll`; OAuth token cached in the instance, refreshed 120 s before
+  expiry and once after a 401), `plugins/talos.py` (`TalosPlugin`, `poll`; `asyncio.create_subprocess_exec` of
+  `talosctl ... get <resource> -o json`, `check_argv` allow-list of 7 resources before every exec, `binary` limited
+  to `talosctl` or `/.../talosctl`, `etcdmembers` read per node that runs etcd). Entry points in `pyproject.toml`.
+- Test support: `tests/plugins/fakes/base.py` (`FakeBase`: request log, `violations` via `allowed(method, path)`,
+  in-flight counter, optional TLS with `self_signed`), `tests/plugins/s2_helpers.py` (`scheduled()` runs one source
+  through the real Scheduler/Store; `Clock`, `OffsetClock`); `tests/plugins/test_s2_web.py` adds each S2 type through
+  the M10 web API.
+
 ## 11. settings/ and plugin_api (M6)
 
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
@@ -498,18 +513,21 @@ process_settings(bootstrap_data, config_path, env=None, data_dir_flag=None) -> P
     data_dir,            # --data-dir, $TTYWALL_DATA_DIR, dir of server.state_file, /data if writable, else None (memory)
     config_path, server, # the file's server: block (+ TTYWALL_HTTP_LISTEN)
     plugin_dirs,         # plugin_dirs: + $TTYWALL_PLUGIN_DIRS
-    readonly,            # $TTYWALL_CONFIG_READONLY (shown by the web interface; write enforcement comes with the M10 forms)
+    readonly,            # $TTYWALL_CONFIG_READONLY (the web interface answers 409 managed_by_file on every configuration write, M10)
     legacy_state_file,   # server.state_file (imported once)
     https_listen,        # $TTYWALL_HTTPS_LISTEN else server.https.listen; None = unset, "" = disabled   (M8)
     tls_cert_file, tls_key_file,   # $TTYWALL_TLS_CERT_FILE / _KEY_FILE                                     (M8)
     trusted_proxies,     # $TTYWALL_TRUSTED_PROXIES (comma/space list) else server.trusted_proxies          (M7)
     admin_password, admin_password_file,   # $TTYWALL_ADMIN_PASSWORD (repr hidden) / _FILE                  (M7)
+    allowed_hosts,       # $TTYWALL_ALLOWED_HOSTS: names the default login accepts besides IP literals/localhost (M10)
     ha_mode)             # $TTYWALL_HA_MODE auto|true|false                                                  (M9)
 # Master key: $TTYWALL_SECRET_KEY / $TTYWALL_SECRET_KEY_FILE (hex, base64 or a passphrase -> scrypt),
 #   else <data dir>/secret.key (0600, generated). ttywall.db is 0600 (WAL/SHM inherit it).
 ```
 
 ### 11.4 CLI
+
+Operator commands (M10, `admin_cli.py`): `ttywall users reset-password <name>` and `ttywall secrets rekey` (see CLAUDE.md "Commands").
 
 `ttywall config [--data-dir D] get [path] | set path value|@file|- | delete path | import FILE [--replace] |
 export [--no-placeholders] | history | secret set|delete path name | secret list`. Paths: a section name or
@@ -530,7 +548,8 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `context.py` | `WebContext`, keys `CTX`/`JINJA`, `visible()` (control characters -> visible symbols, ESC -> U+241B), `redact()` (documents shown by read-only views) |
 | `api_auth.py` | `/auth/methods`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/password` |
 | `api_status.py` | `/state`, `/problems`, `/problems/ack`, `/mute` (POST, DELETE), `/events` (SSE) |
-| `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info`. M10 adds writes here |
+| `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` |
+| `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
 | `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings`, `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
@@ -558,3 +577,29 @@ Throttle: per user name and per address, delay 2^(n-3) s up to 30 s, answered 42
 Long-lived handlers (`/events`, M8's display WebSocket) must end when `ctx.closing` (an `asyncio.Event`, set by `app.on_shutdown`) is set, else a server stop waits `shutdown_timeout` (5 s in `start_http`) for each; `/events` also re-checks the principal each round and ends on logout, password change, revoke or expiry.
 Trusted proxies (`ProcessSettings.trusted_proxies`) decide whether `X-Forwarded-For/-Proto/-Host/-Prefix` and
 `X-Ingress-Path` are believed.
+
+### 12.1 Configuration writes (M10, `web/api_write.py`)
+
+All admin-only, CSRF-protected, audited; each write goes through the settings store (validated, one transaction, history) and then
+`await ctx.reapply("web")` (set by `app.run`; `None` in tests) so the running parts change at once. Rules that hold for ALL of them:
+`ctx.readonly` (`TTYWALL_CONFIG_READONLY`) and objects/sections of origin `file` answer 409 `managed_by_file` (message says why);
+invalid input is 422 `invalid` (messages never quote a value); a secret is write-only (`secrets: {name: value}`, blank keeps the stored value,
+`DELETE .../secrets/{name}` clears it) and never appears in an answer, history, audit or export.
+
+| Route | Purpose |
+|---|---|
+| `POST /plugins` `{id, type, config, secrets, enabled}`; `PUT /plugins/{id}` `{config, secrets, enabled}`; `PATCH /plugins/{id}` `{enabled}`; `DELETE /plugins/{id}` | sources; `config` holds the runtime options (`interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) and the type's own options; `<x>_file`/`<x>_env` references of the stored document survive an edit, but the web interface cannot add or change one (422: references belong in the bootstrap file, 3.9; `ca_file` and other declared options are not references); secrets and URL credentials in `config` are refused; `enabled` must be a boolean |
+| `PUT/DELETE /plugins/{id}/secrets/{name}` | set (`{"value"}`) / clear one secret |
+| `POST /plugins/{id}/test` | runs the plugin's `test()` once (20 s): the stored configuration, or the form's unsaved `{type, config, secrets}`; `{ok, message}` (redacted; `supported: false` when the type has no test). Stored secrets are used only when the id names a stored source of the same type; no stored source and no `config` is 400 |
+| `PUT/DELETE /settings/{general,problems,rules,mqtt}` `{settings, secrets}`; `DELETE /settings/mqtt/secrets/{name}` | sections (`mqtt` accepts the secrets `password`, `username`) |
+| `PUT /flashing` `{on}` | master flash switch now (scope `control`); stored default is `problems.flashing` |
+| `PUT /displays/{id}/assignment` `{pages, rotate}` | the `displays.<id>` settings object; `GET /displays/{id}/screen` (scope `read`) text mirror: `{connected, cols, rows, page, lines: [[[text, fg, bg, bold], ...], ...]}` from the viewer's last frame |
+| `GET /config/export` | YAML; secrets as `<name>_file: /secrets/<owner>/<name>` placeholders, other `_file`/`_env` references omitted (listed in a header comment) |
+| `POST /config/import` | JSON `{yaml, dry_run, replace}` or raw YAML with `?dry_run=1&replace=1`; placeholders are dropped and returned in `reenter_secrets`; any other `<x>_file`/`<x>_env` reference that differs from the stored one is refused (422); `dry_run` rolls back and returns a unified `diff`; `skipped_managed_by_file` lists locked objects |
+| `GET /config/history/{rev}`; `POST /config/history/{rev}/revert` `{dry_run}` | revision snapshot (redacted) / restore it (`SettingsStore.revert`: `import_document(snapshot, replace=True)`; disabled sources keep `enabled: false` in exports and snapshots) |
+
+Plugin documents of `/plugins` add `options` (editable, URLs without credentials), `secret_refs`, `secrets_missing` (declared secrets neither stored nor
+referenced: "needs entry"), `locked_reason`; `/plugin-types` adds `has_test`. Alert policy (`core/state.py`): `FlashPolicy.modes/calm/flash_decay`,
+`ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `sources`
+(`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
+`AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.

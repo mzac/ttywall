@@ -34,6 +34,9 @@ class WebContext:
     hub: Any = None  # transport.displayws.DisplayHub
     tls: Any = None  # web.tls.TlsMaterial of the https listener, or None
     client_pack: Any = None  # web.clientpack.ClientPack (the installer and client this server serves)
+    # M10: ``await reapply("web")`` makes the server apply the stored configuration now (app.py sets it)
+    reapply: Callable[[str], Any] | None = None
+    mqtt_status: Callable[[], dict[str, Any]] | None = None  # connection state of the MQTT bridge, or None
 
     def __post_init__(self) -> None:
         from ttywall.transport.displayws import DisplayHub
@@ -89,6 +92,17 @@ def redact(doc: Any, hidden: frozenset[str] = frozenset()) -> Any:
         return out
     if isinstance(doc, (list, tuple)):
         return [redact(v, hidden) for v in doc]
+    if isinstance(doc, str):
+        return _URL_CREDS.sub(r"\1(hidden)@", doc)
+    return doc
+
+
+def redact_urls(doc: Any) -> Any:
+    """A copy with credentials inside URL strings masked (everything else untouched): for option values shown in forms."""
+    if isinstance(doc, Mapping):
+        return {k: redact_urls(v) for k, v in doc.items()}
+    if isinstance(doc, (list, tuple)):
+        return [redact_urls(v) for v in doc]
     if isinstance(doc, str):
         return _URL_CREDS.sub(r"\1(hidden)@", doc)
     return doc

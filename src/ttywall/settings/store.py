@@ -34,6 +34,16 @@ OBJECT_KINDS = ("plugins", "pages", "display_configs")
 FILE_KEY = {"plugins": "plugins", "pages": "pages", "display_configs": "displays"}
 
 
+class _DryRun(Exception):
+    """Rolls a dry-run import back."""
+
+
+def _yaml_dump(doc: Any) -> str:
+    import yaml
+
+    return yaml.safe_dump(doc, sort_keys=True, default_flow_style=False)
+
+
 class LockedError(Exception):
     """The object is managed by the configuration file and cannot be changed here."""
 
@@ -69,6 +79,7 @@ class ImportReport:
     removed: list[str] = field(default_factory=list)
     overridden: list[str] = field(default_factory=list)  # a ui object the file took over (file wins)
     skipped: list[str] = field(default_factory=list)  # (non-file import) locked objects left alone
+    diff: str = ""  # dry run: unified diff of the exported configuration, before -> after
 
     @property
     def changed(self) -> bool:
@@ -84,6 +95,7 @@ class SettingsStore:
         # plugin type -> names of its secret options; the server sets its full
         # registry (``use_plugin_registry``), otherwise built-ins + entry points.
         self._plugin_registry: Any = None
+        self._disabled_in_doc: set[str] = set()  # plugin ids marked ``enabled: false`` by the last parsed document
 
     # ---- open / close --------------------------------------------------------------
 
@@ -304,6 +316,34 @@ class SettingsStore:
         self._notify(rev)
         return rev
 
+    def set_enabled(self, kind: str, oid: str, enabled: bool, *, actor: str = "system") -> int:
+        """Enable or disable a ``ui`` object (a disabled source is kept but not run)."""
+        t = self._table(kind)
+        with self.db.transaction():
+            cur = self.get_object(kind, oid)
+            if cur is None:
+                raise KeyError(f"{kind}/{oid}")
+            if cur.locked:
+                raise LockedError(f"{kind}/{oid} is managed by the configuration file")
+            self.db.execute(f"UPDATE {t} SET enabled=?, updated=? WHERE id=?", (int(enabled), time.time(), oid))
+            self._check()
+            rev = self._committed(f"{'enable' if enabled else 'disable'} {kind}/{oid}", actor)
+        self._notify(rev)
+        return rev
+
+    def history_snapshot(self, revision: int) -> dict[str, Any] | None:
+        r = self.db.one("SELECT snapshot FROM history WHERE revision=?", (revision,))
+        return json.loads(r["snapshot"]) if r else None
+
+    def revert(self, revision: int, *, actor: str = "system", dry_run: bool = False) -> ImportReport:
+        """Restore the configuration of an earlier revision (``ui`` objects only: what the file manages stays).
+        Secrets are not part of history: a source deleted since then comes back needing its secrets re-entered."""
+        snap = self.history_snapshot(revision)
+        if snap is None:
+            raise KeyError(revision)
+        return self.import_document(snap, replace=True, actor=actor, dry_run=dry_run,
+                                    summary=f"revert to revision {revision}")
+
     # ---- secrets -------------------------------------------------------------------
 
     def set_secret(self, kind: str, owner: str, name: str, value: str, *, actor: str = "system") -> int:
@@ -413,10 +453,10 @@ class SettingsStore:
 
     # ---- bootstrap import / export -----------------------------------------------------
 
-    @staticmethod
-    def _declared(data: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, list[tuple[str, Any]]]]:
+    def _declared(self, data: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, list[tuple[str, Any]]]]:
         """Split a validated bootstrap mapping into sections and ordered objects."""
         sections: dict[str, Any] = {}
+        self._disabled_in_doc = set()
         for s in SECTIONS:
             if s in data:
                 sections[s] = data[s]
@@ -428,7 +468,10 @@ class SettingsStore:
             if p["id"] in seen:
                 raise ConfigError(f"plugins: duplicate id {p['id']!r}")
             seen.add(p["id"])
-            objects["plugins"].append((p["id"], _norm(dict(p))))
+            doc = _norm(dict(p))
+            if doc.pop("enabled", True) is False:  # exports mark a disabled source so a revert/import restores it
+                self._disabled_in_doc.add(p["id"])
+            objects["plugins"].append((p["id"], doc))
         objects["pages"] = [(k, _norm(v)) for k, v in data.get("pages", {}).items()]
         objects["display_configs"] = [(k, _norm(v)) for k, v in data.get("displays", {}).items()]
         return {k: _norm(v) for k, v in sections.items()}, objects
@@ -491,14 +534,24 @@ class SettingsStore:
             self._notify(rev)
         return rep
 
-    def import_document(self, data: Mapping[str, Any], *, replace: bool = False, actor: str = "system") -> ImportReport:
+    def import_document(self, data: Mapping[str, Any], *, replace: bool = False, actor: str = "system",
+                        dry_run: bool = False, summary: str = "import") -> ImportReport:
         """``ttywall config import``: load a YAML document as ``ui`` objects. Objects
         the file manages are left alone (reported in ``skipped``). ``replace``
-        also deletes ``ui`` objects the document does not declare."""
+        also deletes ``ui`` objects the document does not declare. ``dry_run`` applies the document inside a
+        transaction that is rolled back and reports what would change (``ImportReport.diff``)."""
         validate_dict(data)
         sections, objects = self._declared(data)
         rep = ImportReport()
+        try:
+            return self._import_document(rep, sections, objects, replace, actor, dry_run, summary)
+        except _DryRun:
+            return rep
+
+    def _import_document(self, rep: ImportReport, sections: dict, objects: dict, replace: bool, actor: str,
+                         dry_run: bool, summary: str) -> ImportReport:
         with self.db.transaction():
+            before = self._export(False) if dry_run else None
             for s, doc in sections.items():
                 cur = self.get_section(s)
                 if cur and cur[1] == "file":
@@ -518,14 +571,16 @@ class SettingsStore:
                     if cur and cur.locked:
                         rep.skipped.append(f"{kind}/{oid}")
                         continue
-                    if cur and cur.doc == doc:
+                    en = int(not (kind == "plugins" and oid in self._disabled_in_doc))
+                    if cur and cur.doc == doc and int(cur.enabled) == en:
                         continue
                     (rep.updated if cur else rep.added).append(f"{kind}/{oid}")
                     pos = cur.position if cur else self._next_position(kind)
                     self.db.execute(
-                        f"INSERT INTO {kind} (id, json, origin, enabled, position, updated) VALUES (?,?,'ui',1,?,?) "
-                        "ON CONFLICT(id) DO UPDATE SET json=excluded.json, updated=excluded.updated",
-                        (oid, _dumps(doc), pos, time.time()))
+                        f"INSERT INTO {kind} (id, json, origin, enabled, position, updated) VALUES (?,?,'ui',?,?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET json=excluded.json, enabled=excluded.enabled, "
+                        "updated=excluded.updated",
+                        (oid, _dumps(doc), en, pos, time.time()))
                 if replace:
                     declared = {oid for oid, _ in objects[kind]}
                     for oid, cur in existing.items():
@@ -541,7 +596,14 @@ class SettingsStore:
                         self.db.execute("DELETE FROM secrets WHERE kind='settings' AND owner=?", (s,))
                         rep.removed.append(f"section {s}")
             self._check()
-            rev = self._committed("import: " + (", ".join(rep.added + rep.updated + rep.removed) or "no change"),
+            if dry_run:
+                import difflib
+
+                dump = lambda d: _yaml_dump(d).splitlines()  # noqa: E731
+                rep.diff = "\n".join(difflib.unified_diff(dump(before), dump(self._export(False)), "current",
+                                                          "after import", lineterm="", n=2))
+                raise _DryRun
+            rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed) or "no change"),
                                   actor) if rep.changed else None
         if rev is not None:
             self._notify(rev)
@@ -566,6 +628,8 @@ class SettingsStore:
         plugins = []
         for o in self.list_objects("plugins"):
             doc = dict(o.doc)
+            if not o.enabled:
+                doc["enabled"] = False
             if placeholders:
                 for sname, _ in self.secret_names("plugins", o.id):
                     if f"{sname}_file" not in doc and f"{sname}_env" not in doc:

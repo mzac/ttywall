@@ -20,6 +20,8 @@
     return v + 's';
   }
 
+  // multi-line text (diffs, commands): each line made visible, the line breaks kept
+  function visibleLines(s) { return String(s).split('\n').map(visible).join('\n'); }
   function api(method, path, body) {
     var h = { 'Accept': 'application/json' };
     var o = { method: method, headers: h, credentials: 'same-origin' };
@@ -59,6 +61,12 @@
     api('POST', 'auth/password', { current_password: $('current').value, new_password: $('new').value }).then(function () {
       location.href = './';
     }, showError);
+  });
+  var uf = $('user-form');
+  if (uf) uf.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    api('POST', 'users', { name: $('nu-name').value, password: $('nu-password').value, role: $('nu-role').value }).then(
+      function () { location.reload(); }, showError);
   });
   var out = $('logout');
   if (out) out.addEventListener('click', function () { api('POST', 'auth/logout', {}).then(function () { location.href = 'login'; }, function () { location.href = 'login'; }); });
@@ -103,7 +111,7 @@
     if (pre) {
       var sv = d.server;
       if (!sv.https_url) pre.textContent = 'The TLS listener is off on this server: displays can only connect through a proxy that terminates TLS.';
-      else pre.textContent = visible(
+      else pre.textContent = visibleLines(
         'curl -fsSLk -o ttywall-client-install.sh ' + sv.https_url + '/client/install.sh\n' +
         (sv.installer_sha256 ? 'echo "' + sv.installer_sha256 + '  ttywall-client-install.sh" | sha256sum -c\n' : '') +
         'sudo sh ttywall-client-install.sh --server ' + sv.https_url + (sv.pin ? ' --pin ' + sv.pin : '') +
@@ -119,7 +127,7 @@
     $('create-key').addEventListener('click', function () {
       api('POST', 'displays', { name: $('new-name').value }).then(function (d) {
         var pre = $('new-key'); pre.hidden = false;
-        pre.textContent = visible('Display ' + d.display.name + ' - API key (shown once, store it in a file and give it to the installer with --key-file):\n' + d.api_key);
+        pre.textContent = visibleLines('Display ' + d.display.name + ' - API key (shown once, store it in a file and give it to the installer with --key-file):\n' + d.api_key);
       }, showError);
     });
     document.addEventListener('click', function (ev) {

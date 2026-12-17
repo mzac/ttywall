@@ -132,6 +132,9 @@ scripts/dev.sh view       # in another terminal: watch the display stream (the c
 
 1. Open http://127.0.0.1:18080. The first sign-in is `admin` / `admin` (the login page offers to fill it in);
    you must choose a new password before anything else works. `TTYWALL_ADMIN_PASSWORD[_FILE]` presets it instead.
+   While the default password is unchanged, sign-in works only when the page is opened by IP address or as `localhost`
+   (protection against DNS rebinding); to use a host name on a fresh install list it in `TTYWALL_ALLOWED_HOSTS`.
+   Locked out later: `ttywall users reset-password <name>` on the server.
 2. `scripts/dev.sh view` shows the display stream in your terminal (q quits). It makes its own display key, so no
    pairing is needed for it.
 3. To add a real display, open Displays, start pairing and run the install command shown there on the device

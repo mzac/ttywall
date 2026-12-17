@@ -1,0 +1,20 @@
+{
+  "devices": [
+    {"id": "1001", "nodeId": "nABC1", "name": "router1.tailnet-synthetic.ts.net", "hostname": "router1", "os": "linux",
+     "clientVersion": "1.80.2-tabc", "updateAvailable": false, "tags": ["tag:infra"], "connectedToControl": true,
+     "lastSeen": "2026-12-17T11:59:40Z", "expires": "2027-06-01T00:00:00Z", "keyExpiryDisabled": false,
+     "advertisedRoutes": ["192.0.2.0/24"], "enabledRoutes": ["192.0.2.0/24"], "addresses": ["100.64.0.1"]},
+    {"id": "1002", "nodeId": "nABC2", "name": "router2.tailnet-synthetic.ts.net", "hostname": "router2", "os": "linux",
+     "clientVersion": "1.80.2-tabc", "updateAvailable": false, "tags": ["tag:infra"], "connectedToControl": true,
+     "lastSeen": "2026-12-17T11:59:50Z", "expires": "2027-06-01T00:00:00Z", "keyExpiryDisabled": false,
+     "advertisedRoutes": ["198.51.100.0/24"], "enabledRoutes": ["198.51.100.0/24"], "addresses": ["100.64.0.2"]},
+    {"id": "1003", "nodeId": "nABC3", "name": "nas1.tailnet-synthetic.ts.net", "hostname": "nas1", "os": "linux",
+     "clientVersion": "1.78.1-tabc", "updateAvailable": true, "tags": [], "connectedToControl": true,
+     "lastSeen": "2026-12-17T11:59:55Z", "expires": "2027-02-01T00:00:00Z", "keyExpiryDisabled": false,
+     "advertisedRoutes": [], "enabledRoutes": [], "addresses": ["100.64.0.3"]},
+    {"id": "1004", "nodeId": "nABC4", "name": "phone-alice.tailnet-synthetic.ts.net", "hostname": "phone-alice", "os": "iOS",
+     "clientVersion": "1.80.0", "updateAvailable": false, "tags": [], "connectedToControl": false,
+     "lastSeen": "2026-12-10T08:00:00Z", "expires": "2026-12-20T00:00:00Z", "keyExpiryDisabled": false,
+     "advertisedRoutes": [], "enabledRoutes": [], "addresses": ["100.64.0.4"]}
+  ]
+}

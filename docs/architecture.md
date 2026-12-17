@@ -408,7 +408,7 @@ Source    last_ok, last_error, interval, state    fresh | stale | failed | auth_
   flash. An acknowledge ends when the problem resolves, when its severity rises, or after `ack_ttl` (default 24 h).
   `upstream_ack` counts as acknowledged. "Acknowledge all" acknowledges everything currently open.
 - **Mute** is global and timed (default 30 min): nothing flashes, the footer shows "MUTED until HH:MM".
-  New crit problems still break through after `mute_max` if configured.
+  New crit problems still break through after `mute_breakthrough` if configured (`mute_max` is the longest mute that can be set).
 - **Flash policy** (defaults, configurable per severity): crit = section border flashes at 1 Hz AND the outer
   screen border flashes, until acknowledged; warn = section border steady amber, no flash; unknown = grey
   border, "STALE" tag. Flashing never exceeds 1 Hz (well below the 3 Hz photosensitivity limit).
@@ -513,6 +513,7 @@ value there would lock the administrator out, and most need a restart):
 | `TTYWALL_HTTPS_LISTEN` | `0.0.0.0:8443` | TLS listener. Empty disables it. |
 | `TTYWALL_TLS_CERT_FILE`, `TTYWALL_TLS_KEY_FILE` | unset | Certificate for the TLS listener. Unset: a self-signed one is created in `/data/tls/` at first start. |
 | `TTYWALL_TRUSTED_PROXIES` | unset | CIDR list. Only from these peers are `X-Forwarded-*` headers (and the proxy-auth header, 14.4) believed. |
+| `TTYWALL_ALLOWED_HOSTS` | unset | Comma or space separated host names. While the default `admin` password is unchanged (a fresh install), sign-in is accepted only when the `Host` header is an IP literal, `localhost` or one of these names, so that a DNS-rebinding page cannot reach the default login. Has no effect once the password was changed. |
 | `TTYWALL_SECRET_KEY`, `TTYWALL_SECRET_KEY_FILE` | unset | Master key for secrets at rest (3.9). Unset: generated in `/data/secret.key`. |
 | `TTYWALL_ADMIN_PASSWORD` | `admin` | Password of the first administrator `admin`. Unset: `admin`, shown on the login page and changed at first login (14.2). |
 | `TTYWALL_ADMIN_PASSWORD_FILE` | unset | Same, read from a file (declarative set-ups, Kubernetes Secrets). |

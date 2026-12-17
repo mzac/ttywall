@@ -66,8 +66,16 @@ class SecretBox:
         if len(key) != 32:
             raise MasterKeyError("the master key must be 32 bytes")
         self._aes = AESGCM(key)
+        self._key = key  # only for wrapping into a passphrase-protected backup (16.3); never logged or returned
         self.key_id = hashlib.sha256(b"ttywall-key-id" + key).hexdigest()[:12]
         self.source = source  # 'env' | 'file' | 'generated' | 'memory' (never the key itself)
+
+    def export_key(self) -> bytes:
+        """The raw master key. Only ``settings.backup`` calls this, and wraps it with a passphrase at once."""
+        return self._key
+
+    def __repr__(self) -> str:
+        return f"SecretBox(key_id={self.key_id}, source={self.source})"
 
     @classmethod
     def from_key_text(cls, text: str, source: str = "env") -> "SecretBox":

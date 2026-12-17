@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Alerts</h1>
+{% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so alert behaviour is managed outside the web interface.</p>{% endif %}
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<section>
+<h2>Flashing</h2>
+<p>Master switch (this moment): <button type="button" id="flash-now" data-on="{{ 'yes' if flashing else 'no' }}">{{ "Flashing is ON - turn off" if flashing else "Flashing is OFF - turn on" }}</button>
+ <span class="dim">(also an MQTT switch; the stored default is below)</span></p>
+</section>
+<form id="alerts-form" data-doc="{{ problems|tojson|forceescape }}" data-locked="{{ 'yes' if problems_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}" data-displays="{{ displays|tojson|forceescape }}" novalidate>
+{% if problems_locked %}<p class="warn"><span class="lock">&#128274;</span> The alert settings are managed by the configuration file: change them there.</p>{% endif %}
+<section>
+<h2>Flash behaviour per severity</h2>
+<table class="form"><thead><tr><th>Severity</th><th>Flash</th><th>Solid after (minutes)</th></tr></thead><tbody>
+{% for sev in ("crit", "warn", "unknown") %}<tr><td>{{ sev }}</td>
+<td><select id="flash-{{ sev }}" aria-label="flash behaviour for {{ sev }}"><option value="until_ack">until acknowledged</option><option value="calm_after">calm to solid after N minutes</option><option value="none">never flash</option></select></td>
+<td><input id="calm-{{ sev }}" type="number" min="1" step="1" value="5" aria-label="{{ sev }}: solid after minutes"></td></tr>{% endfor %}
+</tbody></table>
+<p class="actions"><label>Whole-screen signal for a flashing crit <select id="screen-signal"><option value="border">border flash (header and footer)</option><option value="header">header bar only</option><option value="none">none</option></select></label>
+<label>Flash rate <select id="flash-rate"><option value="1">1 Hz</option><option value="0.5">0.5 Hz</option></select></label>
+<label><input type="checkbox" id="flashing-default"> flashing on (stored default)</label></p>
+</section>
+<section>
+<h2>Acknowledge and mute</h2>
+<p class="actions"><label>Acknowledge lifetime (minutes) <input type="number" id="ack-ttl" min="1" step="1"></label>
+<label><input type="checkbox" id="ack-forever"> until resolved</label>
+<label>Mute default (minutes) <input type="number" id="mute-default" min="1" step="1"></label>
+<label>Mute maximum (minutes) <input type="number" id="mute-max" min="1" step="1"></label>
+<label>A new crit breaks through a mute after (minutes, empty = never) <input type="number" id="mute-break" min="1" step="1"></label></p>
+</section>
+<section>
+<h2>Overrides per source</h2>
+<table class="form" id="ov-sources"><thead><tr><th>Source</th><th>Never flash</th><th>crit</th><th>warn</th><th>unknown</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="ov-source-add">Add a source override</button></p>
+</section>
+<section>
+<h2>Overrides per display</h2>
+<table class="form" id="ov-displays"><thead><tr><th>Display</th><th>Never flash here</th><th>Whole-screen signal</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="ov-display-add">Add a display override</button></p>
+</section>
+<p><button type="submit" id="alerts-save">Save alert behaviour</button></p>
+</form>
+
+<form id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}" novalidate>
+<section>
+<h2>Rules</h2>
+{% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> The rules are managed by the configuration file: change them there.</p>{% endif %}
+<p class="dim">A rule applies after the source plugin decided. The first matching fields select problems; then: ignore them, cap or raise their severity, rename them, or only show them after they last for a time.</p>
+<table class="form" id="rule-rows"><thead><tr><th>Source</th><th>Key (glob)</th><th>Labels (k=v, ...)</th><th>Ignore</th><th>Cap at</th><th>Raise to</th><th>Rename</th><th>Only after</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="rule-add">Add a rule</button> <button type="submit" id="rules-save">Save rules</button></p>
+</section>
+</form>
+{% endblock %}

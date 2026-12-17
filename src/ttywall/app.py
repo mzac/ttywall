@@ -28,7 +28,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                    help="optional bootstrap YAML (default: $TTYWALL_CONFIG, else /config/ttywall.yaml if present)")
     p.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
     p.add_argument("--check", action="store_true", help="validate the config and exit")
-    p.add_argument("--log-level", default="INFO")
+    p.add_argument("--log-level", default=None, help="DEBUG|INFO|WARNING|ERROR (default: $TTYWALL_LOG_LEVEL, "
+                   "the app option log_level in Home Assistant, else INFO)")
     p.add_argument("--version", action="version", version=f"ttywall {__version__}")
     return p.parse_args(argv)
 
@@ -64,6 +65,9 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
     store.pages = new.pages
     if new.problems != old.problems:
         store.policy = new.problems
+        if new.problems.flashing != old.problems.flashing:
+            store.set_flashing_enabled(new.problems.flashing)
+        store._bump()  # the next render pass shows the new alert behaviour (no restart, no reconnect)
         applied.append("problems policy")
     if list(new.rules) != list(old.rules):
         scheduler.rules = RuleSet(new.rules)
@@ -248,7 +252,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         from ttywall.web.tls import ensure_certificate
 
         proc = settings.process
-        auth = AuthService(settings, trusted_proxies=proc.trusted_proxies)
+        auth = AuthService(settings, trusted_proxies=proc.trusted_proxies, allowed_hosts=proc.allowed_hosts)
         auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
         tls = None
         if config.https_port:
@@ -262,6 +266,9 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         web_ctx = WebContext(settings=settings, auth=auth, store=store, controller=controller,
                              config_getter=lambda: current["config"], registry=registry,
                              plugin_registry=plugin_registry, readonly=proc.readonly, tls=tls)
+        web_ctx.reapply = reapply
+        if bridge is not None:
+            web_ctx.mqtt_status = lambda: {"connected": bridge.connected, "host": (current["config"].mqtt or {}).get("host")}
         loop_ref = asyncio.get_running_loop()
         # a display paired, revoked or deleted changes the configuration snapshot (it lists the displays)
         web_ctx.displays.on_change(lambda _id: loop_ref.call_soon_threadsafe(
@@ -320,8 +327,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ttywall.settings.cli import main as config_main
 
         return config_main(argv[1:])
+    if argv and argv[0] in ("users", "secrets"):
+        from ttywall.admin_cli import main as admin_main
+
+        return admin_main(argv)
     args = parse_args(argv)
-    logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from ttywall import hamode
+
+    level = args.log_level or os.environ.get("TTYWALL_LOG_LEVEL") or hamode.load().log_level or "INFO"
+    logging.basicConfig(level=level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     from ttywall.settings import MasterKeyError, StoreUnusable
     from ttywall.settings.process import resolve_config_path
 

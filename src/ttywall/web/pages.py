@@ -16,7 +16,7 @@ from markupsafe import Markup
 from aiohttp import web
 
 from ttywall import __version__
-from ttywall.web.api_config import page_docs, source_docs, system_doc
+from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.web.api_displays import display_docs
 from ttywall.web.api_status import state_doc
 from ttywall.web.auth import PRINCIPAL, public_open, require
@@ -38,6 +38,8 @@ def make_env() -> jinja2.Environment:
 
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True, finalize=finalize,
                              undefined=jinja2.StrictUndefined)
+    # keep the declared order of JSON objects (a plugin's config_schema lists its important options first)
+    env.policies["json.dumps_kwargs"] = {"sort_keys": False}
 
     def ts(v: float | None) -> str:
         return "-" if v is None else time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(v)) + " UTC"
@@ -89,8 +91,10 @@ async def login_page(request: web.Request) -> web.Response:
     p = request.get(PRINCIPAL)
     if p is not None:
         raise web.HTTPFound("password" if p.must_change else "./")
+    allowed = ctx.auth.host_allowed_for_default_login(request)
     return render(request, "login.html", title="Sign in", page="login",
-                  default_admin=ctx.auth.setup_pending)
+                  default_admin=ctx.auth.setup_pending and allowed,
+                  host_blocked=ctx.auth.setup_pending and not allowed)
 
 
 @require("read", allow_must_change=True)
@@ -125,21 +129,24 @@ def _lock(d: dict) -> str:
 @require("admin")
 async def sources_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
-    docs = source_docs(ctx)
-    t = table(["Source", "Type", "State", "Age", "Items", "Secrets", "Origin", "Last error"], [
-        [d["id"], d["type"], d["state"] or "not running", None if d["age"] is None else int(d["age"]),
-         d["items"], ", ".join(f"{s['name']}{' (needs re-entry)' if s['needs_reentry'] else ''}"
-                               for s in d["secrets"]) or "-",
-         d["origin"] + (" - " + _lock(d) if d["locked"] else ""), d["last_error"] or ""] for d in docs])
-    return _doc_page(request, "Sources", [{"title": "Configured sources", "table": t}] + [
-        {"title": f"{d['id']} ({d['type']})", "doc": d["config"]} for d in docs])
+    return render(request, "sources.html", title="Sources", page="sources", sources=source_docs(ctx),
+                  types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 
 @require("admin")
 async def displays_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
-    return render(request, "displays.html", title="Displays", page="displays", displays=display_docs(ctx),
-                  plaintext=ctx.config_getter().allow_plaintext_displays)
+    docs = display_docs(ctx)
+    cfgs = {o.id: o for o in ctx.settings.list_objects("display_configs")}
+    assign = {}
+    for d in docs:
+        o = cfgs.get(d["id"])
+        d["config_locked"] = bool(o and o.locked)
+        assign[d["id"]] = {"name": d["name"], "pages": list(o.doc.get("pages", [])) if o else [],
+                           "rotate": d.get("rotate") or 0}
+    return render(request, "displays.html", title="Displays", page="displays", displays=docs,
+                  plaintext=ctx.config_getter().allow_plaintext_displays, assign=assign,
+                  page_names=list(ctx.config_getter().pages))
 
 
 @require("admin")
@@ -149,26 +156,37 @@ async def pages_page(request: web.Request) -> web.Response:
                                          "doc": p["page"]} for p in ps] or [{"title": "No pages", "doc": {}}])
 
 
+def _section(st, name: str, default: Any) -> tuple[Any, bool]:
+    got = st.get_section(name)
+    return (got[0], got[1] == "file") if got else (default, False)
+
+
 @require("admin")
 async def alerts_page(request: web.Request) -> web.Response:
-    st = request.app[CTX].settings
-    secs = []
-    for name in ("problems", "rules"):
-        got = st.get_section(name)
-        secs.append({"title": name + (" (managed by the configuration file)" if got and got[1] == "file" else ""),
-                     "doc": redact(got[0]) if got else {}})
-    return _doc_page(request, "Alerts", secs)
+    ctx = request.app[CTX]
+    st = ctx.settings
+    problems, p_locked = _section(st, "problems", {})
+    rules, r_locked = _section(st, "rules", [])
+    cfg = ctx.config_getter()
+    return render(request, "alerts.html", title="Alerts", page="alerts", problems=problems, rules=rules,
+                  problems_locked=p_locked, rules_locked=r_locked, flashing=ctx.store.flashing_enabled,
+                  sources=[p.id for p in cfg.plugins], displays=sorted(cfg.displays))
 
 
 @require("admin")
 async def settings_page(request: web.Request) -> web.Response:
-    st = request.app[CTX].settings
-    secs = []
-    for name in ("general", "mqtt"):
-        got = st.get_section(name)
-        secs.append({"title": name + (" (managed by the configuration file)" if got and got[1] == "file" else ""),
-                     "doc": redact(got[0]) if got else {}})
-    return _doc_page(request, "Settings", secs)
+    ctx = request.app[CTX]
+    st = ctx.settings
+    general, g_locked = _section(st, "general", {})
+    mqtt, m_locked = _section(st, "mqtt", {})
+    status = ctx.mqtt_status() if ctx.mqtt_status else None
+    if status is not None:
+        state = ("connected to " if status["connected"] else "not connected to ") + str(status.get("host") or "the broker")
+    else:
+        state = "not running" + (" (configured: restart ttywall to connect)" if mqtt else " (not configured)")
+    return render(request, "settings.html", title="Settings", page="settings", general=redact(general),
+                  general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
+                  mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")])
 
 
 @require("admin")
@@ -183,21 +201,16 @@ async def users_page(request: web.Request) -> web.Response:
             for r in db.query("SELECT s.id_hash, s.created, s.address, u.name FROM sessions s JOIN users u "
                               "ON u.id=s.user_id WHERE s.expires > ? ORDER BY s.created DESC", (ctx.auth.clock(),))]
     return _doc_page(request, "Users", [
-        {"title": "Local users", "table": table(["Name", "Role", "Disabled", "Last sign-in"], users)},
+        {"title": "Users", "table": table(["Name", "Role", "Disabled", "Last sign-in"], users)},
+        {"title": "Add a local user", "user_form": True},
         {"title": "Active sessions", "table": table(["User", "Address", "Started", ""], sess)}])
 
 
 @require("admin")
 async def history_page(request: web.Request) -> web.Response:
     st = request.app[CTX].settings
-    hist = [[h["revision"], h["at"], h["actor"], h["summary"]] for h in st.history(50)]
-    aud = [[r["at"], r["actor"], r["action"], r["target"] or "", r["address"] or ""] for r in st.db.query(
-        "SELECT at, actor, action, target, address FROM audit ORDER BY id DESC LIMIT 100")]
-    fmt = lambda rows, i: [[time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r[i])) + " UTC" if k == i else v  # noqa: E731
-                            for k, v in enumerate(r)] for r in rows]
-    return _doc_page(request, "History", [
-        {"title": "Configuration revisions", "table": table(["Revision", "When", "Who", "What"], fmt(hist, 1))},
-        {"title": "Audit log", "table": table(["When", "Who", "Action", "Target", "Address"], fmt(aud, 0))}])
+    aud = [dict(r) for r in st.db.query("SELECT at, actor, action, target, address FROM audit ORDER BY id DESC LIMIT 100")]
+    return render(request, "history.html", title="History", page="history", history=st.history(50), audit=aud)
 
 
 @require("admin")

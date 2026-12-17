@@ -137,18 +137,47 @@ class FlashPolicy:
             Severity.UNKNOWN: "none",
         }
     )
-    flash_decay: float | None = None  # seconds; unacked flashing stops after this
+    flash_decay: float | None = None  # seconds; unacked flashing stops after this (all severities)
+    calm: dict[Severity, float] = field(default_factory=dict)  # per severity: "calm to solid after N seconds"
 
     def mode(self, severity: Severity) -> str:
         return self.modes.get(severity, "none")
+
+    def calm_after(self, severity: Severity) -> float | None:
+        v = self.calm.get(severity)
+        if v is None:
+            return self.flash_decay
+        return v if self.flash_decay is None else min(v, self.flash_decay)
+
+
+@dataclass
+class SourceAlertPolicy:
+    """Per source override (17.6): ``never`` = never flash, else any flash setting that is given."""
+
+    never: bool = False
+    flash: FlashPolicy | None = None  # modes/calm given here replace the global ones for this source
+
+
+@dataclass
+class DisplayAlertPolicy:
+    """Per display override (17.6)."""
+
+    never_flash: bool = False
+    screen_signal: str | None = None  # None = the global setting
 
 
 @dataclass
 class ProblemsPolicy:
     ack_ttl: float = 24 * 3600.0
     mute_default: float = 30 * 60.0
-    mute_max: float | None = None  # a NEW crit breaks through a mute after this
+    mute_cap: float | None = 8 * 3600.0  # longest mute that can be set (17.6)
+    mute_break: float | None = None  # a NEW crit breaks through a mute after this
     flash: FlashPolicy = field(default_factory=FlashPolicy)
+    screen_signal: str = "border"  # whole-screen signal of a flashing crit: border | header | none
+    flash_rate: float = 1.0  # Hz, 0.5 or 1 (never above 1)
+    flashing: bool = True  # master switch (stored default; the MQTT switch and the web switch change it)
+    sources: dict[str, SourceAlertPolicy] = field(default_factory=dict)
+    displays: dict[str, DisplayAlertPolicy] = field(default_factory=dict)
     stale_factor: float = 3.0  # source is stale after stale_factor * interval
     startup_grace: float = 30.0  # no synthetic problem for a never-seen source this long
 
@@ -185,7 +214,7 @@ class Store:
         self._acks: dict[str, _Ack] = {}
         self._muted_until: float | None = None
         self._muted_at: float | None = None
-        self._flashing_enabled = True
+        self._flashing_enabled = self.policy.flashing
         self._display: dict[str, dict[str, Any]] = {}
         self._version = 0
         self._event = asyncio.Event()
@@ -517,6 +546,8 @@ class Store:
         """Mute flashing for ``minutes`` (policy default when None). Returns until."""
         now = self.clock()
         minutes = self.policy.mute_default / 60 if minutes is None else minutes
+        if self.policy.mute_cap is not None:
+            minutes = min(minutes, self.policy.mute_cap / 60)
         self._muted_at = now
         self._muted_until = now + minutes * 60
         self._dirty_save()
@@ -553,13 +584,20 @@ class Store:
         if not self._flashing_enabled or problem.acked:
             return False
         pol = self.policy.flash
+        sp = self.policy.sources.get(problem.source_id)
+        if sp is not None:
+            if sp.never:
+                return False
+            if sp.flash is not None:
+                pol = sp.flash
         if pol.mode(problem.severity) != "until_ack":
             return False
         now = self.clock()
-        if pol.flash_decay is not None and now - problem.since >= pol.flash_decay:
+        calm = pol.calm_after(problem.severity)
+        if calm is not None and now - problem.since >= calm:
             return False
         if self.is_muted:
-            mm = self.policy.mute_max
+            mm = self.policy.mute_break
             breaks = (
                 mm is not None
                 and problem.severity is Severity.CRIT
@@ -578,8 +616,13 @@ class Store:
         return bool(self.flashing_problems())
 
     def screen_flash(self) -> bool:
-        """True when the whole-screen border should flash (a flashing crit)."""
+        """True when the whole-screen signal should flash (a flashing crit)."""
+        if self.policy.screen_signal == "none":
+            return False
         return any(p.severity is Severity.CRIT for p in self.flashing_problems())
+
+    def display_policy(self, display_id: str) -> DisplayAlertPolicy | None:
+        return self.policy.displays.get(display_id)
 
     # ---- per display state ---------------------------------------------------------
 

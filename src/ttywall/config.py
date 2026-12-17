@@ -20,7 +20,7 @@ import jsonschema
 import yaml
 
 from ttywall.core.severity import Severity
-from ttywall.core.state import FlashPolicy, ProblemsPolicy
+from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, SourceAlertPolicy
 
 
 class ConfigError(Exception):
@@ -106,11 +106,24 @@ _DURATION = {
 _SEVERITY = {"enum": ["ok", "info", "warn", "crit", "unknown"]}
 _SECRET_REF = {"type": "string", "minLength": 1}
 
+_FLASH_MODE = {
+    "oneOf": [
+        {"enum": ["until_ack", "none"]},
+        {"type": "object", "required": ["calm_after"], "additionalProperties": False,
+         "properties": {"calm_after": {"$ref": "#/$defs/duration"}}},  # flash, then solid after this long
+    ]
+}
+_FLASH = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {"crit": _FLASH_MODE, "warn": _FLASH_MODE, "unknown": _FLASH_MODE},
+}
+
 CONFIG_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "additionalProperties": False,
-    "$defs": {"duration": _DURATION, "severity": _SEVERITY},
+    "$defs": {"duration": _DURATION, "severity": _SEVERITY, "flash": _FLASH},
     "properties": {
         "server": {
             "type": "object",
@@ -189,16 +202,29 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "properties": {
                 "ack_ttl": {"$ref": "#/$defs/duration"},
                 "mute_default": {"$ref": "#/$defs/duration"},
-                "mute_max": {"$ref": "#/$defs/duration"},
+                "mute_max": {"$ref": "#/$defs/duration"},  # longest mute that can be set
+                "mute_breakthrough": {"$ref": "#/$defs/duration"},  # a NEW crit breaks through a mute after this
                 "flash_decay": {"$ref": "#/$defs/duration"},
                 "stale_factor": {"type": "number", "exclusiveMinimum": 0},
-                "flash": {
+                "flash": {"$ref": "#/$defs/flash"},
+                "screen_signal": {"enum": ["border", "header", "none"]},
+                "flash_rate": {"enum": [0.5, 1]},
+                "flashing": {"type": "boolean"},
+                "sources": {
                     "type": "object",
-                    "additionalProperties": False,
-                    "properties": {
-                        "crit": {"enum": ["until_ack", "none"]},
-                        "warn": {"enum": ["until_ack", "none"]},
-                        "unknown": {"enum": ["until_ack", "none"]},
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"never_flash": {"type": "boolean"}, "flash": {"$ref": "#/$defs/flash"}},
+                    },
+                },
+                "displays": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"never_flash": {"type": "boolean"},
+                                       "screen_signal": {"enum": ["border", "header", "none"]}},
                     },
                 },
             },
@@ -450,6 +476,21 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
     )
 
 
+def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> FlashPolicy:
+    flash = FlashPolicy()
+    if base is not None:
+        flash.modes, flash.calm, flash.flash_decay = dict(base.modes), dict(base.calm), base.flash_decay
+    for name, mode in spec.items():
+        sev = Severity.parse(name)
+        if isinstance(mode, Mapping):
+            flash.modes[sev] = "until_ack"
+            flash.calm[sev] = parse_duration(mode["calm_after"])
+        else:
+            flash.modes[sev] = mode
+            flash.calm.pop(sev, None)
+    return flash
+
+
 def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
     pol = ProblemsPolicy()
     if "ack_ttl" in p:
@@ -457,15 +498,29 @@ def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
     if "mute_default" in p:
         pol.mute_default = parse_duration(p["mute_default"])
     if "mute_max" in p:
-        pol.mute_max = parse_duration(p["mute_max"])
+        pol.mute_cap = parse_duration(p["mute_max"])
+    if "mute_breakthrough" in p:
+        pol.mute_break = parse_duration(p["mute_breakthrough"])
+    if pol.mute_cap is not None and pol.mute_default > pol.mute_cap:
+        raise ConfigError("problems: mute_default is longer than mute_max")
     if "stale_factor" in p:
         pol.stale_factor = float(p["stale_factor"])
-    flash = FlashPolicy()
-    for name, mode in p.get("flash", {}).items():
-        flash.modes[Severity.parse(name)] = mode
+    pol.flash = _flash_policy(p.get("flash", {}))
     if "flash_decay" in p:
-        flash.flash_decay = parse_duration(p["flash_decay"])
-    pol.flash = flash
+        pol.flash.flash_decay = parse_duration(p["flash_decay"])
+    if "screen_signal" in p:
+        pol.screen_signal = p["screen_signal"]
+    if "flash_rate" in p:
+        pol.flash_rate = float(p["flash_rate"])
+    if "flashing" in p:
+        pol.flashing = bool(p["flashing"])
+    for sid, o in p.get("sources", {}).items():
+        pol.sources[sid] = SourceAlertPolicy(
+            never=bool(o.get("never_flash", False)),
+            flash=_flash_policy(o["flash"], pol.flash) if "flash" in o else None)
+    for did, o in p.get("displays", {}).items():
+        pol.displays[did] = DisplayAlertPolicy(never_flash=bool(o.get("never_flash", False)),
+                                               screen_signal=o.get("screen_signal"))
     return pol
 
 

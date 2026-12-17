@@ -1,0 +1,31 @@
+{
+  "health": [
+    {"subsystem": "wan", "status": "ok", "wan_ip": "203.0.113.10", "gw_name": "gw1",
+     "uptime_stats": {"WAN": {"availability": 100.0, "latency_average": 11, "time_period": 3600}}},
+    {"subsystem": "wan2", "status": "ok", "wan_ip": "198.51.100.10", "gw_name": "gw1",
+     "uptime_stats": {"WAN2": {"availability": 99.9, "latency_average": 31, "time_period": 3600}}},
+    {"subsystem": "lan", "status": "ok", "num_user": 12},
+    {"subsystem": "wlan", "status": "ok", "num_ap": 2, "num_adopted": 2}
+  ],
+  "devices": [
+    {"mac": "02:00:00:00:00:01", "name": "gw1", "type": "udm", "model": "UDMPRO", "state": 1, "adopted": true,
+     "version": "4.0.6", "system-stats": {"cpu": "7.5", "mem": "42.1"}, "general_temperature": 58},
+    {"mac": "02:00:00:00:00:02", "name": "sw1", "type": "usw", "model": "USW24", "state": 1, "adopted": true, "version": "7.1.26"},
+    {"mac": "02:00:00:00:00:03", "name": "ap1", "type": "uap", "model": "U6LR", "state": 1, "adopted": true, "version": "6.7.31"},
+    {"mac": "02:00:00:00:00:04", "name": "ap2", "type": "uap", "model": "U6LR", "state": 1, "adopted": true, "version": "6.7.31"},
+    {"mac": "02:00:00:00:00:05", "name": "newap", "type": "uap", "model": "U6LR", "state": 0, "adopted": false, "version": "6.7.31"}
+  ],
+  "sta": [
+    {"mac": "02:00:00:00:10:01", "is_wired": true}, {"mac": "02:00:00:00:10:02", "is_wired": true},
+    {"mac": "02:00:00:00:10:03", "is_wired": false}, {"mac": "02:00:00:00:10:04", "is_wired": false},
+    {"mac": "02:00:00:00:10:05", "is_wired": false}
+  ],
+  "sites": [{"id": "00000000-0000-0000-0000-000000000001", "internalReference": "default", "name": "Default"}],
+  "integration_devices": [
+    {"id": "d1", "name": "gw1", "model": "UDMPRO", "macAddress": "02:00:00:00:00:01", "state": "ONLINE", "features": ["switching"], "firmwareVersion": "4.0.6"},
+    {"id": "d2", "name": "sw1", "model": "USW24", "macAddress": "02:00:00:00:00:02", "state": "ONLINE", "features": ["switching"], "firmwareVersion": "7.1.26"},
+    {"id": "d3", "name": "ap1", "model": "U6LR", "macAddress": "02:00:00:00:00:03", "state": "ONLINE", "features": ["accessPoint"], "firmwareVersion": "6.7.31"},
+    {"id": "d4", "name": "pending", "model": "U6LR", "macAddress": "02:00:00:00:00:09", "state": "PENDING_ADOPTION", "features": ["accessPoint"], "firmwareVersion": "6.7.31"}
+  ],
+  "integration_clients_total": 5
+}

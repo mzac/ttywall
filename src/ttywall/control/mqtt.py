@@ -425,6 +425,7 @@ class MqttBridge:
         self.client_id = load_client_id(self.names.instance, data_dir or None)
         self._last: dict[str, str] = {}
         self._client: aiomqtt.Client | None = None
+        self.connected = False  # shown by the web interface (Settings > MQTT)
 
     # -- config reload --
 
@@ -573,6 +574,7 @@ class MqttBridge:
         async with aiomqtt.Client(**self._client_kwargs()) as client:
             self._client = client
             self._last.clear()
+            self.connected = True
             if self._connected:
                 self._connected.set(1)
             log.info("mqtt connected as %s", self.client_id)
@@ -596,6 +598,7 @@ class MqttBridge:
                 if cancelled:
                     # shutting down: say so before the clean DISCONNECT
                     await self._publish_offline(client)
+                self.connected = False
                 if self._connected:
                     self._connected.set(0)
                 self._client = None

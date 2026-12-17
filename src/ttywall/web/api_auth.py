@@ -29,7 +29,9 @@ def principal_doc(p: Principal, ctx) -> dict:
 async def methods(request: web.Request) -> web.Response:
     auth = request.app[CTX].auth
     doc: dict = {"local": True, "setup_pending": auth.setup_pending}
-    if auth.setup_pending:  # first run (14.2): the default login is shown until it is changed
+    if auth.setup_pending and not auth.host_allowed_for_default_login(request):
+        doc["host_not_allowed"] = auth.request_host(request)[:100]
+    elif auth.setup_pending:  # first run (14.2): the default login is shown until it is changed
         doc["default_admin"] = {"username": DEFAULT_ADMIN, "password": DEFAULT_PASSWORD}
     return web.json_response(doc)
 
@@ -37,6 +39,11 @@ async def methods(request: web.Request) -> web.Response:
 @public_open
 async def login(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
+    if not ctx.auth.host_allowed_for_default_login(request):
+        raise ApiError(403, "host_not_allowed",
+                       "this installation still has the default administrator password, so sign-in is only "
+                       "accepted through an IP address or localhost; open the page by IP address or list this "
+                       "host name in TTYWALL_ALLOWED_HOSTS")
     body = await read_json(request)
     name, password = body.get("username"), body.get("password")
     if not isinstance(name, str) or not isinstance(password, str) or not name or not password:

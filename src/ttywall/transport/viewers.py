@@ -331,7 +331,8 @@ class ViewerRegistry:
         """Render every viewer once (synchronous; ``run`` calls this)."""
         t0 = time.perf_counter()
         now = self.clock()
-        phase = int(now) % 2
+        # 1 Hz = the phase changes every second; 0.5 Hz = every two seconds (17.6, never above 1 Hz)
+        phase = (int(now) if self.store.policy.flash_rate >= 1 else int(now) // 2) % 2
         self._rotate_due(now)
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
@@ -343,6 +344,7 @@ class ViewerRegistry:
                     idx = pages.index(v.page)
                 except ValueError:
                     idx = 0
+                dp = self.store.policy.displays.get(v.display_id)
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -354,6 +356,8 @@ class ViewerRegistry:
                     screen_on=v.screen_on,
                     rotating=v.rotating,
                     identify=now < v.identify_until,
+                    no_flash=bool(dp and dp.never_flash),
+                    screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
                 )
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info)
                 grid = cache.get(key)

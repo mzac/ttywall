@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from ttywall import hamode
 from ttywall.config import ConfigError
 from ttywall.web import passwords
 
@@ -158,19 +159,39 @@ class Throttle:
 
 class AuthService:
     def __init__(self, settings: Any, *, clock: Callable[[], float] = time.time,
-                 trusted_proxies: tuple[str, ...] = (), idle_timeout: float = IDLE_TIMEOUT,
-                 absolute_timeout: float = ABSOLUTE_TIMEOUT) -> None:
+                 trusted_proxies: tuple[str, ...] = (), allowed_hosts: tuple[str, ...] = (), idle_timeout: float = IDLE_TIMEOUT,
+                 absolute_timeout: float = ABSOLUTE_TIMEOUT, ha: hamode.HaMode = hamode.OFF) -> None:
         self.settings = settings
         self.db = settings.db
         self.clock = clock
         self.idle_timeout, self.absolute_timeout = idle_timeout, absolute_timeout
         self.throttle = Throttle(clock)
+        self.allowed_hosts = frozenset(h.lower().rstrip(".") for h in allowed_hosts)
         self._hash_sem: asyncio.Semaphore | None = None
+        self.ha = ha
+        self._ingress_key = secrets.token_bytes(32)  # CSRF tokens of ingress requests (no cookie, no session row)
         try:
             self.trusted = [ipaddress.ip_network(p, strict=False) for p in trusted_proxies]
+            # Home Assistant: the Supervisor's ingress proxy is a trusted proxy (X-Ingress-Path, X-Forwarded-*)
+            self.ingress_nets = [ipaddress.ip_network(p, strict=False) for p in ha.ingress_peers] if ha.enabled else []
+            self.trusted += self.ingress_nets
         except ValueError as e:
             raise ConfigError(f"trusted_proxies: {e}") from None
+        self._pending: tuple[float, bool] = (0.0, False)  # (checked at monotonic time, value)
         self.setup_pending = self._read_pending() is not None
+
+    @property
+    def setup_pending(self) -> bool:
+        """The default administrator password is unchanged. Re-read from the database every 2 s, so that
+        ``ttywall users reset-password`` (another process) takes effect on a running server."""
+        now = time.monotonic()
+        if now - self._pending[0] > 2.0:
+            self._pending = (now, self._read_pending() is not None)
+        return self._pending[1]
+
+    @setup_pending.setter
+    def setup_pending(self, value: bool) -> None:
+        self._pending = (time.monotonic(), bool(value))
 
     # ---- first run ---------------------------------------------------------------
 
@@ -181,6 +202,12 @@ class AuthService:
     def bootstrap(self, *, admin_password: str | None = None, admin_password_file: str | None = None) -> None:
         """Create the administrator when the store has no user (14.2). Logs a warning at every start while
         the default password is unchanged."""
+        if self.ha.enabled and not (admin_password or admin_password_file):
+            # app mode (5.4): no first-run admin/admin, or whoever finds the direct port first would claim it.
+            # Home Assistant administrators sign in through the panel; they create local users for the direct port.
+            log.info("Home Assistant app mode: no default administrator is created (sign in through the panel)")
+            self.setup_pending = False
+            return
         if self.db.one("SELECT 1 FROM users LIMIT 1") is None:
             preset = admin_password
             if admin_password_file:
@@ -225,6 +252,32 @@ class AuthService:
             return False
         return any(ip in n for n in self.trusted)
 
+    def request_host(self, request: web.Request) -> str:
+        """The host name the request was addressed to (no port, lower case); a trusted proxy's
+        ``X-Forwarded-Host`` is believed."""
+        h = request.headers.get("Host", "")
+        if self.peer_trusted(request) and request.headers.get("X-Forwarded-Host"):
+            h = request.headers["X-Forwarded-Host"].split(",")[0]
+        h = h.strip().lower()
+        if h.startswith("["):
+            return h[1:].split("]", 1)[0]
+        return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+    def host_allowed_for_default_login(self, request: web.Request) -> bool:
+        """While the default password is unchanged (first run) a name that an attacker's DNS can point at the
+        server (DNS rebinding) must not be able to sign in: only an IP literal, ``localhost`` or a host name
+        listed in ``TTYWALL_ALLOWED_HOSTS``. Always true once the password was changed."""
+        if not self.setup_pending:
+            return True
+        h = self.request_host(request).rstrip(".")
+        if h == "localhost" or h in self.allowed_hosts:
+            return True
+        try:
+            ipaddress.ip_address(h.split("%", 1)[0])
+            return True
+        except ValueError:
+            return False
+
     def client_ip(self, request: web.Request) -> str:
         peer = request.remote or "-"
         if not self.peer_trusted(request):
@@ -237,6 +290,62 @@ class AuthService:
             if not any(ip in n for n in self.trusted):
                 return str(ip)
         return peer
+
+    def is_ingress(self, request: web.Request) -> bool:
+        """The TCP peer is the Home Assistant Supervisor's ingress proxy (app mode only)."""
+        if not self.ha.enabled:
+            return False
+        try:
+            ip = ipaddress.ip_address(request.remote or "")
+        except ValueError:
+            return False
+        return any(ip in n for n in self.ingress_nets)
+
+    def ingress_principal(self, request: web.Request) -> Principal | None:
+        """14.3: sign in from ``X-Remote-User-*``, believed only from the ingress peer. The user is linked by
+        the Home Assistant user id (``identities``); the role is re-evaluated at every visit."""
+        if not self.is_ingress(request):
+            return None
+        subject = request.headers.get("X-Remote-User-Id", "").strip()
+        name = request.headers.get("X-Remote-User-Name", "").strip()
+        if not subject or not name or len(subject) > 128 or len(name) > 128:
+            return None
+        want = "admin" if (not self.ha.admins or name.lower() in self.ha.admins) else "viewer"
+        row = self.db.one("SELECT u.* FROM identities i JOIN users u ON u.id=i.user_id "
+                          "WHERE i.provider='home-assistant' AND i.subject=?", (subject,))
+        if row is None:
+            row = self._create_ha_user(subject, name, want, self.client_ip(request))
+        elif row["role"] != want:
+            if want == "viewer" and row["role"] == "admin" and self.db.one(
+                    "SELECT 1 FROM users WHERE role='admin' AND disabled=0 AND id<>? LIMIT 1", (row["id"],)) is None:
+                want = "admin"  # the last active administrator is never demoted
+            if want != row["role"]:
+                self.db.execute("UPDATE users SET role=? WHERE id=?", (want, row["id"]))
+                self.settings.audit("system", "role_changed", f"{row['name']}: {want}")
+                row = self.db.one("SELECT * FROM users WHERE id=?", (row["id"],))
+        if row["disabled"]:
+            return None
+        now = self.clock()
+        if row["last_login"] is None or now - row["last_login"] > 300:
+            self.db.execute("UPDATE users SET last_login=? WHERE id=?", (now, row["id"]))
+        csrf = hmac.new(self._ingress_key, f"ha:{row['id']}".encode(), hashlib.sha256).hexdigest()
+        return Principal("session", row["name"], row["role"], ROLE_SCOPES.get(row["role"], frozenset({"read"})),
+                         row["id"], False, None, csrf)
+
+    def _create_ha_user(self, subject: str, name: str, role: str, address: str) -> Any:
+        """A user with no usable password, linked to the Home Assistant user id. A local user of the same name is
+        never taken over: the new one gets a suffixed name."""
+        uname, n = name, 1
+        while self.user_by_name(uname) is not None:
+            n += 1
+            uname = f"{name}@ha" if n == 2 else f"{name}@ha{n - 1}"
+        with self.db.transaction():
+            uid = self.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) "
+                                  "VALUES (?,NULL,?,0,?)", (uname, role, self.clock())).lastrowid
+            self.db.execute("INSERT INTO identities (provider, subject, user_id) VALUES ('home-assistant',?,?)",
+                            (subject, uid))
+        self.settings.audit("system", "user_created", f"{uname} (Home Assistant)", address)
+        return self.db.one("SELECT * FROM users WHERE id=?", (uid,))
 
     def is_https(self, request: web.Request) -> bool:
         if request.scheme == "https":
@@ -342,6 +451,9 @@ class AuthService:
     def principal(self, request: web.Request) -> Principal | None:
         """Session cookie first, then ``Authorization: Bearer <api token>``. Tokens are refused while the
         default password is unchanged (the API is off)."""
+        ing = self.ingress_principal(request)
+        if ing is not None:
+            return ing
         raw = request.cookies.get(COOKIE)
         if raw:
             p = self.session_principal(raw)
@@ -389,7 +501,7 @@ def cross_site_reason(auth: AuthService, request: web.Request) -> str | None:
     if sfs is not None:
         return None if sfs.lower() in ("same-origin", "none") else f"Sec-Fetch-Site is {sfs[:20]!r}"
     origin = request.headers.get("Origin")
-    if origin is None:
+    if origin is None or auth.is_ingress(request):  # ingress: the proxy's host is not the page's
         return None
     try:
         host = urlsplit(origin).netloc.lower()

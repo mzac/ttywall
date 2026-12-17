@@ -7,6 +7,11 @@
   straight away; display pairing and the API stay off until then.
   <button type="button" id="fill-default">Fill in for me</button></p>
   {% endif %}
+  {% if host_blocked %}
+  <p class="warn">This installation still has the default administrator password, so sign-in is only accepted when the
+  page is opened by IP address or as <code>localhost</code> (protection against DNS rebinding). Use the server's IP
+  address, or list this host name in <code>TTYWALL_ALLOWED_HOSTS</code>.</p>
+  {% endif %}
   <form id="login-form" autocomplete="on">
     <label>User name <input name="username" id="username" autocomplete="username" required maxlength="256"></label>
     <label>Password <input name="password" id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>

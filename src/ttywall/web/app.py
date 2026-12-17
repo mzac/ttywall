@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from ttywall.web import api_auth, api_config, api_displays, api_status, pages
+from ttywall.web import api_auth, api_config, api_displays, api_status, api_write, pages
 from ttywall.web.auth import error_middleware, make_auth_middleware
 from ttywall.web.context import CTX, JINJA, WebContext
 
 API = "/api/v1"
-CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; "
-       "base-uri 'none'; form-action 'self'")
+_CSP_HEAD = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+_CSP_TAIL = "base-uri 'none'; form-action 'self'"
+CSP = _CSP_HEAD + "frame-ancestors 'none'; " + _CSP_TAIL
+CSP_INGRESS = _CSP_HEAD + _CSP_TAIL  # Home Assistant frames the panel: no frame-ancestors, no X-Frame-Options
 
 
 async def _headers(request: web.Request, response: web.StreamResponse) -> None:
@@ -24,8 +26,12 @@ async def _headers(request: web.Request, response: web.StreamResponse) -> None:
     h.setdefault("Referrer-Policy", "same-origin")
     if request.path.startswith("/static/") or request.path in ("/livez", "/readyz", "/metrics"):
         return
-    h.setdefault("Content-Security-Policy", CSP)
-    h.setdefault("X-Frame-Options", "DENY")  # M9: omitted under Home Assistant ingress, which frames the panel
+    ctx = request.app.get(CTX)
+    if ctx is not None and ctx.auth.is_ingress(request):
+        h.setdefault("Content-Security-Policy", CSP_INGRESS)
+    else:
+        h.setdefault("Content-Security-Policy", CSP)
+        h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Cache-Control", "no-store")
 
 
@@ -42,7 +48,7 @@ def mount_web(app: web.Application, ctx: WebContext) -> None:
         ctx.closing.set()  # ends event streams, else aiohttp waits shutdown_timeout for each of them
 
     app.on_shutdown.append(_closing)
-    for mod in (api_auth, api_status, api_config, api_displays):
+    for mod in (api_auth, api_status, api_config, api_displays, api_write):
         mod.add_routes(app, API)
     # the PoC's /api/state stays one release as an alias of /api/v1/state (now behind sign-in)
     app.router.add_get("/api/state", api_status.state)

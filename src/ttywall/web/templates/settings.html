@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Settings</h1>
+{% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so settings are managed outside the web interface.</p>{% endif %}
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+
+<section>
+<h2>General</h2>
+{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> managed by the configuration file: change it there.</p>{% endif %}
+<form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" novalidate>
+<label>Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
+<label>Time zone (IANA name) <input id="g-timezone" placeholder="UTC"></label>
+<label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
+<p><button type="submit">Save general settings</button></p>
+</form>
+</section>
+
+<section>
+<h2>MQTT</h2>
+<p>Connection state: <strong id="mqtt-state">{{ mqtt_state }}</strong>. Changes to the broker are stored now and apply when ttywall restarts.</p>
+{% if mqtt_locked %}<p class="warn"><span class="lock">&#128274;</span> managed by the configuration file: change it there.</p>{% endif %}
+<form id="mqtt-form" data-doc="{{ mqtt|tojson|forceescape }}" data-locked="{{ 'yes' if mqtt_locked or readonly else 'no' }}" data-secrets="{{ mqtt_secrets|tojson|forceescape }}" novalidate>
+<label>Broker host <input id="m-host" placeholder="mqtt.example.net"></label>
+<label>Port <input id="m-port" type="number" min="1" max="65535" placeholder="1883"></label>
+<label class="inline"><input type="checkbox" id="m-tls"> TLS</label>
+<label>CA file (optional) <input id="m-ca_file"></label>
+<label>User name <input id="m-username" autocomplete="off"></label>
+<label>Password <input id="m-password" type="password" autocomplete="new-password" placeholder=""><span class="dim" id="m-password-state"></span></label>
+<label>Discovery prefix <input id="m-discovery_prefix" placeholder="homeassistant"></label>
+<label>Instance <input id="m-instance" placeholder="ttywall"></label>
+<p><button type="submit">Save MQTT</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
+</form>
+</section>
+
+<section>
+<h2>YAML export and import</h2>
+<p>The export holds every setting, source and page (never a secret value: stored secrets are marked for re-entry). Import loads a document as web-managed objects; objects managed by the configuration file are left alone.</p>
+<p><a class="button" href="api/v1/config/export" download="ttywall-config.yaml">Download the export</a></p>
+<label>Import: choose a file <input type="file" id="import-file" accept=".yaml,.yml,.json,text/yaml"></label>
+<label>or paste YAML <textarea id="import-text" rows="10" spellcheck="false"></textarea></label>
+<p class="actions"><label class="inline"><input type="checkbox" id="import-replace"> also delete web-managed objects the document does not list</label></p>
+<p><button type="button" id="import-preview">Preview (dry run)</button> <button type="button" id="import-apply"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Import</button></p>
+<pre class="doc" id="import-result" hidden></pre>
+</section>
+{% endblock %}

@@ -14,7 +14,7 @@ h1 { color:var(--green); font-size:1.3rem; margin:.2rem 0 1rem; }
 h1::before { content:"> "; }
 h2 { font-size:1rem; color:var(--cyan); margin:1.5rem 0 .5rem; }
 table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); }
-th, td { text-align:left; padding:.35rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+th, td { text-align:left; padding:.35rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:break-word; }
 th { color:var(--dim); font-weight:normal; }
 td.empty { color:var(--dim); text-align:center; }
 .sev-crit, tr.sev-crit td:first-child, .st-failed, .st-auth_failed { color:var(--red); }
@@ -41,3 +41,44 @@ code { color:var(--green); }
 button.act, button.req { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.1rem .5rem; margin:.1rem; }
 #new-name { width:16rem; }
 td.code { color:var(--cyan); font-weight:bold; letter-spacing:.1em; }
+/* M10: configuration forms */
+select, textarea { display:block; width:100%; margin-top:.25rem; padding:.45rem; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:4px; font:inherit; }
+textarea { min-height:5rem; }
+button { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.25rem .7rem; border-radius:4px; font:inherit; cursor:pointer; }
+button:disabled { color:var(--dim); border-color:var(--line); cursor:not-allowed; }
+button.link { border:0; background:none; color:var(--dim); padding:0; }
+a.button { display:inline-block; color:var(--green); border:1px solid var(--green); padding:.25rem .7rem; border-radius:4px; text-decoration:none; }
+label.inline { display:flex; align-items:center; gap:.5rem; }
+label.inline input { display:inline-block; width:auto; margin:0; }
+.actions select { display:inline-block; width:auto; }
+table.form input, table.form select { margin:0; width:100%; min-width:5rem; }
+table.form input[type=checkbox] { width:auto; min-width:0; }
+.dim, p.note { color:var(--dim); }
+.warn-text { color:var(--amber); }
+.lock { color:var(--amber); }
+.field-help { color:var(--dim); font-size:.85rem; display:block; }
+fieldset { border:1px solid var(--line); margin:.8rem 0; padding:.4rem .8rem; }
+legend { color:var(--cyan); }
+.checks label { display:inline-flex; align-items:center; gap:.4rem; margin:.2rem 1rem .2rem 0; }
+.checks input { display:inline-block; width:auto; margin:0; }
+pre.mirror { background:#000; border:1px solid var(--line); padding:.4rem; overflow:auto; margin:0; line-height:1.15; font-size:11px; }
+/* the 16 colours of the text mirror (VGA palette, like the linux console) */
+.f0{color:#000}.f1{color:#a00}.f2{color:#0a0}.f3{color:#a50}.f4{color:#00a}.f5{color:#a0a}.f6{color:#0aa}.f7{color:#aaa}
+.f8{color:#555}.f9{color:#f55}.f10{color:#5f5}.f11{color:#ff5}.f12{color:#55f}.f13{color:#f5f}.f14{color:#5ff}.f15{color:#fff}
+.b0{background:#000}.b1{background:#a00}.b2{background:#0a0}.b3{background:#a50}.b4{background:#00a}.b5{background:#a0a}.b6{background:#0aa}.b7{background:#aaa}
+.b8{background:#555}.b9{background:#f55}.b10{background:#5f5}.b11{background:#ff5}.b12{background:#55f}.b13{background:#f5f}.b14{background:#5ff}.b15{background:#fff}
+.bold{font-weight:bold}
+/* review: check boxes never take the width of a text input; narrow screens scroll wide tables sideways
+   instead of breaking every word into single letters */
+input[type=checkbox] { display:inline-block; width:auto; margin:0 .4rem 0 0; vertical-align:middle; }
+.actions label:has(> input[type=checkbox]) { display:inline-flex; align-items:center; }
+.error:empty { min-height:0; margin:0; }
+input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-allowed; }
+@media (max-width:640px) {
+  table { display:block; overflow-x:auto; max-width:100%; }
+  th, td { overflow-wrap:normal; }
+  th { white-space:nowrap; }
+  td button { white-space:nowrap; }
+  table.form select, table.form input:not([type=checkbox]) { min-width:7rem; }
+  .actions input:not([type=checkbox]) { width:6rem; }
+}
