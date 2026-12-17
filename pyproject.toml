@@ -35,6 +35,7 @@ librenms = "ttywall.plugins.librenms:LibreNMSPlugin"
 adguard = "ttywall.plugins.adguard:AdGuardPlugin"
 pihole = "ttywall.plugins.pihole:PiholePlugin"
 nut = "ttywall.plugins.nut:NutPlugin"
+kuma = "ttywall.plugins.kuma:KumaPlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 

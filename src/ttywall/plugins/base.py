@@ -46,6 +46,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "adguard": "ttywall.plugins.adguard:AdGuardPlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
     "nut": "ttywall.plugins.nut:NutPlugin",
+    "kuma": "ttywall.plugins.kuma:KumaPlugin",
 }
 
 log = logging.getLogger(__name__)

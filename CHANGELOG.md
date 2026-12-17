@@ -22,6 +22,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 - Source plugin `nut` (#31): UPS state from Network UPS Tools `upsd` (plain TCP, only `LIST UPS`/`LIST VAR`, optional
   login): on battery and low battery critical, replace battery, high load, stale driver data, bypass/overload/alarm as
   warnings; widgets `summary`, `ups`, `problems`.
+- Source plugin `kuma` (#35): Uptime Kuma monitors from `/metrics` (API key as Basic-auth password): down critical,
+  pending and maintenance info, certificate expiry warning; widgets `summary`, `monitors`, `problems`.
 - Source plugins `adguard` (#20) and `pihole` (#21): blocking on/off (warn, critical after an hour, configurable),
   DNS not running, Pi-hole gravity older than 14 days, queries, blocked %, clients; Pi-hole v6 with one reused session
   (renewed on 401, `DELETE /api/auth` on stop; v5 optional), AdGuard Home with a dedicated user. Widgets `summary` and
