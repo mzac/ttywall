@@ -997,3 +997,41 @@ def test_widgets_survive_empty_and_stale_views():
     for factory in KubernetesPlugin.widgets.values():
         for w, h in ((40, 8), (1, 1), (0, 0), (10, 2)):
             render(factory({}), view_of(Snapshot(), state=SourceState.STALE, age=500), w, h, LINUX)
+
+
+async def test_node_roles_only_list_standard_roles():
+    k = FakeK8s()
+    k.url = await k.start()
+    k.modify("nodes", None, "node3", lambda o: o["metadata"].setdefault("labels", {}).update(
+        {"node-role.kubernetes.io/control-plane": "", "node-role.kubernetes.io/gpu": "", "node-role.kubernetes.io/etcd": ""}))
+    k.modify("nodes", None, "node2", lambda o: o["metadata"].setdefault("labels", {}).update(
+        {"node-role.kubernetes.io/gpu": ""}))
+    h = mk(k, Clock(ts_of(NOW)), interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "node/node3/roles" in h.last.facts)
+        f = h.last.facts
+        assert "gpu" not in f["node/node3/roles"] and "control-plane" in f["node/node3/roles"]
+        assert "etcd" in f["node/node3/roles"]
+        assert "gpu" not in f["node/node2/roles"]
+    finally:
+        await h.stop()
+        await k.stop()
+
+
+def test_node_usage_uses_the_box_width_and_can_hide_roles(rich_view):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+    narrow = render(KubernetesPlugin.widgets["node_usage"]({}), rich_view, 100, 8, LINUX_BLOCKS).splitlines()
+    wide = render(KubernetesPlugin.widgets["node_usage"]({}), rich_view, 192, 8, LINUX_BLOCKS).splitlines()
+
+    def longest_bar(rows):
+        import re
+        return max((len(m) for r in rows[:6] for m in re.findall(r"[█░▒▓]+", r)), default=0)
+
+    assert longest_bar(wide) >= longest_bar(narrow) + 15  # the bars grow with the box
+    assert "ROLES" in wide[0]
+    no_roles = render(KubernetesPlugin.widgets["node_usage"]({"roles": False}), rich_view, 192, 8, LINUX_BLOCKS)
+    assert "ROLES" not in no_roles.splitlines()[0]
+    nodes = render(KubernetesPlugin.widgets["nodes"]({"roles": False}), rich_view, 100, 8, LINUX_BLOCKS)
+    assert "ROLES" not in nodes.splitlines()[0] and "STATUS" in nodes.splitlines()[0]

@@ -26,7 +26,7 @@ from base64 import b64decode
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import aiohttp
 
@@ -110,6 +110,10 @@ def _pick(obj: Any, tree: Any) -> Any:
             return {}
         return {k: _pick(obj[k], t) for k, t in tree.items() if k in obj}
     return obj
+
+
+# node-role labels that name what a node is; any other node-role.kubernetes.io/<x> label is a tag, not a role
+STANDARD_ROLES = ("control-plane", "master", "worker", "etcd")
 
 
 def slim(kind: str, obj: Mapping[str, Any], annotation: str) -> dict[str, Any]:
@@ -912,7 +916,8 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
             elif cordon:
                 sev, detail, since = S("cordoned"), "cordoned (SchedulingDisabled)", None
         status = ("Ready" if ready else "NotReady") + (",SchedulingDisabled" if cordon else "")
-        roles = ",".join(meta(n).get("roles") or []) or "worker"
+        std = [r for r in (meta(n).get("roles") or []) if r in STANDARD_ROLES]  # not every label is a role
+        roles = ",".join(std) or "worker"
         p = f"node/{name}/"
         nst = n.get("status") or {}
         alloc, cap = nst.get("allocatable") or {}, nst.get("capacity") or {}
@@ -1233,18 +1238,33 @@ def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, te
         canvas.text_ellipsis(x, y, m.short, w, m.fg, bold=m.fg in (C_RED, C_YELLOW))
 
 
+def _stretch_meters(plan: list[tuple[int, int]], cols: Sequence[Column], width: int,
+                    gap: int) -> list[tuple[int, int]]:
+    """Share the width the table does not need among its bar columns (CPU, MEM, DISK), so the bars grow with the
+    box (at most 40 cells more per column)."""
+    spare = width - sum(w for _, w in plan) - gap * max(0, len(plan) - 1)
+    bars = [i for i, _ in plan if cols[i].title in ("CPU", "MEM", "DISK")]
+    if spare <= 0 or not bars:
+        return plan
+    each, extra = divmod(min(spare, 40 * len(bars)), len(bars))
+    grow = {i: each + (1 if k < extra else 0) for k, i in enumerate(bars)}
+    return [(i, w + grow.get(i, 0)) for i, w in plan]
+
+
 class NodeUsageWidget:
     """One row per node in long form: status, role, CPU / memory / disk as bars with numbers, network rate,
     kubelet version, uptime and age. The usage columns need metrics.k8s.io (CPU, memory) and the kubelet summary
     through ``nodes/proxy`` (disk, network, uptime); they are hidden when the cluster does not answer and a
-    hint names what is missing. Options: ``max``, ``warn`` and ``crit`` (percent, colours of the bars)."""
+    hint names what is missing. The bars and columns use the width of the box. Options: ``max``, ``warn`` and
+    ``crit`` (percent, colours of the bars), ``roles`` (false hides the ROLES column)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "warn": {"type": "number", "default": 75},
-        "crit": {"type": "number", "default": 90}}}
+        "roles": {"type": "boolean", "default": True}, "crit": {"type": "number", "default": 90}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
+        self.roles = bool(o.get("roles", True))
         self.max = int(o["max"]) if o.get("max") else None
         self.warn, self.crit = float(o.get("warn", 75)), float(o.get("crit", 90))
 
@@ -1309,8 +1329,9 @@ class NodeUsageWidget:
         spec: list[tuple[Column, Callable[[str], Any]]] = [
             (Column("NAME", 6, 10, max_width=24), lambda n: Cell(n, C_WHITE)),
             (Column("STATUS", 6, 9, max_width=34), status),
-            (Column("ROLES", 6, 5, max_width=14), role),
         ]
+        if self.roles:
+            spec.append((Column("ROLES", 6, 5, max_width=14), role))
         if have("cpu"):
             spec.append((Column("CPU", 9, 8, max_width=26), cpu))
         if have("mem"):
@@ -1328,6 +1349,7 @@ class NodeUsageWidget:
         text_rows = [[" " * (7 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
         plan = plan_columns(cols, text_rows, body.w)
         gap = 2
+        plan = _stretch_meters(plan, cols, body.w, gap)
         x = 0
         for i, cw in plan:
             t = cols[i].title
@@ -1370,10 +1392,12 @@ class NodesWidget:
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "long": {"type": "boolean", "default": False},
+        "roles": {"type": "boolean", "default": True},
         "warn": {"type": "number", "default": 75}, "crit": {"type": "number", "default": 90}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
+        self.roles = bool(o.get("roles", True))
         self.max = int(o["max"]) if o.get("max") else None
         self.long = NodeUsageWidget(o) if o.get("long") else None
 
@@ -1396,6 +1420,9 @@ class NodesWidget:
                          fmt_age(view.now - created) if created else "-"))
         cols = (Column("NAME", 6, 10, max_width=28), Column("STATUS", 6, 9, max_width=34), Column("ROLES", 6, 4, max_width=20),
                 Column("VERSION", 7, 3), Column("AGE", 3, 5, "r"))
+        if not self.roles:
+            cols = tuple(c for c in cols if c.title != "ROLES")
+            rows = [r[:2] + r[3:] for r in rows]
         draw_table(canvas, cols, rows)
 
 

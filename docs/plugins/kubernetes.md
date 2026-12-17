@@ -159,8 +159,8 @@ while they are a problem; nodes always have an item. Item keys: `node/<name>`, `
 
 | Widget | Shows | Options |
 |---|---|---|
-| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles, kubelet version, age. With `long: true` the `node_usage` form. | `max`, `long`, `warn`, `crit` |
-| `node_usage` | Nodes in long form: status, role, CPU / memory / disk as bars with numbers, network rx/tx rate, kubelet version, uptime, age. | `max`, `warn`, `crit` (percent, default 75 and 90: bar colours) |
+| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles (only `control-plane`, `master`, `worker`, `etcd`; other `node-role.kubernetes.io/*` labels are tags, not roles; no role label means `worker`), kubelet version, age. With `long: true` the `node_usage` form. | `max`, `long`, `roles` (`false` hides ROLES), `warn`, `crit` |
+| `node_usage` | Nodes in long form: status, role, CPU / memory / disk as bars with numbers, network rx/tx rate, kubelet version, uptime, age. | `max`, `roles` (`false` hides ROLES), `warn`, `crit` (percent, default 75 and 90: bar colours) |
 | `workloads` | "N/M workloads fully ready" and the ones with missing replicas. | `max` |
 | `summary` | Nodes ready, pods by phase, unhealthy pods, workloads and per kind (Deployments, StatefulSets, DaemonSets) available, PVCs bound, cluster CPU and memory (or why metrics are missing), number of problems. Optional lines drop first in a short box. | none |
 | `problems` | This source's problem list. | `max` |
