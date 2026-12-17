@@ -1,7 +1,7 @@
 # ADS-B plugin (`adsb`)
 
 Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see
-[Radar](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds. Read-only: only
+[the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds. Read-only: only
 `GET`. Nothing is ever sent to the decoder or to any third party.
 
 Aircraft are **facts**, not items: eighty aircraft changing every two seconds must not flood the problem list, the
@@ -107,9 +107,62 @@ something nobody in the house can act on. Set `severity: {emergency: crit}` if y
 | Widget | Shows |
 |---|---|
 | `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (when the decoder has its database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red. Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units) |
+| `radar` | The radar scope, see below. Falls back to the compact list below 30x12 cells |
 | `stats` | Tiles: aircraft and the number with a position (with a sparkline), farthest now and today, messages per second (with a sparkline), strongest signal, the FR24 feeder. Renders from 40x8 |
 
 Units follow the `units` option: `aviation` (feet, knots, nautical miles; the default) or `metric` (metres, km/h, km).
+
+## The radar widget
+
+`adsb.radar` is a north-up radar scope drawn as **vector graphics** (`PixelCanvas`, plugin API 1.2) rasterised into
+cells: the receiver `+` in the centre, range rings with their distance on the south axis (round steps: 25, 50, 75, 100),
+N E S W letters, a tick and a bearing label every 30 degrees, and every aircraft as a **target plus a leader line**
+(the distance it covers in `lead` minutes, drawn at any angle) with a **two-line data block**: callsign (or hex), then
+altitude in hundreds of feet (hundreds of metres in `metric`), a climb mark `^` `v` or `-`, and speed in tens of knots
+(`360-45` = 36000 ft, level, 450 kt; `082v24` = 8200 ft descending, 240 kt; `GND` on the ground). Short trails come
+from a ring buffer in the plugin.
+
+| Profile | How it is drawn |
+|---|---|
+| `linux-blocks` (patched console font), `xterm` | Each cell is two square pixels (`▀ ▄ █`): smooth rings, leader lines at any angle, targets one full cell |
+| `linux` (stock console font) | One pixel per cell: dotted rings (`·`), a target `o` and one line glyph (`│ ─ / \`) in the cell it is heading for: eight directions, as on a real scope |
+| `xterm-ascii` | The same with `.` for the rings |
+
+Colours are palette roles: green scope, white aircraft, cyan on the ground, grey trails, dim for a stale position, red
+and bold for an emergency squawk (also listed at the bottom as `! 7700 CALLSIGN`).
+
+**Labels** are placed greedily (emergencies first, then the nearest) in one of four corners around the target, never on
+another target, leader, label or compass letter, with one blank cell between blocks. A label keeps its corner while it
+is free (sticky), so labels do not hop from update to update and the differ sends fewer bytes. No room: callsign only,
+then target only. Small scopes (radius under 14 cells) show callsigns only, under 9 none.
+
+**Range** is `auto` by default: the smallest of 10, 20, 50, 100, 150, 200, 300, 400 (nm or km) that holds the 95th
+percentile of the distances, changed only after the plugin has wanted another step for `range_hold` seconds (60), so the
+scope does not repaint on every aircraft. Give a number to fix it. Aircraft beyond the range are not drawn (`+N out`).
+
+Options: `range` (number or `auto`), `rings` (count; default round steps), `labels` (`full`, `callsign`, `off`),
+`max_labels`, `trails`, `lead` (minutes, 0 = no leader), `hide_ground`, `list` (`auto`: the flight list on the right
+inside the box when it is at least 110 wide and 20 high; `right`; `off`).
+
+Bandwidth: every poll that changes the data repaints the scope; with 40 aircraft the differ sends roughly 1 kB per
+update, so the 2 s default interval is the frame rate and a radar page is the busiest page ttywall has, still trivial on
+a LAN.
+
+A ready page (radar, list and stats; and a full-screen variant) is in `examples/adsb-radar.yaml`:
+
+```yaml
+plugins:
+  - {id: sky, type: adsb, url: "http://192.0.2.10/tar1090", interval: 2s}
+pages:
+  radar:
+    title: Air traffic
+    min_size: {cols: 80, rows: 24}
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar}
+      - {widget: sky.list, at: [8, 0, 4, 8], title: Traffic}
+      - {widget: sky.stats, at: [8, 8, 4, 4], title: Receiver}
+```
 
 ## Facts
 

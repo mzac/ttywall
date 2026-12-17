@@ -1,0 +1,33 @@
+# A full-screen ADS-B radar page for ttywall (plugin `adsb`, docs/plugins/adsb.md). All names are placeholders.
+# Merge the `plugins` entry and the `pages` entry into your configuration (or add the source and the page in the web
+# interface). The receiver's position is never written here: the decoder reports distances or its own position, or
+# store the secret `location` ("lat,lon") in the web interface / with `location_env`.
+
+plugins:
+  - id: sky
+    type: adsb
+    url: http://192.0.2.10/tar1090        # readsb, dump1090-fa, tar1090, PiAware: the plugin adds /data/aircraft.json
+    interval: 2s                          # the radar's frame rate
+    units: aviation                       # or metric
+    trail_points: 6
+    # location_env: ADSB_LOCATION         # only if the decoder reports neither distances nor its position
+    # fr24feed_url: http://192.0.2.10:8754   # Flightradar24 feeder health
+    # severity: {emergency: crit}         # squawk 7500/7600/7700 is a warning by default
+
+pages:
+  radar:
+    title: Air traffic
+    min_size: {cols: 80, rows: 24}        # smaller displays skip it when rotating
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar}                 # the scope; its own flight list when wide
+      - {widget: sky.list, at: [8, 0, 4, 8], title: Traffic}
+      - {widget: sky.stats, at: [8, 8, 4, 4], title: Receiver}
+
+  # The same scope with the list inside the box (right of the circle), full screen
+  radar-full:
+    title: Radar
+    min_size: {cols: 110, rows: 30}
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: sky.radar, at: [0, 0, 12, 12], options: {range: auto, rings: 4, labels: full, list: right}}
