@@ -1330,7 +1330,7 @@ TUI (no navigation, no forms).
 
 Conventions:
 
-- Row 0 = header (name, page, date and clock in the middle, global counters right). Row 66 = footer (display
+- Row 0 = header (name, page, clock and date where the user puts it (17.7), activity spinner, global counters). Row 66 = footer (display
   id and size, connection age, screen/flash/mute state, source freshness). Everything between is boxes.
 - A box title carries the source name left and its state right (`ok`, `1 warn`, `STALE 3 min`).
 - Border = state. Calm: thin single line, dim. Warn: single line, amber, steady. Crit and unacknowledged:
@@ -1998,6 +1998,36 @@ file-managed form of the same section.
 Changes apply to the next render pass; no restart, no reconnect.
 
 ---
+
+### 17.7 Look: the "console" style (owner, 2026-12-17)
+
+The owner's reference for the look is a dense cluster console: every row used, thin coloured borders, inline
+meters. Rules (they refine section 7's conventions; all fit the 16-colour palette of 17.3):
+
+| Element | Rule |
+|---|---|
+| Box | Thin single border in the box's **accent** colour (a theme role per box, chosen in the page editor: green, purple, cyan, magenta, ...). Title inset in the top border in the accent colour: `─ Title · detail ─`, state at the right end (`ok`, `1 warn`, `STALE 3 min`). State wins over accent: warn = amber border, unacknowledged crit = red border whose corners and title flash (3.6), acknowledged = red steady, stale = grey. No padding inside boxes. |
+| Table | Column headers dim; numbers right-aligned; text left-aligned and cut with `…`; values coloured only by threshold. **Meter cells**: a shaded track (`░`) with a coloured fill (`█`, eighth blocks when the font has them) and the value beside it, e.g. `████░░░░ 62.3G/149.8G`; colour by the column's thresholds (ok green, warn amber, high orange, crit red). **Group rows**: `▼ name  summary` with child rows indented under them. |
+| Header strip | Optional rows of KPI blocks across the top: label (dim), value (bright, coloured by threshold), and a mini meter or sparkline. Any plugin can offer KPI facts; the dashboard chooses which and in what order. |
+| Default theme | Near-black background; green, orange, pink-red, cyan, purple, amber; dim grey labels. Severity colours keep their roles, so colour-blind and monochrome themes still work. |
+| Density | No blank rows or columns except one-cell gutters between boxes. |
+
+#### Time and liveness on every page
+
+The current time is always on screen, in a place the user chooses (owner requirement):
+
+| Setting (per dashboard, overridable per display) | Values |
+|---|---|
+| Clock position in the header | `left`, `center`, `right` (default), or `off` when a clock box is on the page |
+| Clock content | time with or without seconds, 24 h or 12 h, date (`Thu 2026-12-17`, ISO, or off), time zone label |
+| Activity indicator | on (default) / off; next to the clock |
+| Big clock box | widget `clock.big`: large digits drawn with block characters (`█ ▀ ▄`), sized to the box (3x5, 5x7 or larger cells per digit), optional seconds, date line and time-zone label; several boxes may show different time zones (world clocks) |
+
+The **activity indicator** is a small spinner that advances on every render the server sends (at least once a
+second while the header shows seconds or the spinner is on). It proves the whole path server -> network ->
+display is alive, complementing the client's own DISCONNECTED screen (which appears after 10 s without
+frames). Glyphs come from the profile's glyph set: `░▒▓█▓▒` on the Linux console, with `|/-\` as the ASCII
+fallback. It costs one or two cells per second (a few bytes).
 
 ## 18. Migration from the current code
 
