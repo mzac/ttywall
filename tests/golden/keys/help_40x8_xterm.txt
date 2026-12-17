@@ -1,0 +1,23 @@
+ TTYWALL  page 1/3 P1       C2 W1 U0 A0 
+┌─ HELP ───────────────────────────────┐
+│ Left Right  p n       previous /     │
+│ next page                            │
+│ 1-9 0                 jump to page   │
+│ 1-10                                 │
+└────────────────────────────── 1-4/33 ┘
+ ALERT  display d1 (40x8)     Esc close 
+--- style
+aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc
+bbddddddbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbeeeeeeeeb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddeeeeeeb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,1,1
+d = 15,0,1
+e = 8,0,0

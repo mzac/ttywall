@@ -1,0 +1,24 @@
+ TTYWALL  page 1/3 P1       C2 W1 U0 A0 
+┌─ PROBLEM ────────────────────────────┐
+│ severity      critical               │
+│ source        nas2                   │
+│ kind          -                      │
+│ object        ups                    │
+└────────────────────────────── 1-4/12 ┘
+ ALERT  display d1 (40x8)     Esc close 
+--- style
+aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc
+bbdddddddddbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbeeeeeeeeeeeeeeeeeeeeeebbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbffffffffb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddffffffb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,1,1
+d = 15,0,1
+e = 9,0,1
+f = 8,0,0

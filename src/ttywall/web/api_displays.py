@@ -91,7 +91,7 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
             "mode": d.mode, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
-            "keyboard": _keyboard_doc(d.keyboard, hello, v, ctx.registry.keyboard_active(did) if ctx.registry is not None else False),
+            "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},

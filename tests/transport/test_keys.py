@@ -146,7 +146,7 @@ def test_navigate_ignores_ack_and_mute_even_if_sent(clock):
 
 def test_unrequested_key_and_off_are_ignored_and_counted(clock):
     r = Rig(clock)
-    assert r.reg.keyboard.on_key(r.v, "z") == "accepted" or True
+    assert r.reg.keyboard.on_key(r.v, "z") == "ignored"  # a letter nothing is bound to is not on the list
     assert r.reg.keyboard.on_key(r.v, "!") == "ignored"
     assert r.reg.keyboard.on_key(r.v, "\x00") == "ignored"
     r.reg.config = cfg({"mode": "off"})
@@ -162,9 +162,11 @@ def test_down_selects_first_problem_enter_details_esc_closes(clock):
     txt = r.screen_text()
     assert ">" in txt
     g = r.v.last_grid
-    sel_rows = [y for y in range(g.rows) if g.get(2, y)[0] == ord(">")] or [y for y in range(g.rows) if ">" in g.row_text(y)]
-    assert sel_rows
-    cp, fg, bg, attrs = g.get(sel_rows[0], sel_rows[0]) if False else g.get(1, sel_rows[0])
+    sel = [y for y in range(g.rows) if g.row_text(y).startswith(">")]
+    assert len(sel) == 1 and "ttywall" not in g.row_text(sel[0]).lower()
+    from ttywall.render import overlays as O
+
+    assert (g.get(5, sel[0])[1], g.get(5, sel[0])[2]) == (O.REV_FG, O.REV_BG)  # reverse video, as well as the >
     r.key("enter")
     assert r.v.keys.overlay and r.v.keys.overlay.kind == K.PROBLEM
     assert "PROBLEM" in r.screen_text()
@@ -181,8 +183,8 @@ def test_help_lists_only_keys_of_the_mode(clock):
     r.key("?")
     t = r.screen_text()
     assert "HELP" in t and "previous / next page" in t
-    assert "acknowledge" not in t.split("not enabled")[0] or "acknowledge" in t  # named only as not enabled
-    assert "mute" not in "\n".join(l for l in t.splitlines() if "mute /" in l)
+    assert "acknowledge the selected problem" not in t and "mute / unmute" not in t  # not keys of this mode
+    assert "Not enabled" in t  # the help says which actions this display does not have
     r2 = Rig(clock, {"mode": "operate"})
     r2.key("?")
     assert "acknowledge the selected problem" in r2.screen_text()
@@ -367,7 +369,6 @@ def test_keyboard_active_follows_keys_and_idle(clock):
 def test_chooser_only_with_reachable_dashboards(clock):
     r = Rig(clock)
     assert "d" not in r.sent_keys
-    r.reg.keyboard.on_key(r.v, "d") if False else None
     r2 = Rig(clock, {"dashboards": ["alt"]})
     assert "d" in r2.sent_keys
     r2.key("d")
@@ -388,13 +389,15 @@ def test_view_state_cleared_when_the_page_changes_elsewhere(clock):
     assert not r.v.keys.sel
 
 
-def test_repaint_rate_limited(clock):
+def test_repaint_at_most_once_in_two_seconds(clock):
     r = Rig(clock)
     r.key("r")
-    assert r.v.last_grid is not None
-    n = r.reg._m_full.value(display="d1") if hasattr(r.reg._m_full, "value") else None
-    r.key("r")
-    r.key("r")
+    first = r.v.keys.last_repaint
+    r.key("r")  # within 2 s: nothing
+    assert r.v.keys.last_repaint == first
+    r.clock.advance(2.5)
+    r.key("f5")
+    assert r.v.keys.last_repaint > first
 
 
 # ---- wire ------------------------------------------------------------------------------------------------------
@@ -452,3 +455,30 @@ def test_discovery_has_the_keyboard_sensor():
 
     msgs = discovery_messages(cfg())
     assert any("keyboard_active" in t for t, *_ in msgs)
+
+
+def test_a_key_held_for_30_seconds_at_the_client_rate_is_all_accepted_and_nothing_closes(clock):
+    """The client sends at most 20 a second; the server takes 30 (burst 60): a stuck key is never a reason to close."""
+    r = Rig(clock)
+    closed = []
+    r.v.close = lambda: closed.append(1)
+    res = []
+    for _ in range(30 * 20):
+        clock.advance(0.05)
+        res.append(r.reg.keyboard.on_key(r.v, "down"))
+        if len(res) % 20 == 0:
+            r.reg.render_pass()
+    assert set(res) == {"accepted"} and not closed
+    # a faster flood (a client that ignored its limit) is dropped and counted, never closed
+    res = [r.reg.keyboard.on_key(r.v, "down") for _ in range(500)]
+    assert "rate_limited" in res and not closed
+    assert r.v.keys.counts["rate_limited"] > 0
+
+
+def test_server_never_sends_bytes_for_keys_and_keys_are_not_logged(clock, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    r = Rig(clock)
+    r.key("right", "left", "?")
+    assert not any("right" in rec.getMessage() for rec in caplog.records)  # names are not logged

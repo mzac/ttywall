@@ -1,0 +1,29 @@
+ TTYWALL  page 1/3 P1       C2 W1 U0 A0 
+╔[ PROBLEMS ]═════════════════ 2 crit ═╗
+║SEV   SOURCE  OBJECT            AGE   ║
+║CRIT  nas2    ups on battery     0s   ║
+>CRIT  nas     volume1 degraded   0s   ║
+║WARN  nas     fan 2 slow         0s   ║
+╚══════════════════════════════════════╝
+ ALERT  display d1 (40x8)        ? help 
+--- style
+aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc
+cddddddddddddeeeeeeeeeeeeeeeeeccccccccec
+effffbbffffffbbffffffffffffffffbbfffbbbe
+eeeeebbbbbbbbbbggggggggggggggggbbbbbbbbe
+dddddhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhe
+eiiiibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbe
+ceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeec
+cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbjkkkkkb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,1,1
+d = 0,7,1
+e = 9,0,1
+f = 8,0,1
+g = 15,0,0
+h = 0,7,0
+i = 11,0,1
+j = 15,0,1
+k = 8,0,0

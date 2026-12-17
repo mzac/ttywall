@@ -1,0 +1,23 @@
+ TTYWALL  page 1/3 P1       C2 W1 U0 A0 
+┌─ BOX PROBLEMS ───────────────────────┐
+│ box           PROBLEMS               │
+│ shows         all open problems      │
+│ open          3                      │
+│ rows          3 shown                │
+└──────────────────────────────────────┘
+ ALERT  display d1 (40x8)     Esc close 
+--- style
+aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc
+bbddddddddddddddbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbdddeeeeeeb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,1,1
+d = 15,0,1
+e = 8,0,0

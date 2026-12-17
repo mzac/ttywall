@@ -14,7 +14,7 @@
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --keep-console-keys  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -42,6 +42,7 @@ ttywall-client-install $VERSION
   enrollment         --key-file F|-  (a key made in the web interface)   --no-pair   --pair-timeout S
   device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --allow-plaintext
   skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
+                     --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
   automation         --yes  --non-interactive  (exit 6 = reboot required)
   testing            --dry-run  --root DIR
 
@@ -179,7 +180,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  PIN_GIVEN=0
+  PIN_GIVEN=0 KEEPKEYS=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -204,6 +205,7 @@ parse_args() {
       --no-font) DOFONT=0; shift ;;
       --no-boot-config) BOOTCFG=0; shift ;;
       --no-low-write) LOWWRITE=0; shift ;;
+      --keep-console-keys) KEEPKEYS=1; shift ;;
       --no-pair) PAIR=0; shift ;;
       --no-start) START=0; shift ;;
       --firewall) FIREWALL=1; shift ;;
@@ -441,6 +443,32 @@ step_blanking() {
   return 0
 }
 
+# A keyboard can be plugged in whatever the display's setting says: close the keys the kernel and systemd act on
+# (17.8): SysRq, Ctrl-Alt-Del (also seven presses in two seconds), power / suspend / reboot keys.
+step_console_keys() {
+  if [ "$KEEPKEYS" = 1 ]; then note "console keys left as they are (--keep-console-keys)"; return 0; fi
+  printf '# ttywall: no SysRq from the keyboard of a wall display\nkernel.sysrq = 0\n' | put "$ROOT/etc/sysctl.d/ttywall-keys.conf" 0644
+  if [ "$LAST_PUT" = 1 ] && have sysctl; then sysrun sysctl -w kernel.sysrq=0 >/dev/null || true; fi
+  link="$ROOT/etc/systemd/system/ctrl-alt-del.target"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = /dev/null ]; then
+    note "unchanged  ctrl-alt-del.target is masked"
+  elif [ -e "$link" ] || [ -L "$link" ]; then
+    warn "$link exists and is not a mask: left alone (Ctrl-Alt-Del still acts)"
+  elif [ "$DRY" = 1 ]; then
+    note "would mask ctrl-alt-del.target"
+  else
+    ensure_dir "$(dirname "$link")"
+    ln -s /dev/null "$link"
+    manifest_add "$(printf 'link\t%s' "$link")"
+    CHANGED=1
+    note "masked     ctrl-alt-del.target"
+  fi
+  printf '[Manager]\nCtrlAltDelBurstAction=none\n' | put "$ROOT/etc/systemd/system.conf.d/ttywall-keys.conf" 0644
+  printf '[Login]\nHandlePowerKey=ignore\nHandleSuspendKey=ignore\nHandleHibernateKey=ignore\nHandleRebootKey=ignore\n' | put "$ROOT/etc/systemd/logind.conf.d/ttywall-keys.conf" 0644
+  if [ "$LAST_PUT" = 1 ]; then sysrun systemctl daemon-reload || true; fi
+  return 0
+}
+
 step_lowwrite() {
   [ "$LOWWRITE" = 1 ] || { note "low-write settings skipped (--no-low-write)"; return 0; }
   printf '[Journal]\nStorage=volatile\n' | put "$ROOT/etc/systemd/journald.conf.d/ttywall.conf" 0644
@@ -531,6 +559,7 @@ do_install() {
   step_font
   step_boot
   step_blanking
+  step_console_keys
   step_lowwrite
   # reach the server before pairing: a wrong URL or pin is reported now, not as a silent screen
   if [ "$DRY" = 0 ] && [ "$PAIR" = 1 ] && [ -z "$KEYFILE" ] && ! have_key; then
@@ -567,6 +596,24 @@ do_pair() {
   say "Done."
 }
 
+console_keys_status() {
+  if grep -Eqs '^kernel.sysrq[[:space:]]*=[[:space:]]*0' "$ROOT/etc/sysctl.d/ttywall-keys.conf"; then
+    r=; [ "$REAL" = 1 ] && have sysctl && r=" (running: $(sysctl -n kernel.sysrq 2>/dev/null || echo unknown))"
+    note "console keys        SysRq off$r"
+  else note "console keys        SysRq not closed by ttywall"; fi
+  if [ -L "$ROOT/etc/systemd/system/ctrl-alt-del.target" ] && [ "$(readlink "$ROOT/etc/systemd/system/ctrl-alt-del.target")" = /dev/null ]; then
+    note "console keys        Ctrl-Alt-Del masked"
+  else note "console keys        Ctrl-Alt-Del not masked"; fi
+  if grep -Eqs '^CtrlAltDelBurstAction=none' "$ROOT/etc/systemd/system.conf.d/ttywall-keys.conf"; then
+    note "console keys        Ctrl-Alt-Del burst (7 presses) ignored"
+  else note "console keys        Ctrl-Alt-Del burst not closed"; fi
+  if grep -Eqs '^HandlePowerKey=ignore' "$ROOT/etc/systemd/logind.conf.d/ttywall-keys.conf"; then
+    note "console keys        power, suspend and reboot keys ignored"
+  else note "console keys        power, suspend and reboot keys not ignored by ttywall"; fi
+  lv=$(kv_get "$CONF" lock_vt)
+  case "$lv" in no|false|0|off) note "console keys        VT switching allowed (lock_vt = $lv)" ;; *) note "console keys        VT switching locked by the client" ;; esac
+}
+
 do_status() {
   say "ttywall display client: status${ROOT:+ (under $ROOT)}"
   inst=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$BIN" 2>/dev/null | head -n1)
@@ -584,6 +631,7 @@ do_status() {
     note "getty@$n          $(systemctl is-enabled "getty@$n.service" 2>/dev/null || echo unknown)"
     [ -r "$(kv_get "$CONF" tty)" ] && note "console size        $(stty size < "$(kv_get "$CONF" tty)" 2>/dev/null || echo unknown)"
   fi
+  console_keys_status
   fb="$ROOT/sys/class/graphics/fb0/blank"; bl="$ROOT/sys/class/backlight"
   if [ -w "$fb" ]; then m="fb (/sys/class/graphics/fb0/blank is writable)"
   elif [ -d "$bl" ] && [ -n "$(ls "$bl" 2>/dev/null)" ]; then m="backlight"

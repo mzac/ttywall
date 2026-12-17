@@ -197,3 +197,73 @@ def test_key_is_read_from_a_file_only(script, tmp_path):
     assert "A" * 43 not in res.stdout + res.stderr
     creds = r / "var/lib/ttywall/credentials.json"
     assert creds.exists() and oct(creds.stat().st_mode & 0o777) == "0o600"
+
+
+KEYS_FILES = ("etc/sysctl.d/ttywall-keys.conf", "etc/systemd/system.conf.d/ttywall-keys.conf",
+              "etc/systemd/logind.conf.d/ttywall-keys.conf")
+
+
+def test_console_keys_are_closed_by_default_and_reported(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    assert "kernel.sysrq = 0" in (r / KEYS_FILES[0]).read_text()
+    assert "CtrlAltDelBurstAction=none" in (r / KEYS_FILES[1]).read_text()
+    logind = (r / KEYS_FILES[2]).read_text()
+    for k in ("HandlePowerKey", "HandleSuspendKey", "HandleRebootKey"):
+        assert f"{k}=ignore" in logind
+    assert os.readlink(r / "etc/systemd/system/ctrl-alt-del.target") == "/dev/null"
+    st = sh(script, r, "--status").stdout
+    for line in ("SysRq off", "Ctrl-Alt-Del masked", "burst (7 presses) ignored", "power, suspend and reboot keys ignored",
+                 "VT switching locked"):
+        assert line in st
+    after = snapshot(r)
+    assert "wrote" not in sh(script, r, *COMMON).stdout and snapshot(r) == after  # idempotent
+
+
+def test_keep_console_keys_changes_none_of_them(script, tmp_path):
+    r = make_root(tmp_path)
+    res = sh(script, r, *COMMON, "--keep-console-keys")
+    assert "left as they are" in res.stdout
+    for f in KEYS_FILES:
+        assert not (r / f).exists()
+    assert not os.path.lexists(r / "etc/systemd/system/ctrl-alt-del.target")
+    st = sh(script, r, "--status").stdout
+    assert "SysRq not closed" in st and "Ctrl-Alt-Del not masked" in st
+
+
+def test_dry_run_shows_the_console_key_steps_and_writes_nothing(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    res = sh(script, r, *COMMON, "--dry-run")
+    assert "ttywall-keys.conf" in res.stdout and "ctrl-alt-del.target" in res.stdout
+    assert snapshot(r) == before
+
+
+def test_uninstall_restores_the_console_keys_byte_for_byte(script, tmp_path):
+    r = make_root(tmp_path)
+    (r / "etc/sysctl.d").mkdir(parents=True)
+    (r / "etc/sysctl.d/99-local.conf").write_text("kernel.sysrq = 1\n")  # not ours: stays
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    assert (r / KEYS_FILES[0]).exists()
+    sh(script, r, "--uninstall", "--purge")
+    for f in KEYS_FILES:
+        assert not (r / f).exists()
+    assert not os.path.lexists(r / "etc/systemd/system/ctrl-alt-del.target")
+    assert snapshot(r) == before
+    assert (r / "etc/sysctl.d/99-local.conf").read_text() == "kernel.sysrq = 1\n"
+
+
+def test_an_existing_ctrl_alt_del_unit_is_left_alone_with_a_warning(script, tmp_path):
+    r = make_root(tmp_path)
+    (r / "etc/systemd/system").mkdir(parents=True)
+    (r / "etc/systemd/system/ctrl-alt-del.target").symlink_to("/lib/systemd/system/reboot.target")
+    res = sh(script, r, *COMMON)
+    assert "left alone" in res.stderr
+    assert os.readlink(r / "etc/systemd/system/ctrl-alt-del.target") == "/lib/systemd/system/reboot.target"
+    sh(script, r, "--uninstall", "--purge")
+    assert os.readlink(r / "etc/systemd/system/ctrl-alt-del.target") == "/lib/systemd/system/reboot.target"
+
+
+def test_usage_lists_the_option(script, tmp_path):
+    assert "--keep-console-keys" in sh(script, make_root(tmp_path), "--help").stdout

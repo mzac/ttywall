@@ -1,0 +1,55 @@
+"""``displays.<id>.keyboard`` (17.8): the bootstrap schema, the assignment API, the Displays page document."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.web.test_m10 import put, wenv  # noqa: F401  (fixtures and helper of the M10 tests)
+from ttywall.config import ConfigError, build_config
+
+
+def test_defaults_and_parsing():
+    c = build_config({"displays": {"a": {}, "b": {"keyboard": {"mode": "operate", "hints": "always", "idle": "2m",
+                                                              "hold": "10m", "wake": False, "wake_for": 0,
+                                                              "dashboards": ["x", "y", "x"]}}},
+                      "pages": {"p": {"boxes": []}},
+                      "dashboards": {"x": {"pages": ["p"]}, "y": {"pages": ["p"]}}})
+    a, b = c.displays["a"].keyboard, c.displays["b"].keyboard
+    assert (a.mode, a.hints, a.idle, a.hold, a.wake, a.wake_for, a.dashboards) == ("navigate", "auto", 60, 300, True, 600, ())
+    assert (b.mode, b.hints, b.idle, b.hold, b.wake, b.wake_for, b.dashboards) == ("operate", "always", 120, 600, False, 0, ("x", "y"))
+
+
+@pytest.mark.parametrize("bad", [{"mode": "root"}, {"hints": "sometimes"}, {"nope": 1}, {"idle": "x"}, {"wake": "yes please"},
+                                 "navigate"])
+def test_schema_rejects(bad):
+    with pytest.raises(ConfigError):
+        build_config({"displays": {"a": {"keyboard": bad}}})
+
+
+async def test_assignment_api_keyboard_roundtrip_and_validation(wenv):
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-k", actor="t")
+    await e.ctx.reapply("t")
+    st, d = await put(e, f"displays/{row.id}/assignment", {"keyboard": {"mode": "operate", "hints": "always", "idle": 30}})
+    assert st == 200 and d["keyboard"] == {"mode": "operate", "hints": "always", "idle": 30}
+    kb = e.ctx.config_getter().displays[row.id].keyboard
+    assert (kb.mode, kb.hints, kb.idle) == ("operate", "always", 30)
+    st, d = await put(e, f"displays/{row.id}/assignment", {"keyboard": {"mode": "root"}})
+    assert st == 422
+    st, d = await put(e, f"displays/{row.id}/assignment", {"keyboard": {"surprise": 1}})
+    assert st == 422
+    st, d = await put(e, f"displays/{row.id}/assignment", {"keyboard": {"mode": None}})  # back to the defaults
+    assert st == 200 and "keyboard" not in d
+    assert e.ctx.config_getter().displays[row.id].keyboard.mode == "navigate"
+    # the mode is configuration: the audit log has the assignment, and there is no command for it
+    assert (await put(e, f"displays/{row.id}/command", {"command": "keyboard", "mode": "operate"}, "post"))[0] in (400, 404, 422)
+
+
+async def test_display_document_says_whether_the_client_can_send_keys(wenv):
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-d", actor="t")
+    await e.ctx.reapply("t")
+    r = await e.client.get("/api/v1/displays")
+    doc = next(x for x in (await r.json())["displays"] if x["id"] == row.id)
+    kb = doc["keyboard"]
+    assert kb["mode"] == "navigate" and kb["capable"] is False and kb["last_key"] is None and kb["active"] is False

@@ -548,3 +548,115 @@ async def test_garbage_k_frame_closes_with_4400_but_unrequested_keys_do_not(srv,
         assert "4400" in client.last_error or client.connections > n
     finally:
         await stop(client, task)
+
+
+async def test_view_keys_work_q_quits_and_the_terminal_is_restored(srv, tmp_path, tt):
+    """``ttywall-tty --view`` in a real pty: keys reach the server, q ends it, echo and line mode are back."""
+    st, doc = await srv.api("POST", "displays", {"name": "view-1"})
+    assert st == 201, doc
+    key, pin = doc["api_key"], await srv.pin()
+    state = str(tmp_path / "vstate")
+    client = tt.__file__
+    r = subprocess.run([sys.executable, client, "--store-key", "-", "--state-dir", state, "--pin", pin],
+                       input=key.encode(), capture_output=True, timeout=20)
+    assert r.returncode == 0, r.stderr
+    import termios
+
+    master, slave, path = pty_pair(30, 100)
+    before = termios.tcgetattr(slave)
+    assert before[3] & termios.ECHO and before[3] & termios.ICANON
+    proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin, "--state-dir", state],
+                            stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+    pump = asyncio.ensure_future(keep_draining(Screen(master)))
+    watcher = asyncio.ensure_future(watch_page(srv, "view-1"))
+    try:
+        await until(lambda: _PAGE.get("view-1") == "one" and not termios.tcgetattr(slave)[3] & termios.ICANON, 20,
+                    "view connected, terminal in key mode")
+        during = termios.tcgetattr(slave)
+        assert not during[3] & termios.ECHO and during[3] & termios.ISIG  # no echo, Ctrl-C still works
+        await asyncio.sleep(0.5)  # the server has asked for keys by now
+        os.write(master, b"\x1b[C")
+        await until(lambda: _PAGE.get("view-1") == "two", 8, "right arrow changed the page")
+        os.write(master, b"q")
+        await asyncio.get_running_loop().run_in_executor(None, lambda: proc.wait(10))
+        assert proc.returncode == 0
+        assert termios.tcgetattr(slave) == before  # the terminal is as it was
+    finally:
+        watcher.cancel()
+        pump.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stderr.close()
+        os.close(master)
+        os.close(slave)
+
+
+async def test_view_ctrl_c_also_restores_the_terminal_and_no_keys_is_passive(srv, tmp_path, tt):
+    st, doc = await srv.api("POST", "displays", {"name": "view-2"})
+    key, pin = doc["api_key"], await srv.pin()
+    state = str(tmp_path / "vstate2")
+    client = tt.__file__
+    subprocess.run([sys.executable, client, "--store-key", "-", "--state-dir", state, "--pin", pin], input=key.encode(),
+                   capture_output=True, timeout=20, check=True)
+    import termios
+
+    for flags, quits_on_q in (([], True), (["--no-keys"], False)):
+        master, slave, path = pty_pair(30, 100)
+        before = termios.tcgetattr(slave)
+        proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin,
+                                 "--state-dir", state, *flags], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL,
+                                 preexec_fn=lambda: (os.setsid(), __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0)))
+        pump = asyncio.ensure_future(keep_draining(Screen(master)))
+        try:
+            await asyncio.sleep(2.0)
+            if quits_on_q:
+                assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                os.write(master, b"\x03")
+            else:
+                assert termios.tcgetattr(slave) == before  # passive: the terminal is not touched
+                os.write(master, b"q")
+                await asyncio.sleep(0.5)
+                assert proc.poll() is None  # q does nothing without keys
+                os.write(master, b"\x03")  # the terminal's own SIGINT
+            await asyncio.get_running_loop().run_in_executor(None, lambda: proc.wait(10))
+            assert termios.tcgetattr(slave) == before
+        finally:
+            pump.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            os.close(master)
+            os.close(slave)
+
+
+async def test_old_client_without_the_keys_capability_is_never_asked(srv, term, tt):
+    """A client built before M14 lists no ``keys`` cap (here: keys switched off in the client): the server of M14 sends
+    no ``C {"keys"}`` to it, the display works as before and the Displays page says it cannot send keys."""
+    screen, master, tty, state = term
+    await srv.api("POST", "pairing/window", {"open": True})
+    s = tt.Settings(server=srv.url, pin=await srv.pin(), tty=tty, blank_method="black", state_dir=state, term="linux",
+                    keys=False)
+    client = tt.Client(s, tt.Tty(tty, "black"), probes=False, backoff=lambda n: 0.3)
+    seen = []
+    orig = client.handle_control
+
+    async def spy(payload):
+        seen.append(json.loads(payload))
+        await orig(payload)
+
+    client.handle_control = spy
+    task = asyncio.ensure_future(client.run())
+    try:
+        for _ in range(100):
+            _, doc = await srv.api("GET", "pairing/requests")
+            if doc["requests"]:
+                await srv.api("POST", f"pairing/requests/{doc['requests'][0]['id']}/approve", {"name": "desk-1"})
+                break
+            await asyncio.sleep(0.1)
+        await until(lambda: client.connected, 15, "connected")
+        await asyncio.sleep(1.0)
+        assert seen and not any("keys" in m for m in seen)
+        _, doc = await srv.api("GET", "displays")
+        row = next(d for d in doc["displays"] if d["id"] == "desk-1")
+        assert row["keyboard"]["capable"] is False and row["keyboard"]["client_known"] is True
+    finally:
+        await stop(client, task)
