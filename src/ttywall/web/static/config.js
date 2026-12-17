@@ -606,14 +606,23 @@
     var pwStored = msec.filter(function (s) { return s.name === 'password'; })[0];
     $('m-password-state').textContent = pwStored ? (pwStored.needs_reentry ? 'stored, cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : (m.password_file || m.password_env ? 'read from a file or environment variable' : 'not set');
     lockAll(mf);
-    mf.addEventListener('submit', function (ev) {
-      ev.preventDefault(); clearErr();
+    function mqttForm() {
       var out = {};
       ['host', 'ca_file', 'username', 'discovery_prefix', 'instance'].forEach(function (k) { var v = $('m-' + k).value.trim(); if (v) out[k] = v; });
       var port = $('m-port').value.trim(); if (port) out.port = Number(port);
       if ($('m-tls').checked) out.tls = true;
       var sec = {}; if ($('m-password').value) sec.password = $('m-password').value;
-      api('PUT', 'settings/mqtt', { settings: out, secrets: sec }).then(function () { note('save-result', 'MQTT saved: it applies when ttywall restarts.'); $('m-password').value = ''; }, err);
+      return { settings: out, secrets: sec };
+    }
+    $('mqtt-test').addEventListener('click', function () {
+      var b = $('mqtt-test'), res = $('mqtt-test-result'); b.disabled = true; res.textContent = 'connecting...'; res.className = 'note';
+      api('POST', 'settings/mqtt/test', mqttForm()).then(function (r) {
+        res.textContent = visible((r.ok ? 'OK: ' : 'Failed: ') + r.message); res.className = r.ok ? 'note ok-text' : 'note warn-text'; b.disabled = false;
+      }, function (e) { res.textContent = visible('Failed: ' + e.message); res.className = 'note warn-text'; b.disabled = false; });
+    });
+    mf.addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      api('PUT', 'settings/mqtt', mqttForm()).then(function () { note('save-result', 'MQTT saved: it applies when ttywall restarts.'); $('m-password').value = ''; }, err);
     });
     $('mqtt-clear-password').addEventListener('click', function () {
       ask('Delete the MQTT password', 'Delete the stored MQTT password?', 'Delete password', function () { return api('DELETE', 'settings/mqtt/secrets/password').then(reload, err); });
@@ -840,7 +849,8 @@
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
     var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, pstatusT = null;
     var REF_COLS = 160, REF_ROWS = 43;  // the same reference as core/pagelayout.py
-    function widgetNames() { return layout.widgets.map(function (w) { return w.widget; }); }
+    // widgets in alphabetical order (case ignored), the way people look for them
+    function widgetNames() { return layout.widgets.map(function (w) { return w.widget; }).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base' }); }); }
     function widgetOptions(extra) {
       var known = widgetNames(); if (extra && known.indexOf(extra) < 0) known.push(extra); return known;
     }
@@ -1353,14 +1363,34 @@
       if (!mirrorFor) return;
       api('GET', 'displays/' + encodeURIComponent(mirrorFor) + '/screen').then(renderMirror, function (e) { $('mirror-info').textContent = visible(e.message); });
     }
+    // the "More" menu of a row: one open at a time, closed by a click elsewhere or on one of its buttons
+    document.addEventListener('click', function (ev) {
+      document.querySelectorAll('#displays details.menu[open]').forEach(function (m) {
+        if (!m.contains(ev.target) || (ev.target.closest && ev.target.closest('.menu-list button'))) m.open = false;
+      });
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      document.querySelectorAll('#displays details.menu[open]').forEach(function (m) { m.open = false; m.querySelector('summary').focus(); });
+    });
+    $('font-try').addEventListener('click', function () {
+      var f = $('assign-font').value;
+      if (!f) { $('assign-font-info').textContent = 'choose a font first'; return; }
+      $('font-try').disabled = true;
+      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'font_test', font: f, seconds: 10 }).then(function () {
+        $('assign-font-info').textContent = visible('showing ' + f + ' on the display for 10 seconds; Save keeps it');
+        setTimeout(function () { $('font-try').disabled = false; }, 10000);
+      }, function (e) { $('font-try').disabled = false; $('assign-font-info').textContent = visible(e.message); });
+    });
     document.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button.act'); if (!b) return;
       var act = b.dataset.act, id = b.closest('tr').dataset.id, info = dd.displays[id] || {};
       if (act !== 'mirror' && act !== 'rename' && act !== 'assign') return;
       ev.stopImmediatePropagation();  // app.js handles the other buttons
       if (act === 'mirror') {
-        mirrorFor = id; $('mirror-box').hidden = false; $('mirror-title').textContent = visible('Text mirror - ' + (info.name || id));
-        pollMirror(); if (timer) clearInterval(timer); timer = setInterval(pollMirror, 2000); $('mirror-box').scrollIntoView();
+        mirrorFor = id; $('mirror-title').textContent = visible('Live view - ' + (info.name || id));
+        pollMirror(); if (timer) clearInterval(timer); timer = setInterval(pollMirror, 2000);
+        M.openBox($('mirror-box'), { wide: true, noError: true, onClose: function () { mirrorFor = null; if (timer) clearInterval(timer); timer = null; } });
       } else if (act === 'rename') {
         M.prompt({ title: 'Rename display', label: 'New name for this display', value: info.name || id, confirmText: 'Rename', maxlength: 40 }).then(function (n) {
           if (n && n !== info.name) api('PATCH', 'displays/' + encodeURIComponent(id), { name: n }).then(reload, err);
@@ -1380,10 +1410,12 @@
         fo.options.forEach(function (f) { fopts.push({ value: f.file, label: f.file + (f.grid ? ' -> ' + f.grid[0] + 'x' + f.grid[1] : '') }); });
         fillSelect($('assign-font'), fopts, info.font || '');
         $('assign-font').disabled = !fo.can_change && !info.font;
+        $('font-try').disabled = !fo.can_change || !info.connected;
+        $('font-try').title = info.connected ? 'show this font on the display for 10 seconds, then go back' : 'the display is not connected';
         $('assign-font-info').textContent = visible(fo.options.length ? 'now ' + (fo.current || '?') + ' (the grid is for this display\'s resolution)' : 'the device has not reported fonts: connect it with the client of this version');
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
-        $('assign-title').textContent = visible('Assign - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
+        $('assign-title').textContent = visible('Settings - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
         M.openBox($('assign-box'), { wide: true });
       }
     }, true);

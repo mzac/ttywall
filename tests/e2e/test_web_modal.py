@@ -204,7 +204,7 @@ def test_modal_behaviour(base, size):
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             pg.goto(base + "displays")
             row = "#displays tbody tr:has-text('wall1')"
-            pg.click(row + " >> button[data-act=rename]")
+            pg.click(row + " >> details.menu > summary"); pg.click(row + " >> button[data-act=rename]")
             pg.wait_for_selector(".modal input")
             assert pg.evaluate("document.activeElement.tagName") == "INPUT"
             pg.fill(".modal input", "wall2")
@@ -214,7 +214,7 @@ def test_modal_behaviour(base, size):
             pg.wait_for_selector(".modal #assign-dashboard")
             pg.click("#assign-cancel")
             pg.wait_for_selector(".modal", state="detached")
-            pg.click("#displays tbody tr:has-text('wall2') >> button[data-act=delete]")
+            pg.click("#displays tbody tr:has-text('wall2') >> details.menu > summary"); pg.click("#displays tbody tr:has-text('wall2') >> button[data-act=delete]")
             pg.click(".modal button:has-text('Delete display')")
             pg.wait_for_selector("#displays tbody tr:has-text('wall2')", state="detached")
             assert pg.errors == [], pg.errors

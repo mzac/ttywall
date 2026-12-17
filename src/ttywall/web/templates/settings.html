@@ -6,8 +6,8 @@
 <p id="save-result" class="note" role="status"></p>
 
 <nav class="subtabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
-<a href="#backup" role="tab" id="tabl-backup" aria-controls="tab-backup" data-tab="backup">Backup</a>
 <a href="#general" role="tab" id="tabl-general" aria-controls="tab-general" data-tab="general">General</a>
+<a href="#backup" role="tab" id="tabl-backup" aria-controls="tab-backup" data-tab="backup">Backup and restore</a>
 <a href="#import-export" role="tab" id="tabl-import-export" aria-controls="tab-import-export" data-tab="import-export">Import and export</a>
 <a href="#mqtt" role="tab" id="tabl-mqtt" aria-controls="tab-mqtt" data-tab="mqtt">MQTT</a>
 </nav>
@@ -43,7 +43,8 @@
 <label>Password <input id="m-password" type="password" autocomplete="new-password" placeholder=""><span class="dim" id="m-password-state"></span></label>
 <label>Discovery prefix <input id="m-discovery_prefix" placeholder="homeassistant"></label>
 <label>Instance <input id="m-instance" placeholder="ttywall"></label>
-<p><button type="submit">Save MQTT</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
+<p class="note" id="mqtt-test-result" role="status"></p>
+<p><button type="submit">Save MQTT</button> <button type="button" id="mqtt-test" title="connect once with what is in the form, then disconnect">Test</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
 </form>
 </section>
 

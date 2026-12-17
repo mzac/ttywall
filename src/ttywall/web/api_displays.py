@@ -13,6 +13,7 @@ from typing import Any
 from aiohttp import web
 
 from ttywall.control.controller import command_source
+from ttywall.core.dashboards import FONT_NAME
 from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
 from ttywall.transport.pairing import WINDOW_SECONDS
 from ttywall.web import clientpack
@@ -20,7 +21,8 @@ from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
-COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate", "dashboard", "theme", "schedules")
+COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate", "dashboard", "theme", "schedules",
+            "font_test")
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -234,6 +236,17 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         if value is not None and value not in (cfg.dashboards if cmd == "dashboard" else cfg.theme_names()):
             raise ApiError(422, "invalid", f"unknown {cmd}")
         (c.set_dashboard if cmd == "dashboard" else c.set_theme)(row.id, value)
+    elif cmd == "font_test":
+        f, secs = body.get("font"), body.get("seconds", 10)
+        if not isinstance(f, str) or not FONT_NAME.match(f) or isinstance(secs, bool) \
+                or not isinstance(secs, (int, float)) or not 3 <= secs <= 60:
+            raise ApiError(400, "bad_request", 'send {"command": "font_test", "font": "<file>", "seconds": 3..60}')
+        if ctx.registry is None:
+            raise ApiError(409, "not_connected", "the display is not connected")
+        try:
+            ctx.registry.try_font(row.id, f, float(secs))
+        except ValueError as e:
+            raise ApiError(409, "not_possible", str(e)) from None
     elif cmd == "schedules":
         if not isinstance(body.get("on"), bool):
             raise ApiError(400, "bad_request", 'send {"command": "schedules", "on": true|false}')

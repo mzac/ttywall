@@ -16,26 +16,29 @@
 <td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
 <td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
 <td>{% if d.paired %}
-<button type="button" class="act" data-act="mirror">Mirror</button>
-<button type="button" class="act" data-act="identify">Identify</button>
+<div class="row-acts">
+<button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
+<button type="button" class="act" data-act="mirror" title="see what this display shows right now, as text">Live view</button>
+<details class="menu"><summary>More</summary><div class="menu-list">
+<button type="button" class="act" data-act="identify" title="show the display's name on its screen for a few seconds">Identify</button>
 <button type="button" class="act cfg" data-act="rename"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Rename</button>
-<button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% endif %}>Assign</button>
-<button type="button" class="act" data-act="reconnect">Reconnect</button>
-<button type="button" class="act" data-act="rotate">Rotate key</button>
-<button type="button" class="act" data-act="revoke">Revoke</button>
+<button type="button" class="act" data-act="reconnect" title="ask the client to reconnect">Reconnect</button>
+<button type="button" class="act" data-act="rotate" title="give the device a new API key">Rotate key</button>
 <button type="button" class="act" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
-<button type="button" class="act" data-act="delete">Delete</button>
+<button type="button" class="act danger" data-act="revoke" title="the device has to pair again">Revoke key</button>
+<button type="button" class="act danger" data-act="delete">Delete</button>
+</div></details></div>
 {% endif %}</td></tr>
 {% else %}<tr><td colspan="12" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
 </section>
 
 <section id="assign-box" hidden>
-<h2 id="assign-title">Assign</h2>
+<h2 id="assign-title">Display settings</h2>
 <form id="assign-form" novalidate>
 <p class="actions"><label>Dashboard <select id="assign-dashboard" aria-label="dashboard of this display"></select></label>
 <label>Theme (empty = the dashboard's) <select id="assign-theme" aria-label="theme of this display"></select></label>
 <label><input type="checkbox" id="assign-schedules"> schedules act on this display</label></p>
-<p class="actions"><label>Console font <select id="assign-font" aria-label="console font"></select></label> <span class="dim" id="assign-font-info"></span></p>
+<p class="actions"><label>Console font <select id="assign-font" aria-label="console font"></select></label> <button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button> <span class="dim" id="assign-font-info"></span></p>
 <fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
 <div id="assign-pages" class="checks"></div>
 <label>Rotate through the pages every (seconds, empty = only on command) <input id="assign-rotate" type="number" min="0" step="1"></label>
@@ -49,7 +52,7 @@
 </fieldset>
 </section>
 <section id="mirror-box" hidden>
-<h2 id="mirror-title">Text mirror</h2>
+<h2 id="mirror-title">Live view</h2>
 <p class="dim" id="mirror-info"></p>
 <pre id="mirror" class="mirror" aria-label="what the display shows"></pre>
 </section>

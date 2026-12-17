@@ -279,6 +279,8 @@ async def test_display_layout_settings_and_commands(wenv):
     assert st == 200 and e.store.display_state(row.id)["schedules"] is False
     assert (await call(e, "post", f"displays/{row.id}/command", {"command": "schedules", "on": "x"}))[0] == 400
     assert (await call(e, "post", f"displays/{row.id}/command", {"command": "screen", "on": True}))[0] == 409  # offline
+    # a font trial needs a connected display
+    assert (await call(e, "post", f"displays/{row.id}/command", {"command": "font_test", "font": "Uni2-Terminus16"}))[0] == 409
 
 
 async def test_font_options_come_only_from_what_the_device_reported(wenv):

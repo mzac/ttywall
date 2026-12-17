@@ -179,7 +179,8 @@ async def displays_page(request: web.Request) -> web.Response:
         assign[d["id"]] = {"name": d["name"], "pages": list(doc.get("pages", [])),
                            "rotate": d.get("rotate") or 0, "dashboard": doc.get("dashboard"), "font": doc.get("font"),
                            "theme": doc.get("theme"), "schedules": doc.get("schedules", True),
-                           "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages")}
+                           "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages"),
+                           "connected": bool(d.get("connected"))}
     cfg = ctx.config_getter()
     return render(request, "displays.html", title="Displays", page="displays", displays=docs,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,

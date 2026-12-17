@@ -362,7 +362,7 @@ async def test_mqtt_settings_with_write_only_password(wenv):
     assert '<optgroup label="Europe">' in html and '<option value="Europe/Berlin">' in html
     for tab in ("backup", "general", "import-export", "mqtt"):
         assert f'data-tab="{tab}"' in html
-    assert html.index('data-tab="backup"') < html.index('data-tab="general"') < html.index('data-tab="import-export"') < html.index('data-tab="mqtt"')
+    assert html.index('data-tab="general"') < html.index('data-tab="backup"') < html.index('data-tab="import-export"') < html.index('data-tab="mqtt"')
     assert (await put(e, "settings/nosuch", {"settings": {}}))[0] == 404
     # Home Assistant app: no stored section, the Supervisor's broker is named on the MQTT tab (never its password)
     await e.client.delete("/api/v1/settings/mqtt", headers=e.hdr())
@@ -406,7 +406,7 @@ async def test_display_assign_rename_mirror(wenv):
     assert (await e.client.get("/api/v1/displays/ghost/screen")).status == 404
     # a viewer may look at the mirror (it is not configuration)
     page = await (await e.client.get("/displays")).text()
-    assert "Mirror" in page and "Assign" in page and "Rename" in page
+    assert "Live view" in page and "Settings" in page and "Rename" in page
 
 
 # ---- history, export, import --------------------------------------------------------------------------
@@ -750,3 +750,39 @@ def test_cli_users_add_and_list(tmp_path, monkeypatch, capsys):
     assert row["role"] == "admin" and passwords.verify_password("ops-long-password", row["password_hash"])
     assert st.db.one("SELECT 1 FROM audit WHERE action='user_created' AND target='ops'") is not None
     st.close()
+
+
+async def test_mqtt_test_button_connects_once_and_never_sends_the_password_to_another_host(wenv, monkeypatch):
+    import aiomqtt
+
+    e = wenv
+    seen = []
+
+    class FakeClient:
+        def __init__(self, **kw):
+            seen.append(kw)
+
+        async def __aenter__(self):
+            if seen[-1]["hostname"] == "203.0.113.9":
+                raise aiomqtt.MqttError("[Errno 111] Connection refused")
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    monkeypatch.setattr(aiomqtt, "Client", FakeClient)
+    assert (await put(e, "settings/mqtt", {"settings": {"host": "192.0.2.20", "port": 1883, "username": "ttywall"},
+                                           "secrets": {"password": PW_MQ}}))[0] == 200
+    r = await e.client.post("/api/v1/settings/mqtt/test", json={}, headers=e.hdr())
+    d = await r.json()
+    assert r.status == 200 and d["ok"] and "192.0.2.20:1883" in d["message"] and PW_MQ not in json.dumps(d)
+    assert seen[-1]["password"] == PW_MQ and seen[-1]["username"] == "ttywall"  # the saved broker: saved password
+    # the form names another broker: the stored password is not sent there
+    r = await e.client.post("/api/v1/settings/mqtt/test", json={"settings": {"host": "198.51.100.7", "port": 1883,
+                                                                             "username": "ttywall"}}, headers=e.hdr())
+    assert (await r.json())["ok"] and seen[-1]["password"] is None
+    r = await e.client.post("/api/v1/settings/mqtt/test", json={"settings": {"host": "203.0.113.9"}}, headers=e.hdr())
+    d = await r.json()
+    assert not d["ok"] and "refused" in d["message"]
+    r = await e.client.post("/api/v1/settings/mqtt/test", json={"settings": {"port": 1883}}, headers=e.hdr())
+    assert not (await r.json())["ok"]

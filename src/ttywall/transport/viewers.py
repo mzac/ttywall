@@ -57,6 +57,9 @@ class Viewer:
     caps: tuple[str, ...] = ()
     font_requested: str = ""  # the font the server last asked for (no second request until the setting changes)
     font_wait_until: float = 0.0  # no paint until the client reports the new font (or this time passes)
+    font_trial: str = ""  # a font tried from the web interface for a few seconds (try_font), then the old one again
+    font_trial_until: float = 0.0
+    font_trial_back: str = ""  # the font in use when the trial started (used when no font is configured)
     # private render bookkeeping
     base_profile: TermProfile | None = None  # the terminal's own profile; ``profile`` is it plus the theme
     theme_key: tuple[str, str] | None = None
@@ -410,6 +413,12 @@ class ViewerRegistry:
         until the setting changes). The client's status frame then carries the new size and the layout reflows."""
         c = self.config.displays.get(v.display_id)
         want = (c.font or "") if c else ""
+        if v.font_trial:
+            if self.clock() < v.font_trial_until:
+                want = v.font_trial
+            else:  # the trial is over: back to the configured font, or to the one the device ran before
+                want = want or v.font_trial_back
+                v.font_trial, v.font_trial_until = "", 0.0
         if not want or not v.send_control or "font" not in v.caps or want == v.font or want == v.font_requested:
             return
         if v.fonts and want not in v.fonts:
@@ -419,6 +428,23 @@ class ViewerRegistry:
         # frame laid out for the old grid lands on the resized console
         v.font_wait_until = self.clock() + FONT_WAIT
         self._safe_control(v, {"font": {"file": want}})
+
+    def try_font(self, display_id: str, file: str, seconds: float) -> None:
+        """Show ``file`` on a connected display for ``seconds`` (the web interface's "Try it"), then go back to the
+        configured font (or the one in use before). Nothing is stored. Raises ``ValueError`` with a reason."""
+        v = self._viewers.get(display_id)
+        if v is None or not v.send_control:
+            raise ValueError("the display is not connected")
+        if "font" not in v.caps:
+            raise ValueError("this display's client cannot change its console font")
+        if v.fonts and file not in v.fonts:
+            raise ValueError("the device does not have that font")
+        if not v.font_trial:
+            v.font_trial_back = v.font
+        v.font_trial, v.font_trial_until = file, self.clock() + seconds
+        v.font_requested = "" if v.font != file else v.font_requested
+        self.sync_font(v)
+        self._wake.set()
 
     def _rotate_due(self, now: float) -> None:
         """Rotation (17.2). While a page holds an unacknowledged crit (``hold_on_problem``) the display jumps to it

@@ -170,3 +170,15 @@ button.primary { color:#04210d; background:var(--green); }
   .modal-body .pe-side p.pe-save { bottom:-.5rem; }
 }
 @media (max-width:640px) { .modal-editor { height:100%; } .pe-pad button { padding:.55rem .8rem; } }
+
+/* displays: two main actions per row, the rest in a small menu */
+.row-acts { display:flex; flex-wrap:wrap; max-width:13rem; gap:.35rem; align-items:flex-start; }
+.row-acts > button { white-space:nowrap; }
+details.menu { position:relative; }
+details.menu > summary { list-style:none; cursor:pointer; padding:.3rem .6rem; border:1px solid var(--line); border-radius:3px; color:var(--dim); white-space:nowrap; }
+details.menu > summary::-webkit-details-marker { display:none; }
+details.menu > summary::after { content:" \25BE"; }
+details.menu[open] > summary { color:var(--green); border-color:var(--green); }
+.menu-list { position:absolute; right:0; top:calc(100% + .2rem); z-index:20; display:flex; flex-direction:column; gap:.25rem; min-width:9rem; padding:.4rem; background:var(--panel, #12161c); border:1px solid var(--line); box-shadow:0 6px 18px rgba(0,0,0,.5); }
+.menu-list button { text-align:left; white-space:nowrap; }
+.menu-list button.danger { color:var(--red); border-color:rgba(255,82,82,.5); }

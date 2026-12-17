@@ -461,6 +461,81 @@ async def plugin_test(request: web.Request) -> web.Response:
     return web.json_response(out)
 
 
+MQTT_TEST_TIMEOUT = 8.0
+
+
+@require("admin")
+async def mqtt_test(request: web.Request) -> web.Response:
+    """Connect once to the broker of the MQTT form (``settings``, typed ``secrets``) or, without them, the one in
+    force; disconnect at once. Publishes and subscribes to nothing, changes nothing. The stored password is used
+    only for the broker it was saved for (same host and port): a changed host never receives it."""
+    import secrets as _secrets
+    import time
+    import ssl
+
+    import aiomqtt
+
+    from ttywall.control.mqtt import resolve_credentials
+
+    ctx = request.app[CTX]
+    body = await read_json(request) if request.can_read_body else {}
+    cur = ctx.settings.get_section("mqtt")
+    stored = dict(cur[0]) if cur and isinstance(cur[0], dict) else dict(ctx.config_getter().mqtt or {})
+    form = body.get("settings")
+    if form is None:
+        m = stored
+    elif isinstance(form, dict):
+        m = {k: v for k, v in form.items() if v is not None and v != ""}
+        _no_url_creds("mqtt", m)
+    else:
+        raise ApiError(400, "bad_request", 'send {"settings": {...}, "secrets": {...}} or nothing')
+    if not m.get("host"):
+        return web.json_response({"ok": False, "message": "enter the broker host first"})
+    port = m.get("port", 8883 if m.get("tls") else 1883)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        return web.json_response({"ok": False, "message": "port: a number from 1 to 65535"})
+    typed = _secrets_in(body, set(SECTION_SECRETS["mqtt"]))
+    same = (str(m.get("host")), port) == (str(stored.get("host")), stored.get("port", 8883 if stored.get("tls") else 1883))
+    user, pw = (None, None)
+    if same:
+        lookup = ctx.settings.secret_lookup("settings", "mqtt")
+        try:
+            user, pw = resolve_credentials({**stored, **{k: v for k, v in m.items() if k == "username"}}, lookup)
+        except Exception:  # noqa: BLE001 a reference that cannot be read: test without it, the broker says why
+            user, pw = None, None
+    if "username" in m:
+        user = str(m["username"])
+    user, pw = typed.get("username", user), typed.get("password", pw)
+    kw: dict[str, Any] = {"hostname": str(m["host"]), "port": port, "username": user, "password": pw,
+                          "identifier": "ttywall-test-" + _secrets.token_hex(4), "clean_session": True, "keepalive": 10,
+                          "timeout": MQTT_TEST_TIMEOUT}
+    if m.get("tls"):
+        try:
+            kw["tls_context"] = ssl.create_default_context(cafile=m.get("ca_file"))
+        except (OSError, ssl.SSLError) as e:
+            return web.json_response({"ok": False, "message": f"CA file: {e.__class__.__name__}"})
+    t0 = time.monotonic()
+    try:
+        async with asyncio.timeout(MQTT_TEST_TIMEOUT):
+            async with aiomqtt.Client(**kw):
+                pass
+        out = {"ok": True, "message": f"connected to {m['host']}:{port}" + (" with TLS" if m.get("tls") else "")
+               + (f" as {user}" if user else " without a user name") + f" in {1000 * (time.monotonic() - t0):.0f} ms"}
+    except TimeoutError:
+        out = {"ok": False, "message": f"no answer from {m['host']}:{port} within {MQTT_TEST_TIMEOUT:g} s"}
+    except aiomqtt.MqttCodeError as e:
+        rc = str(getattr(e, "rc", "") or e)
+        why = "user name or password refused" if any(x in rc.lower() for x in ("auth", "password", "4", "5", "134", "135")) else rc
+        out = {"ok": False, "message": f"the broker refused the connection: {why}"[:300]}
+    except Exception as e:  # noqa: BLE001 DNS, refused, TLS: the type and text, never the password
+        text = str(e)
+        if pw:
+            text = text.replace(pw, "***")
+        out = {"ok": False, "message": f"{type(e).__name__}: {text}".rstrip(": ")[:300]}
+    _audit(ctx, request, "mqtt_test", str(m.get("host"))[:100])
+    return web.json_response(out)
+
+
 # ---- settings sections ----------------------------------------------------------------------
 
 
@@ -901,6 +976,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_patch(prefix + "/plugins/{id}", plugin_patch)
     r.add_delete(prefix + "/plugins/{id}", plugin_delete)
     r.add_post(prefix + "/plugins/{id}/test", plugin_test)
+    r.add_post(prefix + "/settings/mqtt/test", mqtt_test)
     r.add_post(prefix + "/plugin-types/{type}/contexts", plugin_contexts)
     r.add_put(prefix + "/plugins/{id}/secrets/{name}", secret_put)
     r.add_delete(prefix + "/plugins/{id}/secrets/{name}", secret_delete)

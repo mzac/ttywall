@@ -270,6 +270,7 @@ def _run(br, server) -> None:
         except Exception:
             raise AssertionError(pg.inner_text("#mirror-info"))
         assert "TTYWALL" in pg.inner_text("#mirror")
+        pg.keyboard.press("Escape")  # the live view is a dialog
         # "right now": a theme command that does not change the assignment
         pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=assign]").click()
         pg.select_option("#now-theme", "amber")

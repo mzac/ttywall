@@ -351,3 +351,31 @@ def test_no_paint_while_the_client_loads_a_font_then_one_full_repaint_at_the_new
     clock.advance(1.5)
     reg.render_pass()
     assert len(out) == n + 1
+
+
+def test_a_font_trial_shows_the_font_then_goes_back(clock):
+    """The web interface's "Try it": the font for a few seconds, then the configured one (or the one before)."""
+    c = cfg(displays={"d1": {"font": "Uni2-Terminus16"}, "d2": {}, "d3": {}, "d4": {}, "old": {}})
+    store, c, reg, ctl = mk(clock, c)
+    fonts = ("Uni2-Terminus16", "Uni2-Terminus32x16", "Lat15-Fixed16")
+    v, _, out = viewer("d1", LINUX, font="Uni2-Terminus16", fonts=fonts, caps=("font",))
+    reg.add(v)
+    reg.try_font("d1", "Uni2-Terminus32x16", 10)
+    assert out[-1] == {"font": {"file": "Uni2-Terminus32x16"}}
+    reg.set_status(v, {"font": "Uni2-Terminus32x16", "cols": 120, "rows": 33})
+    clock.advance(5); reg.render_pass()
+    assert out[-1] == {"font": {"file": "Uni2-Terminus32x16"}}  # still trying
+    clock.advance(6); reg.render_pass()
+    assert out[-1] == {"font": {"file": "Uni2-Terminus16"}}  # back to the configured font
+    # no font configured: back to the one the device ran before the trial
+    v2, _, out2 = viewer("d2", LINUX, font="Lat15-Fixed16", fonts=fonts, caps=("font",))
+    reg.add(v2)
+    reg.try_font("d2", "Uni2-Terminus16", 3)
+    reg.set_status(v2, {"font": "Uni2-Terminus16"})
+    clock.advance(4); reg.render_pass()
+    assert out2[-1] == {"font": {"file": "Lat15-Fixed16"}}
+    import pytest as _pytest
+    with _pytest.raises(ValueError):
+        reg.try_font("d2", "NotThere", 5)
+    with _pytest.raises(ValueError):
+        reg.try_font("d3", "Uni2-Terminus16", 5)  # not connected
