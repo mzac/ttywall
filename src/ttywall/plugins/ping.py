@@ -346,7 +346,8 @@ class ListWidget:
             if spark_w:
                 line.append(Cell(" " * spark_w))
             cells.append(tuple(line))
-        draw_table(canvas, tuple(cols), cells)
+        # the HISTORY cells are blank placeholders the sparklines are drawn into: keep the column
+        draw_table(canvas, tuple(cols), cells, hide_empty=False)
         if spark_w and canvas.h > 1:
             room = canvas.h - 1  # below the header; with more rows than room the last line is "+N more"
             shown = len(rows) if len(rows) <= room else max(0, room - 1)
