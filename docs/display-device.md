@@ -69,6 +69,9 @@ It never changes `sshd` and never opens a port.
 | `dim_after` | `1800` | Seconds disconnected before the small moving notice |
 | `allow_plaintext` | `no` | Allow `http://` (the server must also allow it) |
 | `report_health` | `yes` | Send the device's health (temperature, under-voltage, CPU, memory, disk, load, uptime; read from `/proc`, `/sys` and `statvfs`) in status frames, for the built-in `displays` source (docs/plugins/displays.md) |
+| `graphics` | `auto` | `auto` or `off`. With `auto` the client offers the framebuffer (`/dev/fb0`, 16/24/32 bpp, the service user in group `video`) so a display can show graphics pages when the server is set up to; text stays the default and the fallback. `off` never touches the framebuffer. Wire: docs/wire.md section 5 |
+| `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
+| `framebuffer` | `/dev/fb0` | Framebuffer device |
 
 ## Screen power
 

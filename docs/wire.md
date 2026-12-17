@@ -106,6 +106,8 @@ v2: every WebSocket **binary** message is one frame: 1 byte type, then the paylo
 fragment). Text messages are a protocol error. WebSocket ping is answered with pong by both sides; the server
 pings every 10 s.
 
+A graphics picture larger than one message is split over several `P` messages (section 5), each under the limit.
+
 An unknown type or an oversized payload drops the connection. The server answers `426 protocol_unsupported` when the
 optional `X-Ttywall-Protocol` request header is present and is not `2`.
 
@@ -120,6 +122,9 @@ optional `X-Ttywall-Protocol` request header is present and is not `2`.
 | `S` status | client -> server, every 30 s and on change | JSON object, see 2.6 |
 | `R` repaint | client -> server | empty; asks for a full repaint |
 | `K` key | client -> server | **planned, not built** (section 4): JSON `{"k": "<name>"}` |
+| `G` graphics | server -> client | Only to a client with the `gfx` capability (section 5): JSON, switches graphics on or off |
+| `P` pixels | server -> client | Binary: the changed rectangles of a picture (section 5) |
+| `A` ack | client -> server | Binary `<IH`: `seq` and milliseconds of the picture just drawn (section 5) |
 
 A client that sees no frame for 10 s treats the connection as dead, closes it, and draws its own DISCONNECTED
 screen. Reconnect back-off: 1, 2, 5, 10 s, then every 10 s. A second connection with the same key replaces the
@@ -140,7 +145,9 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `client` | 1, 2 | Client name and version. |
 | `cols`, `rows` | 1, 2 | tty size. |
 | `term` | 1, 2 | `linux` or an xterm name; selects the terminal profile. |
-| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key). A `--view` client in a terminal window sends none. |
+| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5). A `--view` client in a terminal window sends none. |
+| `gfx` | 2 | Present with the `gfx` capability: the framebuffer, see section 5.1. A server that finds it unusable drops the capability and shows text. |
+| `gfx_error` | 2 | Without the capability: why this client has none (no `/dev/fb0`, unsupported depth, `graphics = off`); a short printable text for the Displays page. |
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
 | `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
 | `hostname` | 2 | For the Displays page. |
@@ -174,6 +181,7 @@ All keys optional except `screen`; unknown keys are ignored.
 | `link` | `"up"` \| `"down"` | 1, 2 | Network link state as the client sees it. |
 | `temp_c` | float | 1, 2 | Device temperature in degrees Celsius, when the device reports one. |
 | `throttled` | int | 1, 2 | Raspberry Pi only: raw bits of `vcgencmd get_throttled` (bit 0 = under-voltage now, bit 16 = under-voltage since boot). |
+| `gfx` | bool | 2 | `true` while the client is showing pixels (its VT is in graphics mode). |
 | `cpu_pct` | float | 2 | CPU busy share in percent since the previous `S` frame (`/proc/stat`); absent in the first frame. |
 | `load1` | float | 2 | One-minute load average (`/proc/loadavg`). |
 | `mem_pct` | float | 2 | Memory in use in percent, without caches: `1 - MemAvailable/MemTotal` (`/proc/meminfo`). |
@@ -208,6 +216,8 @@ Right after the client's `J`, the server sends, in this order:
 3. `C {"screen": "on"|"off"}`: the desired state of that display, as kept on the server.
 4. The first `D` frame: terminal reset, palette, hide cursor, wrap off, clear, full paint.
 
+5. A graphics page (section 5.2) follows the first paint with `G on` and a key `P`.
+
 A font setting changed during a session is sent the same way; the server then paints nothing for that display
 until the `S` frame with the new font arrives (at most 2 s), followed by a full repaint at the new size. The
 client remembers the last font it loaded (`<state dir>/font`) and loads it again at start, before it draws
@@ -236,7 +246,9 @@ The server checks the key against the database every 2 s while a stream is open,
 
 - Send the key before the server's identity is checked (1.3).
 - Act on anything outside the `C` set of 2.5. There is no frame for running a command or updating the client.
-- Keep showing the last picture without heartbeats. Ten seconds of silence means DISCONNECTED.
+- Keep showing the last picture without heartbeats. Ten seconds of silence means DISCONNECTED (in text mode:
+  a client in graphics mode leaves it first, section 5.4).
+- Write to the framebuffer outside a graphics page, or draw over another virtual terminal (section 5.4).
 - Planned with section 4: forward input as bytes, send a key the server did not ask for, act on a key itself
   (other than quitting in `--view`), or hand input to a shell or any other program.
 
@@ -312,3 +324,86 @@ Parsing rules for the client:
 
 The server never logs or stores key names; it records the actions they cause. A key cannot name a command, a
 path, a setting or text: the set above is all there is, and what each name means is decided on the server.
+
+## 5. Graphics (D26, built)
+
+Design: `docs/architecture.md` (D26). A page can be a graphics page: the server draws it as pixels and streams the
+changed rectangles, the client copies them into the framebuffer (`/dev/fb0`). The protocol version stays 2; graphics
+is switched on by a capability, like `keys`. Graphics is an option per display, never the default; text mode is the
+default and the fallback everywhere (no framebuffer, an unusable one, `graphics = off`, the browser view, `--view`,
+the pty viewer).
+
+### 5.1 Capability
+
+`J.caps` contains `gfx` and `J.gfx` describes the framebuffer, only when the client opened and mapped it and owns
+its VT:
+
+```json
+{"gfx": {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1, 2], "fps": 20}}
+```
+
+`fmt` is `rgb565`, `xrgb8888` or `<bpp>:<r_off>/<r_len>,<g_off>/<g_len>,<b_off>/<b_len>` (bpp 16, 24 or 32, true
+colour, 1 to 8 bits per channel); `fps` is the client's ceiling (`graphics_fps` in `client.conf`). A server that
+does not understand the object, or finds a value out of range, ignores the capability (text); that is never an error.
+
+| Case | Behaviour |
+|---|---|
+| old client, new server | No `gfx`: the server never sends `G` or `P`. |
+| new client, old server | The server ignores the unknown capability and the `gfx` key; the client never sees `G`/`P` and draws text. |
+
+### 5.2 Frames
+
+| Type | Direction | Payload |
+|---|---|---|
+| `G` | server -> client | JSON. `{"on": true, "w": 1920, "h": 1080, "scale": 1, "pal": "<base64, 768 bytes RGB>"}` or `{"on": false}`. `scale` is 1 or 2 (the client doubles every pixel in both directions) and `w*scale`, `h*scale` must fit the framebuffer; a smaller picture is centred on black. Sent again with `on: true` to change the palette; a key picture follows every `G on`. |
+| `P` | server -> client | `<IBBH` = `seq` u32, `flags` (1 = last message of this picture, 2 = key picture: covers everything), `enc` (1 = `idx8z`), `nrect` u16; then `nrect` x `<HHHH` (x, y, w, h in picture pixels); then ONE zlib stream with the rectangles' pixels concatenated, 1 byte per pixel = palette index. A picture over the message limit is split over several `P` messages with the same `seq` (own zlib stream each, `flags` bit 2 on all of a key picture, bit 1 only on the last). |
+| `A` | client -> server | `<IH`: `seq` of the picture just written, milliseconds it took (inflate + convert + copy, clipped to 65535). One per picture, sent after the last message was drawn. A payload of another size is a protocol error; an ack nobody waits for is ignored. |
+
+Why palette indices: one encoding serves 16, 24 and 32 bpp panels; the client converts with `bytes.translate`
+(one 256-byte table per byte of a pixel) and copies rows into the mapped framebuffer.
+
+**Client checks**, each a protocol error (the connection is dropped, text is restored, the usual back-off applies):
+`G` with `w*scale` or `h*scale` over the framebuffer, an unknown scale, a palette that is not 768 bytes; `P` before
+`G on` or after `G off`, an unknown `enc`, no rectangles, a rectangle empty or outside the picture, more than
+`2*w*h` pixels, inflated data (bounded while inflating, so a bomb allocates nothing) not equal to the sum of the
+rectangles, a damaged stream or trailing data.
+
+**Backpressure: acks, never a queue.** The server keeps at most ONE unacknowledged picture per display. A tick that
+finds the window full, or the session's write queue not empty, is skipped (and counted); the next tick renders
+"now", and the differ compares with the last picture SENT. `P` messages bypass the 256 KiB write-queue rule (never
+queued behind each other); the limit stays for `D`. If no ack arrives for 10 s and the queue is empty, the server
+reopens the window with a key picture. The rate follows the measured render time and ack latency: halved down to
+5 fps when a tick costs more than half a core or acks take longer than two frame periods, raised slowly again.
+
+### 5.3 Sequences
+
+- **Enter:** `G on`, then a key `P`. The client puts its VT into graphics mode (`KDSETMODE KD_GRAPHICS`) when the
+  first key `P` is decoded, so the old text stays visible until the picture is there. The text paint keeps arriving
+  as `D` while in graphics (the console keeps it in the VT's text buffer, invisibly).
+- **Leave** (page change, rotation, overlay, graphics switched off): the server sends the next page's text paint as
+  `D`, then `G off`; `KD_TEXT` makes the kernel show that text at once.
+- **`R`** on a graphics page is answered with `G on` and a key picture (and, as always, a text repaint). The client
+  sends `R` whenever it left graphics by itself: after identify, after its VT came back on screen, after a font
+  change. Until the key picture arrives the client acknowledges and drops delta pictures.
+- **Screen off** (`C {"screen": "off"}`): the client goes to text, then blanks as before; the server stops
+  rendering for that display. **On:** `C screen on`, then `G on` and a key picture.
+- **Identify:** the client goes to text for the five seconds, sends `R` afterwards, and ignores pictures meanwhile.
+- **Font** (`C {"font"}`): the client leaves graphics first (the kernel refuses a font change outside text mode),
+  applies the font, sends `S`, then `R`.
+- **Reconnect:** a new session starts in text; the attach paint, then `G on` if the page is a graphics page.
+- `K` frames (planned) are not affected: the keyboard stays in its text mode.
+
+### 5.4 Client duties
+
+- Open `/dev/fb0` read-write, read the geometry with `FBIOGET_VSCREENINFO`/`FBIOGET_FSCREENINFO` (`line_length` is
+  the stride; `xoffset`/`yoffset` honoured), map it. 16, 24 and 32 bpp true colour only; anything else, or any
+  failure, means no `gfx` capability (and `gfx_error`).
+- Always `KD_TEXT` at start, and after every exit path: `G off`, watchdog (10 s without a frame), identify, screen off,
+  font, protocol error, any exception, SIGTERM/SIGINT/SIGHUP and `atexit`. The client's own screens (pairing,
+  DISCONNECTED, identify, key revoked) are always text. After `kill -9` the service manager's `TTYReset=yes`
+  restores the text mode.
+- Before each picture check `/sys/class/tty/tty0/active`: when the client's VT is not on screen it does not write
+  (it still acknowledges), and sends `R` when the VT is active again.
+- A write error on the framebuffer ends graphics for this run: text, `gfx_error` in the next hello, no `gfx`
+  capability after the reconnect.
+- The text size (`cols`, `rows`, font) and the picture size are independent; `S` is unchanged.

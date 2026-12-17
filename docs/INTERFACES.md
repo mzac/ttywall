@@ -161,7 +161,7 @@ def spark(canvas, x, y, w, values: Sequence[float], fg) -> None   # uses canvas.
 
 ```python
 PROTO = 2
-FRAME_TYPES = b"JDHCSR"
+FRAME_TYPES = b"JDHCSRGPA"
 MAX_PAYLOAD = 1 << 20
 def encode_frame(ftype: bytes | str, payload: bytes = b"") -> bytes: ...   # 1 type byte + payload (one WebSocket binary message)
 def encode_json(ftype: bytes | str, obj: Any) -> bytes: ...                # compact UTF-8 JSON payload
@@ -243,6 +243,20 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
   shell without a pty.
 - pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges.
 - Non-blocking sends: a write buffer over 256 kB drops the viewer.
+
+## 6-gfx. Graphics frames: transport/gfxpump.py, displayws.py, client Fb/Vt/Graphics (D26, docs/wire.md section 5)
+
+- `DisplaySession.gfx`: the client's validated framebuffer (`_clean_gfx`), None = text only. `start_graphics(make_scene,
+  fps=, scale=)` -> `GfxPump | None`, `stop_graphics(send_off=True)` (caller has queued the text paint first),
+  `send_frame(type, payload, check=True)`; `DisplayHub.start_graphics(display_id, make_scene, **kw)`,
+  `stop_graphics(display_id)`. `R` also calls `pump.request_key()`, `A` calls `pump.ack(seq, ms)`.
+- `GfxPump(session, make_scene(w, h, fmt), fps, scale)`: one asyncio task, render/diff/encode in ONE shared worker
+  thread under `pump.lock` (feed the scene with `pump.with_scene(fn)`); window of one picture, skipped ticks counted
+  (`stats()`: fps, frames, skipped, keys, bytes, render_seconds, ack_ms, rtt_ms), rate halves/recovers. Not wired to a
+  page option yet (step 3).
+- Client: `Fb(path, geometry=None)` (mmap, `set_palette`, `blit(rects, raw, scale, ox, oy)`), `Vt(fd, name, ioctl=)`,
+  `Graphics(fb, vt)` (`on_g`, `on_p` -> ack payload, `leave`, `poll`, `hold`), `open_graphics(settings, tty)`;
+  `Client(..., graphics=callable)` injects a fake display in tests (`tests/client/gfxfake.py`).
 
 ## 6a. transport/pairing.py, displayws.py, web/api_displays.py, web/tls.py, web/clientpack.py (M8)
 
