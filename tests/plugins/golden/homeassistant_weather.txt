@@ -62,9 +62,9 @@ next hours
 15:00  Rain         13°C
 
 next days
-01-02  Sunny   16°C  7°C
-01-03  Rain    12°C  8°C
-01-04  Cloudy  13°C  6°C
+Fri 02  Sunny   16°C  7°C
+Sat 03  Rain    12°C  8°C
+Sun 04  Cloudy  13°C  6°C
 
 
 
@@ -112,9 +112,9 @@ next hours
 15:00  Rain         13°C
 
 next days
-01-02  Sunny   16°C  7°C
-01-03  Rain    12°C  8°C
-01-04  Cloudy  13°C  6°C
+Fri 02  Sunny   16°C  7°C
+Sat 03  Rain    12°C  8°C
+Sun 04  Cloudy  13°C  6°C
 
 
 
@@ -162,9 +162,9 @@ next hours
 15:00  Rain         13°C
 
 next days
-01-02  Sunny   16°C  7°C
-01-03  Rain    12°C  8°C
-01-04  Cloudy  13°C  6°C
+Fri 02  Sunny   16°C  7°C
+Sat 03  Rain    12°C  8°C
+Sun 04  Cloudy  13°C  6°C
 
 
 
@@ -212,9 +212,9 @@ next hours
 15:00  Rain         13°C
 
 next days
-01-02  Sunny   16°C  7°C
-01-03  Rain    12°C  8°C
-01-04  Cloudy  13°C  6°C
+Fri 02  Sunny   16°C  7°C
+Sat 03  Rain    12°C  8°C
+Sun 04  Cloudy  13°C  6°C
 
 
 

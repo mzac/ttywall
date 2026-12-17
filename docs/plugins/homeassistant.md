@@ -97,15 +97,19 @@ Item keys are `entity/<entity_id>` and `update/<entity_id>`, stable across resta
 
 ## Widgets
 
-Name them `<instance id>.<widget>` in a page. All render from 40x8.
+Name them `<instance id>.<widget>` in a page. All render from 40x8. A box's title tag (`1 warn`) counts only the
+problems of the entities that box shows (`entities`, `tiles`, `climate`, `updates`); `weather` and `energy` have no
+problem items, so they show `ok` unless the source itself is stale or failed. Sparklines never stretch noise: a
+series that moves less than its unit's floor (5 W, 1 °C, 5 %, ...) or 5 % of its size is drawn flat (`min_span`
+sets the floor), and one with fewer than 5 samples is not drawn.
 
 | Widget | Shows | Options |
 |---|---|---|
-| `entities` | Name, value, unit, sparkline, grouped by area. `--` and the age for unavailable ones. | `group` (`area`/`none`), `label`, `area`, `entities`, `spark`, `max` |
-| `tiles` | Big-value tiles with a sparkline. | `entities`, `label`, `area`, `max` |
-| `climate` | Per area: temperature, humidity, setpoint, HVAC action (from `climate.*` and temperature/humidity sensors in that area). | `area` |
-| `weather` | Now, next hours, next days of `weather_entity`. | `entity` |
-| `energy` | Power now, energy today, solar, grid, battery from the `energy` sensors. | none |
+| `entities` | Name, value, unit, sparkline, grouped by area (not grouped when `entities` is given: the configured order is kept). `--` and the age for unavailable ones, `+N more` when rows do not fit. Timestamp sensors (device class `timestamp`) show local time (`in 3h`, `5 min ago`, `Jan 16 07:31`). | `group` (`area`/`none`), `label`, `area`, `entities` (ids, in order), `names` (`{entity_id: label}`), `spark`, `min_span`, `max` |
+| `tiles` | Value tiles that fill the box (columns fit `tile_width`, the width is shared, rows grow); a tile five rows tall or more draws the value in big digits, with the history below. Names lose the words every tile starts with (a station serial) unless renamed with `names`. `+N more` when tiles do not fit. | `entities` (ids, in order), `names` (`{entity_id: label}`), `label`, `area`, `max`, `size` (`auto`/`small`/`big`), `min_span`, `tile_width` (default 22) |
+| `climate` | Per area: temperature, humidity, setpoint, HVAC action. A `climate.*` entity wins; a temperature sensor counts when its device class is `temperature` and its id or name does not say disk, cpu, battery, fridge and the like. Areas Outside, Outdoor(s), Garden and Yard are left out unless `exclude_areas` says otherwise. Columns with nothing in any row are hidden. | `area`, `exclude_areas` (list; `[]` shows every area) |
+| `weather` | Now, next hours, next days of `weather_entity`; times are in the displays' time zone (`general.timezone`). | `entity` |
+| `energy` | Power now, energy today, solar, grid, battery from the `energy` sensors. With only `power` set: the power in big digits, its history and the recent peak. | `min_span` (sparkline floor) |
 | `presence` | `person.*` and occupancy sensors. **Off** unless `presence: true` (a monitor is visible to visitors). | none |
 | `updates` | Pending updates. | none |
 | `problems` | This source's problem list. | `max` |

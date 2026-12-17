@@ -32,8 +32,9 @@ import aiohttp
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
-                                     ProblemsWidget, bar, draw_table, fmt_age, notice, spark)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, KpiTile,
+                                     ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp,
+                                     local_dt, notice, shorten_labels, spark)
 
 PROBLEM_CLASSES = {"problem", "moisture", "smoke", "gas", "safety", "tamper", "carbon_monoxide"}
 BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
@@ -572,7 +573,8 @@ class HomeAssistantPlugin(Plugin):
 
     async def _prefill(self, ctx: Context, conn: _Conn) -> None:
         hours = float(self._opt(ctx, "history_hours", 3))
-        ids = [e for e in sorted(self._sel[0]) if _domain(e) == "sensor" and e in self._states
+        power = {v for v in (self._opt(ctx, "energy", {}) or {}).values() if v}
+        ids = [e for e in sorted(self._sel[0] | power) if _domain(e) == "sensor" and e in self._states
                and _num(self._states[e].state) is not None]
         if hours <= 0 or not ids:
             return
@@ -680,7 +682,7 @@ class HomeAssistantPlugin(Plugin):
             for kind, rows in kinds.items():
                 for i, r in enumerate(rows):
                     q = f"weather/{eid}/{kind}/{i}/"
-                    facts[q + "dt"] = str(r.get("datetime", ""))[:25]
+                    facts[q + "dt"] = str(r.get("datetime", ""))[:35]
                     facts[q + "cond"] = str(r.get("condition", ""))[:24]
                     for k, a in (("hi", "temperature"), ("lo", "templow"), ("pop", "precipitation_probability")):
                         if _num(r.get(a)) is not None:
@@ -689,6 +691,9 @@ class HomeAssistantPlugin(Plugin):
             st = self._states.get(eid)
             if st is not None and _num(st.state) is not None:
                 facts[f"energy/{k}"] = float(st.state)
+                ser = self._series.get(eid)
+                if ser and len(ser) >= 2:
+                    facts[f"energy/{k}_spark"] = list(ser)
                 if st.attrs.get("unit_of_measurement"):
                     facts[f"energy/{k}_unit"] = str(st.attrs["unit_of_measurement"])[:8]
         return facts
@@ -842,17 +847,19 @@ def _entities(view: SourceView, role: str | None = None, domain: str | None = No
     return [e for e in out if (role is None or e.get("role") == role) and (domain is None or e.get("domain") == domain)]
 
 
-def _value_cell(e: _E) -> Cell:
+def _value_cell(e: _E, view: SourceView | None = None) -> Cell:
     if not e.avail:
         return Cell("--", C_DIM)
     st = e.get("state")
+    if e.get("class") == "timestamp" and view is not None:
+        return Cell(fmt_stamp(st, view.now, view.tz), C_WHITE, True)  # a timestamp sensor: local time, not ISO UTC
     unit = e.get("unit")
     text = f"{st} {unit}".strip() if e.get("value", None) is not None else st
     return Cell(text, C_WHITE, True)
 
 
 def _filter(es: list[_E], o: Mapping[str, Any]) -> list[_E]:
-    if o.get("entities"):
+    if o.get("entities"):  # the configured order is kept
         order = {e: i for i, e in enumerate(o["entities"])}
         es = sorted((e for e in es if e.eid in order), key=lambda e: order[e.eid])
     if o.get("label"):
@@ -862,36 +869,71 @@ def _filter(es: list[_E], o: Mapping[str, Any]) -> list[_E]:
     return es
 
 
+def _names(o: Mapping[str, Any]) -> dict[str, str]:
+    n = o.get("names")
+    return {str(k): str(v) for k, v in n.items()} if isinstance(n, dict) else {}
+
+
+def _labels(es: list[_E], o: Mapping[str, Any]) -> list[str]:
+    """Names to show: the ``names`` option wins; the others lose the words they all start with."""
+    ren = _names(o)
+    auto = [e.get("name") for e in es if e.eid not in ren]
+    short = iter(shorten_labels(auto))
+    return [ren[e.eid] if e.eid in ren else next(short) for e in es]
+
+
+_NAMES_SCHEMA = {"type": "object", "additionalProperties": {"type": "string"}}
+_SPAN_SCHEMA = {"type": "number", "minimum": 0}
+
+
 class EntitiesWidget:
     """Name / value rows of the display entities, grouped by area, with a sparkline column.
 
-    Options: ``group`` (``area`` | ``none``), ``label``, ``area``, ``entities`` (ids), ``spark`` (bool), ``max``."""
+    Options: ``group`` (``area`` | ``none``), ``label``, ``area``, ``entities`` (ids; their order is kept, and
+    without ``group`` the rows are not grouped), ``names`` (``{entity_id: label}``), ``spark`` (bool),
+    ``min_span`` (smallest range a sparkline stretches to), ``max``."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "group": {"enum": ["area", "none"], "default": "area"}, "label": {"type": "string"},
         "area": {"type": "string"}, "entities": {"type": "array", "items": {"type": "string"}},
+        "names": _NAMES_SCHEMA, "min_span": _SPAN_SCHEMA,
         "spark": {"type": "boolean", "default": True}, "max": {"type": "integer", "minimum": 1}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
 
-    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+    def _rows(self, view: SourceView) -> list[_E]:
         es = _filter(_entities(view, "display"), self.o)
-        if self.o.get("max"):
-            es = es[: int(self.o["max"])]
+        return es[: int(self.o["max"])] if self.o.get("max") else es
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return {f"entity/{e.eid}" for e in self._rows(view)}
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        es = self._rows(view)
         if not es:
             notice(canvas, view, "no entities selected" if not view.facts else "nothing matches")
             return
-        group = self.o.get("group", "area") == "area" and canvas.h >= 6
-        es.sort(key=lambda e: (e.get("area") if group else "", e.get("name").lower()))
+        explicit = bool(self.o.get("entities"))
+        group = self.o.get("group", "none" if explicit else "area") == "area" and canvas.h >= 6
+        label = dict(zip((e.eid for e in es), _labels(es, self.o)))
+        if group:
+            es.sort(key=lambda e: (e.get("area"), label[e.eid].lower() if not explicit else 0))
+        elif not explicit:
+            es.sort(key=lambda e: label[e.eid].lower())
         cw = min(canvas.w, 100)  # rows do not stretch across a very wide box
         show_spark = bool(self.o.get("spark", True)) and cw >= 44
         spark_w = min(20, max(8, cw // 5)) if show_spark else 0
-        val_w = min(16, max(8, max(len(_value_cell(e).text) for e in es)))
+        cells = {e.eid: _value_cell(e, view) for e in es}
+        val_w = min(16, max(8, max(len(c.text) for c in cells.values())))
         name_w = max(6, cw - val_w - (spark_w + 2 if spark_w else 0) - 2)
         y, last = 0, None
-        for e in es:
+        for n, e in enumerate(es):
             if y >= canvas.h:
+                break
+            hidden = len(es) - n
+            if y >= canvas.h - 1 and hidden > 1:  # the last line says how many are left
+                canvas.text_ellipsis(0, y, f"+{hidden} more", canvas.w, C_DIM)
                 break
             if group and e.get("area") != last:
                 last = e.get("area")
@@ -903,11 +945,12 @@ class EntitiesWidget:
                 y += 1
                 if y >= canvas.h:
                     break
-            canvas.text_ellipsis(0, y, e.get("name"), name_w, C_GREY)
-            v = _value_cell(e)
+            canvas.text_ellipsis(0, y, label[e.eid], name_w, C_GREY)
+            v = cells[e.eid]
             canvas.text_ellipsis(name_w + 2, y, v.text.rjust(val_w), val_w, v.fg, bold=v.bold)
             if spark_w and e.avail:
-                spark(canvas, name_w + val_w + 4, y, spark_w, e.spark)
+                spark(canvas, name_w + val_w + 4, y, spark_w, e.spark, unit=e.get("unit"),
+                      min_span=self.o.get("min_span"))
             elif not e.avail and canvas.w >= name_w + val_w + 8:
                 canvas.text_ellipsis(name_w + val_w + 4, y, fmt_age(view.now - float(e.get("since", view.now))),
                                      8, C_DIM)
@@ -915,50 +958,73 @@ class EntitiesWidget:
 
 
 class TilesWidget:
-    """Big-value tiles (name, value, sparkline). Options: ``entities`` (ids, in order), ``label``, ``area``, ``max``."""
+    """Value tiles that fill the box (name, value, sparkline; a tile five rows tall or more shows the value in big
+    digits). Options: ``entities`` (ids, in order), ``names`` (``{entity_id: label}``), ``label``, ``area``,
+    ``max``, ``size`` (``auto`` | ``small`` | ``big``), ``min_span`` (sparkline floor), ``tile_width`` (smallest
+    tile width, default 22)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "entities": {"type": "array", "items": {"type": "string"}}, "label": {"type": "string"},
+        "names": _NAMES_SCHEMA, "min_span": _SPAN_SCHEMA,
+        "size": {"enum": ["auto", "small", "big"], "default": "auto"},
+        "tile_width": {"type": "integer", "minimum": 10},
         "area": {"type": "string"}, "max": {"type": "integer", "minimum": 1}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
 
+    def _rows(self, view: SourceView) -> list[_E]:
+        es = [e for e in _filter(_entities(view, "display"), self.o)
+              if self.o.get("entities") or e.get("value", None) is not None]
+        return es[: int(self.o["max"])] if self.o.get("max") else es
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return {f"entity/{e.eid}" for e in self._rows(view)}
+
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
-        es = [e for e in _filter(_entities(view, "display"), self.o) if self.o.get("entities") or e.get("value", None) is not None]
-        if self.o.get("max"):
-            es = es[: int(self.o["max"])]
+        es = self._rows(view)
         if not es:
             notice(canvas, view, "no numeric entities")
             return
-        th = 3 if canvas.h >= 3 else 1
-        tw = 22 if canvas.w >= 44 else max(10, canvas.w)
-        cols = max(1, canvas.w // tw)
-        tw = canvas.w // cols
-        for i, e in enumerate(es):
-            cx, cy = (i % cols) * tw, (i // cols) * (th + (1 if th > 1 else 0))
-            if cy + th > canvas.h:
-                break
-            t = canvas.sub(cx, cy, tw - 1, th)
-            t.text_ellipsis(0, 0, e.get("name"), t.w, C_GREY)
-            if th >= 2:
-                v = _value_cell(e)
-                t.text_ellipsis(0, 1, v.text, t.w, v.fg, bold=True)
-            if th >= 3 and e.avail:
-                spark(t, 0, 2, t.w, e.spark)
+        tiles = []
+        for e, name in zip(es, _labels(es, self.o)):
+            v = _value_cell(e, view)
+            numeric = e.avail and e.get("value", None) is not None and e.get("class") != "timestamp"
+            tiles.append(KpiTile(name, v.text, v.fg, number=str(e.get("state")) if numeric else "",
+                                 unit=str(e.get("unit")) if numeric else "", series=e.spark if e.avail else (),
+                                 min_span=self.o.get("min_span"), dim=not e.avail))
+        draw_tile_grid(canvas, tiles, min_w=int(self.o.get("tile_width") or 22), size=str(self.o.get("size", "auto")))
+
+
+_NOT_ROOMS = re.compile(r"disk|hdd|ssd|nvme|drive|cpu|gpu|core|processor|smart|battery|probe|freezer|fridge|water|pool"
+                        r"|boiler|oven|cabinet|server|rack", re.I)
+_OUTSIDE = ("outside", "outdoor", "outdoors", "garden", "yard")
 
 
 class ClimateWidget:
-    """Per area: temperature, humidity, setpoint and HVAC action. Options: ``area``."""
+    """Per area: temperature, humidity, setpoint and HVAC action. Climate entities win; a temperature sensor
+    counts only when its device class is temperature and its name does not say disk, cpu, battery and the like.
+    Options: ``area`` (one area), ``exclude_areas`` (default outside, outdoor, outdoors, garden, yard)."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "area": {"type": "string"}, "exclude_areas": {"type": "array", "items": {"type": "string"}}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
 
-    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+    def _excluded(self) -> set[str]:
+        ex = self.o.get("exclude_areas")
+        return {str(a).lower() for a in (_OUTSIDE if ex is None else ex)}
+
+    def _rows(self, view: SourceView) -> tuple[dict[str, dict[str, Any]], set[str]]:
         rows: dict[str, dict[str, Any]] = {}
+        keys: set[str] = set()
+        excluded = self._excluded()
         for e in _entities(view, "display"):
             area = e.get("area") or "(no area)"
             if self.o.get("area") and area.lower() != str(self.o["area"]).lower():
+                continue
+            if area.lower() in excluded:
                 continue
             r = rows.setdefault(area, {})
             if e.get("domain") == "climate":
@@ -967,14 +1033,28 @@ class ClimateWidget:
                 r["hum"] = e.get("humidity", r.get("hum"))
                 r["act"] = e.get("action", "")
                 r["unit"] = e.get("unit", "") or r.get("unit", "")
-            elif e.get("class") == "temperature" and e.avail and e.get("value", None) is not None and "temp" not in r:
+                keys.add(f"entity/{e.eid}")
+            elif e.get("class") in ("temperature", "humidity") and _NOT_ROOMS.search(f"{e.eid} {e.get('name')}"):
+                continue
+            elif e.get("class") == "temperature" and e.avail and e.get("value", None) is not None \
+                    and "temp" not in r and e.get("domain") == "sensor":
                 r["temp"], r["unit"] = e.get("value"), e.get("unit")
+                keys.add(f"entity/{e.eid}")
             elif e.get("class") == "humidity" and e.avail and e.get("value", None) is not None and "hum" not in r:
                 r["hum"] = e.get("value")
+                keys.add(f"entity/{e.eid}")
         rows = {a: r for a, r in rows.items() if r.get("temp") is not None or r.get("hum") is not None}
+        return rows, keys
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return self._rows(view)[1]
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows, _ = self._rows(view)
         if not rows:
             notice(canvas, view, "no climate data")
             return
+
         def f(v: Any, s: str = "") -> str:
             return "--" if v is None else f"{float(v):.1f}{s}"
 
@@ -991,11 +1071,29 @@ _COND = {"sunny": "Sunny", "clear-night": "Clear", "partlycloudy": "Part cloudy"
          "exceptional": "Exceptional"}
 
 
+def _when(iso: str, kind: str, tz: str) -> str:
+    """Forecast time in the displays' zone: ``HH:MM`` (hourly) or ``Fri 18`` (daily). A date without a time
+    (``2026-12-18``) is a calendar day already and is not shifted."""
+    if len(iso) <= 10:
+        dt = local_dt(iso + "T12:00:00", "UTC")
+    else:
+        dt = local_dt(iso, tz)
+    if dt is None:
+        return iso[11:16] if kind == "hourly" else iso[5:10]
+    return dt.strftime("%H:%M") if kind == "hourly" else dt.strftime("%a %d")
+
+
 class WeatherWidget:
-    """Now, the next hours and days of one ``weather.*`` entity (set ``weather_entity`` in the plugin). Options: ``entity``."""
+    """Now, the next hours and days of one ``weather.*`` entity (set ``weather_entity`` in the plugin); times are in
+    the time zone of the displays (``general.timezone``). Options: ``entity``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {"entity": {"type": "string"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return set()  # the forecast has no problem items of its own
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         es = _entities(view, domain="weather")
@@ -1021,7 +1119,7 @@ class WeatherWidget:
                 if p + "dt" not in view.facts:
                     break
                 dt = str(view.facts[p + "dt"])
-                when = dt[11:16] if kind == "hourly" else dt[5:10]
+                when = _when(dt, kind, view.tz)
                 hi = view.facts.get(p + "hi")
                 rows.append((when, _COND.get(str(view.facts.get(p + "cond", "")), str(view.facts.get(p + "cond", ""))),
                              "" if hi is None else f"{float(hi):.0f}{tu}",
@@ -1044,19 +1142,28 @@ class WeatherWidget:
 
 
 class EnergyWidget:
-    """Power now, energy today, solar, battery and grid from the sensors set in ``energy`` (plugin options)."""
+    """Power now, energy today, solar, battery and grid from the sensors set in ``energy`` (plugin options). With
+    only ``power`` set, the power is shown big (when the box has room) with its history and recent peak."""
 
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "min_span": _SPAN_SCHEMA}}
     LABELS = (("power", "Power now"), ("today", "Energy today"), ("solar", "Solar"), ("grid", "Grid"),
               ("battery", "Battery"))
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        pass
+        self.o = dict(options or {})
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return set()  # energy sensors are not problem items
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         rows = [(label, view.facts[f"energy/{k}"], str(view.facts.get(f"energy/{k}_unit", "")), k)
                 for k, label in self.LABELS if f"energy/{k}" in view.facts]
         if not rows:
             notice(canvas, view, "no energy sensors configured")
+            return
+        if len(rows) == 1 and rows[0][3] == "power" and canvas.h >= 3:
+            self._power_only(view, canvas, rows[0])
             return
         kw = max(len(r[0]) for r in rows)
         for y, (label, v, unit, k) in enumerate(rows[: canvas.h]):
@@ -1066,6 +1173,29 @@ class EnergyWidget:
             x += canvas.text_ellipsis(x, y, f"{text} {unit}".strip(), max(0, canvas.w - x), C_WHITE, bold=True)
             if k == "battery" and canvas.w - x > 12:
                 bar(canvas, x + 2, y, min(20, canvas.w - x - 2), v / 100.0, C_GREEN if v > 20 else C_YELLOW)
+
+    def _power_only(self, view: SourceView, canvas: Canvas, row: tuple) -> None:
+        _, v, unit, _k = row
+        series = list(view.facts.get("energy/power_spark", []) or [])
+        text = f"{v:.0f}" if abs(v) >= 100 else f"{v:.1f}"
+        canvas.text_ellipsis(0, 0, "Power now", canvas.w, C_GREY)
+        spark_row = len(series) >= 5 and canvas.h >= 5
+        avail_h = canvas.h - 1 - (2 if spark_row else 0)
+        unit_w = len(unit) + 1 if unit else 0
+        size = draw_big(canvas, 0, 1, text, C_WHITE, canvas.w - unit_w, avail_h) if avail_h >= 3 else None
+        if size:
+            bw, bh = size
+            if unit and bw + unit_w <= canvas.w:
+                canvas.text_ellipsis(bw + 1, bh, unit, canvas.w - bw - 1, C_GREY)
+            y = 1 + bh
+        else:
+            canvas.text_ellipsis(0, 1, f"{text} {unit}".strip(), canvas.w, C_WHITE, bold=True)
+            y = 2
+        if spark_row and y < canvas.h - 1:
+            peak = max(series)
+            pk = f"{peak:.0f}" if abs(peak) >= 100 else f"{peak:.1f}"
+            canvas.text_ellipsis(0, canvas.h - 2, f"recent peak {pk} {unit}".strip(), canvas.w, C_GREY)
+            spark(canvas, 0, canvas.h - 1, canvas.w, series, unit=unit, min_span=self.o.get("min_span"))
 
 
 class PresenceWidget:
@@ -1095,6 +1225,9 @@ class PresenceWidget:
 
 class UpdatesWidget:
     """update.* entities with a version waiting (information only)."""
+
+    def shown_items(self, view: SourceView) -> set[str]:
+        return {i.key for i in view.items if i.key.startswith("update/")}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
