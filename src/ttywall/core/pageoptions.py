@@ -74,7 +74,10 @@ def _describe(err: jsonschema.ValidationError, schema: Mapping[str, Any]) -> tup
         if not isinstance(sub, Mapping):
             sub = {}
     name = ".".join(path) or "options"
-    return (path[0] if path else ""), f"{name}: {_allowed(sub)}"
+    hint = ""
+    if isinstance(err.instance, bool) and "enum" in sub and ("off" in sub["enum"] or "on" in sub["enum"]):
+        hint = ' (in YAML write "off" and "on" in quotes: unquoted they are read as false and true)'
+    return (path[0] if path else ""), f"{name}: {_allowed(sub)}{hint}"
 
 
 def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
@@ -113,8 +116,8 @@ def check_pages(pages: Mapping[str, Any], plugin_types: Mapping[str, str], plugi
 
 def clean_pages(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
                 plugin_dirs: Sequence[str] = ()) -> dict[str, Any]:
-    """The pages with every wrong option removed (the widget then uses its default), one warning each. Pages
-    without wrong options are returned as they are."""
+    """The pages with every wrong option removed (the widget then uses its default), one warning each (an unquoted
+    YAML ``off``/``on``, read as a boolean, becomes the word). Pages without wrong options are returned as they are."""
     errs = option_errors(pages, plugin_types, plugin_dirs)
     if not errs:
         return dict(pages)
@@ -128,5 +131,9 @@ def clean_pages(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
         if out[page] is pages[page]:
             out[page] = copy.deepcopy(pages[page])
         opts = out[page]["boxes"][n - 1]["options"]
-        opts.pop(opt, None)
+        was = opts.pop(opt, None)
+        word = {False: "off", True: "on"}.get(was) if isinstance(was, bool) else None
+        schema = _schema_of(plugin_types, str(pages[page]["boxes"][n - 1].get("widget", "")), plugin_dirs) or {}
+        if word and word in ((schema.get("properties") or {}).get(opt) or {}).get("enum", ()):
+            opts[opt] = word  # YAML reads an unquoted off/on as a boolean: that is what was meant
     return out

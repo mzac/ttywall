@@ -50,7 +50,7 @@ def test_store_refuses_wrong_options_but_loads_old_ones(tmp_path, caplog):
                                                             '{"list": false, "range": 20}}]}',))
     with caplog.at_level(logging.WARNING):
         cfg = st.snapshot()
-    assert cfg.pages["p1"]["boxes"][0]["options"] == {"range": 20}
+    assert cfg.pages["p1"]["boxes"][0]["options"] == {"range": 20, "list": "off"}
     assert "list" in caplog.text and "default" in caplog.text
     st.close()
 
@@ -64,6 +64,9 @@ def test_build_config_loads_a_file_with_a_wrong_option(caplog):
     data = {"plugins": PLUGINS, "pages": page("adsb1.radar", list=False)}
     with caplog.at_level(logging.WARNING):
         cfg = build_config(data)
-    assert "list" not in cfg.pages["p1"]["boxes"][0]["options"]
+    assert cfg.pages["p1"]["boxes"][0]["options"]["list"] == "off"  # YAML read the unquoted off as false
+    assert "quotes" in check_pages(page("adsb1.radar", list=False), {"adsb1": "adsb"})[0]
+    cfg = build_config({"plugins": PLUGINS, "pages": page("adsb1.radar", labels="nope")})
+    assert "labels" not in cfg.pages["p1"]["boxes"][0]["options"]  # other wrong values: the default
 
 
