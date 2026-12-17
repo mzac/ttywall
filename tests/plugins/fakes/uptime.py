@@ -67,8 +67,15 @@ class FakeGatus(FakeBase):
             return web.Response(text=self.raw, content_type="application/json")
         if request.path != "/api/v1/endpoints/statuses":
             return web.Response(status=404)
+        # Like Gatus: every endpoint is returned; page/pageSize select a window of each endpoint's results
+        # (page 1 = the newest, oldest first within the page).
         page, size = int(request.query.get("page", 1)), int(request.query.get("pageSize", 20))
-        return web.json_response(self.endpoints[(page - 1) * size: page * size])
+        out = []
+        for e in self.endpoints:
+            res = e["results"]
+            end = max(len(res) - (page - 1) * size, 0)
+            out.append({**e, "results": res[max(end - size, 0):end]})
+        return web.json_response(out)
 
 
 class FakeHealthchecks(FakeBase):

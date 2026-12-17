@@ -67,7 +67,7 @@ async def test_gatus_down_and_failure_detail(gatus):
     assert by_key(await poll(GatusPlugin(), gatus, severity={"down": "warn"}))["core/web"].severity is Severity.WARN
 
 
-async def test_gatus_groups_filter_new_endpoint_and_pagination(gatus):
+async def test_gatus_groups_filter_new_endpoint_and_latest_result(gatus):
     snap = await poll(GatusPlugin(), gatus, groups=["back*"])
     assert set(by_key(snap)) == {"backup/nightly"}
     gatus.endpoints.append({"name": "fresh", "group": "core", "key": "core_fresh", "results": []})
@@ -75,7 +75,14 @@ async def test_gatus_groups_filter_new_endpoint_and_pagination(gatus):
     gatus.endpoints = [gatus.ep("g", f"e{n}", n != 250) for n in range(260)]
     snap = await poll(GatusPlugin(), gatus)
     assert snap.facts["total"] == 260 and snap.facts["down"] == 1
-    assert [q.split("&")[0].split("?")[1] for _, q in gatus.requests[-3:]] == ["page=1", "page=2", "page=3"]
+    assert "pageSize=1" in gatus.requests[-1][1] and len(gatus.requests) == 3  # one request per poll
+    # the newest result decides: an endpoint that failed earlier but passes now is up, and the other way round
+    older_bad = gatus.ep("g", "flappy", False)["results"][0]
+    newer_ok = gatus.ep("g", "flappy", True)["results"][0]
+    gatus.endpoints = [{"name": "flappy", "group": "g", "key": "g_flappy", "results": [older_bad, newer_ok]},
+                       {"name": "broke", "group": "g", "key": "g_broke", "results": [newer_ok, older_bad]}]
+    k = by_key(await poll(GatusPlugin(), gatus))
+    assert k["g/flappy"].severity is Severity.OK and k["g/broke"].severity is Severity.CRIT
 
 
 async def test_gatus_errors_and_auth(gatus, caplog):
@@ -98,7 +105,7 @@ async def test_gatus_errors_and_auth(gatus, caplog):
 
 
 async def test_gatus_test_method(gatus):
-    assert await run_test(GatusPlugin(), gatus) == "connected; Gatus answers"
+    assert await run_test(GatusPlugin(), gatus) == "connected; 3 endpoints"
 
 
 async def test_widget_golden_frames(gatus):

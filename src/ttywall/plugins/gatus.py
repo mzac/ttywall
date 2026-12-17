@@ -11,9 +11,10 @@ import ttywall.plugins._uptime as U
 from ttywall.plugins._common import read_capped
 
 SEVERITY_DEFAULTS = {"down": "crit"}
-PAGE_SIZE = 100
-MAX_PAGES = 20
-MAX_BODY = 4 * 1024 * 1024
+# Gatus pages the *results of each endpoint* (page 1 = the newest, oldest first within the page), not the list
+# of endpoints: one request with pageSize=1 returns every endpoint with only its latest result.
+STATUSES = "/api/v1/endpoints/statuses?page=1&pageSize=1"
+MAX_BODY = 8 * 1024 * 1024
 
 
 class GatusPlugin(Plugin):
@@ -56,15 +57,10 @@ class GatusPlugin(Plugin):
             raise ValueError("Gatus answered non-JSON") from None
 
     async def _statuses(self, ctx: Context) -> list[Mapping[str, Any]]:
-        out: list[Mapping[str, Any]] = []
-        for page in range(1, MAX_PAGES + 1):
-            body = await self._get(ctx, f"/api/v1/endpoints/statuses?page={page}&pageSize={PAGE_SIZE}")
-            if not isinstance(body, list):
-                raise ValueError("unexpected answer from Gatus")
-            out += [e for e in body if isinstance(e, dict)]
-            if len(body) < PAGE_SIZE:
-                break
-        return out
+        body = await self._get(ctx, STATUSES)
+        if not isinstance(body, list):
+            raise ValueError("unexpected answer from Gatus")
+        return [e for e in body if isinstance(e, dict)]
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
@@ -99,10 +95,8 @@ class GatusPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        body = await self._get(ctx, "/api/v1/endpoints/statuses?page=1&pageSize=1")
-        if not isinstance(body, list):
-            raise ValueError("unexpected answer from Gatus")
-        return "connected; Gatus answers"
+        n = len(await self._statuses(ctx))
+        return f"connected; {n} endpoint{'s' if n != 1 else ''}"
 
 
 GatusPlugin.widgets = U.widgets()

@@ -49,4 +49,4 @@ The option `groups` limits the endpoints to those groups (`*` patterns allowed).
 
 ## Request rate
 
-One `GET` per 100 endpoints per poll (default every 30 seconds), at most 20 pages.
+One `GET` per poll (default every 30 seconds) with `page=1&pageSize=1`: Gatus pages the results of each endpoint, so this returns every endpoint with only its newest result.
