@@ -170,6 +170,23 @@ async def test_page_layout_is_validated_and_the_server_places_boxes(wenv):
     st, d = await call(e, "post", "pages/layout", {"op": "fill", "page": gap})
     assert st == 200 and d["at"][0][0] == 0 and d["at"][1][0] + d["at"][1][2] == 12
     assert d["at"][0][2] + d["at"][1][2] == 12
+    # move: the dragged box stays, the box in its way is pushed, the server and the browser agree on the result
+    stack = {**two, "boxes": [{"widget": "problems", "at": [0, 0, 12, 4]}, {"widget": "x.clock", "at": [0, 4, 12, 4]}]}
+    st, d = await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 0, "at": [0, 2, 12, 4],
+                                                    "gravity": False})
+    assert st == 200 and d["at"] == [[0, 2, 12, 4], [0, 6, 12, 4]]
+    st, d = await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 0, "at": [0, 6, 12, 6]})
+    assert st == 422 and "no room" in d["error"]["message"]
+    assert (await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 9, "at": [0, 0, 1, 1]}))[0] == 422
+    assert (await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 0, "at": "x"}))[0] == 422
+    # arrange sizes: natural and fill report what is left; fit gives one box its preferred size
+    st, d = await call(e, "post", "pages/layout", {"op": "arrange", "page": stack, "sizes": "natural", "cols": 240, "rows": 67})
+    assert st == 200 and len(d["at"]) == 2 and d["leftover"] == 144 - sum(w * h for _, _, w, h in d["at"])
+    st, d2 = await call(e, "post", "pages/layout", {"op": "arrange", "page": stack, "sizes": "fill"})
+    assert st == 200 and d2["leftover"] <= d["leftover"]
+    assert (await call(e, "post", "pages/layout", {"op": "arrange", "page": stack, "sizes": "huge"}))[0] == 422
+    st, d = await call(e, "post", "pages/layout", {"op": "fit", "page": stack, "index": 1, "cols": 160, "rows": 45})
+    assert st == 200 and len(d["at"]) == 2
     many = {**two, "boxes": [{"widget": "x.clock", "at": [0, 0, 1, 1]}] * (PL.MAX_BOXES + 1)}
     assert (await call(e, "post", "pages/layout", {"op": "arrange", "page": many}))[0] == 422
     # an import through the web interface follows the same rules

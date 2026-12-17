@@ -8,6 +8,8 @@ Facts (all optional except the first four): ``kind`` (adguard | pihole), ``runni
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
@@ -159,3 +161,8 @@ class RedundancyWidget:
 
 def widgets(extra: Mapping[str, Callable[..., Any]] | None = None) -> dict[str, Callable[..., Any]]:
     return {"summary": SummaryWidget, "redundancy": RedundancyWidget, "problems": ProblemsWidget, **(extra or {})}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+RedundancyWidget.size_hints = SizeHints((28, 3), (50, 5), (100, 10), "both")

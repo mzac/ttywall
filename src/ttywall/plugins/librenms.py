@@ -5,6 +5,8 @@ Polling only (LibreNMS itself polls devices every 5 minutes). Read-only: only ``
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import fnmatch
 import time
 from datetime import datetime, timezone, tzinfo
@@ -242,3 +244,8 @@ class AlertsWidget:
 
 
 LibreNMSPlugin.widgets = {"summary": SummaryWidget, "alerts": AlertsWidget, "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+AlertsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

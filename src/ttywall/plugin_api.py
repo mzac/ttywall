@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot, SourceView
-from ttywall.plugins.base import API_VERSION, AuthError, Context, Plugin
+from ttywall.plugins.base import API_VERSION, AuthError, Context, Plugin, SizeHints
 from ttywall.render.cells import Canvas
 from ttywall.render.term import TermProfile
 from ttywall.render.widgets import Column
@@ -27,6 +27,7 @@ __all__ = [
     "Item",
     "Plugin",
     "Severity",
+    "SizeHints",
     "Snapshot",
     "SourceView",
     "TermProfile",

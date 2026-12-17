@@ -59,13 +59,13 @@
 <button type="button" id="pe-up" aria-label="move up">&#8593;</button><button type="button" id="pe-left" aria-label="move left">&#8592;</button><button type="button" id="pe-down" aria-label="move down">&#8595;</button><button type="button" id="pe-right" aria-label="move right">&#8594;</button>
 <span class="dim pe-gap">Resize</span>
 <button type="button" id="pe-wider">Wider</button><button type="button" id="pe-narrower">Narrower</button><button type="button" id="pe-taller">Taller</button><button type="button" id="pe-shorter">Shorter</button>
+<button type="button" id="pe-sizefit" title="resize this box to the size its widget prefers">Size to fit</button>
 <button type="button" id="pe-remove">Remove box</button></div>
 </div>
 </fieldset>
 <fieldset class="pe-group"><legend>Page</legend>
 <p class="actions"><label>New box <select id="pe-newwidget" aria-label="widget for a new box" data-nodirty></select></label>
 <button type="button" id="box-add" class="cfg">Add box</button></p>
-<p class="actions"><button type="button" id="pe-arrange">Auto-arrange</button> <button type="button" id="pe-fill">Fill gaps</button> <button type="button" id="pe-undo" disabled>Undo</button></p>
 <p class="dim" id="pe-status" role="status" aria-live="polite"></p>
 </fieldset>
 </div>
@@ -74,7 +74,12 @@
 <p class="actions"><label>Name <input id="page-id" type="text" maxlength="40" size="20" aria-label="page name"></label>
 <label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label></p>
 <h3>Boxes</h3>
-<p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc or a click on an empty spot deselects. The tools are under the preview.</p>
+<p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. Boxes in the way are pushed aside (and float back up when there is room). Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc or a click on an empty spot deselects. The tools are under the preview.</p>
+<fieldset class="pe-group pe-arr"><legend>Arrange</legend>
+<p class="actions"><select id="pe-sizes" aria-label="box sizes for Auto-arrange" data-nodirty><option value="keep">Keep sizes</option><option value="natural">Natural sizes</option><option value="fill">Fill the page</option></select>
+<button type="button" id="pe-arrange">Auto-arrange</button> <button type="button" id="pe-fill">Fill gaps</button> <button type="button" id="pe-undo" disabled>Undo</button>
+<label title="off: boxes float up into free space and other boxes are pushed out of the way; on: they stay where they are"><input type="checkbox" id="pe-keep" data-nodirty> Keep boxes where they are</label></p>
+</fieldset>
 <details id="pe-adv"><summary>Advanced</summary>
 <p class="dim pe-help">The page is a grid of cells; boxes snap to it. More cells = finer positions.</p>
 <p class="actions"><label>Grid columns <input id="page-cols" type="number" min="1" max="60" step="1" aria-label="grid columns"></label>

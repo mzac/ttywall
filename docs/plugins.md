@@ -41,6 +41,7 @@ internal and changes without notice.
 | `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
 | `Plugin` | class | Base class for source plugins. |
 | `Severity` | class | Ordered severity. |
+| `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |
 | `Snapshot` | class | What a plugin publishes. |
 | `SourceView` | class | Read-only view of one source, handed to widgets. |
 | `TermProfile` | class | The terminal profile a widget draws for: `name` (`linux` or `xterm`), `colors`, `glyphs` (spark, shades, ellipsis, bullet, box characters with ASCII fallbacks). |
@@ -297,6 +298,7 @@ list of all sources. Many plugins also offer their own `problems` widget for the
 | Rule | |
 |---|---|
 | Size | Render sensibly from **40x8** cells up to 240x67. Drop low-priority columns when narrow (`Column(title, min_width, priority, align, max_width)` is exported for that), show "+N more" when rows do not fit. Never write outside the canvas (it clips) and never assume a size. |
+| Size hints | Declare the size the page editor should give the widget, in characters: `size_hints = SizeHints((32, 8), (80, 16), (160, 40), "both")` as a class attribute (minimum, preferred, optional maximum, and the axes it grows on: `both`, `width`, `height`, `none`). "Natural sizes" and "Size to fit" use the preferred size, "Fill the page" grows boxes up to the maximum, and the minimum is never undercut. The editor converts the characters to grid cells for the preview size it is set to (240x67, 320x90, ...). Additive: the plugin API stays 1; a widget without hints gets a generic 24x6 minimum and 60x12 preferred size, and `scripts/plugin-check` warns. A widget may also define `preferred_size(view, cols_available)` (reserved, not called yet). |
 | No I/O, no borders | A widget is a pure function of the view. The box, title, border colour and the STALE/age marker are drawn by the layout. |
 | Words, not just colour | Say `CRIT`, `open`, `--`; colour only reinforces. |
 | Colours | ANSI ints 0-15 (1 red, 2 green, 3 amber, 6 cyan, 7 grey, 8 dim, 15 white). Named theme roles are not in the API yet (see gaps); keep your colours in one small table at the top of the module. |

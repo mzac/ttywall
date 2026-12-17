@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import json
 import math
 import re
@@ -338,3 +340,10 @@ class KpiWidget:
 
 PromqlPlugin.widgets = {"table": TableWidget, "meters": MetersWidget, "tiles": TilesWidget, "kpi": KpiWidget,
                         "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+TableWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+MetersWidget.size_hints = SizeHints((32, 6), (60, 10), None, "both")
+TilesWidget.size_hints = SizeHints((24, 6), (60, 12), None, "both")
+KpiWidget.size_hints = SizeHints((16, 3), (30, 6), (80, 12), "both")

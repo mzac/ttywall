@@ -8,6 +8,7 @@ import importlib.metadata
 import importlib.util
 import inspect
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, AsyncIterator, Callable, Mapping, Protocol, runtime_checkable
@@ -130,6 +131,27 @@ class Widget(Protocol):
     """A named renderable. Must render sensibly from 40x8 cells upward."""
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None: ...
+
+
+@dataclass(frozen=True)
+class SizeHints:
+    """What size a widget wants in the page editor, in characters (additive, plugin API stays 1).
+
+    Declare it on the widget class: ``size_hints = SizeHints((32, 8), (80, 16))``. ``min`` is the smallest size the
+    widget renders sensibly, ``preferred`` the size "Natural sizes" gives it, ``max`` (optional) the most "Fill the
+    page" grows it to, ``grow`` the axes it may grow on (``both``, ``width``, ``height`` or ``none``). A widget may
+    also define ``preferred_size(view, cols_available) -> (w, h)`` (reserved: the editor does not call it yet)."""
+
+    min: tuple[int, int]
+    preferred: tuple[int, int]
+    max: tuple[int, int] | None = None
+    grow: str = "both"
+
+    def __post_init__(self) -> None:
+        if self.grow not in ("both", "width", "height", "none"):
+            raise ValueError("grow: both, width, height or none")
+        if min(*self.min, *self.preferred) < 1 or (self.max is not None and min(self.max) < 1):
+            raise ValueError("sizes are at least 1x1")
 
 
 WidgetFactory = Callable[[Mapping[str, Any]], Widget]

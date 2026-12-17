@@ -407,6 +407,10 @@ def check(name: str, a: argparse.Namespace) -> None:
     report("FAIL" if miss_g or not widgets else "PASS", "4 golden frames for every widget (40x8 and 80x24, linux and xterm)",
            "; ".join(miss_g[:4]) if miss_g else ("no widgets declared" if not widgets else f"{len(widgets)} widgets"))
 
+    no_hints = [w for w in widgets if getattr(cls.widgets[w], "size_hints", None) is None]
+    report("WARN" if no_hints else "PASS", "4b every widget declares size_hints (page editor sizes, section 10)",
+           ("no size_hints: " + ", ".join(no_hints)) if no_hints else f"{len(widgets)} widgets")
+
     # 5. docs
     if a.template:
         report("SKIP", "5 docs/plugins/<name>.md", "template")

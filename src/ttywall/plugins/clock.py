@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import time
 from datetime import datetime
 from typing import Any, Callable, Mapping
@@ -78,3 +80,7 @@ class ClockPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         tz = str(ctx.config.get("timezone") or "UTC")
         return Snapshot(facts=clock_facts(self._now(), tz))
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+ClockWidget.size_hints = SizeHints((16, 3), (30, 6), (80, 16), "both")

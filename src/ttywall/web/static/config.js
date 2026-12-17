@@ -856,7 +856,8 @@
     }
     function minCells(widget, gc, gr) {
       var w = layout.widgets.filter(function (x) { return x.widget === widget; })[0], m = (w && w.min) || [24, 6];
-      return [Math.min(gc, Math.max(1, Math.ceil(m[0] * gc / REF_COLS))), Math.min(gr, Math.max(1, Math.ceil(m[1] * gr / REF_ROWS)))];
+      // characters of the widget -> cells of the grid, for the preview size the page is edited for (as the server does)
+      return [Math.min(gc, Math.max(1, Math.ceil(m[0] * gc / pvCols))), Math.min(gr, Math.max(1, Math.ceil(m[1] * gr / Math.max(1, pvRows - 2))))];
     }
     function gridNow() {
       var c = parseInt($('page-cols').value, 10), r = parseInt($('page-rows').value, 10);
@@ -872,15 +873,79 @@
       });
       return bad;
     }
-    // a candidate position for box i: inside the grid, not smaller than the widget's minimum (unless it already was),
-    // overlapping nothing
-    function validAt(i, a) {
-      var g = gridNow(), cur = pbox[i].at, mc = minCells(pbox[i].widget, g.c, g.r);
-      if (!inGrid(a, g)) return false;
-      if ((a[2] < mc[0] && a[2] < cur[2]) || (a[3] < mc[1] && a[3] < cur[3])) return false;
-      for (var j = 0; j < pbox.length; j++) if (j !== i && overlaps(a, pbox[j].at)) return false;
-      return true;
+    // ---- push and gravity: the same rules as core/pagelayout.py (push, compact); the server decides at the end ----
+    function keepPlace() { return $('pe-keep').checked; }
+    function sizeOk(i, a, cur) {
+      var g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r);
+      return !((a[2] < mc[0] && a[2] < cur[2]) || (a[3] < mc[1] && a[3] < cur[3]));
     }
+    function resolvePush(at, i, d, g) {
+      at = at.map(function (a) { return a.slice(); });
+      var queue = [i];
+      while (queue.length) {
+        var m = queue.shift();
+        for (var j = 0; j < at.length; j++) {
+          if (j === m || !overlaps(at[m], at[j])) continue;
+          if (j === i) return null;
+          if (d === 'down') at[j][1] = at[m][1] + at[m][3];
+          else if (d === 'right') at[j][0] = at[m][0] + at[m][2];
+          else at[j][0] = at[m][0] - at[j][2];
+          if (at[j][0] < 0 || at[j][1] < 0 || at[j][0] + at[j][2] > g.c || at[j][1] + at[j][3] > g.r) return null;
+          queue.push(j);
+        }
+      }
+      return at;
+    }
+    function compactAt(at, fixed) {
+      at = at.map(function (a) { return a.slice(); });
+      var order = at.map(function (a, k) { return k; }).sort(function (p, q) { return (at[p][1] - at[q][1]) || (at[p][0] - at[q][0]); });
+      order.forEach(function (k) {
+        if (k === fixed) return;
+        while (at[k][1] > 0) {
+          var up = [at[k][0], at[k][1] - 1, at[k][2], at[k][3]], hit = false;
+          for (var j = 0; j < at.length; j++) if (j !== k && overlaps(up, at[j])) { hit = true; break; }
+          if (hit) return;
+          at[k][1]--;
+        }
+      });
+      return at;
+    }
+    // box i to ``a`` with the boxes of ``base`` (a list of at) pushed out of the way; null when it cannot be done
+    function pushLayout(base, i, a, shrinkOk) {
+      var g = gridNow(), cur = base[i];
+      if (!inGrid(a, g)) return null;
+      if (!shrinkOk && !sizeOk(i, a, cur)) return null;
+      var dx = a[0] - cur[0], dy = a[1] - cur[1], dw = a[2] - cur[2], dh = a[3] - cur[3];
+      var primary = (Math.abs(dx) + Math.abs(dw) > Math.abs(dy) + Math.abs(dh)) ? (dx < 0 ? 'left' : 'right') : 'down';
+      var dirs = [primary].concat(['down', 'right', 'left'].filter(function (d) { return d !== primary; }));
+      var start = base.map(function (x) { return x.slice(); }); start[i] = a.slice();
+      for (var k = 0; k < dirs.length; k++) {
+        var got = resolvePush(start, i, dirs[k], g);
+        if (got) return keepPlace() ? got : compactAt(got, i);
+      }
+      return null;
+    }
+    function allAt() { return pbox.map(function (b) { return b.at.slice(); }); }
+    function setAll(ats) {
+      ats.forEach(function (a, k) {
+        pbox[k].at = a.slice();
+        var row = $('page-boxes').querySelectorAll('tbody tr.box')[k];
+        if (row) { var n = row.querySelectorAll('input[type=number]'); a.forEach(function (v, c) { n[c].value = v; }); }
+      });
+      syncOverlay(); schedulePreview(); infoLine();
+    }
+    // the server's answer for the same move wins when it differs (the browser's copy is only for the live view)
+    function confirmMove(base, i, a, op) {
+      var doc; try { doc = collectPage(); } catch (e) { return; }
+      doc.boxes.forEach(function (bx, k) { bx.at = base[k].slice(); });
+      var body = sizeBody($('prev-size').value); body.op = op || 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = !keepPlace();
+      var mine = allAt().join('|'), seq = ++moveSeq;
+      api('POST', 'pages/layout', body).then(function (d) {
+        if (seq !== moveSeq || allAt().join('|') !== mine) return;  // edited meanwhile
+        if (d.at.join('|') !== mine) setAll(d.at);
+      }, function (e) { if (seq === moveSeq) { say(e.message); } });
+    }
+    var moveSeq = 0;
     function say(text) {
       var s = $('pe-status'); s.textContent = visible(text);
       if (pstatusT) clearTimeout(pstatusT);
@@ -888,8 +953,8 @@
     }
     function boxName(i) { return (i + 1) + ' ' + pbox[i].widget + (pbox[i].title ? ' "' + pbox[i].title + '"' : ''); }
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
-    function snapshot() { return JSON.stringify(pbox.map(function (b) { return { widget: b.widget, at: b.at, title: b.title, opt: b.opt }; })); }
-    function pushUndo() { pundo.push(snapshot()); if (pundo.length > 50) pundo.shift(); $('pe-undo').disabled = pageLocked; }
+    function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
+    function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); $('pe-undo').disabled = pageLocked; }
     function undo() {
       if (!pundo.length) return;
       var snap = JSON.parse(pundo.pop());
@@ -951,7 +1016,7 @@
       selectBox(i, true);
       if (pageLocked) return;
       var rc = d.getBoundingClientRect();
-      pdrag = { i: i, zone: zoneOf(ev, rc), x: ev.clientX, y: ev.clientY, at: pbox[i].at.slice(), pushed: false };
+      pdrag = { i: i, zone: zoneOf(ev, rc), x: ev.clientX, y: ev.clientY, at: pbox[i].at.slice(), base: allAt(), pushed: false };
       try { d.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events */ }
       d.focus(); ev.preventDefault();
     }
@@ -967,18 +1032,19 @@
         if (z.indexOf('n') >= 0) { a[1] += ddy; a[3] -= ddy; }
         return a;
       }
-      // the full move, else sliding along one axis (a box dragged against a wall or a neighbour keeps following the pointer)
+      // the full move, else sliding along one axis (a box dragged against a wall or a neighbour keeps following the pointer);
+      // the other boxes are pushed from where they were when the drag began, so they float back when the box moves away
       var tries = [cand(dx, dy), cand(dx, 0), cand(0, dy)], got = null;
-      for (var k = 0; k < tries.length && !got; k++) if (validAt(i, tries[k])) got = tries[k];
-      if (!got || got.join() === pbox[i].at.join()) return;
-      if (!pdrag.pushed) { pushUndo(); pdrag.pushed = true; }
-      pbox[i].at = got; atChanged(i);
+      for (var k = 0; k < tries.length && !got; k++) got = pushLayout(pdrag.base, i, tries[k], false);
+      if (!got || got.join('|') === allAt().join('|')) return;
+      if (!pdrag.pushed) { pushUndo(pdrag.base); pdrag.pushed = true; }
+      setAll(got);
     }
     function onUp(ev, d) {
       if (!pdrag) return;
       try { d.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ }
-      var i = pdrag.i, moved = pdrag.pushed; pdrag = null;
-      if (moved) say('box ' + boxName(i) + ' now at ' + atText(pbox[i].at));
+      var i = pdrag.i, moved = pdrag.pushed, base = pdrag.base; pdrag = null;
+      if (moved) { say('box ' + boxName(i) + ' now at ' + atText(pbox[i].at)); confirmMove(base, i, pbox[i].at.slice()); }
     }
     function atChanged(i) {
       var row = $('page-boxes').querySelectorAll('tbody tr.box')[i];
@@ -988,15 +1054,17 @@
     var KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     function nudge(i, d, resize, step) {
       if (pageLocked || i < 0 || !pbox[i]) return false;
+      var base = allAt();
       for (var s = step; s >= 1; s--) {   // the biggest step that fits: a Shift move stops at the wall instead of failing
         var a = pbox[i].at.slice();
         if (resize) { a[2] += d[0] * s; a[3] += d[1] * s; } else { a[0] += d[0] * s; a[1] += d[1] * s; }
-        if (validAt(i, a)) {
-          pushUndo(); pbox[i].at = a; atChanged(i);
-          say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(a)); return true;
+        var got = pushLayout(base, i, a, false);
+        if (got) {
+          pushUndo(); setAll(got); confirmMove(base, i, a);
+          say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(a) + (got.join('|') !== base.map(function (x, k) { return k === i ? a : x; }).join('|') ? ' (other boxes moved)' : '')); return true;
         }
       }
-      say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge, a neighbour or its minimum size)');
+      say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge or its minimum size)');
       return false;
     }
     function onKey(ev, i) {
@@ -1172,17 +1240,27 @@
         var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();
       }, function (e) { say(e.message); err(e); });
     });
-    function relayout(op, done) {
+    function relayout(op, done, extra) {
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var before = snapshot();
-      api('POST', 'pages/layout', { op: op, page: doc }).then(function (d) {
+      var body = sizeBody($('prev-size').value); body.op = op; body.page = doc;
+      Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
+      api('POST', 'pages/layout', body).then(function (d) {
         if (snapshot() !== before || d.at.length !== pbox.length) return say('the boxes changed meanwhile: try again');
         pushUndo(); d.at.forEach(function (a, i) { pbox[i].at = a; });
-        renderBoxes(); schedulePreview(); say(done);
+        renderBoxes(); schedulePreview();
+        say(done + (typeof d.leftover === 'number' ? ' (' + d.leftover + ' of ' + (doc.grid.cols * doc.grid.rows) + ' cells left free)' : ''));
       }, function (e) { say(e.message); err(e); });
     }
-    $('pe-arrange').addEventListener('click', function () { relayout('arrange', 'boxes arranged to fill the page (Undo brings the old layout back)'); });
+    var ARRANGE_DONE = { keep: 'boxes arranged to fill the page (Undo brings the old layout back)',
+      natural: 'every box at the size its widget prefers, packed (Undo brings the old layout back)',
+      fill: 'boxes at their preferred size, grown into the free space (Undo brings the old layout back)' };
+    $('pe-arrange').addEventListener('click', function () { var m = $('pe-sizes').value; relayout('arrange', ARRANGE_DONE[m], { sizes: m }); });
     $('pe-fill').addEventListener('click', function () { relayout('fill', 'boxes grown into the free space next to them (Undo brings the old layout back)'); });
+    $('pe-sizefit').addEventListener('click', function () {
+      if (psel < 0) return;
+      relayout('fit', 'box ' + boxName(psel) + ' sized to fit (Undo brings the old layout back)', { index: psel, gravity: !keepPlace() });
+    });
     ['page-cols', 'page-rows'].forEach(function (id) { $(id).addEventListener('input', function () { syncOverlay(); infoLine(); schedulePreview(); }); });
     ['prev-size', 'prev-theme'].forEach(function (id) { $(id).addEventListener('change', schedulePreview); });
     $('prev-go').addEventListener('click', preview);

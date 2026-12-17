@@ -14,6 +14,8 @@ node list and written to a private temporary file (0600, in a 0700 directory) on
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import asyncio
 import json
 import os
@@ -548,3 +550,8 @@ class SummaryWidget:
 
 
 TalosPlugin.widgets = {"nodes": NodesWidget, "summary": SummaryWidget, "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+NodesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")

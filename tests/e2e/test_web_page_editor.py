@@ -240,3 +240,110 @@ def test_editor_phone(base):
             ctx.close()
         finally:
             br.close()
+
+
+def set_boxes(pg, boxes):
+    """Type the boxes into the Advanced table (the add-box button gives the first free space; tests want exact places)."""
+    pg.evaluate("document.querySelector('#pe-adv').open = true")
+    for i, at in enumerate(boxes):
+        for k, name in enumerate(["x", "y", "width", "height"]):
+            pg.fill(f"#page-boxes tbody tr >> nth={i} >> input[aria-label={name}]", str(at[k]))
+
+
+def overlap_free(boxes):
+    return all(not (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+               for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+
+def two_boxes(pg):
+    pg.locator("#pe-overlay .pe-b").first.focus()
+    pg.keyboard.press("Alt+Shift+ArrowUp")  # make room: the problems box shorter
+    pg.select_option("#pe-newwidget", "clk.clock")
+    pg.click("#box-add")
+    pg.wait_for_function("() => document.querySelectorAll('#pe-overlay .pe-b').length == 2")
+
+
+def test_drag_pushes_the_box_in_the_way_desktop(base):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, DESKTOP, "push")
+            two_boxes(pg)
+            set_boxes(pg, [[0, 0, 6, 4], [0, 5, 6, 3]])
+            pg.wait_for_function("() => document.querySelector('#pe-overlay').dataset.bad == 'no'")
+            cw, ch = cell_px(pg)
+            x, y, _ = centre(pg, 0)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.5, steps=4); pg.mouse.move(x, y + ch * 3.1, steps=4)
+            during = pg.evaluate(BOXES)  # live, before the button is released
+            assert during[0][1] == 3 and during[1][1] >= 7 and overlap_free(during), during
+            pg.mouse.up()
+            after = pg.evaluate(BOXES)
+            assert after[0] == [0, 3, 6, 4] and after[1][1] >= 7 and overlap_free(after), after
+            assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
+            # the server agrees (the answer to the same move is what the editor shows)
+            pg.wait_for_timeout(600)
+            assert pg.evaluate(BOXES) == after
+            # one drag = one undo step: both boxes are back
+            pg.click("#pe-undo")
+            assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
+            # gravity: dragging the upper box away lets the lower one float up
+            x, y, _ = centre(pg, 0)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + cw * 3, y, steps=4); pg.mouse.move(x + cw * 6, y, steps=4)
+            pg.mouse.up()
+            got = pg.evaluate(BOXES)
+            assert got[0][0] >= 5 and got[1][1] == 0 and overlap_free(got), got
+            # "Keep boxes where they are": no floating
+            pg.click("#pe-undo")
+            pg.check("#pe-keep")
+            x, y, _ = centre(pg, 0)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + cw * 3, y, steps=4); pg.mouse.move(x + cw * 6, y, steps=4)
+            pg.mouse.up()
+            got = pg.evaluate(BOXES)
+            assert got[1][1] == 5 and overlap_free(got), got
+            # resizing pushes too: the lower box is taller than the room below it, so it cannot be pushed off the page
+            pg.click("#pe-undo")
+            pg.locator("#pe-overlay .pe-b").nth(0).focus()
+            for _ in range(3):
+                pg.keyboard.press("Alt+ArrowDown")
+            got = pg.evaluate(BOXES)
+            assert got[0][3] == 7 and got[1][1] >= 7 and overlap_free(got), got
+            assert [e for e in pg.errors if "422" not in e] == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()
+
+
+def test_push_buttons_undo_and_arrange_choices_phone(base):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, PHONE, "pushphone")
+            two_boxes(pg)
+            set_boxes(pg, [[0, 0, 6, 4], [0, 5, 6, 3]])
+            pg.locator("#pe-overlay .pe-b").nth(0).focus()
+            pg.click("#pe-down"); pg.click("#pe-down")
+            got = pg.evaluate(BOXES)
+            assert got[0] == [0, 2, 6, 4] and got[1][1] >= 6 and overlap_free(got), got
+            pg.click("#pe-undo")
+            assert pg.evaluate(BOXES)[0] == [0, 1, 6, 4]
+            # a push that would leave the grid is refused as a whole
+            set_boxes(pg, [[0, 0, 12, 4], [0, 4, 12, 8]])
+            pg.locator("#pe-overlay .pe-b").nth(0).focus()
+            pg.keyboard.press("ArrowDown")
+            assert pg.evaluate(BOXES) == [[0, 0, 12, 4], [0, 4, 12, 8]] and "cannot" in pg.inner_text("#pe-status")
+            # the three Auto-arrange choices
+            for mode, word in (("keep", "fill the page"), ("natural", "prefers"), ("fill", "grown")):
+                pg.select_option("#pe-sizes", mode)
+                pg.click("#pe-arrange")
+                pg.wait_for_function("(w) => document.querySelector('#pe-status').textContent.includes(w)", arg=word)
+                got = pg.evaluate(BOXES)
+                assert overlap_free(got) and pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no", (mode, got)
+            # Size to fit: the clock box gets its preferred size
+            pg.select_option("#pe-pick", "1")
+            pg.click("#pe-sizefit")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('sized to fit')")
+            assert overlap_free(pg.evaluate(BOXES))
+            assert [e for e in pg.errors if "422" not in e] == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

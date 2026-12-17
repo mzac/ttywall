@@ -124,8 +124,34 @@ async def themes_list(request: web.Request) -> web.Response:
 # ---- widgets the page editor offers --------------------------------------------------------------
 
 
+def _hints_of(factory: Any) -> PL.Spec | None:
+    h = getattr(factory, "size_hints", None)
+    mn, pf = getattr(h, "min", None), getattr(h, "preferred", None)
+    if mn is None or pf is None:
+        return None
+    return PL.Spec(tuple(mn), tuple(pf), tuple(h.max) if getattr(h, "max", None) else None, getattr(h, "grow", "both"))
+
+
+def widget_hints(ctx) -> dict[str, PL.Spec]:
+    """``{"<source>.<widget>": Spec}`` for every configured source widget that declares ``size_hints``, plus the
+    built-in ``problems`` box (``pagelayout._SIZES`` is the fallback for the rest)."""
+    out: dict[str, PL.Spec] = {}
+    reg = ctx.plugin_registry
+    for p in ctx.config_getter().plugins:
+        try:
+            cls = reg.get(p.type) if reg is not None else None
+        except KeyError:
+            cls = None
+        for w, factory in sorted((getattr(cls, "widgets", {}) or {}).items()):
+            spec = _hints_of(factory)
+            if spec is not None:
+                out[f"{p.id}.{w}"] = spec
+    return out
+
+
 def widget_docs(ctx) -> list[dict[str, Any]]:
     """Every ``<source>.<widget>`` the configured sources provide, plus the built-in ``problems``."""
+    hints = widget_hints(ctx)
     out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)",
                                   **PL.size_chars("problems")}]
     reg = ctx.plugin_registry
@@ -136,7 +162,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
         except KeyError:
             cls = None
         for w in sorted(getattr(cls, "widgets", {}) or {}):
-            out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}", **PL.size_chars(w)})
+            out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}",
+                        **PL.size_chars(f"{p.id}.{w}", hints)})
     return out
 
 
@@ -245,22 +272,60 @@ async def preview(request: web.Request) -> web.Response:
 
 @require("admin")
 async def layout_op(request: web.Request) -> web.Response:
-    """``{"op": "add", "page": {...}, "widget": "problems"}`` -> ``{"box": {widget, at}}``: the first free space.
-    ``{"op": "arrange" | "fill", "page": {...}}`` -> ``{"at": [[x, y, w, h], ...]}`` for every box, in order
-    (``arrange`` lays all boxes out anew, ``fill`` grows them into the free cells next to them)."""
+    """The layout rules of the page editor, decided here (``cols``/``rows`` or ``display`` = the preview size the sizes are
+    converted for, default the 160x45 reference):
+
+    - ``{"op": "add", "page": {...}, "widget": "problems"}`` -> ``{"box": {widget, at}}``: the first free space.
+    - ``{"op": "arrange", "page": {...}, "sizes": "keep" | "natural" | "fill"}`` -> ``{"at": [[x, y, w, h], ...],
+      "leftover": cells}`` for every box, in order (``keep`` lays all boxes out anew to fill the page, ``natural``
+      gives every box its widget's preferred size and packs them, ``fill`` grows those into the free space up to the
+      widget's maximum).
+    - ``{"op": "fill", "page": {...}}``: grow the boxes into the free cells next to them.
+    - ``{"op": "move", "page": {...}, "index": 2, "at": [x, y, w, h], "gravity": true, "direction": "auto"}`` ->
+      ``{"at": [...]}``: box 2 moved or resized to ``at``; boxes in the way are pushed (cascading), with gravity the
+      rest floats up. 422 when the push would leave the grid or ``at`` is below the minimum size.
+    - ``{"op": "fit", "page": {...}, "index": 2}``: box 2 at its widget's preferred size, neighbours pushed."""
+    ctx = request.app[CTX]
     body = await read_json(request)
     doc, op = body.get("page"), body.get("op")
-    if not isinstance(doc, dict) or op not in ("add", "arrange", "fill"):
-        raise ApiError(400, "bad_request", 'send {"op": "add" | "arrange" | "fill", "page": {...}, "widget": "..."}')
+    if not isinstance(doc, dict) or op not in ("add", "arrange", "fill", "move", "fit"):
+        raise ApiError(400, "bad_request", 'send {"op": "add" | "arrange" | "fill" | "move" | "fit", "page": {...}, ...}')
     if isinstance(doc.get("boxes"), list) and len(doc["boxes"]) > PL.MAX_BOXES:
         raise ApiError(422, "invalid", f"boxes: at most {PL.MAX_BOXES}")
+    ref = None
+    if "cols" in body or "rows" in body or "display" in body:
+        cols, rows = _size(body, ctx)
+        ref = (cols, max(1, rows - 2))
+    hints = widget_hints(ctx)
     try:
         if op == "add":
             widget = body.get("widget")
             if not isinstance(widget, str) or not widget or len(widget) > 80:
                 raise PL.LayoutError("widget: the name of a widget")
-            return web.json_response({"box": {"widget": widget, "at": PL.first_free(doc, widget)}})
-        return web.json_response({"at": PL.arrange(doc) if op == "arrange" else PL.fill_gaps(doc)})
+            return web.json_response({"box": {"widget": widget, "at": PL.first_free(doc, widget, hints, ref)}})
+        if op in ("move", "fit"):
+            i = body.get("index")
+            if not isinstance(i, int) or isinstance(i, bool):
+                raise PL.LayoutError("index: the number of the box")
+            gravity = body.get("gravity", True) is not False
+            if op == "fit":
+                return web.json_response({"at": PL.fit_box(doc, i, hints, ref, gravity)})
+            direction = body.get("direction", "auto")
+            if direction not in ("auto", "down", "right", "left"):
+                raise PL.LayoutError("direction: auto, down, right or left")
+            return web.json_response({"at": PL.push(doc, i, body.get("at"), gravity=gravity, direction=direction,
+                                                    hints=hints, ref=ref)})
+        if op == "fill":
+            return web.json_response({"at": PL.fill_gaps(doc, hints, ref)})
+        mode = body.get("sizes", "keep")
+        if mode == "keep":
+            at = PL.arrange(doc, hints, ref)
+            gc, gr = PL.grid_of(doc)
+            return web.json_response({"at": at, "leftover": gc * gr - sum(a[2] * a[3] for a in at)})
+        if mode not in ("natural", "fill"):
+            raise PL.LayoutError("sizes: keep, natural or fill")
+        at, left = (PL.natural if mode == "natural" else PL.natural_fill)(doc, hints, ref)
+        return web.json_response({"at": at, "leftover": left})
     except PL.LayoutError as e:
         raise ApiError(422, "invalid", str(e)) from None
 

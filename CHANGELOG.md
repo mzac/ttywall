@@ -7,6 +7,13 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Page editor, Grafana-style (#91): moving or resizing a box pushes the boxes in its way (down, or sideways for a mostly
+  horizontal move, cascading) and the others float up into the space left; "Keep boxes where they are" turns that off;
+  one undo step per drag; keyboard and buttons follow the same rules; a push that would leave the grid is refused
+  (`POST /pages/layout` `op: "move"`, `core/pagelayout.py` `push`/`compact`).
+- Page editor sizes (#88): Auto-arrange with Keep sizes / Natural sizes / Fill the page, "Size to fit" for one box,
+  sizes converted for the selected preview size; widgets declare `size_hints` (`ttywall.plugin_api.SizeHints`,
+  additive, API stays 1) and every built-in widget does; `scripts/plugin-check` warns about widgets without.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
   on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page

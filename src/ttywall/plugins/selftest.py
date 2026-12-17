@@ -18,6 +18,8 @@ a flapping warn, loops every 3 min). Durations: seconds or ``"30s"``, ``"5m"``.
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
@@ -259,3 +261,8 @@ class SelfTestPlugin(Plugin):
 
 class _Skip(Exception):
     pass
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+ItemsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

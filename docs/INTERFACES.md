@@ -789,7 +789,21 @@ Design: architecture.md sections 9 (M11) and 17.
   `{op: "fill", page}` -> the same shape: every box grows, a cell at a time and in turn, into the free cells next to it without moving or
   overlapping (the editor's "Fill gaps", e.g. after a box was removed); boxes that already overlap or leave the grid stay as they are.
   `layout` takes at most 100 boxes (422).
-  Widget sizes are in characters on a 160x43 reference and become cells for the page's grid (`GET /widgets` lists `min` and `default`).
+  `{op: "arrange", page, sizes: "keep" | "natural" | "fill"}` (default `keep` = the call above) -> `{at, leftover}`: `natural` gives every
+  box its widget's preferred size and packs them in rows in box order (Problems first), shrinking them together towards their minimums when
+  they do not all fit (422 when even that fails); `fill` then grows them into free space up to each widget's maximum and only on the axes
+  it grows on; `leftover` = free cells. `{op: "fit", page, index, gravity}` puts one box at its preferred size, pushing neighbours.
+  `{op: "move", page, index, at: [x,y,w,h], gravity: true, direction: "auto"|"down"|"right"|"left"}` -> `{at: [...]}` for every box
+  (issue #91, `pagelayout.push`/`compact`): box `index` is placed at `at` and stays there; boxes it overlaps are pushed in `direction`
+  (`auto`: sideways when the change is mostly horizontal, else down; falls back to the other directions) to its edge, cascading; with
+  `gravity` every other box then floats up as far as it can. 422 when `at` leaves the grid, goes below the widget's minimum (unless the box
+  already was smaller) or when every direction would push a box off the grid (nothing moves). The editor (`config.js`) runs the same
+  algorithm live while dragging (pushing from the boxes' places at the start of the drag, so they float back), one undo step per drag, keyboard
+  and buttons use it too, and replaces its result with the server's answer after the drop. "Keep boxes where they are" turns gravity off.
+  Every op takes `cols`+`rows` (or `display`) = the preview size: widget sizes (characters) are converted to cells of the grid for that
+  size (without the header and footer lines), default the 160x43 reference.
+  Widget sizes: a widget class declares `size_hints = SizeHints(min, preferred, max=None, grow="both")` (`ttywall.plugin_api`, characters;
+  additive, the plugin API stays 1); `pagelayout._SIZES` is the fallback. `GET /widgets` lists `min`, `default` (preferred), `max` and `grow`.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
 - **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules; the page select lists the union of all dashboards' pages.

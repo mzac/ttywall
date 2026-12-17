@@ -13,6 +13,8 @@ never other attributes (unless listed in ``attributes``).
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import asyncio
 import fnmatch
 import itertools
@@ -1053,3 +1055,13 @@ HomeAssistantPlugin.widgets = {
     "entities": EntitiesWidget, "tiles": TilesWidget, "climate": ClimateWidget, "weather": WeatherWidget,
     "energy": EnergyWidget, "presence": PresenceWidget, "updates": UpdatesWidget, "problems": ProblemsWidget,
 }
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+EntitiesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+TilesWidget.size_hints = SizeHints((24, 6), (60, 12), None, "both")
+ClimateWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+WeatherWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+EnergyWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+PresenceWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+UpdatesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

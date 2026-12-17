@@ -7,6 +7,8 @@ third-party plugin copies what it needs (``examples/plugin-template/`` does).
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -291,3 +293,7 @@ async def read_capped(response: Any, limit: int, what: str = "the answer") -> by
         if len(buf) > limit:
             raise ValueError(f"{what} is too large (over {limit // (1024 * 1024)} MiB)")
     return bytes(buf)
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+ProblemsWidget.size_hints = SizeHints((32, 8), (100, 24), None, "both")

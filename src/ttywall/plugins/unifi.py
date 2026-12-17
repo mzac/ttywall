@@ -8,6 +8,8 @@ the official Integration API ``/proxy/network/integration/v1/...``. Read-only: o
 
 from __future__ import annotations
 
+from ttywall.plugin_api import SizeHints
+
 import asyncio
 import ssl
 import time
@@ -429,3 +431,8 @@ class DevicesWidget:
 
 
 UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+DevicesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
