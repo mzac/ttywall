@@ -22,12 +22,34 @@ def _zone(name: str) -> ZoneInfo:
         raise ValueError(f"unknown timezone {name!r}") from None
 
 
-def clock_facts(now: float, tz: str = "UTC") -> dict[str, Any]:
+HOUR_FORMATS = ("24h", "12h")
+
+
+def _h12(dt: datetime) -> tuple[str, str]:
+    """(``9:05:12``, ``PM``): plain strings, no locale (``%p`` would follow the C library's locale)."""
+    return f"{dt.hour % 12 or 12}{dt.strftime(':%M:%S')}", "AM" if dt.hour < 12 else "PM"
+
+
+def to_12h(time_24: str) -> tuple[str, str]:
+    """``21:05[:12]`` -> (``9:05[:12]``, ``PM``): hours 1-12 without a leading zero; 00:xx is 12 AM, 12:xx is 12 PM."""
+    h = int(time_24[:2])
+    return f"{h % 12 or 12}{time_24[2:]}", "AM" if h < 12 else "PM"
+
+
+def clock_facts(now: float, tz: str = "UTC", hour_format: str = "24h") -> dict[str, Any]:
+    """``time`` and ``time_hm`` follow ``hour_format`` (``12h`` adds a `` AM``/`` PM`` suffix); ``time_24``,
+    ``time_12`` and ``ampm`` are always there."""
     dt = datetime.fromtimestamp(now, _zone(tz))
+    t12, ampm = _h12(dt)
+    twelve = hour_format == "12h"
     return {
         "epoch": int(now),
-        "time": dt.strftime("%H:%M:%S"),
-        "time_hm": dt.strftime("%H:%M"),
+        "time": f"{t12} {ampm}" if twelve else dt.strftime("%H:%M:%S"),
+        "time_hm": f"{t12[:-3]} {ampm}" if twelve else dt.strftime("%H:%M"),
+        "time_24": dt.strftime("%H:%M:%S"),
+        "time_12": f"{t12} {ampm}",
+        "ampm": ampm,
+        "hour_format": "12h" if twelve else "24h",
         "date": dt.strftime("%Y-%m-%d"),
         "weekday": dt.strftime("%A"),
         "tz": tz,
@@ -60,14 +82,29 @@ class ClockWidget:
         self.size = size if size in ("auto", "small", "large") else "auto"
         style = str(o.get("style", "auto"))
         self.style = style if style in BIG_STYLES else "auto"
+        hf = str(o.get("hour_format", "inherit"))
+        self.hour_format = hf if hf in ("inherit", *HOUR_FORMATS) else "inherit"
 
-    def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile) -> tuple[str, int]:
+    def _times(self, f: Mapping[str, Any]) -> tuple[str, str, str]:
+        """(time with seconds, time without, AM/PM or ``""``) in the format in force: the box's option, else the
+        source's. 12h digits have no leading zero; the hour is padded with a space so it stays right-aligned."""
+        hf = self.hour_format if self.hour_format != "inherit" else str(f.get("hour_format", "24h"))
+        t24 = str(f.get("time_24") or f["time"])
+        if hf != "12h":
+            return t24, t24[:5], ""
+        t12, ampm = to_12h(t24)
+        if len(t12) < len(t24):
+            t12 = " " + t12  # 9:59 -> 10:00 keeps the minutes where they are
+        return t12, t12[:-3], ampm
+
+    def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile, mark: int = 0) -> tuple[str, int]:
         g = caps.glyphs
         cap = 1 if self.size == "small" else 32
         t = t_full if self.seconds else t_hm
-        k = fit_scale(t, canvas.w, canvas.h, g, cap, self.style)
+        w = canvas.w - mark  # room for the AM/PM marker beside the digits
+        k = fit_scale(t, w, canvas.h, g, cap, self.style)
         if self.size == "auto" and self.seconds and not self.seconds_set:
-            k2 = fit_scale(t_hm, canvas.w, canvas.h, g, cap, self.style)
+            k2 = fit_scale(t_hm, w, canvas.h, g, cap, self.style)
             if k2 >= max(1, 2 * k):  # twice as big, or big digits instead of plain text
                 t, k = t_hm, k2
         return t, k
@@ -79,21 +116,33 @@ class ClockWidget:
             return
         date = f"{f['weekday']} {f['date']}"
         zone = f["tz_abbr"]
-        t, k = self._scale(f["time"], f["time_hm"], canvas, caps)
+        full, hm, ampm = self._times(f)
+        t, k = self._scale(full, hm, canvas, caps, 3 if ampm else 0)
+        if not k and ampm:
+            t, k = self._scale(full, hm, canvas, caps)
         if k:
             bw, bh = big_size(t, caps.glyphs, k, self.style)
+            beside = bool(ampm) and bw + 3 <= canvas.w
             extra = [date, zone] if self.date else []
+            if ampm and not beside:  # no room beside the digits: the marker leads the line under them
+                extra = [ampm, *extra]
+            if beside:
+                bw += 3
             spare = canvas.h - bh
             # a blank row between the digits and the text below them, then one row per text line
             n = min(len(extra), max(0, spare - 1))
             extra = extra[:n]
             total = bh + (1 + n if n else 0)
             top = max(0, (canvas.h - total) // 2)
-            big_number(canvas, max(0, (canvas.w - bw) // 2), top, t, C_WHITE, k, style=self.style)
+            x0 = max(0, (canvas.w - bw) // 2)
+            big_number(canvas, x0, top, t, C_WHITE, k, style=self.style)
+            if beside:  # small text on the last row of the digits, one blank column after them
+                canvas.text(x0 + bw - 2, top + bh - 1, ampm, C_GREY, bold=True)
             for i, s in enumerate(extra):
                 canvas.text(max(0, (canvas.w - len(s)) // 2), top + bh + 1 + i, s, C_GREY, max_w=canvas.w)
             return
-        t = f["time"] if self.seconds else f["time_hm"]
+        t = (full if self.seconds else hm).strip()
+        t = f"{t} {ampm}" if ampm else t
         lines = [(t, C_WHITE, True)]
         if canvas.h >= 2 and self.date:
             lines.append((date, C_GREY, False))
@@ -112,6 +161,8 @@ class ClockPlugin(Plugin):
         "type": "object",
         "additionalProperties": False,
         "properties": {
+            "hour_format": {"type": "string", "enum": list(HOUR_FORMATS), "default": "24h", "title": "Hours",
+                            "description": "24h (14:05) or 12h (2:05 PM); a clock box can override it"},
             "timezone": {"type": "string", "minLength": 1, "title": "Time zone", "format": "timezone",
                          "default": "UTC", "description": "IANA name, e.g. Europe/Berlin"},
         },
@@ -123,7 +174,8 @@ class ClockPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         tz = str(ctx.config.get("timezone") or "UTC")
-        return Snapshot(facts=clock_facts(self._now(), tz))
+        hf = str(ctx.config.get("hour_format") or "24h")
+        return Snapshot(facts=clock_facts(self._now(), tz, hf if hf in HOUR_FORMATS else "24h"))
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)

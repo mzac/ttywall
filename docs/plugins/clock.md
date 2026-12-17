@@ -11,6 +11,7 @@ None: this plugin reads nothing from outside ttywall.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `hour_format` | `24h` / `12h` | `"24h"` | **Hours.** 24h (14:05) or 12h (2:05 PM); a clock box can override it |
 | `timezone` | string | `"UTC"` | **Time zone.** IANA name, e.g. Europe/Berlin |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
@@ -29,6 +30,7 @@ there is room; plain text when the box is too small for even the smallest digits
 |---|---|---|
 | `size` | `auto` | `auto`: the largest digits that fit, dropping the seconds (unless `seconds` is set explicitly) when that makes them at least twice as big or lets big digits fit at all; `large`: the largest that fit, seconds kept; `small`: the smallest digits (3 rows on `linux-blocks`/`xterm`, 5 on the stock console) |
 | `seconds` | true | show `HH:MM:SS` instead of `HH:MM` |
+| `hour_format` | `inherit` | `inherit` (use the source's `hour_format`), `24h` or `12h`. 12h shows `9:05:12 PM`: hours 1-12 without a leading zero (right-aligned in the big digits, so 9:59 -> 10:00 does not jump), `AM`/`PM` as plain text beside the last digit or, when there is no room, on its own line under the digits; no locale involved |
 | `date` | true | weekday + date and zone lines under the digits (as many as fit) |
 
 The stock `linux` console font has only the full block, so there the digits are made of `█` (and `#` in the ASCII
@@ -37,3 +39,9 @@ set); `linux-blocks` and `xterm` also use `▀ ▄`, which makes the digits half
 ## Request rate
 
 None (no network). Interval 1 s by default.
+
+## 12-hour time
+
+Source option `hour_format` (`24h` default, `12h`): `time` and `time_hm` follow it. `time_24`, `time_12` and `ampm` are
+always present. The header clock and the footer's "MUTED until" follow `general.time_format` (`24h` | `12h`, Settings >
+General). The key-layer overlays and the client's "DISCONNECTED since" screen stay 24 h.

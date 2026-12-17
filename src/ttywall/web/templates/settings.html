@@ -28,6 +28,8 @@
 {% for region, zones in timezone_groups %}<optgroup label="{{ region }}">{% for z in zones %}<option value="{{ z }}">{{ z }}</option>{% endfor %}</optgroup>{% endfor %}
 </select></label>
 <p class="note" id="g-tzcount" role="status"></p>
+<label>Time format (header clock and footer)
+<select id="g-time_format"><option value="">24 hours (default)</option><option value="24h">24 hours (14:05)</option><option value="12h">12 hours (2:05 PM)</option></select></label>
 <label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
 <label>Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
 <label>Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>

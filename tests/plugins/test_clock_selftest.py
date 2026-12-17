@@ -94,6 +94,61 @@ def test_clock_widget_renders_and_small_canvas():
     w.render(view(), c3, LINUX)  # no facts yet
 
 
+def _at(h, m, s=0):
+    return datetime(2026, 1, 15, h, m, s, tzinfo=timezone.utc).timestamp()
+
+
+@pytest.mark.parametrize("h, m, t12, ap", [(0, 7, "12:07:09", "AM"), (12, 7, "12:07:09", "PM"), (23, 59, "11:59:09", "PM"),
+                                           (9, 5, "9:05:09", "AM")])
+def test_clock_facts_12h(h, m, t12, ap):
+    f = clock_facts(_at(h, m, 9), "UTC", "12h")
+    assert f["time_12"] == f"{t12} {ap}" and f["ampm"] == ap
+    assert f["time"] == f"{t12} {ap}" and f["time_hm"] == f"{t12[:-3]} {ap}"
+    assert f["time_24"] == f"{h:02d}:{m:02d}:09"
+    f24 = clock_facts(_at(h, m, 9))  # the default stays as it was; the other facts are always there
+    assert f24["time"] == f"{h:02d}:{m:02d}:09" and f24["time_12"] == f"{t12} {ap}" and f24["ampm"] == ap
+
+
+async def test_clock_poll_hour_format():
+    p = ClockPlugin(now=lambda: _at(21, 5, 12))
+    ctx, _ = ctx_for({"hour_format": "12h"})
+    assert (await p.poll(ctx)).facts["time"] == "9:05:12 PM"
+    validate_options(ClockPlugin, {"id": "c", "type": "clock", "hour_format": "12h"})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(ClockPlugin, {"id": "c", "type": "clock", "hour_format": "13h"})
+
+
+def test_clock_widget_12h_text_and_override():
+    v12 = view(facts=clock_facts(_at(21, 5, 12), "UTC", "12h"))
+    c, g = canvas(20, 2)
+    ClockPlugin.widgets["clock"]({}).render(v12, c, LINUX)
+    assert "9:05:12 PM" in "".join(g.text_lines())
+    c, g = canvas(20, 2)  # the box overrides the source
+    ClockPlugin.widgets["clock"]({"hour_format": "24h"}).render(v12, c, LINUX)
+    assert "21:05:12" in "".join(g.text_lines()) and "PM" not in "".join(g.text_lines())
+    v24 = view(facts=clock_facts(_at(21, 5, 12)))
+    c, g = canvas(20, 2)
+    ClockPlugin.widgets["clock"]({"hour_format": "12h"}).render(v24, c, LINUX)
+    assert "9:05:12 PM" in "".join(g.text_lines())
+
+
+@pytest.mark.parametrize("w, h", [(40, 8), (30, 7), (14, 5)])
+@pytest.mark.parametrize("prof", [LINUX, XTERM])
+def test_clock_widget_12h_marker_fits(w, h, prof):
+    v = view(facts=clock_facts(_at(21, 5, 12), "UTC", "12h"))
+    c, g = canvas(w, h, prof)
+    ClockPlugin.widgets["clock"]({"seconds": False}).render(v, c, prof)
+    assert "PM" in "".join(g.text_lines()) or "PM" in "\n".join(g.text_lines())
+
+
+def test_clock_widget_12h_golden():
+    from tests.plugins.harness import check_golden
+    for h, m in ((9, 59), (10, 0)):
+        v = view(facts=clock_facts(_at(h, m, 7), "UTC", "12h"))
+        check_golden(f"clock_12h_{h:02d}{m:02d}_secs", ClockPlugin.widgets["clock"]({}), v)
+        check_golden(f"clock_12h_{h:02d}{m:02d}", ClockPlugin.widgets["clock"]({"seconds": False}), v)
+
+
 # ---- selftest scenario ---------------------------------------------------------
 
 SCN = {

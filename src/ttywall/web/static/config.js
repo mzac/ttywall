@@ -880,13 +880,13 @@
   }
   if (gf) {
     var g = attrJson(gf, 'doc') || {};
-    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays;
+    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-time_format').value = g.time_format || '';
     ['session_idle_days', 'session_absolute_days'].forEach(function (k) { $('g-' + k).value = g[k] == null ? '' : g[k]; });
     lockAll(gf);
     gf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var out = JSON.parse(JSON.stringify(g));
-      ['instance', 'timezone'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
+      ['instance', 'timezone', 'time_format'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
       if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
       ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });
       var p = Object.keys(out).length ? api('PUT', 'settings/general', { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });

@@ -598,6 +598,7 @@ class ViewerRegistry:
                     page_count=len(pages),
                     now=float(int(now)),
                     timezone=self.config.timezone,
+                    time_format=self.config.time_format,
                     connected_since=v.connected_since or None,
                     screen_on=v.screen_on,
                     rotating=v.rotating,

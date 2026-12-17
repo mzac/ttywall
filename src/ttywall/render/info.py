@@ -15,6 +15,7 @@ class HeaderInfo:
     page_count: int
     now: float  # epoch seconds (the viewer registry's clock)
     timezone: str = "UTC"  # IANA name, for the clock in the header
+    time_format: str = "24h"  # general.time_format: the header clock and the footer's times, 24h | 12h
     connected_since: float | None = None  # epoch; None if unknown
     screen_on: bool = True
     rotating: bool = False

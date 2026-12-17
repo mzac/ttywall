@@ -163,6 +163,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "additionalProperties": False,
             "properties": {
                 "timezone": {"type": "string"},
+                "time_format": {"type": "string", "enum": ["24h", "12h"]},
                 "instance": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$"},
                 # displays may use plain http/ws (off by default: the API key would travel in clear)
                 "allow_plaintext_displays": {"type": "boolean"},
@@ -533,6 +534,7 @@ class Config:
     session_idle_timeout: float = 7 * 86400.0  # general.session_idle_days (seconds here)
     session_absolute_timeout: float = 30 * 86400.0  # general.session_absolute_days
     timezone: str = "UTC"
+    time_format: str = "24h"  # general.time_format: header clock and footer times, 24h | 12h
     theme: str = "dark16"
     max_viewers: int = 8
     state_file: str | None = None
@@ -667,6 +669,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         http_host=http_host,
         http_port=http_port,
         timezone=(data.get("general") or {}).get("timezone") or fallback_timezone(data),
+        time_format=(data.get("general") or {}).get("time_format") or "24h",
         theme=server.get("theme", "dark16"),
         max_viewers=server.get("max_viewers", 8),
         state_file=server.get("state_file"),

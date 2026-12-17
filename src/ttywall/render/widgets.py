@@ -450,18 +450,23 @@ def _tz(name: str) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
-def format_clock(now: float, timezone: str) -> tuple[str, str]:
-    """(date, time) strings in ``timezone``: 'Wed 2026-12-16', '14:32:07'."""
+def format_clock(now: float, timezone: str, time_format: str = "24h") -> tuple[str, str]:
+    """(date, time) strings in ``timezone``: 'Wed 2026-12-16', '14:32:07' (``12h``: '2:32:07 PM', no locale)."""
     from datetime import datetime
 
     dt = datetime.fromtimestamp(now, _tz(timezone))
+    if time_format == "12h":
+        return dt.strftime("%a %Y-%m-%d"), f"{dt.hour % 12 or 12}{dt.strftime(':%M:%S')} {'AM' if dt.hour < 12 else 'PM'}"
     return dt.strftime("%a %Y-%m-%d"), dt.strftime("%H:%M:%S")
 
 
-def format_hhmm(epoch: float, timezone: str) -> str:
+def format_hhmm(epoch: float, timezone: str, time_format: str = "24h") -> str:
     from datetime import datetime
 
-    return datetime.fromtimestamp(epoch, _tz(timezone)).strftime("%H:%M")
+    dt = datetime.fromtimestamp(epoch, _tz(timezone))
+    if time_format == "12h":
+        return f"{dt.hour % 12 or 12}{dt.strftime(':%M')} {'AM' if dt.hour < 12 else 'PM'}"
+    return dt.strftime("%H:%M")
 
 
 def _ok_count(store: Store) -> int:
@@ -487,7 +492,7 @@ def draw_header(
     canvas.fill(0, 0, w, 1, " ", fg, bg, bold)
     c = store.counts()
     left = f" TTYWALL  page {info.page_index + 1}/{info.page_count} {info.page_name.upper()}"
-    date, clock = format_clock(info.now, info.timezone)
+    date, clock = format_clock(info.now, info.timezone, info.time_format)
     mid = f"{date}   {clock}"
     right_full = f"CRIT {c['crit']}   WARN {c['warn']}   UNKNOWN {c['unknown']}   ACKED {c['acked']}   OK {_ok_count(store)} "
     right_mid = f"CRIT {c['crit']}  WARN {c['warn']}  UNK {c['unknown']}  ACK {c['acked']} "
@@ -559,7 +564,7 @@ def draw_footer(
     parts.append("flash on" if store.flashing_enabled else "flash off")
     until = store.muted_until
     if store.is_muted and until:
-        parts.append("MUTED until " + format_hhmm(until, info.timezone))
+        parts.append("MUTED until " + format_hhmm(until, info.timezone, info.time_format))
     ids = store.source_ids()
     fresh = sum(1 for s in ids if store.view(s).status.state is SourceState.FRESH)
     parts.append(f"sources {fresh}/{len(ids)} fresh")

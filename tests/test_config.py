@@ -177,3 +177,20 @@ def test_durations_and_listen():
     assert parse_listen("host", 5) == ("host", 5)
     with pytest.raises(ConfigError):
         parse_listen("h:abc", 1)
+
+
+def test_general_time_format():
+    assert build_config({}).time_format == "24h"
+    assert build_config({"general": {"time_format": "12h"}}).time_format == "12h"
+    with pytest.raises(Exception):
+        build_config({"general": {"time_format": "13h"}})
+
+
+def test_header_clock_12h():
+    from ttywall.render import widgets as W
+    t = 1_800_000_000.0  # 2027-01-15 08:00:00 UTC
+    assert W.format_clock(t, "UTC")[1] == "08:00:00" and W.format_clock(t, "UTC", "12h")[1] == "8:00:00 AM"
+    assert W.format_clock(t + 4 * 3600, "UTC", "12h")[1] == "12:00:00 PM"
+    assert W.format_clock(t + 16 * 3600 - 1, "UTC", "12h")[1] == "11:59:59 PM"
+    assert W.format_clock(t + 16 * 3600, "UTC", "12h")[1] == "12:00:00 AM"
+    assert W.format_hhmm(t + 13 * 3600, "UTC", "12h") == "9:00 PM" and W.format_hhmm(t, "UTC") == "08:00"
