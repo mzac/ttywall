@@ -326,3 +326,100 @@ def test_hello_of_the_graphics_object(tt, tmp_path):
     gfx, *_ = make_display(tt, tmp_path, 64, 48)
     assert gfx.hello() == {"w": 64, "h": 48, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1, 2],
                            "fps": 20.0}
+
+
+GUARD_CHILD = r"""
+import importlib.machinery, importlib.util, os, signal, sys, time
+loader = importlib.machinery.SourceFileLoader("ttywall_tty", sys.argv[1])
+spec = importlib.util.spec_from_loader("ttywall_tty", loader)
+tt = importlib.util.module_from_spec(spec)
+sys.modules["ttywall_tty"] = tt
+loader.exec_module(tt)
+fd = os.open(sys.argv[2], os.O_WRONLY | os.O_APPEND)
+g = tt.Guard(fd)
+print(g.pid, flush=True)
+if sys.argv[3] == "kill":
+    os.kill(os.getpid(), signal.SIGKILL)       # no cleanup at all: the guard must act
+g.release()                                    # a clean exit: the guard leaves the console alone
+"""
+
+
+@pytest.mark.parametrize("how", ["kill", "clean"])
+def test_guard_restores_the_console_after_kill_9(tt, tmp_path, how):
+    """kill -9 of the client in graphics mode must not leave a frozen picture: the Guard child sets KD_TEXT (a
+    regular file stands in for the tty here, so the ioctl fails and only the message shows) and says so."""
+    import os
+    import subprocess
+    import sys
+    import time
+    from tests.client.conftest import PATH
+
+    out = tmp_path / "tty"
+    out.write_bytes(b"")
+    script = tmp_path / "child.py"
+    script.write_text(GUARD_CHILD)
+    p = subprocess.run([sys.executable, str(script), str(PATH), str(out), how], capture_output=True, timeout=30)
+    guard_pid = int(p.stdout.split()[0])
+    for _ in range(100):                       # the guard is reparented; wait until it has gone
+        try:
+            os.kill(guard_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the guard did not exit")
+    if how == "kill":
+        assert p.returncode == -9
+        assert b"stopped unexpectedly" in out.read_bytes() and out.read_bytes().startswith(b"\x1b[0m\x1b[2J")
+    else:
+        assert p.returncode == 0 and out.read_bytes() == b""
+
+
+async def test_vt_switching_is_handed_to_the_client(tt):
+    """The kernel ignores VT switches away from a KD_GRAPHICS VT in VT_AUTO mode (chvt hangs): the client takes
+    VT_PROCESS mode, goes back to text when asked to release, then allows the switch; a key picture follows later."""
+    import asyncio
+    import os
+    import signal
+
+    calls = []
+
+    def ioctl(fd, req, arg=0):
+        calls.append((req, arg))
+
+    vt = tt.Vt(-1, "tty7", ioctl=ioctl)
+    loop = asyncio.get_running_loop()
+    events = []
+    vt.watch(loop, lambda: (events.append("release"), vt.restore()), lambda: events.append("acquire"))
+    assert calls[-1] == (tt.VT_SETMODE, tt.VT_MODE.pack(tt.VT_PROCESS, 0, signal.SIGUSR1, signal.SIGUSR2, 0))
+    vt.enter()
+    calls.clear()
+    os.kill(os.getpid(), signal.SIGUSR1)
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if calls:
+            break
+    assert events == ["release"] and calls == [(tt.KDSETMODE, tt.KD_TEXT), (tt.VT_RELDISP, 1)]  # text first, then allow
+    calls.clear()
+    os.kill(os.getpid(), signal.SIGUSR2)
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if calls:
+            break
+    assert events == ["release", "acquire"] and calls == [(tt.VT_RELDISP, tt.VT_ACKACQ)]
+    calls.clear()
+    vt.unwatch()
+    vt.unwatch()
+    assert calls == [(tt.VT_SETMODE, tt.VT_MODE.pack(tt.VT_AUTO, 0, 0, 0, 0))]
+
+
+async def test_client_leaves_graphics_on_release_and_asks_for_a_key_picture(tt, tmp_path):
+    gfx, *_ = make_display(tt, tmp_path, 64, 48)
+    c = tt.Client(tt.Settings(server="https://192.0.2.1:8443"), tt.NullTty(), graphics=lambda: (gfx, ""))
+    c.setup_graphics()
+    gfx.on = True
+    gfx.vt.enter()
+    c._vt_release()
+    assert not gfx.drawing and gfx.r_pending and gfx.need_key
+    c._vt_acquire()
+    assert gfx.poll(True) is True

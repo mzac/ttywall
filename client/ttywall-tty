@@ -1311,6 +1311,8 @@ class NullTty:
 
 FBIOGET_VSCREENINFO, FBIOGET_FSCREENINFO = 0x4600, 0x4602
 KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
+VT_SETMODE, VT_RELDISP, VT_AUTO, VT_PROCESS, VT_ACKACQ = 0x5602, 0x5605, 0, 1, 2
+VT_MODE = struct.Struct("@bbhhh")       # mode, waitv, relsig, acqsig, frsig
 FB_VISUAL_TRUECOLOR, FB_VISUAL_DIRECTCOLOR = 2, 4
 FB_FIX = struct.Struct("@16sLIIIIHHHI")  # id, smem_start, smem_len, type, type_aux, visual, x/y/ywrap step, line_length
 P_HDR = struct.Struct("<IBBH")           # seq, flags, enc, nrect
@@ -1449,6 +1451,118 @@ class Vt:
         except OSError:
             return True  # cannot tell: draw
 
+    # The kernel ignores every VT switch away from a VT in KD_GRAPHICS under VT_AUTO (chvt and Ctrl+Alt+Fn would
+    # hang while a picture shows). So while graphics may be used the VT is in VT_PROCESS mode: the kernel asks with
+    # SIGUSR1 before it switches away (we go back to text and allow it) and says SIGUSR2 when we are on screen again.
+    # If this process dies, the kernel resets the VT (VT_AUTO, KD_TEXT) at the next switch.
+    watching = False
+
+    def watch(self, loop: asyncio.AbstractEventLoop, on_release: Callable[[], None],
+              on_acquire: Callable[[], None]) -> None:
+        def release() -> None:
+            try:
+                on_release()
+            finally:
+                try:
+                    self._ioctl(self.fd, VT_RELDISP, 1)
+                except OSError as e:
+                    sys.stderr.write(f"VT_RELDISP failed: {e.strerror or e}\n")
+
+        def acquire() -> None:
+            try:
+                self._ioctl(self.fd, VT_RELDISP, VT_ACKACQ)
+            except OSError:
+                pass
+            on_acquire()
+
+        loop.add_signal_handler(signal.SIGUSR1, release)
+        loop.add_signal_handler(signal.SIGUSR2, acquire)
+        try:
+            self._ioctl(self.fd, VT_SETMODE, VT_MODE.pack(VT_PROCESS, 0, signal.SIGUSR1, signal.SIGUSR2, 0))
+        except OSError:
+            loop.remove_signal_handler(signal.SIGUSR1)
+            loop.remove_signal_handler(signal.SIGUSR2)
+            raise
+        self._loop = loop
+        self.watching = True
+
+    def unwatch(self) -> None:
+        if not self.watching:
+            return
+        self.watching = False
+        try:
+            self._ioctl(self.fd, VT_SETMODE, VT_MODE.pack(VT_AUTO, 0, 0, 0, 0))
+        except OSError as e:
+            sys.stderr.write(f"VT_SETMODE failed: {e.strerror or e}\n")
+        for sig in (signal.SIGUSR1, signal.SIGUSR2):
+            try:
+                self._loop.remove_signal_handler(sig)
+            except (RuntimeError, ValueError):
+                pass
+
+
+class Guard:
+    """A small child process that puts the console back in text mode when this process dies without cleaning up
+    (``kill -9``, the OOM killer): otherwise the VT would stay in ``KD_GRAPHICS`` with the last picture frozen on
+    it, a happy screen nobody updates. The child holds the read end of a pipe; ``release()`` (a clean exit) writes
+    ``q`` first. EOF without ``q`` -> ``KD_TEXT``, the screen cleared and one line saying the client stopped.
+    Under the systemd service ``TTYReset=yes`` does the same; the guard covers runs outside it."""
+
+    MESSAGE = (b"\x1b[0m\x1b[2J\x1b[3;3Hthe ttywall display client stopped unexpectedly "
+               b"(nothing on this screen is current)")
+
+    def __init__(self, tty_fd: int, ioctl: Callable[..., Any] = fcntl.ioctl) -> None:
+        r, w = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # the child: only os.* calls, never the parent's event loop
+            try:
+                for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    signal.signal(sig, signal.SIG_IGN)
+                try:
+                    os.closerange(0, tty_fd)
+                    os.closerange(tty_fd + 1, r)
+                    os.closerange(r + 1, 65536)  # sockets and the framebuffer: they must close with the parent
+                except OSError:
+                    pass
+                got = b""
+                while True:
+                    try:
+                        b = os.read(r, 16)
+                    except InterruptedError:
+                        continue
+                    if not b:
+                        break
+                    got += b
+                if b"q" not in got:
+                    for req, arg in ((VT_SETMODE, VT_MODE.pack(VT_AUTO, 0, 0, 0, 0)), (KDSETMODE, KD_TEXT)):
+                        try:
+                            ioctl(tty_fd, req, arg)
+                        except OSError:
+                            pass
+                    try:
+                        os.write(tty_fd, self.MESSAGE)
+                    except OSError:
+                        pass
+            finally:
+                os._exit(0)
+        os.close(r)
+        self.pid, self._w = pid, w
+
+    def release(self) -> None:
+        """Clean exit: the child goes away without touching the console."""
+        if self._w < 0:
+            return
+        try:
+            os.write(self._w, b"q")
+        except OSError:
+            pass
+        os.close(self._w)
+        self._w = -1
+        try:
+            os.waitpid(self.pid, 0)
+        except (ChildProcessError, OSError):
+            pass
+
 
 class Graphics:
     """The display side of a graphics page (docs/wire.md section 5): validates ``G`` and ``P``, owns the mode of
@@ -1464,6 +1578,7 @@ class Graphics:
         self.hold = False      # a local screen (identify) is showing: no pictures
         self.frames = 0
         self.error = ""
+        self.guard: Guard | None = None
 
     @property
     def drawing(self) -> bool:
@@ -1483,11 +1598,17 @@ class Graphics:
 
     def close(self) -> None:
         self.on = False
+        unwatch = getattr(self.vt, "unwatch", None)
+        if unwatch is not None:
+            unwatch()
         self.vt.restore()
         try:
             self.fb.close()
         except (OSError, ValueError):
             pass
+        if self.guard is not None:
+            self.guard.release()
+            self.guard = None
 
     def on_g(self, payload: bytes) -> None:
         try:
@@ -1596,7 +1717,12 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
         fb = Fb(s.framebuffer)
     except (OSError, ValueError, KeyError) as e:
         return None, f"no usable framebuffer {s.framebuffer}: {getattr(e, 'strerror', None) or e}"[:100]
-    return Graphics(fb, vt, s.graphics_fps), ""
+    g = Graphics(fb, vt, s.graphics_fps)
+    try:
+        g.guard = Guard(tty.fd)
+    except OSError as e:  # no fork: systemd's TTYReset still restores the console under the service
+        sys.stderr.write(f"no console guard: {e.strerror or e}\n")
+    return g, ""
 
 
 # ---------------------------------------------------------------- the client
@@ -2266,6 +2392,26 @@ class Client:
             if why:
                 self.gfx_error = why
                 sys.stderr.write(f"graphics not available: {why}\n")
+            watch = getattr(self.gfx.vt, "watch", None) if self.gfx is not None else None
+            if watch is not None:
+                try:
+                    watch(asyncio.get_running_loop(), self._vt_release, self._vt_acquire)
+                except (OSError, RuntimeError) as e:
+                    # without VT_PROCESS nobody could switch away from a picture: no graphics then
+                    self.gfx_error = f"cannot take over VT switching: {getattr(e, 'strerror', None) or e}"[:100]
+                    sys.stderr.write(f"graphics not available: {self.gfx_error}\n")
+                    self.close_graphics()
+
+    def _vt_release(self) -> None:
+        """Another VT is about to be shown: text mode now (the kernel then switches), a key picture when we are back."""
+        g = self.gfx
+        if g is not None:
+            self.leave_graphics()
+            if g.on:
+                g.r_pending = True
+
+    def _vt_acquire(self) -> None:
+        self._status_now.set()  # the session loop polls: R is sent and a key picture follows
 
     async def shutdown(self) -> None:
         self.stop.set()
@@ -2310,7 +2456,7 @@ async def amain(s: Settings) -> int:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
-    atexit.register(lambda: client.gfx and client.gfx.vt.restore())  # whatever ends the process: KD_TEXT
+    atexit.register(client.close_graphics)  # whatever ends the process: KD_TEXT (kill -9: the Guard child)
     task = asyncio.ensure_future(client.run())
     drain = asyncio.ensure_future(_drain_loop(tty, client))
     try:

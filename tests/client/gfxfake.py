@@ -5,14 +5,19 @@ import struct
 from pathlib import Path
 
 KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
+VT_SETMODE, VT_RELDISP = 0x5602, 0x5605
 
 
 class FakeVt:
     def __init__(self):
         self.log: list[str] = []
+        self.vt_log: list = []  # VT_SETMODE / VT_RELDISP (switching, see Vt.watch)
         self.fail = False
 
     def ioctl(self, fd, req, arg=0):
+        if req in (VT_SETMODE, VT_RELDISP):
+            self.vt_log.append((req, arg))
+            return
         assert req == KDSETMODE
         if self.fail:
             raise OSError(5, "I/O error")

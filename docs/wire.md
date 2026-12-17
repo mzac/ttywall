@@ -400,8 +400,14 @@ reopens the window with a key picture. The rate follows the measured render time
   failure, means no `gfx` capability (and `gfx_error`).
 - Always `KD_TEXT` at start, and after every exit path: `G off`, watchdog (10 s without a frame), identify, screen off,
   font, protocol error, any exception, SIGTERM/SIGINT/SIGHUP and `atexit`. The client's own screens (pairing,
-  DISCONNECTED, identify, key revoked) are always text. After `kill -9` the service manager's `TTYReset=yes`
-  restores the text mode.
+  DISCONNECTED, identify, key revoked) are always text. After `kill -9` a small guard child (forked when graphics
+  is set up, holding one end of a pipe) sets `VT_AUTO` + `KD_TEXT` and writes one line saying the client stopped; under
+  the service `TTYReset=yes` does the same.
+- VT switching: the kernel ignores every switch away from a VT in `KD_GRAPHICS` under `VT_AUTO` (`chvt` and
+  Ctrl+Alt+Fn would hang while a picture shows). While graphics is set up the client holds its VT in `VT_PROCESS`
+  mode (`VT_SETMODE`, release `SIGUSR1`, acquire `SIGUSR2`): on release it returns to `KD_TEXT` and allows the switch
+  (`VT_RELDISP 1`), on acquire it acknowledges and sends `R`, so a key picture follows. A client that cannot set
+  `VT_PROCESS` offers no `gfx`.
 - Before each picture check `/sys/class/tty/tty0/active`: when the client's VT is not on screen it does not write
   (it still acknowledges), and sends `R` when the VT is active again.
 - A write error on the framebuffer ends graphics for this run: text, `gfx_error` in the next hello, no `gfx`

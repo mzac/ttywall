@@ -89,7 +89,9 @@ select "Display mode", or for now only in Displays > Settings > "Right now" (the
 
 The console is only in graphics while a graphics page is shown. On a page change the server first sends the next text
 page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
-returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted.
+returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted
+(even `kill -9`: a small guard process puts the console back in text mode and says the client stopped). Switching
+consoles (`chvt`, Ctrl+Alt+Fn) works while a picture shows; the picture comes back when you return.
 
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
