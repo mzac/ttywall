@@ -247,7 +247,7 @@
       var cancel = el('button', { type: 'button', text: 'Cancel' });
       var m = M.open({ title: 'Choose: ' + title, body: body, footer: foot, wide: true, dirty: function () { return false; }, focus: q });
       if (multi) {
-        var vis1 = el('button', { type: 'button', text: 'Select shown' }), none = el('button', { type: 'button', text: 'Clear all' });
+        var vis1 = el('button', { type: 'button', text: 'Select all matching' }), none = el('button', { type: 'button', text: 'Clear all' });
         vis1.addEventListener('click', function () { visibleOpts().forEach(function (o) { if (!chosen[o.value]) { chosen[o.value] = true; order.push(o.value); } }); render(); });
         none.addEventListener('click', function () { setVals([]); render(); });
         foot.appendChild(vis1); foot.appendChild(none);

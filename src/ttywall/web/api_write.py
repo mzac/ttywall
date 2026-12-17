@@ -530,6 +530,8 @@ async def plugin_choices(request: web.Request) -> web.Response:
     try:
         try:
             raw = await asyncio.wait_for(plugin.choices(c, field), TEST_TIMEOUT)
+            if not isinstance(raw, (list, tuple)):
+                raise TypeError("choices() must return a list")
         except NotImplementedError:
             raise ApiError(404, "not_found", "this source type has no such list") from None
         except asyncio.TimeoutError:
@@ -543,7 +545,7 @@ async def plugin_choices(request: web.Request) -> web.Response:
                            redact_text(f"{type(e).__name__}: {e}", secret_values).rstrip(": ")[:300]) from None
     finally:
         await sessions.close()
-    out = [x for x in (_clean_choice(r) for r in list(raw)[:CHOICES_MAX]) if x]
+    out = [x for x in (_clean_choice(r) for r in raw[:CHOICES_MAX]) if x]
     _audit(ctx, request, "source_choices", f"{pid}/{field}")
     return web.json_response({"choices": out, "truncated": len(raw) > CHOICES_MAX})
 

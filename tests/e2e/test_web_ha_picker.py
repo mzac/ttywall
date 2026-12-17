@@ -109,6 +109,12 @@ def test_pick_entities_labels_and_weather(server, fake_ha):
             pg.click("tr[data-id=hapick] button[data-act=edit]")
             pg.wait_for_selector("#f-entities")
             assert pg.input_value("#f-entities").split("\n")[1] == "sensor.office_humidity"
+            # a phone: the stored token is used (no typed one), the picker fits the width
+            pg.set_viewport_size({"width": 390, "height": 844})
+            pg.click("button[data-choices=entities]")
+            pg.wait_for_selector(".pick-list input[value='sensor.office_humidity']:checked")
+            assert pg.evaluate("document.querySelector('.modal-backdrop:last-of-type').scrollWidth <= window.innerWidth")
+            shot(pg, "ha-picker-phone")
             assert ha.violations == []
         finally:
             br.close()

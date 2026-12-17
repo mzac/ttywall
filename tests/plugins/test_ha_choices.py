@@ -93,3 +93,29 @@ async def test_endpoint_is_admin_only(wenv, ha):
     finally:
         await vc.close()
     assert ha.connections == 0
+
+
+async def test_endpoint_stored_source_uses_its_secret_only_for_same_type(wenv, ha):
+    e = wenv
+    st, _ = await call(e, "post", "plugins", {"id": "hastored", "type": "homeassistant", "config": {"url": ha.url},
+                                              "secrets": {"token": TOKEN}})
+    assert st in (200, 201)
+    # the saved form without a typed token: the stored one is used, and never returned
+    st, b = await call(e, "post", "plugins/hastored/choices",
+                       {"type": "homeassistant", "field": "labels", "config": {"url": ha.url}})
+    assert st == 200 and TOKEN not in b
+    assert {c["value"] for c in json.loads(b)["choices"]} >= {"ttywall"}
+    before = e.settings.get_object("plugins", "hastored").doc
+    st, b = await call(e, "post", "plugins/hastored/choices",
+                       {"type": "homeassistant", "field": "entities", "config": {"url": ha.url}})
+    assert st == 200 and e.settings.get_object("plugins", "hastored").doc == before  # nothing changed
+
+
+async def test_endpoint_bad_plugin_answer_is_502(wenv, ha, monkeypatch):
+    async def bad(self, ctx, field):
+        return None
+
+    monkeypatch.setattr(HomeAssistantPlugin, "choices", bad)
+    body = {"type": "homeassistant", "field": "entities", "config": {"url": ha.url}, "secrets": {"token": TOKEN}}
+    st, b = await call(wenv, "post", "plugins/new2/choices", body)
+    assert st == 502 and TOKEN not in b
