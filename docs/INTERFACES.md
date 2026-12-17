@@ -594,7 +594,7 @@ does not force a change); deleting a user deletes its sessions and tokens. `GET 
 role allows now (a viewer's caps it at read+control) and stops working while the user is disabled; tokens from the CLI
 have no owner. CLI: `ttywall tokens create <name> [--scope S] [--expires-days N]` (prints
 the token once), `list`, `revoke <id|name>`. Viewer keys: `POST /viewer-keys` `{name, public_key}` (validated with asyncssh, answers the
-fingerprint), `GET` never returns the key text. The Users page (`templates/users.html`, `static/users.js`) uses these routes.
+fingerprint), `GET` never returns the key text. The "Users and access" tab of Settings (`templates/settings.html`, `static/users.js`; `/users` redirects there) uses these routes.
 
 **First run (14.2).** `AuthService.bootstrap()`: no user -> `admin` (password from `TTYWALL_ADMIN_PASSWORD[_FILE]`, else
 `admin` with `must_change` and the `meta.default_admin_pending` row). While pending (`auth.setup_pending`): the login page
@@ -751,7 +751,7 @@ Revisit if a write is ever seen to take long on slow storage.
   HMAC of the user id under a per-process key). `bootstrap()` creates no `admin`/`admin` in app mode unless
   `TTYWALL_ADMIN_PASSWORD[_FILE]` is set. `cross_site_reason()` skips the `Origin` comparison for ingress requests;
   responses to ingress requests omit `frame-ancestors` and `X-Frame-Options`.
-- `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users page has a form for it.
+- `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users and access tab of Settings has a form for it.
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
   `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.
 - Packaging: `Dockerfile` has no `USER`; `compose.yml` (named volume, `user: 10001:10001`, ports on 127.0.0.1);

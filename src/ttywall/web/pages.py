@@ -33,7 +33,7 @@ STATIC = Path(__file__).parent / "static"
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("sources", "Sources", "admin"),
        ("displays", "Displays", "admin"), ("dashboards", "Dashboards", "admin"), ("themes", "Themes", "admin"),
        ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
-       ("settings", "Settings", "admin"), ("users", "Users", "admin"), ("history", "History", "admin"),
+       ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
 
 
@@ -303,7 +303,8 @@ async def settings_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def users_page(request: web.Request) -> web.Response:
-    return render(request, "users.html", title="Users", page="users")
+    """Users moved into Settings (tab "Users and access"); old links still work."""
+    raise web.HTTPFound("settings#users")
 
 
 @require("admin")

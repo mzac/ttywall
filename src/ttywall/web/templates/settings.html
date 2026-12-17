@@ -10,6 +10,7 @@
 <a href="#backup" role="tab" id="tabl-backup" aria-controls="tab-backup" data-tab="backup">Backup and restore</a>
 <a href="#import-export" role="tab" id="tabl-import-export" aria-controls="tab-import-export" data-tab="import-export">Import and export</a>
 <a href="#mqtt" role="tab" id="tabl-mqtt" aria-controls="tab-mqtt" data-tab="mqtt">MQTT</a>
+<a href="#users" role="tab" id="tabl-users" aria-controls="tab-users" data-tab="users">Users and access</a>
 </nav>
 
 <section id="tab-general" data-tabpanel="general" role="tabpanel" aria-labelledby="tabl-general">
@@ -84,6 +85,38 @@
 {% if ask_password %}<label>Your password <input id="restore-password" type="password" autocomplete="current-password"></label>{% endif %}
 <p><button type="button" id="restore-check">Check the file</button> <button type="button" id="restore-go"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Restore</button></p>
 <pre class="doc" id="restore-result" hidden></pre>
+</section>
+
+<section id="tab-users" data-tabpanel="users" role="tabpanel" aria-labelledby="tabl-users">
+<div class="subsection">
+  <h2>Users</h2>
+  <p><button type="button" id="user-add">Add a local user</button></p>
+  <table id="users-table"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<div class="subsection">
+  <h2>Active sessions</h2>
+  <table id="sessions-table"><thead><tr><th>User</th><th>Address</th><th>Started</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<div class="subsection">
+  <h2>API tokens</h2>
+  <p class="muted">Tokens are sent as <code>Authorization: Bearer ...</code>. Scope <code>read</code> changes nothing, <code>control</code> adds acknowledge, mute and display commands, <code>admin</code> everything. A token is shown once.</p>
+  <p><button type="button" id="token-add">Create a token</button></p>
+  <table id="tokens-table"><thead><tr><th>Name</th><th>Prefix</th><th>Scope</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<div class="subsection">
+  <h2>SSH viewer keys</h2>
+  <p class="muted" id="vk-note">Public keys allowed to watch the dashboard over SSH (the optional viewer, off unless <code>server.ssh.listen</code> is set).</p>
+  <p><button type="button" id="vk-add">Add a viewer key</button></p>
+  <table id="vk-table"><thead><tr><th>Name</th><th>Type</th><th>Fingerprint</th><th>Added</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+
+<div id="user-box" hidden><h2>Add a local user</h2>
+  <form id="user-form" novalidate>
+    <label>Name <input id="nu-name" autocomplete="off" required maxlength="64"></label>
+    <label>Password (at least 10 characters) <input id="nu-password" type="password" autocomplete="new-password" required minlength="10"></label>
+    <label>Role <select id="nu-role" aria-label="role"><option>viewer</option><option>admin</option></select></label>
+    <p class="modal-actions"><button type="button" id="user-cancel">Cancel</button> <button type="submit" class="primary">Add user</button></p>
+  </form></div>
 </section>
 
 {% endblock %}

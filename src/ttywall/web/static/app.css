@@ -214,3 +214,4 @@ body.view main { max-width:none; padding:.4rem; }
 /* line-height 1.15: box-drawing glyphs touch, so borders are solid lines instead of dashes */
 /* the Open link sits in a row of button.act buttons: same size and spacing */
 td a.button { padding:.1rem .5rem; margin:.1rem; font-size:inherit; line-height:inherit; vertical-align:baseline; }
+.subsection { margin-bottom:1.75rem; }

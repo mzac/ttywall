@@ -1,7 +1,7 @@
 // Users page: users, sessions, API tokens, SSH viewer keys. No framework; text goes through textContent only.
 (function () {
   'use strict';
-  if (document.body.dataset.page !== 'users') return;
+  if (!document.getElementById('users-table')) return;  // the Users tab of Settings
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   function $(id) { return document.getElementById(id); }
   function ts(v) { return v == null ? '-' : new Date(v * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; }
