@@ -1,6 +1,71 @@
 # ttywall architecture
 
-Design document for ttywall, a text-mode wall/desk status display. Items marked **VERIFY** are checked by a PoC milestone. References like "Q1" point to open questions tracked outside this document.
+Design document for ttywall, a text-mode wall/desk status display. Items marked **VERIFY** have not been tested
+yet and are checked by a milestone (section 9).
+
+Reading order: section 0 (decisions), 3 (design), 13-17 (web interface, authentication, API, persistence,
+dashboards), 9 (milestones) and 18 (what changes in the code that exists today).
+
+---
+
+## 0. Decisions and scope
+
+### 0.1 What is being built
+
+A small Linux device (a Raspberry Pi, a mini PC, an old laptop) drives a monitor and shows a full-screen TEXT
+dashboard of a home lab on its console: monitoring systems, network, Kubernetes, Home Assistant and so on. When
+something is wrong, the box around that section flashes; for critical problems the whole screen border flashes.
+All collecting and rendering happens in ONE server container. The display device only writes the bytes it
+receives to its console. It has no keyboard, mouse or touch. Everything is configured in the server's web
+interface; day-to-day control (screen on/off, page, acknowledge, mute) is also available as Home Assistant
+entities through MQTT discovery.
+
+### 0.2 Decisions
+
+"By": O = decided by the project owner; R = recommendation of this document, to be confirmed.
+
+| # | By | Decision |
+|---|---|---|
+| D1 | O | Public project, written from scratch, plugin-based. |
+| D2 | O | No browser or web rendering for the dashboard itself: it is always terminal cells. The web interface configures and controls; where it shows a display, it mirrors that display's text. |
+| D3 | O | All work happens in the server container; near-zero load on the display device. (Amended by D14: the server is no longer assumed to be in a Kubernetes cluster.) |
+| D4 | O | The display device is non-interactive: on boot its console shows the dashboard by itself. |
+| D5 | O | First sources: Kubernetes + Talos, Icinga + LibreNMS, UniFi + Tailscale, Home Assistant. Then the common home-lab services of 1.3. |
+| D6 | O | Control via Home Assistant MQTT discovery. |
+| D7 | O | Reference display device: Raspberry Pi 4 with Raspberry Pi OS Lite 64-bit. (Extended by D16.) |
+| D8 | O | The owner's private tool is not a code or design source. A plugin for it may exist privately, outside this repository. |
+| D9 | O | Near-realtime; only what changed is redrawn. |
+| D10 | O | Name: `ttywall`. |
+| D11 | O | Python 3.13, asyncio, own renderer. (Its second half, "SSH as the transport", is replaced by D15.) |
+| D12 | O | Alert behaviour (which severities flash, until acknowledged or calming to solid, whole-screen signal, acknowledge lifetime, mute length, per-source overrides) is configured in the web interface. |
+| D13 | O | Presence logic and "a critical problem wakes the screen" belong in Home Assistant automations, not in ttywall. (Amended by D22: time schedules are now built in.) |
+| D14 | O | **Three ways to run the server, one image:** Home Assistant app (formerly "add-on"), plain Docker container, Kubernetes. Architectures: amd64 and aarch64. |
+| D15 | O+R | **Display clients authenticate with an API key, one per display, over an API**, not with SSH keys placed in the server's configuration (O). The transport is a WebSocket over HTTP(S) on the server's web port (R, section 2.2). SSH remains only as an optional pty viewer for humans (R). |
+| D16 | O+R | **Display devices are generic:** any Linux box with a console and Python 3. The client is one stdlib-only Python file, installed and configured by **one downloadable script** (O, section 4.1). A new display is enrolled by a **pairing code** shown on its screen and approved in the web interface (R); creating a key by hand and pasting it is the alternative. |
+| D17 | O | **The web interface is where ttywall is configured**, and it requires a login: local users, first-run setup, optional OIDC or trusted reverse-proxy header, and Home Assistant's own sign-in when it runs as an app. |
+| D18 | O+R | **Settings are edited in the web interface and persisted** (O) in one SQLite file in `/data` (R). The YAML file becomes optional: whatever it declares is applied at start and locked in the web interface, so declarative (GitOps) set-ups keep working (R, section 3.5). |
+| D19 | O+R | **Credentials entered in the web interface are encrypted at rest**, write-only (never shown back), and never appear in logs, state, metrics or unencrypted backups. |
+| D20 | O | **Backup and restore** of the server's settings: download/upload, scheduled copies on the data volume, and Home Assistant backups. |
+| D21 | O | **Several dashboards**, one assigned per display; page rotation; colour themes; console font and size chosen on the server and applied by the client; schedules. |
+| D22 | O+R | **Time schedules are built into ttywall** (O; this amends D13). They coexist with Home Assistant and the web interface by one rule: a schedule acts only at its start and end times, and between those the latest command wins, whoever sent it (R, section 17.5). |
+
+### 0.3 Non-goals
+
+- Not an alerting system (no notifications, no escalation), not a time-series store (no history beyond sparkline
+  buffers in memory), not an interactive TUI (no navigation or forms on the display).
+- No web dashboard (D2). The web interface never lays out status boxes in HTML.
+- No remote management of the display device: the server can blank it, change its console font, ask it to
+  identify itself or reconnect, replace its key, and nothing else (section 3.7). It cannot run commands or
+  update the client.
+- No multi-tenant use and no high availability: one replica, one data volume, a handful of users.
+
+### 0.4 State of the code
+
+Built and tested on a development machine: cell-grid renderer and ANSI differ, layout and widgets, state and
+problem model with rules, plugin runtime with the `clock` and `selftest` plugins, embedded SSH server (pty and
+framed modes), the display client over SSH, MQTT discovery and control, HTTP probes/metrics/state, a container
+image, a compose file and a Helm chart. Configuration is one YAML file; displays are SSH public keys in it; there
+is no web interface, no database and no real source plugin yet. Section 18 maps this onto the design below.
 
 ---
 
@@ -15,12 +80,12 @@ Severity vocabulary used below: **crit** (flash until acknowledged), **warn** (c
 
 | Source (plugin) | API / protocol | Auth, least privilege | Realtime | A "problem" is |
 |---|---|---|---|---|
-| Kubernetes (`kubernetes`) | API server list + watch (HTTP streaming, bookmarks); `metrics.k8s.io` for CPU/memory | In-cluster ServiceAccount; ClusterRole with get/list/watch on nodes, pods, events, deployments, statefulsets, daemonsets, jobs, cronjobs, pvc, pdb. NO secrets, NO write verbs, no `pods/exec` | W (changes arrive in under 1 s); metrics P 30 s | Node NotReady / pressure condition / unexpectedly cordoned; pod CrashLoopBackOff, ImagePullBackOff, Pending > 5 min, OOMKilled in the last 15 min; workload with unavailable replicas > 5 min; failed Job; CronJob with no success within 2 periods. Warning events are info. |
+| Kubernetes (`kubernetes`) | API server list + watch (HTTP streaming, bookmarks); `metrics.k8s.io` for CPU/memory | In-cluster ServiceAccount (outside a cluster: a kubeconfig file for an account bound to the same role); ClusterRole with get/list/watch on nodes, pods, events, deployments, statefulsets, daemonsets, jobs, cronjobs, pvc, pdb. NO secrets, NO write verbs, no `pods/exec` | W (changes arrive in under 1 s); metrics P 30 s | Node NotReady / pressure condition / unexpectedly cordoned; pod CrashLoopBackOff, ImagePullBackOff, Pending > 5 min, OOMKilled in the last 15 min; workload with unavailable replicas > 5 min; failed Job; CronJob with no success within 2 periods. Warning events are info. |
 | Talos (`talos`) | Talos API (gRPC over mTLS, port 50000); COSI resources (`machinestatus`, `services`, `members`, `etcdmembers`, `addressstatus`, `volumestatus`, `extensions`) | A Talos ServiceAccount (CRD `talos.dev/v1alpha1`) with role `os:reader`; Talos writes a Secret holding a talosconfig and renews it in place (mount WITHOUT subPath). The cluster's machine config must allow the namespace and role (`KubeTalosAPIAccessConfig`) | W possible (COSI watch); PoC: P 30 s through the `talosctl` binary with a fixed allow-list of read commands | Stage not `running`; a system service unhealthy; etcd member missing, no leader, alarm; node on a different Talos version or install image than the others; system volume > 85 %; API VIP held by nobody. `os:reader` is still sensitive (can read service logs): keep the credential in one container only. |
 | Icinga 2 (`icinga`) | REST API, HTTPS port 5665: `GET /v1/objects/hosts|services` (filter `state != 0`), `GET /v1/status/CIB`, `POST /v1/events` (event stream) | An `ApiUser` with permissions only `objects/query/Host`, `objects/query/Service`, `status/query`, `events/StateChange`, `events/AcknowledgementSet`, `events/AcknowledgementCleared`, `events/DowntimeStarted`, `events/DowntimeRemoved`. Basic auth. Icinga's CA is private: pin its CA certificate, do not disable verification | W (event stream, one long HTTP response, one JSON object per line) + full resync every 5 min | Host DOWN (hard state) = crit; service CRITICAL = crit, WARNING = warn, UNKNOWN = warn. Soft states are info. Acknowledged in Icinga or in a downtime = shown as acknowledged, never flashes. Event stream lost > 60 s = stale. |
 | LibreNMS (`librenms`) | REST API `/api/v0`: `/alerts?state=1`, `/alerts?state=2`, `/devices`, `/ports?columns=...`, `/system` | API token (`X-Auth-Token`) of a dedicated user with the global read role | P 30-60 s (LibreNMS itself polls devices every 5 min; faster buys nothing). Later option: LibreNMS alert transport "API" pushing to a ttywall webhook | Active alert: severity from its rule (critical/warning); device down = crit; alert acknowledged in LibreNMS = acknowledged. Poller not run for > 15 min = warn. |
 | UniFi Network (`unifi`) | Gateway HTTPS: classic `/proxy/network/api/s/<site>/stat/health`, `stat/device`, `stat/sta`; v2 `/proxy/network/v2/api/site/<site>/...`; official Integration API `/proxy/network/integration/v1/...` (smaller) | Local API key in header `X-API-KEY`. A key has the rights of the admin that made it: create a dedicated local admin with the View Only role and make the key as that user. **VERIFY** which paths a view-only key may read (some v2 statistics paths have needed a full admin). Self-signed certificate: pin it | P: `stat/health` 10 s, `stat/device` 30 s, `stat/sta` 60 s. A WebSocket event feed exists (`/proxy/network/wss/s/<site>/events`) but is undocumented and session-cookie based: **VERIFY** with an API key before relying on it. Keep at most 2 requests in flight; the gateway API times out under bursts | WAN down or failed over = crit; adopted device offline = crit (gateway/switch) or warn (AP); device upgrading/provisioning = info; gateway temperature or memory high = warn; WAN loss > 2 % or latency over a threshold for 3 polls = warn. API unreachable only after 180 s of failures (single timeouts are normal). |
-| Tailscale (`tailscale`) | Cloud API `https://api.tailscale.com/api/v2/tailnet/-/devices?fields=all` | OAuth client with read-only device scope (`devices:core:read`; add routes read if route approval is shown); access tokens last 1 h and are refreshed by the plugin. Needs outbound internet from the pod | P 60 s (no stream; webhooks need a public endpoint). Alternative for later: a `tailscaled` sidecar or `tsnet` node and its LocalAPI (`status`, bus watch) = realtime peer state without the cloud API, at the price of one tailnet device | Only for devices the config marks as infrastructure (by tag or name): offline > 5 min = crit; key expiry < 14 d = warn; subnet route advertised but not approved = warn; no primary router for a watched route = crit; client update available = info. Phones and laptops going offline are never problems. |
+| Tailscale (`tailscale`) | Cloud API `https://api.tailscale.com/api/v2/tailnet/-/devices?fields=all` | OAuth client with read-only device scope (`devices:core:read`; add routes read if route approval is shown); access tokens last 1 h and are refreshed by the plugin. Needs outbound internet from the server | P 60 s (no stream; webhooks need a public endpoint). Alternative for later: a `tailscaled` sidecar or `tsnet` node and its LocalAPI (`status`, bus watch) = realtime peer state without the cloud API, at the price of one tailnet device | Only for devices the config marks as infrastructure (by tag or name): offline > 5 min = crit; key expiry < 14 d = warn; subnet route advertised but not approved = warn; no primary router for a watched route = crit; client update available = info. Phones and laptops going offline are never problems. |
 | Home Assistant (`homeassistant`) | WebSocket API `/api/websocket` (`subscribe_entities` or `subscribe_events: state_changed`); registry lists for labels | Long-lived access token of a dedicated NON-admin user. (HA has no practical per-entity read limits: the token can read every state. Treat it as sensitive.) | W (true push, under 100 ms) | Entities are chosen by an HA **label** (for example `ttywall`): labelled entity `unavailable`/`unknown` > 2 min = warn; labelled `binary_sensor` with device class problem/moisture/smoke/gas/safety/tamper `on` = crit; labelled numeric sensor outside thresholds set in the plugin config = warn/crit; battery < 15 % = info. HA's `update.*` entities = info. WebSocket down = stale. |
 
 ### 1.2 Sources worth adding after the PoC (what the first list missed)
@@ -48,7 +113,7 @@ Severity vocabulary used below: **crit** (flash until acknowledged), **warn** (c
 | Media | Tautulli/Plex sessions, `*arr` `/api/v3/health` via `http_json` | per-app API key (these keys are full-access in the *arr apps: weigh it) | P 60 s | Info; `*arr` health errors = warn. Low priority. |
 | Time, date, weather, sun | Local clock in the server (cluster NTP); weather from a Home Assistant `weather.*` entity (no extra API) | - | 1 s tick for the clock only | Never a problem. |
 | Power and environment | Home Assistant energy sensors, rack temperature; node hwmon through `promql` | - | W / P | Thresholds in config. |
-| ttywall itself (`self`) | Collector freshness, viewer count, MQTT state; the Pi client reports its own temperature, under-voltage flag (`vcgencmd get_throttled`), uptime in its status frames | - | W | A source stale = unknown for that box (grey border, "STALE 3 min"); Pi under-voltage or > 80 C = warn. |
+| ttywall itself (`self`) | Collector freshness, viewer count, MQTT state; the display client reports its own temperature, under-voltage flag (`vcgencmd get_throttled`), uptime in its status frames | - | W | A source stale = unknown for that box (grey border, "STALE 3 min"); Pi under-voltage or > 80 C = warn. |
 | Private overview (private plugin) | The owner's private tool's HTTP API (security findings, DNS detail, per-device data) | its own read-only login | P 30 s | Lives in the owner's private repo (section 6). |
 
 Notes that apply to all plugins:
@@ -150,45 +215,64 @@ house") is best made into an HA template sensor and labelled, rather than giving
 
 ---
 
-## 2. Getting the picture from the cluster to the Pi
+## 2. Getting the picture from the server to the display
 
 ### 2.1 Requirements
 
-1. Near-zero CPU, memory and writes on the Pi; nothing to build or update often on it.
-2. The Pi shows by ITSELF a clear "DISCONNECTED since HH:MM" screen on network loss, pod restart, cluster down,
-   or a server that is connected but frozen. A frozen dashboard that looks alive is the worst failure.
-3. Reconnect without anyone touching the Pi.
-4. The Pi is a physical device on a desk: whatever credential it holds must be worth nothing to a thief
-   beyond "can see the dashboard".
-5. More displays or viewers later, each with its own size and page.
-6. Screen power must be controllable from the cluster side.
+1. Near-zero CPU, memory and writes on the display device; nothing to build or update often on it; no
+   dependency beyond what a minimal Debian-family install has (Python 3 standard library).
+2. The device shows by ITSELF a clear "DISCONNECTED since HH:MM" screen on network loss, server restart, or a
+   server that is connected but frozen. A frozen dashboard that looks alive is the worst failure.
+3. Reconnect without anyone touching the device.
+4. The device sits on a desk or a wall: whatever credential it holds must be worth nothing to a thief beyond
+   "can see the dashboard", and must be revocable in one click.
+5. Several displays and viewers, each with its own size, dashboard and page.
+6. Screen power, font and page are controllable from the server side.
+7. Adding a display needs no edit of the server's configuration files and no key copied by hand (D15, D16).
+8. The same client works against all three deployments (D14): a Home Assistant host port, a Docker port, a
+   Kubernetes LoadBalancer, or an ordinary HTTPS reverse proxy / Ingress.
 
 ### 2.2 Options compared
 
-| | (a) SSH to the app | (b) `kubectl attach/exec` | (c) raw TCP/WebSocket + tiny client | (d) thin client renders locally | (e1) mosh | (e2) `socat` + TLS |
-|---|---|---|---|---|---|---|
-| How | Pi runs `ssh`; the app is the SSH server (embedded) or sits behind `sshd` + forced command | Pi holds a kubeconfig and attaches to the pod's TTY | Pod streams ANSI; a small program on the Pi writes it to tty1 | Pod sends data (JSON); the Pi lays out and draws | Pi runs `mosh`; state-sync over UDP | Pi runs `socat OPENSSL:host:port /dev/tty1`; mutual TLS |
-| Code on the Pi | none (stock OpenSSH) + ~200 lines supervisor | none (kubectl binary, ~50 MB) + supervisor | custom client (must be written, shipped, updated) | most of the project | none + supervisor | none + supervisor |
-| Pi load | very low (one cipher stream of < 2 kB/s) | low, but kubectl holds ~40 MB and an HTTP/2-SPDY session | lowest | highest; a TUI stack on the Pi | low | very low |
-| Auth / encryption | built in: per-display key pair, pinned host key | Kubernetes token on the desk device | to be built (TLS, client auth) | to be built | bootstrap over SSH, then its own crypto | built in (certificates) |
-| Blast radius if the Pi is stolen | view the dashboard until the key is removed | API server reachable from the desk; `attach`/`exec` rights are hard to scope to "view only" (exec = code execution in the pod); RBAC mistakes expose the cluster | view the dashboard | view raw data | as (a) plus a real `sshd` and login user in the pod | view the dashboard |
-| Terminal size, resize | native (pty request, window-change) | native | to be built | n/a | native | none (must be sent out of band) |
-| Dead-link detection | `ServerAliveInterval` + app heartbeat frames | weak (hangs on API server/kubelet hiccups) | to be built | to be built | shows "last contact N s ago" itself; but a restarted server never comes back (session is gone) | none |
-| Survives pod restart | reconnect (new session) | re-attach; the pod name changes | reconnect | reconnect | NO (needs a new bootstrap) | reconnect |
-| Path through the cluster | one TCP port on a LoadBalancer (or tailnet) address | API server -> kubelet -> container runtime: three more parts in the display path, and the display dies with the control plane | one TCP port | one TCP port | SSH port + a UDP port range | one TCP port |
-| Several viewers | each session = one viewer | all share one TTY (same size, same page) | yes | yes | one server process per viewer | yes |
-| View from a laptop for development | `ssh` from any terminal | kubectl | needs the client | needs the client | mosh | `socat`/`openssl s_client` |
-| Verdict | **recommended** | rejected (security, fragility) | good, but re-builds what SSH gives for free | rejected (D3) | rejected (pod restarts, UDP range, real sshd) | honourable fallback if SSH is unwanted |
+| | (a) SSH, key per display (the PoC) | (b) WebSocket over HTTP(S), API key | (c) own framing over raw TCP + TLS | (d) HTTP long-poll or streamed response | (e) thin client renders locally |
+|---|---|---|---|---|---|
+| How | Client spawns `ssh`; the server embeds an SSH server; frames in the `ttywall` subsystem | Client opens `wss://server/api/v1/display/ws` with `Authorization: Bearer <key>`; frames are binary WebSocket messages | Client opens a TLS socket on a dedicated port, sends the key, then the PoC's length-prefixed frames | `GET` that never ends (or repeated polls) for the picture, `POST` for status | Server sends data (JSON); the device lays out and draws |
+| Code on the client | Stock OpenSSH + the supervisor | Supervisor + a WebSocket client written by hand (the standard library has none): handshake, masking, length forms, fragments, ping/pong, close. About 200 lines, well specified (RFC 6455) | Smallest: `ssl` + the existing frame codec | `http.client`; chunk handling; two channels to keep in step | Most of the project |
+| Extra packages on the client | `openssh-client` | none | none | none | a TUI stack |
+| Authentication | SSH key pair; the public key must reach the server's config | Bearer API key, issued by the server at pairing, stored hashed | The same key, own handshake | Bearer key | Bearer key |
+| Server identity and encryption | Built in (pinned host key) | TLS: a public certificate through a proxy, or the server's own certificate pinned at pairing (3.7) | TLS, same pinning; no proxy can front it | TLS as (b) | TLS as (b) |
+| Enrollment | A second channel is needed anyway to hand over the public key (paste, or an HTTP pairing call) | Pairing, key issue and the stream are one HTTP API on one port | Pairing needs HTTP anyway: two protocols, two ports | One API | One API |
+| Through a reverse proxy, Ingress or HTTPRoute | No. Needs its own TCP port and LoadBalancer | Yes, everywhere HTTP goes; WebSocket is supported by every common proxy | No | Fragile: response buffering and idle time-outs in proxies break streams silently | Yes |
+| Ports to expose | Web port + SSH port | One (the web port) | Web port + stream port | One | One |
+| Dead-link detection | App heartbeat frames + `ServerAliveInterval` | App heartbeat frames + WebSocket ping | App heartbeat frames | Polling delay, or the buffering problem above | to be built |
+| Server-side cost | `asyncssh` session code (built) | `aiohttp` already serves HTTP and has WebSocket support: about 150 lines | Own TLS listener and handshake | Easy | - |
+| View from a laptop | `ssh` from any terminal | The same client in a terminal window (`ttywall-tty --view`), or the web interface's text mirror | needs the client | needs the client | needs the client |
+| Verdict | Proven, but fails requirements 7 and 8; kept only as an optional viewer | **Recommended** | Good on a LAN; rejected because it cannot pass a proxy and adds a port | Rejected | Rejected (D3) |
 
-Other ideas looked at and dropped: a shared `tmux`/`screen -x` session over SSH (one size and page for all
-viewers, a full shell environment in the container); VNC or video streaming of a rendered screen (is web/graphics
-rendering by another name, D2); a serial cable (the Pi is not next to the cluster).
+Why (b), stated with its costs:
+
+- **One API, one port.** Pairing, key delivery, the picture and the web interface share the HTTP listener. That
+  is what makes "runs in Home Assistant, Docker or Kubernetes" one design instead of three: every platform
+  already knows how to publish an HTTP port.
+- **The owner's model fits it directly**: an API key per client, managed in the web interface, revocable.
+- **Cost 1: a hand-written WebSocket client.** It is small because the client needs a strict subset: no
+  extensions, no compression, binary messages only. It is tested against the real server, against fragmented
+  and oversized frames, and through a proxy (M8).
+- **Cost 2: TLS trust, which SSH gave for free.** Solved the way SSH solves it: the server's own certificate is
+  pinned at pairing (3.7). Behind a proxy with a public certificate the system trust store is used instead.
+- **Cost 3: the working SSH framed mode is retired.** The frame types and the client's behaviour carry over
+  unchanged, so this replaces a transport and nothing else (section 18).
+
+Rejected earlier and still rejected: `kubectl attach/exec` from the device (a Kubernetes credential on a desk,
+and the display would die with the control plane); mosh (a restarted server never comes back, UDP port range,
+needs a real `sshd`); a shared `tmux`/`screen` session; VNC or video streaming (web/graphics rendering by another
+name, D2); a serial cable.
 
 ### 2.3 What the Linux framebuffer console can do (it constrains the renderer)
 
 | Topic | Fact | Consequence |
 |---|---|---|
-| Colours | 16 colours. 256-colour and truecolor SGR codes are accepted but mapped to the nearest of the 16. The palette can be redefined (`ESC ] P n rrggbb`), but on truecolor framebuffers (the Pi's DRM console) a palette change only affects cells drawn afterwards | Design every widget for 16 colours. Send a custom palette once at attach (dark theme), then a full redraw. Do not animate by palette tricks. |
+| Colours | 16 colours. 256-colour and truecolor SGR codes are accepted but mapped to the nearest of the 16. The palette can be redefined (`ESC ] P n rrggbb`), but on truecolor framebuffers (the Pi's DRM console) a palette change only affects cells drawn afterwards | Design every widget for 16 colours. Send the theme's palette once at attach (17.3), then a full redraw. Do not animate by palette tricks. |
 | Blink | The framebuffer console does not blink; the blink attribute shows as a bright background | Flashing is done by the SERVER redrawing border cells at about 1 Hz (two phases). Cost: a few hundred bytes per toggle (section 2.4). |
 | Glyphs | A console font holds 256 or 512 glyphs. No fallback fonts, no double-width, no emoji, no braille. Terminus (512-glyph `Uni2` set) has Latin-1/2 (French accents), single and double box drawing, shades and basic blocks | Renderer has a glyph profile per terminal type with ASCII fallbacks. **VERIFY (M0)** which block elements (`▁▂▃▄▅▆▇█`) the packaged Terminus PSF carries; if the sparkline eighths are missing, use a 4-level set (` ░▒▓█`) or build a custom PSF from the Terminus BDF with `bdf2psf` (v1). With a 512-glyph font one attribute bit is used for the glyph index: **VERIFY** that bright foreground colours still work (expected: yes on fbcon; bright backgrounds may not). |
 | Font sizes at 1920x1080 | 6x12 = 320x90; 8x14 = 240x77; **8x16 = 240x67**; 10x20 = 192x54; 12x24 = 160x45; 16x32 = 120x33 | 8x16 is an ordinary terminal size on a 22-24 inch 1080p panel at arm's length. 8x14 (77 rows) is the dense option; 12x24 is the "read it from across the room" option. Layouts are defined on a grid and reflow per size; the PoC targets 240x67 and must not break at 160x45. |
@@ -196,7 +280,7 @@ rendering by another name, D2); a serial cable (the Pi is not next to the cluste
 | Kernel and boot messages | printk and systemd status lines are written to the active console and would scribble over the dashboard | Move the kernel console off tty1 (section 4.3) and let the server send a full repaint every 5 min as cheap insurance. |
 | kmscon | Userspace console with truecolor and full Unicode fonts; packaged in Debian | More RAM/CPU and one more moving part on the Pi, for gains (braille plots, 256 colours) the dashboard does not need. Not in the PoC; possible later as a second terminal profile because the renderer is profile-driven. |
 | fbterm | Unmaintained | Avoid. |
-| `TERM` | `linux` on the Pi; `xterm-256color` for laptop viewers | Two profiles in `render/term.py`. The server writes escape sequences itself (a small fixed set); no terminfo/curses dependency. |
+| `TERM` | `linux` on a console; `xterm-256color` for terminal-window viewers | Two profiles in `render/term.py`. The server writes escape sequences itself (a small fixed set); no terminfo/curses dependency. |
 
 ### 2.4 Bandwidth and CPU of redraws
 
@@ -225,22 +309,25 @@ tens of milliseconds on a Pi 4, incremental updates are not measurable.
 ### 3.1 Components
 
 ```
-                       Kubernetes cluster                                         desk
- +----------------------------------------------------------------+      +---------------------+
- |  ttywall pod (1 replica, strategy Recreate)                   |      |  Raspberry Pi 4     |
- |                                                                |      |                     |
- |  plugins (asyncio tasks)       state store        renderer     |      |  ttywall-tty       |
- |  kubernetes --watch--+      +--------------+   +------------+  |      |  (python3, stdlib)  |
- |  icinga ----stream---+----> | items, facts | ->| pages      |  | SSH  |    |  spawns        |
- |  homeassistant --ws--+      | problems     |   | widgets    |  | 2222 |    v                |
- |  unifi ------poll----+      | ack / mute   |   | cell grid  |--+----->|  ssh -T -s ttywall |
- |  tailscale --poll----+      +------+-------+   | diff/ANSI  |  |framed|    |  frames        |
- |  talos ------poll----+             |           +-----+------+  |      |    v                |
- |  (sidecar or subprocess)           |                 |         |      |  /dev/tty1 (fbcon)  |
- |                                    v                 v         |      |  blank/unblank      |
- |  control: MQTT client <-------> commands        viewers        |      |  local DISCONNECTED |
- |           HTTP :8080 (/healthz /metrics /api/state)            |      |  screen             |
- +-----------|----------------------------------------------------+      +---------------------+
+        server: one container (Home Assistant app, Docker or Kubernetes)                 display device
+ +--------------------------------------------------------------------------+      +----------------------+
+ |  plugins (asyncio tasks)       state store          renderer             |      |  Pi / mini PC / any  |
+ |  kubernetes --watch--+      +--------------+     +-------------+         |      |  Linux console       |
+ |  icinga ----stream---+----> | items, facts | --> | dashboards  |         |      |                      |
+ |  homeassistant --ws--+      | problems     |     | pages       |         | wss  |  ttywall-tty         |
+ |  unifi ------poll----+      | ack / mute   |     | cell grid   |---------+----->|  (python3, stdlib)   |
+ |  ...                        +------+-------+     | diff / ANSI |  frames |      |    |                 |
+ |                                    |             +------+------+         |      |    v                 |
+ |  settings store (SQLite, /data) ---+--- schedules ------+                |      |  /dev/tty1 (fbcon)   |
+ |    settings, secrets (encrypted), users, displays, runtime state         |      |  blank, setfont      |
+ |                                                                          |      |  local DISCONNECTED  |
+ |  web: HTTP :8080 / HTTPS :8443                                           |      |  screen              |
+ |    web interface + REST API  <---- browser (direct, proxy, or HA ingress)|      +----------------------+
+ |    display API (pairing, WebSocket)                                      |
+ |    /livez /readyz /metrics                                               |
+ |  control: MQTT client  <---> commands                                    |
+ |  optional: SSH pty viewer :2222                                          |
+ +-----------|--------------------------------------------------------------+
              | MQTT (discovery, state, commands)
              v
        MQTT broker  <---->  Home Assistant  <----  Zigbee button, presence sensor, automations
@@ -251,10 +338,13 @@ tens of milliseconds on a Pi 4, incremental updates are not measurable.
 | Plugin runtime | Starts one asyncio task per configured plugin instance, restarts it with back-off when it raises, gives it a `Context` (config, secrets, HTTP session, logger, `publish`). |
 | State store | In-memory. Holds per source: `items` (things with a severity), `facts` (numbers and strings for widgets), freshness. Detects changes and wakes the renderer. |
 | Problem model | Derives the problem list from items, applies user rules, tracks acknowledge/mute, decides what flashes. |
-| Layout engine | Pages = grids of boxes; each box is a widget bound to a plugin instance. Reflows for the viewer's size. |
-| Renderer | Draws widgets into a cell grid; per-viewer diff to ANSI for that viewer's terminal profile. |
-| Transport | Embedded SSH server: pty mode (any terminal) and framed mode (the Pi client). |
-| Control | MQTT discovery + commands; small HTTP listener for probes, metrics, read-only state JSON. |
+| Settings store | One SQLite file: every setting the web interface edits, encrypted secrets, users and sessions, displays and their key hashes, runtime state (section 16). Produces the typed configuration snapshot the rest of the server runs on. |
+| Layout engine | Dashboards = ordered pages; pages = grids of boxes; each box is a widget bound to a plugin instance. Reflows for the viewer's size. |
+| Renderer | Draws widgets into a cell grid; per-viewer diff to ANSI for that viewer's terminal profile and theme. |
+| Scheduler for displays | Applies time schedules to displays (screen, dashboard, page, theme) and arbitrates them against commands (17.5). |
+| Web | One `aiohttp` application on two listeners: the web interface (13), the REST API (15), the display API (3.7), probes and metrics. |
+| Control | MQTT discovery + commands (5). |
+| SSH viewer | Optional. pty mode only: watch a dashboard from any terminal with `ssh`. |
 
 ### 3.2 Language and framework
 
@@ -265,7 +355,7 @@ tens of milliseconds on a Pi 4, incremental updates are not measurable.
 | Plugin story | Plain Python classes found by entry points or a mounted directory: a private plugin is one file in a ConfigMap. Lowest barrier for home-lab contributors (same language as Home Assistant) | Compiled in; private or third-party plugins need a rebuild or an out-of-process plugin protocol | Compiled in; same |
 | Image / memory | ~60-80 MB image, 60-120 MB RSS | ~20 MB image, 20-40 MB RSS | ~10 MB image, 10-20 MB RSS |
 | Owner fit | All the owner's projects are Python (stdlib-leaning, pinned and hashed requirements, python-slim images, Helm chart + kustomize). Same tooling, review habits and CI can be reused | new toolchain | new toolchain |
-| Pi client | Single-file stdlib Python (Pi OS ships python3) | static binary to cross-build and ship | same |
+| Display client | Single-file stdlib Python (every Debian-family system ships python3) | static binary to cross-build and ship | same |
 
 Recommendation: **Python**. The work is I/O-bound glue with a 240x67 grid; the plugin story and the owner's existing
 practice outweigh Go's smaller footprint. Go (tcell + Wish) is the honest runner-up and the better choice if the
@@ -273,8 +363,9 @@ project's centre of gravity ever becomes Kubernetes/Talos depth or very many vie
 to allow plugins in any language, v1 adds an **external plugin** type: a process or HTTP endpoint that emits the
 same JSON snapshots a Python plugin publishes (section 3.4).
 
-Dependencies (PoC): `asyncssh`, `aiohttp`, `paho-mqtt` (2.x, the owner's precedent) or `aiomqtt`, `PyYAML`,
-`jsonschema`. The `kubernetes` plugin talks to the API with `aiohttp` directly (list + watch with bookmarks is
+Dependencies: `aiohttp` (HTTP and WebSocket server, source clients), `aiomqtt`, `PyYAML`, `jsonschema`,
+`cryptography`, `Jinja2`, and `asyncssh` for the optional viewer; SQLite and scrypt come from the standard
+library (18.3). The `kubernetes` plugin talks to the API with `aiohttp` directly (list + watch with bookmarks is
 about 150 lines) rather than pulling the large official client.
 
 ### 3.3 State and problem model
@@ -304,68 +395,152 @@ Source    last_ok, last_error, interval, state    fresh | stale | failed | auth_
   Optional `flash_decay`: after N minutes an unacknowledged crit stops flashing and stays solid red.
 - **User rules** (config, evaluated after the plugin): match on source, key glob and labels; actions: `ignore`,
   `cap: warn`, `raise: crit`, `rename`, `for: 5m` (must persist before it counts). No expression language in v1.
-- **Persistence**: acknowledges, mute, current page and screen state per display are written to a small JSON
-  file (`/data/state.json`, atomic replace). With no volume the state resets on restart, which fails safe
-  (problems flash again). The chart offers an optional 100 Mi PVC.
+- **Persistence**: acknowledges, mute, and per display the current dashboard, page, screen state and last
+  commands are rows in the settings store (table `runtime`, section 16), written debounced. Losing them fails
+  safe (problems flash again). The policy values in this section are settings, edited on the Alerts page (17.6).
 - ttywall is a display, not an alerting system: it sends no notifications. Home Assistant can, from the
   problem sensors (section 5).
 
-### 3.4 Plugin interface
+### 3.4 Plugin interface (plugin API version 1)
+
+The plugin contract is the part of ttywall that other people, and AI coding agents, write code against. It is
+therefore small, explicit and versioned. Everything a plugin may import is re-exported from one module,
+`ttywall.plugin_api`; anything else in the package is internal and may change without notice.
 
 ```python
-class Plugin:                                   # src/ttywall/plugins/base.py
-    name = "icinga"                             # type name used in the config
-    config_schema = {...}                       # JSON Schema: validated at start, rendered into docs/plugins.md
-    secrets = {"password": "API user password"} # names only; values come from files/env (section 3.9)
+from ttywall.plugin_api import (                # the whole public surface
+    API_VERSION,                                # (1, 0): major, minor
+    Plugin, Context, Snapshot, Item, Severity, AuthError,
+    SourceView, Canvas, TermProfile, Column,    # for widgets
+)
+
+class IcingaPlugin(Plugin):
+    api = 1                                     # major plugin API version this plugin was written for
+    name = "icinga"                             # type name used in settings
+    title = "Icinga 2"                          # shown in the web interface
+    config_schema = {...}                       # JSON Schema of the instance's options (below)
+    secrets = {"password": "API user password"} # secret option names -> label; values never in config
     default_interval = 30
+    widgets = {"summary": IcingaSummary, "problems": IcingaProblems}
 
-    async def run(self, ctx):                   # long-running; poll loop or stream
-        async for snapshot in self.collect(ctx):
-            ctx.publish(snapshot)               # Snapshot(items=[...], facts={...}, partial=False)
+    async def poll(self, ctx: Context) -> Snapshot:          # simplest form: called every ctx.interval
+        ...
+    # or: async def collect(self, ctx) -> AsyncIterator[Snapshot]   (own loop)
+    # or: async def run(self, ctx) -> None                          (streams; calls ctx.publish)
 
-    widgets = {"summary": IcingaSummary, "problems": IcingaProblems}   # named widgets for the layout
+    async def test(self, ctx: Context) -> str:               # optional: one cheap authenticated request,
+        ...                                                   # returns a one-line result for "Test" in the UI
 ```
 
-- `ctx.publish` replaces the plugin's item set (or merges when `partial=True`, for event streams). The store
-  diffs by key; the plugin never thinks about rendering or flashing.
-- `ctx.http` is a shared `aiohttp` session factory with per-source TLS settings (CA file or pinned fingerprint;
-  `verify: false` exists but logs a warning at every start), time-outs and a concurrency cap.
-- Errors: raising `AuthError` marks the source `auth_failed` (no fast retry: avoids lock-outs); any other
-  exception = `failed`, retried with exponential back-off up to 5 min. Secrets never appear in exceptions or logs
-  (the HTTP wrapper redacts headers and URLs with credentials).
-- A **widget** is `render(view, canvas, caps)`: `view` is a read-only snapshot of that plugin's items/facts,
-  `canvas` a clipped region of the cell grid with helpers (`text`, `table`, `kv`, `bar`, `spark`), `caps` the
-  terminal profile (colours, glyph set). Widgets must render sensibly from 40x8 up; tables drop low-priority
-  columns when narrow (each column has a priority).
-- **Severity mapping lives in the plugin** (it knows what CRITICAL means for its source), with defaults the
-  config can override per instance (`severity: {ap_offline: info}`).
-- Discovery: built-ins in `ttywall.plugins`; third-party by Python entry point group `ttywall.plugins`;
-  private ones from `plugin_dirs:` in the config (a directory of `.py` files, for a ConfigMap mount).
-- **External plugin (v1)**: `type: exec` (a command that prints one JSON snapshot per line on stdout) or
-  `type: http_snapshot` (an endpoint returning the snapshot JSON). Same schema as `Snapshot`; documented in
-  `docs/plugins.md`. A generic `table` widget renders its items.
-- Several instances of one plugin are allowed (`id` differs): two UniFi sites, two clusters.
+| Part | Contract |
+|---|---|
+| `Snapshot(items, facts, partial=False, removed=())` | `partial=False` replaces the instance's whole item and fact set; `partial=True` merges by key and deletes `removed` (for event streams). The store diffs by key; the plugin never thinks about rendering or flashing. |
+| `Item(key, title, severity, detail, since, upstream_ack, labels)` | `key` = `"<kind>/<object>"`, unique and stable within the source (the store adds the source id). `severity`: `ok`, `info`, `warn`, `crit`, `unknown`. `upstream_ack` true when the source says acknowledged or in downtime. `labels` feed user rules and grouping. |
+| Facts | `key -> number, string or list of numbers` for widgets. Never a secret, never a raw API answer. |
+| `ctx.config` | The instance's validated options (read-only mapping). |
+| `ctx.secret(name)` | The secret's value at call time, from wherever it is stored (encrypted store, `*_file`, `*_env`: the plugin cannot tell and must not care). Call it when needed, do not cache it across reconnects (rotation). |
+| `ctx.http(verify=, ca_file=, fingerprint=, timeout=)` | The source's shared `aiohttp` session: one per source, concurrency cap, redaction of credentials in logged URLs and headers, request metrics. The plugin never creates its own session and never closes this one. |
+| `ctx.publish`, `ctx.set_status`, `ctx.interval`, `ctx.logger` | Publish a snapshot; keep-alive for streams with nothing new (`set_status(fresh)` at least once per interval); the configured interval; a logger that carries the instance id. |
+| Errors | Raise `AuthError` when credentials are rejected: the source becomes `auth_failed` and is not retried quickly (avoids lock-outs). Any other exception: `failed`, restart with exponential back-off up to 5 min. Messages must not contain secrets. A plugin does not catch-and-hide errors to "stay green". |
+| Widgets | `factory(options) -> widget`; `widget.render(view, canvas, caps)`. `view` is a read-only snapshot of that instance's items and facts, `canvas` a clipped region with helpers (`text`, `table`, `kv`, `bar`, `spark`), `caps` the terminal profile (colours by role, glyph set). Must render sensibly from 40x8 up; tables drop low-priority columns when narrow. Widgets do no I/O and draw no borders. Colours are named roles from the theme (17.3), not palette numbers. A widget may declare `options_schema` so the page editor can offer its options. |
+| Severity mapping | Lives in the plugin (it knows what CRITICAL means for its source), with defaults the instance can override (`severity: {ap_offline: info}`); the overridable names are listed in `config_schema`. |
+| Read-only | A plugin only reads from its source. No write call of any kind, ever (section 8). |
+
+**`config_schema` drives the web form.** Settings are edited in the web interface (D17), so the schema is also
+the form definition. Supported: `type` string/integer/number/boolean, `enum`, `default`, `title`,
+`description`, `minimum`/`maximum`, `format: uri`, arrays of strings, one level of nested object, and `required`.
+Extensions under the `x-ttywall` key: `order` (field order), `group` (form section), `advanced: true` (collapsed),
+`unit`. Secret options are NOT in `config_schema`: they are listed in `secrets`, rendered as write-only
+password fields, stored encrypted (3.9), and in a bootstrap file given as `<name>_file` / `<name>_env`. The
+common options `id`, `type`, `interval`, `verify`, `ca_file` are added by the runtime and must not be redeclared.
+
+**Versioning.** `API_VERSION = (major, minor)`. Minor versions only add (new optional attributes, new canvas
+helpers, new context methods). A plugin states the major version it was written for (`api = 1`). At load the
+runtime refuses a plugin with a different major version with a clear message in the log and in the web
+interface, and never crashes because of it. A major version is kept working for at least two minor releases
+of ttywall after its successor appears, with a deprecation warning. A contract test suite
+(`tests/plugin_api/`) pins the public surface: it fails when a name, signature or documented behaviour of
+`ttywall.plugin_api` changes without a version bump.
+
+**Discovery.** Built-ins in `ttywall.plugins`; third-party by Python entry point group `ttywall.plugins`; local
+files from `TTYWALL_PLUGIN_DIRS` (a directory of `.py` files: a ConfigMap mount in Kubernetes, a bind mount in
+Docker, `/config/plugins` in the Home Assistant app). Loading a plugin runs its code in the server process:
+plugin directories are a process setting, never something the web interface can point elsewhere.
+
+**External plugins (v1).** `type: exec` (a command that prints one JSON snapshot per line on stdout) or
+`type: http_snapshot` (an endpoint returning the snapshot JSON). Same schema as `Snapshot`, published as
+`docs/snapshot.schema.json`; a generic `table` widget renders the items. This is the route for other languages.
+
+Several instances of one plugin are allowed (`id` differs): two UniFi sites, two clusters.
+
+**Documentation for plugin authors, human and AI (section 19).** The table and rules above are the source for
+`docs/plugins.md`; the option tables in it are generated from each plugin's `config_schema` and `secrets`, and
+the list of public names from `ttywall.plugin_api.__all__`, so the document cannot drift from the code.
 
 ### 3.5 Configuration
 
-One YAML file (`/config/ttywall.yaml`), validated against a JSON Schema at start (bad config = clear error and
-exit, never a half-running dashboard). Reload on SIGHUP or file change (ConfigMap update).
+Configuration has two parts with different owners.
+
+**Process settings** decide how the process starts and how it can be reached. They come only from environment
+variables, command-line flags or the `server:` block of the bootstrap file, never from the web interface (a wrong
+value there would lock the administrator out, and most need a restart):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TTYWALL_DATA_DIR` | `/data` | Database, keys, certificates, backups. |
+| `TTYWALL_CONFIG` | `/config/ttywall.yaml` if it exists | Optional bootstrap file (below). |
+| `TTYWALL_HTTP_LISTEN` | `0.0.0.0:8080` | Plain HTTP listener. Empty disables it. |
+| `TTYWALL_HTTPS_LISTEN` | `0.0.0.0:8443` | TLS listener. Empty disables it. |
+| `TTYWALL_TLS_CERT_FILE`, `TTYWALL_TLS_KEY_FILE` | unset | Certificate for the TLS listener. Unset: a self-signed one is created in `/data/tls/` at first start. |
+| `TTYWALL_TRUSTED_PROXIES` | unset | CIDR list. Only from these peers are `X-Forwarded-*` headers (and the proxy-auth header, 14.4) believed. |
+| `TTYWALL_SECRET_KEY`, `TTYWALL_SECRET_KEY_FILE` | unset | Master key for secrets at rest (3.9). Unset: generated in `/data/secret.key`. |
+| `TTYWALL_SETUP_TOKEN` | random, logged once | Token asked for by the first-run setup page (14.2). |
+| `TTYWALL_ADMIN_PASSWORD_FILE` | unset | Creates or updates the local user `admin` at start (declarative set-ups). |
+| `TTYWALL_CONFIG_READONLY` | `false` | `true`: the web interface cannot change configuration at all, only control (acknowledge, mute, page, screen). |
+| `TTYWALL_PLUGIN_DIRS` | unset | Directories of extra plugin files. Code is never loaded from a path set in the web interface. |
+| `TTYWALL_HA_MODE` | `auto` | Home Assistant app mode (5.4): `auto` = on when `SUPERVISOR_TOKEN` is set and `/data/options.json` exists. |
+| `TTYWALL_LOG_LEVEL` | `INFO` | |
+
+**Application settings** are everything else: sources, dashboards, pages, themes, schedules, displays, alert
+behaviour, rules, MQTT, login methods, backup. They live in the settings store and are edited in the web
+interface. They are built from three layers, later ones winning:
+
+1. Built-in defaults (one dashboard with the `clock` and problem widgets, theme `dark16`, alert defaults).
+2. The **bootstrap file**, optional: the same YAML shape as before. Every object it declares (a source by `id`,
+   a page, dashboard, theme, schedule, display by name; a settings section such as `mqtt:` or `problems:`) is
+   written into the store at start and on reload (SIGHUP or file change) with origin `file`.
+3. Objects created or changed in the web interface, origin `ui`.
+
+Rules that make the two origins coexist:
+
+- An object with origin `file` is **locked in the web interface**: shown, greyed out, labelled "managed by the
+  configuration file". The file always wins for what it declares; the web interface cannot make it drift.
+- An object that disappears from the file is deleted from the store (it was file-managed). Objects with origin
+  `ui` are never touched by the file. A name clash is resolved in favour of the file, and logged.
+- The web interface can export everything as YAML in the file's schema (secrets become `*_file:`
+  placeholders), so a set-up built by clicking can be moved into Git later.
+- Pure GitOps: declare everything in the file and set `TTYWALL_CONFIG_READONLY=true`. Pure click-ops (the Home
+  Assistant app's default): no file at all.
+
+Validation is the same on every path: JSON Schema per section and each plugin's own `config_schema`. A bad
+bootstrap file at start is a clear error and exit (never a half-running dashboard); a bad file at reload or a bad
+request from the web interface is rejected and the running configuration stays. Web forms for sources are
+generated from the plugins' schemas, so a new plugin needs no web code.
+
+Applying a change: validate, write one transaction, bump the configuration revision, build a new configuration
+snapshot and hand it to the same diff-and-apply path a file reload uses (only the affected plugin tasks, pages
+or displays restart). The last 20 revisions are kept (who, when, what) and any of them can be restored from the
+web interface.
+
+The bootstrap file, for those who want one:
 
 ```yaml
-server:
-  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
+server:                         # process settings; environment variables win
   http: {listen: "0.0.0.0:8080"}
-  timezone: Etc/UTC
-  theme: dark16
+  https: {listen: "0.0.0.0:8443"}
+  trusted_proxies: [198.51.100.0/24]
 
-displays:                       # one entry per viewer key; the key name is the display id
-  desk-1:
-    public_key: "ssh-ed25519 AAAA... desk-1"
-    pages: [overview, kubernetes, network]
-    rotate: 0                   # seconds; 0 = only on command
-    quiet_hours: {from: "23:00", to: "07:00", action: screen_off}
-  laptop:
-    public_key: "ssh-ed25519 AAAA... me@laptop"
+general: {timezone: Etc/UTC, instance: ttywall}
 
 mqtt:
   host: mqtt.example.com
@@ -373,7 +548,6 @@ mqtt:
   username_file: /secrets/mqtt/username
   password_file: /secrets/mqtt/password
   discovery_prefix: homeassistant
-  instance: ttywall            # topic root and device id stem
 
 problems: {ack_ttl: 24h, mute_default: 30m, flash: {crit: until_ack, warn: none}}
 
@@ -383,14 +557,8 @@ plugins:
     type: icinga
     url: https://icinga.example.com:5665
     username: ttywall
-    password_file: /secrets/icinga/password
+    password_file: /secrets/icinga/password              # files and env names only: never a secret value
     ca_file: /secrets/icinga/ca.crt
-  - id: ha
-    type: homeassistant
-    url: wss://ha.example.com/api/websocket
-    token_file: /secrets/homeassistant/token
-    label: ttywall
-    thresholds: {sensor.freezer_temperature: {crit_above: -12}}
 
 rules:
   - {match: {source: k8s, key: "pod/ci/*"}, action: ignore}
@@ -403,16 +571,31 @@ pages:
       - {widget: problems,        at: [0, 0, 6, 3]}      # x, y, w, h in grid units
       - {widget: unifi.summary,   at: [6, 0, 3, 3]}
       - {widget: k8s.nodes,       at: [0, 3, 4, 3]}
+
+dashboards:
+  main:
+    pages: [overview, kubernetes, network]
+    rotate: {every: 0}                                   # seconds; 0 = only on command
+    theme: dark16
+
+schedules:
+  - {id: night, displays: [desk-1], days: all, from: "23:00", to: "07:00", set: {screen: off}}
+
+displays:
+  desk-1:
+    dashboard: main
+    font: {face: Terminus, size: 8x16}
+    api_key_file: /secrets/displays/desk-1               # optional: a key you created, instead of pairing
 ```
 
 ### 3.6 Renderer details
 
 - Cell = (codepoint, fg 0-15, bg 0-15, bold). Grid = flat arrays (`array('H')`, `bytearray`) for speed.
 - Per viewer: last-sent grid, terminal profile, size, current page, flash phase. Different viewers may show
-  different pages; rendering is cached per (page, size, profile, phase).
+  different pages; rendering is cached per (page, size, profile, theme, phase).
 - Flash: a 1 Hz phase clock exists only while something flashes. Phase A draws alert borders in bright red
   double lines, phase B in dark red; only those cells differ, so the differ emits only them.
-- Attach sequence (framed or pty): reset attributes, set palette (linux profile), hide cursor, disable wrap,
+- Attach sequence (display client or pty viewer): reset attributes, set the theme's palette, hide cursor, disable wrap,
   clear, full paint. Detach: restore cursor and wrap (pty mode only).
 - A full repaint is sent on attach, on resize, on page change, every 5 minutes, and when the client asks
   (`R` frame).
@@ -420,100 +603,292 @@ pages:
   `tests/golden/`; a second test replays the emitted ANSI through a tiny terminal model and checks it equals
   the target grid (proves the differ).
 
-### 3.7 Transport: embedded SSH, two modes
+### 3.7 Transport: the display API
 
-The server uses `asyncssh` as a library. There is no `sshd`, no user database, no shell in the container.
+The display API is part of the web application (same listeners, same process). It has two halves: enrollment
+(plain HTTPS requests) and the stream (one WebSocket). `docs/wire.md` is the normative description.
 
-- **Authentication**: public key only. Each display has its own key pair; public keys are in the config under
-  `displays:`; the key identifies the display. Password and keyboard-interactive auth are off. The server host
-  key comes from a Secret (stable across restarts, so clients can pin it).
-- **Refused always**: shell, exec, SFTP, agent/X11/port forwarding, any subsystem but `ttywall`.
-- **pty mode** (`ssh -t -p 2222 laptop@host`): for humans and development. Plain ANSI; size and resizes from
-  the pty request and window-change messages; `TERM` picks the profile; keys: `q` quits, digits switch page.
-- **framed mode** (`ssh -T -s -p 2222 desk-1@host ttywall`): the SSH subsystem `ttywall`, used by the Pi
-  client. A trivial binary framing in both directions: 1 byte type, 4 bytes big-endian length, payload.
+**Listeners and TLS**
+
+| Listener | Default | Purpose |
+|---|---|---|
+| `http` | `:8080`, plain | Target for whatever terminates TLS in front: Home Assistant ingress, a Kubernetes Ingress/HTTPRoute, a reverse proxy. Also probes and metrics. |
+| `https` | `:8443`, TLS | Direct access without a proxy, for displays and browsers. Certificate: the files given, else a self-signed ECDSA P-256 certificate created once in `/data/tls/` (10 years; it is part of backups). |
+| `ssh` | off (`:2222`) | Optional pty viewer (end of this section). |
+
+Display traffic carries a bearer key, so it is accepted only when it is protected: on the `https` listener, or
+on `http` when the request comes from a trusted proxy that says `X-Forwarded-Proto: https`. Plain HTTP for
+displays must be switched on explicitly (`displays.allow_plaintext`, off by default; the web interface then
+shows a standing warning). The secure default costs the user nothing, because pairing learns the pin by itself.
+
+How the client decides whom to trust, per server URL:
+
+| URL | Trust |
+|---|---|
+| `https://ttywall.example.com` behind a proxy with a public certificate | The system trust store, with host name check. No pin (certificates renew every few weeks). |
+| `https://192.0.2.10:8443`, the server's own certificate | Trust on first use at pairing: the client records the SHA-256 of the certificate it saw and shows its first 16 hex digits next to the pairing code; the web interface shows the server's real fingerprint in the approval dialog. From then on the client refuses any other certificate ("SERVER IDENTITY CHANGED", no retry storm, no key sent). The install script can also be given the pin up front (`--pin`), which removes the trust-on-first-use step. |
+| `http://...` | Nothing. Only if the server allows it; the client's screens say "unencrypted". |
+
+The pin is checked after the TLS handshake and before anything is sent. A planned certificate change is
+announced to connected clients as an extra pin (`C {"pin": ...}`) before the switch.
+
+**Enrollment by pairing** (the default; modelled on the OAuth device flow)
+
+1. An administrator opens **Displays > Add display** in the web interface. That opens a pairing window (10
+   minutes). Outside a window the server refuses pairing requests, so nothing on the network can queue up
+   requests unseen.
+2. The client, having a server URL and no key, calls `POST /api/v1/pair/start` with its host name, size,
+   capabilities and client version. Answer: a pairing id, a secret poll token, and a code such as `K7QF-3MXD`.
+3. The client draws the code full-screen (and prints it, when run from the install script). The dialog in the
+   web interface lists pending requests with code, host name, address and size.
+4. The administrator picks the request whose code matches the screen, names the display, chooses its
+   dashboard, and approves.
+5. The client, polling `POST /api/v1/pair/poll` every 3 s with its poll token, receives the display's API key
+   exactly once, stores it (mode 0600) with the pin, and connects.
+
+The code is not a secret: it only lets a human match a request to a physical screen. The poll token is the
+secret that ties the issued key to the device that asked. Limits: at most 10 pending requests, 10 minutes
+lifetime, rate limit per address.
+
+Alternatives to pairing: **Displays > Add display > Create key** shows a new key once, to paste into the install
+script (`--key-file`); a bootstrap file can name a key file per display (3.5).
+
+**API keys**
+
+- Format `ttw_<8-char id>_<43 chars>` (32 random bytes, base64url). The server stores only the SHA-256 of the
+  key and its 8-character id. A fast hash is right here: the key is random, not a password.
+- One key per display; the key identifies the display. It can do one thing: open that display's stream.
+- Revoke (or disable the display): the live session is closed at once and the key never works again.
+- Rotate: the server sends the new key inside the authenticated stream (`C {"rekey": ...}`), the client stores
+  it and confirms in its next status frame; the old key stops working on confirmation, or after 24 h.
+- Sent only in the `Authorization` header, never in a URL; never logged (the 8-character id is).
+
+**The stream**
+
+`GET /api/v1/display/ws` with `Authorization: Bearer <key>`, upgraded to a WebSocket. Each binary message is one
+frame: 1 byte type + payload. The types are those of the PoC:
 
 | Frame | Direction | Payload |
 |---|---|---|
-| `J` hello | client -> server, first | JSON: protocol version, client version, cols, rows, term profile, capabilities (`blank`) |
+| `J` hello | client -> server, first | JSON: protocol version (2), client version, cols, rows, term profile, capabilities (`blank`, `font`, `rekey`), current font, fonts available |
 | `D` data | server -> client | Bytes to write to the tty unchanged |
 | `H` heartbeat | server -> client, every 2 s | Server time (the client shows no data without recent heartbeats) |
-| `C` control | server -> client | JSON: `{"screen":"off"|"on"}`, `{"identify":true}`, `{"reconnect":true}` |
-| `S` status | client -> server, every 30 s and on change | JSON: screen state, size, client uptime, Pi temperature, throttled flags, link state |
+| `C` control | server -> client | JSON, one of a fixed set: `screen`, `identify`, `reconnect`, `font`, `name`, `rekey`, `pin` |
+| `S` status | client -> server, every 30 s and on change | JSON: screen state, size, font, client uptime, temperature, throttled flags, link state |
 | `R` repaint | client -> server | Ask for a full repaint (after the client drew something itself) |
 
-  The client treats "no frame for 10 s" exactly like a closed connection: this catches a hung server that
-  still holds the TCP session. `ssh` itself runs with `ServerAliveInterval=5`, `ServerAliveCountMax=2`,
-  `ConnectTimeout=5`, `BatchMode=yes`, `StrictHostKeyChecking=yes`.
-- **Exposure**: a Kubernetes Service of type LoadBalancer on the LAN (port 22 or 2222 -> 2222). For a display
-  outside the LAN later: a tailnet address through the Tailscale operator; nothing in the design changes.
-- **Multiple viewers**: each SSH session is a viewer object; limits `max_viewers` (default 8) and one session
-  per display id (a second login with the same key replaces the first).
+- The behaviours proven in the PoC are kept as they are: the client treats "no frame for 10 s" exactly like a
+  closed connection (this catches a hung server that still holds the TCP session); it draws DISCONNECTED itself;
+  the server commands blanking; the client asks for repaints; reconnect back-off 1, 2, 5, 10 s.
+- The control set is closed. There is no frame that runs a command, writes a file other than the client's own
+  key and pin, or updates the client. A font name is checked against a pattern and must exist in the system
+  font directory (4.4).
+- A second connection with the same key replaces the first. The server closes sessions whose write buffer
+  exceeds 256 kB, and closes with a specific code for "key revoked", "replaced", "protocol error" and "shutting
+  down" so the client can say why on its own screen.
+- Limits: `max_viewers` (default 8) in total.
 
-Why embedded and not `sshd` + forced command: no login users, no PAM, no shell to escape from, no process per
-viewer, one port, and the render loop can address every viewer directly.
+**Exposure per deployment**
 
-### 3.8 Kubernetes packaging
+| Deployment | Web interface | Displays connect to |
+|---|---|---|
+| Home Assistant app | The sidebar panel (ingress -> `:8080`). Optionally the direct port. | Host port 8443 (published by default), the server's own certificate, pinned. |
+| Docker | `:8443` directly, or `:8080` behind a reverse proxy | The same address as the web interface. |
+| Kubernetes | Ingress/HTTPRoute -> Service `ttywall-http` | Either the Ingress host name (`wss://ttywall.example.com`, public certificate, no extra Service), or a LoadBalancer Service on 8443 (pinned certificate, works while the ingress controller is down). |
 
-- **Helm chart** `charts/ttywall` (+ `values.schema.json`, CI values) and plain manifests in `deploy/kubernetes`.
-- Deployment: 1 replica, `strategy: Recreate` (two copies would fight over the MQTT client id and the display
-  session). Requests `cpu: 20m`, `memory: 128Mi`; memory limit 256Mi; no CPU limit.
-- Pod Security `restricted`: non-root uid, read-only root filesystem, all capabilities dropped, seccomp
-  RuntimeDefault, `emptyDir` for `/tmp`, optional PVC for `/data`.
-- ServiceAccount + ClusterRole `ttywall-reader` (get/list/watch on the resources of section 1.1; CRDs added
-  only for enabled plugins through values). No Secret access. A CI test renders the chart and fails if any rule
-  contains `secrets`, `*`, or a write verb.
-- Services: `ttywall-ssh` (LoadBalancer; annotations/`loadBalancerIP` from values) and `ttywall-http` (ClusterIP).
-- Optional templates: `ServiceMonitor`/`VMServiceScrape`, `HTTPRoute`/`Ingress` for the HTTP listener (off by
-  default), the Talos `ServiceAccount` CR (`talos.dev/v1alpha1`, role `os:reader`), PVC.
-- Talos plugin packaging: the `talosctl` binary comes from the official image as an image volume (pinned by
-  digest) or an init-container copy on clusters without image volumes. Preferred isolation: a sidecar
-  `talos-agent` that alone mounts the Talos credential and writes a JSON summary to a shared `emptyDir`; the
-  main container reads the file. PoC may call `talosctl` from the main container to save time, v1 uses the sidecar.
-- Probes: liveness `/livez` (event loop alive), readiness `/readyz` (config loaded, SSH listening).
+Heartbeats every 2 s keep proxies from closing an idle WebSocket (**VERIFY (M8)** through nginx, Traefik and an
+Envoy-based gateway with default time-outs).
+
+**SSH pty viewer (optional, off by default).** `ssh -t -p 2222 view@host`: the embedded `asyncssh` server,
+public-key only, pty sessions only; shell, exec, SFTP, forwarding and every subsystem refused. Viewer keys are
+added in the web interface (**Settings > Viewer keys**), each bound to a dashboard. Keys: `q` quits, digits
+switch page, `n` next page, `a` acknowledges. It exists because watching a dashboard with nothing but `ssh` is
+handy during development; the framed SSH subsystem of the PoC is removed (section 18). The same client that
+drives a console also runs in any terminal window (`ttywall-tty --view`), which covers the laptop case without
+SSH.
+
+### 3.8 Packaging: one image, three targets
+
+One multi-arch image (`linux/amd64`, `linux/arm64`; Home Assistant calls the second `aarch64`) built from
+`python:3.13-slim`, pinned by digest, with hashed Python requirements.
+
+| | Home Assistant app | Docker | Kubernetes |
+|---|---|---|---|
+| Delivered as | An entry in the owner's app repository: `config.yaml`, translations, docs, icon. It names the image; it builds nothing | `compose.yml` in this repository | Helm chart `charts/ttywall` + kustomize in `deploy/kubernetes` |
+| Data | `/data` (the app's own, in Home Assistant backups) | A named volume on `/data` | PVC on `/data`, now on by default (the database lives there); `emptyDir` only for trying it out |
+| Bootstrap file | None by default (optional `/config/ttywall.yaml`) | Optional bind mount | Optional ConfigMap |
+| Starts as | root, then drops to uid 10001 after fixing `/data` ownership | The same, or `user: 10001` | uid 10001 from the start (`runAsNonRoot`), read-only root filesystem, all capabilities dropped |
+| Web interface | Ingress panel in the sidebar | Port 8443 or a reverse proxy | Ingress/HTTPRoute |
+| Sign-in | Home Assistant's (14.3) | Local users, first-run setup | Local users or OIDC / proxy header |
+| MQTT | Asked from the Supervisor (5.4) | Entered in the web interface | Web interface, or bootstrap file + Secret |
+| Display port | Host port 8443 | Port 8443 | Ingress host name or LoadBalancer 8443 |
+| Master key for secrets | Generated in `/data` | Generated in `/data`, or an environment variable | A Secret (`secretKey.existingSecret`), recommended |
+
+- **Entrypoint.** The image has no `USER` line. `python -m ttywall` checks its uid: as root it creates and
+  chowns `/data`, then drops to uid/gid 10001 (`setgroups`, `setgid`, `setuid`) before opening any socket or
+  file; as non-root it just runs. This one rule serves all three platforms (the convention of the owner's
+  other Home Assistant apps). **VERIFY (M9)** under the Supervisor, rootless Docker and Pod Security
+  `restricted`.
+- **Kubernetes.** Deployment with 1 replica, `strategy: Recreate` (two copies would fight over the database,
+  the MQTT client id and the display sessions). Requests `cpu: 20m`, `memory: 128Mi`; memory limit 256Mi; no CPU
+  limit. `emptyDir` on `/tmp`. ServiceAccount + ClusterRole `ttywall-reader` (get/list/watch on the resources
+  of section 1.1; CRDs only for enabled plugins). No Secret access; a CI test renders the chart and fails if any
+  rule contains `secrets`, `*` or a write verb. Services: `ttywall-http` (ClusterIP 8080) and, optional,
+  `ttywall-display` (LoadBalancer 8443). Optional templates: `ServiceMonitor`/`VMServiceScrape`,
+  `HTTPRoute`/`Ingress`, the Talos `ServiceAccount` CR, the SSH viewer Service. Chart Secrets via
+  `existingSecret` only (GitOps renderers cannot `lookup`).
+- **SQLite needs a real file system**: a ReadWriteOnce block volume or a local path. Not NFS/SMB (locking).
+- **Talos plugin packaging** is unchanged: the `talosctl` binary from the official image as an image volume or
+  an init-container copy; v1 isolates the credential in a sidecar that writes a JSON summary to a shared
+  `emptyDir`. This plugin is Kubernetes-only.
+- Probes: liveness `/livez` (event loop and render loop alive), readiness `/readyz` (settings loaded, listeners
+  up).
 
 ### 3.9 Secrets
 
-- The config never contains secret values, only `*_file:` paths (or `*_env:` names).
-- Kubernetes: one Secret per source, created by hand (`kubectl create secret generic ...`, never plain
-  `kubectl apply` of a manifest with data, which leaves the values in the last-applied annotation). The chart
-  mounts each under `/secrets/<plugin-id>/` from `plugins.<id>.existingSecret`. Files are re-read when they
-  change (token rotation without a restart).
-- The chart can generate nothing secret itself except, optionally, the SSH host key through a pre-install Job;
-  default is an existing Secret, because Helm `lookup`-based generation breaks under GitOps renderers that
-  cannot look up live objects (the key would change at every render).
-- `/api/state`, logs and metrics never include secret-bearing fields; a unit test walks the state JSON for
-  configured secret values.
+Two ways in, one way out (`ctx.secret(name)`).
+
+| | Entered in the web interface | Declared in the bootstrap file |
+|---|---|---|
+| Where the value lives | Settings store, table `secrets`, encrypted | Outside ttywall: a file (`*_file:`, a mounted Kubernetes Secret) or an environment variable (`*_env:`) |
+| Rotation | Type a new value; the plugin instance restarts | Replace the file; it is re-read at next use (no restart) |
+| Shown back | Never. The API answers `{"set": true, "updated": <time>}` | Never; the web interface shows "from file" |
+
+- **Encryption at rest**: AES-256-GCM (`cryptography`), a random nonce per value, and the owning object and
+  field name as associated data, so a ciphertext cannot be moved to another field. The master key (32 random
+  bytes) comes from `TTYWALL_SECRET_KEY[_FILE]`, else it is generated at first start in `/data/secret.key`
+  (mode 0600).
+- **What this protects, plainly.** With the key outside `/data` (a Kubernetes Secret, a Docker secret), a copy
+  of the database or of a backup reveals no credential. With the generated key next to the database, it
+  protects against leaks of the database file alone (a downloaded backup, an export attached to an issue), not
+  against someone who can read the whole volume. Nothing in software protects a running process's credentials
+  from the host's administrator.
+- **A lost master key is not fatal**: values that cannot be decrypted are marked "needs re-entry", their
+  sources show `auth_failed`, everything else works.
+- `ttywall secrets rekey` re-encrypts every value under a new key.
+- Never in logs, `/api/v1/state`, metrics, configuration export, the configuration history, or error messages.
+  A test collects every stored secret value and searches every API answer, the export, a backup's readable
+  parts and the log for it.
+- Also secret, also in `/data`, as files rather than rows: the TLS private key, the SSH viewer host key.
+- Kubernetes: Secrets are created by hand or by a secrets operator (`kubectl create secret generic ...`, never a
+  plain `kubectl apply` of a manifest with data, which leaves the values in the last-applied annotation). The
+  chart mounts each under `/secrets/<id>/` from `secrets.<id>.existingSecret`, without `subPath`, so rotation
+  works.
 
 ### 3.10 Observability
 
 - `/metrics` (Prometheus text): `ttywall_source_up{source}`, `ttywall_source_last_success_timestamp_seconds`,
   `ttywall_source_request_seconds` (histogram), `ttywall_problems{severity,acked}`, `ttywall_viewers`,
   `ttywall_display_connected{display}`, `ttywall_display_screen_on{display}`, `ttywall_tx_bytes_total{display}`,
-  `ttywall_render_seconds`, `ttywall_mqtt_connected`, `ttywall_build_info`.
+  `ttywall_render_seconds`, `ttywall_mqtt_connected`, `ttywall_build_info`, `ttywall_config_revision`,
+  `ttywall_auth_failures_total{kind}`, `ttywall_pairing_requests`, `ttywall_backup_last_success_timestamp_seconds`,
+  `ttywall_secrets_undecryptable`.
 - Example alert rules shipped in the chart (off by default): a source down for 10 min, the main display
   disconnected for 10 min during the day, MQTT disconnected for 10 min.
 - Logs: one line per event, JSON optional; plugin name on every line; no payload dumps at info level.
+  Sign-ins, configuration changes, pairing and key events also go to the audit log (16.1).
 - On screen: every box shows data age when late; the footer shows "sources 13/14 fresh"; the `self` plugin can
   be a box on a detail page (collector table: last success, duration, error).
 
 ---
 
-## 4. The Pi side
+## 4. The display device
 
-All of this becomes `pi/README.md` and `pi/setup.sh` in the public repo. The Pi holds no data worth keeping:
-if the SD card dies, re-flash and run `setup.sh` again (about 10 minutes).
+The reference device is a Raspberry Pi 4 on Raspberry Pi OS Lite 64-bit; the same client and installer run on
+any Debian-family Linux with a console. The device holds no data worth keeping: if its disk dies, re-install,
+run the installer and pair again (about 10 minutes). Everything here ships in `client/` (the PoC's `pi/`
+directory, renamed) and in `docs/display-device.md`.
 
-### 4.1 Install
+| Device | Status | Notes |
+|---|---|---|
+| Raspberry Pi 4 / 5 / Zero 2 W, Raspberry Pi OS Lite 64-bit (current Debian base) | First target, tested at every release | Sections 4.2 and 4.7 are Pi-specific. |
+| Mini PC or laptop with Debian 12+ or Ubuntu Server 22.04+ (amd64, arm64) | Supported | Kernel options go through GRUB instead of `cmdline.txt`; no Pi firmware settings; a laptop's backlight is one more blanking method. |
+| Other distributions (systemd, a VT, Python >= 3.9, `setfont`) | Manual install documented, not tested | The installer refuses and prints the manual steps. |
+| No console at all: a terminal window, tmux, a serial terminal | `ttywall-tty --view` | No blanking, no font control; `xterm` profile. |
 
-1. Raspberry Pi Imager -> Raspberry Pi OS Lite (64-bit). In the Imager's settings: hostname (for example
-   `ttywall-pi`), an admin user, **SSH with public-key authentication only**, locale and time zone, no Wi-Fi
-   (use Ethernet: a status display should not depend on Wi-Fi).
-2. Boot, log in over SSH, `sudo apt update && sudo apt full-upgrade`, reboot.
-3. `sudo apt install console-setup kbd` (normally present) and copy `pi/` from the repo; run `sudo ./setup.sh`
-   (it does 4.2-4.8 and is safe to re-run).
+### 4.1 One installer script
 
-### 4.2 Display over HDMI -> DVI
+`ttywall-client-install.sh` is a single POSIX `sh` file with the client (`ttywall-tty`), the systemd unit and
+the small configuration snippets embedded in it. It is generated at release time from the files in `client/`,
+so there is one thing to download and nothing else to fetch.
+
+**Where to get it**
+
+| Source | For | Integrity |
+|---|---|---|
+| The ttywall server itself: `GET /client/install.sh` (also `/client/ttywall-tty`), no login needed | The normal path. The file always matches the server's version. **Displays > Add display** shows the exact commands, with this server's URL, its certificate pin and the script's SHA-256 filled in | The SHA-256 is copied from the authenticated web interface, so the download itself may come over a not-yet-trusted connection |
+| The GitHub release: the same file, plus `SHA256SUMS` and a signature | Installing before the server exists; audits | Checksum file and signature (cosign, v1) |
+
+The served file is byte-identical to the release asset (the server URL is passed as a flag, not patched into
+the script), so one checksum covers both sources.
+
+The documented way is **download, verify, run**:
+
+```sh
+curl -fsSLk -o ttywall-client-install.sh https://192.0.2.10:8443/client/install.sh
+echo "3f1c...e9  ttywall-client-install.sh" | sha256sum -c
+sudo sh ttywall-client-install.sh --server https://192.0.2.10:8443 --pin sha256:9a41...
+```
+
+`curl ... | sudo sh` is not documented and not recommended: nothing is verified, and the script needs a
+terminal for its questions. It is still safe against a cut-off download (the whole body is one function called
+on the last line), and piped use works when every answer is given as a flag.
+
+**What it does** (each step is skipped when already done; `--dry-run` prints the plan and changes nothing)
+
+| Step | Raspberry Pi OS | Generic Debian/Ubuntu | Skip with |
+|---|---|---|---|
+| Check OS, architecture, Python >= 3.9, systemd, a usable VT | yes | yes | - |
+| Packages: `python3`, `kbd`, `console-setup`, the Terminus console fonts | apt | apt | `--no-packages` |
+| User `ttywall` (no password, no shell; groups `video`, `tty`) | yes | yes | - |
+| `/usr/local/bin/ttywall-tty`, `/etc/ttywall/client.conf` (kept if present), `/var/lib/ttywall/` (0700) | yes | yes | - |
+| Unit `ttywall-display.service` on tty1; `getty@tty1` masked; no gettys on other VTs (4.5) | yes | yes | `--tty` picks another VT |
+| Default console font and size (4.4) | yes | yes | `--no-font` |
+| Quiet console: kernel arguments of 4.3 | `/boot/firmware/cmdline.txt` | `/etc/default/grub.d/ttywall.cfg` + `update-grub` | `--no-boot-config` |
+| Display mode and firmware settings (4.2) | `cmdline.txt` `video=`, `config.txt` | not touched | `--no-boot-config` |
+| Blanking: permission to write the framebuffer/backlight blank file (udev rule), method probe (4.6) | yes | yes | - |
+| Low-write settings and watchdogs (4.7) | yes | journald and `noatime` only | `--no-low-write` |
+| Firewall rules (4.8) | off unless `--firewall` | off unless `--firewall` | - |
+| Enrollment: pair with the server, or store a given key (below) | yes | yes | `--no-pair` |
+| Start the service; say whether a reboot is needed (boot settings changed) | yes | yes | `--no-start` |
+
+Every file it writes or edits is recorded in `/var/lib/ttywall/install-manifest` with a copy of the original
+(`*.ttywall-orig`), and edits to shared files (`cmdline.txt`) are single marked changes. That is what makes
+re-runs idempotent and uninstall exact.
+
+**Enrollment from the installer.** The shell script contains no TLS or API logic; it runs
+`ttywall-tty --pair`, the client's own pairing code (one implementation, in Python, tested). The pairing code
+appears both on the monitor and in the terminal where the installer runs; the installer waits until the
+administrator approves it in the web interface (or `--pair-timeout` passes) and reports the display's name.
+With `--key-file` (or the key on standard input) it stores the given key instead and pairing is skipped. The
+key is never accepted as a command-line argument (it would show in the process list and shell history).
+Server identity: `--pin sha256:...` is checked on first contact; without it the fingerprint seen is printed for
+comparison with the one in the web interface.
+
+**Modes and flags**
+
+| Invocation | Does |
+|---|---|
+| `install.sh --server URL [--pin P] [--name N]` | Install or repair. Asks for a missing server URL when run on a terminal. |
+| `install.sh --upgrade` | Replace the client and unit with this script's version, apply new steps, restart the service. Configuration, key and pin are kept. |
+| `install.sh --pair` | Forget the stored key and pair again (new server, revoked key, restored server without its certificate). |
+| `install.sh --status` | What is installed, versions, service state, server reachability, pin and trust mode, blanking method found, console size. Changes nothing. |
+| `install.sh --uninstall [--purge]` | Stop and remove the service and client, restore every recorded original (getty on tty1, boot arguments), remove the user. `--purge` also deletes the configuration and the key. |
+| `--yes`, `--non-interactive` | Never ask; fail with a clear message when an answer is missing. For Ansible, cloud-init, image builders. |
+| `--key-file F`, `--no-pair`, `--pair-timeout S` | Enrollment without a person at the terminal: provision a key made in the web interface, or install now and pair later (the screen shows the pairing code whenever a pairing window is open). |
+| `--font FACE:SIZE`, `--tty /dev/ttyN`, `--blank-method M`, `--dry-run`, `--version` | As named. |
+
+Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch, 5 pairing timed
+out or denied, 6 reboot required (with `--non-interactive`, so automation can act on it).
+
+**What changes from the PoC's `pi/setup.sh`.** That script covers a fraction of this section: it installs the
+client and unit, creates the user and masks the getty. It does none of the console, font, boot, blanking,
+low-write or watchdog steps (4.2-4.7), which the PoC left to be done by hand, and it has no upgrade, status or
+uninstall. Its SSH parts go away entirely: `openssh-client`, `ssh-keygen`, `ssh-keyscan`/`known_hosts`, the
+`--host/--port/--display-id` options and the "paste this public key into the server config" ending. Kept: POSIX
+`sh`, the idempotent style, the user and unit handling, "configuration is written only when missing".
+
+### 4.2 Display over HDMI -> DVI (Raspberry Pi)
 
 - Use the Pi 4's **HDMI0** port (the micro-HDMI next to the USB-C power socket): the console lands there.
 - A passive HDMI->DVI-D adapter or cable is enough; 1920x1080@60 fits single-link DVI. DVI carries no audio and
@@ -573,15 +948,17 @@ then `sudo setupcon --save` (and `sudo update-initramfs -u` if an initramfs is u
 | 12x24 | 160 x 45 | readable from 2 m |
 | 16x32 | 120 x 33 | wall display across a room |
 
-The server takes the size from the client's hello, so changing the font needs no server change. Other PSF
-fonts (Spleen, Tamsyn) work the same way if their glyph coverage is checked with the M0 test pattern.
+This file is the device's boot default, written by the installer. From then on the font is a setting of the
+display on the server: the client loads the chosen font with `setfont` and reports the new size (17.4). The
+installer puts the Terminus sizes of this table on the device so that every choice offered actually exists.
+Other PSF fonts (Spleen, Tamsyn) work the same way if their glyph coverage is checked with the M0 test pattern.
 
 ### 4.5 Autostart on tty1: mgetty, getty autologin, or a service
 
 | Way | What it is | Verdict |
 |---|---|---|
 | mgetty | A getty for modems and serial lines (answers calls, fax, auto-detects PPP). It has no role on a virtual console | Not suitable. |
-| `getty@tty1` autologin override (`raspi-config` -> Console Autologin, or a drop-in with `agetty --autologin user`) + start the client from the user's `~/.profile` | The usual way to "run something on the console at boot" | Works, but: there is a login shell on the desk display (Ctrl-C or a crash of the client drops to a prompt with a logged-in user if a keyboard is plugged in), restart logic lives in shell loops, and logs are scattered. |
+| `getty@tty1` autologin override + start the client from the user's `~/.profile` | The usual way to "run something on the console at boot" | Works, but: there is a login shell on the display (Ctrl-C or a crash of the client drops to a prompt with a logged-in user if a keyboard is plugged in), restart logic lives in shell loops, and logs are scattered. |
 | **Dedicated systemd service bound to tty1** | A unit with `TTYPath=/dev/tty1`, the getty on tty1 disabled | **Recommended.** No shell and no login session, systemd restarts it, one place for logs (`journalctl -u ttywall-display`), watchdog integration, clean ordering after the network. |
 
 `/etc/systemd/system/ttywall-display.service`:
@@ -594,6 +971,7 @@ Wants=network-online.target
 Conflicts=getty@tty1.service
 
 [Service]
+Type=notify
 User=ttywall
 Group=ttywall
 SupplementaryGroups=video tty
@@ -613,7 +991,9 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/run/ttywall
+StateDirectory=ttywall
+StateDirectoryMode=0700
+RuntimeDirectory=ttywall
 
 [Install]
 WantedBy=multi-user.target
@@ -623,37 +1003,56 @@ plus `systemctl disable --now getty@tty1`, `systemctl mask getty@tty1`, and in
 `/etc/systemd/logind.conf.d/`: `NAutoVTs=0`, `ReserveVT=0` (no login prompts appear on other VTs when someone
 plugs in a keyboard and presses Alt-F2). The client puts tty1 in raw mode and discards all input.
 
-The client (`pi/ttywall-tty`, single file, Python standard library only):
+Files of the client:
+
+| Path | Content |
+|---|---|
+| `/usr/local/bin/ttywall-tty` | The client: one file, Python standard library only. |
+| `/etc/ttywall/client.conf` | `key = value` lines: `server` (URL), `tty`, `blank_method`, `dim_after`. Written by the installer, kept on upgrade. |
+| `/var/lib/ttywall/credentials.json` (0600, user `ttywall`) | The API key, the certificate pin or "system trust", the display's name as the server calls it. Written by the client at pairing and at key rotation, and at no other time. |
+
+What the client does:
 
 1. Reads the size of tty1, draws "connecting...".
-2. Spawns `ssh -T -s` to the server (options in 3.7), sends the hello frame, copies `D` frames to tty1.
-3. Feeds the systemd watchdog (`sd_notify` over the `NOTIFY_SOCKET`, a few lines of socket code) while its
-   own loop runs, whether or not the server is reachable.
-4. On ssh exit or 10 s without a frame: kills ssh, draws the DISCONNECTED screen (section 7.4) with the time
-   of the last frame, the last ssh error line, its own IP and link state, a ticking local clock; retries with
-   back-off 1, 2, 5, 10 s (then every 10 s, for ever). After a configurable time disconnected (default 30 min)
-   it can dim to a small moving one-line notice to avoid burn-in.
-5. On reconnect: clears, the server's attach sequence repaints everything.
-6. Executes `C` control frames (blank/unblank, identify = show the display id in huge letters for 5 s).
+2. No key stored: enters pairing (3.7), drawing the code and the server address, or "waiting for a pairing
+   window: open Displays > Add display" when the server is not accepting requests. It retries for ever.
+3. Key stored: opens the TLS connection, checks the pin, upgrades to a WebSocket with the key, sends the hello
+   frame, copies `D` frames to tty1.
+4. Feeds the systemd watchdog (`sd_notify` over the `NOTIFY_SOCKET`) while its own loop runs, whether or not the
+   server is reachable.
+5. On a closed connection or 10 s without a frame: closes the socket, draws the DISCONNECTED screen (section
+   7.4) with the time of the last frame, the last error, its own address and link state, a ticking local clock;
+   retries with back-off 1, 2, 5, 10 s (then every 10 s, for ever). After a configurable time disconnected
+   (default 30 min) it dims to a small moving one-line notice to avoid burn-in.
+6. On reconnect: clears, the server's attach sequence repaints everything.
+7. Executes `C` control frames: blank/unblank, identify (the display's name in huge letters for 5 s), font
+   change, key replacement, reconnect.
+8. Key refused by the server (revoked, display deleted): says so on screen and goes back to step 2. A
+   certificate that does not match the pin: says so and waits for `--pair` to be run by a person; it does not
+   pair again by itself, since that would turn the pin into decoration.
 
-Why a Python file and not a pure shell loop around `ssh -t`: the heartbeat watchdog, the control frames and
-the "since HH:MM" screen need a little state. The shell loop is fine for milestone M1/M2 experiments.
+The WebSocket part of the client is deliberately minimal (about 200 lines): the opening handshake with the
+`Sec-WebSocket-Accept` check, masked client frames, the three length forms, continuation frames, ping/pong,
+close. No extensions are offered, so none can be negotiated.
 
 ### 4.6 Screen power
 
-The trigger path is: HA switch -> MQTT -> server -> `C` frame in the SSH stream -> the Pi client blanks.
-No MQTT client and no extra listening port on the Pi. When the screen is off the server stops sending `D`
-frames to that display (only heartbeats), and sends a full repaint just before `screen: on`.
+The trigger path is: a command (Home Assistant switch through MQTT, the web interface, a schedule; section
+17.5) -> server -> `C` frame in the stream -> the client blanks. No MQTT client and no listening port on the
+device. When the screen is off the server stops sending `D` frames to that display (only heartbeats), and sends
+a full repaint just before `screen: on`.
 
-How the client blanks, in order of preference (**VERIFY at M0** on the real Pi + monitor; keep the first that
-makes the monitor enter standby and wake reliably):
+How the client blanks, in order of preference. With `blank_method = auto` the client tries them in this order
+and the installer's `--status` reports which one worked (**VERIFY at M0** on the real device + monitor; keep
+the first that makes the monitor enter standby and wake reliably):
 
 1. Console blanking with DPMS: `setterm --term linux --powersave powerdown` once, then
    `setterm --term linux --blank force` / `--blank poke` against tty1 (ioctl `TIOCLINUX` blank/unblank; the
    client can issue the ioctl itself since tty1 is its controlling terminal).
 2. Framebuffer blank: write `4` (power down) / `0` (on) to `/sys/class/graphics/fb0/blank`. Needs write access:
-   a udev rule or `tmpfiles.d` entry giving group `video` write permission.
-3. If neither makes this monitor sleep: draw an all-black screen (panel stays lit: poor), or put the monitor on
+   a udev rule giving group `video` write permission (installed by 4.1).
+3. Laptops and panels with a backlight device: `bl_power` in `/sys/class/backlight/*/` (same udev rule).
+4. If none makes this monitor sleep: draw an all-black screen (panel stays lit: poor), or put the monitor on
    a smart plug driven by Home Assistant (check that the monitor powers on by itself when mains returns).
 
 `vcgencmd display_power` is listed in many guides; it only works with the legacy/firmware display stack, not
@@ -663,34 +1062,58 @@ with KMS. HDMI-CEC does not exist over DVI.
 
 | Topic | Recommendation |
 |---|---|
-| Writes | `Storage=volatile` in `journald.conf` (logs in RAM), no swap file, `/tmp` on tmpfs, `noatime`. The client writes nothing to disk. |
-| Read-only root | `raspi-config` -> Performance -> Overlay File System (root on overlayfs + read-only boot partition) makes the card immune to power cuts. Cost: every change, including security updates, is lost at reboot unless the overlay is switched off first. |
+| Writes | `Storage=volatile` in `journald.conf` (logs in RAM), no swap file, `/tmp` on tmpfs, `noatime`. The client writes one small file, at pairing, at key rotation and on a font change. |
+| Read-only root | `raspi-config` -> Performance -> Overlay File System (root on overlayfs + read-only boot partition) makes the card immune to power cuts. Cost: every change, including security updates, is lost at reboot unless the overlay is switched off first; that includes the display's key, so pair (and rotate keys) with the overlay off. |
 | Updates | `unattended-upgrades` (security + Raspberry Pi archive), automatic reboot at a quiet hour. Conflicts with the overlay. |
-| Which one | **PoC: no overlay, low-write settings + unattended-upgrades** (simple; a good card or a USB SSD survives years of this). **Later, if the Pi is ever found corrupted: overlay on**, plus a monthly maintenance script (overlay off -> reboot -> upgrade -> overlay on -> reboot) run by the owner's patch tooling. The Pi is disposable either way. |
-| Watchdog | `dtparam=watchdog=on` in `config.txt`; `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min` in `/etc/systemd/system.conf.d/`. A hung kernel reboots; a hung client is restarted by its unit's `WatchdogSec`. |
+| Which one | **Default: no overlay, low-write settings + unattended-upgrades** (simple; a good card or a USB SSD survives years of this). **Later, if the Pi is ever found corrupted: overlay on**, plus a monthly maintenance script (overlay off -> reboot -> upgrade -> overlay on -> reboot) run by whatever patches the device. The Pi is disposable either way. |
+| Watchdog (Pi) | `dtparam=watchdog=on` in `config.txt`; `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min` in `/etc/systemd/system.conf.d/`. A hung kernel reboots; a hung client is restarted by its unit's `WatchdogSec`. |
 | Time | `systemd-timesyncd` (default). The DISCONNECTED screen needs a right clock; the Pi 4 has no RTC, so right after a power cut with no network the client shows "clock not synchronised" instead of a wrong time. |
 | Power | Official 5.1 V 3 A supply. Under-voltage shows in `vcgencmd get_throttled`; the client reports it in status frames and the server shows it in the footer. |
 
-### 4.8 Hardening (the Pi sits on a desk)
+### 4.8 Hardening (the device sits on a desk)
 
-- SSH: keys only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`), admin user with sudo;
-  no password login on the console either (there is no getty on tty1, none spawned on other VTs).
+- Administration over SSH: keys only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`), admin
+  user with sudo; no password login on the console either (there is no getty on tty1, none spawned on other
+  VTs). The installer does not change the SSH daemon's settings; `--status` warns when password login is on.
 - The service user `ttywall` has no password, no sudo, shell `/usr/sbin/nologin`; it owns
-  `/etc/ttywall/id_ed25519` (the display key, mode 0600, generated on the Pi by `setup.sh`, never copied off)
-  and `/etc/ttywall/known_hosts` (the server's host key, pinned).
-- That key can do exactly one thing: open the `ttywall` subsystem and receive the picture. If the Pi is lost,
-  remove its `displays:` entry.
-- Firewall (nftables): inbound only SSH from the management network; outbound only DNS, NTP, the server's SSH
-  port, and the package mirrors.
-- Disable what is not used: Wi-Fi, Bluetooth, `avahi-daemon`, `triggerhappy`, `ModemManager`.
+  `/var/lib/ttywall/credentials.json`.
+- That key can do exactly one thing: open this display's stream and receive the picture. If the device is
+  lost: **Displays > (the display) > Revoke** in the web interface.
+- The server cannot make the device do anything outside the closed control set of 3.7. The client is never
+  updated from the server: upgrades are a person (or their automation) running the installer.
+- Firewall (nftables, optional `--firewall`): inbound only SSH from the management network; outbound only DNS,
+  NTP, the server's port, and the package mirrors.
+- Disable what is not used: Wi-Fi and Bluetooth when wired, `avahi-daemon`, `triggerhappy`, `ModemManager`.
   `kernel.sysrq=0`; `systemctl mask ctrl-alt-del.target`.
 - USB: a plugged-in keyboard reaches no shell (input is discarded, no gettys). USB storage boot can be disabled
-  in the bootloader EEPROM (`BOOT_ORDER`) if physical tampering is a concern; for a home desk this is optional.
-- Network placement: a client-type VLAN is enough; the Pi needs to reach one TCP port on the cluster.
+  in the Pi's bootloader EEPROM (`BOOT_ORDER`) if physical tampering is a concern; for a home desk this is
+  optional.
+- Network placement: a client-type VLAN is enough; the device needs to reach one TCP port of the server.
+
+### 4.9 Devices other than a Pi
+
+| Topic | Mini PC / laptop (amd64) |
+|---|---|
+| Console | The same framebuffer console (`fbcon` on the DRM driver). Sections 2.3 and 4.4 apply unchanged. |
+| Resolution | Usually right from EDID. Force with `video=<connector>:<mode>` in the GRUB drop-in if not. Other panel sizes simply give another grid: cols = width / font width, rows = height / font height. |
+| Boot noise | GRUB menu time-out 0, `quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0` in the drop-in; Plymouth removed or disabled. |
+| Blanking | DPMS through the console usually works on desktop monitors; laptops use the backlight method (4.6). |
+| Laptop extras | Lid switch ignored (`HandleLidSwitch=ignore` in logind); the battery acts as a small UPS. |
+| Not available | `vcgencmd` (no under-voltage flag); temperature from `/sys/class/thermal` when present. Missing values are simply absent from the status frame. |
+| Suspend | Disabled (`systemctl mask sleep.target suspend.target`): a display that suspends looks like a dead one. |
 
 ---
 
-## 5. Control and Home Assistant
+## 5. Home Assistant: control over MQTT, and running as an app
+
+Home Assistant meets ttywall in four independent ways. None requires another.
+
+| Role | What | Section |
+|---|---|---|
+| Remote control | MQTT discovery entities: screen, page, dashboard, acknowledge, mute, problem sensors | 5.1-5.3 |
+| Host | ttywall runs as a Home Assistant app, with its web interface in the sidebar | 5.4 |
+| Data source | The `homeassistant` plugin shows entities and their problems | 1.1, 1.4 |
+| Backup | App data is part of Home Assistant backups | 16.4 |
 
 ### 5.1 MQTT conventions (following the owner's public exporter as precedent)
 
@@ -706,6 +1129,10 @@ with KMS. HDMI-CEC does not exist over DVI.
 | Origin | Discovery `origin` block with project name, version, URL. |
 
 The broker user needs publish/subscribe on `homeassistant/#` (discovery) and `<instance>/#` only.
+
+Displays now come and go at run time (pairing, deletion, renaming): the bridge publishes discovery for a new
+display when it is approved and an empty retained config when it is deleted. A display's MQTT identity is its
+immutable id, not its editable name, so renaming a display never creates new entities.
 
 ### 5.2 Entities
 
@@ -730,14 +1157,19 @@ Per display device ("ttywall desk-1"):
 | Entity | Type | Notes |
 |---|---|---|
 | Connected | `binary_sensor`, device class `connectivity` | A live session exists. |
-| Screen | `switch` | Desired screen power. The state reported is what the Pi client confirms in its status frame. |
-| Page | `select` | Options = that display's pages. |
+| Screen | `switch` | Desired screen power. The state reported is what the client confirms in its status frame. |
+| Dashboard | `select` | Options = all dashboards. |
+| Page | `select` | Options = the pages of the display's current dashboard. |
 | Next page | `button` | For a single Zigbee button. |
 | Rotate pages | `switch` | Auto-rotation on/off. |
-| Identify | `button` | Shows the display id full-screen for 5 s. |
+| Schedules | `switch` | Off = ttywall's own schedules do nothing for this display (Home Assistant drives it alone). |
+| Identify | `button` | Shows the display's name full-screen for 5 s. |
 | Size | `sensor` (diagnostic) | "240x67". |
-| Pi temperature | `sensor` (diagnostic) | From the client's status frames. |
-| Under-voltage | `binary_sensor` (diagnostic), device class `problem` | From `get_throttled`. |
+| Temperature | `sensor` (diagnostic) | From the client's status frames, when the device reports one. |
+| Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |
+
+Commands from MQTT, from the web interface and from schedules go through one controller and follow one
+precedence rule (17.5).
 
 ### 5.3 Automation examples (generic; shipped in `examples/ha-automations.yaml`)
 
@@ -773,21 +1205,59 @@ Per display device ("ttywall desk-1"):
       target: {entity_id: switch.ttywall_desk_1_screen}
 ```
 
-Quiet hours can be an automation too; the built-in `quiet_hours` exists so the screen still goes dark when
-Home Assistant or the broker is down.
+Night hours can be an automation like the ones above, or a ttywall schedule (17.5). The built-in schedule keeps
+working when Home Assistant or the broker is down; the automation can use anything Home Assistant knows. Both
+may exist: between a schedule's start and end, the last command wins.
 
-### 5.4 Web control page
+### 5.4 Running as a Home Assistant app
 
-> **Owner decision D12 (2026-12-16) supersedes the "not in the PoC / optional" reasoning below:** a web settings page is wanted, mainly to configure the alert/flashing behaviour; build it right after the PoC milestones.
+Home Assistant renamed add-ons to **apps**. The app is an entry in the owner's public app repository, next to
+his other apps and following their conventions: the entry only describes the app and names the image; the
+image is the ordinary ttywall image; the entry's `version` is the image tag, bumped by that repository's
+"follow upstream release" workflow.
 
-Not in the PoC. Home Assistant already gives buttons on every phone, with authentication. The HTTP listener in
-the PoC serves only `/livez`, `/readyz`, `/metrics` and a read-only `/api/state` (JSON, for debugging).
+```yaml
+# <app repository>/ttywall/config.yaml
+name: ttywall
+version: "1.0.0"                 # = image tag
+slug: ttywall
+description: Text-mode status wall for your home lab, shown on a console by a Raspberry Pi or any Linux box
+url: https://github.com/mzac/ttywall
+image: ghcr.io/mzac/ttywall
+arch: [amd64, aarch64]
+init: false
+backup: cold                     # stopped during a backup, so the database is copied consistently
+ingress: true
+ingress_port: 8080
+panel_icon: mdi:monitor-dashboard
+panel_title: ttywall
+panel_admin: true                # only Home Assistant administrators see the panel
+homeassistant_api: true          # lets the homeassistant plugin use the Supervisor's proxy, no token to create
+services: ["mqtt:want"]
+ports:
+  8443/tcp: 8443                 # displays (and the web interface without Home Assistant)
+  2222/tcp: null                 # SSH viewer, off
+options: {log_level: INFO, ha_admins: []}
+schema:
+  log_level: list(DEBUG|INFO|WARNING|ERROR)
+  ha_admins: [str]
+```
 
-For v1, an optional single static page (no framework, served by the same listener, off by default): page select,
-acknowledge, mute, screen, and a read-only `<pre>` snapshot of a display's current text for remote checking.
-It has no login of its own: it must sit behind the cluster's ingress authentication, and its POST endpoints are
-disabled unless `http.control: true`. This keeps D2: the dashboard is still drawn as terminal cells; the page
-only mirrors text.
+plus `translations/en.yaml` (option and port descriptions), `DOCS.md`, `README.md`, `CHANGELOG.md`, icon and
+logo. The option list is short on purpose: everything else is set in the web interface, which is in the sidebar.
+
+| Topic | Design |
+|---|---|
+| Detecting app mode | `SUPERVISOR_TOKEN` in the environment and `/data/options.json` present (`TTYWALL_HA_MODE` overrides, for tests). Options are read from that file at start; Home Assistant restarts the app when they change. |
+| Ingress | Home Assistant proxies the panel under a prefix given in `X-Ingress-Path`. The web interface uses only relative URLs and a `<base href>`; redirects and the session cookie's path carry the prefix. Live updates use a WebSocket or server-sent events through ingress (**VERIFY (M9)**). |
+| Whom to believe | `X-Ingress-Path` and the `X-Remote-User-*` headers are believed only in app mode and only when the TCP peer is the Supervisor's ingress proxy (`172.30.32.2`). On the direct port they are ignored, so nobody signs in by adding a header. |
+| Sign-in | Through the panel there is no login page: Home Assistant did the sign-in (14.3). |
+| The direct port | 8443 is published by default because displays need it. The web interface is reachable there too, with local ttywall accounts only (an administrator creates them from the panel; first-run setup is disabled in app mode, so the direct port cannot be claimed by whoever finds it first). |
+| MQTT | Default "automatic": `GET http://supervisor/services/mqtt` with the Supervisor token returns host, port, TLS flag, user and password of the broker registered with the Supervisor. The answer is used in memory, never stored or logged. Brokers that do not register with the Supervisor (some broker apps, external brokers) are entered by hand under **Settings > MQTT**, like in Docker. |
+| The `homeassistant` plugin | In app mode a source "Home Assistant (this one)" is offered with no URL and no token: it connects to `ws://supervisor/core/websocket` with the Supervisor token (**VERIFY (M9)**). That token is powerful; the plugin stays read-only by construction (1.4). A long-lived token for a dedicated non-admin user remains the choice for anyone who prefers least privilege, and the only way outside app mode. |
+| Data | `/data` only. Included in Home Assistant backups (16.4). |
+| Local plugin files | Optional: map the app's configuration folder and put `.py` files in `/config/plugins` (3.4). |
+| Updates | A new ttywall release -> image published for both architectures -> the app repository's workflow opens a pull request with the new `version`. Database migrations run at start, after an automatic backup (16.2). |
 
 ---
 
@@ -799,15 +1269,16 @@ only mirrors text.
 
 1. Publication: the private tool is full of the owner's network. A public project cannot grow out of it without
    constant scrubbing; a clean repository cannot leak what it never contained.
-2. Different shape: a private tool is a database-backed web application with history, findings and a browser UI. This
-   project is stateless, in-memory, has no database, and draws terminal cells. They share no layer.
+2. Different shape: a private tool is a database-backed web application with history, findings and a browser UI
+   for its data. This project keeps no history: status lives in memory, its one SQLite file holds settings only,
+   its web interface configures, and what it shows is terminal cells. They share no layer.
 3. Failure independence: the status display should keep working when the web tool is being upgraded or broken,
    and the reverse. Reading the primary sources directly (Kubernetes, Icinga, HA...) for the PoC keeps that.
 4. Usefulness to others: nobody else runs a private tool; many people run Icinga/LibreNMS/UniFi/HA/Kubernetes.
 5. No duplication where it matters: where a private tool already computes something expensive or private (security
    findings, per-device DNS, routing state), the private plugin shows its verdict through the private tool's read-only
    HTTP API instead of re-implementing it. That plugin lives in the owner's private repo and is mounted through
-   `plugin_dirs` (a ConfigMap). The plugin interface in 3.4 is the only contract between the two.
+   a plugin directory (3.4). The plugin interface in 3.4 is the only contract between the two.
 
 The cost: for sources both tools read (UniFi, Tailscale, vmalert), there are two pollers. Keep ttywall's
 intervals modest and its UniFi concurrency cap low; if the gateway API suffers, the private plugin can take
@@ -827,7 +1298,7 @@ A short search (not exhaustive) found pieces, not the whole:
 | Grafana kiosk, MagicMirror, HA wall panels, Nagios TV-style pages | The usual wall displays | Layout ideas (problems first, big clock) | Browser-based: excluded by D2, and heavy for a Pi. |
 | mosh | Remote terminal that syncs screen state and shows "last contact" by itself | The idea that the CLIENT must say when the picture is stale | Section 2.2. |
 
-So: the combination "rendered in the cluster for a dumb console + source plugins for this stack + problem flashing
+So: the combination "rendered on a server for a dumb console + source plugins for this stack + problem flashing
 with acknowledge + Home Assistant control" does not appear to exist. To avoid: becoming an alerting system (no
 notifications, no escalation), a time-series store (no history beyond sparkline buffers in RAM), or an interactive
 TUI (no navigation, no forms).
@@ -975,7 +1446,7 @@ Further page ideas for v1: POWER/ENVIRONMENT (UPS detail, temperatures, fans), B
 good run, size, next run), HOME (Home Assistant entities by area), and a QUIET page (clock, weather, problem
 count: for evenings).
 
-### 7.4 The screen the Pi draws by itself
+### 7.4 The screen the device draws by itself
 
 ```
 ╔═  ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
@@ -987,14 +1458,14 @@ count: for evenings).
 ║                                                                                                                                                                                                                                              ║
 ║                                                                                     no data from the dashboard server since  14:32:41  (7 min 12 s ago)                                                                                      ║
 ║                                                                                                                                                                                                                                              ║
-║                                                                                                     server    ttywall.example.com:2222                                                                                                      ║
-║                                                                             last error    ssh: connect to host ttywall.example.com port 2222: No route to host                                                                              ║
+║                                                                                                  server    https://ttywall.example.com:8443                                                                                                 ║
+║                                                                                   last error    connect to ttywall.example.com port 8443: No route to host                                                                                  ║
 ║                                                                                                          retry    #38, next in 10 s                                                                                                          ║
 ║                                                                                                                                                                                                                                              ║
 ║                                                                                  this display    desk-1    192.0.2.50 (eth0 up, gateway reachable, DNS ok)                                                                                   ║
 ║                                                                                                    local time    Wed 2026-12-16  14:39:53                                                                                                    ║
 ║                                                                                                                                                                                                                                              ║
-║                                                                      The picture above this line is drawn by the Pi itself. Nothing shown here comes from the cluster.                                                                       ║
+║                                                                     Everything on this screen is drawn by this device itself. Nothing shown here comes from the server.                                                                      ║
 ║                                                                                                                                                                                                                                              ║
 ║                                                                                                                                                                                                                                              ║
 ║                                                                                                                                                                                                                                              ║
@@ -1004,58 +1475,88 @@ count: for evenings).
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
 ```
 
-(Shown at reduced height. The frame is static, not flashing: a lost connection is a fact, not an alarm; the
+(Shown at reduced height. The same frame carries the pairing code, the "key revoked" and the "server identity
+changed" messages of 4.5. The frame is static, not flashing: a lost connection is a fact, not an alarm; the
 server-side `Connected` binary sensor in Home Assistant is what should alert.)
 
 ---
 
 ## 8. Security summary
 
+The redesign adds what the PoC did not have: a web interface that can change everything, stored credentials,
+and bearer keys on display devices. This table is the checklist reviews are held against.
+
 | Asset | Exposure | Control |
 |---|---|---|
-| Source credentials | Only in the pod, as mounted Secret files | Read-only accounts per source (section 1); one Secret per source; nothing on the Pi; redaction in logs; the Talos credential in a sidecar. |
+| Source credentials | In the server only: encrypted rows in the settings store, or mounted files | Read-only accounts per source (section 1). AES-256-GCM at rest, master key preferably outside the data volume (3.9). Write-only in the API. Never in logs, state, metrics, export, history or unencrypted backups; a test searches for them. Nothing on display devices. |
+| The web interface | A browser session that can reconfigure ttywall and read every source's status | Login required for everything except probes (14). Sessions server-side, cookie `HttpOnly` + `SameSite=Lax` (+ `Secure` over TLS). Cross-site request checks plus a CSRF token. Login throttling. Roles admin / viewer. Audit log of every change and sign-in. |
+| First start | An empty instance on a network | Setup needs a token printed in the server's log (or pre-set), so finding the port first is not enough. In Home Assistant app mode there is no setup page at all. |
+| Text from sources | Problem titles, host names and details come from monitored systems: an attacker who can name a host or a Kubernetes pod controls that text | Treated as untrusted everywhere. Terminal: only printable codepoints reach the cell grid (control characters and escape bytes are replaced), so a title cannot inject escape sequences. Web: templates auto-escape; `Content-Security-Policy: default-src 'self'`, no inline script; the text mirror is built from cells, not from HTML. |
+| Display API keys | One per display, on a device that can be stolen | A key can only open its own display's stream. Stored hashed on the server. Revoke in one click, rotate in-band. Sent only over TLS (pinned or publicly trusted) unless plaintext is switched on explicitly. |
+| Pairing | An unauthenticated endpoint | Closed except during a window an administrator opens; rate-limited; approval needs an admin session and a code matched against a physical screen; the key is delivered once, to the holder of the poll token. |
+| The display device | Physical access | No login on the console, no credential of value, a closed set of server commands, no code or update pushed from the server (3.7, 4.8). |
+| Server-side request forgery | An administrator (or a stolen admin session) can point a source at any URL the server can reach | Accepted: configuring sources is the administrator's job. Viewers cannot. "Test connection" answers with a status line, never with the response body. |
+| Plugin code | Third-party plugins run in the server process with every credential | Only from the image, installed packages, or directories named in process settings; never uploaded through or selected in the web interface. |
 | Kubernetes API | ServiceAccount of the pod | get/list/watch on named resources, no Secrets, no writes; chart test enforces it. |
-| The picture itself | Hostnames, addresses, problem texts are visible on a monitor and to anyone holding a display key | Accept for a desk at home; pages can be limited per display; no secrets are ever rendered (plugins expose no credential fields). |
-| SSH endpoint | One TCP port on the LAN | Embedded server, public-key only, no shell/exec/forwarding, per-display keys, viewer limit, connection rate limit, pinned host key on clients. Not exposed to the internet. |
-| MQTT | Broker user | ACL to `homeassistant/#` + `<instance>/#`. Commands can only switch the screen, change page, acknowledge, mute: nothing reaches a source. |
-| The Pi | Physical access at the desk | No login on the console, no credentials of value, firewall, updates (section 4.8). |
-| Supply chain | Public image | Pinned, hashed Python requirements; base image by digest; non-root; release images signed (cosign) in v1. |
+| The picture itself | Host names, addresses, problem texts are visible on a monitor, in the text mirror, and to anyone holding a display key | Accept for a desk at home; a display shows only its assigned dashboard; no secrets are ever rendered. |
+| MQTT | Broker user | ACL to `homeassistant/#` + `<instance>/#`. Commands can only switch the screen, change dashboard or page, acknowledge, mute: nothing reaches a source or the configuration. |
+| Backups | A file with the whole configuration, password hashes and display key hashes | Admin only, password asked again before download; credentials inside stay encrypted; the master key is included only wrapped by a passphrase (16.3). |
+| Home Assistant app mode | Headers that assert a user | Believed only from the Supervisor's ingress address, by TCP peer (5.4). The Supervisor token is used in memory, never stored. |
+| Metrics and probes | `/livez`, `/readyz` (no detail), `/metrics` (source ids, display ids, counts) | No secrets. `/metrics` can require a bearer token (**Settings > General**); open by default, as scrapers expect. |
+| Supply chain | Public image, a script run as root on devices | Pinned, hashed Python requirements; base image by digest; non-root at run time; release images and the installer signed (cosign) in v1; installer checksum shown in the authenticated web interface (4.1). |
+| SSH viewer | One more port, when enabled | Off by default. Public-key only, pty only, no shell/exec/forwarding. |
+
+Not defended against, and said so in `SECURITY.md`: a hostile administrator of the host or cluster; a
+compromised source lying about its own state; denial of service from the local network.
 
 ---
 
-## 9. PoC plan, then the road to v1
+## 9. Milestones
 
-Milestones M0-M5 with their acceptance tests are in section 0.7. Where each part runs:
+Re-planned from the state of the code (0.4). Three tracks: **platform** (M6-M13, in order), **sources** (S1-S3,
+can run beside the platform track from M6 on), **hardware** (M0, independent of all code).
 
-| M | Runs on the Pi | Runs in the cluster | Runs on a dev machine | Needs from the owner |
-|---|---|---|---|---|
-| M0 | OS, console, test pattern, blank test | - | - | The Pi, monitor, adapter; answers to Q1-Q4 |
-| M1 | - | - | `python -m ttywall`, tests, viewing over `ssh` in a terminal | Repository created (name: Q16) |
-| M2 | `ttywall-tty` + unit | - (server still on the dev machine or a test pod) | server | Network path Pi -> server |
-| M3 | same | container, chart, `kubernetes` plugin | CI builds the image | Namespace, a LoadBalancer address, DNS name |
-| M4 | same | + MQTT | - | Broker user; Home Assistant check |
-| M5 | same | + six plugins | fakes and tests | Read-only credentials per source; one induced problem per source |
+### 9.1 Done, or built with acceptance still open
 
-Suggested order inside M5 (easiest and most telling first): `homeassistant` (WebSocket push), `icinga` (event
-stream), `unifi`, `librenms`, `tailscale`, `talos` (needs the cluster-side access change).
+| M | What | State |
+|---|---|---|
+| M1 | Server skeleton: cell grid, differ, `linux` + `xterm` profiles, SSH pty mode, `clock` + `selftest`, one page | Built, tests pass on a development machine. |
+| M2 | Framed mode + display client | Built over SSH and tested against a local server. Acceptance on real hardware (boot to dashboard, DISCONNECTED within 10 s on kill and on `kill -STOP`, CPU < 2 %, RSS < 20 MB) is still open and is now taken with the new transport in M8. |
+| M4 | MQTT discovery + control | Built; tested with a local broker. Open: the check in a real Home Assistant (entities appear without YAML; broker and Home Assistant restarts recover; no client-id takeover loop). Taken in M9. |
+| M3a | Container image, compose file, Helm chart | Built. Reworked in M9. |
+| M0 | Device bring-up without project code: OS, 1080p, Terminus 8x16, tty1 service running a test pattern, blanking test | Open. Acceptance unchanged: `stty size </dev/tty1` prints `67 240`; the pattern shows all box glyphs, 16 colours and the sparkline glyphs (or documents which are missing); blank/unblank puts the monitor in standby and wakes it; `setfont` from the service user changes the size; reboot with no keyboard ends on the pattern in under 40 s; power pulled 5 times, boots every time. |
 
-PoC exit criteria: two weeks on the desk without a manual restart; no false flash that was not traceable to a
-real state; the owner used acknowledge and the presence automation daily; Pi load average under 0.1.
+### 9.2 Platform track
 
-Road to v1:
+| M | Deliverable | Acceptance test |
+|---|---|---|
+| M6 | **Settings store.** SQLite schema and migrations; settings objects with origin `file`/`ui`; bootstrap-file import; secrets encryption; configuration snapshot feeding the existing apply path; runtime state moved from `state.json`; `ttywall.plugin_api` module with `API_VERSION` and its contract tests. No web interface yet: a `ttywall config` CLI (`get`, `set`, `import`, `export`) exercises it. | The existing example YAML starts the server with identical golden frames. An object changed by CLI survives a restart; an object declared in the file overrides it and is reported as locked; removing it from the file removes it. A secret set by CLI is not found by `strings` on the database, nor in export, log or `/api/state`. A wrong master key yields "needs re-entry", not a crash. An existing `state.json` is imported once (acknowledges survive the upgrade). A database from a newer version refuses to start with a clear message. A plugin declaring `api = 2` is refused with a message, the rest runs. |
+| M7 | **Web foundation.** `/api/v1` skeleton; local users; first-run setup with token; sessions; cross-site and CSRF protection; roles; audit log; login throttling; web shell with Status, Problems (acknowledge, mute) and read-only views of everything. | Fresh start: every API route except probes answers 401; setup without the token fails; after setup, login works and survives a restart. A state-changing request without the CSRF token, or with a foreign `Origin`, is refused. Ten wrong passwords slow the eleventh. A viewer cannot read or change settings. Passwords are stored as scrypt hashes; no secret appears in any API answer (automated walk). A problem title `<script>alert(1)</script>` and one containing `ESC [ 2 J` are shown literally in the browser and on a display. |
+| M8 | **Display API and new client.** HTTPS listener with the self-signed certificate; pairing window, pairing, API keys (create, revoke, rotate); WebSocket stream; `ttywall-tty` rewritten transport (TLS, pin, WebSocket, pairing, `--view`); installer script with install/upgrade/status/uninstall; served at `/client/`. SSH framed mode removed; SSH pty viewer optional. | A fresh device runs the installer with `--server` and `--pin`; the code appears on its screen and in the dialog; approval makes the dashboard appear with no file edited on the server. Server killed: DISCONNECTED with the right time within 10 s, recovery within 10 s of its return; `kill -STOP`: the same. Revoke: the screen says "key revoked" within 2 s and the device returns to pairing. Rotate: the stored key changes, the old one is refused. A changed server certificate: the client refuses and sends no key (checked with a capture). Plain `ws://` is refused by default. The stream works through nginx, Traefik and an Envoy-based gateway for 24 h idle. Fragmented, oversized and unmasked frames are handled or rejected as RFC 6455 says. Idle < 100 bytes/s; client CPU < 2 %, RSS < 20 MB on a Pi 4. Installer: a second run changes nothing; `--uninstall` restores the getty and boot arguments byte for byte; `--non-interactive` without `--server` exits 2. |
+| M9 | **Three deployments.** Entrypoint with privilege drop; app mode (options file, ingress prefix, sign-in by Home Assistant, Supervisor MQTT, Supervisor-proxied `homeassistant` source); multi-arch image in CI; the app entry in the app repository; chart and compose reworked (PVC default, `secretKey.existingSecret`, display Service, Ingress with WebSocket). | The same image digest runs: as an app on Home Assistant OS on amd64 and on aarch64 (panel opens signed in, a display pairs through host port 8443, MQTT entities appear with no broker settings typed when a broker is registered with the Supervisor); under `docker compose up` with a named volume; under Pod Security `restricted` with a read-only root file system. Forged `X-Remote-User-Id` on the direct port is ignored. A Home Assistant backup and restore brings back settings, users and paired displays (they reconnect without pairing). The open M4 checks pass. |
+| M10 | **Configuring in the web interface.** Sources (forms from `config_schema`, write-only secrets, Test); alert behaviour (D12) and rules; MQTT; displays (assign, rename, identify, text mirror); configuration history and revert; YAML export/import. | A source is added, tested, shown on a display and deleted without a restart or a file. Changing "crit: flash until acknowledged" to "calm to solid after 5 min" takes effect on the next flash. A saved secret is never returned; saving a form without retyping it keeps it. Export -> wipe -> import gives the same golden frames (secrets marked for re-entry). Reverting to an earlier revision restores it. File-managed objects cannot be edited and say why. |
+| M11 | **Dashboards, rotation, themes, fonts, schedules.** Several dashboards and per-display assignment; page editor with server-rendered preview at any size; rotation with dwell times and hold-on-problem; themes (five built in, custom palettes); server-chosen font applied by the client; schedules with the precedence rule; the matching MQTT entities. | Two displays show different dashboards at different sizes. Changing a display's font in the web interface changes the console font within 3 s and the layout reflows to the new grid without overlap at 240x67, 160x45 and 120x33. A theme change repaints with the new palette on the framebuffer console and in xterm. Schedule "off 23:00-07:00": off at 23:00; a Home Assistant "on" at 23:30 stays on until 07:00; server restarted at 02:00 with no command since 23:00: the screen is off after reconnect. Rotation pauses on the page holding an unacknowledged crit. |
+| M12 | **Backup and restore.** Manual and scheduled backups with retention; download; restore from upload and from the CLI; pre-migration backup; passphrase-wrapped key option. | Backup -> new empty instance -> restore: same settings, users can log in, paired displays reconnect without pairing (same certificate and key hashes), sources work when the master key was included or is supplied, and say "needs re-entry" otherwise. A backup without the key contains no credential in clear (searched). A corrupted or newer-version archive is refused before anything is touched; a failed restore leaves the previous state. Retention keeps N. |
+| M13 | **Login options and release.** OIDC (code flow + PKCE, group-to-role mapping); trusted reverse-proxy header; API tokens; signed images and installer; chart in an OCI registry; documentation set of section 19 complete; `SECURITY.md`. | Login through an OIDC provider maps a group to admin and another to viewer; with OIDC down the local break-glass admin still works. A proxy header from an address outside `trusted_proxies` is ignored. An API token with scope `read` cannot change anything. A plugin written by an AI coding agent from `AGENTS.md` and `docs/plugins.md` alone, against a service it has a fake for, passes the plugin checklist without a human editing its code (19.3). |
 
-1. Plugins: `alerts`, `promql`, `http_json`, `argocd`, `longhorn`, `certs`, `proxmox`, `pbs`, `nut`, `kuma`, `dns`;
-   the Home Assistant display widgets (1.4); then the common home-lab services in the order of 1.3.
-2. External plugin protocol (`exec`, `http_snapshot`) and `plugin_dirs`; `docs/plugins.md` with a template plugin
-   and the fake-server test pattern.
-3. Layout: reflow tested at 160x45 and 320x90; per-display pages; page rotation; QUIET page; themes.
-4. Talos sidecar isolation; Talos COSI watch instead of polling.
-5. Optional web control page (5.4); state persistence on a PVC.
-6. Release engineering: multi-arch image (amd64, arm64), signed, Helm chart in an OCI registry, changelog,
-   `values.schema.json`, example Grafana panel and alert rules, CI with unit + golden tests + chart lint.
-7. Pi: `setup.sh` hardened and re-runnable, optional overlay mode, a tiny `.deb` or `curl | sh`-free install
-   path (download + checksum), custom PSF font with sparkline glyphs if M0 showed they are missing.
-8. Second terminal profile for kmscon (truecolor, more glyphs) only if someone wants it.
+### 9.3 Source track
+
+| M | Deliverable | Acceptance test |
+|---|---|---|
+| S1 | `homeassistant` (problems and display roles, 1.4) and `kubernetes` (watch). First because they show real data in the owner's two main deployments. Also the plugin template, its fake-server test and the first version of `docs/plugins.md` and `AGENTS.md` (19), written while the contract is exercised for real. | Each plugin: unit tests against fakes; wrong credentials show "auth failed" in its box (not a crash, not a secret in the log); source unreachable shows STALE with its age; one induced real problem appears and clears. Kubernetes: deleting a test pod changes the screen in under 2 s; the ServiceAccount cannot read Secrets (`kubectl auth can-i`). |
+| S2 | `icinga`, `unifi`, `librenms`, `tailscale`, `talos`. | As S1, per plugin. |
+| S3 | `alerts`, `promql`, `http_json`, then 1.2 and 1.3 in the order given there; external plugin types `exec` and `http_snapshot`. | As S1, per plugin; every new plugin passes the checklist of 19.3. |
+
+Order across tracks: M6 -> M7 -> M8, then M9 and S1 together (after them the owner can run it for real, in
+Home Assistant, with real data), then M10, M11, S2, M12, M13, S3.
+
+Exit criteria for a first public release: two weeks on a desk without a manual restart; no false flash that was
+not traceable to a real state; acknowledge and a presence automation used daily; display device load average
+under 0.1; a second person installs server and display from the README alone.
+
+Later: Talos sidecar isolation and COSI watch; a second terminal profile for kmscon; a custom PSF font with
+sparkline glyphs if M0 shows they are missing; optional read-only-root mode for the device; drag-and-drop page
+editing; mDNS discovery of the server by the installer.
 
 ---
 
@@ -1063,19 +1564,31 @@ Road to v1:
 
 | Risk | Likelihood | Mitigation |
 |---|---|---|
-| The monitor does not enter standby on console blank through the DVI adapter | medium | M0 tests three methods; fallback smart plug. |
+| **The web interface becomes most of the project.** Sources, dashboards, a page editor, users, backups: easily more code than everything built so far | high | Server-rendered pages and forms generated from schemas; no front-end build chain; the page editor starts as a table of boxes with a preview, not drag-and-drop; the source track runs in parallel so the display stays the product. |
+| The hand-written WebSocket client has protocol bugs that only show behind some proxy | medium | A strict subset (no extensions); tests with fragmented, large and malformed frames; a 24 h soak through three proxy families (M8); heartbeats make any stall visible within 10 s by design. |
+| A lost data volume without a backup: every display holds a key and a pin for a server that no longer exists | medium | Scheduled backups; Home Assistant backups; the clients say exactly what is wrong; `install.sh --pair` re-enrols in a minute. Documented as the price of pinning. |
+| A lost master key | low-medium | Not fatal by design: affected credentials are re-entered (3.9). Kubernetes users keep the key in a Secret, which their own backups cover. |
+| First-run setup claimed by someone else on the network | low | Setup token from the log; none in app mode. |
+| Two configuration origins (file and web interface) confuse people | medium | One rule (the file wins for what it declares, and those objects are locked and labelled); export to YAML; a read-only switch for pure GitOps. |
+| Schedules and Home Assistant automations fight over the screen | medium | One precedence rule, stated on the Schedules page with "why is this display in this state" (17.5); a per-display switch to turn ttywall's schedules off. |
+| Home Assistant ingress breaks absolute URLs, cookies or live updates | medium | Relative URLs and a prefix-aware cookie from the first page on (M7 is tested under a path prefix, before M9); the owner's other apps already solved this. |
+| `setfont` is not permitted from the service user, or a font lacks glyphs | medium | M0 tests it; fallback: the installer sets the font at boot and the web interface shows it as fixed for that device; the client reports the fonts it really has. |
+| SQLite on an unsuitable volume (network file system) corrupts | low | Documented requirement; integrity check at start; automatic backups before migrations. |
+| One privilege-drop entrypoint must suit the Supervisor, Docker and Pod Security `restricted` | medium | A single uid rule (3.8), tested on all three in M9. |
+| The monitor does not enter standby on console blank through the DVI adapter | medium | M0 tests the methods of 4.6; fallback smart plug. |
 | EDID not read through the adapter; wrong mode | low-medium | Forced `video=` mode; EDID file as last resort. |
-| Console font lacks wanted glyphs (sparkline eighths) | medium | ASCII/shade fallbacks in the glyph profile; custom PSF in v1. |
-| Flashing is annoying and gets switched off for good | medium | Crit only, acknowledge on a physical button, mute, decay option, quiet hours. The defaults matter more than features. |
-| Problem noise: sources disagree or flap, the PROBLEMS box is never empty | high at first | `for:` durations, user rules, upstream acknowledge honoured, "info" as the default for doubtful conditions; tune during the two-week PoC. |
+| Console font lacks wanted glyphs (sparkline eighths) | medium | ASCII/shade fallbacks in the glyph profile; custom PSF later. |
+| Flashing is annoying and gets switched off for good | medium | Crit only, acknowledge on a physical button, mute, decay option, schedules; all tunable in the web interface (D12). The defaults matter more than features. |
+| Problem noise: sources disagree or flap, the PROBLEMS box is never empty | high at first | `for:` durations, user rules, upstream acknowledge honoured, "info" as the default for doubtful conditions. |
 | UniFi undocumented API paths change with a controller upgrade; view-only key too limited | medium | Prefer the documented Integration API where it has the data; fakes per controller version; the box degrades to STALE, not a crash. |
-| Extra polling load on the gateway API (already polled by other tools) | medium | Concurrency cap 2, modest intervals, long failure threshold. |
-| Home Assistant token can read everything | certain | Dedicated user; token only in the pod; documented. |
-| Python render cost grows with viewers/pages | low | Cache per (page, size, profile, phase); event-driven ticks. |
-| SD card corruption on power cuts | low-medium | Low-write settings; disposable Pi; overlay mode later. |
-| Burn-in / image retention on an always-on LCD with static boxes | low | Screen off by presence and at night; optional 1-cell jitter of the layout every hour in v1. |
-| A cluster outage takes the display down exactly when it is wanted | certain by design (D3) | The Pi's own DISCONNECTED screen says so with a time; Home Assistant (outside the cluster) still alerts. A future "last-resort" mode could let the Pi client ping 3-5 addresses itself: out of scope now. |
-| Scope creep into an alerting system or an interactive TUI | medium | Stated non-goals (6.2). |
+| Extra polling load on a gateway API already polled by other tools | medium | Concurrency cap 2, modest intervals, long failure threshold. |
+| Home Assistant credentials can read everything (a token, or the Supervisor token in app mode) | certain | Read-only by construction and by test; dedicated non-admin user where a token is used; documented. |
+| Third-party or AI-written plugins break on upgrades, or misbehave (write to a source, leak a secret, hammer an API) | medium | A versioned, tested plugin API (3.4); a checklist with automated checks (19.3); plugins are opt-in code the administrator installs. |
+| Python render cost grows with viewers, dashboards and themes | low | Cache per (page, size, profile, theme, phase); event-driven ticks. |
+| SD card corruption on power cuts | low-medium | Low-write settings; disposable device. |
+| Burn-in / image retention on an always-on LCD with static boxes | low | Screen off by presence and at night; rotation; optional 1-cell jitter of the layout every hour. |
+| A server outage takes the display down exactly when it is wanted | certain by design (D3) | The device's own DISCONNECTED screen says so with a time; whatever hosts Home Assistant alerting should not be the only thing ttywall runs on. Running the server as a Home Assistant app means a Home Assistant outage also takes the display down: stated in the app's documentation. |
+| Scope creep into an alerting system, an interactive TUI, or a web dashboard | medium | Stated non-goals (0.3). |
 
 ---
 
@@ -1092,5 +1605,488 @@ with a GitHub repository-name search on 2026-12-16:
 | statusglass | 1 (unrelated) | Fine; a bit generic. |
 | wallterm | 3 (unrelated) | Reads like a terminal emulator. |
 
-Package/import name, container image, chart name, MQTT instance default and the Pi client (`<name>-tty`) follow
+Package/import name, container image, chart name, MQTT instance default and the display client (`<name>-tty`) follow
 the chosen name; this document uses `ttywall` throughout.
+
+---
+
+## 13. Web interface
+
+Purpose: configure and control ttywall. It is not a dashboard (D2): the only place it shows what a display
+shows is a text mirror of that display's cells.
+
+Built with what the server already has: `aiohttp` routes, Jinja2 templates rendered on the server, one small
+script file without a framework and without a build step, one stylesheet. Every page works under a path prefix
+(Home Assistant ingress, a reverse proxy sub-path). Live parts (status, problems, text mirror, pairing list)
+update over one event stream. Forms for sources and widget options are generated from JSON Schemas (3.4).
+
+| Page | Shows and does | Role |
+|---|---|---|
+| Setup | First run only: setup token, name and password of the first administrator. | - |
+| Login | User name and password; buttons for configured single sign-on. Not shown through Home Assistant ingress. | - |
+| Status | Sources with state and age; problem counts; displays with connection, dashboard, page, screen; MQTT state; warnings (plaintext displays allowed, secrets needing re-entry, backup overdue). | viewer |
+| Problems | The problem list with acknowledge (one, all), mute and unmute. | viewer |
+| Displays | List. **Add display**: opens the pairing window, lists pending requests with their codes, shows the installer commands with URL, pin and checksum filled in; or creates a key to paste. Per display: name, dashboard, font and size (only what the device reports it has), theme override, schedules on/off, screen on/off, identify, reconnect, rotate key, revoke, delete; client version, address, size, temperature, last seen; **text mirror**. | admin (mirror and screen/page: viewer) |
+| Dashboards | List; per dashboard: ordered pages, rotation, theme. Page editor: grid size, boxes (widget, position, options) as a table with a server-rendered preview at a chosen size (240x67, 160x45, 120x33, or a display's real size). | admin |
+| Sources | Configured plugin instances with state and last error; add (pick a type), edit (generated form, write-only secret fields), Test, enable/disable, delete. | admin |
+| Alerts | Flash behaviour per severity, whole-screen signal, calm-to-solid delay, acknowledge lifetime, mute default and maximum, master flashing switch; overrides per source and per display; the rule list (ignore, cap, raise, rename, `for:`). (D12) | admin |
+| Themes | Built-in and custom themes: 16 palette colours and the role mapping, with a preview. | admin |
+| Schedules | Rules (displays, days, from, to, what to set); per display a timeline of today and "why is it in this state now". | admin |
+| Settings > General | Instance name, time zone, metrics token, display plaintext switch. | admin |
+| Settings > MQTT | Broker (automatic in app mode, or host, port, TLS, user, password), discovery prefix, connection state. | admin |
+| Settings > Users and login | Local users and roles; password change; active sessions; login methods (local, OIDC, proxy header) and their settings. | admin (own password: anyone) |
+| Settings > API tokens | Create (shown once), scope, expiry, last used, revoke. | admin |
+| Settings > Viewer keys | SSH public keys for the optional pty viewer; enable/disable the viewer. | admin |
+| Settings > Backup | Backup now, download, schedule and retention, restore from upload; YAML export and import (with a dry-run diff). | admin |
+| Settings > History | Configuration revisions (who, when, what) with revert; audit log. | admin |
+| About | Version, plugin API version, loaded plugins and where they came from, listeners, certificate fingerprint, data directory usage, the last 200 log lines (already redacted). | admin |
+
+File-managed objects (3.5) appear everywhere with a lock and the words "managed by the configuration file".
+With `TTYWALL_CONFIG_READONLY=true` every configuration control is disabled and says why.
+
+The text mirror: the server renders the display's current dashboard page at the display's size and sends the
+cells as rows of styled text runs; the browser shows them in a monospace `<pre>` with the theme's 16 colours.
+It is the same grid the device gets, so "what is on the wall right now" can be checked from a phone.
+
+---
+
+## 14. Authentication and authorisation
+
+### 14.1 Who can be what
+
+| Principal | Authenticates with | Can |
+|---|---|---|
+| Administrator | A web session (any login method), or an API token with scope `admin` | Everything. |
+| Viewer | A web session, or a token with scope `read` / `control` | See status, problems, the text mirror; acknowledge, mute, switch page/dashboard/screen (`control`). Cannot see or change settings. |
+| Display | Its API key | Open its own stream. Nothing under `/api/v1` except the display endpoints. |
+| Unpaired device | Nothing | Start and poll a pairing during a pairing window. |
+| Anyone | Nothing | `/livez`, `/readyz`, `/metrics` (unless a token is set), `/client/*` (the public installer and client). |
+
+Login methods are settings. More than one can be on. Local login cannot be switched off while it is the only
+way an administrator can get in.
+
+### 14.2 Local users
+
+- Passwords are hashed with scrypt from the standard library (`N=2^15, r=8, p=1`, 16-byte salt), stored with
+  their parameters so they can be raised later; a successful login with old parameters re-hashes. Minimum
+  length 10, no composition rules.
+- **First-run setup.** With no user in the store, every page redirects to Setup. Setup asks for the setup
+  token: a random value logged once at start ("setup token: ..."), or the one given in `TTYWALL_SETUP_TOKEN`.
+  Declarative alternative: `TTYWALL_ADMIN_PASSWORD_FILE` creates the user `admin` at start and Setup never
+  appears.
+- **Sessions** are rows in the store, keyed by the hash of a random 256-bit id held in a cookie
+  (`HttpOnly`, `SameSite=Lax`, `Secure` when the request was HTTPS, path = the application's prefix). Idle
+  time-out 7 days, absolute 30 days, both settings. Logout, password change and disabling a user delete the
+  user's sessions. Sessions are not part of backups.
+- **Cross-site requests.** Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) must (a) not be
+  cross-site according to `Sec-Fetch-Site`, falling back to comparing `Origin` with the host for browsers that
+  do not send it, and (b) carry the session's CSRF token in `X-CSRF-Token`. Requests authenticated by an API
+  token or a display key carry no cookie and are exempt. Request bodies are JSON only, size-limited.
+- **Throttling.** Failed logins are counted per user name and per address; delays grow to 30 s; nothing is
+  locked permanently. Every login, failure and logout is in the audit log.
+- Responses: `Cache-Control: no-store` on API answers, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, the Content-Security-Policy of section 8, `X-Frame-Options: DENY` except
+  under Home Assistant ingress, which frames the panel.
+- Not built: two-factor login for local users. Use OIDC where that matters.
+
+### 14.3 Home Assistant ingress (app mode)
+
+Requests arriving from the Supervisor's ingress proxy carry `X-Remote-User-Id`, `-Name` and `-Display-Name`.
+ttywall creates, on first visit, a user linked to that Home Assistant user id (a row in `identities`, issuer
+`home-assistant`; the user has no usable password) and signs it in without a login page. Role: admin when the
+user name is listed in the app option `ha_admins`, or when that list is empty (the panel is `panel_admin`, so
+only Home Assistant administrators reach it); viewer otherwise. The role is re-evaluated on every visit; the
+last active administrator is never demoted. The CSRF token still applies; `Origin` comparison is skipped for
+ingress requests because the proxy's host is not the page's.
+
+### 14.4 Optional: OIDC and trusted proxy header
+
+| Method | Design |
+|---|---|
+| OIDC | Authorisation code flow with PKCE against a discovery URL. Settings: issuer, client id, client secret (encrypted, 3.9), scopes, the claim holding groups, group -> role mapping, "create users on first login". Identities are linked by issuer + subject, never by e-mail. ID tokens are validated (signature against the provider's keys, issuer, audience, expiry, nonce). A local administrator stays as break-glass. |
+| Trusted proxy header | For set-ups where an authenticating proxy already sits in front. Settings: header names for user and groups, group -> role mapping. The headers are believed only when the TCP peer is inside `TTYWALL_TRUSTED_PROXIES` (a process setting, so the web interface cannot widen it). Off by default; the page states that the server must then be unreachable except through that proxy. |
+| API tokens | `ttwa_<id>_<random>`, stored as SHA-256, scope `read`, `control` or `admin`, optional expiry. For scripts, GitOps import jobs, pulling backups. Sent as `Authorization: Bearer`. |
+
+---
+
+## 15. API
+
+One HTTP API under `/api/v1`, JSON in and out, used by the web interface, by scripts and by display clients.
+Errors are `{"error": {"code": "...", "message": "..."}}` with a fitting status. An OpenAPI description is
+generated from the route table and served at `/api/v1/openapi.json`; `docs/api.md` is generated from it.
+Additive changes stay in `v1`; anything breaking gets `v2` beside it.
+
+### 15.1 Management API (session or API token)
+
+| Area | Endpoints | Notes |
+|---|---|---|
+| Sign-in | `GET /auth/methods`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password`, `POST /setup`, `GET /auth/oidc/start`, `GET /auth/oidc/callback` | `me` returns user, role and the CSRF token. |
+| Status | `GET /state`, `GET /problems`, `GET /events` (server-sent events: state, problems, displays, pairing) | `/state` is the PoC's `/api/state`, now behind login. |
+| Control | `POST /problems/ack` (`keys` or `all`), `POST /mute`, `DELETE /mute`, `POST /displays/{id}/command` (`screen`, `dashboard`, `page`, `next_page`, `rotate`, `identify`, `reconnect`) | The same controller MQTT commands use. Scope `control`. |
+| Displays | `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST /displays/{id}/key` (rotate), `DELETE /displays/{id}/key` (revoke), `GET /displays/{id}/screen` (text mirror) | `POST /displays` returns a new key once. |
+| Pairing (admin side) | `POST /pairing/window` (open/close), `GET /pairing/requests`, `POST /pairing/requests/{id}/approve`, `POST /pairing/requests/{id}/deny` | |
+| Sources | `GET /plugin-types` (schemas, secret names, widgets), `GET/POST /plugins`, `GET/PUT/DELETE /plugins/{id}`, `POST /plugins/{id}/test`, `PUT/DELETE /plugins/{id}/secrets/{name}` | Secrets: write and delete only. |
+| Layout | `GET/POST/PUT/DELETE` on `/pages`, `/dashboards`, `/themes`, `/schedules`; `POST /preview` (a page or dashboard definition + size -> cells) | |
+| Settings | `GET/PUT /settings/{section}` (`general`, `alerts`, `rules`, `mqtt`, `auth`, `backup`, `viewer`) | |
+| Configuration as a whole | `GET /config/export` (YAML), `POST /config/import?dry_run=`, `GET /config/history`, `POST /config/history/{rev}/revert` | |
+| Users | `GET/POST /users`, `PATCH/DELETE /users/{id}`, `GET/DELETE /sessions`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` | |
+| System | `GET /system/info`, `GET/POST /system/backups`, `GET/DELETE /system/backups/{name}`, `POST /system/restore`, `GET /audit`, `GET /system/log` | Backup download and restore ask for the password again. |
+
+Writes to an object with origin `file`, or any configuration write under `TTYWALL_CONFIG_READONLY`, answer 409
+with code `managed_by_file`.
+
+### 15.2 Display API (no session)
+
+| Endpoint | Authentication | Purpose |
+|---|---|---|
+| `POST /api/v1/pair/start` | none; only during a pairing window | Body: host name, client version, size, term, capabilities. Answer: `pairing_id`, `poll_token`, `code`, `expires_in`, `interval`. 403 `pairing_closed` outside a window. |
+| `POST /api/v1/pair/poll` | the poll token | `pending`, `denied`, `expired`, or `approved` with `display` (id, name) and `api_key`, once. |
+| `GET /api/v1/display/ws` | `Authorization: Bearer <display key>` | The stream (3.7, `docs/wire.md`). 401 unknown or revoked key; 403 plaintext not allowed; 426 protocol version not supported. |
+| `GET /client/install.sh`, `GET /client/ttywall-tty`, `GET /client/SHA256SUMS` | none | The installer and client of this server's version (4.1). |
+
+### 15.3 Unversioned
+
+`GET /livez`, `GET /readyz`, `GET /metrics`. The PoC's `GET /api/state` remains for one release as an alias of
+`/api/v1/state` (and so requires a login or token), then goes.
+
+---
+
+## 16. Persistence, backup and restore
+
+### 16.1 The data directory
+
+| Path | Content |
+|---|---|
+| `/data/ttywall.db` | The settings store (SQLite, WAL mode). |
+| `/data/secret.key` | Master key, when not supplied from outside (3.9). |
+| `/data/tls/server.crt`, `server.key` | The self-signed certificate, when no certificate is supplied. |
+| `/data/ssh_host_key` | Host key of the optional SSH viewer. |
+| `/data/backups/` | Scheduled and pre-migration backups. |
+| `/data/options.json` | Written by the Home Assistant Supervisor (app mode only). Read, never written. |
+
+Why SQLite and not JSON files: users, sessions, pairing requests, the audit log and the history are rows, not
+documents; changes touching several objects must be atomic; migrations need a version. It is in Python's
+standard library (no new dependency, no ORM: plain SQL in one module). Why not an external database: one more
+thing to run for a wall display.
+
+| Table | Holds |
+|---|---|
+| `meta` | Schema version, instance id, creation time. |
+| `settings` | One row per section (`general`, `alerts`, `rules`, `mqtt`, `auth`, `backup`, `viewer`): JSON, origin, revision. |
+| `plugins`, `pages`, `dashboards`, `themes`, `schedules` | One row per object: id, JSON in the bootstrap file's shape, origin, enabled. |
+| `secrets` | Owner (kind, id), name, nonce, ciphertext, key id, updated. |
+| `displays` | Id (immutable), name, key hash and key id, previous key hash with expiry (rotation), enabled, dashboard, font, theme override, schedules on/off, last seen, last address, last hello and status. |
+| `pairing` | Pending requests: code, poll-token hash, client details, address, expiry. Short-lived. |
+| `users`, `identities`, `sessions`, `api_tokens`, `viewer_keys` | As in section 14. Only hashes of passwords, session ids and tokens. |
+| `runtime` | What the PoC kept in `state.json`: acknowledges, mute, per-display page / screen / last command times. Losing it still fails safe (problems flash again). |
+| `history` | The last 20 configuration revisions: time, user, summary, snapshot (without secrets). |
+| `audit` | Time, actor, action, target, address. Trimmed to 90 days. |
+
+Configuration-shaped objects are stored as validated JSON documents in the same shape as the bootstrap file,
+not broken into columns: import, export and the history are then the same mapping in both directions, and a new
+plugin option needs no migration.
+
+Access: one writer connection on a dedicated thread behind a queue (the event loop never blocks on disk),
+reader connections for queries; `synchronous=NORMAL`; runtime writes are debounced as `state.json` writes are
+today. Migrations are numbered steps keyed by `PRAGMA user_version`, each in a transaction, after an automatic
+backup. A database newer than the code refuses to start.
+
+### 16.2 Backups
+
+A backup is one zip file, `ttywall-backup-<UTC time>.zip`, mode 0600:
+
+| Member | Content | Always |
+|---|---|---|
+| `manifest.json` | ttywall version, schema version, time, instance id, what is included, how the key is wrapped | yes |
+| `ttywall.db` | A consistent snapshot (SQLite's online backup), without `sessions`, `pairing` and `audit` | yes |
+| `tls/`, `ssh_host_key` | The server's certificate and private keys, so displays' pins stay valid after a restore | wrapped, see 16.3 |
+| `secret.key.enc` | The master key | optional, wrapped, see 16.3 |
+
+| Kind | When | Where | Retention |
+|---|---|---|---|
+| Scheduled | Daily at a set time (setting; default on) | `/data/backups/` | Last 7 (setting) |
+| Pre-migration | Before a schema migration at start | `/data/backups/` | Last 3 |
+| Manual | **Backup now**, `POST /system/backups`, `ttywall backup create` | `/data/backups/`, then downloadable | Until deleted |
+
+Scheduled backups sit on the same volume as the data. They protect against a bad change, a failed upgrade and
+a damaged database; they do not protect against losing the volume. For that: download them, pull them with an
+API token from a job, snapshot the volume, or rely on Home Assistant backups (16.4). The Status page warns when
+the newest backup is older than two schedule periods.
+
+Separate from backups: **configuration export** (15.1) is readable YAML without users, keys or secrets, meant
+for Git and for moving between instances.
+
+### 16.3 Secrets in backups
+
+Credentials are already ciphertext inside `ttywall.db` (3.9), so a backup never contains one in clear. What
+remains is the master key and the server's private keys:
+
+| Backup made | Contains | Restoring it elsewhere |
+|---|---|---|
+| Without a passphrase (the default, and all scheduled ones) | Database only. No master key, no TLS or SSH private key | Settings, users and displays' key hashes return. Sources work if the same master key is supplied to the new instance (Kubernetes Secret, environment), else they say "needs re-entry". Without the TLS key, displays that pinned the old certificate must pair again. |
+| With a passphrase (asked at download) | Additionally the master key and private keys, encrypted with a key derived from the passphrase (scrypt, AES-256-GCM) | A complete move: nothing to re-enter, no display to pair again. |
+
+The master key is never written into a backup unwrapped. Password hashes and key hashes are in every backup,
+which is why downloading one needs an administrator and the password again.
+
+### 16.4 Restore, and per platform
+
+Restore (web upload, or `ttywall backup restore FILE` with the server stopped): the archive is checked first
+(manifest, schema version not newer than the code, `PRAGMA integrity_check`, passphrase if wrapped); a safety
+backup of the current state is taken; the database and key files are swapped; the server restarts itself
+(exit, and the platform starts it again) and migrates forward if the backup was older. Any failure before the
+swap leaves everything as it was.
+
+| Platform | Besides ttywall's own backups |
+|---|---|
+| Home Assistant app | `/data` is in every Home Assistant backup, full or partial. `backup: cold` stops the app while it is copied. This includes `secret.key` and the certificate, so restoring a Home Assistant backup is a complete restore; protect those backups with Home Assistant's backup encryption. |
+| Docker | Back up the named volume, or download backups. |
+| Kubernetes | Volume snapshots, or a CronJob pulling `GET /system/backups/latest` with an API token. With pure GitOps (bootstrap file + Secrets) the volume holds only users, displays and runtime state. |
+
+
+---
+
+## 17. Dashboards, rotation, themes, fonts, schedules, alert behaviour
+
+### 17.1 Dashboards and pages
+
+- A **page** is a grid of boxes (3.5, section 7). Pages are objects of their own and can be used by several
+  dashboards.
+- A **dashboard** is an ordered list of pages, rotation settings and a theme. The PoC's per-display `pages:`
+  list becomes a dashboard.
+- A **display** is assigned one dashboard. What it shows right now (dashboard, page) can be changed by a
+  command or a schedule (17.5) without changing the assignment.
+- Sizes differ per display and change with the font (17.4), so a dashboard is never tied to a size: pages
+  reflow, widgets drop columns. A page may state a minimum size; a display below it gets a warning on the
+  Displays page and the page is skipped in rotation rather than shown broken.
+
+### 17.2 Rotation
+
+| Setting (per dashboard) | Meaning |
+|---|---|
+| `every` | Seconds per page; 0 = no rotation (pages change only on command). |
+| `dwell` | Optional per-page override (a dense page stays longer). |
+| `pages` | Optional subset that rotates (a detail page can be reachable on command only). |
+| `hold_on_problem` | Default on: while a page holds an unacknowledged crit, rotation jumps to it and stays; it resumes on acknowledge or resolve. |
+
+A page command (button, select, web) shows that page and pauses rotation for one `every` period, then rotation
+continues. The per-display "Rotate pages" switch turns it off altogether.
+
+### 17.3 Themes
+
+A theme is three things:
+
+| Part | Content |
+|---|---|
+| Palette | 16 RGB colours, sent to the framebuffer console once at attach (`ESC ] P`) before a full repaint (2.3). For `xterm` profiles the same 16 are set with OSC 4 (**VERIFY**), else approximated with direct colours. |
+| Roles | Which palette entry is used for what: text, dim text, title, border, `ok`, `info`, `warn`, `crit`, `unknown`, acknowledged, flash phase A and B, bar and sparkline. Widgets ask for roles, never for colour numbers (3.4). |
+| Line style | Box drawing: single, double for alerts, or ASCII. |
+
+Built in: `dark16` (default), `light16`, `high-contrast`, `amber` and `green` (monochrome looks; severity is
+then carried by words, borders and intensity, which every widget already must support, section 7),
+`colour-blind` (blue/orange instead of green/red). Custom themes are edited in the web interface. A theme is
+set per dashboard and can be overridden per display; schedules can switch it (a dim palette at night). A theme
+change costs one full repaint.
+
+### 17.4 Fonts and sizes
+
+On the Linux console the font belongs to the device, not to the stream: it is loaded into the kernel by
+`setfont`. So the choice is made on the server and carried out by the client.
+
+1. The client's hello lists the console fonts it has (`/usr/share/consolefonts`, the families and sizes the
+   installer put there) and the one in use.
+2. The web interface offers, per display, only those. It shows the resulting grid for the display's
+   resolution before saving.
+3. The server sends `C {"font": {"file": "Uni2-Terminus16"}}` at attach when the display's setting differs
+   from what the hello reported, and whenever the setting changes.
+4. The client checks the name against a strict pattern and the font directory, runs `setfont -C <tty>` on it,
+   re-reads the tty size and reports font and size in an `S` frame. The server waits up to 2 s for that frame,
+   then lays out for the new size and sends a full repaint.
+5. The client remembers the font in its state directory and loads it at start, so the DISCONNECTED screen has
+   the same size as the dashboard.
+
+Loading a console font is allowed for a process whose controlling terminal is that console, which the service
+unit arranges (**VERIFY (M0)**; fallback in section 10). Clients without the `font` capability (a terminal
+window, the SSH viewer) show the option as not available.
+
+| Font size | Grid at 1920x1080 | Grid at 1280x720 | Grid at 3840x2160 | Use |
+|---|---|---|---|---|
+| 6x12 | 320 x 90 | 213 x 60 | 640 x 180 | maximum density |
+| 8x14 | 240 x 77 | 160 x 51 | 480 x 154 | dense |
+| **8x16** | **240 x 67** | 160 x 45 | 480 x 135 | default |
+| 10x20 | 192 x 54 | 128 x 36 | 384 x 108 | comfortable |
+| 12x24 | 160 x 45 | 106 x 30 | 320 x 90 | readable from 2 m |
+| 16x32 | 120 x 33 | 80 x 22 | 240 x 67 | wall display across a room |
+
+Faces: Terminus and Terminus Bold (512-glyph `Uni2` set) are the tested ones; other PSF fonts on the device are
+listed but marked "glyph coverage not checked". A change of font size is a change of layout: 12x24 gives 44 %
+of the cells of 8x16, so tables lose columns and some boxes lose rows. The preview in the page editor at the
+target size is the way to see that before it is on the wall.
+
+### 17.5 Schedules, and who wins
+
+A schedule is: which displays (some, or all), which days, a start and an end time in the server's time zone,
+and what to set at the start: `screen` on/off, `dashboard`, `page`, `theme`, `rotate`, `flash` on/off. At the
+end, the display returns to its baseline for those properties (its assigned dashboard and theme, screen on,
+flashing as set under Alerts) unless another schedule is then active.
+
+Decision D13 said that screen logic lives in Home Assistant; D22 adds time schedules to ttywall. They coexist
+through one rule:
+
+> **A schedule acts at its start and at its end, like a command sent at those two moments. Between them, the
+> latest command wins, whoever sent it: Home Assistant over MQTT, the web interface, the API, or a schedule.**
+
+| Situation | Result |
+|---|---|
+| Schedule "screen off 23:00-07:00"; nothing else | Off at 23:00, on at 07:00. |
+| Home Assistant turns the screen on at 23:30 (someone walked in) | On, and it stays on: the schedule does not re-assert. Off again only if something says so; on at 07:00 is then a no-op. |
+| A critical problem at 03:00 | ttywall does nothing about the screen by itself (D13). The example automation "critical wakes the screen" turns it on, and by the rule it stays on. |
+| Two schedules overlap | The one that started later holds until it ends; then the other's values apply for the rest of its window. |
+| The server was down across a start or end time | At start it works out the last schedule boundary of each display and the last command (kept in `runtime`); the later of the two decides. A display is never left in a state that both the schedule and the last command disagree with. |
+| The display was disconnected | Nothing special: the desired state lives on the server and is sent at attach (screen state before the first paint). |
+| The broker or Home Assistant is down | Schedules still act. This is the reason to have them at all. |
+| "Schedules" switch of a display is off | Its schedules do nothing; only commands count. For people who want Home Assistant to own everything. |
+
+Not in ttywall, on purpose: presence, sun position, "wake on critical", any condition that is not a clock.
+Those need sensors and logic Home Assistant already has; the entities of 5.2 are the interface. The Schedules
+page shows, per display, the current value of each property and what set it ("screen off: schedule `night` at
+23:00", "screen on: MQTT command at 23:31").
+
+### 17.6 Alert behaviour (D12)
+
+All of 3.3's policy is a settings section edited on the Alerts page; the values in a bootstrap file are the
+file-managed form of the same section.
+
+| Setting | Values | Default |
+|---|---|---|
+| Flash, per severity | `until_ack`, `calm_after: <minutes>` (then solid), `none` | crit `until_ack`, warn `none` |
+| Whole-screen signal for crit | border flash, header bar only, none | border flash |
+| Flash rate | 0.5 or 1 Hz (never above 1 Hz) | 1 Hz |
+| Acknowledge lifetime | duration, or until resolved | 24 h |
+| Mute default / maximum | minutes | 30 / 480 |
+| A new crit breaks through a mute | off, or after N minutes | off |
+| Per source override | any of the flash settings, or "never flash" | - |
+| Per display override | "never flash on this display", whole-screen signal off | - |
+| Master switch | flashing on/off (also an MQTT switch) | on |
+
+Changes apply to the next render pass; no restart, no reconnect.
+
+---
+
+## 18. Migration from the current code
+
+What happens to each part of the PoC, in milestone order. "Stays" means no change required by this redesign.
+
+### 18.1 By module
+
+| Part | Fate | When | Detail |
+|---|---|---|---|
+| `render/` (cells, diff, layout, widgets, term, info) | Stays; extended | M11 | Colour arguments become theme roles (a compatibility map keeps numeric colours working for `clock`/`selftest` until they are converted); the render cache key gains the theme; layout learns dashboards (a page list is already what it gets). |
+| `core/state.py` | Stays; persistence swapped | M6 | `Store.save`/load of `state.json` is replaced by the `runtime` table behind the same methods; a one-time import of an existing `state.json`, which is then renamed `state.json.imported`. |
+| `core/rules.py`, `core/severity.py`, `core/httpclient.py` | Stay | - | |
+| `core/scheduler.py` (plugin runtime) | Stays; small change | M6 | Checks `Plugin.api`; passes a secret resolver into `Context`. A new, separate `core/schedules.py` handles display schedules (M11); the names are close, the jobs unrelated. |
+| `plugins/base.py` | Changes | M6 | `Context.secret` asks a resolver (store, file or env) instead of calling `config.get_secret` directly; `Plugin` gains `api`, `title`, optional `test`. New `ttywall/plugin_api.py` re-exports the public names. `plugins/clock.py`, `selftest.py` switch their imports to it. |
+| `config.py` | Splits | M6 | Schema, typed `Config`, `parse_duration`, `get_secret` stay and become the definition of the bootstrap file and of the snapshot. `DisplayConfig.public_key` goes (M8); `dashboards`, `schedules`, `themes` sections are added (M11). New `settings/` package: `db.py` (SQLite, migrations), `store.py` (objects, origins, revisions), `secrets.py`, `snapshot.py` (store -> `Config`). |
+| `app.py` | Changes | M6, M7 | Start order becomes: process settings -> open store -> import bootstrap file -> build snapshot -> start as today. `apply_config` stays and is called for store changes as well as SIGHUP. Privilege drop at the very start (M9). |
+| `transport/viewers.py` | Stays; extended | M8, M11 | The registry and render loop are transport-neutral already (`send`, `send_control` callbacks). Displays come from the store, not `config.displays`. Gains dashboard, theme and font per viewer, and resize from an `S` frame. |
+| `transport/wire.py` | Changes | M8 | Protocol 2: one frame per WebSocket message, so the 4-byte length and the incremental decoder are no longer needed on the server; frame types and payload builders stay. |
+| `transport/sshd.py` | Shrinks | M8 | Framed mode (subsystem `ttywall`, hello time-out, heartbeat task, frame handling: about half the file) is removed. pty mode stays as the optional viewer; keys come from `viewer_keys` instead of `displays`. |
+| new `transport/displayws.py` | New | M8 | WebSocket handler: key check, hello, heartbeat, control, status, repaint, close codes. Reuses the session logic taken out of `sshd.py`. |
+| new `transport/pairing.py` | New | M8 | Pairing window, requests, key issue, rotation, revocation. |
+| `control/http.py` | Becomes `web/` | M7 | Probes and metrics stay as they are. `/api/state`'s builder becomes `/api/v1/state`. New: `web/app.py` (routes, middleware), `web/auth.py`, `web/api_*.py`, `web/templates/`, `web/static/`. |
+| `control/mqtt.py` | Stays; small changes | M9, M11 | Displays from the store and discovery on display add/remove (the functions already take a display list); "Dashboard" and "Schedules" entities; broker settings from the Supervisor in app mode. |
+| `control/controller.py` | Stays; extended | M11 | Remains the single entry for commands. Gains `set_dashboard`, and records who commanded what and when, for the precedence rule. |
+| `control/metrics.py` | Stays; new metrics | M7+ | |
+| `pi/ttywall-tty` | Changes; moves to `client/` | M8 | Kept: framing codec, frame watchdog, back-off, DISCONNECTED/identify/connecting screens, tty handling, blanking, status collection, `sd_notify`. Removed: `ssh_argv` and the subprocess handling. Added: TLS connection with pin check, the WebSocket subset, pairing, credentials file, font change, key replacement, `--view`, `--pair`. Still one file, still standard library only. |
+| `pi/setup.sh` | Replaced | M8 | By the generated `ttywall-client-install.sh` (4.1), built from `client/install/` parts by `scripts/build-installer.py`. |
+| `pi/ttywall-display.service`, `pi/README.md` | Change | M8 | Unit: state directory, new config path. README becomes `docs/display-device.md`. |
+| `Dockerfile` | Changes | M9 | No `USER`; adds Jinja2 and `cryptography` explicitly; exposes 8080, 8443, 2222; multi-arch build in CI; description label no longer says "over SSH". |
+| `compose.yml`, `deploy/dev/` | Change | M8, M9 | Port 8443, a data volume, no mounted host key or config needed; `.dev` SSH keys only for the viewer test. |
+| `charts/ttywall`, `deploy/kubernetes` | Change | M9 | `sshHostKey.existingSecret` no longer required; `service.ssh` becomes optional `service.viewer`; new `service.display`, `secretKey.existingSecret`, `adminPassword.existingSecret`; persistence on by default; ConfigMap optional; Ingress/HTTPRoute documented for WebSocket. The RBAC rules and their CI test stay. |
+| `examples/config.example.yaml` | Changes | M6, M8, M11 | Follows the bootstrap schema at each step. |
+| `scripts/dev.sh`, `ptycap.py`, `picheck.py` | Change | M8 | `view` uses `ttywall-tty --view` or the SSH viewer; `picheck.py` drives the client over the WebSocket; `keys` only makes viewer keys. |
+| `docs/INTERFACES.md` | Updated per milestone | M6+ | Sections 4, 6, 7 are rewritten at M7/M8; the plugin section moves to `docs/plugins.md`. |
+| Tests | | | `tests/render`, `core`, `chart`, `plugins`, golden frames: stay. `tests/transport/test_sshd.py`: framed cases move to a new `test_displayws.py`, pty cases stay. `tests/pi`: framing and screen tests stay, transport tests are rewritten. New: `tests/settings`, `tests/web`, `tests/plugin_api`, `tests/installer` (runs the script in containers of each supported OS with `--dry-run` and for real). |
+
+### 18.2 Order of work, so that every step leaves a running system
+
+| Step | M | Change | Still works afterwards |
+|---|---|---|---|
+| 1 | M6 | Add `plugin_api.py`; add `settings/`; the server starts from YAML -> store -> snapshot | Everything, unchanged from outside (same YAML, same SSH displays). |
+| 2 | M6 | Secrets resolver in `Context`; runtime state into the store | Same. |
+| 3 | M7 | `web/` with auth; `/api/state` behind login | SSH displays; MQTT. Scrapers of `/api/state` need a token (one-release alias). |
+| 4 | M8 | Add `displayws.py` + pairing next to the SSH framed mode; new client | Both transports for one release: old clients keep working while devices are re-installed. |
+| 5 | M8 | Remove SSH framed mode and `displays.*.public_key`; SSH becomes viewer-only, off by default | New clients only. This is the one breaking step; the changelog says so. |
+| 6 | M9 | Entrypoint, app mode, chart/compose rework | All three deployments. |
+| 7 | M10-M13 | Web configuration, dashboards and the rest, each additive | - |
+
+### 18.3 Dependencies
+
+| Package | Why | New? |
+|---|---|---|
+| `aiohttp` | HTTP server, WebSocket server, source clients | no |
+| `aiomqtt` | MQTT | no |
+| `PyYAML`, `jsonschema` | Bootstrap file, validation of every settings object | no |
+| `asyncssh` | Optional viewer | no (could become an optional extra later) |
+| `cryptography` | AES-GCM for secrets, the self-signed certificate, OIDC token checks | already installed as a dependency of `asyncssh`; now direct |
+| `Jinja2` | Web templates (auto-escaping) | yes |
+| standard library `sqlite3`, `hashlib.scrypt`, `secrets`, `zipfile` | Store, password hashes, keys, backups | - |
+
+The display client and the installer add nothing: Python standard library and POSIX `sh`.
+
+---
+
+## 19. Documentation, including for AI coding agents
+
+Plugins are where most outside contributions will land, and many will be written with an AI coding agent. The
+documentation is planned so that an agent with the repository checked out, and no other context, can write a
+correct plugin; a human gets the same benefit. The rule for all of it: **facts that exist in code are generated
+from code**, prose explains only what code cannot say.
+
+### 19.1 The set
+
+| File | Reader | Content | Kept correct by |
+|---|---|---|---|
+| `README.md` | People deciding whether to use it | What it is, a picture, quick start for each deployment, links. | Hand; quick-start commands run in CI. |
+| `AGENTS.md` (repository root) | Any AI coding agent; tool-neutral | How to set up, build and run tests; repository map; the hard rules (below); where the plugin guide and template are; what "done" means (19.3). Short: one screen of rules, then pointers. `CLAUDE.md` keeps only what is specific to that tool and points here, so the rules exist once. | Hand; a CI check runs every command it quotes. |
+| `docs/plugins.md` | Plugin authors, human and AI | The contract of 3.4 in full: `Plugin`, `Context`, `Snapshot`, `Item`, severity and its mapping, errors and `AuthError`, liveness for streams, `ctx.http` and rate discipline (one session, concurrency cap, jitter, back-off, no polling faster than the source updates), secrets, `config_schema` and how it becomes a web form (supported keywords, `x-ttywall` extensions, a schema next to a picture of its form), widgets (`Canvas` helpers, theme roles, column priorities, minimum size, glyph fallbacks), testing with a fake server, versioning policy. | Signatures, the public name list and the supported schema keywords are generated from `ttywall.plugin_api`; examples are doctested. |
+| `docs/plugins/<name>.md` | Users of a plugin | What it shows, the least-privilege account to create at the source, options table, what counts as a problem. | Options table generated from `config_schema` and `secrets`; CI fails when a built-in plugin has no page. |
+| `docs/snapshot.schema.json` | Authors of external plugins, in any language | JSON Schema of a snapshot. | Generated from the dataclasses; tested against them. |
+| `examples/plugin-template/` | Copied to start a plugin | `example.py` (a complete small plugin: options, one secret, `poll`, severity mapping, one widget, `test`), `fake_server.py`, `test_example.py`, `fixtures/`, `README.md`. The template is itself a tested plugin. | Its tests run in CI like any other plugin's. |
+| `docs/api.md`, `/api/v1/openapi.json` | Script and integration authors | The management and display APIs. | Generated from the route table. |
+| `docs/wire.md` | Authors of other display clients | The display protocol. | Hand; the protocol tests cite it. |
+| `docs/display-device.md`, `docs/home-assistant.md`, `docs/kubernetes.md`, `docs/docker.md`, `docs/security.md` | Operators | Installing and running. | Hand. |
+| `llms.txt` (repository root, and served by a documentation site if one exists) | Agents arriving without the repository | An index: one line per document above with its purpose, plugin guide and template first. | Generated from the documentation tree. |
+| `.claude/skills/ttywall-plugin/SKILL.md` | Claude Code users | A thin wrapper: when asked for a new plugin, read `AGENTS.md` and `docs/plugins.md`, copy the template, follow the checklist, run `scripts/plugin-check`. No rule lives only here. | Hand; small by design. |
+
+### 19.2 Rules an agent is given (in `AGENTS.md`, each enforced by a check where one is possible)
+
+| Rule | Enforced by |
+|---|---|
+| A plugin only reads from its source. No write, acknowledge, restart or configuration call, ever. | Fake servers fail the test on any method other than GET (or a declared read-only POST such as a query or event subscription, listed per plugin); review. |
+| Secrets: only through `ctx.secret`; never in logs, exceptions, facts, item text, fixtures or docs. | The secret-leak test plants a marker value as every secret and searches logs, state and API answers for it. |
+| Import only from `ttywall.plugin_api` and the standard library, plus `aiohttp` types. No new dependency without asking. | An import-linter rule; the requirements file is hash-pinned. |
+| No real host names, addresses or domains anywhere; fixtures are synthetic or scrubbed by the scrubbing script, which fails closed on unknown patterns. | The scrubber in CI; a pattern scan for non-documentation addresses. |
+| Network access only through `ctx.http`. No own sessions, no blocking calls, no threads, no subprocess (except plugins that declare one, such as `talos`). | Lint rule on imports and calls. |
+| Staleness over invention: when the source cannot be read, raise; never publish made-up or cached-as-fresh data. | Template tests: unreachable -> `failed`, wrong credentials -> `auth_failed`. |
+| Widgets: render from 40x8, theme roles only, no borders, ASCII fallback for every non-ASCII glyph. | Golden frames at 40x8 and 80x24 in both glyph profiles. |
+| Do not change the plugin API, the wire protocol or the database schema as a side effect of writing a plugin. | The contract tests; reviewers. |
+
+### 19.3 The plugin checklist ("done" for a human or an agent)
+
+`scripts/plugin-check <name>` runs every automated item and prints the list with pass/fail; a pull request for
+a plugin shows its output.
+
+1. `api = 1`, `name`, `title`, `config_schema` (with titles and descriptions, `additionalProperties: false`),
+   `secrets` declared; the schema validates and renders to a form (automated).
+2. Unit tests against a fake server cover: a healthy answer, each problem condition it claims to detect, wrong
+   credentials (`auth_failed`), unreachable source (`failed`), a malformed answer (automated).
+3. Read-only check and secret-leak check pass (automated).
+4. Each widget has golden frames at 40x8 and at one realistic size, `linux` and `xterm` profiles (automated).
+5. `docs/plugins/<name>.md` exists; its options table is regenerated; it says exactly which account, role or
+   permission to create at the source (automated for existence and table, human for the content).
+6. Request rate is stated and reasonable for the source; streams send keep-alives (human).
+7. Registered as a built-in or as an entry point; appears in `GET /plugin-types` (automated).
+
+The acceptance test in M13 is this section's proof: an agent given only the repository writes a plugin for a
+service with a recorded fake, and `plugin-check` passes without a person editing the result.
