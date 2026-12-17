@@ -40,7 +40,8 @@ FORM_KEYWORDS = ("type", "enum", "default", "title", "description", "minimum", "
 FORM_VALIDATION_ONLY = ("minLength", "maxLength", "pattern", "minItems", "maxItems", "exclusiveMinimum",
                         "exclusiveMaximum", "multipleOf")
 FORM_X_KEYS = {"order": "field order in the form", "group": "form section the field belongs to",
-               "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)"}
+               "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)",
+               "choices": "name of a list the plugin offers through choices() (a Choose from the list button)"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "yaml"}  # built-ins may use these (yaml: a core dependency)
 THIRD_PARTY_ALLOWED = {"aiohttp"}

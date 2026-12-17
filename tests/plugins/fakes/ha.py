@@ -19,7 +19,7 @@ from aiohttp.test_utils import TestServer
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "ha_home.json"
 ALLOWED = {"subscribe_entities", "subscribe_events", "unsubscribe_events", "ping",
            "config/label_registry/list", "config/area_registry/list", "config/device_registry/list",
-           "config/entity_registry/list", "history/history_during_period"}
+           "config/entity_registry/list", "get_states", "history/history_during_period"}
 
 
 class FakeHA:
@@ -143,6 +143,9 @@ class FakeHA:
             await self._result(ws, cmd, self.data["devices"])
         elif t == "config/entity_registry/list":
             await self._result(ws, cmd, self.data["entities"])
+        elif t == "get_states":
+            await self._result(ws, cmd, [{"entity_id": e, "state": v["s"], "attributes": v["a"]}
+                                         for e, v in self.states.items()])
         elif t == "subscribe_entities":
             ids = set(cmd["entity_ids"])
             self._subs[ws][cmd["id"]] = ids

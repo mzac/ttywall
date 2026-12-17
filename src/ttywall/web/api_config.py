@@ -45,6 +45,7 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
                     "secrets_multiline": list(getattr(cls, "secrets_multiline", ()) or ()),
                     "context_secret": getattr(cls, "context_secret", "") or "",
                     "default_interval": getattr(cls, "default_interval", None),
+                    "has_choices": getattr(cls, "choices", None) is not getattr(_Base, "choices", None),
                     "has_test": getattr(cls, "test", None) is not getattr(_Base, "test", None),
                     "widgets": sorted(getattr(cls, "widgets", {}) or {})})
     return out
