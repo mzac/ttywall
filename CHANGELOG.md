@@ -6,8 +6,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
-Planned as 0.2.0 (the version in `pyproject.toml` and the Home Assistant app entry). Nothing has been released or
-published yet.
+## [0.2.0] - 2026-12-17
+
+First tagged version. Tested against fake services, containers and a simulated Home Assistant; not yet on real
+hardware or real sources.
 
 ### Added
 
@@ -42,6 +44,8 @@ published yet.
   Assistant, MQTT broker taken from the Supervisor, optional Supervisor proxy for the `homeassistant` source),
   Docker Compose, Kubernetes (Helm chart with a required `existingSecret` for the key and the admin password, a PVC by
   default and a read-only ClusterRole; plain kustomize manifests). CI and a multi-arch publish workflow.
+- `ttywall users add <name> [--role admin|viewer] [--force-change]` and `ttywall users list`, next to
+  `users reset-password` and `secrets rekey`.
 
 ### Changed
 
@@ -54,3 +58,6 @@ published yet.
 ### Removed
 
 - The SSH framed display mode (protocol v1). The SSH pty viewer stays as an option and is off by default.
+
+[Unreleased]: https://github.com/mzac/ttywall/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mzac/ttywall/releases/tag/v0.2.0

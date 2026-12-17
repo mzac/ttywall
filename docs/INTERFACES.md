@@ -527,7 +527,7 @@ process_settings(bootstrap_data, config_path, env=None, data_dir_flag=None) -> P
 
 ### 11.4 CLI
 
-Operator commands (M10, `admin_cli.py`): `ttywall users reset-password <name>` and `ttywall secrets rekey` (see CLAUDE.md "Commands").
+Operator commands (M10, `admin_cli.py`): `ttywall users add|list|reset-password` and `ttywall secrets rekey` (see CLAUDE.md "Commands").
 
 `ttywall config [--data-dir D] get [path] | set path value|@file|- | delete path | import FILE [--replace] |
 export [--no-placeholders] | history | secret set|delete path name | secret list`. Paths: a section name or

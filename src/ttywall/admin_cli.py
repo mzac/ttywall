@@ -1,4 +1,4 @@
-"""``ttywall users reset-password <name>`` and ``ttywall secrets rekey``: operator commands that work on the
+"""``ttywall users add|list|reset-password`` and ``ttywall secrets rekey``: operator commands that work on the
 settings database directly (like ``ttywall config``). Passwords and keys come from a prompt, stdin,
 ``--from-env`` or ``--from-file``, never from argv, and are never printed."""
 
@@ -53,6 +53,14 @@ def build_parser() -> argparse.ArgumentParser:
     _source(r)
     r.add_argument("--force-change", action="store_true", help="the user must choose another password at sign-in")
     r.add_argument("--enable", action="store_true", help="also enable the account if it is disabled")
+    a = u.add_parser("add", help="create a local user; the password comes from a prompt, stdin, "
+                                 "--from-env or --from-file")
+    a.add_argument("name")
+    a.add_argument("--role", choices=("admin", "viewer"), default="viewer")
+    _source(a)
+    a.add_argument("--force-change", action="store_true", help="the user must choose another password at sign-in")
+    ls = u.add_parser("list", help="list local users (never passwords)")
+    ls.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
     s = sub.add_parser("secrets", help="encrypted secrets").add_subparsers(dest="cmd", required=True)
     k = s.add_parser("rekey", help="re-encrypt every stored secret under a new master key")
     _source(k)
@@ -99,6 +107,47 @@ def reset_password(args: argparse.Namespace, st: SettingsStore) -> int:
         st.audit("cli", "password_reset", args.name)
     note = " The account is still disabled (use --enable)." if row["disabled"] and not args.enable else ""
     print(f"password of {args.name!r} changed; its sessions ended.{note}")
+    return 0
+
+
+def add_user(args: argparse.Namespace, st: SettingsStore) -> int:
+    import sqlite3
+    import time
+
+    from ttywall.web import passwords
+    from ttywall.web.api_write import USER_RE
+
+    if not USER_RE.match(args.name):
+        print("ttywall users: name: 1-64 letters, digits and . _ @ -", file=sys.stderr)
+        return 2
+    if st.db.one("SELECT 1 FROM users WHERE name=?", (args.name,)) is not None:
+        print(f"ttywall users: a user named {args.name!r} exists (use reset-password)", file=sys.stderr)
+        return 1
+    pw = _value(args, f"password for {args.name}: ", confirm=True)
+    if not (passwords.MIN_LENGTH <= len(pw) <= passwords.MAX_LENGTH):
+        print(f"ttywall users: the password needs at least {passwords.MIN_LENGTH} characters", file=sys.stderr)
+        return 2
+    if pw == "admin":
+        print("ttywall users: choose a different password", file=sys.stderr)
+        return 2
+    h = passwords.hash_password(pw)
+    try:
+        with st.db.transaction():
+            st.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) VALUES (?,?,?,?,?)",
+                          (args.name, h, args.role, 1 if args.force_change else 0, time.time()))
+            st.audit("cli", "user_created", args.name)
+    except sqlite3.IntegrityError:
+        print(f"ttywall users: a user named {args.name!r} exists", file=sys.stderr)
+        return 1
+    print(f"user {args.name!r} created with role {args.role}.")
+    return 0
+
+
+def list_users(st: SettingsStore) -> int:
+    rows = st.db.query("SELECT name, role, disabled, must_change FROM users ORDER BY name")
+    for r in rows:
+        flags = [f for f, on in (("disabled", r["disabled"]), ("must-change", r["must_change"])) if on]
+        print(f"{r['name']}\t{r['role']}\t{','.join(flags) or '-'}")
     return 0
 
 
@@ -160,6 +209,10 @@ def main(argv: Sequence[str]) -> int:
         return 2
     try:
         if args.area == "users":
+            if args.cmd == "add":
+                return add_user(args, st)
+            if args.cmd == "list":
+                return list_users(st)
             return reset_password(args, st)
         return rekey(args, st, dd)
     except (ConfigError, MasterKeyError) as e:

@@ -208,7 +208,7 @@ scripts/dev.sh test       # the test suite
 The first sign-in is `admin` / `admin` (the login page offers to fill it in) and forces a new password. While the
 default password is unchanged, sign-in works only when the page is opened by IP address or as `localhost`
 (protection against DNS rebinding; `TTYWALL_ALLOWED_HOSTS` lists host names to allow). Locked out later:
-`ttywall users reset-password <name>` on the server. More commands are in [CLAUDE.md](CLAUDE.md) ("Commands").
+`ttywall users reset-password <name>` on the server; `ttywall users add <name> --role admin` creates a user. More commands are in [CLAUDE.md](CLAUDE.md) ("Commands").
 
 ## How it works
 

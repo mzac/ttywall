@@ -708,3 +708,28 @@ async def test_test_endpoint_edge_cases(wenv):
     # enabled must be a boolean
     st, _ = await put(e, "plugins", {"id": "en", "type": "clock", "enabled": "false"}, "post")
     assert st == 400
+
+
+def test_cli_users_add_and_list(tmp_path, monkeypatch, capsys):
+    from ttywall.settings import SettingsStore
+    from ttywall.settings.process import ProcessSettings
+    from ttywall.web import passwords
+
+    monkeypatch.setenv("TTYWALL_SECRET_KEY", "d" * 64)
+    SettingsStore.open(ProcessSettings(data_dir=str(tmp_path))).close()
+    dd = ["--data-dir", str(tmp_path)]
+    assert run_cli(["users", "add", "bad name!", *dd], "x" * 12, monkeypatch) == 2
+    assert run_cli(["users", "add", "ops", *dd], "short", monkeypatch) == 2
+    assert run_cli(["users", "add", "ops", "--role", "admin", *dd], "ops-long-password\n", monkeypatch) == 0
+    assert run_cli(["users", "add", "ops", *dd], "another-long-password", monkeypatch) == 1  # exists
+    assert run_cli(["users", "add", "kiosk", "--force-change", *dd], "kiosk-long-password", monkeypatch) == 0
+    capsys.readouterr()
+    assert run_cli(["users", "list", *dd], "", monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "ops\tadmin\t-" in out and "kiosk\tviewer\tmust-change" in out
+    assert "long-password" not in out
+    st = SettingsStore.open(ProcessSettings(data_dir=str(tmp_path)))
+    row = st.db.one("SELECT * FROM users WHERE name='ops'")
+    assert row["role"] == "admin" and passwords.verify_password("ops-long-password", row["password_hash"])
+    assert st.db.one("SELECT 1 FROM audit WHERE action='user_created' AND target='ops'") is not None
+    st.close()
