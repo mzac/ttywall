@@ -49,7 +49,9 @@ internal and changes without notice.
 <!-- BEGIN GENERATED:signatures -->
 ```python
 class Plugin:
+    def check_secret(name: 'str', text: 'str', config: 'Mapping[str, Any]') -> 'None'
     async def collect(self, ctx: Context) -> 'AsyncIterator[Snapshot]'
+    def contexts(text: 'str') -> 'tuple[list[str], str | None]'
     async def poll(self, ctx: Context) -> 'Snapshot'
     async def run(self, ctx: Context) -> 'None'
     async def test(self, ctx: Context) -> 'str'
@@ -375,14 +377,20 @@ Things a plugin author will notice; they are tracked, not hidden.
 
 - `ctx.http` caps a source at 4 concurrent connections and has no option to raise it, so a plugin cannot hold
   more than three long streams and still make requests.
-- `ctx.http` supports a CA file, a pinned fingerprint or `verify: false`, but no client certificates; sources that
-  need mutual TLS (a kubeconfig with a client certificate) are not reachable yet.
+- `ctx.http` supports a CA file, a pinned fingerprint, `verify: false` and a client certificate
+  (`ctx.http(client_cert=<pem path>, client_key=<pem path>)`; the files may be temporary, they are read when the
+  session is created; `verify: false` still sends the certificate, a pinned `fingerprint` cannot be combined with one).
 - The public API has no `table`, `kv`, `bar` or `spark` helper and no named theme colours; built-ins use
   `plugins/_common.py`, which is internal.
 - `Context.config` holds only stored options: apply defaults yourself.
-- A credential that is a **file for another program** (a talosconfig, a kubeconfig) is not a secret option: declare a
-  path option (`talosconfig_path`), do not read the file, and state in the docs page that the file is the credential.
-  `ctx.secret("x_file")` would hand you the file's content, which a subprocess cannot use.
+- A credential that is a **file for another program** (a talosconfig, a kubeconfig) can be a path option
+  (`talosconfig_path`, do not read the file) and/or a **pasted multi-line secret**: list the secret in `secrets`
+  and in `secrets_multiline = ("name",)` (the form shows a text area, limit 64 KiB instead of 8 KiB). If the file
+  has several contexts set `context_secret = "name"` and implement `contexts(text) -> (names, default)` (names
+  only, errors never quote the text); the web form then fills a drop-down of the `context` option
+  (`POST /api/v1/plugin-types/<type>/contexts`). `check_secret(name, text, config)` may refuse a pasted file at
+  save time (`ValueError`). Write the text to a 0600 file in a 0700 directory only while a subprocess needs it
+  and remove it afterwards.
 - `plugin-check` rejects `import subprocess` even for a real need; use `asyncio.create_subprocess_exec` (section 2).
 - External plugin types (`exec`, `http_snapshot`) and `docs/snapshot.schema.json` are planned, not built.
 

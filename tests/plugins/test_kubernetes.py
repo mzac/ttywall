@@ -92,7 +92,7 @@ def test_schema_and_registration():
     with pytest.raises(jsonschema.ValidationError):
         validate_options(KubernetesPlugin, {"id": "k", "type": "kubernetes", "token": "clear"})
     assert set(KubernetesPlugin.widgets) == {"nodes", "workloads", "summary", "problems"}
-    assert set(KubernetesPlugin.secrets) == {"token"}
+    assert set(KubernetesPlugin.secrets) == {"token", "kubeconfig_data"}
 
 
 def test_slimming_drops_the_bulk():
@@ -505,15 +505,123 @@ contexts:
     assert p._tmp == []  # the temporary CA file is removed again
 
 
-def test_kubeconfig_rejects_client_certs(dev_tmp):
-    kc = dev_tmp / "kubeconfig"
-    kc.write_text("""current-context: c
-clusters: [{name: c, cluster: {server: "https://k.example.com"}}]
-users: [{name: u, user: {client-certificate-data: abc, client-key-data: def}}]
-contexts: [{name: c, context: {cluster: c, user: u}}]
-""")
-    with pytest.raises(ValueError, match="token"):
-        K.load_kubeconfig(str(kc), None, [])
+def _kc(server: str, users: str, extra_ctx: bool = True, ca: str = "") -> str:
+    return f"""apiVersion: v1
+kind: Config
+current-context: lab
+clusters:
+- name: lab
+  cluster: {{server: "{server}"{ca}}}
+- name: other
+  cluster: {{server: "https://other.example.com"}}
+users:
+{users}
+contexts:
+- name: lab
+  context: {{cluster: lab, user: reader}}
+- name: other
+  context: {{cluster: other, user: reader}}
+"""
+
+
+def test_kubeconfig_client_certificate_goes_to_private_files(dev_tmp, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(dev_tmp))
+    users = f"""- name: reader
+  user: {{client-certificate-data: {b64encode(b"CERT").decode()}, client-key-data: {b64encode(b"KEY").decode()}}}"""
+    tmp: list[str] = []
+    ep = K.parse_kubeconfig(_kc("https://k.example.com", users), None, tmp, None)
+    assert ep.client_cert and ep.client_key and ep.token() == "" and ep.headers() == {}
+    assert open(ep.client_key, "rb").read() == b"KEY"
+    assert oct(os.stat(ep.client_key).st_mode & 0o777) == "0o600"
+    assert oct(os.stat(os.path.dirname(ep.client_key)).st_mode & 0o777) == "0o700"
+    assert ep.http_options()["client_cert"] == ep.client_cert
+    p = KubernetesPlugin()
+    p._tmp = tmp
+    p._cleanup()
+    assert not os.path.exists(ep.client_key)
+    with pytest.raises(ValueError, match="client key"):
+        K.parse_kubeconfig(_kc("https://k.example.com", "- name: reader\n  user: {client-certificate-data: abc}"), None, [], None)
+
+
+def test_pasted_kubeconfig_refuses_file_references_and_unsupported_auth():
+    for user in ("{tokenFile: /var/run/x}", "{token: t}"):
+        users = f"- name: reader\n  user: {user}"
+        if "tokenFile" in user:
+            with pytest.raises(ValueError, match="embed"):
+                K.parse_kubeconfig(_kc("https://k.example.com", users), None, [], None)
+        else:
+            assert K.parse_kubeconfig(_kc("https://k.example.com", users), None, [], None).token() == "t"
+    with pytest.raises(ValueError, match="embed"):
+        K.parse_kubeconfig(_kc("https://k.example.com", "- name: reader\n  user: {token: t}",
+                               ca=", certificate-authority: /etc/ca.crt"), None, [], None)
+    with pytest.raises(ValueError, match="exec plugins"):
+        K.parse_kubeconfig(_kc("https://k.example.com", "- name: reader\n  user: {exec: {command: x}}"), None, [], None)
+    with pytest.raises(ValueError, match="http"):
+        K.parse_kubeconfig(_kc("ftp://k", "- name: reader\n  user: {token: t}"), None, [], None)
+
+
+def test_kubeconfig_contexts_names_only():
+    text = _kc("https://k.example.com", "- name: reader\n  user: {token: synthetic-leak-4242}")
+    assert KubernetesPlugin.contexts(text) == (["lab", "other"], "lab")
+    with pytest.raises(ValueError) as e:
+        KubernetesPlugin.contexts("users: [\n synthetic-leak-4242")
+    assert "synthetic-leak-4242" not in str(e.value)
+
+
+async def test_pasted_kubeconfig_with_context_choice_runs_and_cleans_up(k8s, dev_tmp, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(dev_tmp))
+    users = f"- name: reader\n  user: {{token: {TOKEN}}}"
+    text = _kc("https://unreachable.example.com", users).replace("https://unreachable.example.com", k8s.url)
+    text = text.replace("https://other.example.com", "https://192.0.2.1:6443")
+    p = KubernetesPlugin()
+    h = Harness(p, {"context": "lab"}, {"kubeconfig_data": text})
+    try:
+        assert "v1.99.0" in await p.test(h.ctx)
+    finally:
+        await h.stop()
+    assert p._tmp == [] and not [x for x in dev_tmp.iterdir() if x.name.startswith("ttywall-k8s")]
+    h2 = Harness(KubernetesPlugin(), {"context": "other"}, {"kubeconfig_data": text})
+    ep = h2.plugin._endpoint(h2.ctx)
+    assert ep.base == "https://192.0.2.1:6443"
+    h2.plugin._cleanup()
+    await h2.stop()
+    # a pasted kubeconfig beats the in-cluster default; the read-only rule holds
+    assert k8s.violations == []
+
+
+def test_client_cert_makes_an_ssl_context(dev_tmp):
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    from ttywall.core.httpclient import ssl_for
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "client.example.com")])
+    now = datetime.datetime(2099, 1, 1, tzinfo=datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+            .sign(key, hashes.SHA256()))
+    (dev_tmp / "c.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (dev_tmp / "c.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                      serialization.NoEncryption()))
+    import ssl
+
+    opts = {"client_cert": str(dev_tmp / "c.crt"), "client_key": str(dev_tmp / "c.key")}
+    sc = ssl_for("k", opts, {})
+    assert isinstance(sc, ssl.SSLContext) and sc.verify_mode == ssl.CERT_REQUIRED
+    # verify: false keeps the client certificate (it only stops checking the server)
+    sc = ssl_for("k", opts, {"verify": False})
+    assert isinstance(sc, ssl.SSLContext) and sc.verify_mode == ssl.CERT_NONE and not sc.check_hostname
+    with pytest.raises(ValueError, match="fingerprint"):
+        ssl_for("k", opts, {"fingerprint": "00" * 32})
 
 
 def test_kubeconfig_errors_never_quote_the_file(dev_tmp):

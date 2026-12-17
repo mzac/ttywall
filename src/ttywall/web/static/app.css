@@ -97,3 +97,5 @@ input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-all
 .subtabs a { color:var(--dim); text-decoration:none; padding:.45rem .9rem; white-space:nowrap; border:1px solid transparent; border-bottom:0; border-radius:4px 4px 0 0; }
 .subtabs a:hover { color:var(--green); }
 .subtabs a.on { color:var(--green); background:var(--panel); border-color:var(--line); }
+textarea.secret-text { font-family:ui-monospace,monospace; font-size:.85rem; white-space:pre; }
+button.read-contexts { margin-top:.4rem; margin-right:.5rem; }

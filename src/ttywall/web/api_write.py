@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping
 
 import yaml
 from aiohttp import web
@@ -98,7 +98,11 @@ def _no_url_creds(key: str, v: Any) -> None:
             _no_url_creds(key, v2)
 
 
-def _secrets_in(body: Mapping[str, Any], allowed: set[str]) -> dict[str, str]:
+MAX_SECRET = 8192
+MAX_MULTILINE_SECRET = 65536  # a pasted kubeconfig / talosconfig with embedded certificates
+
+
+def _secrets_in(body: Mapping[str, Any], allowed: set[str], multiline: Collection[str] = ()) -> dict[str, str]:
     """The secrets to store: blank = keep what is stored. Unknown names are refused."""
     sec = body.get("secrets") or {}
     if not isinstance(sec, dict):
@@ -109,10 +113,35 @@ def _secrets_in(body: Mapping[str, Any], allowed: set[str]) -> dict[str, str]:
             raise ApiError(422, "invalid", f"{k!r} is not a secret of this object")
         if v is None or v == "":
             continue
-        if not isinstance(v, str) or len(v) > 8192:
-            raise ApiError(422, "invalid", f"secret {k!r} must be text of at most 8192 characters")
+        limit = MAX_MULTILINE_SECRET if k in multiline else MAX_SECRET
+        if not isinstance(v, str) or len(v) > limit or "\x00" in v:
+            raise ApiError(422, "invalid", f"secret {k!r} must be text of at most {limit} characters")
         out[k] = v
     return out
+
+
+def _check_pasted(cls: Any, secrets: Mapping[str, str], config: Mapping[str, Any]) -> None:
+    """Let the plugin refuse a pasted secret (multiline files) that cannot work; the message never quotes it."""
+    for name, value in secrets.items():
+        if name in (getattr(cls, "secrets_multiline", ()) or ()):
+            try:
+                cls.check_secret(name, value, config)
+            except ValueError as e:
+                raise ApiError(422, "invalid", f"{name}: {e}") from None
+
+
+def _check_stored(ctx: Any, cls: Any, pid: str, typed: Mapping[str, str], doc: Mapping[str, Any],
+                  old: Mapping[str, Any]) -> None:
+    """A changed configuration (another context, ...) must still work with the stored pasted file."""
+    for name in getattr(cls, "secrets_multiline", ()) or ():
+        if name in typed or dict(doc) == dict(old):
+            continue
+        try:
+            text = ctx.settings.secret_lookup("plugins", pid)(old, name)
+        except Exception:  # noqa: BLE001 undecryptable: re-entry is asked for elsewhere
+            continue
+        if text:
+            _check_pasted(cls, {name: text}, doc)
 
 
 def _ref_keys(doc: Mapping[str, Any] | None, legit: set[str]) -> dict[str, Any]:
@@ -194,7 +223,8 @@ async def plugin_create(request: web.Request) -> web.Response:
     _no_new_refs(f"source {pid!r}", doc, None, _plugin_legit(cls))
     doc.pop("id", None), doc.pop("type", None)
     doc = {"id": pid, "type": ptype, **doc}
-    secrets = _secrets_in(body, names)
+    secrets = _secrets_in(body, names, cls.secrets_multiline)
+    _check_pasted(cls, secrets, doc)
     enabled = body.get("enabled", True)
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
@@ -231,7 +261,9 @@ async def plugin_put(request: web.Request) -> web.Response:
     _no_new_refs(f"source {pid!r}", new, row.doc, _plugin_legit(cls))
     new.pop("id", None), new.pop("type", None)
     doc = {"id": pid, "type": ptype, **new}
-    secrets = _secrets_in(body, names)
+    secrets = _secrets_in(body, names, cls.secrets_multiline)
+    _check_pasted(cls, secrets, doc)
+    _check_stored(ctx, cls, pid, secrets, doc, row.doc)
     enabled = body["enabled"] if "enabled" in body else row.enabled
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
@@ -294,8 +326,10 @@ async def secret_put(request: web.Request) -> web.Response:
         raise ApiError(404, "not_found", f"{name!r} is not a secret of this source type")
     body = await read_json(request)
     value = body.get("value")
-    if not isinstance(value, str) or not value or len(value) > 8192:
+    limit = MAX_MULTILINE_SECRET if name in cls.secrets_multiline else MAX_SECRET
+    if not isinstance(value, str) or not value or len(value) > limit:
         raise ApiError(422, "invalid", "value must be non-empty text")
+    _check_pasted(cls, {name: value}, row.doc)
     try:
         ctx.settings.set_secret("plugins", pid, name, value, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
@@ -319,6 +353,39 @@ async def secret_delete(request: web.Request) -> web.Response:
     _audit(ctx, request, "secret_delete", f"plugins/{pid}/{name}")
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid))
+
+
+@require("admin")
+async def plugin_contexts(request: web.Request) -> web.Response:
+    """The context names of a pasted kubeconfig / talosconfig (``{"text": ...}``) or, with ``{"id": <source>}``
+    and no text, of the stored one. Answers names only: no credential, server address or file content."""
+    ctx = request.app[CTX]
+    cls = _plugin_cls(ctx, request.match_info["type"])
+    name = getattr(cls, "context_secret", "")
+    if not name:
+        raise ApiError(404, "not_found", "this source type has no contexts")
+    body = await read_json(request)
+    text = body.get("text")
+    if text in (None, ""):
+        pid = body.get("id")
+        row = ctx.settings.get_object("plugins", pid) if isinstance(pid, str) and ID_RE.match(pid) else None
+        if row is None or row.doc.get("type") != request.match_info["type"]:
+            raise ApiError(422, "invalid", "paste the file first")
+        try:
+            text = ctx.settings.secret_lookup("plugins", pid)(row.doc, name)
+        except Exception:  # noqa: BLE001 undecryptable / unreadable: the same answer as 'nothing stored'
+            text = None
+        if not text:
+            raise ApiError(422, "invalid", "nothing stored: paste the file first")
+    if not isinstance(text, str) or len(text) > MAX_MULTILINE_SECRET:
+        raise ApiError(422, "invalid", f"text must be at most {MAX_MULTILINE_SECRET} characters")
+    try:
+        names, current = cls.contexts(text)
+    except ValueError as e:
+        raise ApiError(422, "invalid", str(e)[:200]) from None
+    if not names:
+        raise ApiError(422, "invalid", "the file has no contexts")
+    return web.json_response({"contexts": names[:200], "current": current if current in names else None})
 
 
 @require("admin")
@@ -353,7 +420,7 @@ async def plugin_test(request: web.Request) -> web.Response:
         doc = {"id": pid, "type": ptype, **cfg}
     else:
         doc = dict(row.doc)
-    typed = _secrets_in(body, names)
+    typed = _secrets_in(body, names, cls.secrets_multiline)
     from ttywall.plugins.base import validate_options
 
     import jsonschema
@@ -818,6 +885,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_patch(prefix + "/plugins/{id}", plugin_patch)
     r.add_delete(prefix + "/plugins/{id}", plugin_delete)
     r.add_post(prefix + "/plugins/{id}/test", plugin_test)
+    r.add_post(prefix + "/plugin-types/{type}/contexts", plugin_contexts)
     r.add_put(prefix + "/plugins/{id}/secrets/{name}", secret_put)
     r.add_delete(prefix + "/plugins/{id}/secrets/{name}", secret_delete)
     r.add_put(prefix + "/settings/{section}", section_put)

@@ -42,6 +42,8 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
         out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
                     "config_schema": getattr(cls, "config_schema", {}),
                     "secrets": dict(getattr(cls, "secrets", {}) or {}),
+                    "secrets_multiline": list(getattr(cls, "secrets_multiline", ()) or ()),
+                    "context_secret": getattr(cls, "context_secret", "") or "",
                     "default_interval": getattr(cls, "default_interval", None),
                     "has_test": getattr(cls, "test", None) is not getattr(_Base, "test", None),
                     "widgets": sorted(getattr(cls, "widgets", {}) or {})})
@@ -90,7 +92,9 @@ def source_docs(ctx) -> list[dict[str, Any]]:
             "locked_reason": "managed by the configuration file" if row.locked else None,
             "config": redact(doc, hidden),
             "options": opts, "secret_refs": refs,
-            "secrets_missing": sorted(n for n in hidden if n not in stored and n not in refs),
+            # once one secret is there the others are optional or alternatives (token vs pasted kubeconfig)
+            "secrets_missing": [] if (stored & set(hidden)) or (set(refs) & set(hidden)) else
+                               sorted(n for n in hidden if n not in stored and n not in refs),
             "secrets": [{k: s[k] for k in ("name", "set", "updated", "needs_reentry")}
                         for s in secrets if s["owner"] == row.id],
             "state": v.status.state.value if v else None,

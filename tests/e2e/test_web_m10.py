@@ -335,3 +335,50 @@ def _run(br, base: str, server) -> None:
             shot(pg, f"{name or 'status'}-{size}")
     assert w.take() == []
     ctx.close()
+
+
+def test_paste_kubeconfig_and_choose_context(server):
+    """Sources > Kubernetes: a pasted kubeconfig (text area, write-only) fills the context drop-down."""
+    base = server["base"]
+    kc = yaml.safe_dump({
+        "current-context": "lab",
+        "clusters": [{"name": "lab", "cluster": {"server": "https://192.0.2.5:6443"}}],
+        "users": [{"name": "r", "user": {"token": "e2e-kubeconfig-leak-31337"}}],
+        "contexts": [{"name": "lab", "context": {"cluster": "lab", "user": "r"}},
+                     {"name": "prod", "context": {"cluster": "lab", "user": "r"}}]})
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            pg = br.new_context(viewport={"width": 390, "height": 844}).new_page()
+            pg.goto(base + "login")
+            for pw in (NEW_PW, "admin"):
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", pw)
+                pg.click("button[type=submit]")
+                pg.wait_for_load_state("networkidle")
+                if "/login" not in pg.url:
+                    break
+            if pg.url.endswith("/password"):  # first run: the default password must be changed
+                pg.fill("#current", "admin"); pg.fill("#new", NEW_PW); pg.fill("#again", NEW_PW)
+                pg.click("button[type=submit]")
+                pg.wait_for_url(base)
+            pg.goto(base + "sources")
+            pg.select_option("#new-type", "kubernetes"); pg.click("#new-source")
+            pg.wait_for_selector("textarea[data-secret=kubeconfig_data]")
+            assert pg.evaluate("document.querySelector('#f-context').tagName") == "INPUT"  # free text until a file is read
+            pg.fill("textarea[data-secret=kubeconfig_data]", kc)
+            pg.click("button.read-contexts")
+            pg.wait_for_selector("#f-context option[value=prod]", state="attached")
+            pg.select_option("#f-context", "prod")
+            pg.fill("#src-id", "kpaste")
+            with pg.expect_navigation():
+                pg.click("#source-form button[type=submit]")
+            pg.wait_for_selector("tr[data-id=kpaste]")
+            assert "e2e-kubeconfig-leak-31337" not in pg.content()
+            pg.click("tr[data-id=kpaste] button[data-act=edit]")
+            pg.wait_for_selector("#f-context option[value=prod]", state="attached")
+            assert pg.input_value("textarea[data-secret=kubeconfig_data]") == ""
+            assert pg.input_value("#f-context") == "prod"
+            assert "e2e-kubeconfig-leak-31337" not in pg.content()
+        finally:
+            br.close()

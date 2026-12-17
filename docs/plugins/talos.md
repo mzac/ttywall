@@ -7,10 +7,18 @@ a Talos Linux cluster. It runs `talosctl` as a subprocess; the plugin is **read-
 
 Create a **Talos ServiceAccount** (CRD `talos.dev/v1alpha1`) with the role **`os:reader`**. Talos writes a Secret
 holding a talosconfig and renews it in place; mount that Secret into the ttywall container **without `subPath`** (so the
-renewals arrive) and give the path of the file as `talosconfig_path`. The cluster's machine config must allow the
-namespace and role (`KubeTalosAPIAccessConfig`: `allowedRoles: [os:reader]`, `allowedKubernetesNamespaces: [...]`).
+renewals arrive) and give the path of the file as `talosconfig_path`, **or paste the talosconfig** into the source form
+(write-only secret `talosconfig`, stored encrypted, never shown, exported or put in an unencrypted backup). The
+cluster's machine config must allow the namespace and role (`KubeTalosAPIAccessConfig`: `allowedRoles:
+[os:reader]`, `allowedKubernetesNamespaces: [...]`).
 
-- **There is no secret option**: the credential is the file. ttywall never reads it; only `talosctl` does, and its
+- **Pasted talosconfig.** ttywall parses it only for its context names and the `nodes` / `endpoints` of the chosen
+  context. The form's drop-down is filled by "Read contexts" (`POST /api/v1/plugin-types/talos/contexts`: names
+  only). `nodes` and `endpoints` taken from the file can be overridden in the form. For every `talosctl` call the
+  text is written to a private temporary file (directory 0700, file 0600) that is removed right after the call; the
+  chosen context becomes the file's default context in that copy (no extra `talosctl` flag, the allow-list is
+  unchanged). Test runs one allowed read (`get machinestatus`) on the first node.
+- With a **file path** the credential is the file: ttywall never reads it; only `talosctl` does, and its
   content is never logged. An expired or rejected talosconfig, or a role that cannot read a resource, shows
   `auth failed` (retried slowly).
 - `os:reader` is still sensitive (it can read service logs, though this plugin never asks for them): keep this
@@ -32,9 +40,10 @@ namespace and role (`KubeTalosAPIAccessConfig`: `allowedRoles: [os:reader]`, `al
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `talosconfig_path` * | string |  | **talosconfig file.** Path of the mounted talosconfig (a Kubernetes Secret volume, without subPath so that renewals arrive); ttywall never reads it, talosctl does |
-| `nodes` * | list of text |  | **Nodes.** One per line: node IP addresses or host names, as talosctl --nodes takes them |
-| `endpoints` | list of text |  | **Endpoint.** Optional single endpoint to talk through (default: the talosconfig's) *Advanced.* |
+| `talosconfig_path` | string |  | **talosconfig file.** Path of a mounted talosconfig (a Kubernetes Secret volume, without subPath so that renewals arrive); only talosctl reads it. Or paste one below |
+| `context` | string |  | **talosconfig context.** Of the pasted talosconfig; empty: its own default context |
+| `nodes` | list of text |  | **Nodes.** One per line: node IP addresses or host names, as talosctl --nodes takes them. Empty: the pasted talosconfig's nodes (else its endpoints) |
+| `endpoints` | list of text |  | **Endpoint.** Optional single endpoint to talk through (default: the talosconfig's; overrides the file) *Advanced.* |
 | `binary` | string | `"talosctl"` | **talosctl binary.** talosctl, or an absolute path ending in /talosctl (no other program can be chosen here: which executables run is not something the web interface decides) *Advanced.* |
 | `vip` | string |  | **API virtual IP.** Control plane VIP (192.0.2.10); a problem if no control plane node holds it |
 | `volume_warn` | number | `85` | **Volume usage warning.** (%) |
@@ -51,6 +60,12 @@ namespace and role (`KubeTalosAPIAccessConfig`: `allowedRoles: [os:reader]`, `al
 | `severity.vip` | `ok` / `info` / `warn` / `crit` | `"crit"` | **vip.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `talosconfig` | Pasted talosconfig (YAML; or give the path of a mounted file) | `talosconfig_file: /path` or `talosconfig_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

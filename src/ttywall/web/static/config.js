@@ -191,8 +191,15 @@
           var stored = src && src.secrets.filter(function (s) { return s.name === n; })[0];
           var ref = src && src.secret_refs && src.secret_refs[n];
           var state = stored ? (stored.needs_reentry ? 'stored, but cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : ref ? 'read from a ' + ref + ' named in the configuration' : 'not set';
-          var inp = el('input', { type: 'password', 'data-secret': n, autocomplete: 'new-password', placeholder: stored ? '********' : '' });
+          var multi = (t.secrets_multiline || []).indexOf(n) >= 0;
+          var inp = multi
+            ? el('textarea', { 'data-secret': n, rows: 8, autocomplete: 'off', spellcheck: 'false', wrap: 'off', 'class': 'secret-text', placeholder: stored ? '******** (stored)' : 'paste the file here' })
+            : el('input', { type: 'password', 'data-secret': n, autocomplete: 'new-password', placeholder: stored ? '********' : '' });
           var lab = el('label', {}, [t.secrets[n] + ' (' + n + ')', inp, el('span', { 'class': 'field-help', text: state })]);
+          if (multi && t.context_secret === n) {
+            lab.appendChild(el('button', { type: 'button', 'class': 'read-contexts', 'data-secret-name': n, text: 'Read contexts from the file' }));
+            inp.addEventListener('change', function () { if (inp.value) readContexts(t, inp, !!stored); });
+          }
           if (stored) {
             var clr = el('button', { type: 'button', 'class': 'clear-secret', 'data-name': n, text: 'Clear stored value' });
             lab.appendChild(clr);
@@ -212,15 +219,46 @@
       var c2 = collect($('src-common'));
       Object.keys(c2).forEach(function (k) { cfg[k] = c2[k]; });
       var sec = {};
-      form.querySelectorAll('input[data-secret]').forEach(function (n) { if (n.value) sec[n.dataset.secret] = n.value; });
+      form.querySelectorAll('[data-secret]').forEach(function (n) { if (n.value) sec[n.dataset.secret] = n.value; });
       return { config: cfg, secrets: sec };
+    }
+    function contextSelect(names, current) {
+      // the context field becomes a list of the names read from the file; the chosen value is kept
+      var f = $('f-context');
+      if (!f) return null;
+      var keep = f.value;
+      var sel = el('select', { id: 'f-context', 'data-name': 'context', 'data-kind': 'enum' }, [el('option', { value: '', text: '(default' + (current ? ': ' + current : '') + ')' })]);
+      names.forEach(function (c) { sel.appendChild(el('option', { value: c, text: c })); });
+      if (keep && names.indexOf(keep) < 0) sel.appendChild(el('option', { value: keep, text: keep + ' (not in the file)' }));
+      sel.value = keep;
+      f.parentNode.replaceChild(sel, f);
+      return sel;
+    }
+    function readContexts(t, area, stored) {
+      var text = area.value;
+      if (!text && !stored) { err(new Error('paste the file first')); return Promise.resolve(); }
+      if (area._reading && area._readingText === text) return area._reading;  // the blur (change) and the button click
+      var body = text ? { text: text } : { id: current.id };
+      note('src-test-result', 'reading contexts...');
+      area._readingText = text;
+      area._reading = api('POST', 'plugin-types/' + encodeURIComponent(t.type) + '/contexts', body).then(function (d) {
+        var sel = contextSelect(d.contexts, d.current), lab = sel && sel.parentNode.firstChild;
+        clearErr();
+        note('src-test-result', d.contexts.length + ' context(s) found: choose one under "' + (lab && lab.nodeType === 3 ? lab.textContent : 'context') + '" above.');
+      }, function (e) { note('src-test-result', ''); err(e); }).then(function () { area._reading = null; });
+      return area._reading;
     }
     function open(mode, type, src) {
       var t = byType[type];
       if (!t) { err(new Error('unknown type')); return; }
       current = { mode: mode, type: type, id: src && src.id, src: src };
       $('source-form-title').textContent = visible((mode === 'add' ? 'New ' : 'Edit ') + (t.title || type) + (src ? ' - ' + src.id : ''));
-      build(t, src); box.hidden = false; box.scrollIntoView();
+      build(t, src);
+      if (t.context_secret && src && src.secrets.filter(function (x) { return x.name === t.context_secret; })[0]) {
+        var ta = form.querySelector('[data-secret="' + t.context_secret + '"]');
+        if (ta) readContexts(t, ta, true);
+      }
+      box.hidden = false; box.scrollIntoView();
     }
     $('new-source').addEventListener('click', function () {
       var t = $('new-type').value; if (!t) { err(new Error('choose a type first')); return; }
@@ -240,6 +278,11 @@
       var b = ev.target.closest && ev.target.closest('button');
       if (!b) return;
       if (b.id === 'src-cancel') { box.hidden = true; return; }
+      if (b.classList.contains('read-contexts')) {
+        var ta2 = form.querySelector('[data-secret="' + b.dataset.secretName + '"]');
+        readContexts(byType[current.type], ta2, !!(current.src && current.src.secrets.filter(function (x) { return x.name === b.dataset.secretName; })[0]));
+        return;
+      }
       if (b.classList.contains('clear-secret')) {
         if (confirm('Delete the stored value of ' + b.dataset.name + '?')) api('DELETE', 'plugins/' + encodeURIComponent(current.id) + '/secrets/' + b.dataset.name).then(reload, err);
         return;

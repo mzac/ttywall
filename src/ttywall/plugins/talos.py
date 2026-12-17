@@ -6,8 +6,10 @@
 
 with ``<resource>`` one of :data:`ALLOWED_RESOURCES`. Every command line is checked by :func:`check_argv` right before
 it runs; anything else (``reboot``, ``reset``, ``apply-config``, ``upgrade``, ``get secrets``, extra flags, ...) is
-refused with :class:`ForbiddenCommand` and never executed. The talosconfig is a file mounted from a secret; the
-plugin only passes its path and never reads it.
+refused with :class:`ForbiddenCommand` and never executed. The talosconfig is a file mounted from a secret (only
+its path is passed) or a pasted one stored as a write-only secret: that one is parsed for its context names and
+node list and written to a private temporary file (0600, in a 0700 directory) only for the duration of one
+``talosctl`` call.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import asyncio
 import json
 import os
 import re
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -109,46 +112,83 @@ _NET_HINTS = ("connection refused", "deadline exceeded", "i/o timeout", "no rout
               "connection reset", "no such host", "eof")
 
 
+def parse_talosconfig(text: str) -> dict[str, Any]:
+    """A talosconfig as a mapping; errors never quote the file."""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        raise ValueError(f"talosconfig is not valid YAML (line {mark.line + 1 if mark else '?'})") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("contexts"), dict) or not doc["contexts"]:
+        raise ValueError("not a talosconfig (no 'contexts' mapping)")
+    return doc
+
+
+def talosconfig_with_context(text: str, context: Any) -> str:
+    """``text`` unchanged, or re-written with ``context`` as its default; validates the whole thing."""
+    import yaml
+
+    doc = parse_talosconfig(text)
+    if context and context != doc.get("context"):
+        if context not in doc["contexts"]:
+            raise ValueError(f"the talosconfig has no context {str(context)[:60]!r}")
+        doc["context"] = context
+        return yaml.safe_dump(doc, default_flow_style=False)
+    if not doc.get("context") or doc["context"] not in doc["contexts"]:
+        if len(doc["contexts"]) == 1:
+            doc["context"] = next(iter(doc["contexts"]))
+            return yaml.safe_dump(doc, default_flow_style=False)
+        raise ValueError("the talosconfig has no usable default context: choose one")
+    return text
+
+
 class TalosPlugin(Plugin):
     api = 1
     name = "talos"
     title = "Talos Linux"
     default_interval = 30.0
-    secrets: Mapping[str, str] = {}  # none: the credential is the talosconfig file, which only talosctl reads
+    secrets: Mapping[str, str] = {"talosconfig": "Pasted talosconfig (YAML; or give the path of a mounted file)"}
+    secrets_multiline = ("talosconfig",)
+    context_secret = "talosconfig"
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["talosconfig_path", "nodes"],
         "properties": {
             "talosconfig_path": {"type": "string", "title": "talosconfig file",
-                                 "description": "Path of the mounted talosconfig (a Kubernetes Secret volume, without subPath "
-                                                "so that renewals arrive); ttywall never reads it, talosctl does",
+                                 "description": "Path of a mounted talosconfig (a Kubernetes Secret volume, without subPath "
+                                                "so that renewals arrive); only talosctl reads it. Or paste one below",
                                  "x-ttywall": {"order": 1, "group": "Connection"}},
-            "nodes": {"type": "array", "items": {"type": "string", "pattern": NODE_PATTERN}, "minItems": 1, "title": "Nodes",
-                      "description": "One per line: node IP addresses or host names, as talosctl --nodes takes them",
-                      "x-ttywall": {"order": 2, "group": "Connection"}},
+            "context": {"type": "string", "title": "talosconfig context",
+                        "description": "Of the pasted talosconfig; empty: its own default context",
+                        "x-ttywall": {"order": 2, "group": "Connection"}},
+            "nodes": {"type": "array", "items": {"type": "string", "pattern": NODE_PATTERN}, "title": "Nodes",
+                      "description": "One per line: node IP addresses or host names, as talosctl --nodes takes them. "
+                                     "Empty: the pasted talosconfig's nodes (else its endpoints)",
+                      "x-ttywall": {"order": 3, "group": "Connection"}},
             "endpoints": {"type": "array", "items": {"type": "string", "pattern": NODE_PATTERN}, "maxItems": 1, "title": "Endpoint",
-                          "description": "Optional single endpoint to talk through (default: the talosconfig's)",
-                          "x-ttywall": {"order": 3, "group": "Connection", "advanced": True}},
+                          "description": "Optional single endpoint to talk through (default: the talosconfig's; overrides the file)",
+                          "x-ttywall": {"order": 4, "group": "Connection", "advanced": True}},
             "binary": {"type": "string", "default": "talosctl", "pattern": BINARY_PATTERN, "title": "talosctl binary",
                        "description": "talosctl, or an absolute path ending in /talosctl (no other program can be chosen "
                                       "here: which executables run is not something the web interface decides)",
-                       "x-ttywall": {"order": 4, "group": "Connection", "advanced": True}},
+                       "x-ttywall": {"order": 5, "group": "Connection", "advanced": True}},
             "vip": {"type": "string", "title": "API virtual IP",
                     "description": "Control plane VIP (192.0.2.10); a problem if no control plane node holds it",
-                    "x-ttywall": {"order": 5, "group": "Problems"}},
+                    "x-ttywall": {"order": 6, "group": "Problems"}},
             "volume_warn": {"type": "number", "default": 85, "title": "Volume usage warning",
-                            "x-ttywall": {"order": 6, "group": "Problems", "unit": "%"}},
+                            "x-ttywall": {"order": 7, "group": "Problems", "unit": "%"}},
             "command_timeout": {"type": "integer", "minimum": 2, "default": 20, "title": "Command timeout",
-                                "x-ttywall": {"order": 7, "group": "Connection", "unit": "s", "advanced": True}},
+                                "x-ttywall": {"order": 8, "group": "Connection", "unit": "s", "advanced": True}},
             "slow_every": {"type": "integer", "minimum": 1, "default": 10, "title": "Slow resources every",
                            "description": "Extensions change rarely: read them every N polls",
-                           "x-ttywall": {"order": 8, "group": "Connection", "advanced": True}},
+                           "x-ttywall": {"order": 9, "group": "Connection", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 9, "group": "Problems", "advanced": True}},
+                         "x-ttywall": {"order": 10, "group": "Problems", "advanced": True}},
         },
     }
 
@@ -157,16 +197,82 @@ class TalosPlugin(Plugin):
         self._polls = 0
         self._ext: dict[str, list[str]] = {}
 
+    # -- the talosconfig -------------------------------------------------------------------------------------
+
+    @staticmethod
+    def contexts(text: str) -> tuple[list[str], str | None]:
+        """Context names and the default context of a pasted talosconfig (no credentials)."""
+        doc = parse_talosconfig(text)
+        cur = doc.get("context")
+        return sorted(str(k) for k in (doc.get("contexts") or {})), (str(cur) if cur else None)
+
+    @staticmethod
+    def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
+        if name != "talosconfig":
+            return
+        text = talosconfig_with_context(text, config.get("context"))
+        doc = parse_talosconfig(text)
+        c = doc["contexts"][doc["context"]]
+        if not isinstance(c, dict) or not (c.get("endpoints") or config.get("endpoints")):
+            raise ValueError("the talosconfig context has no endpoints")
+
+    def _pasted(self, ctx: Context) -> str | None:
+        """The pasted talosconfig, with the chosen context made the default; None if a file path is used."""
+        if ctx.config.get("talosconfig_path"):
+            return None
+        text = ctx.secret("talosconfig")
+        if not text:
+            raise ValueError("no talosconfig: paste one or give the path of a mounted file")
+        return talosconfig_with_context(text, ctx.config.get("context"))
+
+    def _nodes(self, ctx: Context) -> list[str]:
+        nodes = [str(n) for n in ctx.config.get("nodes") or []]
+        if nodes:
+            return nodes
+        text = self._pasted(ctx)
+        if text is not None:
+            doc = parse_talosconfig(text)
+            c = (doc.get("contexts") or {}).get(doc.get("context")) or {}
+            nodes = [str(n) for n in (c.get("nodes") or c.get("endpoints") or [])]
+            bad = [n for n in nodes if not NODE_RE.fullmatch(n)]
+            if bad:
+                raise ValueError("the talosconfig lists a node that is not an address or host name")
+        if not nodes:
+            raise ValueError("no nodes: list them, or paste a talosconfig that names them")
+        return nodes
+
     # -- running talosctl ------------------------------------------------------------------------------------
 
     async def _run(self, ctx: Context, node: str, resource: str) -> list[dict[str, Any]]:
         cfg = ctx.config
         binary = str(cfg.get("binary") or "talosctl")
-        config = str(cfg["talosconfig_path"])
+        pasted = self._pasted(ctx)
+        tmp: str | None = None
+        try:
+            if pasted is None:
+                config = str(cfg["talosconfig_path"])
+                if not Path(config).is_file():
+                    raise ValueError("the talosconfig file is not readable (check the mounted secret)")
+            else:
+                d = tempfile.mkdtemp(prefix="ttywall-talos-")  # 0700
+                tmp = d
+                config = os.path.join(d, "talosconfig")
+                fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(pasted)
+            return await self._talosctl(ctx, binary, config, node, resource)
+        finally:
+            if tmp is not None:
+                Path(tmp, "talosconfig").unlink(missing_ok=True)
+                try:
+                    Path(tmp).rmdir()
+                except OSError:
+                    pass
+
+    async def _talosctl(self, ctx: Context, binary: str, config: str, node: str, resource: str) -> list[dict[str, Any]]:
+        cfg = ctx.config
         ep = (cfg.get("endpoints") or [None])[0]
         argv = build_argv(binary, config, node, resource, ep)  # raises ForbiddenCommand for anything else
-        if not Path(config).is_file():
-            raise ValueError("the talosconfig file is not readable (check the mounted secret)")
         timeout = float(cfg.get("command_timeout", 20))
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -202,7 +308,7 @@ class TalosPlugin(Plugin):
     # -- collecting ------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
-        nodes = [str(n) for n in ctx.config["nodes"]]
+        nodes = self._nodes(ctx)
         slow = self._polls % int(ctx.config.get("slow_every", 10)) == 0
         self._polls += 1
         sem = asyncio.Semaphore(MAX_PARALLEL)
@@ -376,7 +482,7 @@ class TalosPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        node = str(ctx.config["nodes"][0])
+        node = self._nodes(ctx)[0]
         ms = await self._run(ctx, node, "machinestatus")
         stage = next((_spec(x).get("stage") for x in ms), "?")
         return f"connected; {node} stage {stage}"

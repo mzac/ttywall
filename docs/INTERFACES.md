@@ -382,7 +382,7 @@ class Scheduler:
   `energy/<name>`; Kubernetes `node/<name>/<field>`, `nodes/*`, `pods/*`, `workloads/*`, `workload/<Kind>/<ns>/<name>/<field>`.
 - Kubernetes keeps at most three watches (nodes, pods, deployments) because `ctx.http()` allows 4 connections; other
   kinds are listed every `poll_interval`. `ca_file` is passed to `ctx.http(ca_file=...)` (in-cluster CA, kubeconfig CA).
-  Kubeconfig `certificate-authority-data` is written to a private temporary file for the run. `kubeconfig` parsing imports
+  Kubeconfig `certificate-authority-data`, `client-certificate-data` and `client-key-data` are written to private temporary files (0700 dir, 0600 files) for the run; a pasted kubeconfig is the secret `kubeconfig_data` and may not reference files. `kubeconfig` parsing imports
   PyYAML lazily (already a dependency); YAML errors are reported by line only (never quoting the file). A kind the API
   server answers 404 for (group not served) is logged once, treated as empty and re-checked every `resync`.
   `cron_period(schedule)` is the LONGEST gap between runs (weekday jobs: 3 days), `CRON_TZ=` ignored, cached.
@@ -590,6 +590,7 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 |---|---|
 | `POST /plugins` `{id, type, config, secrets, enabled}`; `PUT /plugins/{id}` `{config, secrets, enabled}`; `PATCH /plugins/{id}` `{enabled}`; `DELETE /plugins/{id}` | sources; `config` holds the runtime options (`interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) and the type's own options; `<x>_file`/`<x>_env` references of the stored document survive an edit, but the web interface cannot add or change one (422: references belong in the bootstrap file, 3.9; `ca_file` and other declared options are not references); secrets and URL credentials in `config` are refused; `enabled` must be a boolean |
 | `PUT/DELETE /plugins/{id}/secrets/{name}` | set (`{"value"}`) / clear one secret |
+| `POST /plugin-types/{type}/contexts` `{text}` or `{id}` | admin; for types with `context_secret` (kubernetes, talos): `{contexts: [names], current}` of the pasted file (or of the stored secret of source `id`); names only, 422 with a message that never quotes the file; 404 for a type without contexts. Multi-line secrets (`secrets_multiline` in `/plugin-types`) may be 64 KiB, others 8 KiB; saving one runs the plugin's `check_secret` (422 `<name>: <reason>`), and so does a `PUT` that changes the options of a source whose multi-line secret is stored (another context must still work with the stored file) |
 | `POST /plugins/{id}/test` | runs the plugin's `test()` once (20 s): the stored configuration, or the form's unsaved `{type, config, secrets}`; `{ok, message}` (redacted; `supported: false` when the type has no test). Stored secrets are used only when the id names a stored source of the same type; no stored source and no `config` is 400 |
 | `PUT/DELETE /settings/{general,problems,rules,mqtt}` `{settings, secrets}`; `DELETE /settings/mqtt/secrets/{name}` | sections (`mqtt` accepts the secrets `password`, `username`; `general.timezone` must be a name in `zoneinfo.available_timezones()`, else 422; `POST /config/import` checks it too. The zone in use: `general.timezone`, else the file's `server.timezone` / top-level `timezone`, else `TZ` when it is an IANA name, else UTC (`config.fallback_timezone`); displays, schedules and scheduled backups share it) |
 | `PUT /flashing` `{on}` | master flash switch now (scope `control`); stored default is `problems.flashing` |
@@ -599,7 +600,8 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 | `GET /config/history/{rev}`; `POST /config/history/{rev}/revert` `{dry_run}` | revision snapshot (redacted) / restore it (`SettingsStore.revert`: `import_document(snapshot, replace=True)`; disabled sources keep `enabled: false` in exports and snapshots) |
 
 Plugin documents of `/plugins` add `options` (editable, URLs without credentials), `secret_refs`, `secrets_missing` (declared secrets neither stored nor
-referenced: "needs entry"), `locked_reason`; `/plugin-types` adds `has_test`. Alert policy (`core/state.py`): `FlashPolicy.modes/calm/flash_decay`,
+referenced: "needs entry"; empty once any one of the type's secrets is stored or referenced, since the others are then
+optional or alternatives, e.g. Kubernetes `token` vs `kubeconfig_data`), `locked_reason`; `/plugin-types` adds `has_test`. Alert policy (`core/state.py`): `FlashPolicy.modes/calm/flash_decay`,
 `ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `sources`
 (`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
 `AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.

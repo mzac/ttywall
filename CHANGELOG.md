@@ -6,6 +6,17 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
+### Added
+- Kubernetes source: paste a kubeconfig in the source form (write-only multi-line secret `kubeconfig_data`),
+  choose the context from a drop-down filled from the pasted file, token or client-certificate authentication,
+  validation when saving and in Test. In-cluster stays the default. (#3)
+- Talos source: paste a talosconfig (write-only secret `talosconfig`, written to a 0600 temporary file only for each
+  `talosctl` call), choose the context, nodes and endpoints default to the file's. The read allow-list is unchanged. (#4)
+- Plugin API: `secrets_multiline`, `context_secret`, `contexts()`, `check_secret()`; `ctx.http` takes
+  `client_cert` / `client_key` (also with `verify: false`); `POST /api/v1/plugin-types/{type}/contexts`.
+- Sources page: a source no longer shows "to enter: <secret>" for its other secrets once one of them is stored
+  (Kubernetes `token` vs a pasted kubeconfig).
+
 ### Changed
 - Settings page: sub-tabs (Backup, General, Import and export, MQTT; alphabetical), the tab is kept in the URL hash
   (`/settings#mqtt`), the tab row scrolls sideways on phones.

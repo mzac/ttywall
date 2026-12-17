@@ -43,11 +43,21 @@ def ssl_for(source_id: str, options: Mapping[str, Any], cfg: Mapping[str, Any]) 
     fingerprint = _opt(options, cfg, "fingerprint")
     ca_file = _opt(options, cfg, "ca_file")
     verify = _opt(options, cfg, "verify", True)
+    client_cert, client_key = _opt(options, cfg, "client_cert"), _opt(options, cfg, "client_key")
+    if fingerprint and client_cert:
+        raise ValueError("a fingerprint cannot be combined with a client certificate: use ca_file instead")
     if fingerprint:
         digest = bytes.fromhex(str(fingerprint).replace(":", "").strip())
         if len(digest) != 32:
             raise ValueError("fingerprint must be a SHA-256 digest (64 hex digits)")
         return aiohttp.Fingerprint(digest)
+    if client_cert and client_key:  # a client certificate needs an SSLContext of its own
+        sc = ssl.create_default_context(cafile=str(ca_file) if ca_file and verify is not False else None)
+        if verify is False:
+            sc.check_hostname = False
+            sc.verify_mode = ssl.CERT_NONE
+        sc.load_cert_chain(str(client_cert), str(client_key))
+        return sc
     if ca_file:
         return ssl.create_default_context(cafile=str(ca_file))
     if verify is False:
@@ -75,7 +85,7 @@ class HttpSessions:
             return s
         cfg = getattr(ctx, "config", None) or {}
         ssl_arg = ssl_for(sid, options, cfg)
-        if ssl_arg is False and sid not in self._warned:
+        if (ssl_arg is False or _opt(options, cfg, "verify", True) is False) and sid not in self._warned:
             self._warned.add(sid)
             log.warning("source %s: TLS certificate verification is DISABLED (verify: false)", sid)
         timeout = float(_opt(options, cfg, "timeout", DEFAULT_TIMEOUT))

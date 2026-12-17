@@ -51,12 +51,15 @@ def test_schema_is_valid_and_strict():
     jsonschema.Draft202012Validator.check_schema(TalosPlugin.config_schema)
     validate_options(TalosPlugin, {"id": "t", "type": "talos", "talosconfig_path": "/run/secrets/talos/config",
                                    "nodes": ["192.0.2.11"], "vip": "192.0.2.10", "interval": 30})
-    for bad in ({"id": "t", "type": "talos", "nodes": ["a"]}, {"id": "t", "type": "talos", "talosconfig_path": "/x"},
-                {"id": "t", "type": "talos", "talosconfig_path": "/x", "nodes": []},
+    # a pasted talosconfig (secret) replaces the path; nodes may come from the file
+    validate_options(TalosPlugin, {"id": "t", "type": "talos", "context": "lab"})
+    for bad in ({"id": "t", "type": "talos", "nodes": "a"},
+                {"id": "t", "type": "talos", "talosconfig_path": "/x", "nodes": ["a b"]},
                 {"id": "t", "type": "talos", "talosconfig_path": "/x", "nodes": ["a"], "talosconfig": "clear secret"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(TalosPlugin, bad)
-    assert TalosPlugin.api == 1 and TalosPlugin.secrets == {}
+    assert TalosPlugin.api == 1 and set(TalosPlugin.secrets) == {"talosconfig"}
+    assert TalosPlugin.secrets_multiline == ("talosconfig",) and TalosPlugin.context_secret == "talosconfig"
 
 
 # ---- the allow-list ----------------------------------------------------------------------------------------------
@@ -453,3 +456,82 @@ async def test_widgets_survive_tiny_empty_and_stale_views(tal):
         for w in TalosPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+# ---- a pasted talosconfig (write-only secret) ---------------------------------------------------------------------
+
+
+def pasted(extra_ctx: bool = True, marker: str = CONFIG_MARKER) -> str:
+    import yaml
+
+    ctxs = {"lab": {"endpoints": [CP1], "nodes": [CP1, W1], "ca": marker, "crt": "c", "key": "k"}}
+    if extra_ctx:
+        ctxs["other"] = {"endpoints": [CP2], "ca": marker, "crt": "c", "key": "k"}
+    return yaml.safe_dump({"context": "lab", "contexts": ctxs})
+
+
+def test_contexts_are_names_only():
+    names, cur = TalosPlugin.contexts(pasted())
+    assert names == ["lab", "other"] and cur == "lab"
+    for bad in ("just text", "a: [", "contexts: {}", "- 1\n"):
+        with pytest.raises(ValueError) as e:
+            TalosPlugin.contexts(bad)
+        assert "just text" not in str(e.value)
+
+
+def test_check_secret_refuses_unusable_files():
+    TalosPlugin.check_secret("talosconfig", pasted(), {})
+    TalosPlugin.check_secret("talosconfig", pasted(), {"context": "other"})
+    with pytest.raises(ValueError, match="no context"):
+        TalosPlugin.check_secret("talosconfig", pasted(), {"context": "nope"})
+    with pytest.raises(ValueError, match="not valid YAML"):
+        TalosPlugin.check_secret("talosconfig", "a: [\n", {})
+
+
+async def test_pasted_talosconfig_uses_a_private_temp_file_and_removes_it(tal, dev_tmp, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(dev_tmp))
+    seen: list[tuple[int, int, bool]] = []
+    real = T.TalosPlugin._talosctl
+
+    async def spy(self, ctx, binary, config, node, resource):
+        st, dst = os.stat(config), os.stat(os.path.dirname(config))
+        seen.append((st.st_mode & 0o777, dst.st_mode & 0o777, config.startswith(str(dev_tmp))))
+        return await real(self, ctx, binary, config, node, resource)
+
+    monkeypatch.setattr(T.TalosPlugin, "_talosctl", spy)
+    tal.save()
+    h = Harness(TalosPlugin(), {"binary": str(tal.script), "context": "other"}, {"talosconfig": pasted()})
+    try:
+        snap = await h.plugin.poll(h.ctx)  # nodes: the context 'other' names only an endpoint
+        assert {i.key for i in snap.items if i.key.startswith("node/")} == {"node/" + CP2}
+        assert "connected" in await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert seen and all(m == (0o600, 0o700, True) for m in seen)
+    assert not [p for p in dev_tmp.iterdir() if p.name.startswith("ttywall-talos-")]
+    assert tal.violations == []
+
+
+async def test_pasted_nodes_default_and_override(tal):
+    tal.save()
+    h = Harness(TalosPlugin(), {"binary": str(tal.script)}, {"talosconfig": pasted()})
+    assert h.plugin._nodes(h.ctx) == [CP1, W1]  # the context's nodes
+    h2 = Harness(TalosPlugin(), {"binary": str(tal.script), "nodes": [CP2]}, {"talosconfig": pasted()})
+    assert h2.plugin._nodes(h2.ctx) == [CP2]
+    h3 = Harness(TalosPlugin(), {"binary": str(tal.script)}, {})
+    with pytest.raises(ValueError, match="no talosconfig"):
+        h3.plugin._nodes(h3.ctx)
+    await h.sessions.close(), await h2.sessions.close(), await h3.sessions.close()
+
+
+async def test_rejected_pasted_talosconfig_is_auth_error_without_quoting_it(tal):
+    tal.save()
+    h = Harness(TalosPlugin(), {"binary": str(tal.script)}, {"talosconfig": pasted(marker="other-ca-leak-1234")})
+    try:
+        with pytest.raises(AuthError) as e:
+            await h.plugin.poll(h.ctx)
+        assert "leak-1234" not in str(e.value)
+    finally:
+        await h.sessions.close()

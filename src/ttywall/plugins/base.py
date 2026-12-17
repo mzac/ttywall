@@ -192,8 +192,21 @@ class Plugin:
     title: str = ""  # shown in the web interface (defaults to name)
     config_schema: Mapping[str, Any] = {"type": "object"}  # extra keys of the entry
     secrets: Mapping[str, str] = {}  # secret name -> description (names only)
+    secrets_multiline: tuple[str, ...] = ()  # secrets that are pasted files: the form shows a text area
+    context_secret: str = ""  # a multiline secret holding a multi-context file (kubeconfig...): see ``contexts``
     default_interval: float = 30.0
     widgets: Mapping[str, WidgetFactory] = {}
+
+    @staticmethod
+    def contexts(text: str) -> tuple[list[str], str | None]:
+        """For plugins with ``context_secret``: (context names, default context) of the pasted file.
+        Returns names only, never credentials; raises ``ValueError`` (message must not quote the file)."""
+        raise NotImplementedError
+
+    @staticmethod
+    def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
+        """Called by the web interface before it stores a pasted secret (a multiline one). Raise
+        ``ValueError`` (never quoting ``text``) when it cannot work for this source."""
 
     async def run(self, ctx: Context) -> None:
         """Long-running. Default: publish everything ``collect`` yields."""

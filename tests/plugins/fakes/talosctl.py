@@ -34,7 +34,7 @@ if not ok:
 cfg, node, res = argv[1], argv[3], argv[-3]
 if st.get("sleep"):
     time.sleep(st["sleep"])
-if open(cfg).read().strip() != st["config_marker"]:
+if st["config_marker"] not in open(cfg).read():
     sys.stderr.write("rpc error: code = Unauthenticated desc = certificate has expired\\n")
     sys.exit(1)
 n = st["nodes"].get(node)

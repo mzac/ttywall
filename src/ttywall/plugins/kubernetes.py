@@ -209,58 +209,124 @@ class Endpoint:
     base: str
     token: Callable[[], str]
     ca_file: str | None = None
+    client_cert: str | None = None
+    client_key: str | None = None
+
+    def http_options(self) -> dict[str, str]:
+        out = {"ca_file": self.ca_file} if self.ca_file else {}
+        if self.client_cert and self.client_key:
+            out.update(client_cert=self.client_cert, client_key=self.client_key)
+        return out
+
+    def headers(self) -> dict[str, str]:
+        t = self.token()
+        return {"Authorization": f"Bearer {t}"} if t else {}
 
 
 def _read(path: str) -> str:
     return Path(path).read_text().strip()
 
 
-def load_kubeconfig(path: str, context: str | None, tmpdir: list[str]) -> Endpoint:
+def _parse_yaml(text: str) -> dict[str, Any]:
     import yaml  # PyYAML is already a ttywall dependency; imported lazily (kubeconfig is YAML)
 
-    base_dir = Path(path).parent
     try:
-        cfg = yaml.safe_load(Path(path).read_text()) or {}
+        cfg = yaml.safe_load(text) or {}
     except yaml.YAMLError as e:  # its message quotes the offending line: never let file content reach a log
         mark = getattr(e, "problem_mark", None)
         raise ValueError(f"kubeconfig is not valid YAML (line {mark.line + 1 if mark else '?'})") from None
-    except UnicodeDecodeError:
-        raise ValueError("kubeconfig is not a text file") from None
     if not isinstance(cfg, dict):
         raise ValueError("kubeconfig is not a kubeconfig (no mapping at the top)")
+    return cfg
+
+
+def kubeconfig_contexts(text: str) -> tuple[list[str], str | None]:
+    """The context names of a kubeconfig and its ``current-context``. Nothing else leaves the file."""
+    cfg = _parse_yaml(text)
+    names = [str(e["name"]) for e in cfg.get("contexts") or [] if isinstance(e, dict) and e.get("name")]
+    cur = cfg.get("current-context")
+    return names, (str(cur) if cur else None)
+
+
+def _private_file(tmpdir: list[str], name: str, data: bytes, prefix: str = "ttywall-k8s-") -> str:
+    d = tempfile.mkdtemp(prefix=prefix)  # mode 0700
+    tmpdir.append(d)
+    path = os.path.join(d, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return path
+
+
+def _b64(v: Any, what: str) -> bytes:
+    try:
+        return b64decode(str(v), validate=False)
+    except Exception:  # noqa: BLE001
+        raise ValueError(f"kubeconfig {what} is not valid base64") from None
+
+
+def parse_kubeconfig(text: str, context: str | None, tmpdir: list[str], base_dir: Path | None) -> Endpoint:
+    """An :class:`Endpoint` from kubeconfig text. ``base_dir`` is the directory relative file references are
+    resolved against; ``None`` (a pasted kubeconfig) means file references are refused: embed the data."""
+    cfg = _parse_yaml(text)
 
     def named(section: str, name: str) -> dict[str, Any]:
         for e in cfg.get(section) or []:
-            if e.get("name") == name:
+            if isinstance(e, dict) and e.get("name") == name:
                 return e.get(section[:-1]) or {}
         raise ValueError(f"kubeconfig has no {section[:-1]} {name!r}")
 
+    def file_ref(v: Any, what: str) -> str:
+        if base_dir is None:
+            raise ValueError(f"kubeconfig {what} points to a file: a pasted kubeconfig must embed it "
+                             f"(use the -data form, e.g. kubectl config view --raw --flatten)")
+        return str(base_dir / str(v))
+
     ctx_name = context or cfg.get("current-context")
     if not ctx_name:
-        raise ValueError("kubeconfig has no current-context: set the 'context' option")
+        raise ValueError("kubeconfig has no current-context: choose a context")
     c = named("contexts", ctx_name)
     cluster, user = named("clusters", c.get("cluster", "")), named("users", c.get("user", ""))
     server = str(cluster.get("server") or "")
     if not server:
         raise ValueError("kubeconfig cluster has no server")
+    if not re.match(r"^https?://[^/\s]+", server):
+        raise ValueError("kubeconfig server must be an http(s) URL")
     ca: str | None = None
     if cluster.get("certificate-authority"):
-        ca = str(base_dir / cluster["certificate-authority"])
+        ca = file_ref(cluster["certificate-authority"], "certificate-authority")
     elif cluster.get("certificate-authority-data"):  # a CA certificate is public: a private temp file is enough
-        d = tempfile.mkdtemp(prefix="ttywall-k8s-ca-")
-        tmpdir.append(d)
-        ca = os.path.join(d, "ca.crt")
-        Path(ca).write_bytes(b64decode(cluster["certificate-authority-data"]))
+        ca = _private_file(tmpdir, "ca.crt", _b64(cluster["certificate-authority-data"], "certificate-authority-data"),
+                           "ttywall-k8s-ca-")
+    cert = key = None
+    getter: Callable[[], str]
     if user.get("token"):
         tok = str(user["token"])
-        getter: Callable[[], str] = lambda: tok  # noqa: E731
+        getter = lambda: tok  # noqa: E731
     elif user.get("tokenFile"):
-        tf = str(base_dir / user["tokenFile"])
+        tf = file_ref(user["tokenFile"], "tokenFile")
         getter = lambda: _read(tf)  # noqa: E731
+    elif user.get("client-certificate-data") or user.get("client-certificate"):
+        if user.get("client-certificate-data") and user.get("client-key-data"):
+            cert = _private_file(tmpdir, "client.crt", _b64(user["client-certificate-data"], "client-certificate-data"))
+            key = _private_file(tmpdir, "client.key", _b64(user["client-key-data"], "client-key-data"))
+        elif user.get("client-certificate") and user.get("client-key"):
+            cert, key = file_ref(user["client-certificate"], "client-certificate"), file_ref(user["client-key"], "client-key")
+        else:
+            raise ValueError("kubeconfig user has a client certificate but no client key")
+        getter = lambda: ""  # noqa: E731
     else:
-        raise ValueError("kubeconfig user needs a token or tokenFile (client certificates and exec plugins "
-                         "are not supported)")
-    return Endpoint(server.rstrip("/"), getter, ca)
+        raise ValueError("kubeconfig user needs a token, a tokenFile or a client certificate and key "
+                         "(exec plugins and auth providers are not supported)")
+    return Endpoint(server.rstrip("/"), getter, ca, cert, key)
+
+
+def load_kubeconfig(path: str, context: str | None, tmpdir: list[str]) -> Endpoint:
+    try:
+        text = Path(path).read_text()
+    except UnicodeDecodeError:
+        raise ValueError("kubeconfig is not a text file") from None
+    return parse_kubeconfig(text, context, tmpdir, Path(path).parent)
 
 
 class _ApiError(Exception):
@@ -298,7 +364,7 @@ class _Informer:
         return p
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.ep.token()}", "Accept": "application/json"}
+        return {**self.ep.headers(), "Accept": "application/json"}
 
     def _put(self, obj: Mapping[str, Any]) -> None:
         m = obj.get("metadata") or {}
@@ -368,7 +434,7 @@ class _Informer:
             self.down_since = time.monotonic()
 
     async def run(self) -> None:
-        session = self.ctx.http(**({"ca_file": self.ep.ca_file} if self.ep.ca_file else {}))
+        session = self.ctx.http(**self.ep.http_options())
         backoff = 0.25
         resync = float(self.ctx.config.get("resync", 300))
         poll = float(self.ctx.config.get("poll_interval", 15))
@@ -443,15 +509,20 @@ class KubernetesPlugin(Plugin):
     name = "kubernetes"
     title = "Kubernetes"
     default_interval = 30.0
-    secrets = {"token": "Bearer token (only with api_server; in a cluster the ServiceAccount token is used)"}
+    secrets = {"token": "Bearer token (only with api_server; in a cluster the ServiceAccount token is used)",
+               "kubeconfig_data": "Pasted kubeconfig (YAML; replaces the in-cluster default)"}
+    secrets_multiline = ("kubeconfig_data",)
+    context_secret = "kubeconfig_data"
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
             "kubeconfig": {"type": "string", "title": "Kubeconfig file",
-                           "description": "Path of a kubeconfig whose user has a token (outside a cluster)",
+                           "description": "Path of a kubeconfig file on the server (token or client certificate); or paste one below",
                            "x-ttywall": {"order": 1, "group": "Connection"}},
-            "context": {"type": "string", "title": "Kubeconfig context", "x-ttywall": {"order": 2, "group": "Connection"}},
+            "context": {"type": "string", "title": "Kubeconfig context",
+                        "description": "Of the pasted kubeconfig or the file; empty: its current-context",
+                        "x-ttywall": {"order": 2, "group": "Connection"}},
             "api_server": {"type": "string", "format": "uri", "title": "API server URL",
                            "description": "https://host:6443; needs the token secret. Empty: in-cluster",
                            "x-ttywall": {"order": 3, "group": "Connection"}},
@@ -489,6 +560,24 @@ class KubernetesPlugin(Plugin):
         },
     }
 
+    @staticmethod
+    def contexts(text: str) -> tuple[list[str], str | None]:
+        """Context names and current-context of a pasted kubeconfig (no credentials)."""
+        return kubeconfig_contexts(text)
+
+    @staticmethod
+    def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
+        if name != "kubeconfig_data":
+            return
+        tmp: list[str] = []
+        try:
+            parse_kubeconfig(text, config.get("context"), tmp, None)
+        finally:
+            for d in tmp:
+                for f in Path(d).glob("*"):
+                    f.unlink(missing_ok=True)
+                Path(d).rmdir()
+
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self.dirty = asyncio.Event()
@@ -502,6 +591,9 @@ class KubernetesPlugin(Plugin):
         cfg = ctx.config
         if cfg.get("kubeconfig"):
             return load_kubeconfig(str(cfg["kubeconfig"]), cfg.get("context"), self._tmp)
+        pasted = ctx.secret("kubeconfig_data")
+        if pasted:
+            return parse_kubeconfig(pasted, cfg.get("context"), self._tmp, None)
         if cfg.get("api_server"):
             tok = ctx.secret("token", required=True)
             assert tok is not None
@@ -509,14 +601,14 @@ class KubernetesPlugin(Plugin):
                             cfg.get("ca_file"))
         host, port = os.environ.get("KUBERNETES_SERVICE_HOST"), os.environ.get("KUBERNETES_SERVICE_PORT", "443")
         if not host or not Path(SA_DIR, "token").exists():
-            raise ValueError("not running in a cluster: set 'kubeconfig' or 'api_server' (+ token)")
+            raise ValueError("not running in a cluster: paste a kubeconfig or set 'api_server' (+ token)")
         if ":" in host:
             host = f"[{host}]"
         return Endpoint(f"https://{host}:{port}", lambda: _read(f"{SA_DIR}/token"),
                         cfg.get("ca_file") or (f"{SA_DIR}/ca.crt" if Path(SA_DIR, "ca.crt").exists() else None))
 
     def _cleanup(self) -> None:
-        """Remove the private copies of an embedded kubeconfig CA."""
+        """Remove the private copies of an embedded kubeconfig CA, client certificate and key."""
         for d in self._tmp:
             for f in Path(d).glob("*"):
                 f.unlink(missing_ok=True)
@@ -531,15 +623,15 @@ class KubernetesPlugin(Plugin):
 
     async def _test(self, ctx: Context) -> str:
         ep = self._endpoint(ctx)
-        session = ctx.http(**({"ca_file": ep.ca_file} if ep.ca_file else {}))
-        async with session.get(ep.base + "/version", headers={"Authorization": f"Bearer {ep.token()}"}) as r:
+        session = ctx.http(**ep.http_options())
+        async with session.get(ep.base + "/version", headers=ep.headers()) as r:
             if r.status in (401, 403):
                 raise AuthError(f"API server answered HTTP {r.status}")
             if r.status != 200:
                 raise ConnectionError(f"API server answered HTTP {r.status}")
             v = await r.json(content_type=None)
         async with session.get(ep.base + "/api/v1/nodes", params={"limit": "1"},
-                               headers={"Authorization": f"Bearer {ep.token()}"}) as r:
+                               headers=ep.headers()) as r:
             if r.status in (401, 403):
                 raise AuthError(f"nodes: HTTP {r.status} (check the ClusterRole)")
         return f"connected; Kubernetes {v.get('gitVersion', '?')}"

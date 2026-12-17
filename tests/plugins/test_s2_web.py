@@ -145,3 +145,89 @@ async def test_source_text_with_escape_sequences_reaches_no_widget_raw(dev_tmp):
                 shown += out
                 assert not any(ord(c) < 32 and c != "\n" or 0x7f <= ord(c) < 0xa0 for c in out), (cls.name, name)
         assert "<script>" in shown or "[2J" in shown, cls.name  # the text did reach a widget, as text
+
+
+# ---- pasted kubeconfig / talosconfig (multi-line write-only secrets) -----------------------------------------------
+
+import yaml as _yaml  # noqa: E402
+
+LEAK = "synthetic-leak-token-7788"
+
+
+def _kc(server: str) -> str:
+    return _yaml.safe_dump({
+        "current-context": "lab",
+        "clusters": [{"name": "lab", "cluster": {"server": server}}, {"name": "o", "cluster": {"server": "https://192.0.2.9"}}],
+        "users": [{"name": "reader", "user": {"token": LEAK}}],
+        "contexts": [{"name": "lab", "context": {"cluster": "lab", "user": "reader"}},
+                     {"name": "o", "context": {"cluster": "o", "user": "reader"}}]})
+
+
+async def test_kubeconfig_paste_contexts_validate_store_and_never_return(wenv):
+    from tests.plugins.fakes.k8s import FakeK8s
+
+    e = wenv
+    types = {t["type"]: t for t in json.loads((await call(e, "get", "plugin-types"))[1])["types"]}
+    assert types["kubernetes"]["secrets_multiline"] == ["kubeconfig_data"]
+    assert types["kubernetes"]["context_secret"] == "kubeconfig_data" and types["icinga"]["context_secret"] == ""
+    f = FakeK8s(token=LEAK)
+    url = await f.start()
+    try:
+        text = _kc(url)
+        st, b = await call(e, "post", "plugin-types/kubernetes/contexts", {"text": text})
+        assert st == 200 and json.loads(b) == {"contexts": ["lab", "o"], "current": "lab"}
+        assert LEAK not in b and url not in b
+        st, b = await call(e, "post", "plugin-types/icinga/contexts", {"text": text})
+        assert st == 404
+        st, b = await call(e, "post", "plugin-types/kubernetes/contexts", {"text": "users: [\n " + LEAK})
+        assert st == 422 and LEAK not in b
+        # a file the plugin cannot use is refused when saving, without quoting it
+        bad = _kc(url).replace("token", "exec").replace(LEAK, "x")
+        st, b = await call(e, "post", "plugins", {"id": "kc1", "type": "kubernetes", "config": {},
+                                                  "secrets": {"kubeconfig_data": bad}})
+        assert st == 422 and "exec plugins" in b
+        st, b = await call(e, "post", "plugins/kc1/test", {"type": "kubernetes", "config": {"context": "lab"},
+                                                           "secrets": {"kubeconfig_data": text}})
+        assert json.loads(b)["ok"] is True and "connected" in b and LEAK not in b, b
+        st, d = await call(e, "post", "plugins", {"id": "kc1", "type": "kubernetes", "config": {"context": "lab"},
+                                                  "secrets": {"kubeconfig_data": text}})
+        assert st == 201 and LEAK not in d
+        # the stored file's contexts, without pasting again
+        st, b = await call(e, "post", "plugin-types/kubernetes/contexts", {"id": "kc1"})
+        assert st == 200 and json.loads(b)["contexts"] == ["lab", "o"]
+        st, b = await call(e, "post", "plugin-types/kubernetes/contexts", {"id": "nope"})
+        assert st == 422
+        answers = [d] + [(await call(e, "get", p))[1] for p in ("plugins", "plugins/kc1", "config/export", "config/history", "audit")]
+        assert LEAK not in "\n".join(answers) and url not in "\n".join(answers[2:3] + answers[3:4])
+        assert f.violations == []
+    finally:
+        await f.stop()
+        await call(e, "delete", "plugins/kc1")
+
+
+async def test_talosconfig_paste_is_validated_and_never_returned(wenv, dev_tmp):
+    e = wenv
+    fake = FakeTalos(dev_tmp)
+    cfg = {"context": "lab", "contexts": {"lab": {"endpoints": ["192.0.2.11"], "nodes": ["192.0.2.11"], "ca": "synthetic-talosconfig-valid",
+                                                  "key": LEAK}, "b": {"endpoints": ["192.0.2.12"]}}}
+    text = _yaml.safe_dump(cfg)
+    st, b = await call(e, "post", "plugin-types/talos/contexts", {"text": text})
+    assert st == 200 and json.loads(b) == {"contexts": ["b", "lab"], "current": "lab"} and LEAK not in b
+    st, b = await call(e, "post", "plugins", {"id": "tc1", "type": "talos", "config": {"context": "zzz"},
+                                              "secrets": {"talosconfig": text}})
+    assert st == 422 and LEAK not in b
+    body = {"type": "talos", "config": {"binary": str(fake.script), "context": "lab"}, "secrets": {"talosconfig": text}}
+    st, b = await call(e, "post", "plugins/tc1/test", body)
+    assert json.loads(b)["ok"] is True and LEAK not in b, b
+    st, d = await call(e, "post", "plugins", {"id": "tc1", "type": "talos", "config": body["config"],
+                                              "secrets": body["secrets"]})
+    assert st == 201 and LEAK not in d
+    answers = [(await call(e, "get", p))[1] for p in ("plugins", "plugins/tc1", "config/export", "config/history", "audit")]
+    assert LEAK not in "\n".join(answers)
+    # another context for the stored file is checked against it, without pasting it again
+    st, b = await call(e, "put", "plugins/tc1", {"config": {**body["config"], "context": "zzz"}})
+    assert st == 422 and "no context" in b and LEAK not in b
+    st, b = await call(e, "put", "plugins/tc1", {"config": {**body["config"], "context": "b"}})
+    assert st == 200 and LEAK not in b
+    assert fake.violations == []
+    await call(e, "delete", "plugins/tc1")

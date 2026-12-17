@@ -7,9 +7,25 @@ Read-only: only `GET`. It never reads Secrets and never needs a write verb.
 ## The account to create
 
 Inside the cluster (ttywall runs as a pod) the pod's ServiceAccount is used, and its token is re-read for every
-request, so rotation works. Outside a cluster, give a kubeconfig whose user has a **token** (`token` or
-`tokenFile`; client certificates and `exec` credential plugins are not supported by `ctx.http`), or set
-`api_server` plus the `token` secret.
+request, so rotation works; that stays the default when nothing else is configured. Outside a cluster, or to watch
+another cluster, **paste a kubeconfig** into the source form (write-only secret `kubeconfig_data`; it is stored
+encrypted and never shown, exported or put in an unencrypted backup), give the **path** of a kubeconfig file
+(`kubeconfig`), or set `api_server` plus the `token` secret. A pasted or file kubeconfig beats the in-cluster default.
+
+- **Context.** When the kubeconfig has several contexts the form shows a drop-down filled from the pasted file
+  ("Read contexts"; `POST /api/v1/plugin-types/kubernetes/contexts` answers context names only, never a credential or a
+  server address); it is also read when a file is pasted and when a source with a stored kubeconfig is edited.
+  Empty means the file's `current-context`. Choosing another context for a stored kubeconfig is checked against
+  it when saving.
+- **Authentication.** A `token`, a `tokenFile` (file kubeconfigs only), or an embedded client certificate and key
+  (`client-certificate-data` + `client-key-data`; mutual TLS). `exec` credential plugins and auth providers are not
+  supported. A pasted kubeconfig must embed everything (`kubectl config view --raw --flatten --minify` produces
+  one): references to files on the server (`certificate-authority`, `tokenFile`, ...) are refused. Saving and Test
+  report a clear error (never quoting the file) for invalid YAML, a missing server, an unsupported credential.
+- `insecure-skip-tls-verify` in a kubeconfig is ignored: the server certificate is checked against the
+  kubeconfig's CA unless the source's own `verify: false` (Connection options) says otherwise.
+- The CA and client key are written to private temporary files (directory 0700, files 0600) and removed when the
+  source stops or the Test ends.
 
 Bind a read-only ClusterRole. The Helm chart in this repository creates exactly this; for a hand-made account:
 
@@ -51,8 +67,8 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `kubeconfig` | string |  | **Kubeconfig file.** Path of a kubeconfig whose user has a token (outside a cluster) |
-| `context` | string |  | **Kubeconfig context.** |
+| `kubeconfig` | string |  | **Kubeconfig file.** Path of a kubeconfig file on the server (token or client certificate); or paste one below |
+| `context` | string |  | **Kubeconfig context.** Of the pasted kubeconfig or the file; empty: its current-context |
 | `api_server` | string (uri) |  | **API server URL.** https://host:6443; needs the token secret. Empty: in-cluster |
 | `namespaces` | list of text |  | **Only these namespaces.** Empty = all namespaces (needs a ClusterRole) |
 | `exclude_namespaces` | list of text |  | **Ignore these namespaces.** |
@@ -88,6 +104,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `token` | Bearer token (only with api_server; in a cluster the ServiceAccount token is used) | `token_file: /path` or `token_env: VARIABLE` |
+| `kubeconfig_data` | Pasted kubeconfig (YAML; replaces the in-cluster default) | `kubeconfig_data_file: /path` or `kubeconfig_data_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 **Maintenance.** A node or workload that carries the annotation (`ttywall/maintenance` unless you change
