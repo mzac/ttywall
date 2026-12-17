@@ -62,6 +62,20 @@ class _Instance:
     def __init__(self, cfg: PluginConfig, task: asyncio.Task) -> None:
         self.cfg = cfg
         self.task = task
+        self.plugin: Plugin | None = None  # set when the instance has started (camera pictures: ``frame_source``)
+        self.ctx: Context | None = None
+        self.secrets: list[str] = []
+
+
+class FrameSource:
+    """What the camera hub needs of a running instance: its plugin, its context and a redactor that knows the
+    instance's current secret values."""
+
+    def __init__(self, plugin: Plugin, ctx: Context, secrets: Callable[[], list[str]]) -> None:
+        self.plugin, self.ctx, self._secrets = plugin, ctx, secrets
+
+    def redact(self, text: str) -> str:
+        return redact(text, self._secrets())
 
 
 class Scheduler:
@@ -158,6 +172,16 @@ class Scheduler:
 
     def instance_ids(self) -> list[str]:
         return list(self._instances)
+
+    def frame_source(self, sid: str) -> FrameSource | None:
+        """The running instance ``sid`` when its plugin can deliver camera pictures (``Plugin.frames``), else None."""
+        inst = self._instances.get(sid)
+        if inst is None or inst.plugin is None or inst.ctx is None or not inst.plugin.has_frames():
+            return None
+        return FrameSource(inst.plugin, inst.ctx, lambda: _secret_values(inst.plugin, inst.cfg.raw, self._lookup(sid)))
+
+    def _lookup(self, sid: str) -> Callable[..., Any] | None:
+        return self.secret_factory("plugins", sid) if self.secret_factory else None
 
     def _start_one(self, cfg: PluginConfig) -> None:
         if cfg.id in self._instances:
@@ -274,6 +298,9 @@ class Scheduler:
             http_factory=self.http_factory,
             secret_lookup=lookup,
         )
+        inst = self._instances.get(sid)
+        if inst is not None:
+            inst.plugin, inst.ctx = plugin, ctx
         backoff = BACKOFF_START
         while True:
             first_publish.clear()

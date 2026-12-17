@@ -415,3 +415,43 @@ async def test_supervisor_proxy_needs_the_app_option(ha, monkeypatch):
     assert "authenticated" in await h.plugin.test(h.ctx)
     await h.sessions.close()
     assert seen == ["http://supervisor/core/websocket"]
+
+
+# ---- camera pictures (plugin API 1.4) ----------------------------------------------------------------------
+
+async def _pic(h, camera):
+    gen = h.plugin.frames(h.ctx, camera, interval=1.0)
+    try:
+        return await asyncio.wait_for(gen.__anext__(), 10)
+    finally:
+        await gen.aclose()
+        await h.sessions.close()
+
+
+async def test_camera_proxy_path_and_token(ha):
+    from ttywall.core.cameras import decode
+
+    h = mk(ha)
+    img = decode(await _pic(h, "camera.driveway"))
+    assert img.size == (160, 90)
+    assert ha.camera_requests == [("GET", "/api/camera_proxy/camera.driveway", f"Bearer {TOKEN}")]
+    assert ha.violations == []
+
+
+async def test_camera_entity_id_is_checked_and_errors_are_typed(ha):
+    h = mk(ha)
+    for bad in ("sensor.x", "camera.", "camera.a/b", "camera.UP", "camera.a?x=1", "../camera.x"):
+        with pytest.raises(ValueError, match="not a camera"):
+            await _pic(h, bad)
+    assert ha.camera_requests == []
+    with pytest.raises(ConnectionError, match="no such camera"):
+        await _pic(h, "camera.missing")
+    h2 = Harness(HomeAssistantPlugin(now=ha.clock), {"url": ha.url}, {"token": "wrong-token-0000"})
+    with pytest.raises(AuthError):
+        await _pic(h2, "camera.driveway")
+
+
+async def test_camera_choices_list_only_cameras(ha):
+    h = mk(ha)
+    out = await h.plugin.choices(h.ctx, "cameras")
+    assert all(x["group"] == "camera" for x in out)

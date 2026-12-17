@@ -1,0 +1,129 @@
+"""protect plugin against a fake Protect console (shapes from Ubiquiti's published OpenAPI document)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+from pathlib import Path
+
+import pytest
+
+from tests.plugins.fakes.protect import FakeProtect
+from tests.plugins.harness import Harness
+from ttywall.core.cameras import decode
+from ttywall.plugin_api import AuthError
+from ttywall.plugins.protect import ProtectPlugin
+
+KEY = "synthetic-protect-key-0001"
+
+
+@pytest.fixture
+async def pr():
+    f = FakeProtect(KEY)
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def mk(pr, key=KEY, **cfg):
+    return Harness(ProtectPlugin(now=lambda: 1_800_000_000.0), {"url": pr.url, **cfg}, {"api_key": key}, interval=0.05)
+
+
+async def pic(h, camera, interval=1.0):
+    gen = h.plugin.frames(h.ctx, camera, interval=interval)
+    try:
+        return await asyncio.wait_for(gen.__anext__(), 10)
+    finally:
+        await gen.aclose()
+        await h.sessions.close()
+
+
+async def test_run_lists_cameras_and_offline_items(pr):
+    h = mk(pr)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        s = h.last
+        assert s.facts["camera/cam0001/name"] == "Front" and s.facts["camera/cam0002/state"] == "disconnected"
+        assert {i.key: i.severity.label for i in s.items} == {"camera/cam0001": "ok", "camera/cam0002": "warn"}
+    finally:
+        await h.stop()
+    assert pr.violations == []
+
+
+async def test_only_selected_cameras_and_severity(pr):
+    h = mk(pr, cameras=["rear"], severity={"camera_offline": "crit"})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert [(i.key, i.severity.label) for i in h.last.items] == [("camera/cam0002", "crit")]
+    finally:
+        await h.stop()
+
+
+async def test_snapshot_query_and_header(pr):
+    assert decode(await pic(mk(pr), "cam0001")).size == (320, 180)
+    assert any("highQuality=false" in q for _m, q in pr.requests)
+    assert decode(await pic(mk(pr, high_quality=True), "cam0001")).size == (320, 180)
+    assert any("highQuality=true" in q for _m, q in pr.requests)
+    assert decode(await pic(mk(pr), "Front")).size == (320, 180)     # by name: resolved through the camera list
+    assert pr.violations == []
+
+
+async def test_offline_camera_bad_key_and_unknown_id(pr):
+    with pytest.raises(ConnectionError, match="offline"):
+        await pic(mk(pr), "cam0002")
+    with pytest.raises(AuthError):
+        await pic(mk(pr, key="wrong-key-0000"), "cam0001")
+    with pytest.raises(ConnectionError, match="HTTP 404"):
+        await pic(mk(pr), "cam9999")
+    with pytest.raises(ValueError, match="no such camera"):
+        await pic(mk(pr), "Nothing here")
+
+
+async def test_test_reports_version_count_and_size(pr):
+    h = mk(pr)
+    out = await h.plugin.test(h.ctx)
+    await h.sessions.close()
+    assert "Protect 7.2.105" in out and "2 cameras" in out and "320x180 JPEG" in out and KEY not in out
+    assert pr.violations == []
+
+
+async def test_a_path_outside_the_allow_list_is_never_sent(pr):
+    h = mk(pr)
+    for path in ("/v1/cameras/abc/ptz/move", "/v1/liveviews", "/v1/cameras/abc/rtsps-stream/extra", "/v1/cameras/a b/snapshot"):
+        with pytest.raises(ValueError, match="not allowed"):
+            await h.plugin._get(h.ctx, path)
+    assert pr.requests == []
+    await h.sessions.close()
+
+
+@pytest.fixture
+def fake_ffmpeg(tmp_path, monkeypatch):
+    exe = tmp_path / "ffmpeg"
+    shutil.copy(Path(__file__).parent / "fakes" / "ffmpeg", exe)
+    exe.chmod(0o755)
+    log = tmp_path / "log"
+    (tmp_path / "ffmpeg.conf").write_text(json.dumps({"log": str(log), "count": 0}))
+    monkeypatch.setenv("TTYWALL_FFMPEG", str(exe))
+    return log
+
+
+async def test_stream_url_is_used_and_is_a_secret(pr, fake_ffmpeg, caplog):
+    secret_url = "rtsps://192.0.2.1:7441/synthetic-stream-token-123?enableSrtp"
+    pr.streams["cam0001"] = {"high": secret_url, "medium": None, "low": None, "package": None}
+    h = mk(pr, stream="high")
+    got = await asyncio.wait_for(pic(h, "cam0001", 0.1), 20)
+    assert decode(got).size == (64, 36)
+    call = json.loads(fake_ffmpeg.read_text().splitlines()[0])
+    assert call["argv"][call["argv"].index("-i") + 1] == secret_url
+    # the stream is asked for with a GET only
+    assert pr.violations == [] and any(p.endswith("/rtsps-stream") for _m, p in pr.requests)
+    assert "synthetic-stream-token" not in caplog.text
+
+
+async def test_stream_null_url_falls_back_to_snapshots(pr, fake_ffmpeg):
+    h = mk(pr, stream="high")
+    assert decode(await pic(h, "cam0001")).size == (320, 180)
+    assert not fake_ffmpeg.exists()

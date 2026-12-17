@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 3)
+API_VERSION: tuple[int, int] = (1, 4)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -57,6 +57,8 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
     "ping": "ttywall.plugins.ping:PingPlugin",
+    "camera": "ttywall.plugins.camera:CameraPlugin",
+    "protect": "ttywall.plugins.protect:ProtectPlugin",
 }
 
 log = logging.getLogger(__name__)
@@ -94,7 +96,12 @@ def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
     import jsonschema
 
     jsonschema.validate(dict(raw), _RUNTIME_SCHEMA)
-    jsonschema.validate(plugin_options(cls, raw), cls.config_schema, format_checker=_FORMATS)
+    opts = plugin_options(cls, raw)
+    jsonschema.validate(opts, cls.config_schema, format_checker=_FORMATS)
+    bad = cls.check_config(opts)
+    if bad is not None:
+        path, rule = bad
+        raise jsonschema.ValidationError(rule, validator=rule, path=list(path))
 
 
 def _check_timezone(value: object) -> bool:
@@ -294,6 +301,25 @@ class Plugin:
         """Optional: one cheap authenticated request; returns a one-line
         result for "Test" in the web interface."""
         raise NotImplementedError(f"plugin {self.name!r} has no test")
+
+    def frames(self, ctx: Context, camera: str, *, interval: float) -> AsyncIterator[bytes]:
+        """Optional (plugin API 1.4), an async generator: encoded pictures (JPEG, PNG or PPM) of one camera, about
+        one per ``interval`` seconds, until it is closed. Read-only. Raise ``AuthError`` for rejected credentials,
+        anything else for a failure; clean up in ``finally`` (the camera hub closes the generator). Never log a
+        picture or a URL with credentials. The picture is shown on displays, kept in memory only and forgotten
+        30 seconds after the last display stopped showing it."""
+        raise NotImplementedError(f"plugin {self.name!r} has no camera pictures")
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        """Optional extra check of the instance's options after ``config_schema`` (plugin API 1.4). Return None when
+        fine, else ``(path, rule)``: where the problem is and a short rule name (``"credentials-in-url"``). Never
+        quote a value: the result is shown in the web interface and logs."""
+        return None
+
+    @classmethod
+    def has_frames(cls) -> bool:
+        return cls.frames is not Plugin.frames
 
 
 # ---- registry ----------------------------------------------------------------------

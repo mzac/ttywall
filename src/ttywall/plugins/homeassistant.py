@@ -48,6 +48,7 @@ BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
 }
 NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
 DOWN = {"unavailable", "unknown"}
+CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
 BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
 DOMAIN_ATTRS = {
     "climate": ("current_temperature", "temperature", "current_humidity", "hvac_action"),
@@ -371,7 +372,7 @@ class HomeAssistantPlugin(Plugin):
     async def choices(self, ctx: Context, field: str) -> list[dict[str, Any]]:
         """Read-only lists for the web form: ``entities``, ``weather`` (weather.* entities) and ``labels`` (names).
         Registry and states are read once over the same connection as ``test``; nothing is subscribed or stored."""
-        if field not in ("entities", "weather", "labels"):
+        if field not in ("entities", "weather", "labels", "cameras"):
             raise NotImplementedError(field)
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
@@ -404,7 +405,7 @@ class HomeAssistantPlugin(Plugin):
         out: list[dict[str, Any]] = []
         for eid in sorted(set(reg) | set(st)):
             domain = eid.split(".", 1)[0]
-            if field == "weather" and domain != "weather":
+            if (field == "weather" and domain != "weather") or (field == "cameras" and domain != "camera"):
                 continue
             e, s = reg.get(eid) or {}, st.get(eid) or {}
             attrs = s.get("attributes") or {}
@@ -425,6 +426,40 @@ class HomeAssistantPlugin(Plugin):
                         "detail": f"{eid} = {value}{' ' + str(unit) if unit else ''}"[:200],
                         "group": domain, "facets": facets})
         return out
+
+    # -- camera pictures (plugin API 1.4) --
+
+    def _api_base(self, ctx: Context) -> tuple[str, str]:
+        """(base URL of the REST API, token): as ``_connect``, the Supervisor's proxy or the configured URL."""
+        if ctx.config.get("supervisor") is True:
+            token = os.environ.get("SUPERVISOR_TOKEN") if os.environ.get("TTYWALL_HA_SUPERVISOR_PROXY") == "1" else None
+            if not token:
+                raise AuthError("the Supervisor proxy is not enabled: turn on the app option "
+                                "'homeassistant_via_supervisor' (Home Assistant app only)")
+            return (os.environ.get("TTYWALL_HA_SUPERVISOR_URL") or "http://supervisor").rstrip("/") + "/core", token
+        return str(ctx.config["url"]).rstrip("/"), ctx.secret("token", required=True) or ""
+
+    async def frames(self, ctx: Context, camera: str, *, interval: float):  # type: ignore[override]
+        """Pictures of one ``camera.*`` entity: ``GET /api/camera_proxy/<entity_id>`` (read-only), one every
+        ``interval`` seconds (at least 1: a 4K camera needs about half a second per snapshot)."""
+        if not CAMERA_ID.fullmatch(camera):
+            raise ValueError("not a camera entity id (camera.name)")
+        from ttywall.plugins._camera import read_limited, snapshot_loop
+
+        async def fetch() -> bytes:
+            base, token = self._api_base(ctx)
+            async with ctx.http().get(f"{base}/api/camera_proxy/{camera}",
+                                      headers={"Authorization": f"Bearer {token}"}) as r:
+                if r.status in (401, 403):
+                    raise AuthError("Home Assistant rejected the access token")
+                if r.status == 404:
+                    raise ConnectionError("Home Assistant has no such camera")
+                if r.status != 200:
+                    raise ConnectionError(f"Home Assistant answered HTTP {r.status}")
+                return await read_limited(r)
+
+        async for data in snapshot_loop(fetch, interval):
+            yield data
 
     async def run(self, ctx: Context) -> None:
         self._reset()

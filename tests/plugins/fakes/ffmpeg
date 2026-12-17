@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""A fake ffmpeg for the camera tests: writes PPM pictures to stdout like ``-f image2pipe -c:v ppm pipe:1``.
+Behaviour comes from ``<this file>.conf`` (JSON), never from the environment (the plugin passes none):
+{"mode": "ok|die|hang|garbage|cut", "log": "<file>", "w": 64, "h": 36, "stderr": "text", "count": 0 (= endless)}.
+The argv is appended to ``log`` (one JSON line) so tests can look at what was asked."""
+import json
+import os
+import sys
+import time
+
+here = os.path.abspath(__file__)
+conf = {"mode": "ok", "w": 64, "h": 36, "count": 0}
+try:
+    with open(here + ".conf") as fh:
+        conf.update(json.load(fh))
+except OSError:
+    pass
+argv = sys.argv[1:]
+if conf.get("log"):
+    with open(conf["log"], "a") as fh:
+        fh.write(json.dumps({"argv": argv, "pid": os.getpid()}) + "\n")
+if conf.get("stderr"):
+    sys.stderr.write(conf["stderr"].replace("{url}", argv[argv.index("-i") + 1] if "-i" in argv else "") + "\n")
+    sys.stderr.flush()
+mode = conf["mode"]
+if mode == "die":
+    sys.exit(1)
+if mode == "hang":
+    time.sleep(3600)
+w, h = conf["w"], conf["h"]
+vf = argv[argv.index("-vf") + 1] if "-vf" in argv else ""
+rate = 1.0
+if vf.startswith("fps="):
+    rate = float(vf.split(",")[0][4:])
+frames = 1 if "-frames:v" in argv else conf["count"]
+out = sys.stdout.buffer
+n = 0
+while not frames or n < frames:
+    if mode == "garbage":
+        out.write(b"GARBAGE" * 10)
+        out.flush()
+        sys.exit(0)
+    shade = (n * 40) % 256
+    body = bytes((shade, (x * 4) % 256, 128) [c] for y in range(h) for x in range(w) for c in range(3))
+    data = b"P6\n%d %d\n255\n" % (w, h) + body
+    if mode == "cut":
+        out.write(data[: len(data) // 2])
+        out.flush()
+        sys.exit(0)
+    out.write(data)
+    out.flush()
+    n += 1
+    if not frames or n < frames:
+        time.sleep(1.0 / rate)

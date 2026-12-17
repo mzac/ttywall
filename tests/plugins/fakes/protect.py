@@ -1,0 +1,47 @@
+"""A fake UniFi Protect console (Integration API, shapes from Ubiquiti's published OpenAPI document): cameras,
+snapshot, rtsps-stream, meta/info. Anything but GET on an allowed path is a violation."""
+from __future__ import annotations
+
+import re
+
+from aiohttp import web
+
+from tests.camfakes import card, jpeg
+from tests.plugins.fakes.base import FakeBase
+
+ALLOWED = [re.compile(p) for p in (r"/proxy/protect/integration/v1/meta/info", r"/proxy/protect/integration/v1/cameras",
+                                   r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/snapshot",
+                                   r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/rtsps-stream")]
+
+
+class FakeProtect(FakeBase):
+    def __init__(self, key: str = "synthetic-protect-key-0001") -> None:
+        super().__init__()
+        self.key = key
+        self.cameras = [{"id": "cam0001", "name": "Front", "state": "CONNECTED", "modelKey": "camera"},
+                        {"id": "cam0002", "name": "Rear", "state": "DISCONNECTED", "modelKey": "camera"}]
+        self.streams: dict[str, dict] = {}
+        self.picture = jpeg(card(320, 180, "P"))
+
+    def allowed(self, method: str, path: str) -> bool:
+        return method == "GET" and any(p.fullmatch(path) for p in ALLOWED)
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.headers.get("X-API-KEY") != self.key:
+            return web.json_response({"error": "unauthorized", "name": "UNAUTHORIZED"}, status=401)
+        p = request.path.removeprefix("/proxy/protect/integration")
+        if p == "/v1/meta/info":
+            return web.json_response({"applicationVersion": "7.2.105"})
+        if p == "/v1/cameras":
+            return web.json_response(self.cameras)
+        m = re.fullmatch(r"/v1/cameras/([^/]+)/(snapshot|rtsps-stream)", p)
+        if m:
+            cam = next((c for c in self.cameras if c["id"] == m.group(1)), None)
+            if cam is None:
+                return web.json_response({"error": "not found", "name": "NOT_FOUND"}, status=404)
+            if m.group(2) == "snapshot":
+                if cam["state"] != "CONNECTED":
+                    return web.json_response({"error": "offline", "name": "SERVICE_UNAVAILABLE"}, status=503)
+                return web.Response(body=self.picture, content_type="image/jpeg")
+            return web.json_response(self.streams.get(cam["id"], {"high": None, "medium": None, "low": None, "package": None}))
+        return web.Response(status=404)

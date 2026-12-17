@@ -31,6 +31,7 @@ class FakeHA:
         self.commands: list[dict[str, Any]] = []
         self.violations: list[str] = []
         self.connections = 0
+        self.camera_requests: list[tuple[str, str, str]] = []
         self.clock = time.time
         self.garbage = False  # answer the first command with text that is not JSON
         self.silent = False  # stop answering everything (a hung connection)
@@ -44,9 +45,24 @@ class FakeHA:
     async def start(self) -> str:
         app = web.Application()
         app.router.add_get("/api/websocket", self._ws)
+        app.router.add_route("*", "/api/camera_proxy/{entity}", self._camera)
         self.server = TestServer(app)
         await self.server.start_server()
         return f"http://127.0.0.1:{self.server.port}"
+
+    async def _camera(self, request: web.Request) -> web.StreamResponse:
+        """camera_proxy: one synthetic picture (a camera.* entity of the fixture or any name), GET only."""
+        from tests.camfakes import card, jpeg
+
+        self.camera_requests.append((request.method, request.path, request.headers.get("Authorization", "")))
+        if request.method != "GET":
+            self.violations.append(f"{request.method} {request.path}")
+            return web.Response(status=405)
+        if request.headers.get("Authorization") != f"Bearer {self.token}":
+            return web.Response(status=401)
+        if request.match_info["entity"] == "camera.missing":
+            return web.Response(status=404)
+        return web.Response(body=jpeg(card(160, 90, "H")), content_type="image/jpeg")
 
     async def stop(self) -> None:
         await self.drop()
