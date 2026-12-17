@@ -7,6 +7,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Source plugin `glances` (#41): host alerts and load from the Glances REST API (careful = info, warning, critical; ended alerts ignored), optional basic auth, API 4 or 3; widgets `summary` (CPU/memory/swap/load meters), `alerts`, `problems`; read-only.
 - Source plugin `netdata` (#23): active alarms of a Netdata agent or parent (critical, warning, silenced = acknowledged), optional child hosts and bearer token; widgets `summary`, `alarms`, `problems`; read-only.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
