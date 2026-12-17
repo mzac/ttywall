@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, ProblemsWidget, Tile,
                                      draw_tiles, fmt_age, notice, spark)
 
@@ -220,3 +221,8 @@ class HistoryWidget:
 
 
 SpeedtestPlugin.widgets = {"summary": SummaryWidget, "history": HistoryWidget, "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+HistoryWidget.size_hints = SizeHints((32, 6), (60, 10), None, "both")
