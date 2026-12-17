@@ -39,6 +39,7 @@ internal and changes without notice.
 | `Column` | class | Table column. |
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
 | `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
+| `PixelCanvas` | class | `w` x `h` cells of pixels: `w` x `2h` on half-block profiles, `w` x `h` otherwise. |
 | `Plugin` | class | Base class for source plugins. |
 | `Severity` | class | Ordered severity. |
 | `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |

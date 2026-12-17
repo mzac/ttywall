@@ -13,6 +13,7 @@ the integrator):
 | `ttywall.core.state` | `Item`, `Snapshot`, `SourceState`, `SourceStatus`, `SourceView`, `Problem`, `FlashPolicy`, `ProblemsPolicy`, `Store` |
 | `ttywall.config` | `Config`, `DisplayConfig`, `PluginConfig`, `load_config`, `get_secret`, `get_value`, `parse_duration`, `parse_listen`, `ConfigError` |
 | `ttywall.render.cells` | `Grid`, `Canvas`, `ATTR_BOLD`, colour ints 0-15 |
+| `ttywall.render.raster` | `PixelCanvas(w, h, glyphs)`: pixels `w` x `2h` (half-block profiles, square pixels) or `w` x `h` (stock font, `yscale` 0.5); `set`, `line` (Bresenham), `circle`/`ellipse` (midpoint), `disc_cell`, `flush(canvas)` as `▀ ▄ █` or `·`/`.`; one colour and a priority per pixel |
 | `ttywall.render.bignum` | `big_number(canvas, x, y, text, fg, scale)`, `big_size`, `fit_scale` (3x5 pixel digits for `0-9 : . -`; `GlyphSet.half_blocks` selects `▀▄█` or full blocks only) |
 | `ttywall.render.term` | `TermProfile`, `GlyphSet`, `LINUX`, `XTERM`, `XTERM_ASCII`, `profile_for_term` |
 | `ttywall.render.info` | `HeaderInfo` |
@@ -423,12 +424,13 @@ class Scheduler:
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
 `tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
 
-### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 1))
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 3))
 
 ```python
 # The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
 #   API_VERSION, Plugin, Context, Snapshot, Item, Severity, AuthError, SourceView, Canvas, TermProfile, Column,
-#   big_number, big_size, fit_scale (1.1: big block digits, render/bignum.py)
+#   big_number, big_size, fit_scale (1.1: big block digits, render/bignum.py),
+#   PixelCanvas (1.3: vector drawing flushed to cells, render/raster.py)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
                                 # so a future major bump refuses old plugins instead of running them under a new contract.

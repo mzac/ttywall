@@ -2,7 +2,7 @@
 
 Everything a plugin may import comes from this module; anything else in the
 ``ttywall`` package is internal and may change without notice. The contract is
-pinned by ``tests/plugin_api/`` (1.1 added ``big_number``, ``big_size``, ``fit_scale``; 1.2 their ``style``): a change to a name or signature here needs a
+pinned by ``tests/plugin_api/`` (1.1 added ``big_number``, ``big_size``, ``fit_scale``; 1.2 their ``style``; 1.3 ``PixelCanvas``): a change to a name or signature here needs a
 bump of ``API_VERSION`` (minor: additions only; major: anything else).
 
 A plugin states the major version it was written for (``api = 1``); the
@@ -16,6 +16,7 @@ from ttywall.core.state import Item, Snapshot, SourceView
 from ttywall.plugins.base import API_VERSION, AuthError, Context, Plugin, SizeHints
 from ttywall.render.bignum import big_number, big_size, fit_scale
 from ttywall.render.cells import Canvas
+from ttywall.render.raster import PixelCanvas
 from ttywall.render.term import TermProfile
 from ttywall.render.widgets import Column
 
@@ -26,6 +27,7 @@ __all__ = [
     "Column",
     "Context",
     "Item",
+    "PixelCanvas",
     "Plugin",
     "Severity",
     "SizeHints",
