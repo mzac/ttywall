@@ -268,6 +268,14 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     http_sessions = HttpSessions(metrics)
     scheduler = Scheduler(store, plugin_registry, RuleSet(config.rules), metrics, http_factory=http_sessions,
                           secret_factory=config.secret_lookup_factory)
+    from ttywall.core.cameras import CameraHub
+
+    cameras = CameraHub(scheduler.frame_source, metrics, on_frame=registry.poke)   # camera pictures, on demand (#150)
+    registry.cameras = cameras
+    from ttywall.plugins._ffmpeg import find_ffmpeg
+
+    log.info("ffmpeg for RTSP cameras: %s", "found" if find_ffmpeg() else "not installed (snapshot cameras still work)")
+    store.cameras = cameras  # the text version of a camera page asks it what it has (never causes a fetch)
     ssh_ctx = SshContext(config, registry, store, keys=(lambda: viewer_keys(settings.db)) if settings else None) \
         if config.ssh_enabled else None
     bridge = MqttBridge(config, store, registry, controller, metrics=metrics)
@@ -456,6 +464,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             t.cancel()
         # the mqtt task publishes 'offline' before it disconnects
         await asyncio.gather(*tasks, return_exceptions=True)
+        await cameras.close()
         await scheduler.stop()
         await http_sessions.close()
         if ssh is not None:

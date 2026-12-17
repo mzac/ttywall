@@ -192,7 +192,8 @@ class DisplaySession:
 
     # ---- graphics (D26, docs/wire.md section 5) -------------------------------------------------------------------
 
-    def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1, max_kbs: float = 0.0) -> Any:
+    def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1, max_kbs: float = 0.0,
+                       tolerance: int = 8) -> Any:
         """Show a graphics page: ``make_scene(w, h, fmt)`` builds the scene for this display's framebuffer. Returns
         the pump, or None when the client cannot draw pixels (the text layout stays). The caller feeds the scene
         through ``pump.with_scene``."""
@@ -202,7 +203,7 @@ class DisplaySession:
         from ttywall.transport.gfxpump import GfxPump
 
         scale = scale if scale in self.gfx["scale"] else 1
-        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs)
+        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance)
         self.gfx_pump.start()
         return self.gfx_pump
 

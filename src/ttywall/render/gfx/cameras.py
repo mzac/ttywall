@@ -1,0 +1,186 @@
+"""``CameraScene``: a graphics page of camera pictures (docs/design/cameras.md 2.4). True colour (no palette), tiles
+laid out ``auto|1|2x2|3x3|1+3``, a header strip with the alert counts and the clock, an alert border, the keyboard
+hints at the bottom. ``render(t)`` returns THE SAME OBJECT when nothing changed (the encoder then sends nothing) and a
+new image otherwise; tiles are redrawn only when their ``tile_key`` changed."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Sequence
+from zoneinfo import ZoneInfo
+
+from PIL import Image, ImageDraw
+
+from ttywall.render.gfx import camview
+from ttywall.render.gfx.scene import font
+
+HEADER_H = 24
+FOOT_H = 20
+GAP = 4
+BORDER = 4
+RED, AMBER, GREY, GREEN = (235, 64, 52), (255, 176, 0), (110, 120, 110), (60, 200, 90)
+LAYOUTS = ("auto", "1", "2x2", "3x3", "1+3")
+MAX_TILES = 9
+
+
+def grid_for(n: int) -> tuple[int, int]:
+    """Columns, rows of the automatic layout."""
+    if n <= 1:
+        return 1, 1
+    if n == 2:
+        return 2, 1
+    if n <= 4:
+        return 2, 2
+    if n <= 6:
+        return 3, 2
+    return 3, 3
+
+
+def tile_rects(layout: str, n: int, x: int, y: int, w: int, h: int, gap: int = GAP) -> list[tuple[int, int, int, int]]:
+    """(x, y, w, h) per camera, at most the layout's capacity; fewer cameras than cells leave empty cells."""
+    if layout == "1+3":
+        big_w = (w - gap) * 2 // 3
+        rects = [(x, y, big_w, h)]
+        sx, sw = x + big_w + gap, w - big_w - gap
+        sh = (h - 2 * gap) // 3
+        rects += [(sx, y + i * (sh + gap), sw, sh) for i in range(3)]
+        return rects[:max(n, 1)]
+    if layout == "1":
+        cols, rows = 1, 1
+    elif layout == "2x2":
+        cols, rows = 2, 2
+    elif layout == "3x3":
+        cols, rows = 3, 3
+    else:
+        cols, rows = grid_for(n)
+    cw, ch = (w - gap * (cols - 1)) // cols, (h - gap * (rows - 1)) // rows
+    return [(x + (i % cols) * (cw + gap), y + (i // cols) * (ch + gap), cw, ch) for i in range(cols * rows)][:max(n, 1)]
+
+
+class CameraScene:
+    truecolour = True
+
+    def __init__(self, w: int, h: int, *, fmt: str = "rgb565", cameras: Sequence[tuple[str, str, str]] = (),
+                 layout: str = "auto", fit: str = "fit", sharpen: bool = False, captions: bool = True,
+                 tz: str = "UTC", title: str = "", **_ignored: Any) -> None:
+        self.size = (w, h)
+        self.fmt = fmt
+        self.cameras = list(cameras)[:MAX_TILES]
+        self.layout, self.fit, self.sharpen, self.captions, self.tz, self.title = layout, fit, sharpen, captions, tz, title
+        self.states: list[Any] = [None] * len(self.cameras)
+        self.alert = (0, 0, False, 0)
+        self.flash = False
+        self._hints: tuple = ((), "", "")
+        self._tiles: list[tuple | None] = [None] * len(self.cameras)
+        self._canvas = Image.new("RGB", self.size, (0, 0, 0))
+        self._sig: tuple | None = None
+        self._out: Image.Image | None = None
+        top = HEADER_H + BORDER
+        self._foot = FOOT_H
+        self._area = (BORDER, top, w - 2 * BORDER, h - top - BORDER)
+        self.rects: list[tuple[int, int, int, int]] = []
+        self._layout_for(False)
+
+    def _layout_for(self, hints: bool) -> None:
+        x, y, w, h = self._area
+        if hints:
+            h -= self._foot
+        self.rects = tile_rects(self.layout, len(self.cameras), x, y, w, h)
+
+    # ---- inputs (called under the pump lock, from the event loop) -------------------------------------------------
+    def feed(self, states: Sequence[Any]) -> None:
+        """The hub's shared ``CameraState`` per camera (read live at every render)."""
+        self.states = list(states) + [None] * (len(self.cameras) - len(states))
+
+    def set_alert(self, crit: int, warn: int, muted: bool = False, *, flash: bool = True, unknown: int = 0) -> None:
+        self.alert = (int(crit), int(warn), bool(muted), int(unknown))
+        self.flash = bool(flash)
+
+    def set_hints(self, items=(), note: str = "", message: str = "") -> None:
+        self._hints = (tuple(items), str(note), str(message))
+
+    def palette(self) -> bytes:                    # never sent (true colour); the Scene protocol asks for one
+        return bytes(768)
+
+    # ---- drawing ----------------------------------------------------------------------------------------------------
+    def _border_colour(self, t: float) -> tuple | None:
+        crit, warn, muted, unknown = self.alert
+        col = RED if crit else AMBER if warn else GREY if unknown else None
+        if col is None:
+            return None
+        if self.flash and not muted and (crit or warn) and int(t) % 2:
+            return (col[0] // 4, col[1] // 4, col[2] // 4)
+        return col
+
+    def render(self, t: float) -> Image.Image:
+        has_hints = any(self._hints)
+        keys = []
+        for i, (rect, st) in enumerate(zip(self.rects, self.states)):
+            keys.append(camview.tile_key(st, self.cameras[i][2], rect[2], rect[3], now=t, fit=self.fit,
+                                         sharpen=self.sharpen, caption=self.captions, tz=self.tz))
+        clock = int(t)
+        sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
+               self.title)
+        if sig == self._sig and self._out is not None:
+            return self._out
+        relayout = self._sig is None or self._sig[0] != has_hints
+        if relayout:
+            self._layout_for(has_hints)
+            self._canvas.paste((0, 0, 0), (0, 0, *self.size))
+            self._tiles = [None] * len(self.cameras)
+            keys = [camview.tile_key(st, self.cameras[i][2], r[2], r[3], now=t, fit=self.fit, sharpen=self.sharpen,
+                                     caption=self.captions, tz=self.tz)
+                    for i, (r, st) in enumerate(zip(self.rects, self.states))]
+            sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
+                   self.title)
+        for i, (rect, st) in enumerate(zip(self.rects, self.states)):
+            if self._tiles[i] != keys[i]:
+                img = camview.tile(st, self.cameras[i][2], rect[2], rect[3], now=t, fit=self.fit, sharpen=self.sharpen,
+                                   caption=self.captions, tz=self.tz)
+                self._canvas.paste(img, rect[:2])
+                self._tiles[i] = keys[i]
+        self._draw_chrome(t, has_hints)
+        self._sig = sig
+        self._out = self._canvas.copy()
+        return self._out
+
+    def _draw_chrome(self, t: float, has_hints: bool) -> None:
+        w, h = self.size
+        d = ImageDraw.Draw(self._canvas)
+        d.rectangle([0, 0, w - 1, HEADER_H + BORDER - 1], fill=(0, 0, 0))
+        col = self._border_colour(t)
+        for k in range(BORDER):                      # border: the alert colour, or none
+            d.rectangle([k, k, w - 1 - k, h - 1 - k], outline=col or (0, 0, 0))
+        crit, warn, muted, unknown = self.alert
+        f = font(15, True)
+        d.text((BORDER + 4, BORDER + 2), self.title[:40], font=f, fill=(200, 215, 200))
+        parts = []
+        if crit:
+            parts.append((f"CRIT {crit}", RED))
+        if warn:
+            parts.append((f"WARN {warn}", AMBER))
+        if unknown:
+            parts.append((f"? {unknown}", GREY))
+        if not parts:
+            parts.append(("ALL OK", GREEN))
+        if muted:
+            parts.append(("MUTED", GREY))
+        try:
+            clock = datetime.fromtimestamp(t, ZoneInfo(self.tz)).strftime("%H:%M:%S")
+        except Exception:  # noqa: BLE001
+            clock = "--:--:--"
+        x = w - BORDER - 6
+        d.text((x, BORDER + 2), clock, font=f, fill=(200, 215, 200), anchor="ra")
+        x -= int(f.getlength(clock)) + 18
+        for text, c in reversed(parts):
+            d.text((x, BORDER + 2), text, font=f, fill=c, anchor="ra")
+            x -= int(f.getlength(text)) + 14
+        if has_hints:
+            items, note, message = self._hints
+            line = "  ".join(f"{k} {lab}" for k, lab, *_ in items)
+            if note:
+                line = f"{note}  {line}"
+            if message:
+                line = f"{message}   {line}"
+            fy = h - BORDER - self._foot
+            d.rectangle([BORDER, fy, w - BORDER - 1, h - BORDER - 1], fill=(0, 0, 0))
+            d.text((BORDER + 6, fy + 3), line[:max(10, (w - 24) // 8)], font=font(13), fill=(150, 170, 150))

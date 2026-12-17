@@ -21,6 +21,11 @@ ENV PATH=/opt/ttywall/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     TTYWALL_CLIENT_DIR=/app/client
+# ffmpeg: RTSP cameras of the `camera` and `protect` sources (#150). Only the binary and its libraries (about 80 MB).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/* \
+ && ffmpeg -version | head -1
 COPY --from=build /opt/ttywall /opt/ttywall
 COPY --from=talosctl /talosctl /usr/local/bin/talosctl
 # The display client and its installer are served by the server at /client/*.

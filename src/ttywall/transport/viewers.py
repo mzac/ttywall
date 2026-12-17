@@ -704,7 +704,7 @@ class ViewerRegistry:
         (no text paint); False = text (a running pump is stopped by the caller after the text paint)."""
         spec = self.graphics_spec(v)
         if spec is None:
-            return False
+            return self._graphics_cameras(v, now, no_flash)
         src, opts = spec
         if v.gfx_pump is not None and not v.gfx_pump.running:  # a scene bug stopped it: text for a while
             self._gfx_export(v)
@@ -738,6 +738,107 @@ class ViewerRegistry:
         self._gfx_feed(v, src, now, no_flash)
         self._gfx_export(v)
         return True
+
+    # ---- camera pages (#150, docs/design/cameras.md) ---------------------------------------------------------------
+
+    cameras: Any = None   # the CameraHub (set by app.py); without it a camera page is a text page
+
+    def camera_spec(self, v: Viewer) -> dict[str, Any] | None:
+        """The scene options of a camera page when ``v`` should show it as pixels now, else None (text): display in
+        graphics mode, the page's ``graphics`` option has ``scene: cameras``, the client offers a true-colour encoding
+        for its framebuffer, Pillow and the camera hub are here."""
+        if v.gfx is None or v.gfx_start is None or self.cameras is None:
+            return None
+        if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
+            return None
+        g = dash.page_graphics(self.config, v.page)
+        if g is None or g.get("scene") != "cameras" or not self._gfx_available():
+            return None
+        from ttywall.render.gfx.truecolour import truecolour_format
+
+        name = truecolour_format(v.gfx["fmt"])
+        if name is None or name not in v.gfx.get("enc", ()):
+            return None
+        cams = []
+        for c in g.get("cameras") or []:
+            if c["source"] in self.store.source_ids():
+                cams.append((c["source"], c["camera"], c.get("label") or ""))
+        if not cams:
+            return None
+        return {"cameras": cams, "layout": g.get("layout", "auto"), "fit": g.get("fit", "fit"),
+                "interval": float(g.get("interval", 2.0)), "captions": bool(g.get("captions", True)),
+                "sharpen": bool(g.get("sharpen", False)), "resolution": g.get("resolution", "auto"),
+                "tolerance": int(g.get("tolerance", 8)), "title": v.page}
+
+    def _camera_label(self, source: str, camera: str, label: str) -> str:
+        if label:
+            return label
+        facts = self.store.view(source).facts
+        return str(facts.get(f"camera/{camera}/name") or facts.get(f"entity/{camera}/name") or camera.split(".", 1)[-1])
+
+    def _graphics_cameras(self, v: Viewer, now: float, no_flash: bool) -> bool:
+        """The camera counterpart of ``_graphics``: same pump lifecycle, scene fed with the hub's shared states."""
+        opts = self.camera_spec(v)
+        if opts is None:
+            return False
+        if v.gfx_pump is not None and not v.gfx_pump.running:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            v.gfx_retry_at = now + 30.0
+            self._m_gfx_on.set(0, display=v.display_id)
+        if now < v.gfx_retry_at:
+            return False
+        c = self.config.displays.get(v.display_id)
+        fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        interval = opts["interval"]
+        scale = 1
+        if opts["resolution"] == "half" or (opts["resolution"] == "auto" and kbs and 2 in v.gfx["scale"]
+                                            and v.gfx["w"] * v.gfx["h"] * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
+            scale = 2 if 2 in v.gfx["scale"] else 1
+        labels = tuple((s, cam, self._camera_label(s, cam, lab)) for s, cam, lab in opts["cameras"])
+        scene_opts = {"cameras": labels, "layout": opts["layout"], "fit": opts["fit"], "captions": opts["captions"],
+                      "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"]}
+        key = ("cameras", tuple(sorted(scene_opts.items(), key=lambda kv: kv[0])), fps, kbs, scale, opts["tolerance"])
+        if v.gfx_pump is not None and v.gfx_key != key:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+        if v.gfx_pump is None:
+            from ttywall.render import gfx
+
+            def make(w: int, h: int, fmt: str, _o: dict = scene_opts) -> Any:
+                return gfx.make_scene("cameras", w, h, fmt=fmt, **_o)
+
+            try:
+                assert v.gfx_start is not None
+                v.gfx_pump = v.gfx_start(make, fps=float(fps), max_kbs=float(kbs), scale=scale,
+                                         tolerance=opts["tolerance"])
+            except Exception:
+                log.exception("camera page for %s could not start; showing text", v.display_id)
+                v.gfx_pump = None
+            if v.gfx_pump is None:
+                return False
+            v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
+            self._m_gfx_on.set(1, display=v.display_id)
+        states = [self.cameras.want(s, cam, interval) for s, cam, _l in opts["cameras"]]
+        self._gfx_feed_cameras(v, states, now, no_flash)
+        self._gfx_export(v)
+        return True
+
+    def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool) -> None:
+        probs = self.store.problems()
+        crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
+        warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
+        unknown = sum(1 for p in probs if p.severity.label == "unknown" and not p.acked)
+        muted = self.store.is_muted
+        flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
+        hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
+
+        def apply(scene: Any) -> None:
+            scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
+            scene.set_hints(hints[0], hints[2], hints[1])
+            scene.feed(states)
+
+        v.gfx_pump.with_scene(apply)
 
     def _gfx_feed(self, v: Viewer, src: str, now: float, no_flash: bool = False) -> None:
         """Facts of the source, the alert counts and the source's freshness go to the scene (at most once per
@@ -817,6 +918,10 @@ class ViewerRegistry:
         self._safe_send(v, palette_sequence(v.profile, reset=True))
         v.last_grid = None
         self._m_full.inc(display=v.display_id)
+
+    def poke(self) -> None:
+        """Something outside the store changed (a camera picture): render soon."""
+        self._wake.set()
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()

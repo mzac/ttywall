@@ -119,6 +119,32 @@ def _shown_problems(widget: Any, view: Any, problems: list[Problem]) -> list[Pro
     return [p for p in problems if p.synthetic or p.item_key in keys]
 
 
+def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name: str) -> None:
+    """The text version of a camera page (text displays, the web mirror, /view): one placeholder line per camera,
+    never a picture and never an error. A text display never causes a fetch: the hub is only asked what it has."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    hub = getattr(store, "cameras", None)
+    box = area.box("single", page_name.upper(), "", W.C_CYAN)
+    for i, c in enumerate(cams[:max(0, box.h)]):
+        src, cid = str(c.get("source", "")), str(c.get("camera", ""))
+        facts = store.view(src).facts if src in store.source_ids() else {}
+        name = c.get("label") or facts.get(f"camera/{cid}/name") or facts.get(f"entity/{cid}/name") or cid.split(".", 1)[-1]
+        st = hub.peek(src, cid) if hub is not None else None
+        if st is not None and st.frame is not None:
+            try:
+                when = datetime.fromtimestamp(st.frame.t, ZoneInfo(tz)).strftime("%H:%M:%S")
+            except Exception:  # noqa: BLE001
+                when = "--:--:--"
+            text = f"[camera {name}] {when} {st.frame.size[0]}x{st.frame.size[1]}"
+        elif st is not None:
+            text = f"[camera {name}] " + ("no picture yet" if not st.error else "no picture")
+        else:
+            text = f"[camera {name}] text display"
+        box.text_ellipsis(max(0, (box.w - len(text)) // 2), i, text, box.w, W.C_GREY)
+
+
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
@@ -298,6 +324,10 @@ def render_page(
         log.exception("bad page %s", page_name)
         box = area.box("single", "BAD PAGE", "", W.C_RED)
         _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
+        return grid
+    cams = (raw.get("graphics") or {}).get("cameras") if (raw.get("graphics") or {}).get("scene") == "cameras" else None
+    if not page.boxes and cams:
+        _draw_camera_text(store, area, cams, header_info.timezone, page_name)
         return grid
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
