@@ -373,21 +373,87 @@ def test_the_centre_is_never_logged_or_in_repr(caplog):
     assert "40.63" not in caplog.text and "73.77" not in caplog.text
 
 
+def striped(a: int = 120, b: int = 240) -> bytes:
+    im = Image.new("RGB", (256, 256), (b, b, b))
+    for x in range(0, 256, 16):
+        im.paste((a, a, a), (x, 0, x + 8, 256))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
 def test_render_tiles_reprojects_into_the_circle():
     p = Proj(0.0, 0.0)
     z = 6
-    got = {t: png(200) for t in gmap.tile_set(p, 100.0, z)}
+    got = {t: striped() for t in gmap.tile_set(p, 100.0, z)}
     im = gmap.render_tiles(p, 100.0, 200, 480, z, got, brightness=1.0)
     assert im.size == (480, 480)
-    assert im.getpixel((240, 240)) > 0 and im.getpixel((2, 2)) == 0     # inside lit, corner outside the circle
-    assert im.getpixel((240, 240)) <= 100
+    inside = im.crop((200, 200, 280, 280)).getextrema()
+    assert inside[1] > 50 and inside[1] <= 100 and im.getpixel((2, 2)) == 0   # inside lit, corner outside the circle
+    flat = gmap.render_tiles(p, 100.0, 200, 480, z, {t: png(200) for t in got}, brightness=1.0)
+    assert flat.getextrema()[1] < 10              # one flat colour has nothing to show: it stays dark
+
+
+def osm_like() -> bytes:
+    """Light land, light blue water, a near-white road and dark text, in the colours of the OpenStreetMap style."""
+    im = Image.new("RGB", (256, 256), (242, 239, 233))
+    im.paste((170, 211, 223), (128, 0, 256, 256))          # water: east half
+    im.paste((255, 255, 255), (0, 60, 128, 64))            # road
+    im.paste((51, 51, 51), (20, 100, 60, 108))             # a label
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def test_light_tile_styles_are_stretched_so_water_shows_above_the_background():
+    p = Proj(0.0, 0.0)
+    z = 9
+    got = {t: osm_like() for t in gmap.tile_set(p, 30.0, z)}
+    im = gmap.render_tiles(p, 30.0, 300, 640, z, got, brightness=0.7)
+    vals = sorted(set(im.crop((40, 40, 600, 600)).getdata()))
+    # land ~0, water clearly lit (a dim map is added to the scope's background, so a few levels are visible)
+    hist = im.histogram()
+    assert max(vals) <= 70
+    lit = sum(hist[12:]) / max(1, sum(hist[1:]))
+    assert lit > 0.25, vals
+
+
+def test_a_dim_map_is_added_to_the_scope_background_not_hidden_under_it():
+    a = RadarScene(640, 360, range_km=150, map="vector", map_brightness=0.15)
+    a.set_home(EGLL)
+    a.render(1.0)
+    b = RadarScene(640, 360, range_km=150)
+    b.render(1.0)
+    assert a.map_drawn and a.static.tobytes() != b.static.tobytes()
+    assert max(a.static.getdata()) < 256
+
+
+def test_failed_tiles_are_asked_for_again_later(tmp_path, monkeypatch):
+    from ttywall.render.gfx import radar
+    f = Fake(status=500)
+    try:
+        sc = RadarScene(640, 360, range_km=60, map="tiles", map_tiles=f.url, tile_cache=str(tmp_path))
+        sc.set_home(EGLL)
+        assert wait(sc, 5.0) is False
+        n = len(f.hits)
+        sc.render(2.0)
+        assert len(f.hits) == n                   # not hammered
+        f.status = 200
+        monkeypatch.setattr(radar, "RETRY_S", 0.0)
+        end = time.time() + 10
+        while time.time() < end and not sc.map_drawn:
+            sc.render(3.0)
+            time.sleep(0.05)
+        assert sc.map_drawn and len(f.hits) > n
+    finally:
+        f.close()
 
 
 def test_antimeridian_tiles_do_not_blow_up():
     p = Proj(0.0, 179.99)
     t = gmap.tile_set(p, 150.0, 6)
     assert len(t) <= gmap.MAX_TILES and any(x == 0 for x, _ in t) and any(x == 63 for x, _ in t)
-    im = gmap.render_tiles(p, 150.0, 200, 480, 6, {k: png(180) for k in t})
+    im = gmap.render_tiles(p, 150.0, 200, 480, 6, {k: striped() for k in t})
     assert im.getpixel((240, 240)) > 0
 
 

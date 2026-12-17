@@ -33,7 +33,8 @@ from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, A
                                    fmt_dist, fmt_speed, label_data, plain_data, to_dist)
 from ttywall.render.cells import sanitize
 from ttywall.render.gfx.geo import Proj
-from ttywall.render.gfx.map import DEFAULT_TILES, OSM_ATTRIBUTION, TileCache, TileJob, render_tiles, render_vector
+from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, render_tiles,
+                                    render_vector)
 from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
 from ttywall.render.gfx.scene import font
 
@@ -168,6 +169,7 @@ class RadarScene:
         self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
         self.fold_lut = [self.cv(v) if v < RAMP else v for v in range(256)]
         self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
+        self.map_clamp = [min(v, RAMP - 1) for v in range(256)]
         # map (issue #153): ``map_style: color`` falls back to phosphor until the true-colour picture encoding exists
         self.map_mode = map if map in ("vector", "tiles") else "none"
         self.map_style = "phosphor"
@@ -179,6 +181,7 @@ class RadarScene:
         self._warned: set[str] = set()
         self._jobs: dict[tuple, Any] = {}
         self._map_img: tuple[tuple, Any] | None = None
+        self._map_gen = 0
         self.map_drawn = False
         self.dither_img = None
         if dither:
@@ -275,7 +278,7 @@ class RadarScene:
     # ---- static layers: once per size and range ---------------------------------------------------------------------
     def _ensure_static(self) -> None:
         mp = self._map_layer()
-        key = (round(self.range_km, 3), self.units, self._home, mp is not None)
+        key = (round(self.range_km, 3), self.units, self._home, self._map_gen if mp is not None else None)
         if key == self._static_key:
             return
         self._static_key = key
@@ -287,8 +290,8 @@ class RadarScene:
         rng = random.Random(7)
         self.obst_static: list[tuple] = [(cx - 9, cy - 9, cx + 9, cy + 9)]
         de.ellipse((cx - R, cy - R, cx + R, cy + R), fill=self.bg)
-        if mp is not None:
-            st = ImageChops.lighter(st, mp)
+        if mp is not None:                       # added to the background (a dim map must not vanish under it)
+            st = ImageChops.add(st, mp).point(self.map_clamp)
             ds = ImageDraw.Draw(st)
         if self.clutter:                         # ground clutter near the centre + a few weather cells
             for _ in range(2600):
@@ -354,8 +357,10 @@ class RadarScene:
             return None
         rk = round(self.range_km, 3)
         key = (self.map_mode, rk, self._home, self.map_brightness, self.map_airports)
-        if self._map_img and self._map_img[0] == key:
-            return self._map_img[1]
+        cached = self._map_img is not None and self._map_img[0] == key
+        have = self._map_img[1] if cached else None
+        if self.map_mode == "vector" and cached:
+            return have
         proj = Proj(*self._home)
         img = None
         if self.map_mode == "vector":
@@ -366,6 +371,13 @@ class RadarScene:
                 self._warn_once(f"vector map failed ({type(e).__name__})")
         else:
             job = self._jobs.get(key)
+            retry = (job is not None and job.done.is_set() and (job.failed or job.partial)
+                     and time.monotonic() - job.finished_at > RETRY_S)
+            if retry:
+                self._jobs.pop(key, None)   # failed or incomplete: ask again (fetched tiles come from the cache)
+                job = None
+            elif job is None and cached:
+                return have                 # done earlier, its job since dropped
             if job is None:
                 if self._tc is None:
                     try:
@@ -380,12 +392,13 @@ class RadarScene:
                 job = self._jobs[key] = TileJob(
                     self._tc, proj, rk, self.R, self.S,
                     lambda p, r, R, S, z, got: render_tiles(p, r, R, S, z, got, brightness=br))
-            if job.done.is_set():
-                img = job.result
-                if job.failed:
-                    self._warn_once("map tiles could not be fetched; the scope has no map")
-            else:
-                return None            # not ready: do not cache, ask again next frame
+            if not job.done.is_set():
+                return have            # not ready: no map (or the previous try's) until it is; asked again next frame
+            img = job.result if job.result is not None else have
+            if job.failed:
+                self._warn_once("map tiles could not be fetched; the scope has no map")
+        if img is not have or not cached:
+            self._map_gen += 1          # a new picture (e.g. a retry filled the gaps): the static layer is redrawn
         self._map_img = (key, img)
         return img
 

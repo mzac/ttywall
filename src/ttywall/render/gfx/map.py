@@ -143,6 +143,10 @@ DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_ATTRIBUTION = "\u00a9 OpenStreetMap contributors"
 MAX_TILES = 48
 DEFAULT_TTL = 7 * 86400      # the OSM tile usage policy asks for at least 7 days of caching
+RETRY_S = 900.0              # a failed or incomplete tile set is asked for again after this long
+# at most two tile downloads at a time in the whole process, however many scenes and ranges are being drawn (the
+# OpenStreetMap tile usage policy allows two connections)
+_FETCH_SLOTS = threading.BoundedSemaphore(2)
 
 
 def user_agent() -> str:
@@ -276,7 +280,7 @@ class TileCache:
             req.add_header("If-Modified-Since", cached[1]["last_modified"])
         self.requests += 1
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _FETCH_SLOTS, urllib.request.urlopen(req, timeout=self.timeout) as r:
                 data = r.read(4 << 20)
                 meta = {"etag": r.headers.get("ETag"), "last_modified": r.headers.get("Last-Modified"),
                         "expires": self._ttl(r.headers, now)}
@@ -300,6 +304,8 @@ class TileJob:
         self.cache, self.proj, self.range_km, self.radius_px, self.size = cache, proj, range_km, radius_px, size
         self.result = None
         self.failed = False
+        self.partial = False           # some tiles of the set could not be fetched (asked for again later)
+        self.finished_at = 0.0
         self.done = threading.Event()
         self._build = build
         self.thread = threading.Thread(target=self._run, name="ttywall-tiles", daemon=True)
@@ -317,6 +323,7 @@ class TileJob:
                 data = self.cache.get(z, *t)
                 if data is not None:
                     got[t] = data
+            self.partial = len(got) < len(tiles)
             if not got:
                 self.failed = True
             else:
@@ -325,6 +332,7 @@ class TileJob:
             self.failed = True
             log.warning("map tiles failed (%s)", type(e).__name__)
         finally:
+            self.finished_at = time.monotonic()
             self.done.set()
 
 
@@ -333,7 +341,7 @@ class TileJob:
 LEVELS = {"coast": 190, "lakes": 130, "rivers": 90, "border": 130, "admin1": 80, "runway": 220, "airport": 200,
           "label": 170}
 RANGE_AIRPORTS = {"l": 250.0, "m": 100.0}         # an airport is drawn when the range (km) is at most this
-RANGE_LABELS = {"l": 80.0, "m": 50.0}             # ... and labelled when the range is at most this
+RANGE_LABELS = {"l": 95.0, "m": 50.0}             # (95 km: still labelled on a 50 NM scope)             # ... and labelled when the range is at most this
 
 
 def _lv(name: str, brightness: float) -> int:
@@ -431,6 +439,28 @@ def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[
             q = (*src(xa, ya), *src(xa, yb), *src(xb, yb), *src(xb, ya))
             mesh.append(((xa, ya, xb, yb), q))
     out = mos.transform((S, S), Image.MESH, mesh, Image.BILINEAR)
+    # Light tile styles (OpenStreetMap: land ~242, water ~200, roads near white, text dark) have little contrast once
+    # inverted: stretch the inverted luminance inside the circle (1 % cut at both ends) so that the lightest ground is
+    # 0 and the darkest detail is ``top``; water and roads then stand out above the scope's background.
+    from PIL import ImageChops, ImageDraw
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse((cx - R, cy - R, cx + R, cy + R), fill=255)
+    inv = ImageChops.invert(out)
+    hist = inv.histogram(mask=mask)
+    total = sum(hist) or 1
+    lo, hi, acc = 0, 255, 0
+    for v in range(256):
+        acc += hist[v]
+        if acc > total * 0.01:
+            lo = v
+            break
+    acc = 0
+    for v in range(255, -1, -1):
+        acc += hist[v]
+        if acc > total * 0.01:
+            hi = v
+            break
+    span = max(24, hi - lo)                  # a flat picture (one colour) stays dark instead of being stretched
     top = max(8, round(100 * brightness))
-    lut = [round(top * ((255 - v) / 255.0) ** 1.6) for v in range(256)]
-    return _clip_circle(out.point(lut), cx, cy, R)
+    lut = [round(top * min(1.0, max(0.0, (v - lo) / span)) ** 1.2) for v in range(256)]
+    return _clip_circle(inv.point(lut), cx, cy, R)

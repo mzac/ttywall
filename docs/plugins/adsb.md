@@ -285,7 +285,7 @@ frame, so frame time and bandwidth do not change.
 | --- | --- | --- |
 | `map` | `none` | `none`: the plain scope. `vector`: built-in lines, no network. `tiles`: raster tiles from a tile server |
 | `map_style` | `phosphor` | `phosphor`: the map is drawn at low phosphor levels under rings, labels and blips. `color` is accepted but draws phosphor until the true-colour picture encoding (#149) exists |
-| `map_airports` | `true` | `vector` only: airports as runway strokes (large airports at ranges up to 250 km, medium ones up to 100 km) with their ICAO code at close range (large up to 80 km, medium up to 50 km) |
+| `map_airports` | `true` | `vector` only: airports as runway strokes (large airports at ranges up to 250 km, medium ones up to 100 km) with their ICAO code at close range (large up to 95 km, so still on a 50 NM scope; medium up to 50 km) |
 | `map_brightness` | `0.7` | 0 to 1: scales the map's levels |
 | `map_tiles` | OpenStreetMap | `tiles` only: an XYZ URL with `{z}`, `{x}` and `{y}`, e.g. a self-hosted tile server. Put a key-protected URL in the page only if you accept it in the configuration (it is not a secret store) |
 | `map_attribution` | | Text drawn at the lower left of the scope. Default for the OpenStreetMap URL: `© OpenStreetMap contributors`. Set it when you use another provider that requires one |
@@ -298,10 +298,11 @@ leaves the server.
 
 **`tiles`** fetches only the tiles the scope needs, once per (range, size, centre), in a background thread: the scope
 shows without a map until they have arrived, and stays without one if the tile server cannot be reached (one warning in
-the log, which never names the position or a tile). Tiles are cached in `<data dir>/cache/tiles` (not in the database,
+the log, which never names the position or a tile); a failed or incomplete set is asked for again after 15 minutes.
+At most two tiles are downloaded at a time in the whole server. Tiles are cached in `<data dir>/cache/tiles` (not in the database,
 so not in backups) and the server's `Cache-Control` and `ETag` are honoured (7 days when it sends none, as the
 OpenStreetMap tile usage policy asks); requests carry the User-Agent `ttywall/<version> (+https://github.com/mzac/ttywall)`
-and nothing else about you. Light tile colours are inverted into dim phosphor.
+and nothing else about you. Tile colours are inverted and stretched into dim phosphor: the lightest ground stays dark, water, roads and labels light up a little.
 **Privacy:** tile requests tell the tile server the approximate area of the receiver (and your IP address); `vector`
 does not. Use a self-hosted tile server if that matters. The public OpenStreetMap servers are for light use: a scope
 needs a few dozen tiles per range, then none until the cache expires.
