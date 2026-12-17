@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 from zoneinfo import ZoneInfo
 
+from ttywall.core.problemgroups import ProblemGroup, group_problems
 from ttywall.core.severity import Severity
 from ttywall.core.state import Problem, Store, SourceState, SourceView
 from ttywall.render.cells import Canvas, sanitize
@@ -223,33 +224,41 @@ def table(
     gap: int = 2,
     more_label: str = "+{n} more",
     keys: Sequence[str] | None = None,
+    ncols: int = 1,
 ) -> int:
     """Draw a table; drops low-priority columns when narrow. Returns lines used.
+    ``ncols`` > 1 lays the rows out as that many side-by-side lists (filled top to bottom, then the next list).
 
     Keyboard support (17.8): every drawn row is announced with ``canvas.row(y, key)`` (``keys`` = one item key per
     row, else derived from the first cell), and the table starts at ``canvas.scroll`` when the keyboard has
     scrolled the box."""
     if canvas.w <= 0 or canvas.h <= 0 or not columns:
         return 0
-    plan = plan_columns(columns, rows, canvas.w, gap)
+    ncols = max(1, ncols)
+    lgap = 3  # between side-by-side lists
+    lw = (canvas.w - lgap * (ncols - 1)) // ncols
+    plan = plan_columns(columns, rows, lw, gap)
     y = 0
     if header and canvas.h > 1:
-        x = 0
-        for i, w in plan:
-            canvas.text_ellipsis(x, 0, _align(columns[i].title, w, columns[i].align), w, header_fg, bold=True)
-            x += w + gap
+        for c in range(ncols):
+            x = c * (lw + lgap)
+            for i, w in plan:
+                canvas.text_ellipsis(x, 0, _align(columns[i].title, w, columns[i].align), w, header_fg, bold=True)
+                x += w + gap
         y = 1
     room = canvas.h - y
     off = min(max(0, canvas.scroll), max(0, len(rows) - 1))
     avail = rows[off:]
-    reserve = 1 if room >= 2 and (off > 0 or len(avail) > room) else 0
-    shown = avail[: max(0, room - reserve)]
+    reserve = 1 if room >= 2 and (off > 0 or len(avail) > room * ncols) else 0
+    per = max(0, room - reserve)
+    shown = avail[: per * ncols]
     overflow = len(avail) - len(shown) if reserve else 0
     if canvas.marker is not None:
         row_keys = list(keys) if keys is not None and len(keys) == len(rows) else _auto_keys(rows)
         canvas.marker.keys, canvas.marker.first, canvas.marker.explicit = row_keys, off, True
     for n, r in enumerate(shown):
-        x = 0
+        x = (n // per) * (lw + lgap) if per else 0
+        ry = y + (n % per if per else 0)
         for i, w in plan:
             cell = r[i] if i < len(r) else ""
             text = _txt(cell)
@@ -260,11 +269,11 @@ def table(
                 bold = cell.bold
             if len(text) > w:
                 text = text[: max(0, w - 1)] + canvas.glyphs.ellipsis
-            canvas.text(x, y, _align(text, w, columns[i].align), cfg, bold=bold, max_w=w)
+            canvas.text(x, ry, _align(text, w, columns[i].align), cfg, bold=bold, max_w=w)
             x += w + gap
         if canvas.marker is not None:
-            canvas.row(y, canvas.marker.keys[off + n])
-        y += 1
+            canvas.row(ry, canvas.marker.keys[off + n])
+    y += per if ncols > 1 and len(shown) > per else min(len(shown), per)
     if reserve and y < canvas.h:
         note = more_label.format(n=overflow) if overflow else ""
         if off > 0:
@@ -362,39 +371,58 @@ _PROBLEM_COLUMNS = (
 )
 
 
+PROBLEMS_MIN_LIST_WIDTH = 60  # `columns: 2` needs this much for each list
+
+
 def draw_problems(
     canvas: Canvas,
     problems: Sequence[Problem],
     now: float,
     resolved: Sequence[tuple[str, str, float]] = (),
+    *,
+    group: str = "auto",
+    columns: int = 1,
 ) -> int:
     """PROBLEMS list: unacked first, then acked (dim), then resolved
-    ``(source, title, resolved_at)`` entries. Returns lines used."""
-    unacked = [p for p in problems if not p.acked]
-    acked = [p for p in problems if p.acked]
+    ``(source, title, resolved_at)`` entries. ``group: auto`` collapses alike problems into one row
+    (core/problemgroups.py); ``columns: 2`` draws two lists side by side when the box is wide enough.
+    Returns lines used."""
+    unacked = group_problems([p for p in problems if not p.acked], group)
+    acked = group_problems([p for p in problems if p.acked], group)
     rows: list[list["str | Cell"]] = []
     keys: list[str] = []
     for p in unacked:
         keys.append(p.key)
-        col = SEV_COLOR.get(p.severity, C_TEXT)
+        if isinstance(p, ProblemGroup):
+            first = p.first
+            sev, title, since, detail = first.severity, p.label(), p.since, first.detail
+        else:
+            sev, title, since, detail = p.severity, p.title, p.since, p.detail
+        col = SEV_COLOR.get(sev, C_TEXT)
         rows.append(
             [
-                Cell(SEV_WORD[p.severity], col, True),
-                p.source_id,
-                Cell(p.title, C_WHITE if p.severity is Severity.CRIT else None),
-                fmt_age(now - p.since),
-                p.detail,
+                Cell(SEV_WORD[sev], col, True),
+                (p.first if isinstance(p, ProblemGroup) else p).source_id,
+                Cell(title, C_WHITE if sev is Severity.CRIT else None),
+                fmt_age(now - since),
+                detail,
             ]
         )
     for p in acked:
         keys.append(p.key)
+        if isinstance(p, ProblemGroup):
+            first = p.first
+            sev, title, since, detail = first.severity, p.label(), p.since, first.detail
+        else:
+            first = p
+            sev, title, since, detail = p.severity, p.title, p.since, p.detail
         rows.append(
             [
-                Cell(SEV_WORD[p.severity].lower(), C_DIM),
-                Cell(p.source_id, C_DIM),
-                Cell(p.title, C_DIM),
-                Cell(fmt_age(now - p.since) + " ack", C_DIM),
-                Cell(p.detail, C_DIM),
+                Cell(SEV_WORD[sev].lower(), C_DIM),
+                Cell(first.source_id, C_DIM),
+                Cell(title, C_DIM),
+                Cell(fmt_age(now - since) + " ack", C_DIM),
+                Cell(detail, C_DIM),
             ]
         )
     for src, title, at in resolved:
@@ -407,7 +435,9 @@ def draw_problems(
     # AGE column wide enough for the " ack" suffix when something is acked
     if acked:
         cols[3] = Column("AGE", 7, 7, "r")
-    return table(canvas, cols, rows, keys=keys)
+    # a second list only when the first is full: a short list keeps the whole width
+    ncols = 2 if columns == 2 and canvas.w >= 2 * PROBLEMS_MIN_LIST_WIDTH + 3 and len(rows) > canvas.h - 1 else 1
+    return table(canvas, cols, rows, keys=keys, ncols=ncols)
 
 
 # ---- header / footer ----------------------------------------------------------

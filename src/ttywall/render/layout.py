@@ -94,6 +94,16 @@ def _mark(grid_marks: list[BoxMark], canvas: Canvas, inner: Canvas, box: Box, in
     grid_marks.append(m)
 
 
+def problems_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """``group: auto|off`` and ``columns: 1|2`` of a problems box (anything else is the default)."""
+    group = str(options.get("group", "auto")).lower()
+    try:
+        columns = int(options.get("columns", 1))
+    except (TypeError, ValueError):
+        columns = 1
+    return {"group": group if group in ("auto", "off") else "auto", "columns": 2 if columns == 2 else 1}
+
+
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
@@ -114,7 +124,7 @@ def _draw_box(
         )
         _mark(marks, canvas, inner, box, index, box.title or "PROBLEMS", "", scroll)
         try:
-            W.draw_problems(inner, probs, now)
+            W.draw_problems(inner, probs, now, **problems_options(box.options))
         except Exception:
             log.exception("problems widget failed")
             _draw_notice(inner, ["problems: render error"], W.C_RED)
