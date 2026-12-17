@@ -277,6 +277,19 @@ td.acts-cell { white-space:nowrap; }
   table.cards td.health { white-space:normal; }
   table.cards .row-acts { max-width:none; flex-wrap:wrap; }
 }
+/* phones: the page list of the dashboard dialog, one row per page without sideways scrolling */
+@media (max-width:640px) {
+  #dash-pages, #dash-pages tbody { display:block; overflow:visible; border:0; background:none; }
+  #dash-pages thead { display:none; }
+  #dash-pages tr { display:grid; grid-template-columns:1fr auto; align-items:center; gap:.2rem .6rem; border:1px solid var(--line); background:var(--panel); margin:0 0 .5rem; padding:.4rem .6rem; }
+  #dash-pages td { border:0; padding:0; }
+  #dash-pages td:nth-child(2)::before { content:"rotates "; color:var(--dim); font-size:.8rem; }
+  #dash-pages td:nth-child(3) { display:flex; align-items:center; gap:.5rem; }
+  #dash-pages td:nth-child(3)::before { content:"dwell (s)"; color:var(--dim); font-size:.8rem; white-space:nowrap; }
+  #dash-pages td:nth-child(3) input { min-width:0; width:6rem; }
+  #dash-pages td:nth-child(4) { grid-column:1 / -1; }
+  #dash-pages td:nth-child(4) > span { display:flex; gap:.4rem; }
+}
 .stack fieldset { margin:.6rem 0; }
 .stack label { display:block; margin:.35rem 0; }
 .stack label.inline { display:flex; }

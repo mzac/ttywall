@@ -634,7 +634,11 @@
         }
       });
     };
-    window.addEventListener('hashchange', st_showTab);
+    // a tab name is also the id of the table in it (#displays, #dashboards, #pages): the browser would scroll to that
+    // table and hide the heading and the tab bar, so after a hash change the page goes back to where the tabs show
+    var st_toTabs = function () { if (st_tabs.getBoundingClientRect().top < 0) window.scrollTo(0, 0); };
+    window.addEventListener('hashchange', function () { st_showTab(); st_toTabs(); });
+    window.addEventListener('load', function () { setTimeout(function () { if (!document.querySelector('tr.fresh')) st_toTabs(); }, 0); });  // a just-approved display stays in view
     st_tabs.addEventListener('keydown', function (ev) {
       var i = st_names.indexOf(document.activeElement && document.activeElement.getAttribute('data-tab'));
       if (i < 0 || (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft')) return;
@@ -879,6 +883,19 @@
       a.setAttribute('aria-label', 'Open ' + name + ' in a new tab');
       return a;
     }
+    // phones: the lists show as cards (as on the Displays tab), cells labelled with their column; tab counts follow
+    function asCards(table, list, tab) {
+      var heads = [].map.call(table.querySelectorAll('thead th'), function (th) { return th.textContent; });
+      [].forEach.call(table.querySelectorAll('tbody tr'), function (row, i) {
+        var cells = row.children;
+        if (!list[i] || cells.length < 2) { row.classList.add('none'); return; }
+        row.dataset.id = list[i].id;
+        [].forEach.call(cells, function (td, j) { td.setAttribute('data-label', heads[j] || ''); });
+        cells[0].classList.add('who-cell'); cells[cells.length - 1].classList.add('acts-cell');
+        var acts = cells[cells.length - 1].firstChild; if (acts) acts.classList.add('row-acts');
+      });
+      var c = $('tabl-' + tab) && $('tabl-' + tab).querySelector('.count'); if (c) c.textContent = list.length;
+    }
     function renderDashList() {
       var tb = $('dashboards').querySelector('tbody'); tb.textContent = '';
       layout.dashboards.forEach(function (o) {
@@ -888,6 +905,7 @@
           el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]));
       });
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
+      asCards($('dashboards'), layout.dashboards, 'dashboards');
     }
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
@@ -954,6 +972,7 @@
           el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
       });
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
+      asCards($('pages'), layout.pages, 'pages');
     }
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
     var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, predo = [], pstatusT = null;

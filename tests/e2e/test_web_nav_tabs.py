@@ -39,6 +39,8 @@ def test_four_tabs(base, size, request):  # noqa: F811
                 pg.reload()
                 assert shown(pg) == [t], t
                 assert pg.locator(f"#tabl-{t}").get_attribute("aria-selected") == "true"
+                # the tab name is also a table id: the browser must not scroll the heading and tab bar away
+                assert pg.locator("#displays-tabs").bounding_box()["y"] >= 0, t
             # keyboard: arrows move and wrap
             pg.goto(base + "displays#displays")
             pg.focus("#tabl-displays")
@@ -56,6 +58,12 @@ def test_four_tabs(base, size, request):  # noqa: F811
                 assert pg.url.endswith("/displays#" + new), pg.url
                 assert shown(pg) == [new]
             pg.click("#tabl-pages")
+            # every action of a page or dashboard row is on screen (cards on phones, no sideways scrolling in the table)
+            for t in ("dashboards", "pages"):
+                pg.click(f"#tabl-{t}"); assert shown(pg) == [t]
+                for b in pg.locator(f"#{t} tbody tr[data-id]").first.locator("button, a.button").all():
+                    box = b.bounding_box()
+                    assert box and box["x"] + box["width"] <= size["width"], (t, b.inner_text())
             # a modal opens above the tab bar and closes back into the Pages tab
             pg.click("#page-new")
             pg.wait_for_selector(".modal.modal-editor #page-form")
@@ -69,7 +77,15 @@ def test_four_tabs(base, size, request):  # noqa: F811
             pg.click("#tabl-dashboards")
             pg.click("#dash-new")
             pg.wait_for_selector("#dash-form")
+            pg.select_option("#dash-addpage", index=0); pg.click("#dash-addbtn")
+            for b in pg.locator("#dash-pages tbody tr").first.locator("button").all():  # Up/Down/Remove reachable
+                box = b.bounding_box()
+                assert box and box["x"] + box["width"] <= size["width"], b.inner_text()
+            shot(pg, f"nav-tabs-dashedit-{tag}")
             pg.keyboard.press("Escape")
+            pg.wait_for_timeout(200)
+            if pg.locator(".modal button", has_text="Discard").count():  # unsaved change: leave without saving
+                pg.locator(".modal button", has_text="Discard").click()
             for t in TABS:
                 pg.click(f"#tabl-{t}"); assert shown(pg) == [t]
                 assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), t
