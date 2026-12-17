@@ -20,8 +20,12 @@ def dirty_rects(prev: Image.Image | None, cur: Image.Image, gap: int = 1) -> lis
         return [(0, 0, w, h)] if w and h else []
     diff = ImageChops.difference(prev, cur).point(_NZ)
     grid = diff.reduce(TILE)                    # one byte per tile, non-zero when any pixel in it changed
-    gw, gh = grid.size
-    data = grid.tobytes()
+    return rects_from_grid(grid.tobytes(), grid.size[0], grid.size[1], w, h, gap)
+
+
+def rects_from_grid(data: bytes, gw: int, gh: int, w: int, h: int, gap: int = 1) -> list[Rect]:
+    """Rectangles (pixels, clipped to w x h) from a grid of ``gw`` x ``gh`` tiles, one byte per tile, non-zero =
+    dirty: runs per tile row, equal runs merged downwards."""
     open_: dict[tuple[int, int], int] = {}      # (first tile, end tile) -> first tile row of the run
     rects: list[Rect] = []
     for ty in range(gh + 1):

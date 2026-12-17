@@ -15,15 +15,18 @@ from ttywall.render.gfx.differ import Rect, dirty_rects
 P_HDR = struct.Struct("<IBBH")     # seq, flags, enc, nrect
 RECT = struct.Struct("<HHHH")
 F_END, F_KEY = 1, 2
-ENC_IDX8Z = 1
+ENC_IDX8Z, ENC_RGB565Z, ENC_XRGB8888Z = 1, 2, 3
 MAX_MESSAGE = 1 << 20              # frame size limit of the display protocol
 MAX_RAW = 900_000                  # raw pixel bytes per message: leaves room for zlib's worst case and the headers
 MAX_RECTS = 8192                   # rectangles per message: 64 KiB of table, so raw + zlib worst case + table < 1 MiB
 
 
-def g_on(w: int, h: int, scale: int, pal: bytes) -> bytes:
-    """Payload of a ``G`` frame that switches graphics on (or changes the palette; a key picture follows)."""
-    if len(pal) != 768:
+def g_on(w: int, h: int, scale: int, pal: bytes | None = None, enc: str | None = None) -> bytes:
+    """Payload of a ``G`` frame that switches graphics on (or changes the palette; a key picture follows). A
+    true-colour picture names its encoding (``enc``, no palette); an indexed one (idx8z) carries the palette."""
+    if enc is not None:
+        return json.dumps({"on": True, "w": w, "h": h, "scale": scale, "enc": enc}, separators=(",", ":")).encode()
+    if pal is None or len(pal) != 768:
         raise ValueError("palette must be 768 bytes")
     return json.dumps({"on": True, "w": w, "h": h, "scale": scale, "pal": base64.b64encode(pal).decode()},
                       separators=(",", ":")).encode()

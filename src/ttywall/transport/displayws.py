@@ -493,7 +493,12 @@ def _clean_gfx(g: Any) -> dict[str, Any] | None:
         PixelFormat.parse(fmt)
     except ValueError:
         return None
-    return {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps}
+    names = [e for e in enc if e in ("rgb565z", "xrgb8888z")]   # true colour: only the client's own format counts
+    from ttywall.render.gfx.truecolour import NAMES
+
+    names = [e for e in names if NAMES.get(e) == fmt]
+    return {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps,
+            "enc": ["idx8z", *names]}
 
 
 # health fields of an S frame: key -> (upper bound, integer?). Anything else (wrong type, NaN, out of range) is dropped.

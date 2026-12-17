@@ -53,7 +53,7 @@ class GfxPump:
     ``queued`` and ``send_frame(type, payload, check=True)``. ``make_scene(w, h, fmt)`` returns a scene."""
 
     def __init__(self, session: Any, make_scene: Callable[[int, int, str], Any], *, fps: float = 15.0,
-                 scale: int = 1, max_kbs: float = 0.0, level: int = 6, clock: Callable[[], float] = time.monotonic,
+                 scale: int = 1, max_kbs: float = 0.0, level: int = 6, tolerance: int = 8, clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time) -> None:
         from ttywall.render.gfx.encoder import PictureEncoder, g_on
 
@@ -71,7 +71,18 @@ class GfxPump:
         self.fps = self.base_fps
         self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
         self.lock = threading.Lock()
-        self._enc = PictureEncoder(level)
+        self.truecolour = bool(getattr(self.scene, "truecolour", False))
+        if self.truecolour:      # camera pictures: the client's own pixel format, tolerant differ (docs/wire.md 5.1)
+            from ttywall.render.gfx.truecolour import TrueColourEncoder, truecolour_format
+
+            name = truecolour_format(caps["fmt"])
+            if name is None or name not in caps.get("enc", ()):
+                raise ValueError("the display offers no true-colour encoding")
+            self._enc = TrueColourEncoder(caps["fmt"], tolerance)
+            self._g_enc: str | None = name
+        else:
+            self._enc = PictureEncoder(level)
+            self._g_enc = None
         self._g_on = g_on
         self.need_key = True
         self._last_img: Any = None           # the picture of the last render, to spot a scene that returned it again
@@ -189,7 +200,10 @@ class GfxPump:
                 self.need_key = True
                 return False
             w, h = self.size
-            self.session.send_frame("G", self._g_on(w, h, self.scale, pal))
+            if self._g_enc:
+                self.session.send_frame("G", self._g_on(w, h, self.scale, enc=self._g_enc))
+            else:
+                self.session.send_frame("G", self._g_on(w, h, self.scale, pal))
             self.on = True
             self.keys += 1
         if not msgs:
@@ -213,7 +227,7 @@ class GfxPump:
             if img is self._last_img and not key:
                 return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
             self._last_img = img
-            pal = self.scene.palette() if key else b""
+            pal = self.scene.palette() if key and not self.truecolour else b""
             if key:
                 self._enc.reset()
             msgs = self._enc.key(img) if key else self._enc.delta(img)

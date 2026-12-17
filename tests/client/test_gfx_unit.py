@@ -324,7 +324,7 @@ def test_settings_for_graphics(tt, tmp_path):
 
 def test_hello_of_the_graphics_object(tt, tmp_path):
     gfx, *_ = make_display(tt, tmp_path, 64, 48)
-    assert gfx.hello() == {"w": 64, "h": 48, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1, 2],
+    assert gfx.hello() == {"w": 64, "h": 48, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z", "rgb565z"], "scale": [1, 2],
                            "fps": 20.0}
 
 

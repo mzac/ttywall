@@ -1489,8 +1489,9 @@ FB_FIX = struct.Struct("@16sLIIIIHHHI")  # id, smem_start, smem_len, type, type_
 P_HDR = struct.Struct("<IBBH")           # seq, flags, enc, nrect
 P_RECT = struct.Struct("<HHHH")
 A_FRAME = struct.Struct("<IH")           # seq, milliseconds
-P_END, P_KEY, ENC_IDX8Z = 1, 2, 1
-GFX_ENCODINGS = ["idx8z"]
+P_END, P_KEY, ENC_IDX8Z, ENC_RGB565Z, ENC_XRGB8888Z = 1, 2, 1, 2, 3
+GFX_ENCODINGS = ["idx8z"]   # the true-colour name of the framebuffer's own format is added by Graphics.hello()
+TRUE_ENC = {"rgb565z": (ENC_RGB565Z, "rgb565", 2), "xrgb8888z": (ENC_XRGB8888Z, "xrgb8888", 4)}
 GFX_SCALES = [1, 2]
 
 
@@ -1571,6 +1572,35 @@ class Fb:
         for k, t in enumerate(self.tables):
             px[k::B] = raw.translate(t)
         pm = memoryview(px)
+        mm, stride = self.mm, self.stride
+        off = 0
+        for x, y, w, h in rects:
+            rowb = w * scale * B
+            base = (y * scale + oy + self.yoff) * stride + (x * scale + ox + self.xoff) * B
+            if scale == 1 and rowb == stride:
+                mm[base:base + rowb * h] = pm[off:off + rowb * h]
+                off += rowb * h
+                continue
+            for _ in range(h):
+                row = pm[off:off + rowb]
+                for _ in range(scale):
+                    mm[base:base + rowb] = row
+                    base += stride
+                off += rowb
+
+    def blit_raw(self, rects: list[tuple[int, int, int, int]], raw: bytes, scale: int = 1,
+                 ox: int = 0, oy: int = 0) -> None:
+        """``raw``: the rectangles' pixels already in the framebuffer's own format (true-colour encodings),
+        concatenated; copied row by row (scale 2 doubles each pixel horizontally and every row)."""
+        B = self.Bpp
+        if scale == 2:
+            dbl = bytearray(2 * len(raw))
+            for k in range(B):
+                col = raw[k::B]
+                dbl[k::2 * B] = col
+                dbl[B + k::2 * B] = col
+            raw = bytes(dbl)
+        pm = memoryview(raw)
         mm, stride = self.mm, self.stride
         off = 0
         for x, y, w, h in rects:
@@ -1751,6 +1781,7 @@ class Graphics:
         self.on = False        # the server said G on
         self.W = self.H = 0
         self.scale = 1
+        self.enc = ENC_IDX8Z   # encoding of the running G on (P must use the same)
         self.need_key = True   # until a key picture arrives, pictures are acknowledged and dropped
         self.r_pending = False  # the VT was not ours when a picture came: R when it is again
         self.hold = False      # a local screen (identify) is showing: no pictures
@@ -1763,7 +1794,10 @@ class Graphics:
         return self.vt.gfx
 
     def hello(self) -> dict[str, Any]:
-        return {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": GFX_ENCODINGS,
+        enc = list(GFX_ENCODINGS)
+        if sys.byteorder == "little":   # the native pixel layout goes on the wire unchanged: little-endian clients only
+            enc += [n for n, (_e, fmt, _b) in TRUE_ENC.items() if fmt == self.fb.fmt()]
+        return {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": enc,
                 "scale": GFX_SCALES, "fps": self.fps}
 
     def leave(self) -> bool:
@@ -1803,17 +1837,26 @@ class Graphics:
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (w, h, sc)) or sc not in GFX_SCALES \
                 or w < 1 or h < 1 or w * sc > self.fb.w or h * sc > self.fb.h:
             raise WireError("G: picture does not fit the framebuffer")
-        try:
-            raw = base64.b64decode(pal, validate=True) if isinstance(pal, str) else b""
-        except ValueError:
-            raw = b""
-        if len(raw) != 768:
-            raise WireError("G: palette must be 768 bytes")
+        name = g.get("enc")
+        if name is not None:
+            if name not in self.hello()["enc"] or name not in TRUE_ENC:
+                raise WireError("G: encoding was not offered")
+            enc, raw = TRUE_ENC[name][0], b""
+        else:
+            enc = ENC_IDX8Z
+            try:
+                raw = base64.b64decode(pal, validate=True) if isinstance(pal, str) else b""
+            except ValueError:
+                raw = b""
+            if len(raw) != 768:
+                raise WireError("G: palette must be 768 bytes")
         geom = (w, h, sc)
         if geom != (self.W, self.H, self.scale):
             self.need_clear = True
         self.W, self.H, self.scale = geom
-        self.fb.set_palette(raw)
+        self.enc = enc
+        if enc == ENC_IDX8Z:
+            self.fb.set_palette(raw)
         self.on = True
         self.need_key = True  # a key picture always follows G on
 
@@ -1828,8 +1871,9 @@ class Graphics:
         if len(payload) < P_HDR.size:
             raise WireError("short P frame")
         seq, flags, enc, n = P_HDR.unpack_from(payload)
-        if enc != ENC_IDX8Z:
+        if enc != self.enc:
             raise WireError("P: unknown encoding")
+        bpp = 1 if enc == ENC_IDX8Z else self.fb.Bpp
         head = P_HDR.size + n * P_RECT.size
         if len(payload) < head:
             raise WireError("short P frame")
@@ -1845,8 +1889,8 @@ class Graphics:
             raise WireError("P: bad rectangle list")
         d = zlib.decompressobj()
         try:
-            raw = d.decompress(memoryview(payload)[head:], total)
-            ok = len(raw) == total and not d.unconsumed_tail and d.eof and not d.unused_data
+            raw = d.decompress(memoryview(payload)[head:], total * bpp)
+            ok = len(raw) == total * bpp and not d.unconsumed_tail and d.eof and not d.unused_data
         except zlib.error:
             ok = False
         if not ok:
@@ -1863,8 +1907,8 @@ class Graphics:
                     self.vt.enter()
                 if key:
                     self.need_key = False
-                self.fb.blit(rects, raw, self.scale, (self.fb.w - W * self.scale) // 2,
-                             (self.fb.h - H * self.scale) // 2)
+                (self.fb.blit if enc == ENC_IDX8Z else self.fb.blit_raw)(
+                    rects, raw, self.scale, (self.fb.w - W * self.scale) // 2, (self.fb.h - H * self.scale) // 2)
                 self.frames += 1
         elif screen_on and not self.hold:
             self.need_key, self.r_pending = True, True  # another VT is on screen: R when ours is back

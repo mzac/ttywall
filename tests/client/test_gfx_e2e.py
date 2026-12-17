@@ -114,7 +114,8 @@ async def test_graphics_page_end_to_end(srv, term, tt, tmp_path, hubs):
     hub = hubs[0]
     try:
         sess = hub.sessions[next(iter(hub.sessions))]
-        assert sess.gfx == {"w": W, "h": H, "bpp": 16, "fmt": "rgb565", "scale": [1, 2], "fps": 20.0}
+        assert sess.gfx == {"w": W, "h": H, "bpp": 16, "fmt": "rgb565", "scale": [1, 2], "fps": 20.0,
+                        "enc": ["idx8z", "rgb565z"]}
         assert "gfx" in sess.caps and sess.hello["gfx"]["fmt"] == "rgb565"
         did = sess.row.id
         await screen.wait("TTYWALL", 15)                                   # text first: the dashboard

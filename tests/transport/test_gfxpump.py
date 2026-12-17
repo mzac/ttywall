@@ -268,7 +268,10 @@ GOOD = {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z"], "sca
 
 
 def test_clean_gfx_accepts_the_capability_and_rejects_the_rest():
-    assert _clean_gfx(GOOD) == {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "scale": [1, 2], "fps": 20.0}
+    assert _clean_gfx(GOOD) == {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "scale": [1, 2], "fps": 20.0,
+                              "enc": ["idx8z"]}
+    assert _clean_gfx({**GOOD, "enc": ["idx8z", "rgb565z", "xrgb8888z"]})["enc"] == ["idx8z", "rgb565z"]
+    assert _clean_gfx({**GOOD, "fmt": "xrgb8888", "bpp": 32, "enc": ["idx8z", "rgb565z"]})["enc"] == ["idx8z"]
     assert _clean_gfx({**GOOD, "fmt": "32:16/8,8/8,0/8"})["fmt"] == "32:16/8,8/8,0/8"
     assert _clean_gfx({**GOOD, "scale": [2, 7, "x", 1]})["scale"] == [1, 2]
     assert _clean_gfx({**GOOD, "fps": 5000})["fps"] == 20.0
