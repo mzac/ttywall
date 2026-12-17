@@ -1075,17 +1075,20 @@
       });
       return doc;
     }
+    var previewSeq = 0;
     function schedulePreview() { if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
     function preview() {
       var doc;
       try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
       var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null;
+      var seq = ++previewSeq;
       api('POST', 'pages/preview', body).then(function (d) {
+        if (seq !== previewSeq) return;  // an answer to an older layout: a newer request is on its way (no stale boxes)
         pvCols = d.cols; pvRows = d.rows;
         $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
         drawRuns($('preview'), d.lines, d.palette);
         fit(); syncOverlay();
-      }, function (e) { $('prev-info').textContent = visible(e.message); });
+      }, function (e) { if (seq === previewSeq) $('prev-info').textContent = visible(e.message); });
     }
     // the preview takes the room there is: the biggest font that keeps the whole page inside the box (no scroll bars)
     function fit() {
@@ -1188,6 +1191,20 @@
       var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
       var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       api('PUT', 'pages/' + encodeURIComponent(id), doc).then(reload, err);
+    });
+    // Apply: save and keep editing (the dialog stays open; the page list behind it is brought up to date)
+    $('page-apply').addEventListener('click', function () {
+      clearErr();
+      var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
+      var doc; try { doc = collectPage(); } catch (e) { return err(e); }
+      var b = $('page-apply'); b.disabled = true;
+      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(function () {
+        b.disabled = false; $('page-id').disabled = true;  // saved: from now on this is an existing page
+        var o = layout.pages.filter(function (x) { return x.id === id; })[0];
+        if (o) o.doc = doc; else layout.pages.push({ id: id, doc: doc, locked: false, origin: 'ui' });
+        renderPageList(); M.rebase($('page-box'));
+        say('saved ' + new Date().toLocaleTimeString() + ': the displays show it now');
+      }, function (e) { b.disabled = false; err(e); });
     });
     renderDashList(); renderPageList();
   }

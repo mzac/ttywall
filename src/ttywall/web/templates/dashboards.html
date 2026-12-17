@@ -73,16 +73,17 @@
 <div class="pe-side">
 <p class="actions"><label>Name <input id="page-id" type="text" maxlength="40" size="20" aria-label="page name"></label>
 <label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label></p>
-<p class="actions"><label>Grid columns <input id="page-cols" type="number" min="1" max="60" step="1" aria-label="grid columns"></label>
-<label>Grid rows <input id="page-rows" type="number" min="1" max="60" step="1" aria-label="grid rows"></label></p>
 <h3>Boxes</h3>
 <p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc or a click on an empty spot deselects. The tools are under the preview.</p>
 <details id="pe-adv"><summary>Advanced</summary>
+<p class="dim pe-help">The page is a grid of cells; boxes snap to it. More cells = finer positions.</p>
+<p class="actions"><label>Grid columns <input id="page-cols" type="number" min="1" max="60" step="1" aria-label="grid columns"></label>
+<label>Grid rows <input id="page-rows" type="number" min="1" max="60" step="1" aria-label="grid rows"></label></p>
 <p class="actions"><label>Needs at least (columns) <input id="page-mincols" type="number" min="0" step="1" aria-label="minimum columns"></label>
 <label>(rows) <input id="page-minrows" type="number" min="0" step="1" aria-label="minimum rows"></label></p>
 <table class="form" id="page-boxes"><thead><tr><th>Widget</th><th>x</th><th>y</th><th>width</th><th>height</th><th>Title</th><th>Options (JSON)</th><th></th></tr></thead><tbody></tbody></table>
 </details>
-<p class="pe-save"><button type="submit" class="cfg">Save page</button> <button type="button" id="page-cancel">Cancel</button></p>
+<p class="pe-save"><button type="button" id="page-apply" class="cfg" title="save and keep editing">Apply</button> <button type="submit" class="cfg" title="save and close">Save and close</button> <button type="button" id="page-cancel">Close</button></p>
 </div>
 </div>
 </form>
