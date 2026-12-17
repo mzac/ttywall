@@ -1493,6 +1493,10 @@ P_END, P_KEY, ENC_IDX8Z, ENC_RGB565Z, ENC_XRGB8888Z = 1, 2, 1, 2, 3
 GFX_ENCODINGS = ["idx8z"]   # the true-colour name of the framebuffer's own format is added by Graphics.hello()
 TRUE_ENC = {"rgb565z": (ENC_RGB565Z, "rgb565", 2), "xrgb8888z": (ENC_XRGB8888Z, "xrgb8888", 4)}
 GFX_SCALES = [1, 2]
+KDFONTOP, KD_FONT_OP_GET = 0x4B72, 1        # pixel boxes (docs/wire.md 5.5): the size of a character cell
+FONT_OP = struct.Struct("IIIIIP")           # struct console_font_op: op, flags, width, height, charcount, data
+FBCON_ROTATE = "/sys/class/graphics/fbcon/rotate"
+MAX_LAYER_BOXES = 16
 
 
 class Fb:
@@ -1772,6 +1776,60 @@ class Guard:
             pass
 
 
+class Layer:
+    """Pixel boxes over the text console (docs/wire.md 5.5): the VT stays in KD_TEXT and the kernel draws the text; the
+    pixels of the boxes live in a SHADOW (a framebuffer-sized buffer, row after row, no stride) and are written to the
+    framebuffer too while drawing is allowed. ``reblit`` copies every box from the shadow again: it is called after
+    every ``D`` frame, so text can never stay on top of a box."""
+
+    def __init__(self, fb: Fb, boxes: list[tuple[int, int, int, int]], cell: tuple[int, int]) -> None:
+        self.fb, self.boxes, self.cell = fb, boxes, cell
+        self.shadow: bytearray | None = None   # allocated by the first key picture, dropped when the layer ends
+
+    @property
+    def valid(self) -> bool:
+        return self.shadow is not None
+
+    def drop(self) -> None:
+        self.shadow = None
+
+    def contains(self, x: int, y: int, w: int, h: int) -> bool:
+        return any(x >= bx and y >= by and x + w <= bx + bw and y + h <= by + bh for bx, by, bw, bh in self.boxes)
+
+    def put(self, rects: list[tuple[int, int, int, int]], raw: bytes, draw: bool) -> None:
+        """``raw``: the rectangles' pixels in the framebuffer's format, concatenated. Always into the shadow, into the
+        framebuffer only when ``draw``."""
+        fb, B = self.fb, self.fb.Bpp
+        if self.shadow is None:
+            self.shadow = bytearray(fb.w * fb.h * B)
+        sh, srow = self.shadow, fb.w * B
+        mv, mm, stride = memoryview(raw), fb.mm, fb.stride
+        off = 0
+        for x, y, w, h in rects:
+            rowb = w * B
+            for r in range(h):
+                row = mv[off:off + rowb]
+                a = (y + r) * srow + x * B
+                sh[a:a + rowb] = row
+                if draw:
+                    base = (y + r + fb.yoff) * stride + (x + fb.xoff) * B
+                    mm[base:base + rowb] = row
+                off += rowb
+
+    def reblit(self) -> None:
+        sh = self.shadow
+        if sh is None:
+            return
+        fb, B = self.fb, self.fb.Bpp
+        srow, mv, mm, stride = fb.w * B, memoryview(sh), fb.mm, fb.stride
+        for x, y, w, h in self.boxes:
+            rowb = w * B
+            for r in range(y, y + h):
+                a = r * srow + x * B
+                base = (r + fb.yoff) * stride + (x + fb.xoff) * B
+                mm[base:base + rowb] = mv[a:a + rowb]
+
+
 class Graphics:
     """The display side of a graphics page (docs/wire.md section 5): validates ``G`` and ``P``, owns the mode of
     the VT. Pixels are only ever drawn between a key picture and the next time the client left graphics."""
@@ -1788,23 +1846,74 @@ class Graphics:
         self.frames = 0
         self.error = ""
         self.guard: Guard | None = None
+        self.layer: Layer | None = None   # pixel boxes over the text console (G with "layer"); the VT stays in KD_TEXT
+        self.ignoring = False  # a layer G that did not fit this client (font race): its P frames are acked and dropped
+        self.resync = False    # set when a G was ignored: the client sends S and R
+        self.cell_fn: Callable[[], "tuple[int, int] | None"] | None = None   # replaces the KDFONTOP query in tests
+        self.rotate_path = FBCON_ROTATE
 
     @property
     def drawing(self) -> bool:
         return self.vt.gfx
 
-    def hello(self) -> dict[str, Any]:
+    def cell_size(self) -> "tuple[int, int] | None":
+        """Pixels per character cell of the console font (``KDFONTOP`` get, no data), None when not known."""
+        if self.cell_fn is not None:
+            return self.cell_fn()
+        try:
+            buf = bytearray(FONT_OP.pack(KD_FONT_OP_GET, 0, 0, 0, 0, 0))
+            self.vt._ioctl(self.vt.fd, KDFONTOP, buf)
+            _op, _fl, cw, ch, _n, _p = FONT_OP.unpack(bytes(buf))
+        except Exception:  # noqa: BLE001 OSError, a fake in tests: no cell size, no layer
+            return None
+        return (cw, ch) if 4 <= cw <= 64 and 4 <= ch <= 64 else None
+
+    def layer_cell(self, cols: int, rows: int) -> "tuple[int, int] | None":
+        """The cell size when pixel boxes are possible now: a true-colour encoding, the text grid fits the
+        framebuffer (fbcon puts cell (0,0) at pixel (0,0)) and the console is not rotated."""
+        if sys.byteorder != "little" or not any(fmt == self.fb.fmt() for _e, fmt, _b in TRUE_ENC.values()):
+            return None
+        c = self.cell_size()
+        if c is None or cols * c[0] > self.fb.w or rows * c[1] > self.fb.h or cols < 1 or rows < 1:
+            return None
+        try:
+            with open(self.rotate_path, encoding="ascii") as fh:
+                if fh.read().strip() not in ("0", ""):
+                    return None
+        except OSError:
+            pass            # no such file: not rotated
+        return c
+
+    def reblit(self, screen_on: bool = True) -> None:
+        """Pixel boxes again over the text that was just written (after a ``D`` frame, on VT acquire)."""
+        if self.layer is not None and self.layer.valid and screen_on and not self.hold and self.vt.is_active():
+            self.layer.reblit()
+
+    def end_session(self) -> None:
+        self.on = self.r_pending = False
+        self.layer, self.ignoring, self.resync = None, False, False
+
+    def hello(self, cols: int = 0, rows: int = 0) -> dict[str, Any]:
         enc = list(GFX_ENCODINGS)
         if sys.byteorder == "little":   # the native pixel layout goes on the wire unchanged: little-endian clients only
             enc += [n for n, (_e, fmt, _b) in TRUE_ENC.items() if fmt == self.fb.fmt()]
-        return {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": enc,
-                "scale": GFX_SCALES, "fps": self.fps}
+        h = {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": enc,
+             "scale": GFX_SCALES, "fps": self.fps}
+        cell = self.layer_cell(cols, rows) if cols and rows else None
+        if cell is not None:
+            h["cell"], h["layer"] = list(cell), 1
+        return h
 
     def leave(self) -> bool:
-        """Back to text mode (the kernel shows the VT's text buffer at once). True when graphics was on."""
+        """Back to text mode (the kernel shows the VT's text buffer at once). True when graphics was on (pixels of a
+        full-screen picture or of a layer). The layer's shadow is dropped: the server repaints the text and sends a
+        key picture (rule 6 of docs/wire.md 5.5)."""
         was = self.vt.gfx
         if was:
             self.vt.restore()
+        if self.layer is not None:
+            was = was or self.layer.valid
+            self.layer.drop()
         self.need_key = True
         return was
 
@@ -1831,8 +1940,14 @@ class Graphics:
             raise WireError("bad G frame")
         if g.get("on") is not True:
             self.leave()
-            self.on = False
+            self.on, self.layer, self.ignoring = False, None, False
             return
+        if g.get("layer") is not None:
+            if g["layer"] is not True:
+                raise WireError("bad G frame")
+            self.on_g_layer(g)
+            return
+        self.layer, self.ignoring = None, False   # a full-screen picture ends a layer
         w, h, sc, pal = g.get("w"), g.get("h"), g.get("scale", 1), g.get("pal")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (w, h, sc)) or sc not in GFX_SCALES \
                 or w < 1 or h < 1 or w * sc > self.fb.w or h * sc > self.fb.h:
@@ -1862,6 +1977,44 @@ class Graphics:
 
     need_clear = True
 
+    def on_g_layer(self, g: dict[str, Any]) -> None:
+        """``G`` with ``layer``: validated against what the client offered; a ``cell`` that is not the client's current
+        one (the console font changed meanwhile) is no error: the frame is ignored, ``resync`` asks for S and R."""
+        w, h, sc, name = g.get("w"), g.get("h"), g.get("scale", 1), g.get("enc")
+        cell, boxes = g.get("cell"), g.get("boxes")
+        ints = lambda *v: all(isinstance(x, int) and not isinstance(x, bool) for x in v)  # noqa: E731
+        if not ints(w, h, sc) or (w, h, sc) != (self.fb.w, self.fb.h, 1):
+            raise WireError("G: a layer is as large as the framebuffer, scale 1")
+        if not isinstance(name, str) or name not in self.hello()["enc"] or name not in TRUE_ENC:
+            raise WireError("G: encoding was not offered")
+        if not (isinstance(cell, list) and len(cell) == 2 and ints(*cell)):
+            raise WireError("G: bad cell size")
+        if not (isinstance(boxes, list) and 1 <= len(boxes) <= MAX_LAYER_BOXES):
+            raise WireError("G: bad box list")
+        bl = []
+        for b in boxes:
+            if not (isinstance(b, list) and len(b) == 4 and ints(*b)):
+                raise WireError("G: bad box")
+            x, y, bw, bh = b
+            if x < 0 or y < 0 or bw < 1 or bh < 1 or x + bw > w or y + bh > h:
+                raise WireError("G: box outside the picture")
+            bl.append((x, y, bw, bh))
+        mine = self.cell_size()
+        if mine is None or tuple(cell) != tuple(mine):
+            self.leave()
+            self.layer, self.ignoring, self.resync, self.on = None, True, True, True
+            return
+        if self.vt.gfx:
+            self.vt.restore()   # the kernel draws the text again
+        if self.layer is not None and self.layer.boxes == bl and self.layer.cell == tuple(cell):
+            pass                # the same boxes: the shadow stays, the key picture that follows refreshes it
+        else:
+            self.layer = Layer(self.fb, bl, tuple(cell))
+        self.enc = TRUE_ENC[name][0]
+        self.W, self.H, self.scale = w, h, 1
+        self.on, self.ignoring = True, False
+        self.need_key = True
+
     def on_p(self, payload: bytes, screen_on: bool = True) -> bytes | None:
         """One ``P`` message. Returns the ``A`` payload to send (the last message of a picture), else None.
         Raises WireError for anything malformed; OSError when the framebuffer cannot be written."""
@@ -1871,6 +2024,8 @@ class Graphics:
         if len(payload) < P_HDR.size:
             raise WireError("short P frame")
         seq, flags, enc, n = P_HDR.unpack_from(payload)
+        if self.ignoring:        # a layer that did not fit (font race): pictures are acknowledged, nothing is drawn
+            return A_FRAME.pack(seq, 0) if flags & P_END else None
         if enc != self.enc:
             raise WireError("P: unknown encoding")
         bpp = 1 if enc == ENC_IDX8Z else self.fb.Bpp
@@ -1896,7 +2051,18 @@ class Graphics:
         if not ok:
             raise WireError("P: pixel data does not match the rectangles")
         key = bool(flags & P_KEY)
-        if screen_on and not self.hold and self.vt.is_active():
+        if self.layer is not None:
+            if not all(self.layer.contains(*r) for r in rects):
+                raise WireError("P: rectangle outside the boxes")
+            if not (self.need_key and not key):         # a delta before the key picture is dropped
+                if key:
+                    self.need_key = False
+                allowed = screen_on and not self.hold and self.vt.is_active()
+                self.layer.put(rects, raw, allowed)
+                self.frames += 1
+                if screen_on and not self.hold and not allowed:
+                    self.r_pending = True               # another VT is on screen: R when ours is back
+        elif screen_on and not self.hold and self.vt.is_active():
             if self.need_key and not key:
                 pass  # a delta after we left graphics (or before the key picture): dropped
             else:
@@ -2032,7 +2198,7 @@ class Client:
             h["glyphs"] = "blocks" if self.blocks else "basic"
             if self.gfx is not None:
                 h["caps"].append("gfx")
-                h["gfx"] = self.gfx.hello()
+                h["gfx"] = self.gfx.hello(self.cols, self.rows)
             elif self.gfx_error:
                 h["gfx_error"] = self.gfx_error
         elif self.creds.api_key:
@@ -2054,6 +2220,9 @@ class Client:
             st["glyphs"] = "blocks" if self.blocks else "basic"
         if self.gfx is not None:
             st["gfx"] = self.gfx.drawing
+            cell = self.gfx.layer_cell(self.cols, self.rows)   # changes with the console font (docs/wire.md 5.5)
+            if cell is not None:
+                st["cell"] = list(cell)
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
         if self.blank_method_used:
@@ -2305,6 +2474,10 @@ class Client:
             return
         if gfx.drawing != was:
             self._status_now.set()
+        if gfx.resync:      # a layer G for another font than ours: say what we have now, ask for the picture again
+            gfx.resync = False
+            self._status_now.set()
+            await self._send(encode_frame("R"))
         if gfx.poll(self.screen_on):
             await self._send(encode_frame("R"))
 
@@ -2355,7 +2528,7 @@ class Client:
         self.connections += 1
         self.keys_send = frozenset()  # a new stream starts with keys off until the server asks
         if self.gfx is not None:
-            self.gfx.on = self.gfx.r_pending = False  # a new stream starts in text; the server sends G on
+            self.gfx.end_session()  # a new stream starts in text; the server sends G on
         wd = FrameWatchdog(self.frame_timeout, self._clock)
         queue: asyncio.Queue = asyncio.Queue()
         reader = asyncio.ensure_future(self._reader(ws, queue))
@@ -2451,6 +2624,8 @@ class Client:
             self._session_ctrl = True
             if self.screen_on:
                 await self.tty.write(payload)
+                if self.gfx is not None:
+                    self.gfx.reblit(self.screen_on)     # pixel boxes over the text that was just written
         elif ftype == b"C":
             self._session_ctrl = True
             await self.handle_control(payload)
@@ -2764,11 +2939,16 @@ class Client:
         """Another VT is about to be shown: text mode now (the kernel then switches), a key picture when we are back."""
         g = self.gfx
         if g is not None:
+            if g.layer is not None:     # a layer stays in KD_TEXT and keeps its shadow; nothing to give back
+                g.r_pending = True
+                return
             self.leave_graphics()
             if g.on:
                 g.r_pending = True
 
     def _vt_acquire(self) -> None:
+        if self.gfx is not None:
+            self.gfx.reblit(self.screen_on)  # the kernel has redrawn the text; the boxes go on top again
         self._status_now.set()  # the session loop polls: R is sent and a key picture follows
 
     async def shutdown(self) -> None:
