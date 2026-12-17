@@ -111,7 +111,18 @@ async def test_states_from_the_first_read_hard_soft_ack_and_downtime(ic):
         assert "free space: 3 GB" in k[f"service/{NAS}!disk /volume1"].detail
         assert k[f"host/{CORE}"].since == pytest.approx(time.time(), abs=60)
         assert k[f"service/{WEB}!load"].labels == {"host": WEB, "kind": "service", "service": "load"}
-        assert r.h.last.facts["problems_hosts"] == 1 and r.h.last.facts["hosts_down"] == 2
+        assert r.h.last.facts["problems_hosts"] == 1 and r.h.last.facts["hosts_down"] == 1  # the soft one is not counted
+        assert r.h.last.facts["soft"] == 1
+        # one way of counting: the summary, the box tag and the list agree (hard states only)
+        f = r.h.last.facts
+        assert f["services_critical"] == 1 and f["services_warning"] == 1 and f["services_unknown"] == 1
+        problems = [i for i in r.h.last.items if i.severity >= Severity.WARN]
+        assert len(problems) == f["problems_hosts"] + f["problems_services"] == 4
+        assert f["acked"] == 2  # the host in downtime and the acknowledged warning
+        from tests.plugins.harness import render
+        from ttywall.render.term import LINUX
+        out = render(IcingaPlugin.widgets["summary"]({}), view_of(r.h.last), 70, 6, LINUX)
+        assert "soft" in out and "1 retrying" in out and "(2 acknowledged)" in out
 
 
 async def test_events_make_problems_appear_and_clear_quickly(ic):

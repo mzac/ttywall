@@ -82,7 +82,7 @@ shows the age of the picture, and the stream reconnects with back-off); a failin
 
 | Widget | Shows | Options |
 |---|---|---|
-| `summary` | Hosts up/down, services by state, number of problems. | none |
+| `summary` | Hosts up/down, services by state, number of problems (and how many are acknowledged), and `soft N retrying` when there are soft states. **Only hard states count** (down, warning, critical, unknown); a soft state is Icinga still retrying, so it is not a problem, not in the box tag and not in the alert list unless `soft: true`. The counts, the tag and the list use the same objects. | none |
 | `alerts` | Non-OK hosts and services, unacknowledged first, with age and check output. | `max`, `soft` (also show soft states) |
 | `problems` | This source's problem list. | `max` |
 

@@ -274,8 +274,26 @@ class IcingaPlugin(Plugin):
             items.append(Item(o.key, title, level, detail[:90], since=o.since or None,
                               upstream_ack=o.ack or o.downtimes > 0, labels=labels))
         facts: dict[str, Any] = {k.removeprefix("num_"): int(v) for k, v in self.cib.items()}
-        facts["problems_hosts"] = sum(1 for o in self.objs.values() if o.service is None and o.hard)
-        facts["problems_services"] = sum(1 for o in self.objs.values() if o.service is not None and o.hard)
+        # One way of counting everywhere (the summary, the box tag and the list): only HARD states count as down,
+        # warning, critical or unknown; a soft state (Icinga is still retrying) is not a problem yet and is counted
+        # apart as ``soft`` (the list shows it with severity "soft" only when asked to).
+        hard = [o for o in self.objs.values() if o.hard]
+        hosts = [o for o in hard if o.service is None and o.state]
+        svc = [o for o in hard if o.service is not None]
+        total_h = facts.get("hosts_up", 0) + facts.get("hosts_down", 0)
+        total_s = sum(facts.get(f"services_{k}", 0) for k in ("ok", "warning", "critical", "unknown"))
+        by = {k: sum(1 for o in svc if o.state == n) for k, n in (("warning", 1), ("critical", 2))}
+        by["unknown"] = sum(1 for o in svc if o.state not in (1, 2))
+        if total_h:
+            facts["hosts_down"], facts["hosts_up"] = len(hosts), max(0, total_h - len(hosts))
+        if total_s:
+            for k, n in by.items():
+                facts[f"services_{k}"] = n
+            facts["services_ok"] = max(0, total_s - sum(by.values()))
+        facts["problems_hosts"] = len(hosts)
+        facts["problems_services"] = len(svc)
+        facts["soft"] = sum(1 for o in self.objs.values() if not o.hard)
+        facts["acked"] = sum(1 for o in hard if o.ack or o.downtimes > 0)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def run(self, ctx: Context) -> None:
@@ -360,7 +378,9 @@ class IcingaPlugin(Plugin):
 
 
 class SummaryWidget:
-    """Hosts up/down, services by state."""
+    """Hosts up/down, services by state, open problems. Only hard states count (a soft state is Icinga still
+    retrying: it is shown as ``soft N`` and is not a problem); the problem count and the box tag count the same
+    objects as the alert list."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
@@ -376,9 +396,12 @@ class SummaryWidget:
             ("services", f"{f['services_ok']} ok  {f['services_warning']} warn  {f['services_critical']} crit  "
                          f"{f['services_unknown']} unkn",
              C_RED if f["services_critical"] else C_YELLOW if f["services_warning"] or f["services_unknown"] else C_GREEN),
-            ("problems", f"{len(view.problems)}" + (f"  ({crit} critical, unacknowledged)" if crit else "") if view.problems else "none",
+            ("problems", f"{len(view.problems)}" + (f"  ({crit} critical, unacknowledged)" if crit else "")
+             + (f"  ({f['acked']} acknowledged)" if f.get("acked") else "") if view.problems else "none",
              C_RED if crit else C_YELLOW if view.problems else C_GREEN),
         ]
+        if f.get("soft"):
+            lines.append(("soft", f"{f['soft']} retrying (not counted)", C_DIM))
         kw = max(len(a) for a, _, _ in lines)
         for y, (a, b, fg) in enumerate(lines[: canvas.h]):
             canvas.text_ellipsis(0, y, a, kw, C_DIM)
