@@ -191,6 +191,30 @@ Options: `range` (number or `auto`), `rings` (count; default round steps), `labe
 `max_labels`, `trails`, `lead` (minutes, 0 = no leader), `hide_ground`, `list` (`auto`: the flight list on the right
 inside the box when it is at least 110 wide and 20 high; `right`; `off`).
 
+### Graphics radar (optional, D26)
+
+On a display whose mode is `graphics` (Displays > Settings; text is the default) and whose client has a framebuffer,
+a page with a `graphics` option shows the same scope as pixels: a PPI scope with a rotating beam, phosphor afterglow,
+blips that jump once per sweep, data blocks that stay readable, a flight list panel, and an alert border and counts in
+the header. Every other viewer (browser view, text mirror, a display in text mode) shows the page's text layout, so the
+page keeps its boxes.
+
+```yaml
+pages:
+  radar-full:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: sky.radar, at: [0, 0, 12, 12], options: {range: auto, rings: 4, labels: full, list: right}}
+    graphics: {scene: radar, source: sky, period: 10, phosphor: p7}     # p7 | green | amber
+```
+
+Options of `graphics`: `scene` (`radar`), `source` (the adsb source id; default the first `adsb` source), `period`
+(seconds per sweep, 5 to 12; default 10), `range` (`auto` or kilometres), `phosphor` (`p7`, `green`, `amber`),
+`clutter` (faint ground clutter, default off), `labels` (default on), `ground` (show aircraft on the ground, default
+on). Emergency squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
+sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
+(docs/display-device.md, "Graphics mode").
+
 Bandwidth: every poll that changes the data repaints the scope; with 40 aircraft the differ sends roughly 1 kB per
 update, so the 2 s default interval is the frame rate and a radar page is the busiest page ttywall has, still trivial on
 a LAN.

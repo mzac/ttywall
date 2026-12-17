@@ -41,6 +41,12 @@ real cluster is still open everywhere):
 - M12 backup and restore: `settings/backup.py`, `web/api_backup.py` (Settings > Backup), `ttywall backup
   create|list|restore` (`backup_cli.py`); store writes stay on one locked connection (the 16.1 writer thread is
   deliberately not built, docs/INTERFACES.md 13.1).
+- D26 graphics pages (option per display, text is the default and the fallback; docs/architecture.md D26,
+  docs/display-device.md "Graphics mode", docs/wire.md section 5): `render/gfx/` (radar scene, tile differ, idx8z encoder;
+  Pillow is a server dependency imported lazily, bundled DejaVu Sans Mono), `transport/gfxpump.py` (window of one picture,
+  fps and bandwidth caps), client `Fb`/`Vt`/`Graphics` in `client/ttywall-tty`, display setting `mode`/`fps`/`bandwidth`
+  + MQTT select + web command, page option `graphics`, metrics `ttywall_gfx_*`. The text mirror shows the page's text version
+  (`Viewer.mirror_grid`). Not yet run on real hardware.
 - S1 + S2 source plugins: `homeassistant`, `kubernetes`, `icinga`, `unifi`, `librenms`, `tailscale`, `talos`
   (docs/plugins/<name>.md; `talos` runs `talosctl` with a fixed read allow-list), `examples/plugin-template/`,
   `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`; a plugin's `config_schema` holds only its own options (the

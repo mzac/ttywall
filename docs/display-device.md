@@ -73,6 +73,41 @@ It never changes `sshd` and never opens a port.
 | `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
 | `framebuffer` | `/dev/fb0` | Framebuffer device |
 
+## Graphics mode (optional)
+
+Text is the default and the fallback; graphics is an option you switch on per display. A display whose mode is `graphics`
+shows a page that has a `graphics` option (the ADS-B radar scope is the first) as pixels: the server draws the picture
+with Pillow and streams the changed rectangles, the client copies them into `/dev/fb0`. Everything else (browser view,
+text mirror, a display without a framebuffer, a server without Pillow) shows the page's text layout. There is no X11,
+Wayland or browser on the device, and the server never runs anything on it.
+
+Requirements on the device: `/dev/fb0` writable by the service user (group `video`, which the installer sets up), a
+16, 24 or 32 bits per pixel true-colour framebuffer, and `graphics = auto` in `client.conf` (the default). On a Raspberry
+Pi with KMS the framebuffer is the console's. `journalctl -u ttywall-display` and the Displays page say why a device did
+not offer graphics (`gfx_error`). The mode is set in Displays > Settings (with `fps` and the bandwidth cap), by the MQTT
+select "Display mode", or for now only in Displays > Settings > "Right now" (the override goes back to the setting).
+
+The console is only in graphics while a graphics page is shown. On a page change the server first sends the next text
+page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
+returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted.
+
+**Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
+fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
+page costs next to nothing). Limits per display (Displays > Settings, or `fps` and `bandwidth` in `displays.<id>`):
+
+| Setting | Default | Range | Effect |
+|---|---|---|---|
+| `mode` | `text` | `text`, `graphics` | `graphics` only with a client that offered a framebuffer |
+| `fps` | 15 | 5 to 20 | Ceiling for pictures per second (the client's `graphics_fps` is a second ceiling) |
+| `bandwidth` | 500 | 50 and up (kB/s) | Pictures are skipped while the cap is spent; the cost is a lower frame rate, never a queue |
+
+The server also lowers the rate by itself when a picture takes too long to render or the client acknowledges slowly
+(down to 5 fps) and recovers slowly. `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
+`ttywall_gfx_bytes_total`, `ttywall_gfx_render_seconds_total` and `ttywall_gfx_active` per display; the Displays page
+shows the live numbers. Rendering uses at most one core of the server (a worker thread shared by all displays), about
+10 to 15 ms per 1080p picture on a desktop CPU, and several times that on a Raspberry Pi: a server on a Pi 4 should
+use a lower `fps` or a smaller picture.
+
 ## Screen power
 
 `blank_method = auto` tries, in order, the console ioctl behind `setterm --blank force`, the `setterm` binary, the framebuffer

@@ -12,6 +12,14 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   Terminating, restart threshold) with namespace filters. CPU/memory come from `metrics.k8s.io` and disk/network/uptime from the kubelet
   summary (`nodes/proxy` get, opt-in: source option `kubelet_stats` and chart value `rbac.kubeletStats`, both off by default, because
   that permission reaches the whole kubelet API, exec included); a 403/404 hides the columns and the widget says what is missing.
+- Graphics pages (D26, #137, #103), an option per display, never the default: a display set to mode `graphics` whose client
+  has a framebuffer shows a page with a `graphics` option as pixels (first: the ADS-B radar scope with beam, phosphor
+  afterglow and data blocks), streamed by the server as changed rectangles (wire frames `G`, `P`, `A`; docs/wire.md
+  section 5) and copied into `/dev/fb0` by the stdlib-only client. Text stays the default and the fallback (browser view,
+  text mirror, pty viewer, displays without a framebuffer, a server without Pillow). Per display: mode, fps (default 15)
+  and a bandwidth cap (default 500 kB/s; about 38 GB a day at 15 fps while the radar shows); MQTT select "Display mode";
+  metrics `ttywall_gfx_*`. Pillow becomes a server dependency (imported lazily) and DejaVu Sans Mono is bundled with its
+  licence. Page changes paint the next text page first and then leave graphics, so there is no black frame.
 - Source plugin `adsb` (#103, steps 1 and 2 in progress): aircraft from a local readsb/dump1090-fa/tar1090 `aircraft.json` as facts (no
   latitude or longitude is ever published: positions become km east/north of the receiver on arrival), `list` and `stats` widgets,
   receiver and FR24 feeder health, emergency squawks (warn by default). `render/raster.py` `PixelCanvas`: vector drawing

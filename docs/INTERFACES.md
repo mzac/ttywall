@@ -227,7 +227,9 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
   mode (calls the same internals). Persist with `store.set_display_state`.
 - Heartbeat `H` every 2 s to display streams: `DisplaySession` owns it (the registry does not).
 - Metrics (names): `ttywall_viewers` (gauge), `ttywall_render_seconds`
-  (histogram), `ttywall_tx_bytes_total{display}`, `ttywall_full_repaints_total{display}`.
+  (histogram), `ttywall_tx_bytes_total{display}`, `ttywall_full_repaints_total{display}`; graphics (D26): `ttywall_gfx_frames_total{display}`,
+  `ttywall_gfx_skipped_total{display}`, `ttywall_gfx_bytes_total{display}`, `ttywall_gfx_render_seconds_total{display}`,
+  `ttywall_gfx_active{display}`.
 
 ## 6. transport/sshd.py (optional pty viewer)
 
@@ -243,6 +245,20 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
   shell without a pty.
 - pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges.
 - Non-blocking sends: a write buffer over 256 kB drops the viewer.
+
+## 6-gfx-pages. Graphics pages (D26, step 3: `transport/viewers.py`)
+
+- `DisplayConfig.mode` (`text` default | `graphics`), `fps` (5-20, 15), `bandwidth` (kB/s, 500); the page option
+  `pages.<name>.graphics: {scene: radar, source, period, range, phosphor, clutter, labels, ground}`;
+  `core.dashboards.effective_mode(config, state, display)` (override > display setting) and `page_graphics(config, page)`.
+- Override: `Controller.set_mode(display, "text"|"graphics"|None)` (display state `mode`; MQTT select `mode`, web command
+  `mode`). Settings: `PUT /api/v1/displays/<id>/assignment` accepts `mode`, `fps`, `bandwidth`; `GET displays/<id>` has
+  `mode`, `fps`, `bandwidth`, `effective.mode` and `graphics: {capable, size, format, error, server_can, active, stats}`.
+- `Viewer.gfx`, `gfx_start`, `gfx_stop` (set by `DisplaySession`), `gfx_pump`, `mirror_grid`. `ViewerRegistry.graphics_spec(v)`
+  says when a page is drawn as pixels (mode graphics, page option, client capability, Pillow, source present); the render pass
+  then sends no text, keeps the page's text version in `mirror_grid` (text mirror, never sent), feeds the scene
+  (`update`, `set_no_data`, `set_alert`), and on leaving sends the next text paint before `G off`. A pump that died is not
+  restarted for 30 s (the page shows its text). `GfxPump(max_kbs=)` is the bandwidth cap (skipped ticks are `capped`).
 
 ## 6-gfx. Graphics frames: transport/gfxpump.py, displayws.py, client Fb/Vt/Graphics (D26, docs/wire.md section 5)
 
@@ -871,7 +887,7 @@ Design: architecture.md sections 9 (M11) and 17.
   additive, the plugin API stays 1); `pagelayout._SIZES` is the fallback. `GET /widgets` lists `min`, `default` (preferred), `max` and `grow`.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
-- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules; the page select lists the union of all dashboards' pages.
+- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26); the page select lists the union of all dashboards' pages.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.

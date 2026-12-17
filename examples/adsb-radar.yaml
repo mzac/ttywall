@@ -31,3 +31,6 @@ pages:
     grid: {cols: 12, rows: 12}
     boxes:
       - {widget: sky.radar, at: [0, 0, 12, 12], options: {range: auto, rings: 4, labels: full, list: right}}
+    # Optional (D26): on a display set to mode `graphics` whose client has a framebuffer this page is drawn as pixels;
+    # everywhere else, and by default, the text boxes above show. See docs/display-device.md, "Graphics mode".
+    graphics: {scene: radar, source: sky, period: 10, phosphor: p7}
