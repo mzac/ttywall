@@ -34,3 +34,7 @@ pages:
     # Optional (D26): on a display set to mode `graphics` whose client has a framebuffer this page is drawn as pixels;
     # everywhere else, and by default, the text boxes above show. See docs/display-device.md, "Graphics mode".
     graphics: {scene: radar, source: sky, period: 10, phosphor: p7}
+    # A map under the scope (#153): `vector` is built in and needs no network; `tiles` fetches OpenStreetMap tiles
+    # (the tile server learns the approximate area; attribution is drawn on screen). Needs the receiver position.
+    # graphics: {scene: radar, source: sky, range: auto, map: vector, map_airports: true, map_brightness: 0.7}
+    # graphics: {scene: radar, source: sky, map: tiles}

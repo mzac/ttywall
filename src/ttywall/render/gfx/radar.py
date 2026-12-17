@@ -1,8 +1,9 @@
 """The ADS-B radar scope as a graphics scene (D26, docs/architecture.md): a PPI display with a rotating beam,
 phosphor afterglow, blips that jump once per sweep, steady data blocks, a panel with the flight list.
 
-Input is the ``adsb`` plugin's facts only (``tracks``/``names``/``trails``, east/north km from the receiver): no
-no position on the globe exists in this module, so none can be drawn or leaked.
+Input is the ``adsb`` plugin's facts only (``tracks``/``names``/``trails``, east/north km from the receiver). The one
+position on the globe the scene may hold is the receiver's, given with ``set_home`` for the optional map (#153): it is
+kept in memory, never logged, and used only to draw the map into the static layer.
 
 The picture is a closed form of time (frames can be dropped freely, any picture can be a key picture):
 
@@ -17,6 +18,7 @@ The picture is a closed form of time (frames can be dropped freely, any picture 
 """
 from __future__ import annotations
 
+import logging
 import math
 import random
 import time
@@ -30,8 +32,12 @@ from PIL import Image, ImageChops, ImageDraw
 from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
                                    fmt_dist, fmt_speed, label_data, plain_data, to_dist)
 from ttywall.render.cells import sanitize
+from ttywall.render.gfx.geo import Proj
+from ttywall.render.gfx.map import DEFAULT_TILES, OSM_ATTRIBUTION, TileCache, TileJob, render_tiles, render_vector
 from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
 from ttywall.render.gfx.scene import font
+
+log = logging.getLogger(__name__)
 
 GAMMA = 1.9            # E and D are stored gamma-encoded: multiply() of the two is the encoded product
 FLOOR = 90             # a blip never fades below this ramp index (about 38 %): targets are never invisible
@@ -129,7 +135,9 @@ class RadarScene:
                  kind: str = "p7", fmt: str | None = "rgb565", clutter: bool = False, seed: int = 7, tail: float = 2.4,
                  bg: int = 40, dither: bool = True, label_scale: float = 1.0, fast_deg: float = 20.0,
                  labels: bool = True, max_labels: int = 30, hide_ground: bool = False,
-                 data: str = "plain", icon: str = "plane") -> None:
+                 data: str = "plain", icon: str = "plane", map: str = "none", map_style: str = "phosphor",
+                 map_tiles: str | None = None, map_attribution: str | None = None, map_airports: bool = True,
+                 map_brightness: float = 0.7, tile_cache: str | None = None) -> None:
         if w < 64 or h < 64:
             raise ValueError("picture too small")
         self.size = (w, h)
@@ -160,6 +168,18 @@ class RadarScene:
         self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
         self.fold_lut = [self.cv(v) if v < RAMP else v for v in range(256)]
         self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
+        # map (issue #153): ``map_style: color`` falls back to phosphor until the true-colour picture encoding exists
+        self.map_mode = map if map in ("vector", "tiles") else "none"
+        self.map_style = "phosphor"
+        self.map_airports = bool(map_airports)
+        self.map_brightness = max(0.0, min(1.0, float(map_brightness)))
+        self.map_tiles, self.map_attribution, self.tile_cache = map_tiles, map_attribution, tile_cache
+        self._home: tuple[float, float] | None = None      # receiver position: memory only, never logged or published
+        self._tc = None
+        self._warned: set[str] = set()
+        self._jobs: dict[tuple, Any] = {}
+        self._map_img: tuple[tuple, Any] | None = None
+        self.map_drawn = False
         self.dither_img = None
         if dither:
             row = [bytes((BAYER[y][x % 4] * 4) // 16 for x in range(S)) for y in range(4)]
@@ -211,6 +231,12 @@ class RadarScene:
         self._slow = None
         self._gen += 1
 
+    def set_home(self, home: tuple[float, float] | None) -> None:
+        """Receiver position (degrees, a pair) for the map; None = unknown (no map is drawn). Held in memory only."""
+        if home != self._home:
+            self._home = home
+            self._static_key = None
+
     def set_no_data(self, since: float | None) -> None:
         """The source is stale or failed: dimmed scope, no blips, "NO DATA since", slow sweep. None = data again."""
         if since is None:
@@ -248,7 +274,8 @@ class RadarScene:
 
     # ---- static layers: once per size and range ---------------------------------------------------------------------
     def _ensure_static(self) -> None:
-        key = (round(self.range_km, 3), self.units)
+        mp = self._map_layer()
+        key = (round(self.range_km, 3), self.units, self._home, mp is not None)
         if key == self._static_key:
             return
         self._static_key = key
@@ -260,6 +287,9 @@ class RadarScene:
         rng = random.Random(7)
         self.obst_static: list[tuple] = [(cx - 9, cy - 9, cx + 9, cy + 9)]
         de.ellipse((cx - R, cy - R, cx + R, cy + R), fill=self.bg)
+        if mp is not None:
+            st = ImageChops.lighter(st, mp)
+            ds = ImageDraw.Draw(st)
         if self.clutter:                         # ground clutter near the centre + a few weather cells
             for _ in range(2600):
                 r = abs(rng.gauss(0, R * 0.11)) + 4
@@ -297,9 +327,72 @@ class RadarScene:
             ds.text((x, y), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
         ds.line((cx - 7, cy, cx + 7, cy), fill=120)
         ds.line((cx, cy - 7, cx, cy + 7), fill=120)
+        self.map_drawn = mp is not None
+        att = self._attribution() if mp is not None else None
+        if att:
+            xy = (self.m, S - self.m - round(18 * self.k))
+            ds.text(xy, att, font=self.f_small, fill=100)
+            bb = ds.textbbox(xy, att, font=self.f_small)
+            self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
         self.fixed = self.static
+
+    # ---- map -------------------------------------------------------------------------------------------------------
+    def _attribution(self) -> str | None:
+        if self.map_attribution:
+            return sanitize(self.map_attribution)[:90]
+        if self.map_mode == "tiles" and (self.map_tiles or DEFAULT_TILES) == DEFAULT_TILES:
+            return OSM_ATTRIBUTION
+        return None
+
+    def _map_layer(self):
+        """The map as an ``L`` picture for the current (range, size, centre), or None (no map, not ready, failed).
+        Vector: computed here, once per range. Tiles: fetched by a background job; the picture is None until it is
+        ready (the scope shows without a map meanwhile; the static key changes when it arrives)."""
+        if self.map_mode == "none" or self._home is None or self.range_km <= 0:
+            return None
+        rk = round(self.range_km, 3)
+        key = (self.map_mode, rk, self._home, self.map_brightness, self.map_airports)
+        if self._map_img and self._map_img[0] == key:
+            return self._map_img[1]
+        proj = Proj(*self._home)
+        img = None
+        if self.map_mode == "vector":
+            try:
+                img = render_vector(self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
+                                    airports_on=self.map_airports, label_font=self.f_small, k=self.k)
+            except Exception as e:      # noqa: BLE001
+                self._warn_once(f"vector map failed ({type(e).__name__})")
+        else:
+            job = self._jobs.get(key)
+            if job is None:
+                if self._tc is None:
+                    try:
+                        self._tc = TileCache(self.map_tiles or DEFAULT_TILES, self.tile_cache)
+                    except ValueError as e:
+                        self._warn_once(f"map_tiles: {e}")
+                        self.map_mode = "none"
+                        return None
+                if len(self._jobs) > 4:
+                    self._jobs.pop(next(iter(self._jobs)))
+                br = self.map_brightness
+                job = self._jobs[key] = TileJob(
+                    self._tc, proj, rk, self.R, self.S,
+                    lambda p, r, R, S, z, got: render_tiles(p, r, R, S, z, got, brightness=br))
+            if job.done.is_set():
+                img = job.result
+                if job.failed:
+                    self._warn_once("map tiles could not be fetched; the scope has no map")
+            else:
+                return None            # not ready: do not cache, ask again next frame
+        self._map_img = (key, img)
+        return img
+
+    def _warn_once(self, msg: str) -> None:
+        if msg not in self._warned:
+            self._warned.add(msg)
+            log.warning("%s", msg)
 
     # ---- blips: a closed form of t ---------------------------------------------------------------------------------
     def _hits(self, tr: Track, t: float, period: float) -> tuple[int, list[tuple[float, float, float]]]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -20,6 +21,7 @@ from typing import Any, Callable
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
+from ttywall.plugins._adsb import home_of
 from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
 from ttywall.render.term import profile_for_term
@@ -675,7 +677,20 @@ class ViewerRegistry:
                                 "period": float(g.get("period", 10.0)),
                                 "data": g.get("data", "plain"), "icon": g.get("icon", "plane"),
                                 "range_km": None if rng == "auto" else float(rng)}
+        if g.get("map", "none") != "none":     # #153; the receiver position is never an option (see _gfx_feed)
+            opts.update(map=g["map"], map_style=g.get("map_style", "phosphor"), map_airports=bool(g.get("map_airports", True)),
+                        map_brightness=float(g.get("map_brightness", 0.7)))
+            if g["map"] == "tiles":
+                opts.update(map_tiles=g.get("map_tiles") or None, map_attribution=g.get("map_attribution") or None,
+                            tile_cache=self._tile_cache_dir())
+            elif g.get("map_attribution"):
+                opts["map_attribution"] = g["map_attribution"]
         return src, opts
+
+    def _tile_cache_dir(self) -> str | None:
+        """``<data dir>/cache/tiles``: not part of the database, so never in a backup (settings/backup.py)."""
+        d = getattr(self.config, "data_dir", None)
+        return os.path.join(d, "cache", "tiles") if d else None
 
     def _graphics(self, v: Viewer, now: float, *, no_flash: bool = False) -> bool:
         """Keep the picture stream of ``v`` in step with what it should show. True = the page is drawn as pixels
@@ -733,6 +748,8 @@ class ViewerRegistry:
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
+            if getattr(scene, "map_mode", "none") != "none":
+                scene.set_home(home_of(src))
             if fed != v.gfx_fed:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))

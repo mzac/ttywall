@@ -25,7 +25,7 @@ from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, SizeH
 from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EMERGENCY_SQUAWKS, F_EMERG, F_GROUND, F_INT,
                                    F_MIL, F_NOPOS, F_STALE, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
-                                   range_steps_km)
+                                   range_steps_km, remember_home)
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
@@ -367,6 +367,7 @@ class AdsbPlugin(Plugin):
         await self._fr24_status(ctx, now)
         await self._fr24_stats(ctx, now)
         home = self._secret_home(ctx) or self._status.get("gps")
+        remember_home(ctx.id, home)
         max_km = from_dist(float(cfg.get("max_range") or 0), units) or None
         recs, no_home = [], False
         for k, v in list(flights.items())[: MAX_AIRCRAFT * 4]:
@@ -544,6 +545,7 @@ class AdsbPlugin(Plugin):
         fr24 = cfg.get("input") == "fr24_receiver"
         st = self._status if fr24 else {}
         home = self._secret_home(ctx) or st.get("gps")
+        remember_home(ctx.id, home)
         self._stream_rate(now)
         max_km = from_dist(float(cfg.get("max_range") or 0), units) or None
         recs, no_home = [], False
@@ -630,6 +632,7 @@ class AdsbPlugin(Plugin):
         home = None
         if any(isinstance(a, dict) and "lat" in a and not ("r_dst" in a and "r_dir" in a) for a in raw):
             home = await self._home_position(ctx, data_dir + "/receiver.json", now)
+        remember_home(ctx.id, home or self._secret_home(ctx) or self._home)
 
         max_km = from_dist(float(cfg.get("max_range") or 0), units) or None
         recs = []

@@ -45,6 +45,22 @@ MAX_AIRCRAFT = 500
 # ---- geometry ---------------------------------------------------------------------------------------------------
 
 
+_HOMES: dict[str, tuple[float, float]] = {}
+
+
+def remember_home(source_id: str, home: tuple[float, float] | None) -> None:
+    """The receiver position of a source, for the graphics radar's map. Process memory only: it is not a fact, so
+    it is in no state, API, metric, export, backup or log (privacy rules of docs/plugins/adsb.md)."""
+    if home is None:
+        _HOMES.pop(source_id, None)
+    else:
+        _HOMES[source_id] = home
+
+
+def home_of(source_id: str) -> tuple[float, float] | None:
+    return _HOMES.get(source_id)
+
+
 def offset_km(lat0: float, lon0: float, lat: float, lon: float) -> tuple[float, float]:
     """(east, north) km of (lat, lon) relative to (lat0, lon0): great-circle distance and initial bearing."""
     p1, p2 = math.radians(lat0), math.radians(lat)

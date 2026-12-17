@@ -207,6 +207,8 @@ def test_beam_moves_and_blips_jump_once_per_sweep():
 def test_no_coordinates_anywhere():
     root = Path(__file__).resolve().parents[3] / "src/ttywall/render/gfx"
     for f in root.glob("*.py"):
+        if f.name in ("geo.py", "map.py"):      # #153: the map modules take the receiver position as input, nothing else here
+            continue
         assert not re.search(r"\b(lat|lon|lng|latitude|longitude)\b", f.read_text(), re.I), f
     sc = scene()
     assert not [a for a in vars(sc) if re.search(r"lat|lon", a)]

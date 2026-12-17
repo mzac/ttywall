@@ -384,6 +384,15 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "ground": {"type": "boolean"},
                             "data": {"enum": ["plain", "atc"]},
                             "icon": {"enum": ["plane", "dot"]},
+                            # #153: a map under the scope. vector = bundled Natural Earth/OurAirports lines (no
+                            # network); tiles = raster XYZ tiles (default OpenStreetMap; the tile server sees the area)
+                            "map": {"enum": ["none", "vector", "tiles"]},
+                            "map_style": {"enum": ["phosphor", "color"]},
+                            "map_tiles": {"type": "string", "maxLength": 512,
+                                          "pattern": r"^https?://(?=.*\{z\})(?=.*\{x\})(?=.*\{y\})"},
+                            "map_attribution": {"type": "string", "maxLength": 120},
+                            "map_airports": {"type": "boolean"},
+                            "map_brightness": {"type": "number", "minimum": 0, "maximum": 1},
                         },
                         "required": ["scene"],
                     },
