@@ -57,7 +57,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Low battery (`LB`) | crit (`low_battery`) |
 | Replace battery (`RB`) | warn (`replace_battery`) |
 | `ups.load` above `load_warn` (default 80 %) | warn (`load`) |
-| The UPS driver delivers no data (`ERR DATA-STALE`) | warn (`stale`) |
+| The UPS driver delivers no data (`ERR DATA-STALE`) or upsd has lost it (`ERR DRIVER-NOT-CONNECTED`); only that UPS | warn (`stale`) |
 | Bypass (`BYPASS`), overload (`OVER`), alarm (`ALARM`) | warn (`bypass`, `overload`, `alarm`) |
 | upsd not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
 | Wrong user or password, or access denied | `auth failed`, not retried quickly |

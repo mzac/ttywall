@@ -19,6 +19,8 @@ SEVERITY_DEFAULTS = {"on_battery": "crit", "low_battery": "crit", "replace_batte
                      "stale": "warn", "bypass": "warn", "overload": "warn", "alarm": "warn"}
 NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
 MAX_LINES = 2000
+STALE_CODES = {"DATA-STALE": "the UPS driver delivers no data (stale)",
+               "DRIVER-NOT-CONNECTED": "upsd has no connection to the UPS driver"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FLAGS = {"OL": "online", "OB": "on battery", "LB": "low battery", "RB": "replace battery", "CHRG": "charging",
          "DISCHRG": "discharging", "BYPASS": "bypass", "OVER": "overload", "TRIM": "trim", "BOOST": "boost",
@@ -26,7 +28,9 @@ FLAGS = {"OL": "online", "OB": "on battery", "LB": "low battery", "RB": "replace
 
 
 class NutError(ConnectionError):
-    pass
+    def __init__(self, msg: str, code: str = "") -> None:
+        super().__init__(msg)
+        self.code = code  # the upsd error code (``DATA-STALE`` ...) when upsd answered ERR
 
 
 class _Conn:
@@ -57,7 +61,7 @@ class _Conn:
                     "INVALID-USERNAME"):
             return AuthError(f"upsd refused access ({code}); check the user name and password, and that this "
                              "host is allowed in upsd.conf / upsd.users")  # type: ignore[return-value]
-        return NutError(f"upsd answered ERR {code[:40]}")
+        return NutError(f"upsd answered ERR {code[:40]}", code)
 
     async def ok(self, cmd: str) -> None:
         await self.command(cmd)
@@ -154,8 +158,8 @@ class NutPlugin(Plugin):
                 except AuthError:
                     raise
                 except NutError as e:
-                    if "DATA-STALE" in str(e):
-                        vars_[n] = {"_stale": "1"}
+                    if e.code in STALE_CODES:  # this UPS only: the others still report
+                        vars_[n] = {"_stale": STALE_CODES[e.code]}
                         continue
                     raise
                 vars_[n] = {r[2]: (r[3] if len(r) > 3 else "") for r in rows if len(r) >= 3 and r[0] == "VAR" and r[1] == n}
@@ -187,7 +191,7 @@ class NutPlugin(Plugin):
             lb = {"kind": "nut", "ups": name}
             if v.get("_stale"):
                 items.append(Item(f"{name}/data", f"{name}: data", Severity.parse(sev["stale"]),
-                                  "the UPS driver delivers no data (stale)", labels=lb))
+                                  v["_stale"], labels=lb))
                 listing.append({"name": name, "status": "STALE", "stale": True})
                 continue
             status = v.get("ups.status", "")

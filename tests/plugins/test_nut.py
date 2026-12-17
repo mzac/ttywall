@@ -90,6 +90,14 @@ async def test_stale_driver_data_warns(nut):
     assert by_key(snap)["ups-rack/data"].severity is Severity.WARN and snap.facts["ups"][0]["stale"]
 
 
+async def test_driver_not_connected_is_stale_for_that_ups_only(nut):
+    nut.ups["ups-desk"] = {"ups.status": "OB"}
+    nut.no_driver.add("ups-rack")
+    k = by_key(await poll(nut))
+    assert k["ups-rack/data"].severity is Severity.WARN and "driver" in k["ups-rack/data"].detail
+    assert k["ups-desk/power"].severity is Severity.CRIT
+
+
 async def test_filter_and_unknown_ups(nut):
     nut.ups["ups-desk"] = {"ups.status": "OL"}
     snap = await poll(nut, ups=["ups-desk"])

@@ -15,6 +15,7 @@ class FakeNut:
             "ups-rack": {"ups.status": "OL CHRG", "battery.charge": "100", "battery.runtime": "1800",
                          "ups.load": "23", "device.model": "Synthetic 1500", "ups.mfr": "Example"}}
         self.stale: set[str] = set()
+        self.no_driver: set[str] = set()
         self.commands: list[str] = []
         self.violations: list[str] = []
         self.hang = False
@@ -37,7 +38,7 @@ class FakeNut:
         try:
             while line := await r.readline():
                 if self.hang:
-                    await asyncio.sleep(30)
+                    await asyncio.sleep(3)  # longer than the 2 s timeout the tests use
                 cmd = line.decode().strip()
                 verb = cmd.split(" ", 1)[0]
                 self.commands.append("PASSWORD ***" if verb == "PASSWORD" else cmd)
@@ -64,6 +65,8 @@ class FakeNut:
                     n = cmd[9:]
                     if n not in self.ups:
                         w.write(b"ERR UNKNOWN-UPS\n")
+                    elif n in self.no_driver:
+                        w.write(b"ERR DRIVER-NOT-CONNECTED\n")
                     elif n in self.stale:
                         w.write(b"ERR DATA-STALE\n")
                     else:
