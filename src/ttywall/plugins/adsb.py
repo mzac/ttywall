@@ -23,6 +23,7 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    F_MIL, F_NOPOS, F_STALE, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
                                    range_steps_km)
+from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._common import read_capped
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -426,4 +427,4 @@ class AdsbPlugin(Plugin):
                               "or /dump1090/data under that URL")
 
 
-AdsbPlugin.widgets = {"list": ListWidget, "stats": StatsWidget}
+AdsbPlugin.widgets = {"list": ListWidget, "stats": StatsWidget, "radar": RadarWidget}
