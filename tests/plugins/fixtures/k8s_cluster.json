@@ -348,7 +348,19 @@
       ],
       "sizeBytes": 1
      }
-    ]
+    ],
+    "allocatable": {
+     "cpu": "4",
+     "memory": "16Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    },
+    "capacity": {
+     "cpu": "4",
+     "memory": "16Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    }
    }
   },
   {
@@ -699,7 +711,19 @@
       ],
       "sizeBytes": 1
      }
-    ]
+    ],
+    "allocatable": {
+     "cpu": "4",
+     "memory": "12Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    },
+    "capacity": {
+     "cpu": "4",
+     "memory": "12Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    }
    }
   },
   {
@@ -1050,7 +1074,19 @@
       ],
       "sizeBytes": 1
      }
-    ]
+    ],
+    "allocatable": {
+     "cpu": "4",
+     "memory": "8Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    },
+    "capacity": {
+     "cpu": "4",
+     "memory": "8Gi",
+     "ephemeral-storage": "200Gi",
+     "pods": "110"
+    }
    }
   }
  ],

@@ -91,7 +91,12 @@ def test_schema_and_registration():
     validate_options(KubernetesPlugin, {"id": "k", "type": "kubernetes"})
     with pytest.raises(jsonschema.ValidationError):
         validate_options(KubernetesPlugin, {"id": "k", "type": "kubernetes", "token": "clear"})
-    assert set(KubernetesPlugin.widgets) == {"nodes", "workloads", "summary", "problems"}
+    assert set(KubernetesPlugin.widgets) == {"nodes", "node_usage", "workloads", "summary", "problems", "pods_unhealthy",
+                                             "top_pods", "pods_summary"}
+    for name, factory in KubernetesPlugin.widgets.items():  # every option schema is valid and its widget builds
+        if hasattr(factory, "options_schema"):
+            jsonschema.Draft202012Validator.check_schema(factory.options_schema)
+        assert factory.size_hints is not None, name
     assert set(KubernetesPlugin.secrets) == {"token", "kubeconfig_data"}
 
 
@@ -677,6 +682,177 @@ async def test_keepalive_and_secret_hygiene(k8s, caplog):
     assert TOKEN not in blob and "synthetic" not in json.dumps([dict(s.facts) for s in h.snaps])  # env values are not collected
 
 
+# ---- unhealthy pods, metrics ---------------------------------------------------------------------------------------
+
+
+def test_quantities():
+    q = K.parse_quantity
+    assert q("250m") == 0.25 and q("123456789n") == pytest.approx(0.123456789) and q("2") == 2.0
+    assert q("128Mi") == 128 * 2**20 and q("1G") == 1e9 and q("1500Ki") == 1500 * 1024 and q("4") == 4
+    assert q("junk") is None and q(None) is None and q("5Zi") is None
+
+
+def rpod(name, ns="apps", ready="True", ready_since="2099-01-01T11:00:00Z", restarts=0, phase="Running", reason=None,
+         owner=None, deleted=None, created="2099-01-01T10:00:00Z"):
+    p = pod(name, ns, phase=phase, created=created)
+    p["status"]["containerStatuses"] = [{"name": "app", "ready": ready == "True", "restartCount": restarts,
+                                         "state": {"running": {}}}]
+    p["status"]["conditions"].append({"type": "Ready", "status": ready, "lastTransitionTime": ready_since})
+    if reason:
+        p["status"]["reason"] = reason
+    if owner:
+        p["metadata"]["ownerReferences"] = [{"kind": owner, "name": "x"}]
+    if deleted:
+        p["metadata"]["deletionTimestamp"] = deleted
+    return p
+
+
+NOW = "2099-01-01T12:00:00Z"
+
+
+def ts_of(s):
+    return K.ts(s)
+
+
+async def test_unhealthy_pods_reasons_grace_and_severity(k8s):
+    k8s.add("pods", rpod("slow-start", ready="False", ready_since="2099-01-01T11:58:00Z"))  # 2 min: inside the grace
+    k8s.add("pods", rpod("not-ready", ready="False"))  # an hour
+    k8s.add("pods", rpod("evicted", phase="Failed", reason="Evicted"))
+    k8s.add("pods", rpod("job-fail", phase="Failed", reason="BackoffLimitExceeded", owner="Job"))
+    k8s.add("pods", rpod("stuck", deleted="2099-01-01T11:00:00Z"))
+    k8s.add("pods", pod("waiting", phase="Pending", created="2099-01-01T11:59:00Z"))
+    h = mk(k8s, Clock(ts_of(NOW)))
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("pod/apps/not-ready"))
+        f = h.last.facts
+        assert sev(h, "pod/apps/not-ready") is Severity.WARN
+        assert sev(h, "pod/apps/evicted") is Severity.WARN and f["unh/apps/evicted/reason"] == "Evicted"
+        assert sev(h, "pod/apps/stuck") is Severity.WARN and f["unh/apps/stuck/reason"] == "Terminating"
+        # inside the grace period: listed for the widget, not a problem
+        assert h.item("pod/apps/slow-start") is None and f["unh/apps/slow-start/sev"] == "ok"
+        assert h.item("pod/apps/waiting") is None and f["unh/apps/waiting/reason"] == "Pending"
+        # a failed pod of a Job is the Job's business; healthy pods are not listed
+        assert "unh/apps/job-fail/reason" not in f and "unh/apps/web-7d9f-abcde/reason" not in f
+        assert f["pods/unhealthy"] == 5 and f["pods/ns/apps"] >= 8
+        assert f["unh/apps/not-ready/ready"] == "0/1"
+    finally:
+        await h.stop()
+
+
+async def test_restart_threshold_within_window(k8s):
+    k8s.add("pods", rpod("flappy", restarts=1))
+    clock = Clock(ts_of(NOW))
+    h = mk(k8s, clock, {"restart_threshold": 4, "restart_window": 600})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "pods/total" in h.last.facts)
+        assert h.item("pod/apps/flappy") is None
+        k8s.modify("pods", "apps", "flappy", lambda o: o["status"]["containerStatuses"][0].update(restartCount=5))
+        await h.until(lambda: h.item("pod/apps/flappy"))
+        assert sev(h, "pod/apps/flappy") is Severity.WARN and "4 restarts" in h.item("pod/apps/flappy").detail
+        clock.t += 700  # the window moves past those restarts and nothing new happens
+        k8s.modify("pods", "apps", "flappy", lambda o: o["metadata"].update(labels={"x": "1"}))
+        k8s.modify("pods", "apps", "flappy", lambda o: o["status"]["containerStatuses"][0].update(restartCount=5))
+        await h.until(lambda: h.item("pod/apps/flappy") is None, timeout=3)
+    finally:
+        await h.stop()
+
+
+async def test_pod_namespace_filters(k8s):
+    k8s.add("pods", rpod("bad-a", ready="False", ns="apps"))
+    k8s.add("pods", rpod("bad-b", ready="False", ns="kube-system"))
+    h = mk(k8s, Clock(ts_of(NOW)), {"pod_namespaces": ["apps"]})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("pod/apps/bad-a"))
+        assert h.item("pod/kube-system/bad-b") is None and "unh/kube-system/bad-b/reason" not in h.last.facts
+    finally:
+        await h.stop()
+    h2 = mk(k8s, Clock(ts_of(NOW)), {"pod_exclude_namespaces": ["apps"]})
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and h2.item("pod/kube-system/bad-b"))
+        assert h2.item("pod/apps/bad-a") is None
+    finally:
+        await h2.stop()
+
+
+async def test_metrics_facts_and_network_rate(k8s):
+    h = mk(k8s, config={"poll_interval": 5}, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "node/node1/cpu" in h.last.facts and "node/node1/disk_used" in h.last.facts)
+        f = h.last.facts
+        assert f["metrics/nodes"] == f["metrics/pods"] == f["metrics/kubelet"] == "ok"
+        assert f["node/node1/cpu"] == 1.5 and f["node/node1/alloc_cpu"] == 4.0
+        assert f["node/node2/cpu"] == pytest.approx(3.4) and f["node/node2/mem"] == 7168 * 2**20
+        assert f["node/node1/disk_size"] == 200 * 2**30 and f["node/node1/started"] > 0
+        assert f["top/apps/web-7d9f-abcde/cpu"] == 0.75 and f["top/apps/db-0/mem"] == 2 * 2**30
+        assert "node/node1/net_rx" not in f  # one sample is not a rate
+        k8s.net_bytes += 3_000_000
+        await h.until(lambda: "node/node1/net_rx" in h.last.facts, timeout=4)
+        assert h.last.facts["node/node1/net_rx"] > 0 and h.last.facts["node/node1/net_tx"] > 0
+        assert k8s.violations == [] and sorted(set(k8s.summary_requests)) == ["node1", "node2", "node3"]
+    finally:
+        await h.stop()
+
+
+@pytest.mark.parametrize("code,word", [(403, "denied"), (404, "absent"), (503, "absent")])
+async def test_metrics_unavailable_is_a_hint_not_a_failure(k8s, code, word):
+    k8s.metrics_status = {"nodes": code, "pods": code, "summary": code}
+    h = mk(k8s, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("metrics/kubelet") == word)
+        f = h.last.facts
+        assert f["metrics/nodes"] == f["metrics/pods"] == word and f["nodes/total"] == 3
+        assert not any(k.endswith("/cpu") or k.startswith("top/") for k in f)
+        assert all(st is not SourceState.AUTH_FAILED and st is not SourceState.FAILED for st, _ in h.statuses)
+        from tests.plugins.harness import render
+        from ttywall.render.term import LINUX
+        out = render(KubernetesPlugin.widgets["node_usage"]({}), view_of(h.last, now=T0), 100, 10, LINUX)
+        assert "CPU" not in out.splitlines()[0] and "metrics.k8s.io" in out and "nodes/proxy" in out
+        top = render(KubernetesPlugin.widgets["top_pods"]({}), view_of(h.last, now=T0), 60, 6, LINUX)
+        assert "metrics.k8s.io" in top
+    finally:
+        await h.stop()
+
+
+async def test_metrics_recover_and_can_be_switched_off(k8s):
+    k8s.metrics_status = {"nodes": 404, "pods": 404, "summary": 404}
+    h = mk(k8s, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("metrics/nodes") == "absent")
+        k8s.metrics_status = {}
+        await h.until(lambda: h.last.facts.get("metrics/nodes") == "ok", timeout=10)
+    finally:
+        await h.stop()
+    off = mk(k8s, config={"metrics": False})
+    off.start()
+    try:
+        await off.until(lambda: off.snaps)
+        assert off.last.facts["metrics/nodes"] == "off" and k8s.count("GET", "metrics.k8s.io") <= 6
+        before = k8s.count("GET", "metrics.k8s.io")
+        await asyncio.sleep(0.5)
+        assert k8s.count("GET", "metrics.k8s.io") == before
+    finally:
+        await off.stop()
+
+
+async def test_metrics_with_namespaces_use_namespaced_paths(k8s):
+    h = mk(k8s, config={"namespaces": ["apps"]}, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("metrics/pods") == "ok")
+        assert not any(p.endswith("v1beta1/pods") for _, p, _ in k8s.requests)
+        assert any(p == "/apis/metrics.k8s.io/v1beta1/namespaces/apps/pods" for _, p, _ in k8s.requests)
+        assert "top/kube-system/coredns-1/cpu" not in h.last.facts
+    finally:
+        await h.stop()
+
+
 # ---- golden frames ------------------------------------------------------------------------------------------------
 
 
@@ -697,16 +873,74 @@ async def golden_view():
     k.modify("nodes", None, "node2", lambda o: o["metadata"].setdefault("annotations", {}).update({"ttywall/maintenance": "true"}))
     h = mk(k, Clock(ts_of("2099-01-01T12:00:00Z")))
     h.start()
-    await h.until(lambda: h.snaps and h.item("workload/deployments/apps/cache") and h.item("pod/apps/queue-0"))
+    await h.until(lambda: h.snaps and h.item("workload/deployments/apps/cache") and h.item("pod/apps/queue-0") and
+                  h.last.facts.get("metrics/kubelet") == "ok")
     snap = h.last
     await h.stop()
     await k.stop()
     return view_of(snap, now=ts_of("2099-01-01T12:00:00Z"))
 
 
-@pytest.mark.parametrize("widget", sorted(KubernetesPlugin.widgets))
+@pytest.mark.parametrize("widget", sorted(set(KubernetesPlugin.widgets) - {"node_usage", "pods_unhealthy", "top_pods",
+                                                                         "pods_summary"}))
 def test_widget_golden_frames(golden_view, widget):
     check_golden(f"kubernetes_{widget}", KubernetesPlugin.widgets[widget]({}), golden_view)
+
+
+@pytest.fixture
+async def rich_view():
+    """Several namespaces, every kind of unhealthy pod, metrics from the fake (network rates pinned)."""
+    k = FakeK8s()
+    k.url = await k.start()
+    k.pod_usage.update({("data", "pg-0"): ("1200m", "3584Mi"), ("data", "pg-1"): ("300m", "3Gi"),
+                        ("ns-a", "worker-1"): ("2100m", "900Mi"), ("ns-a", "worker-2"): ("15m", "64Mi")})
+    for n in ("worker-1", "worker-2"):
+        k.add("pods", rpod(n, ns="ns-a"))
+    for n in ("pg-0", "pg-1"):
+        k.add("pods", rpod(n, ns="data"))
+    k.add("pods", pod("web-crash", waiting="CrashLoopBackOff"))
+    k.add("pods", pod("img-1", ns="ns-a", waiting="ImagePullBackOff"))
+    k.add("pods", pod("oom-1", ns="data", terminated="2099-01-01T11:55:00Z"))
+    k.add("pods", pod("queue-0", phase="Pending", created="2099-01-01T11:00:00Z"))
+    k.add("pods", pod("batch-9", ns="ns-a", phase="Pending", created="2099-01-01T11:58:00Z"))
+    k.add("pods", rpod("old-1", ns="ns-a", phase="Failed", reason="Evicted", created="2098-12-30T00:00:00Z"))
+    k.add("pods", rpod("web-9", ready="False", restarts=2))
+    k.modify("nodes", None, "node3", lambda o: o["spec"].update(unschedulable=True))
+    k.node_usage["node2"] = ("3700m", "11Gi")
+    h = mk(k, Clock(ts_of(NOW)), interval=0.3)
+    h.start()
+    await h.until(lambda: h.snaps and h.last.facts.get("metrics/kubelet") == "ok" and "top/data/pg-0/cpu" in h.last.facts
+                  and h.item("pod/apps/web-9"))
+    k.net_bytes += 5_000_000
+    await h.until(lambda: "node/node1/net_rx" in h.last.facts, timeout=4)
+    snap = h.last
+    await h.stop()
+    await k.stop()
+    facts = dict(snap.facts)
+    for i, n in enumerate(("node1", "node2", "node3")):  # rates depend on timing: pin them
+        facts[f"node/{n}/net_rx"], facts[f"node/{n}/net_tx"] = 1.5e6 / (i + 1), 2.5e5 * (i + 1)
+    from ttywall.core.state import Snapshot
+    return view_of(Snapshot(items=snap.items, facts=facts), now=ts_of(NOW))
+
+
+@pytest.mark.parametrize("widget,options", [
+    ("node_usage", {}), ("nodes", {"long": True}), ("pods_unhealthy", {}), ("top_pods", {}),
+    ("top_pods", {"by": "memory", "max": 5}), ("pods_summary", {})])
+def test_new_widget_golden_frames(rich_view, widget, options):
+    name = {"nodes": "nodes_long", "top_pods": "top_pods" + ("_mem" if options.get("by") else "")}.get(widget, widget)
+    check_golden(f"kubernetes_{name}", KubernetesPlugin.widgets[widget](options), rich_view)
+
+
+def test_unhealthy_widget_filters_and_empty(rich_view):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    only = render(KubernetesPlugin.widgets["pods_unhealthy"]({"namespaces": ["data"]}), rich_view, 100, 10, LINUX)
+    assert "data/oom-1" in only and "ns-a/img-1" not in only
+    gone = render(KubernetesPlugin.widgets["pods_unhealthy"]({"exclude_namespaces": ["apps", "ns-a", "data"]}),
+                  rich_view, 100, 10, LINUX)
+    assert "all" in gone and "healthy" in gone
+    top = render(KubernetesPlugin.widgets["top_pods"]({"namespaces": ["data"]}), rich_view, 60, 8, LINUX)
+    assert "data/pg-0" in top and "ns-a/worker-1" not in top
 
 
 def test_widgets_survive_empty_and_stale_views():

@@ -47,6 +47,13 @@ rules:
   - apiGroups: [policy]
     resources: [poddisruptionbudgets]
     verbs: [get, list, watch]
+  # optional, for the usage widgets (see "What each widget needs"):
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -57,7 +64,7 @@ subjects:
   - {kind: ServiceAccount, name: ttywall, namespace: monitoring}
 ```
 
-No `secrets`, no `*`, no write verb, no `pods/exec`. Check it: `kubectl auth can-i get secrets --as
+The last two rules are optional (metrics, see below). No `secrets`, no `*`, no write verb, no `pods/exec`. Check it: `kubectl auth can-i get secrets --as
 system:serviceaccount:monitoring:ttywall` must say `no`. Nodes are cluster-scoped, so they need the ClusterRole
 even when `namespaces` restricts the rest (namespaced `Role`s then cover pods, workloads and so on in just those
 namespaces). A 403 on any resource makes the source `auth_failed` with "check the ClusterRole".
@@ -75,8 +82,15 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 | `maintenance_annotation` | string | `"ttywall/maintenance"` | **Maintenance annotation.** Nodes and workloads with this annotation (not 'false') are not problems |
 | `pending_after` | integer | `300` | **Pending after.** Seconds a pod may stay Pending (s) |
 | `unavailable_after` | integer | `300` | **Unavailable after.** Seconds a workload may have unavailable replicas (s) |
+| `not_ready_after` | integer | `300` | **Not ready after.** Seconds a running pod may be not Ready (or Terminating) before it is a problem (s) |
 | `oom_window` | integer | `900` | **OOMKilled window.** (s) |
+| `pod_exclude_namespaces` | list of text |  | **Pod problems: ignore these namespaces.** |
+| `pod_namespaces` | list of text |  | **Pod problems: only these namespaces.** Pod problems and the unhealthy-pods widget only look here (empty = all in scope) |
+| `restart_threshold` | integer | `5` | **Restarts.** Container restarts within the window that make a pod a problem; 0 = never |
+| `restart_window` | integer | `3600` | **Restart window.** (s) |
 | `events` | boolean | `true` | **Show Warning events.** Recent Warning events become info items |
+| `kubelet_stats` | boolean | `true` | **Read kubelet node statistics.** Disk, network and uptime per node through the API server proxy (needs nodes/proxy get). Optional |
+| `metrics` | boolean | `true` | **Read node and pod metrics.** metrics.k8s.io (metrics-server): CPU and memory. Optional: without it the columns are hidden |
 | `poll_interval` | integer | `15` | **Poll interval.** Seconds between lists of the resources that are not watched (s) *Advanced.* |
 | `resync` | integer | `300` | **Full re-list every.** (s) *Advanced.* |
 | `watch_timeout` | integer | `300` | **Watch length.** (s) *Advanced.* |
@@ -96,6 +110,10 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 | `severity.pvc_lost` | `ok` / `info` / `warn` / `crit` | `"crit"` |  |
 | `severity.pdb` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
 | `severity.event` | `ok` / `info` / `warn` / `crit` | `"info"` |  |
+| `severity.pod_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
+| `severity.not_ready` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
+| `severity.restarts` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
+| `severity.terminating` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -129,6 +147,10 @@ warning or critical shows as `info` ("maintenance: NotReady"). Annotate the node
 | CronJob | No success within twice the longest gap between two scheduled runs, plus a minute (a weekday job: 2 x 3 days; a `CRON_TZ=` prefix is fine; suspended CronJobs and schedules it cannot read are skipped) | warn (`cronjob`) |
 | PersistentVolumeClaim | `Lost` | crit (`pvc_lost`) |
 | PodDisruptionBudget | Healthy pods below the required number | warn (`pdb`) |
+| Pod | `Failed` (for example `Evicted`), not a Job's pod | warn (`pod_failed`) |
+| Pod | Running but not Ready longer than `not_ready_after` (default 300 s) | warn (`not_ready`) |
+| Pod | Deleting (`Terminating`) longer than `not_ready_after` | warn (`terminating`) |
+| Pod | `restart_threshold` or more restarts within `restart_window` | warn (`restarts`) |
 | Warning event | Seen in the last 15 minutes (newest 30) | info (`event`) |
 
 Completed pods are ignored, as are namespaces in `exclude_namespaces`. Pod, workload and event items exist only
@@ -139,10 +161,51 @@ while they are a problem; nodes always have an item. Item keys: `node/<name>`, `
 
 | Widget | Shows | Options |
 |---|---|---|
-| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles, kubelet version, age. | `max` |
+| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles, kubelet version, age. With `long: true` the `node_usage` form. | `max`, `long`, `warn`, `crit` |
+| `node_usage` | Nodes in long form: status, role, CPU / memory / disk as bars with numbers, network rx/tx rate, kubelet version, uptime, age. | `max`, `warn`, `crit` (percent, default 75 and 90: bar colours) |
 | `workloads` | "N/M workloads fully ready" and the ones with missing replicas. | `max` |
-| `summary` | Nodes ready, pods by phase, workloads, number of problems. | none |
+| `summary` | Nodes ready, pods by phase, unhealthy pods, workloads and per kind (Deployments, StatefulSets, DaemonSets) available, PVCs bound, cluster CPU and memory (or why metrics are missing), number of problems. Optional lines drop first in a short box. | none |
 | `problems` | This source's problem list. | `max` |
+| `pods_unhealthy` | Pods that are not Running and Ready: `namespace/pod`, reason, ready, restarts, age, node; worst first (red crit, amber warn, grey = still inside its grace period). "all N pods healthy" when empty. | `max`, `namespaces`, `exclude_namespaces` |
+| `top_pods` | The pods using most CPU (or memory), as bars with values. | `by` (`cpu` or `memory`), `max` (10), `namespaces`, `exclude_namespaces` |
+| `pods_summary` | Pods by phase, and pods per namespace as horizontal bars (largest namespaces). | `max` (8), `exclude_namespaces` |
+
+Example box (`kubernetes` source with the id `k8s`):
+
+```yaml
+- {widget: k8s.pods_unhealthy, options: {exclude_namespaces: [kube-system]}}
+- {widget: k8s.nodes, options: {long: true, warn: 70, crit: 85}}
+- {widget: k8s.top_pods, options: {by: memory, max: 8}}
+```
+
+### What each widget needs
+
+Everything below the first row is **optional**: a `403`, `404` or `503` from the metrics endpoints never fails the
+source. The columns that need them are hidden, the widget prints a hint naming the missing piece, and the data is
+requested again every few intervals, so installing metrics-server later just works.
+
+| Widget / column | Needs |
+|---|---|
+| `nodes`, `workloads`, `pods_unhealthy`, `pods_summary`, `summary` (without CPU/memory), `problems` | The basic ClusterRole above (watch on nodes and pods). |
+| `node_usage` CPU and MEM, `summary` CPU and memory | metrics-server in the cluster (`metrics.k8s.io`) and `get`/`list` on `nodes` and `pods` of `metrics.k8s.io`. Allocatable CPU and memory come from the Node objects. |
+| `node_usage` DISK, NET RX/TX, UPTIME | `get` on `nodes/proxy`: the kubelet summary API (`/api/v1/nodes/<node>/proxy/stats/summary`) is read through the API server, one GET per node per interval. The network rate needs two samples, so it appears one interval after the start. |
+| `top_pods` | metrics-server and `get`/`list` on `pods` of `metrics.k8s.io` (per namespace when `namespaces` is set; a namespaced `Role` is enough then). |
+
+Be deliberate about `nodes/proxy`: `get` on it lets the holder read anything the kubelet API serves through the
+proxy. ttywall only requests the summary path, but if that is more than you want to grant, delete the rule (the
+chart's `rbac` template contains it as one separate rule) or set `kubelet_stats: false`; the source works without
+it. `metrics: false` stops all metric requests.
+
+### Pod problems
+
+Unhealthy pods are also problems, with a severity by reason (all overridable in `severity`): crit for
+`CrashLoopBackOff`; warn for `ImagePullBackOff`, container configuration errors, `OOMKilled` (last 15 minutes), a
+pod that has been `Pending` longer than `pending_after`, running but not Ready for longer than `not_ready_after`
+(300 s), `Terminating` for longer than that, `Failed` pods such as `Evicted` (pods of a Job are left to the Job's own
+item), and `restart_threshold` (5) or more container restarts within `restart_window` (3600 s; counted from what
+ttywall has seen since it started, and a restart that finished inside the window always counts as one).
+`pod_namespaces` / `pod_exclude_namespaces` limit which pods are looked at; a pod inside its grace period (Pending
+or not ready for a short time) is listed by the widget in grey and is not a problem yet. Completed pods are ignored.
 
 ## Request rate and liveness
 
@@ -155,4 +218,7 @@ and the box shows the age; the old data stays on screen. A kind the API server d
 for example `policy/v1` on a very old or trimmed cluster) is logged once and ignored, and checked again every
 `resync` seconds. With `namespaces` set, every namespaced kind is listed once per namespace; the three watches
 then go to nodes and to pods of the first two namespaces, and everything else is polled, so keep that list short.
-CPU and memory metrics (`metrics.k8s.io`) are not read.
+Metrics are polled every source interval (30 s by default) with plain GETs through the same connection pool, one
+request each for node and pod metrics and one per node for the kubelet summary (fetching stops while the API
+answers 403/404/503, and is retried every three intervals). The watches are unchanged. Usage history for sparklines is
+not kept yet.

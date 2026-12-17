@@ -69,6 +69,10 @@ def test_clusterrole_default_values():
     check_rules(rules)
     kinds = {k for r in rules for k in r["resources"]}
     assert {"nodes", "pods", "events", "deployments", "jobs", "persistentvolumeclaims"} <= kinds
+    # optional metrics of the kubernetes plugin: metrics.k8s.io and the kubelet summary, GET only
+    assert {"nodes", "pods"} <= {k for r in rules if "metrics.k8s.io" in r["apiGroups"] for k in r["resources"]}
+    proxy = [r for r in rules if "nodes/proxy" in r["resources"]]
+    assert len(proxy) == 1 and proxy[0]["verbs"] == ["get"] and proxy[0]["resources"] == ["nodes/proxy"]
 
 
 def test_clusterrole_ci_values():

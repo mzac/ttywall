@@ -7,6 +7,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Kubernetes source (#139): `node_usage` widget (also `nodes` with `long: true`: CPU, memory, disk, network rate, uptime as bars), `pods_unhealthy`, `top_pods`
+  and `pods_summary` widgets, summary additions (workloads per kind, PVCs, cluster CPU/memory); new pod problems (Failed/Evicted, not Ready,
+  Terminating, restart threshold) with namespace filters. CPU/memory come from `metrics.k8s.io` and disk/network/uptime from the kubelet
+  summary (`nodes/proxy` get); both optional, a 403/404 hides the columns and the widget says what is missing. ClusterRole gains `nodes/proxy` get.
 - Source plugin `adsb` (#103, steps 1 and 2 in progress): aircraft from a local readsb/dump1090-fa/tar1090 `aircraft.json` as facts (no
   latitude or longitude is ever published: positions become km east/north of the receiver on arrival), `list` and `stats` widgets,
   receiver and FR24 feeder health, emergency squawks (warn by default). `render/raster.py` `PixelCanvas`: vector drawing

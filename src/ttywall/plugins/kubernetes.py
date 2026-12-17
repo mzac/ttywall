@@ -6,6 +6,10 @@ touches Secrets, and recomputes its problems from the caches (at most four times
 
 A node or workload carrying the maintenance annotation (``ttywall/maintenance`` by default, key
 configurable) is never a problem: its problems are shown as ``info`` ("maintenance").
+
+Optional metrics (never needed, never a failure): ``metrics.k8s.io`` (metrics-server) for node and pod CPU and
+memory, and the kubelet summary API through the API server (``nodes/proxy`` get) for node disk, network and
+uptime. They are polled every interval; a 403, 404 or 503 only hides the columns and the widgets say why.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
-                                     ProblemsWidget, bar, draw_table, fmt_age, notice)
+                                     ProblemsWidget, bar, draw_table, fmt_age, meter_row, notice, plan_columns)
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"  # module level so tests can point it elsewhere
 MIN_PUBLISH = 0.25
@@ -42,8 +46,12 @@ SEVERITY_DEFAULTS = {
     "node_notready": "crit", "node_pressure": "warn", "cordoned": "warn", "crashloop": "crit",
     "imagepull": "warn", "pod_error": "warn", "pending": "warn", "oomkilled": "warn", "workload": "warn",
     "workload_down": "crit", "job_failed": "warn", "cronjob": "warn", "pvc_lost": "crit", "pdb": "warn",
-    "event": "info",
+    "event": "info", "pod_failed": "warn", "not_ready": "warn", "restarts": "warn", "terminating": "warn",
 }
+CPU_KEYS = ("cpu", "memory", "ephemeral-storage", "pods")
+UNHEALTHY_CAP = 100  # pods kept in the facts for the pods_unhealthy widget (worst first)
+TOP_CAP = 100  # pods kept (per cpu and per memory) for the top_pods widget
+NS_CAP = 60  # namespaces kept for the pods_summary widget
 
 # kind -> (path, namespaced)
 KINDS: dict[str, tuple[str, bool]] = {  # in priority order: the first WATCH_BUDGET informers are watched
@@ -73,9 +81,10 @@ _CSTAT = [{"name": 1, "restartCount": 1, "ready": 1, "state": {"waiting": {"reas
            "lastState": {"terminated": {"reason": 1, "finishedAt": 1}}}]
 _SLIM: dict[str, dict[str, Any]] = {
     "nodes": {"metadata": _META, "spec": {"unschedulable": 1},
-              "status": {"conditions": _COND, "nodeInfo": {"kubeletVersion": 1}}},
+              "status": {"conditions": _COND, "nodeInfo": {"kubeletVersion": 1, "osImage": 1},
+                         "allocatable": {k: 1 for k in CPU_KEYS}, "capacity": {k: 1 for k in CPU_KEYS}}},
     "pods": {"metadata": _META, "spec": {"nodeName": 1},
-             "status": {"phase": 1, "reason": 1, "conditions": _COND, "containerStatuses": _CSTAT,
+             "status": {"phase": 1, "reason": 1, "startTime": 1, "conditions": _COND, "containerStatuses": _CSTAT,
                         "initContainerStatuses": _CSTAT}},
     "events": {"metadata": _META, "type": 1, "reason": 1, "message": 1, "count": 1, "lastTimestamp": 1,
                "eventTime": 1, "involvedObject": {"kind": 1, "name": 1, "namespace": 1}},
@@ -200,6 +209,22 @@ def cron_period(schedule: str) -> float | None:
                 gap = max(gap, (i - prev) * 1440 + times[0] - times[-1])
             prev = i
     return gap * 60.0 if count >= 2 and gap > 0 else None
+
+
+_SUFFIX = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15,
+           "E": 1e18, "Ki": 2.0**10, "Mi": 2.0**20, "Gi": 2.0**30, "Ti": 2.0**40, "Pi": 2.0**50, "Ei": 2.0**60}
+_QTY = re.compile(r"^\s*([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*([A-Za-z]{0,2})\s*$")
+
+
+def parse_quantity(v: Any) -> float | None:
+    """A Kubernetes quantity ("250m", "123456789n", "128Mi", "4") as a float (cores, bytes, count)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    m = _QTY.match(str(v)) if v is not None else None
+    if not m:
+        return None
+    mult = 1.0 if not m.group(2) else _SUFFIX.get(m.group(2))
+    return float(m.group(1)) * mult if mult is not None else None
 
 
 # ---- connection details --------------------------------------------------------------------------
@@ -544,6 +569,26 @@ class KubernetesPlugin(Plugin):
                                   "x-ttywall": {"order": 8, "group": "Problems", "unit": "s"}},
             "oom_window": {"type": "integer", "minimum": 0, "default": 900, "title": "OOMKilled window",
                            "x-ttywall": {"order": 9, "group": "Problems", "unit": "s"}},
+            "not_ready_after": {"type": "integer", "minimum": 0, "default": 300, "title": "Not ready after",
+                                "description": "Seconds a running pod may be not Ready (or Terminating) before it is a problem",
+                                "x-ttywall": {"order": 9, "group": "Problems", "unit": "s"}},
+            "restart_threshold": {"type": "integer", "minimum": 0, "default": 5, "title": "Restarts",
+                                  "description": "Container restarts within the window that make a pod a problem; 0 = never",
+                                  "x-ttywall": {"order": 9, "group": "Problems"}},
+            "restart_window": {"type": "integer", "minimum": 60, "default": 3600, "title": "Restart window",
+                               "x-ttywall": {"order": 9, "group": "Problems", "unit": "s"}},
+            "pod_namespaces": {"type": "array", "items": {"type": "string"}, "title": "Pod problems: only these namespaces",
+                               "description": "Pod problems and the unhealthy-pods widget only look here (empty = all in scope)",
+                               "x-ttywall": {"order": 9, "group": "Problems"}},
+            "pod_exclude_namespaces": {"type": "array", "items": {"type": "string"},
+                                       "title": "Pod problems: ignore these namespaces",
+                                       "x-ttywall": {"order": 9, "group": "Problems"}},
+            "metrics": {"type": "boolean", "default": True, "title": "Read node and pod metrics",
+                        "description": "metrics.k8s.io (metrics-server): CPU and memory. Optional: without it the columns are hidden",
+                        "x-ttywall": {"order": 10, "group": "Display"}},
+            "kubelet_stats": {"type": "boolean", "default": True, "title": "Read kubelet node statistics",
+                              "description": "Disk, network and uptime per node through the API server proxy (needs nodes/proxy get). Optional",
+                              "x-ttywall": {"order": 10, "group": "Display"}},
             "events": {"type": "boolean", "default": True, "title": "Show Warning events",
                        "description": "Recent Warning events become info items",
                        "x-ttywall": {"order": 10, "group": "Display"}},
@@ -585,6 +630,9 @@ class KubernetesPlugin(Plugin):
         self.annotation = "ttywall/maintenance"
         self._first: dict[str, tuple[Severity, float]] = {}
         self._tmp: list[str] = []
+        self._rhist: dict[str, list[tuple[float, int]]] = {}
+        self._net: dict[str, tuple[float, float, float]] = {}
+        self.metrics: dict[str, Any] = {}
 
     # -- connection --
 
@@ -641,6 +689,9 @@ class KubernetesPlugin(Plugin):
         self.annotation = str(ctx.config.get("maintenance_annotation") or "ttywall/maintenance")
         self.dirty = asyncio.Event()
         self._first = {}
+        self._rhist, self._net = {}, {}
+        self.metrics = ({"status": {"nodes": "pending", "pods": "pending", "kubelet": "pending"}}
+                        if ctx.config.get("metrics", True) else {})
         tasks: list[asyncio.Task] = []
         try:
             ep = self._endpoint(ctx)
@@ -651,6 +702,8 @@ class KubernetesPlugin(Plugin):
                 wanted += [(k, ns) for ns in namespaces] if KINDS[k][1] and namespaces else [(k, None)]
             inf = [_Informer(self, ctx, ep, k, ns, watch=i < WATCH_BUDGET) for i, (k, ns) in enumerate(wanted)]
             tasks = [asyncio.create_task(i.run(), name=f"k8s:{i.kind}") for i in inf]
+            if ctx.config.get("metrics", True):
+                tasks.append(asyncio.create_task(self._metrics_loop(ctx, ep, inf), name="k8s:metrics"))
             await self._loop(ctx, inf, tasks)
         finally:
             for t in tasks:
@@ -686,7 +739,8 @@ class KubernetesPlugin(Plugin):
             if mono - last_pub < MIN_PUBLISH:
                 await asyncio.sleep(MIN_PUBLISH - (mono - last_pub))
             caches = {k: {key: o for i in inf if i.kind == k for key, o in i.cache.items()} for k in KINDS}
-            items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation)
+            items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation,
+                                    self.metrics, self._rhist)
             sig = (tuple((i.key, i.severity, i.detail) for i in items), json.dumps(facts, sort_keys=True))
             mono = time.monotonic()
             if sig != last_sig:
@@ -697,16 +751,110 @@ class KubernetesPlugin(Plugin):
                 last_keep = mono
 
 
+    # -- optional metrics (metrics.k8s.io, kubelet summary): never a failure --
+
+    async def _metrics_loop(self, ctx: Context, ep: Endpoint, inf: list[_Informer]) -> None:
+        session = ctx.http(**ep.http_options())
+        want_kubelet = bool(ctx.config.get("kubelet_stats", True))
+        logged: dict[str, str] = {}
+        await asyncio.gather(*(i.synced.wait() for i in inf if i.kind == "nodes"))
+        while True:
+            names = sorted({n for i in inf if i.kind == "nodes" for (_, n) in i.cache})
+            result: dict[str, Any] = {"status": {}, "nodes": {}, "pods": {}, "kubelet": {}}
+            base = "/apis/metrics.k8s.io/v1beta1"
+            nss = list(ctx.config.get("namespaces") or [])
+            for kind in ("nodes", "pods"):
+                paths = [f"{base}/namespaces/{n}/pods" for n in nss] if kind == "pods" and nss else [f"{base}/{kind}"]
+                got = [await self._get(ctx, session, ep, pth) for pth in paths]
+                sts = [g[0] for g in got]
+                result["status"][kind] = "ok" if "ok" in sts else sts[0]
+                for o in [o for _, body in got for o in (body or {}).get("items") or []]:
+                    m = o.get("metadata") or {}
+                    if kind == "nodes":
+                        use = o.get("usage") or {}
+                        c, mem = parse_quantity(use.get("cpu")), parse_quantity(use.get("memory"))
+                        key: Any = m.get("name", "")
+                    else:
+                        c, mem, key = 0.0, 0.0, (m.get("namespace", ""), m.get("name", ""))
+                        for ct in o.get("containers") or []:
+                            use = ct.get("usage") or {}
+                            c += parse_quantity(use.get("cpu")) or 0.0
+                            mem += parse_quantity(use.get("memory")) or 0.0
+                    if c is not None and mem is not None:
+                        result[kind][key] = (c, mem)
+            if want_kubelet and names:
+                kst = []
+                for n in names:
+                    st, body = await self._get(ctx, session, ep, f"/api/v1/nodes/{n}/proxy/stats/summary")
+                    kst.append(st)
+                    node = (body or {}).get("node") if isinstance(body, dict) else None
+                    if st == "ok" and isinstance(node, dict):
+                        result["kubelet"][n] = self._kubelet(n, node)
+                result["status"]["kubelet"] = ("ok" if "ok" in kst else
+                                               kst[0] if len(set(kst)) == 1 else "error")
+            else:
+                result["status"]["kubelet"] = "off" if not want_kubelet else "pending"
+            for k, st in result["status"].items():
+                if st != "ok" and logged.get(k) != st:
+                    ctx.logger.info("metrics %s: %s (optional; columns hidden)", k, st)
+                logged[k] = st
+            self.metrics = result
+            self.dirty.set()
+            slow = any(v in ("denied", "absent", "error") for v in result["status"].values())
+            await asyncio.sleep(max(ctx.interval * 3, 1.0) if slow else ctx.interval)
+
+    async def _get(self, ctx: Context, session: aiohttp.ClientSession, ep: Endpoint, path: str
+                   ) -> tuple[str, Any]:
+        """``(status word, body)``: ok, denied (401/403), absent (404/503), error."""
+        try:
+            async with session.get(ep.base + path, headers={**ep.headers(), "Accept": "application/json"},
+                                   timeout=aiohttp.ClientTimeout(total=20, connect=10)) as r:
+                if r.status == 200:
+                    return "ok", await r.json(content_type=None)
+                return ("denied" if r.status in (401, 403) else "absent" if r.status in (404, 503) else "error"), None
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 optional data: a timeout or a bad body is just "error"
+            return "error", None
+
+    def _kubelet(self, name: str, node: Mapping[str, Any]) -> dict[str, float]:
+        out: dict[str, float] = {}
+        fs = node.get("fs") or {}
+        if fs.get("capacityBytes"):
+            out["disk_used"], out["disk_size"] = float(fs.get("usedBytes") or 0), float(fs["capacityBytes"])
+        net = node.get("network") or {}
+        ifaces = net.get("interfaces") or ([net] if "rxBytes" in net else [])
+        rx = sum(float(i.get("rxBytes") or 0) for i in ifaces)
+        tx = sum(float(i.get("txBytes") or 0) for i in ifaces)
+        if ifaces:
+            now, prev = time.monotonic(), self._net.get(name)
+            if prev and now > prev[0] and rx >= prev[1] and tx >= prev[2]:
+                out["net_rx"], out["net_tx"] = (rx - prev[1]) / (now - prev[0]), (tx - prev[2]) / (now - prev[0])
+            self._net[name] = (now, rx, tx)
+        started = ts(node.get("startTime"))
+        if started:
+            out["started"] = started
+        return out
+
+
 # ---- evaluation (pure: caches in, items and facts out) -----------------------------------------------
 
 
 def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, cfg: Mapping[str, Any],
-             first: dict[str, tuple[Severity, float]], annotation: str) -> tuple[list[Item], dict[str, Any]]:
+             first: dict[str, tuple[Severity, float]], annotation: str, metrics: Mapping[str, Any] | None = None,
+             rhist: dict[str, list[tuple[float, int]]] | None = None) -> tuple[list[Item], dict[str, Any]]:
     sev_cfg = cfg.get("severity") or {}
     excl = set(cfg.get("exclude_namespaces") or [])
     pending_after = float(cfg.get("pending_after", 300))
     unavail_after = float(cfg.get("unavailable_after", 300))
     oom_window = float(cfg.get("oom_window", 900))
+    not_ready_after = float(cfg.get("not_ready_after", 300))
+    restart_threshold = int(cfg.get("restart_threshold", 5))
+    restart_window = float(cfg.get("restart_window", 3600))
+    pod_only = set(cfg.get("pod_namespaces") or [])
+    pod_excl = set(cfg.get("pod_exclude_namespaces") or [])
+    metrics = metrics or {}
+    rhist = rhist if rhist is not None else {}
     items: list[Item] = []
     facts: dict[str, Any] = {}
     seen: set[str] = set()
@@ -758,6 +906,21 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         status = ("Ready" if ready else "NotReady") + (",SchedulingDisabled" if cordon else "")
         roles = ",".join(meta(n).get("roles") or []) or "worker"
         p = f"node/{name}/"
+        nst = n.get("status") or {}
+        alloc, cap = nst.get("allocatable") or {}, nst.get("capacity") or {}
+        for fk, val in (("alloc_cpu", parse_quantity(alloc.get("cpu"))), ("alloc_mem", parse_quantity(alloc.get("memory"))),
+                        ("cap_disk", parse_quantity(cap.get("ephemeral-storage"))),
+                        ("alloc_pods", parse_quantity(alloc.get("pods")))):
+            if val is not None:
+                facts[p + fk] = val
+        if nst.get("nodeInfo", {}).get("osImage"):
+            facts[p + "os"] = str(nst["nodeInfo"]["osImage"])
+        use = (metrics.get("nodes") or {}).get(name) if (metrics.get("status") or {}).get("nodes") == "ok" else None
+        if use:
+            facts[p + "cpu"], facts[p + "mem"] = use
+        kub = (metrics.get("kubelet") or {}).get(name) if (metrics.get("status") or {}).get("kubelet") == "ok" else None
+        for fk, val in (kub or {}).items():
+            facts[p + fk] = val
         facts.update({p + "status": status, p + "roles": roles, p + "ready": int(ready), p + "maint": int(maint(n)),
                       p + "version": str((n.get("status") or {}).get("nodeInfo", {}).get("kubeletVersion", "")),
                       p + "created": ts(meta(n).get("creationTimestamp")) or 0.0})
@@ -766,6 +929,9 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
 
     # pods
     counts = {"running": 0, "pending": 0, "failed": 0, "completed": 0, "total": 0}
+    per_ns: dict[str, int] = {}
+    unhealthy: list[tuple[Any, ...]] = []
+    live_pods: set[str] = set()
     for (ns, name), p in sorted(caches.get("pods", {}).items()):
         if skip(p):
             continue
@@ -773,42 +939,103 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         phase = st.get("phase", "")
         counts["total"] += 1
         counts[{"Running": "running", "Pending": "pending", "Failed": "failed", "Succeeded": "completed"}.get(phase, "running")] += 1
+        per_ns[ns] = per_ns.get(ns, 0) + 1
         if phase == "Succeeded":
             continue
         key, title = f"pod/{ns}/{name}", f"{ns}/{name}"
+        live_pods.add(key)
+        statuses = (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or [])
+        total_restarts = sum(int(cs.get("restartCount", 0) or 0) for cs in statuses)
+        recent = 0
+        if restart_threshold:  # restarts within the window, from what this process has seen
+            h = rhist.setdefault(key, [])
+            if not h or h[-1][1] != total_restarts:
+                h.append((now, total_restarts))
+            while len(h) > 1 and h[1][0] <= now - restart_window:
+                h.pop(0)
+            recent = total_restarts - h[0][1]
+            fins = [ts(((cs.get("lastState") or {}).get("terminated") or {}).get("finishedAt")) for cs in statuses]
+            if recent <= 0 and any(f and now - f <= restart_window for f in fins):
+                recent = 1
+        if (pod_only and ns not in pod_only) or ns in pod_excl:
+            continue
         labels = {"kind": "Pod", "namespace": ns, "node": (p.get("spec") or {}).get("nodeName", "")}
-        found: tuple[Severity, str, float | None] | None = None
-        for cs in (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or []):
+        found: tuple[Severity, str, float | None, str] | None = None
+        for cs in statuses:
             wait = (cs.get("state") or {}).get("waiting") or {}
             reason = wait.get("reason", "")
             if reason == "CrashLoopBackOff":
-                cand = (S("crashloop"), f"CrashLoopBackOff ({cs.get('name')}, {cs.get('restartCount', 0)} restarts)", None)
+                cand = (S("crashloop"), f"CrashLoopBackOff ({cs.get('name')}, {cs.get('restartCount', 0)} restarts)", None, reason)
             elif reason in WAITING_IMAGE:
-                cand = (S("imagepull"), f"{reason} ({cs.get('name')})", None)
+                cand = (S("imagepull"), f"{reason} ({cs.get('name')})", None, reason)
             elif reason in WAITING_CONFIG:
-                cand = (S("pod_error"), f"{reason} ({cs.get('name')})", None)
+                cand = (S("pod_error"), f"{reason} ({cs.get('name')})", None, reason)
             else:
                 term = (cs.get("lastState") or {}).get("terminated") or {}
                 fin = ts(term.get("finishedAt"))
                 if term.get("reason") == "OOMKilled" and fin and now - fin <= oom_window:
-                    cand = (S("oomkilled"), f"OOMKilled ({cs.get('name')})", fin)
+                    cand = (S("oomkilled"), f"OOMKilled ({cs.get('name')})", fin, "OOMKilled")
                 else:
                     continue
             if found is None or cand[0] > found[0]:
                 found = cand
+        conds = {c.get("type"): c for c in st.get("conditions") or []}
+        created = ts(meta(p).get("creationTimestamp")) or 0.0
+        if found is None and phase == "Failed":
+            owned_by_job = any(o.get("kind") == "Job" for o in meta(p).get("ownerReferences") or [])
+            if not owned_by_job:  # a failed Job has its own item
+                reason = str(st.get("reason") or "Failed")
+                found = (S("pod_failed"), f"Failed: {reason}", None, reason)
+        if found is None and meta(p).get("deletionTimestamp"):
+            t0 = ts(meta(p).get("deletionTimestamp")) or now
+            found = (S("terminating") if now - t0 > not_ready_after else Severity.OK,
+                     f"Terminating for {fmt_age(now - t0)}", t0, "Terminating")
         if found is None and phase == "Pending":
-            sched = next((c for c in st.get("conditions") or [] if c.get("type") == "PodScheduled"), {})
-            t0 = ts(sched.get("lastTransitionTime")) or ts(meta(p).get("creationTimestamp")) or now
-            if now - t0 > pending_after:
-                found = (S("pending"), f"Pending {fmt_age(now - t0)}: {sched.get('reason') or sched.get('message') or 'not started'}", t0)
-        if found is not None:
-            add(key, title, found[0], found[1], p, found[2], labels)
+            sched = conds.get("PodScheduled", {})
+            t0 = ts(sched.get("lastTransitionTime")) or created or now
+            found = (S("pending") if now - t0 > pending_after else Severity.OK,
+                     f"Pending {fmt_age(now - t0)}: {sched.get('reason') or sched.get('message') or 'not started'}", t0, "Pending")
+        if found is None and phase == "Running" and conds.get("Ready", {}).get("status") == "False":
+            t0 = ts(conds["Ready"].get("lastTransitionTime")) or created or now
+            found = (S("not_ready") if now - t0 > not_ready_after else Severity.OK,
+                     f"Not ready for {fmt_age(now - t0)}", t0, "NotReady")
+        if found is None and restart_threshold and recent >= restart_threshold:
+            found = (S("restarts"), f"{recent} restarts in {fmt_age(restart_window)}", None, "Restarts")
+        if found is None:
+            continue
+        sev = found[0]
+        if sev > Severity.OK:
+            add(key, title, sev, found[1], p, found[2], labels)
+        ready_n = sum(1 for cs in statuses if cs.get("ready"))
+        unhealthy.append((-int(sev), created, ns, name, found[3], sev.label, total_restarts, labels["node"],
+                          f"{ready_n}/{len(statuses)}", found[1]))
+    unhealthy.sort()
+    for _, created, ns, name, short, sev_l, restarts, node, ready, detail in unhealthy[:UNHEALTHY_CAP]:
+        up = f"unh/{ns}/{name}/"
+        facts.update({up + "reason": short, up + "sev": sev_l, up + "restarts": restarts, up + "created": created,
+                      up + "node": node, up + "ready": ready, up + "detail": detail[:100]})
+    for k in [k for k in rhist if k not in live_pods]:
+        del rhist[k]
+    for ns, n in sorted(per_ns.items(), key=lambda kv: (-kv[1], kv[0]))[:NS_CAP]:
+        facts[f"pods/ns/{ns}"] = n
+    facts["pods/unhealthy"] = len(unhealthy)
     facts.update({f"pods/{k}": v for k, v in counts.items()})
+
+    # top pods by metrics.k8s.io usage (the largest of each, nothing else is kept)
+    pm = (metrics.get("pods") or {}) if (metrics.get("status") or {}).get("pods") == "ok" else {}
+    pm = {k: v for k, v in pm.items() if k[0] not in excl}
+    keep = set(sorted(pm, key=lambda k: -pm[k][0])[:TOP_CAP]) | set(sorted(pm, key=lambda k: -pm[k][1])[:TOP_CAP])
+    for (ns, name) in sorted(keep):
+        facts[f"top/{ns}/{name}/cpu"], facts[f"top/{ns}/{name}/mem"] = pm[(ns, name)]
+    mst = metrics.get("status") or {}
+    facts["metrics/nodes"], facts["metrics/pods"] = mst.get("nodes", "off"), mst.get("pods", "off")
+    facts["metrics/kubelet"] = mst.get("kubelet", "off")
 
     # workloads
     degraded = 0
     live: set[str] = set()
     wl_total = wl_ok = 0
+    per_kind: dict[str, list[int]] = {}
     for kind, label in (("deployments", "Deployment"), ("statefulsets", "StatefulSet"), ("daemonsets", "DaemonSet")):
         for (ns, name), w in sorted(caches.get(kind, {}).items()):
             if skip(w):
@@ -819,8 +1046,11 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
             else:
                 want, ready = int(spec.get("replicas", 1) if spec.get("replicas") is not None else 1), int(st.get("readyReplicas", 0))
             wl_total += 1
+            pk = per_kind.setdefault(kind, [0, 0])
+            pk[0] += 1
             if ready >= want:
                 wl_ok += 1
+                pk[1] += 1
                 continue
             degraded += 1
             key = f"workload/{kind}/{ns}/{name}"
@@ -835,6 +1065,8 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
                 sev = S("workload_down") if ready == 0 and want > 0 else S("workload")
                 add(key, f"{ns}/{name}", sev, f"{label} {ready}/{want} ready for {fmt_age(now - t0)}", w, t0,
                     {"kind": label, "namespace": ns})
+    for kind, (tot, okc) in per_kind.items():
+        facts[f"{kind}/total"], facts[f"{kind}/ok"] = tot, okc
     facts["workloads/total"], facts["workloads/degraded"], facts["workloads/ok"] = wl_total, degraded, wl_ok
 
     # jobs and cronjobs
@@ -870,10 +1102,13 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
                 {"kind": "CronJob", "namespace": ns})
 
     # pvcs and pdbs
+    facts["pvcs/total"] = facts["pvcs/bound"] = 0
     for (ns, name), v in sorted(caches.get("pvcs", {}).items()):
         if skip(v):
             continue
         phase = (v.get("status") or {}).get("phase")
+        facts["pvcs/total"] = facts.get("pvcs/total", 0) + 1
+        facts["pvcs/bound"] = facts.get("pvcs/bound", 0) + (phase == "Bound")
         if phase == "Lost":
             add(f"pvc/{ns}/{name}", f"{ns}/{name}", S("pvc_lost"), "PersistentVolumeClaim lost", v, None,
                 {"kind": "PersistentVolumeClaim", "namespace": ns})
@@ -905,15 +1140,221 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
 # ---- widgets ------------------------------------------------------------------------------------------
 
 
-class NodesWidget:
-    """One row per node: status, roles, kubelet version, age. Options: ``max``."""
+def _node_status(view: SourceView, n: str) -> tuple[str, int, bool]:
+    g = lambda f, d="": view.facts.get(f"node/{n}/{f}", d)  # noqa: E731
+    ok = g("ready", 0) == 1
+    status = str(g("status"))
+    fg = (C_GREEN if ok else C_RED) if "Scheduling" not in status else C_YELLOW
+    if g("maint", 0):
+        status += " (maintenance)"
+        fg = C_CYAN
+    return status, fg, not ok
+
+
+def _names(view: SourceView, prefix: str = "node/") -> list[str]:
+    return sorted({k.split("/")[1] for k in view.facts if k.startswith(prefix)})
+
+
+def _hb(v: float) -> str:
+    """Bytes (or bytes/s) with a binary unit, one decimal at most: 7.2G, 512M, 1.5K."""
+    for div, suf in ((2.0**40, "T"), (2.0**30, "G"), (2.0**20, "M"), (2.0**10, "K")):
+        if abs(v) >= div:
+            n = v / div
+            return (f"{n:.0f}" if abs(n) >= 100 else f"{n:.1f}".rstrip("0").rstrip(".")) + suf
+    return f"{v:.0f}B"
+
+
+def _cores(v: float) -> str:
+    return f"{v:.2f}".rstrip("0").rstrip(".") if v < 10 else f"{v:.0f}"
+
+
+def _pct_fg(pct: float, warn: float, crit: float) -> int:
+    return C_RED if pct >= crit else C_YELLOW if pct >= warn else C_GREEN
+
+
+_METRIC_WORDS = {"denied": "denied by RBAC", "absent": "not available", "error": "not answering",
+                 "pending": "loading", "off": "turned off"}
+
+
+def _metric_hints(view: SourceView, cpu: bool = True, kubelet: bool = True) -> list[str]:
+    f, out = view.facts, []
+    if cpu and f.get("metrics/nodes", "off") != "ok":
+        out.append("CPU/MEM: metrics.k8s.io " + _METRIC_WORDS.get(str(f.get("metrics/nodes", "off")), "unavailable")
+                   + (" (needs metrics-server and get/list on metrics.k8s.io)" if f.get("metrics/nodes") in ("denied", "absent") else ""))
+    if kubelet and f.get("metrics/kubelet", "off") != "ok":
+        out.append("DISK/NET/UPTIME: kubelet stats " + _METRIC_WORDS.get(str(f.get("metrics/kubelet", "off")), "unavailable")
+                   + (" (needs get on nodes/proxy)" if f.get("metrics/kubelet") in ("denied", "absent") else ""))
+    return out
+
+
+@dataclass(frozen=True)
+class Meter:
+    fraction: float
+    full: str
+    short: str
+    fg: int
+
+
+def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, text_w: int) -> None:
+    """Bar plus right-aligned text; ``full`` and ``text_w`` are the same for every row of a column."""
+    text = (m.full if full else m.short).rjust(text_w)
+    bw = w - len(text) - 1
+    if bw >= 3:
+        bar(canvas, x, y, bw, m.fraction, m.fg)
+        canvas.text(x + bw + 1, y, text, m.fg, bold=m.fg in (C_RED, C_YELLOW), max_w=w - bw - 1)
+    else:
+        canvas.text_ellipsis(x, y, m.short, w, m.fg, bold=m.fg in (C_RED, C_YELLOW))
+
+
+class NodeUsageWidget:
+    """One row per node in long form: status, role, CPU / memory / disk as bars with numbers, network rate,
+    kubelet version, uptime and age. The usage columns need metrics.k8s.io (CPU, memory) and the kubelet summary
+    through ``nodes/proxy`` (disk, network, uptime); they are hidden when the cluster does not answer and a
+    hint names what is missing. Options: ``max``, ``warn`` and ``crit`` (percent, colours of the bars)."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1}, "warn": {"type": "number", "default": 75},
+        "crit": {"type": "number", "default": 90}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.max = int(o["max"]) if o.get("max") else None
+        self.warn, self.crit = float(o.get("warn", 75)), float(o.get("crit", 90))
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
-        names = sorted({k.split("/")[1] for k in view.facts if k.startswith("node/")})
+        f = view.facts
+        names = _names(view)
+        if self.max:
+            names = names[: self.max]
+        if not names:
+            notice(canvas, view, "no nodes")
+            return
+        hints = _metric_hints(view)
+        nh = len(hints) if canvas.h >= 4 + len(hints) else 1 if hints and canvas.h >= 4 else 0
+        body = canvas.sub(0, 0, canvas.w, canvas.h - nh) if nh else canvas
+        g = lambda n, k: f.get(f"node/{n}/{k}")  # noqa: E731
+        w = self
+
+        def cpu(n: str) -> Any:
+            u, a = g(n, "cpu"), g(n, "alloc_cpu")
+            if u is None or not a:
+                return "-"
+            pct = u / a * 100
+            return Meter(u / a, f"{pct:.0f}% {_cores(u)}/{_cores(a)}c", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+
+        def mem(n: str) -> Any:
+            u, a = g(n, "mem"), g(n, "alloc_mem")
+            if u is None or not a:
+                return "-"
+            pct = u / a * 100
+            return Meter(u / a, f"{pct:.0f}% {_hb(u)}/{_hb(a)}", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+
+        def disk(n: str) -> Any:
+            u, a = g(n, "disk_used"), g(n, "disk_size")
+            if u is None or not a:
+                return "-"
+            pct = u / a * 100
+            return Meter(u / a, f"{pct:.0f}% {_hb(u)}/{_hb(a)}", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+
+        def net(n: str) -> str:
+            rx, tx = g(n, "net_rx"), g(n, "net_tx")
+            return "-" if rx is None or tx is None else f"{_hb(rx)}/{_hb(tx)}"
+
+        def up(n: str) -> str:
+            t = g(n, "started")
+            return fmt_age(view.now - t) if t else "-"
+
+        def age(n: str) -> str:
+            t = float(g(n, "created") or 0)
+            return fmt_age(view.now - t) if t else "-"
+
+        def ver(n: str) -> str:
+            return str(g(n, "version") or "-")
+
+        def role(n: str) -> str:
+            return str(g(n, "roles") or "")
+
+        def status(n: str) -> Cell:
+            t, fg, bold = _node_status(view, n)
+            return Cell(t, fg, bold)
+
+        have = lambda key: any(f.get(f"node/{n}/{key}") is not None for n in names)  # noqa: E731
+        spec: list[tuple[Column, Callable[[str], Any]]] = [
+            (Column("NAME", 6, 10, max_width=24), lambda n: Cell(n, C_WHITE)),
+            (Column("STATUS", 6, 9, max_width=34), status),
+            (Column("ROLES", 6, 5, max_width=14), role),
+        ]
+        if have("cpu"):
+            spec.append((Column("CPU", 9, 8, max_width=26), cpu))
+        if have("mem"):
+            spec.append((Column("MEM", 9, 8, max_width=26), mem))
+        if have("disk_used"):
+            spec.append((Column("DISK", 9, 6, max_width=26), disk))
+        if have("net_rx"):
+            spec.append((Column("NET RX/TX", 9, 4, max_width=20), net))
+        spec.append((Column("VERSION", 7, 2, max_width=16), ver))
+        if have("started"):
+            spec.append((Column("UPTIME", 6, 3, "r"), up))
+        spec.append((Column("AGE", 3, 3, "r"), age))
+        cols = tuple(c for c, _ in spec)
+        cells = [[fn(n) for _, fn in spec] for n in names]
+        text_rows = [[" " * (7 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
+        plan = plan_columns(cols, text_rows, body.w)
+        gap = 2
+        x = 0
+        for i, cw in plan:
+            t = cols[i].title
+            body.text_ellipsis(x, 0, t.rjust(cw) if cols[i].align == "r" else t, cw, C_DIM, bold=True)
+            x += cw + gap
+        room = body.h - 1
+        shown = cells
+        if len(cells) > room:
+            keep_n = max(0, room - 1) if room >= 2 else room
+            shown = cells[:keep_n]
+        meters: dict[int, tuple[bool, int]] = {}
+        for i, cw in plan:
+            ms = [r[i] for r in shown if isinstance(r[i], Meter)]
+            if ms:
+                full = cw >= max(len(m.full) for m in ms) + 7
+                meters[i] = (full, max(len(m.full if full else m.short) for m in ms))
+        y = 1
+        for r in shown:
+            x = 0
+            for i, cw in plan:
+                c = r[i]
+                if isinstance(c, Meter):
+                    _draw_meter(body, x, y, cw, c, *meters[i])
+                elif isinstance(c, Cell):
+                    body.text_ellipsis(x, y, c.text, cw, c.fg, bold=c.bold)
+                else:
+                    t = str(c)
+                    body.text_ellipsis(x, y, t.rjust(cw) if cols[i].align == "r" else t, cw, C_GREY)
+                x += cw + gap
+            y += 1
+        if len(shown) < len(cells) and y < body.h:
+            body.text_ellipsis(0, y, f"+{len(cells) - len(shown)} more", body.w, C_DIM)
+        for k, hint in enumerate(hints[:nh]):
+            canvas.text_ellipsis(0, canvas.h - nh + k, hint, canvas.w, C_DIM)
+
+
+class NodesWidget:
+    """One row per node: status, roles, kubelet version, age. Options: ``max``; ``long: true`` shows the node
+    usage form (see ``node_usage``)."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1}, "long": {"type": "boolean", "default": False},
+        "warn": {"type": "number", "default": 75}, "crit": {"type": "number", "default": 90}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+        self.long = NodeUsageWidget(o) if o.get("long") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        if self.long:
+            self.long.render(view, canvas, caps)
+            return
+        names = _names(view)
         if self.max:
             names = names[: self.max]
         if not names:
@@ -922,18 +1363,166 @@ class NodesWidget:
         rows = []
         for n in names:
             g = lambda f, d="": view.facts.get(f"node/{n}/{f}", d)  # noqa: E731
-            ok = g("ready", 0) == 1
-            status = str(g("status"))
-            fg = (C_GREEN if ok else C_RED) if "Scheduling" not in status else C_YELLOW
-            if g("maint", 0):
-                status += " (maintenance)"
-                fg = C_CYAN
+            status, fg, bold = _node_status(view, n)
             created = float(g("created", 0) or 0)
-            rows.append((Cell(n, C_WHITE), Cell(status, fg, not ok), str(g("roles")), str(g("version")),
+            rows.append((Cell(n, C_WHITE), Cell(status, fg, bold), str(g("roles")), str(g("version")),
                          fmt_age(view.now - created) if created else "-"))
         cols = (Column("NAME", 6, 10, max_width=28), Column("STATUS", 6, 9, max_width=34), Column("ROLES", 6, 4, max_width=20),
                 Column("VERSION", 7, 3), Column("AGE", 3, 5, "r"))
         draw_table(canvas, cols, rows)
+
+
+_SEV_FG = {"crit": (C_RED, True), "warn": (C_YELLOW, True), "ok": (C_GREY, False)}
+_SEV_RANK = {"crit": 0, "warn": 1, "ok": 2}
+
+
+def _ns_filter(o: Mapping[str, Any]) -> Callable[[str], bool]:
+    only, excl = set(o.get("namespaces") or []), set(o.get("exclude_namespaces") or [])
+    return lambda ns: (not only or ns in only) and ns not in excl
+
+
+_NS_OPTIONS = {"namespaces": {"type": "array", "items": {"type": "string"}},
+               "exclude_namespaces": {"type": "array", "items": {"type": "string"}}}
+
+
+class PodsUnhealthyWidget:
+    """Pods that are not Running and Ready: namespace/pod, reason, ready, restarts, age, node. Worst first;
+    grey rows are not a problem yet (still inside their grace period). Options: ``max``, ``namespaces``,
+    ``exclude_namespaces``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1}, **_NS_OPTIONS}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = dict(options or {})
+        self.max = int(o["max"]) if o.get("max") else None
+        self.ns_ok = _ns_filter(o)
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "pods/total" not in f:
+            notice(canvas, view, "no data")
+            return
+        ents = []
+        for k in f:
+            if k.startswith("unh/") and k.endswith("/reason"):
+                _, ns, name, _ = k.split("/")
+                if self.ns_ok(ns):
+                    g = lambda x: f.get(f"unh/{ns}/{name}/{x}")  # noqa: E731
+                    ents.append((_SEV_RANK.get(str(g("sev")), 2), float(g("created") or 0), ns, name, g))
+        ents.sort(key=lambda e: e[:4])
+        if not ents:
+            canvas.text_ellipsis(0, 0, f"all {f['pods/total']} pods healthy", canvas.w, C_GREEN, bold=True)
+            return
+        rows = []
+        for _, created, ns, name, g in ents[: self.max or len(ents)]:
+            fg, bold = _SEV_FG.get(str(g("sev")), (C_GREY, False))
+            rows.append((Cell(f"{ns}/{name}", C_WHITE), Cell(str(g("reason")), fg, bold), str(g("ready")),
+                         str(g("restarts")), fmt_age(view.now - created) if created else "-", str(g("node") or "-")))
+        top = 0
+        if canvas.h >= 6:
+            worst = ents[0][4]("sev")
+            canvas.text_ellipsis(0, 0, f"{len(ents)} unhealthy of {f['pods/total']} pods", canvas.w,
+                                 _SEV_FG.get(str(worst), (C_GREY, False))[0], bold=True)
+            top = 1
+        cols = (Column("POD", 12, 10, max_width=48), Column("REASON", 8, 9, max_width=22), Column("READY", 5, 5),
+                Column("RESTARTS", 8, 4, "r"), Column("AGE", 3, 6, "r"), Column("NODE", 6, 2, max_width=20))
+        draw_table(canvas.sub(0, top, canvas.w, canvas.h - top), cols, rows)
+
+
+class TopPodsWidget:
+    """The pods using most CPU or memory (metrics.k8s.io), bars and values. Options: ``by`` (``cpu`` or
+    ``memory``), ``max``, ``namespaces``, ``exclude_namespaces``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "by": {"enum": ["cpu", "memory"], "default": "cpu"}, "max": {"type": "integer", "minimum": 1, "default": 10},
+        **_NS_OPTIONS}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = dict(options or {})
+        self.mem = o.get("by") == "memory"
+        self.max = int(o.get("max") or 10)
+        self.ns_ok = _ns_filter(o)
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "pods/total" not in f:
+            notice(canvas, view, "no data")
+            return
+        st = f.get("metrics/pods", "off")
+        if st != "ok":
+            notice(canvas, view, "pod metrics: metrics.k8s.io " + _METRIC_WORDS.get(str(st), "unavailable"))
+            if canvas.h >= 3 and st in ("denied", "absent"):
+                canvas.text_ellipsis(0, 2, "needs metrics-server and get/list on metrics.k8s.io pods", canvas.w, C_DIM)
+            return
+        field = "mem" if self.mem else "cpu"
+        pods = []
+        for k in f:
+            if k.startswith("top/") and k.endswith("/" + field):
+                _, ns, name, _ = k.split("/")
+                if self.ns_ok(ns):
+                    pods.append((float(f[k]), ns, name))
+        pods.sort(key=lambda p: (-p[0], p[1], p[2]))
+        pods = pods[: self.max]
+        if not pods:
+            notice(canvas, view, "no pod metrics")
+            return
+        y = 0
+        if canvas.h >= 4:
+            canvas.text_ellipsis(0, 0, f"TOP PODS BY {'MEMORY' if self.mem else 'CPU'}", canvas.w, C_DIM, bold=True)
+            y = 1
+        top = pods[0][0] or 1.0
+        label = (lambda v: _hb(v)) if self.mem else (lambda v: f"{v * 1000:.0f}m" if v < 1 else f"{v:.2f}")
+        name_w = min(max(len(f"{ns}/{n}") for _, ns, n in pods), max(8, canvas.w // 2))
+        val_w = max(len(label(v)) for v, _, _ in pods)
+        for v, ns, n in pods:
+            if y >= canvas.h:
+                break
+            meter_row(canvas, y, f"{ns}/{n}", v / top, label(v), C_CYAN, name_w, val_w)
+            y += 1
+
+
+class PodsSummaryWidget:
+    """Pods by phase and pods per namespace as horizontal bars (largest namespaces). Options: ``max``
+    (namespaces shown, default 8), ``exclude_namespaces``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "default": 8},
+        "exclude_namespaces": {"type": "array", "items": {"type": "string"}}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = dict(options or {})
+        self.max = int(o.get("max") or 8)
+        self.ns_ok = _ns_filter({"exclude_namespaces": o.get("exclude_namespaces")})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "pods/total" not in f:
+            notice(canvas, view, "no data")
+            return
+        x = 0
+        for label, key, fg in (("running", "pods/running", C_GREEN), ("pending", "pods/pending", C_YELLOW),
+                               ("failed", "pods/failed", C_RED), ("done", "pods/completed", C_GREY)):
+            n = int(f.get(key, 0))
+            text = f"{label} {n}"
+            if x + len(text) > canvas.w and x:
+                break
+            canvas.text_ellipsis(x, 0, text, canvas.w - x, fg if n else C_DIM, bold=bool(n) and fg in (C_RED, C_YELLOW))
+            x += len(text) + 2
+        if canvas.h < 3:
+            return
+        nss = sorted(((int(v), k.split("/", 2)[2]) for k, v in f.items()
+                      if k.startswith("pods/ns/") and self.ns_ok(k.split("/", 2)[2])), key=lambda t: (-t[0], t[1]))
+        total = f"{f['pods/total']} pods in {len(nss)} namespaces"
+        canvas.text_ellipsis(0, 1, total, canvas.w, C_DIM, bold=True)
+        if not nss:
+            return
+        top = nss[0][0] or 1
+        shown = nss[: min(self.max, canvas.h - 2)]
+        name_w = min(max(len(n) for _, n in shown), max(8, canvas.w // 3))
+        val_w = max(len(str(c)) for c, _ in shown)
+        for y, (c, n) in enumerate(shown, 2):
+            meter_row(canvas, y, n, c / top, str(c), C_CYAN, name_w, val_w)
 
 
 class WorkloadsWidget:
@@ -975,29 +1564,67 @@ class SummaryWidget:
             notice(canvas, view, "no data")
             return
         nt, nr = f["nodes/total"], f["nodes/ready"]
-        lines: list[tuple[str, str, int]] = [
-            ("nodes", f"{nr}/{nt} ready", C_GREEN if nr == nt else C_RED),
+        unh = int(f.get("pods/unhealthy", 0))
+        # (label, text, colour, optional): optional lines go first when the box is short
+        lines: list[tuple[str, str, int, bool]] = [
+            ("nodes", f"{nr}/{nt} ready", C_GREEN if nr == nt else C_RED, False),
             ("pods", f"{f['pods/running']} running  {f['pods/pending']} pending  {f['pods/failed']} failed",
-             C_GREY if not f["pods/pending"] and not f["pods/failed"] else C_YELLOW),
+             C_GREY if not f["pods/pending"] and not f["pods/failed"] else C_YELLOW, False),
+            ("unhealthy", f"{unh} pods" if unh else "none", C_YELLOW if unh else C_GREEN, True),
             ("workloads", f"{f['workloads/ok']}/{f['workloads/total']} ready",
-             C_GREEN if not f["workloads/degraded"] else C_YELLOW),
-            ("problems", f"{len(view.problems)}" if view.problems else "none",
-             C_RED if any(i.severity is Severity.CRIT for i in view.items) else C_YELLOW if view.problems else C_GREEN),
+             C_GREEN if not f["workloads/degraded"] else C_YELLOW, False),
         ]
-        kw = max(len(a) for a, _, _ in lines)
-        for y, (a, b, fg) in enumerate(lines[: canvas.h]):
+        kinds = [f"{lab} {f[k + '/ok']}/{f[k + '/total']}" for k, lab in
+                 (("deployments", "deploy"), ("statefulsets", "sts"), ("daemonsets", "ds")) if f.get(k + "/total")]
+        if kinds:
+            lines.append(("available", "  ".join(kinds), C_GREEN if all(
+                f[k + "/ok"] == f[k + "/total"] for k in ("deployments", "statefulsets", "daemonsets")
+                if f.get(k + "/total")) else C_YELLOW, True))
+        if f.get("pvcs/total"):
+            lines.append(("pvcs", f"{f['pvcs/bound']}/{f['pvcs/total']} bound",
+                          C_GREEN if f["pvcs/bound"] == f["pvcs/total"] else C_YELLOW, True))
+        cpu_u = [f[f"node/{n}/cpu"] for n in _names(view) if f.get(f"node/{n}/cpu") is not None]
+        if f.get("metrics/nodes") == "ok" and cpu_u:
+            ns_ = _names(view)
+            cu, ca = sum(f[f"node/{n}/cpu"] for n in ns_ if f.get(f"node/{n}/cpu") is not None), sum(
+                f.get(f"node/{n}/alloc_cpu", 0) for n in ns_ if f.get(f"node/{n}/cpu") is not None)
+            mu, ma = sum(f[f"node/{n}/mem"] for n in ns_ if f.get(f"node/{n}/mem") is not None), sum(
+                f.get(f"node/{n}/alloc_mem", 0) for n in ns_ if f.get(f"node/{n}/mem") is not None)
+            if ca:
+                lines.append(("cpu", f"{cu / ca * 100:.0f}%  {_cores(cu)}/{_cores(ca)} cores", _pct_fg(cu / ca * 100, 75, 90), True))
+            if ma:
+                lines.append(("memory", f"{mu / ma * 100:.0f}%  {_hb(mu)}/{_hb(ma)}", _pct_fg(mu / ma * 100, 75, 90), True))
+        else:
+            lines.append(("metrics", "API " + _METRIC_WORDS.get(str(f.get("metrics/nodes", "off")), "unavailable"), C_DIM, True))
+        lines.append(("problems", f"{len(view.problems)}" if view.problems else "none",
+                      C_RED if any(i.severity is Severity.CRIT for i in view.items) else C_YELLOW if view.problems else C_GREEN,
+                      False))
+        drop = len(lines) - canvas.h
+        for idx in range(len(lines) - 1, -1, -1):
+            if drop <= 0:
+                break
+            if lines[idx][3]:
+                del lines[idx]
+                drop -= 1
+        kw = max(len(a) for a, _, _, _ in lines)
+        for y, (a, b, fg, _) in enumerate(lines[: canvas.h]):
             canvas.text_ellipsis(0, y, a, kw, C_DIM)
-            x = canvas.text_ellipsis(kw + 2, y, b, max(0, canvas.w - kw - 2), fg, bold=fg in (C_RED, C_YELLOW))
+            canvas.text_ellipsis(kw + 2, y, b, max(0, canvas.w - kw - 2), fg, bold=fg in (C_RED, C_YELLOW))
             if a == "nodes" and canvas.w - kw - 4 - len(b) >= 10:
                 bar(canvas, kw + 4 + len(b), y, min(20, canvas.w - kw - 4 - len(b)), nr / nt if nt else 0.0,
                     C_GREEN if nr == nt else C_RED)
 
 
-KubernetesPlugin.widgets = {"nodes": NodesWidget, "workloads": WorkloadsWidget, "summary": SummaryWidget,
-                            "problems": ProblemsWidget}
+KubernetesPlugin.widgets = {"nodes": NodesWidget, "node_usage": NodeUsageWidget, "workloads": WorkloadsWidget,
+                            "summary": SummaryWidget, "problems": ProblemsWidget, "pods_unhealthy": PodsUnhealthyWidget,
+                            "top_pods": TopPodsWidget, "pods_summary": PodsSummaryWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 NodesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+NodeUsageWidget.size_hints = SizeHints((48, 8), (120, 16), None, "both")
+PodsUnhealthyWidget.size_hints = SizeHints((40, 6), (100, 14), None, "both")
+TopPodsWidget.size_hints = SizeHints((32, 6), (60, 12), (100, 24), "both")
+PodsSummaryWidget.size_hints = SizeHints((32, 6), (50, 12), (100, 24), "both")
 WorkloadsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")

@@ -21,6 +21,10 @@ rules:
   - apiGroups: [metrics.k8s.io]
     resources: [nodes, pods]
     verbs: [get, list, watch]
+  # optional: node disk, network and uptime from the kubelet summary API (GET only; delete this rule to hide them)
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    verbs: [get]
   {{- range .Values.rbac.extraResources }}
   - apiGroups: {{ toJson .apiGroups }}
     resources: {{ toJson .resources }}

@@ -34,9 +34,18 @@ class FakeK8s:
         self.forbidden: set[str] = set()
         self.not_served: set[str] = set()  # kinds whose API group this "cluster" does not serve (404)
         self.status_override: int | None = None
+        # optional metrics: kind ("nodes", "pods", "summary") -> HTTP status the fake answers instead of 200
+        self.metrics_status: dict[str, int] = {}
+        self.node_usage: dict[str, tuple[str, str]] = {
+            "node1": ("1500m", "6Gi"), "node2": ("3400000000n", "7168Mi"), "node3": ("250m", "1Gi")}
+        self.pod_usage: dict[tuple[str, str], tuple[str, str]] = {
+            ("apps", "web-7d9f-abcde"): ("750m", "512Mi"), ("apps", "web-7d9f-fghij"): ("120m", "300Mi"),
+            ("apps", "db-0"): ("400m", "2Gi"), ("kube-system", "coredns-1"): ("5m", "40Mi")}
+        self.net_bytes = 1_000_000  # kubelet rx/tx counters; tests raise it to get a rate
         self.garbage_lists = False  # answer lists with HTML instead of JSON
         self.gone_kinds: set[str] = set()  # the next watch of these kinds answers HTTP 410
         self.watchers: list[tuple[str, asyncio.Queue]] = []
+        self.summary_requests: list[str] = []
         self.watch_requests = 0
         self.list_requests = 0
         self.lists: dict[str, int] = {}
@@ -129,6 +138,9 @@ class FakeK8s:
             return web.json_response({"kind": "Status", "code": self.status_override}, status=self.status_override)
         if path == "/version":
             return web.json_response({"gitVersion": "v1.99.0"})
+        metric = self._metrics(path)
+        if metric is not None:
+            return metric
         hit = self._kind_of(path)
         if hit is None:
             return web.json_response({"kind": "Status", "code": 404}, status=404)
@@ -148,6 +160,32 @@ class FakeK8s:
         if q.get("fieldSelector") == "type=Warning":
             items = [o for o in items if o.get("type") == "Warning"]
         return web.json_response({"kind": "List", "metadata": {"resourceVersion": str(self.rv)}, "items": copy.deepcopy(items)})
+
+    def _metrics(self, path: str) -> web.Response | None:
+        """metrics.k8s.io and the kubelet summary (through the API server proxy)."""
+        if path == "/apis/metrics.k8s.io/v1beta1/nodes":
+            kind = "nodes"
+            body: Any = {"kind": "NodeMetricsList", "items": [
+                {"metadata": {"name": n}, "usage": {"cpu": c, "memory": m}} for n, (c, m) in self.node_usage.items()]}
+        elif path.startswith("/apis/metrics.k8s.io/v1beta1/") and path.endswith("/pods"):
+            kind = "pods"
+            only = path.split("/")[5] if "/namespaces/" in path else None
+            body = {"kind": "PodMetricsList", "items": [
+                {"metadata": {"namespace": ns, "name": n}, "containers": [{"name": "app", "usage": {"cpu": c, "memory": m}}]}
+                for (ns, n), (c, m) in self.pod_usage.items() if only is None or ns == only]}
+        elif path.startswith("/api/v1/nodes/") and path.endswith("/proxy/stats/summary"):
+            kind = "summary"
+            n = path.split("/")[4]
+            self.summary_requests.append(n)
+            body = {"node": {"nodeName": n, "startTime": "2098-12-20T00:00:00Z",
+                             "fs": {"capacityBytes": 200 * 2**30, "usedBytes": 50 * 2**30},
+                             "network": {"interfaces": [{"name": "eth0", "rxBytes": self.net_bytes, "txBytes": self.net_bytes // 2}]}}}
+        else:
+            return None
+        st = self.metrics_status.get(kind)
+        if st:
+            return web.json_response({"kind": "Status", "code": st}, status=st)
+        return web.json_response(copy.deepcopy(body))
 
     async def _watch(self, request: web.Request, kind: str) -> web.StreamResponse:
         self.watch_requests += 1
