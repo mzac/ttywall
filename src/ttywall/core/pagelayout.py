@@ -389,11 +389,16 @@ def fit_box(doc: dict[str, Any], i: int, hints: Hints | None = None, ref: Ref | 
 # ---- push and gravity (issue #91) ------------------------------------------------------------------------
 
 
+DIRS = ("down", "right", "left", "up")
+_EDGE_DIR = {"e": "right", "w": "left", "s": "down", "n": "up"}
+
+
 def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int, swap: bool = False) -> list[list[int]] | None:
-    """Every box that overlaps a moved box is moved out of its way in direction ``d`` (``down`` | ``right`` | ``left``),
-    cascading; ``i`` (the box being dragged) never moves. With ``swap`` (a move, not a resize) a box hit by ``i`` itself
-    first tries the free space on the other side of ``i`` (above it for ``down``), so a box dragged past a neighbour
-    trades places with it. None when a box would leave the grid or hit ``i``."""
+    """Every box that overlaps a moved box is moved out of its way in direction ``d`` (``down`` | ``right`` | ``left`` |
+    ``up``), cascading; ``i`` (the box being dragged) never moves. With ``swap`` (a move, not a resize) a box hit by
+    ``i`` itself first tries the free space on the other side of ``i`` (above it for ``down``), so a box dragged past a
+    neighbour trades places with it. None when a box would leave the grid or hit ``i``. The same code, step for step,
+    is ``resolve`` in ``web/static/pagelayout.js`` (tests/fixtures/pagelayout_vectors.json runs through both)."""
     at = [list(a) for a in at]
     queue = [i]
     while queue:
@@ -409,8 +414,10 @@ def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int, swap: bool =
                     c[1] = at[i][1] - c[3]
                 elif d == "right":
                     c[0] = at[i][0] - c[2]
-                else:
+                elif d == "left":
                     c[0] = at[i][0] + at[i][2]
+                else:
+                    c[1] = at[i][1] + at[i][3]
                 if (c[0] >= 0 and c[1] >= 0 and c[0] + c[2] <= gc and c[1] + c[3] <= gr
                         and not any(k != j and _overlap(c, o) for k, o in enumerate(at))):
                     at[j] = c
@@ -419,12 +426,55 @@ def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int, swap: bool =
                 at[j][1] = at[m][1] + at[m][3]
             elif d == "right":
                 at[j][0] = at[m][0] + at[m][2]
-            else:
+            elif d == "left":
                 at[j][0] = at[m][0] - at[j][2]
+            else:
+                at[j][1] = at[m][1] - at[j][3]
             if at[j][0] < 0 or at[j][1] < 0 or at[j][0] + at[j][2] > gc or at[j][1] + at[j][3] > gr:
                 return None
             queue.append(j)
     return at
+
+
+def _steal(at: list[list[int]], mins: list[list[int]], i: int, d: str) -> list[list[int]] | None:
+    """A resize on a full page: the boxes the grown box ``i`` runs into give up space on the side facing it (their far
+    edge stays) down to their minimum size, instead of being pushed. None when one would get smaller than that."""
+    at = [list(a) for a in at]
+    a = at[i]
+    for j, b in enumerate(at):
+        if j == i or not _overlap(a, b):
+            continue
+        if d == "right" and b[0] >= a[0]:
+            nx = a[0] + a[2]
+            b[2], b[0] = b[0] + b[2] - nx, nx
+        elif d == "left" and b[0] + b[2] <= a[0] + a[2]:
+            b[2] = a[0] - b[0]
+        elif d == "down" and b[1] >= a[1]:
+            ny = a[1] + a[3]
+            b[3], b[1] = b[1] + b[3] - ny, ny
+        elif d == "up" and b[1] + b[3] <= a[1] + a[3]:
+            b[3] = a[1] - b[1]
+        else:
+            return None
+        if b[2] < max(1, mins[j][0]) or b[3] < max(1, mins[j][1]):
+            return None
+    return at
+
+
+def _swap(at: list[list[int]], i: int, a: list[int], gc: int, gr: int) -> list[list[int]] | None:
+    """The box under the middle of the target ``a`` and box ``i`` trade places (each keeps its size, the top-left
+    corners are exchanged); None when that overlaps something or leaves the grid."""
+    for j, b in enumerate(at):
+        if j == i or not (2 * b[0] <= 2 * a[0] + a[2] < 2 * (b[0] + b[2]) and 2 * b[1] <= 2 * a[1] + a[3] < 2 * (b[1] + b[3])):
+            continue
+        out = [list(x) for x in at]
+        out[i] = [b[0], b[1], a[2], a[3]]
+        out[j] = [at[i][0], at[i][1], b[2], b[3]]
+        if all(x[0] >= 0 and x[1] >= 0 and x[0] + x[2] <= gc and x[1] + x[3] <= gr for x in (out[i], out[j])) and not any(
+                _overlap(out[p], out[q]) for p in (i, j) for q in range(len(out)) if q != p):
+            return out
+        return None
+    return None
 
 
 def compact(at: list[list[int]], fixed: tuple[int, ...] = ()) -> list[list[int]]:
@@ -441,13 +491,61 @@ def compact(at: list[list[int]], fixed: tuple[int, ...] = ()) -> list[list[int]]
     return at
 
 
+def solve(at: list[list[int]], mins: list[list[int]], i: int, a: list[int], gc: int, gr: int, *, edge: str = "",
+          direction: str = "auto", gravity: bool = True, shrink_ok: bool = False) -> list[list[int]] | None:
+    """Box ``i`` of the layout ``at`` moved or resized to ``a`` (``edge``: the edges being dragged, ``nsew``, empty for
+    a move); ``mins`` are the boxes' minimum sizes in cells. Returns every box's new ``at`` or None when it cannot be done.
+    Order: push the boxes in the way (a resize pushes towards its edge first, a move by the bigger change), on a full page
+    a resize takes space from the neighbours on that edge down to their minimum, a move trades places with the box under
+    its middle. With ``gravity`` every box, the moved one too, then floats up. The dragged box ends at ``a`` unless it
+    traded places. Same code as ``solve`` in ``web/static/pagelayout.js``."""
+    cur = at[i]
+    if a[2] < 1 or a[3] < 1 or a[0] < 0 or a[1] < 0 or a[0] + a[2] > gc or a[1] + a[3] > gr:
+        return None
+    if not shrink_ok and ((a[2] < mins[i][0] and a[2] < cur[2]) or (a[3] < mins[i][1] and a[3] < cur[3])):
+        return None
+    dx, dy, dw, dh = a[0] - cur[0], a[1] - cur[1], a[2] - cur[2], a[3] - cur[3]
+    move = dw == 0 and dh == 0
+    base = [list(b) for b in at]
+    base[i] = list(a)
+    forced = direction in DIRS
+    steals: list[str] = []
+    if forced:
+        pre, rest = [direction], []
+    elif edge and not move:
+        horiz = [_EDGE_DIR[c] for c in "ew" if c in edge]
+        vert = [_EDGE_DIR[c] for c in "sn" if c in edge]
+        steals = (horiz + vert) if abs(dw) >= abs(dh) else (vert + horiz)
+        pre, rest = steals, [d for d in DIRS if d not in steals]
+    else:
+        primary = ("left" if dx < 0 else "right") if abs(dx) + abs(dw) > abs(dy) + abs(dh) else "down"
+        pre, rest = [primary] + [d for d in DIRS if d != primary], []
+    for d in pre:
+        got = _resolve(base, i, d, gc, gr, swap=move)
+        if got is not None:
+            return compact(got) if gravity else got
+    for d in steals:
+        got = _steal(base, mins, i, d)
+        if got is not None:
+            return compact(got) if gravity else got
+    for d in rest:
+        got = _resolve(base, i, d, gc, gr, swap=move)
+        if got is not None:
+            return compact(got) if gravity else got
+    if move and not forced:
+        got = _swap(at, i, a, gc, gr)
+        if got is not None:
+            return compact(got) if gravity else got
+    return None
+
+
 def push(doc: dict[str, Any], i: int, at: list[int], *, gravity: bool = True, direction: str = "auto",
-         hints: Hints | None = None, ref: Ref | None = None, shrink_ok: bool = False) -> list[list[int]]:
-    """New ``at`` for every box (same order as ``boxes``) when box ``i`` is moved or resized to ``at``: the boxes in its
-    way are pushed down (or sideways: ``direction`` right/left, ``auto`` picks by what changed and falls back to the
-    others), pushing their neighbours in turn; with ``gravity`` the boxes then float up into the space left. The
-    dragged box stays exactly at ``at``. LayoutError when ``at`` is outside the grid, below the widget's minimum
-    (unless the box already was) or a push would leave the grid (nothing moves then)."""
+         hints: Hints | None = None, ref: Ref | None = None, shrink_ok: bool = False, edge: str = "") -> list[list[int]]:
+    """New ``at`` for every box (same order as ``boxes``) when box ``i`` is moved or resized to ``at`` (see
+    :func:`solve`): the boxes in its way are pushed (down, sideways or up: ``direction``, ``auto`` picks by what changed
+    and falls back to the others; ``edge`` tells which edges of a resize are dragged), on a full page they give up space
+    or trade places, and with ``gravity`` all boxes then float up into the space left. LayoutError when ``at`` is outside
+    the grid, below the widget's minimum (unless the box already was) or there is no room (nothing moves then)."""
     gc, gr = grid_of(doc)
     boxes = _boxes(doc)
     if not 0 <= i < len(boxes):
@@ -457,18 +555,11 @@ def push(doc: dict[str, Any], i: int, at: list[int], *, gravity: bool = True, di
     if at[2] < 1 or at[3] < 1 or at[0] < 0 or at[1] < 0 or at[0] + at[2] > gc or at[1] + at[3] > gr:
         raise LayoutError(f"the box would leave the {gc}x{gr} grid")
     cur = [list(b["at"]) for b in boxes]
-    mw, mh = min_size(str(boxes[i].get("widget", "")), gc, gr, hints, ref)
+    mins = [list(min_size(str(b.get("widget", "")), gc, gr, hints, ref)) for b in boxes]
+    mw, mh = mins[i]
     if not shrink_ok and ((at[2] < mw and at[2] < cur[i][2]) or (at[3] < mh and at[3] < cur[i][3])):
         raise LayoutError(f"the box would be smaller than its minimum ({mw}x{mh} cells)")
-    dx, dy, dw, dh = at[0] - cur[i][0], at[1] - cur[i][1], at[2] - cur[i][2], at[3] - cur[i][3]
-    primary = ("left" if dx < 0 else "right") if abs(dx) + abs(dw) > abs(dy) + abs(dh) else "down"
-    order = [direction] if direction in ("down", "right", "left") else [primary]
-    if direction == "auto":
-        order += [d for d in ("down", "right", "left") if d != primary]
-    base = [list(a) for a in cur]
-    base[i] = list(at)
-    for d in order:
-        got = _resolve(base, i, d, gc, gr, swap=dw == 0 and dh == 0)
-        if got is not None:
-            return compact(got, (i,)) if gravity else got
-    raise LayoutError("no room: pushing the other boxes would leave the grid")
+    got = solve(cur, mins, i, list(at), gc, gr, edge=edge, direction=direction, gravity=gravity, shrink_ok=shrink_ok)
+    if got is None:
+        raise LayoutError("no room: the other boxes cannot move out of the way (the page is full)")
+    return got

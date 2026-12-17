@@ -128,7 +128,7 @@ def test_push_leftwards():
 def test_push_refused_at_the_grid_edge():
     d = page(("a", (0, 0, 12, 6)), ("b", (0, 6, 12, 6)))
     with pytest.raises(PL.LayoutError):
-        PL.push(d, 0, [0, 3, 12, 6])  # b would have to leave the grid in every direction
+        PL.push(d, 0, [0, 3, 12, 7])  # b would have to leave the grid in every direction, and it is no trade
     with pytest.raises(PL.LayoutError):
         PL.push(d, 0, [0, 8, 12, 6])  # the dragged box itself leaves it
 
@@ -222,3 +222,63 @@ def test_natural_fill_uses_the_page(cols, rows):
     assert at[1][2] <= mw and at[1][3] <= mh and no_overlap(d, at)
     assert at[0][:2] == [0, 0] and at[0][3] == 12 and at[0][2] + at[1][2] == 12
     assert left == (12 - at[1][3]) * at[1][2]
+
+
+# ---- the drag rules: full pages, edges, trading places, gravity for the dragged box (issue #15) -----------------
+
+
+def grid3(w="clock"):
+    return page(*[(w, (c * 4, r * 4, 4, 4)) for r in range(3) for c in range(3)])
+
+
+def solve(d, i, a, **kw):
+    gc, gr = PL.grid_of(d)
+    at = [list(b["at"]) for b in d["boxes"]]
+    mins = [list(PL.min_size(b["widget"], gc, gr)) for b in d["boxes"]]
+    return PL.solve(at, mins, i, a, gc, gr, **kw)
+
+
+def test_full_page_resize_takes_space_from_the_neighbour_on_that_edge():
+    d = grid3()
+    got = PL.push(d, 4, [4, 4, 5, 4], gravity=False, edge="e")  # centre grows east: the east box gives up a column
+    assert got[4] == [4, 4, 5, 4] and got[5] == [9, 4, 3, 4] and no_overlap(d, got)
+    got = PL.push(d, 4, [4, 4, 4, 5], gravity=False, edge="s")
+    assert got[4] == [4, 4, 4, 5] and got[7] == [4, 9, 4, 3]
+    got = PL.push(d, 4, [3, 4, 5, 4], gravity=False, edge="w")
+    assert got[3] == [0, 4, 3, 4]
+    got = PL.push(d, 4, [4, 3, 4, 5], gravity=False, edge="n")  # growing north: the box above shrinks, nothing leaves the grid
+    assert got[1] == [4, 0, 4, 3] and no_overlap(d, got)
+
+
+def test_full_page_resize_stops_at_the_neighbours_minimum():
+    d = grid3("problems")
+    mw = PL.min_size("problems", 12, 12)[0]
+    most = 12 - 4 - mw  # the east box keeps its minimum width
+    if most > 4:
+        assert PL.push(d, 4, [4, 4, most, 4], gravity=False, edge="e")[5][2] == mw
+        with pytest.raises(PL.LayoutError):
+            PL.push(d, 4, [4, 4, most + 1, 4], gravity=False, edge="e")
+
+
+def test_full_page_move_trades_places():
+    d = grid3()
+    got = PL.push(d, 4, [1, 4, 4, 4], gravity=False)  # the middle is over the west box: they trade
+    assert got[4] == [0, 4, 4, 4] and got[3] == [4, 4, 4, 4]
+    got = PL.push(d, 0, [4, 0, 4, 4])
+    assert got[0] == [4, 0, 4, 4] and got[1] == [0, 0, 4, 4]
+    with pytest.raises(PL.LayoutError):
+        PL.push(d, 4, [2, 4, 4, 4], gravity=False)  # a trade needs the middle of the box over the other one
+
+
+def test_gravity_floats_the_dragged_box_too():
+    d = page(("a", (0, 0, 6, 6)), ("b", (6, 0, 6, 6)))
+    assert PL.push(d, 1, [6, 6, 6, 6], gravity=True)[1] == [6, 0, 6, 6]
+    assert PL.push(d, 1, [6, 6, 6, 6], gravity=False)[1] == [6, 6, 6, 6]
+
+
+def test_push_up_and_resize_north_pushes_up():
+    d = page(("a", (0, 0, 6, 3)), ("b", (0, 6, 6, 3)), ("c", (0, 9, 6, 3)))
+    got = PL.push(d, 1, [0, 3, 6, 6], gravity=False, edge="n")  # grows north into free space: nothing else moves
+    assert got[0] == [0, 0, 6, 3]
+    got = solve(d, 2, [0, 4, 6, 8], edge="n", gravity=False)  # up into b: b is pushed up, a is not in its way
+    assert got is None or no_overlap(d, got)

@@ -956,7 +956,7 @@
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
     }
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
-    var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, pstatusT = null;
+    var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, predo = [], pstatusT = null;
     var REF_COLS = 160, REF_ROWS = 43;  // the same reference as core/pagelayout.py
     // widgets in alphabetical order (case ignored), the way people look for them
     function widgetNames() { return layout.widgets.map(function (w) { return w.widget; }).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base' }); }); }
@@ -982,84 +982,39 @@
       });
       return bad;
     }
-    // ---- push and gravity: the same rules as core/pagelayout.py (push, compact); the server decides at the end ----
+    // ---- push and gravity: web/static/pagelayout.js, the same rules as core/pagelayout.py; the server decides at the end ----
     function keepPlace() { return $('pe-keep').checked; }
-    function sizeOk(i, a, cur) {
-      var g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r);
-      return !((a[2] < mc[0] && a[2] < cur[2]) || (a[3] < mc[1] && a[3] < cur[3]));
+    function minsNow() { var g = gridNow(); return pbox.map(function (b) { return minCells(b.widget, g.c, g.r); }); }
+    // box i to ``a`` with the boxes of ``base`` (a list of at) moved out of the way; null when it cannot be done
+    function solveAt(base, i, a, edge) {
+      var g = gridNow();
+      return PageLayout.solve(base, minsNow(), i, a, g.c, g.r, { edge: edge || '', gravity: !keepPlace() });
     }
-    function resolvePush(at, i, d, g, swap) {
-      at = at.map(function (a) { return a.slice(); });
-      var queue = [i];
-      while (queue.length) {
-        var m = queue.shift();
-        for (var j = 0; j < at.length; j++) {
-          if (j === m || !overlaps(at[m], at[j])) continue;
-          if (j === i) return null;
-          if (swap && m === i) {   // a box hit by the dragged one first tries the free space on its other side
-            var c = at[j].slice();
-            if (d === 'down') c[1] = at[i][1] - c[3]; else if (d === 'right') c[0] = at[i][0] - c[2]; else c[0] = at[i][0] + at[i][2];
-            if (inGrid(c, g) && !at.some(function (o, k) { return k !== j && overlaps(c, o); })) { at[j] = c; continue; }
-          }
-          if (d === 'down') at[j][1] = at[m][1] + at[m][3];
-          else if (d === 'right') at[j][0] = at[m][0] + at[m][2];
-          else at[j][0] = at[m][0] - at[j][2];
-          if (at[j][0] < 0 || at[j][1] < 0 || at[j][0] + at[j][2] > g.c || at[j][1] + at[j][3] > g.r) return null;
-          queue.push(j);
-        }
-      }
-      return at;
-    }
-    function compactAt(at, fixed) {
-      at = at.map(function (a) { return a.slice(); });
-      var order = at.map(function (a, k) { return k; }).sort(function (p, q) { return (at[p][1] - at[q][1]) || (at[p][0] - at[q][0]); });
-      order.forEach(function (k) {
-        if (k === fixed) return;
-        while (at[k][1] > 0) {
-          var up = [at[k][0], at[k][1] - 1, at[k][2], at[k][3]], hit = false;
-          for (var j = 0; j < at.length; j++) if (j !== k && overlaps(up, at[j])) { hit = true; break; }
-          if (hit) return;
-          at[k][1]--;
-        }
-      });
-      return at;
-    }
-    // box i to ``a`` with the boxes of ``base`` (a list of at) pushed out of the way; null when it cannot be done
-    function pushLayout(base, i, a, shrinkOk) {
-      var g = gridNow(), cur = base[i];
-      if (!inGrid(a, g)) return null;
-      if (!shrinkOk && !sizeOk(i, a, cur)) return null;
-      var dx = a[0] - cur[0], dy = a[1] - cur[1], dw = a[2] - cur[2], dh = a[3] - cur[3];
-      var primary = (Math.abs(dx) + Math.abs(dw) > Math.abs(dy) + Math.abs(dh)) ? (dx < 0 ? 'left' : 'right') : 'down';
-      var dirs = [primary].concat(['down', 'right', 'left'].filter(function (d) { return d !== primary; }));
-      var start = base.map(function (x) { return x.slice(); }); start[i] = a.slice();
-      for (var k = 0; k < dirs.length; k++) {
-        var got = resolvePush(start, i, dirs[k], g, dw === 0 && dh === 0);
-        if (got) return keepPlace() ? got : compactAt(got, i);
-      }
-      return null;
-    }
+    var sameAt = function (p, q) { return p.join(',') === q.join(','); };
     function allAt() { return pbox.map(function (b) { return b.at.slice(); }); }
-    function setAll(ats) {
+    function setAll(ats, live) {
       ats.forEach(function (a, k) {
         pbox[k].at = a.slice();
         var row = $('page-boxes').querySelectorAll('tbody tr.box')[k];
         if (row) { var n = row.querySelectorAll('input[type=number]'); a.forEach(function (v, c) { n[c].value = v; }); }
       });
-      syncOverlay(); schedulePreview(); infoLine();
+      syncOverlay(); if (!live) schedulePreview(); infoLine();
     }
     // the server's answer for the same move wins when it differs (the browser's copy is only for the live view)
-    function confirmMove(base, i, a, op) {
+    function confirmMove(base, i, a, edge) {
       var doc; try { doc = collectPage(); } catch (e) { return; }
       doc.boxes.forEach(function (bx, k) { bx.at = base[k].slice(); });
-      var body = sizeBody($('prev-size').value); body.op = op || 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = !keepPlace();
-      var mine = allAt().join('|'), seq = ++moveSeq;
+      var body = sizeBody($('prev-size').value); body.op = 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = !keepPlace();
+      if (edge) body.edge = edge;
+      var mine = allAt().join('|'), seq = ++moveSeq, ul = pundo.length;
       api('POST', 'pages/layout', body).then(function (d) {
         if (seq !== moveSeq || allAt().join('|') !== mine) return;  // edited meanwhile
         if (d.at.join('|') !== mine) setAll(d.at);
+        if (pageTimer) clearTimeout(pageTimer);
+        preview();  // the one refresh after a drop
       }, function (e) {  // the server refused: back to where the boxes were, unless edited meanwhile
         if (seq !== moveSeq) return;
-        if (allAt().join('|') === mine) setAll(base);
+        if (allAt().join('|') === mine) { setAll(base); if (pundo.length === ul) { pundo.pop(); undoButtons(); } }
         say(e.message);
       });
     }
@@ -1072,14 +1027,15 @@
     function boxName(i) { return (i + 1) + ' ' + pbox[i].widget + (pbox[i].title ? ' "' + pbox[i].title + '"' : ''); }
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
-    function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); $('pe-undo').disabled = pageLocked; }
-    function undo() {
-      if (!pundo.length) return;
-      var snap = JSON.parse(pundo.pop());
-      pbox = snap; if (psel >= pbox.length) psel = pbox.length - 1;
-      renderBoxes(); schedulePreview(); say('undone');
-      $('pe-undo').disabled = !pundo.length || pageLocked;
+    function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
+    function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); predo = []; undoButtons(); }
+    function restore(snap, word) {
+      moveSeq++;  // an answer to an earlier move must not undo this
+      pbox = JSON.parse(snap); if (psel >= pbox.length) psel = pbox.length - 1;
+      renderBoxes(); schedulePreview(); say(word); undoButtons();
     }
+    function undo() { if (pageLocked || !pundo.length) return; predo.push(snapshot()); restore(pundo.pop(), 'undone'); }
+    function redo() { if (pageLocked || !predo.length) return; pundo.push(snapshot()); restore(predo.pop(), 'redone'); }
 
     // ---- the overlay: one element per box, positioned in percent of the preview ----
     function edge(i, n, total) { return Math.floor(i * total / n); }
@@ -1097,29 +1053,45 @@
       while (ov.children.length > pbox.length) ov.removeChild(ov.lastChild);
       while (ov.children.length < pbox.length) ov.appendChild(makeBoxDiv(ov.children.length));
       pbox.forEach(function (b, i) {
-        var d = ov.children[i];
-        place(d, b.at);
-        d.className = 'pe-b' + (i === psel ? ' sel' : '') + (bad[i] ? ' bad' : '');
+        var d = ov.children[i], lifted = pdrag && pdrag.i === i;
+        if (!lifted) place(d, b.at);
+        d.className = 'pe-b' + (i === psel ? ' sel' : '') + (bad[i] ? ' bad' : '') + (lifted ? ' lift' : '') + (pageLocked ? ' locked' : '');
         d.setAttribute('aria-label', 'box ' + boxName(i) + ', ' + atText(b.at) + (bad[i] ? ', overlaps or leaves the grid' : '') + (i === psel ? ', selected' : ''));
         d.setAttribute('aria-pressed', i === psel ? 'true' : 'false');
         d.firstChild.textContent = visible((i + 1) + ' ' + b.widget);
+        setHandles(d, i === psel && !pageLocked);
       });
       var n = Object.keys(bad).length;
       $('pe-overlay').dataset.bad = n ? 'yes' : 'no';
     }
-    function makeBoxDiv(idx) {
+    // eight handles on the selected box (corners and edge middles): 12 px for a mouse, up to 28 px for a finger, never more
+    // than a third of the box so that a small box can still be grabbed by its middle
+    var HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    function setHandles(d, on) {
+      var has = !!d.querySelector('.pe-h');
+      if (on !== has) {
+        if (on) HANDLES.forEach(function (z) { d.appendChild(el('i', { 'class': 'pe-h', 'data-z': z })); });
+        else [].slice.call(d.querySelectorAll('.pe-h')).forEach(function (h) { h.remove(); });
+      }
+      if (on) {
+        var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        d.style.setProperty('--hs', Math.max(8, Math.min(coarse ? 28 : 12, Math.floor(Math.min(d.offsetWidth, d.offsetHeight) / 3))) + 'px');
+      }
+    }
+    function makeBoxDiv() {
       var d = el('div', { 'class': 'pe-b', role: 'button', tabindex: '0' }, [el('span')]);
       var i = function () { return Array.prototype.indexOf.call($('pe-overlay').children, d); };
       d.addEventListener('pointerdown', function (ev) { onDown(ev, d, i()); });
       d.addEventListener('pointermove', function (ev) { onMove(ev, d, i()); });
-      d.addEventListener('pointerup', function (ev) { onUp(ev, d); });
-      d.addEventListener('pointercancel', function (ev) { onUp(ev, d); });
+      d.addEventListener('pointerup', function (ev) { if (pdrag && pdrag.id === ev.pointerId) endDrag(true); });
+      d.addEventListener('pointercancel', function (ev) { if (pdrag && pdrag.id === ev.pointerId) endDrag(false); });
+      d.addEventListener('lostpointercapture', function (ev) { if (pdrag && pdrag.id === ev.pointerId) endDrag(false); });
       d.addEventListener('focus', function () { if (i() !== psel && !pdrag) selectBox(i(), true); });
       d.addEventListener('keydown', function (ev) { onKey(ev, i()); });
       return d;
     }
     function zoneOf(ev, rc) {
-      var t = Math.min(10, rc.width / 3, rc.height / 3), z = '';
+      var t = Math.min(8, rc.width / 3, rc.height / 3), z = '';
       if (ev.clientY - rc.top < t) z += 'n'; else if (rc.bottom - ev.clientY < t) z += 's';
       if (ev.clientX - rc.left < t) z += 'w'; else if (rc.right - ev.clientX < t) z += 'e';
       return z || 'move';
@@ -1129,40 +1101,109 @@
       var rc = $('pe-stage').getBoundingClientRect(), g = gridNow();
       return { w: rc.width / g.c, h: rc.height * ((pvRows - 2) / pvRows) / g.r };
     }
+    // the rect of box ``st`` after the pointer moved by (dx, dy) cells; ``z`` = 'move' or the dragged edges
+    function candOf(z, st, dx, dy) {
+      var a = st.slice();
+      if (z === 'move') { a[0] += dx; a[1] += dy; return a; }
+      if (z.indexOf('e') >= 0) a[2] += dx;
+      if (z.indexOf('w') >= 0) { a[0] += dx; a[2] -= dx; }
+      if (z.indexOf('s') >= 0) a[3] += dy;
+      if (z.indexOf('n') >= 0) { a[1] += dy; a[3] -= dy; }
+      return a;
+    }
+    // each axis on its own: the box stays inside the grid and above its minimum size
+    function clampD(z, st, mc, dx, dy) {
+      var g = gridNow(), lo = [-1e9, -1e9], hi = [1e9, 1e9], mw = Math.min(st[2], mc[0]), mh = Math.min(st[3], mc[1]);
+      if (z === 'move') { lo = [-st[0], -st[1]]; hi = [g.c - st[2] - st[0], g.r - st[3] - st[1]]; }
+      else {
+        if (z.indexOf('e') >= 0) { lo[0] = mw - st[2]; hi[0] = g.c - st[0] - st[2]; }
+        if (z.indexOf('w') >= 0) { lo[0] = -st[0]; hi[0] = st[2] - mw; }
+        if (z.indexOf('s') >= 0) { lo[1] = mh - st[3]; hi[1] = g.r - st[1] - st[3]; }
+        if (z.indexOf('n') >= 0) { lo[1] = -st[1]; hi[1] = st[3] - mh; }
+      }
+      return [Math.max(lo[0], Math.min(hi[0], dx)), Math.max(lo[1], Math.min(hi[1], dy))];
+    }
+    // the layout for a pointer offset of t = [dx, dy] cells; the box not moved at all leaves the page as it is
+    function tryD(P, t) {
+      var key = t.join(','); if (key in P.cache) return P.cache[key];
+      var a = candOf(P.zone, P.start, t[0], t[1]), got = sameAt(a, P.start) ? P.base.map(function (x) { return x.slice(); }) : solveAt(P.base, P.i, a, P.edge);
+      return (P.cache[key] = got ? { res: got, cand: a } : null);
+    }
+    // the nearest feasible layout to the pointer: the clamped target, else one cell at a time back towards the last one that worked
+    function nearest(P, dx, dy) {
+      var t = clampD(P.zone, P.start, P.mc, dx, dy), want = t.slice(), got = tryD(P, t);
+      while (!got) {
+        var ex = P.last[0] - t[0], ey = P.last[1] - t[1];
+        if (!ex && !ey) { got = tryD(P, t); break; }
+        if (Math.abs(ex) >= Math.abs(ey)) t[0] += ex > 0 ? 1 : -1; else t[1] += ey > 0 ? 1 : -1;
+        got = tryD(P, t);
+      }
+      if (!got) return null;
+      P.last = t; got.blocked = t[0] !== want[0] || t[1] !== want[1]; return got;
+    }
+    function phEl() {
+      var ph = $('pe-ph');
+      if (!ph) { ph = el('div', { id: 'pe-ph', 'class': 'pe-ph', 'aria-hidden': 'true' }); $('pe-stage').insertBefore(ph, $('pe-overlay')); }
+      return ph;
+    }
     function onDown(ev, d, i) {
-      if (ev.button > 0 || i < 0) return;
+      if (ev.button > 0 || i < 0 || pdrag) return;
+      var wasSel = i === psel, touch = ev.pointerType === 'touch';
       selectBox(i, true);
       if (pageLocked) return;
-      var rc = d.getBoundingClientRect();
-      pdrag = { i: i, zone: zoneOf(ev, rc), x: ev.clientX, y: ev.clientY, at: pbox[i].at.slice(), base: allAt(), pushed: false };
+      if (touch && !wasSel) return;  // the first touch only selects (a swipe on an unselected box scrolls the page)
+      var rc = d.getBoundingClientRect(), z = ev.target.dataset && ev.target.dataset.z ? ev.target.dataset.z : (touch ? 'move' : zoneOf(ev, rc));
+      var g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r), base = allAt(), ov = $('pe-overlay');
+      pdrag = { i: i, id: ev.pointerId, zone: z, edge: z === 'move' ? '' : z, x: ev.clientX, y: ev.clientY, start: pbox[i].at.slice(), base: base, mc: mc,
+        cache: {}, last: [0, 0], cand: pbox[i].at.slice(), blocked: false, d: d,
+        px: { l: d.offsetLeft, t: d.offsetTop, w: d.offsetWidth, h: d.offsetHeight, W: ov.clientWidth, H: ov.clientHeight } };
       try { d.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events */ }
-      d.focus(); ev.preventDefault();
+      $('pe-stage').classList.add('dragging');
+      d.className += ' lift'; var ph = phEl(); ph.style.transition = 'none'; ph.hidden = false; ph.classList.remove('blocked'); place(ph, pbox[i].at); void ph.offsetWidth; ph.style.transition = '';  // appears in place, moves smoothly after
+      d.focus({ preventScroll: true }); ev.preventDefault();
+    }
+    // the lifted box follows the pointer pixel for pixel (moving) or has its dragged edges at the pointer (resizing), inside the stage
+    function liftTo(P, dxp, dyp) {
+      var q = P.px, z = P.zone, l = q.l, t = q.t, r = q.l + q.w, b = q.t + q.h, m = 10;
+      if (z === 'move') {
+        l = Math.max(0, Math.min(q.W - q.w, q.l + dxp)); t = Math.max(0, Math.min(q.H - q.h, q.t + dyp)); r = l + q.w; b = t + q.h;
+      } else {
+        if (z.indexOf('e') >= 0) r = Math.max(l + m, Math.min(q.W, r + dxp));
+        if (z.indexOf('w') >= 0) l = Math.max(0, Math.min(r - m, l + dxp));
+        if (z.indexOf('s') >= 0) b = Math.max(t + m, Math.min(q.H, b + dyp));
+        if (z.indexOf('n') >= 0) t = Math.max(0, Math.min(b - m, t + dyp));
+      }
+      var s = P.d.style; s.left = l + 'px'; s.top = t + 'px'; s.width = (r - l) + 'px'; s.height = (b - t) + 'px';
     }
     function onMove(ev, d, i) {
-      if (!pdrag || pdrag.i !== i) { if (!pageLocked && !ev.buttons) d.style.cursor = CURSORS[zoneOf(ev, d.getBoundingClientRect())]; return; }
-      var cp = cellPx(), dx = Math.round((ev.clientX - pdrag.x) / cp.w), dy = Math.round((ev.clientY - pdrag.y) / cp.h), z = pdrag.zone;
-      function cand(ddx, ddy) {
-        var a = pdrag.at.slice();
-        if (z === 'move') { a[0] += ddx; a[1] += ddy; return a; }
-        if (z.indexOf('e') >= 0) a[2] += ddx;
-        if (z.indexOf('w') >= 0) { a[0] += ddx; a[2] -= ddx; }
-        if (z.indexOf('s') >= 0) a[3] += ddy;
-        if (z.indexOf('n') >= 0) { a[1] += ddy; a[3] -= ddy; }
-        return a;
+      if (!pdrag || pdrag.i !== i) { if (!pageLocked && !ev.buttons && !pdrag) d.style.cursor = CURSORS[zoneOf(ev, d.getBoundingClientRect())]; return; }
+      var P = pdrag;
+      if (ev.pointerId !== P.id) return;
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) return endDrag(true);  // the button went up where we could not see it
+      var cp = cellPx(), dxp = ev.clientX - P.x, dyp = ev.clientY - P.y;
+      liftTo(P, dxp, dyp);
+      var got = nearest(P, Math.round(dxp / cp.w), Math.round(dyp / cp.h));
+      if (!got) return;
+      P.cand = got.cand;
+      if (got.blocked !== P.blocked) {
+        P.blocked = got.blocked; phEl().classList.toggle('blocked', got.blocked); $('pe-stage').classList.toggle('blocked', got.blocked);
+        if (got.blocked) say('no room there: the box stays where it fits');
       }
-      // the full move, else sliding along one axis (a box dragged against a wall or a neighbour keeps following the pointer);
-      // the other boxes are pushed from where they were when the drag began, so they float back when the box moves away
-      var tries = [cand(dx, dy), cand(dx, 0), cand(0, dy)], got = null;
-      for (var k = 0; k < tries.length && !got; k++) got = pushLayout(pdrag.base, i, tries[k], false);
-      if (!got || got.join('|') === allAt().join('|')) return;
-      if (!pdrag.pushed) { pushUndo(pdrag.base); pdrag.pushed = true; }
-      setAll(got);
+      if (got.res.join('|') !== allAt().join('|')) setAll(got.res, true);
+      place(phEl(), pbox[i].at);
     }
-    function onUp(ev, d) {
-      if (!pdrag) return;
-      try { d.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ }
-      var i = pdrag.i, moved = pdrag.pushed, base = pdrag.base; pdrag = null;
-      if (moved) { say('box ' + boxName(i) + ' now at ' + atText(pbox[i].at)); confirmMove(base, i, pbox[i].at.slice()); }
+    // commit = drop (the placeholder layout stands, the server confirms it), else Esc or a lost pointer (everything as it was)
+    function endDrag(commit) {
+      var P = pdrag; if (!P) return;
+      pdrag = null;
+      try { P.d.releasePointerCapture(P.id); } catch (e) { /* not captured */ }
+      $('pe-stage').classList.remove('dragging', 'blocked'); phEl().hidden = true;
+      var now = allAt();
+      if (!commit) { setAll(P.base, true); say('move cancelled'); return; }
+      if (now.join('|') === P.base.join('|')) { syncOverlay(); return; }  // nothing changed: no undo step, no request
+      pushUndo(P.base); syncOverlay(); schedulePreview();
+      say('box ' + boxName(P.i) + ' now at ' + atText(pbox[P.i].at));
+      confirmMove(P.base, P.i, P.cand, P.edge);
     }
     function atChanged(i) {
       var row = $('page-boxes').querySelectorAll('tbody tr.box')[i];
@@ -1172,17 +1213,19 @@
     var KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     function nudge(i, d, resize, step) {
       if (pageLocked || i < 0 || !pbox[i]) return false;
-      var base = allAt();
+      var base = allAt(), g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r), edge = resize ? (d[0] ? 'e' : 's') : '', floated = false;
       for (var s = step; s >= 1; s--) {   // the biggest step that fits: a Shift move stops at the wall instead of failing
-        var a = pbox[i].at.slice();
-        if (resize) { a[2] += d[0] * s; a[3] += d[1] * s; } else { a[0] += d[0] * s; a[1] += d[1] * s; }
-        var got = pushLayout(base, i, a, false);
+        var t = clampD(resize ? edge : 'move', base[i], mc, d[0] * s, d[1] * s);
+        if (!t[0] && !t[1]) continue;
+        var a = candOf(resize ? edge : 'move', base[i], t[0], t[1]), got = solveAt(base, i, a, edge);
+        if (got && got.join('|') === base.join('|')) { floated = true; continue; }  // gravity floats it straight back
         if (got) {
-          pushUndo(); setAll(got); confirmMove(base, i, a);
-          say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(a) + (got.join('|') !== base.map(function (x, k) { return k === i ? a : x; }).join('|') ? ' (other boxes moved)' : '')); return true;
+          pushUndo(); setAll(got); confirmMove(base, i, a, edge);
+          say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(got[i]) + (got.join('|') !== base.map(function (x, k) { return k === i ? a : x; }).join('|') ? ' (other boxes moved)' : '')); return true;
         }
       }
-      say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge or its minimum size)');
+      if (floated) { say('box ' + boxName(i) + ' floats back up: gravity is on (tick "Keep boxes where they are" to place it freely)'); return false; }
+      say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge, its minimum size, or no room: the page is full)');
       return false;
     }
     function onKey(ev, i) {
@@ -1220,7 +1263,8 @@
         var row = el('tr', { 'class': 'box' });
         function num(k, label) {
           var inp = el('input', { type: 'number', min: 0, step: 1, 'aria-label': label }); inp.value = b.at[k];
-          inp.addEventListener('input', function () { b.at[k] = Number(inp.value) || 0; syncOverlay(); schedulePreview(); infoLine(); });
+          inp.addEventListener('blur', function () { inp._u = false; });
+          inp.addEventListener('input', function () { if (!inp._u) { inp._u = true; pushUndo(); } b.at[k] = Number(inp.value) || 0; syncOverlay(); schedulePreview(); infoLine(); });
           return inp;
         }
         var w = el('select', { 'aria-label': 'widget' });
@@ -1262,8 +1306,9 @@
       return doc;
     }
     var previewSeq = 0;
-    function schedulePreview() { if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
+    function schedulePreview() { if (pdrag) return; if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
     function preview() {
+      if (pdrag) return;  // the preview does not change under a drag; one refresh follows the drop
       var doc;
       try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
       var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null;
@@ -1280,7 +1325,7 @@
     function fit() {
       var area = $('pe-fit'), pre = $('preview'), stage = $('pe-stage');
       var narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
-      var aw = area.clientWidth, ah = narrow ? Math.round(window.innerHeight * 0.6) : area.clientHeight;
+      var pad = 2 * parseFloat(getComputedStyle(area).paddingLeft || 0), aw = area.clientWidth - pad, ah = (narrow ? Math.round(window.innerHeight * 0.6) : area.clientHeight) - pad;  // room for the handles
       if (!aw || !ah || !pre.firstChild) return;
       var f = 8;
       pre.style.fontSize = f + 'px';
@@ -1308,16 +1353,16 @@
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
         return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
       });
-      pundo = []; psel = -1; pdrag = null; $('pe-status').textContent = '';
-      fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67');
+      pundo = []; predo = []; psel = -1; pdrag = null; $('pe-status').textContent = '';
+      fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67'); syncPvSize();
       fillSelect($('prev-theme'), themeOpts(true), '');
       fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
       fillSelect($('pe-newwidget'), widgetNames(), 'problems');
       $('pe-adv').open = false; $('preview').textContent = '';
       renderBoxes();
-      $('pe-undo').disabled = true;
+      undoButtons();
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no'; lockAll($('page-form'));
-      M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; },
+      M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; moveSeq++; },
         focus: function () { return $('page-id'); }, onEscape: escDeselect });
       preview();
     }
@@ -1327,6 +1372,7 @@
     $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });
     // Esc in the editor first deselects the box (the dialog asks it through onEscape); then it closes the editor
     function escDeselect(ev) {
+      if (pdrag) { endDrag(false); return true; }  // Esc during a drag cancels it
       if (psel < 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return false;
       var d0 = $('pe-overlay').children[psel]; selectBox(-1, true);
       if (d0 && document.activeElement === d0) d0.blur();
@@ -1348,6 +1394,14 @@
     });
     $('pe-remove').addEventListener('click', function () { if (psel >= 0) removeBox(psel); });
     $('pe-undo').addEventListener('click', undo);
+    $('pe-redo').addEventListener('click', redo);
+    // Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl+Y redo (not while typing in a field: it has its own undo)
+    $('page-form').addEventListener('keydown', function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || /^(TEXTAREA|SELECT)$/.test(ev.target.tagName) || (ev.target.tagName === 'INPUT' && ev.target.type !== 'checkbox' && ev.target.type !== 'button')) return;
+      var k = ev.key.toLowerCase();
+      if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); }
+      else if ((k === 'z' && ev.shiftKey) || k === 'y') { ev.preventDefault(); redo(); }
+    });
     $('box-add').addEventListener('click', function () {
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var widget = $('pe-newwidget').value || 'problems';
@@ -1380,7 +1434,13 @@
       relayout('fit', 'box ' + boxName(psel) + ' sized to fit (Undo brings the old layout back)', { index: psel, gravity: !keepPlace() });
     });
     ['page-cols', 'page-rows'].forEach(function (id) { $(id).addEventListener('input', function () { syncOverlay(); infoLine(); schedulePreview(); }); });
-    ['prev-size', 'prev-theme'].forEach(function (id) { $(id).addEventListener('change', schedulePreview); });
+    // the size the preview is rendered for also decides the minimum sizes of the boxes: take it from the choice at once
+    function syncPvSize() {
+      var v = $('prev-size').value, m = /^(\d+)x(\d+)$/.exec(v), dsp = v.indexOf('display:') === 0 ? layout.displays.filter(function (x) { return x.id === v.slice(8); })[0] : null;
+      if (m) { pvCols = Number(m[1]); pvRows = Number(m[2]); } else if (dsp && dsp.size) { pvCols = dsp.size[0]; pvRows = dsp.size[1]; }
+    }
+    $('prev-size').addEventListener('change', function () { syncPvSize(); schedulePreview(); });
+    $('prev-theme').addEventListener('change', schedulePreview);
     $('prev-go').addEventListener('click', preview);
     $('page-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();

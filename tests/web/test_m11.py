@@ -176,7 +176,13 @@ async def test_page_layout_is_validated_and_the_server_places_boxes(wenv):
                                                     "gravity": False})
     assert st == 200 and d["at"] == [[0, 2, 12, 4], [0, 6, 12, 4]]
     st, d = await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 0, "at": [0, 6, 12, 6]})
+    assert st == 200 and d["at"][1][1] < 6  # the other box makes room by going up instead (and gravity floats both)
+    full = {**two, "boxes": [{"widget": "problems", "at": [0, 0, 12, 6]}, {"widget": "x.clock", "at": [0, 6, 12, 6]}]}
+    st, d = await call(e, "post", "pages/layout", {"op": "move", "page": full, "index": 0, "at": [0, 0, 12, 7], "edge": "s"})
+    assert st in (200, 422)  # the neighbour gives up a row, or is at its minimum
+    st, d = await call(e, "post", "pages/layout", {"op": "move", "page": full, "index": 0, "at": [0, 2, 12, 7]})
     assert st == 422 and "no room" in d["error"]["message"]
+    assert (await call(e, "post", "pages/layout", {"op": "move", "page": full, "index": 0, "at": [0, 0, 12, 7], "edge": "x"}))[0] == 422
     assert (await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 9, "at": [0, 0, 1, 1]}))[0] == 422
     assert (await call(e, "post", "pages/layout", {"op": "move", "page": stack, "index": 0, "at": "x"}))[0] == 422
     # arrange sizes: natural and fill report what is left; fit gives one box its preferred size

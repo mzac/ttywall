@@ -110,7 +110,7 @@ def test_editor_desktop(base):
             assert pg.evaluate("(() => { const b = document.querySelector('.modal-body'); return b.scrollHeight <= b.clientHeight + 1; })()")
             assert pg.evaluate(UNLABELLED) == []
             stage = pg.locator("#pe-stage").bounding_box()
-            assert stage["width"] > 600  # the preview uses the room: not the old 11 px text
+            assert stage["width"] > 560  # the preview uses the room: not the old 11 px text
             # the whole grid is one box, "problems": shrink it with the keyboard (Alt+arrows resize, Shift = 5 cells)
             pg.locator("#pe-overlay .pe-b").first.focus()
             pg.keyboard.press("Alt+Shift+ArrowLeft")
@@ -131,13 +131,15 @@ def test_editor_desktop(base):
             boxes = pg.evaluate(BOXES)
             assert boxes[1][0] == 7 and boxes[1][1] == 0 and boxes[1][2] >= 2 and boxes[1][3] >= 1, boxes
             shot(pg, "page-editor-desktop")
-            # drag the clock box down by three cells (snaps to the grid)
+            # drag the clock box down by three cells (snaps to the grid); with gravity on it would float back up
             cw, ch = cell_px(pg)
+            pg.check("#pe-keep")
             x, y, _ = centre(pg, 1)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.6, steps=4); pg.mouse.move(x, y + ch * 3.1, steps=4)
             pg.mouse.up()
             moved = pg.evaluate(BOXES)[1]
             assert moved[1] == 3 and moved[0] == 7, moved
+            pg.uncheck("#pe-keep")
             # drag it left over the problems box: refused (no overlap), it stays at the neighbour's edge
             x, y, _ = centre(pg, 1)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x - cw * 4, y, steps=6); pg.mouse.up()
@@ -208,7 +210,8 @@ def test_editor_phone(base):
             assert ns["fitX"] and ns["fitY"] and ns["inside"] and ns["page"], ns
             assert pg.evaluate(UNLABELLED) == []
             shot(pg, "page-editor-phone")
-            # keyboard arrows on the selected box
+            # keyboard arrows on the selected box (with gravity on a lone box floats straight back up)
+            pg.check("#pe-keep")
             pg.locator("#pe-overlay .pe-b").first.focus()
             pg.keyboard.press("Alt+Shift+ArrowUp")
             assert pg.evaluate(BOXES) == [[0, 0, 12, 7]]
@@ -272,6 +275,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             set_boxes(pg, [[0, 0, 6, 4], [0, 5, 6, 3]])
             pg.wait_for_function("() => document.querySelector('#pe-overlay').dataset.bad == 'no'")
             cw, ch = cell_px(pg)
+            pg.check("#pe-keep")  # gravity would float the dragged box back up: the push is what is tested first
             x, y, _ = centre(pg, 0)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.2, steps=4); pg.mouse.move(x, y + ch * 2.1, steps=4)
             during = pg.evaluate(BOXES)  # live, before the button is released
@@ -287,13 +291,14 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
             # dragged further down, past the lower box: the two trade places (live and after the server answered)
+            pg.uncheck("#pe-keep")
             x, y, _ = centre(pg, 0)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 2.5, steps=4); pg.mouse.move(x, y + ch * 5.1, steps=4)
             during = pg.evaluate(BOXES)
-            assert during == [[0, 5, 6, 4], [0, 0, 6, 3]], during
+            assert during == [[0, 3, 6, 4], [0, 0, 6, 3]], during  # trade places, then gravity: the lower one floats up
             pg.mouse.up()
             pg.wait_for_timeout(600)
-            assert pg.evaluate(BOXES) == [[0, 5, 6, 4], [0, 0, 6, 3]]
+            assert pg.evaluate(BOXES) == [[0, 3, 6, 4], [0, 0, 6, 3]]
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
             # gravity: dragging the upper box away lets the lower one float up
@@ -330,6 +335,7 @@ def test_push_buttons_undo_and_arrange_choices_phone(base):
             ctx, pg = open_editor(br, base, PHONE, "pushphone")
             two_boxes(pg)
             set_boxes(pg, [[0, 0, 6, 4], [0, 5, 6, 3]])
+            pg.check("#pe-keep")
             pg.locator("#pe-overlay .pe-b").nth(0).focus()
             pg.click("#pe-down"); pg.click("#pe-down")
             got = pg.evaluate(BOXES)

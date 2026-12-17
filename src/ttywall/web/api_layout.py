@@ -362,9 +362,9 @@ async def layout_op(request: web.Request) -> web.Response:
       gives every box its widget's preferred size and packs them, ``fill`` grows those into the free space up to the
       widget's maximum).
     - ``{"op": "fill", "page": {...}}``: grow the boxes into the free cells next to them.
-    - ``{"op": "move", "page": {...}, "index": 2, "at": [x, y, w, h], "gravity": true, "direction": "auto"}`` ->
-      ``{"at": [...]}``: box 2 moved or resized to ``at``; boxes in the way are pushed (cascading), with gravity the
-      rest floats up. 422 when the push would leave the grid or ``at`` is below the minimum size.
+    - ``{"op": "move", "page": {...}, "index": 2, "at": [x, y, w, h], "gravity": true, "direction": "auto", "edge": "se"}`` ->
+      ``{"at": [...]}``: box 2 moved or resized to ``at``; boxes in the way are pushed (cascading), on a full page a resize
+      takes space from the neighbour on the dragged ``edge`` and a move trades places, with gravity every box floats up. 422 when the push would leave the grid or ``at`` is below the minimum size.
     - ``{"op": "fit", "page": {...}, "index": 2}``: box 2 at its widget's preferred size, neighbours pushed."""
     ctx = request.app[CTX]
     body = await read_json(request)
@@ -392,10 +392,13 @@ async def layout_op(request: web.Request) -> web.Response:
             if op == "fit":
                 return web.json_response({"at": PL.fit_box(doc, i, hints, ref, gravity)})
             direction = body.get("direction", "auto")
-            if direction not in ("auto", "down", "right", "left"):
-                raise PL.LayoutError("direction: auto, down, right or left")
+            if direction not in ("auto", "down", "right", "left", "up"):
+                raise PL.LayoutError("direction: auto, down, right, left or up")
+            edge = body.get("edge", "")
+            if not isinstance(edge, str) or len(edge) > 2 or set(edge) - set("nsew"):
+                raise PL.LayoutError("edge: the dragged edges of a resize, any of n, s, e, w")
             return web.json_response({"at": PL.push(doc, i, body.get("at"), gravity=gravity, direction=direction,
-                                                    hints=hints, ref=ref)})
+                                                    hints=hints, ref=ref, edge=edge)})
         if op == "fill":
             return web.json_response({"at": PL.fill_gaps(doc, hints, ref)})
         mode = body.get("sizes", "keep")
