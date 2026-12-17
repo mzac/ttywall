@@ -256,6 +256,8 @@ class DisplaySession:
         caps = hello.get("caps")
         self.caps = [c for c in caps if isinstance(c, str)][:16] if isinstance(caps, list) else []
         self.hello = {k: hello[k] for k in ("client", "cols", "rows", "term", "hostname") if k in hello}
+        if hello.get("glyphs") in ("blocks", "basic"):
+            self.hello["glyphs"] = hello["glyphs"]
         if isinstance(hello.get("font"), str) and FONT_NAME.match(hello["font"]):
             self.hello["font"] = hello["font"]
         fonts = hello.get("fonts")
@@ -280,7 +282,8 @@ class DisplaySession:
                 cols, rows = got.get("cols", cols), got.get("rows", rows)
                 font = got.get("font", font) or font
                 self.hello.update(cols=cols, rows=rows, font=font)
-        v = Viewer(display_id=self.row.id, cols=cols, rows=rows, profile=profile_for_term(term if isinstance(term, str) else ""),
+        v = Viewer(display_id=self.row.id, cols=cols, rows=rows, profile=profile_for_term(term if isinstance(term, str) else "",
+                                                                         hello.get("glyphs") if isinstance(hello.get("glyphs"), str) else None),
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested)
@@ -399,7 +402,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method") if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs") if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -409,6 +412,8 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     st = dict(st)
     if "font" in st and not (isinstance(st["font"], str) and FONT_NAME.match(st["font"])):
         del st["font"]
+    if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):
+        del st["glyphs"]
     if "font_error" in st:
         fe = st["font_error"]
         st["font_error"] = "".join(ch for ch in fe if ch.isprintable())[:100] if isinstance(fe, str) else "error"

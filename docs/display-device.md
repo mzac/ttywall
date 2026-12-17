@@ -16,6 +16,11 @@ getty and no login. It connects to the ttywall server over TLS and a WebSocket (
 3. It writes the server's `D` frames to the console unchanged, answers `C` control frames (screen on or off, identify,
    reconnect, name, font, key rotation, pin), and sends `S` status and `R` repaint frames. The console font the server
    chose (Displays > Assign) is loaded with `setfont`, remembered in `/var/lib/ttywall/font` and loaded again at start.
+   Stock console fonts (Terminus Uni2 and the other console-setup sets) lack the block elements used for sparklines,
+   meters and big digits (measured on a Raspberry Pi with Debian 13), so the client loads a copy of the font made on
+   the device, in `/var/lib/ttywall/fonts/`, in which about a dozen unused DOS symbols (`☺ ☻ ↕ ⌂ ...`) are redrawn
+   as `▀ ▄ ▌ ▐ ▓ ▁`-`▇`. It reports `glyphs: blocks` when that worked; otherwise the server draws with the stock
+   glyphs (bars `░█`, three-shade sparklines). With no font chosen it patches the console-setup font.
 4. If the connection drops or no frame arrives for 10 s, it draws `DISCONNECTED since HH:MM` itself, then a small moving
    notice after `dim_after` seconds (burn-in protection), and reconnects with back-off.
 5. If the key is revoked, it shows `key revoked` within 2 s and goes back to pairing.

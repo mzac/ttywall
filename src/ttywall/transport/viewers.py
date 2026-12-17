@@ -22,6 +22,7 @@ from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
 from ttywall.core.state import Store
 from ttywall.render import themes
+from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
@@ -258,6 +259,18 @@ class ViewerRegistry:
         v.status = dict(status)
         if isinstance(status.get("font"), str):
             v.font = status["font"]
+        g = status.get("glyphs")
+        base = v.base_profile or v.profile
+        if g in ("blocks", "basic") and base.name.startswith("linux"):
+            want = profile_for_term("linux", g)
+            if want.name != base.name:
+                # the console font changed its glyph coverage (a font the client could not patch, or could):
+                # lay out with the glyphs it has, in full
+                v.base_profile = want
+                th = self.theme_for(v.display_id)
+                v.profile, v.theme_key = themes.apply_profile(want, th), th.key
+                v.last_grid = None
+                self._wake.set()
         if v.font_wait_until and (v.font == v.font_requested or status.get("font_error")):
             # the font change is done (or failed): lay out for the size this status carries, repaint in full
             v.font_wait_until = 0.0

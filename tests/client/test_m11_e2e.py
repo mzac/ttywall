@@ -140,6 +140,7 @@ fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 async def test_font_change_from_the_web_interface_reflows_within_3_seconds(srv_ui, tt, tmp_path, monkeypatch):
     monkeypatch.setattr(tt, "list_fonts", lambda directory=None: sorted(FONTS))
+    monkeypatch.setattr(tt, "font_file", lambda face, directory=None: f"/nonexistent/{face}" if face in sorted(FONTS) else "")
     monkeypatch.setenv("PATH", fake_setfont(tmp_path) + os.pathsep + os.environ["PATH"])
     scr, master, slave, tty, state = make_pty(tmp_path, "a", 67, 240)
     client, task = await srv_ui.pair("wall-a", tty, tt, state, pin=await srv_ui.pin())
@@ -195,6 +196,7 @@ async def test_font_change_from_the_web_interface_reflows_within_3_seconds(srv_u
 
 async def test_font_the_device_does_not_have_is_never_requested(srv_ui, tt, tmp_path, monkeypatch):
     monkeypatch.setattr(tt, "list_fonts", lambda directory=None: ["Uni2-Terminus16"])
+    monkeypatch.setattr(tt, "font_file", lambda face, directory=None: f"/nonexistent/{face}" if face in ["Uni2-Terminus16"] else "")
     scr, master, slave, tty, state = make_pty(tmp_path, "a", 67, 240)
     client, task = await srv_ui.pair("wall-a", tty, tt, state, pin=await srv_ui.pin())
     try:
@@ -344,6 +346,7 @@ async def test_a_reconnecting_client_gets_its_font_before_the_first_paint_and_re
     """17.4 (3)-(5): the font is sent at attach when it differs from the one the hello reports, the server waits
     for the new size before the first paint, and the client loads the remembered font at start."""
     monkeypatch.setattr(tt, "list_fonts", lambda directory=None: sorted(FONTS))
+    monkeypatch.setattr(tt, "font_file", lambda face, directory=None: f"/nonexistent/{face}" if face in sorted(FONTS) else "")
     monkeypatch.setenv("PATH", fake_setfont(tmp_path) + os.pathsep + os.environ["PATH"])
     scr, master, slave, tty, state = make_pty(tmp_path, "a", 67, 240)
     client, task = await srv_ui.pair("wall-a", tty, tt, state, pin=await srv_ui.pin())

@@ -53,10 +53,22 @@ UNICODE_GLYPHS = GlyphSet(
     spark="▁▂▃▄▅▆▇█",
 )
 
-# Linux console + Terminus: dotted uses Latin-1 glyphs that certainly exist.
-# VERIFY (milestone M0) which block elements the installed PSF carries; if the
-# spark eighths are missing, switch ``spark`` to the 4-level " ░▒▓█" style.
+# Linux console + a stock Terminus console font (Uni1/2/3, Lat*): measured on a Raspberry Pi (M0, Debian 13 fonts):
+# box drawing, ░ ▒ █, · … • exist; ▓, the half blocks ▀ ▄ ▌ ▐ and the eighths ▁-▇ do NOT, and ╔ ═ ║ share the
+# glyphs of ┌ ─ │. So bars use ░/█ and sparklines three shades.
 LINUX_GLYPHS = GlyphSet(
+    single=_SINGLE,
+    double=_DOUBLE,
+    dotted=BoxChars("·", "¦", "┌", "┐", "└", "┘"),
+    shades=" ░▒▒█",
+    spark="░▒█",
+    ellipsis="…",
+    bullet="•",
+)
+
+# Linux console with the font the client patched (client/ttywall-tty ``patch_font``: the block elements put into
+# unused glyph slots); the client says so with ``glyphs: "blocks"`` in its J and S frames (docs/wire.md).
+LINUX_BLOCKS_GLYPHS = GlyphSet(
     single=_SINGLE,
     double=_DOUBLE,
     dotted=BoxChars("·", "¦", "┌", "┐", "└", "┘"),
@@ -98,6 +110,7 @@ class TermProfile:
 
 
 LINUX = TermProfile(name="linux", colors=16, glyphs=LINUX_GLYPHS, palette=DARK16_PALETTE)
+LINUX_BLOCKS = LINUX.with_glyphs(LINUX_BLOCKS_GLYPHS, name="linux-blocks")
 XTERM = TermProfile(name="xterm", colors=16, glyphs=UNICODE_GLYPHS, palette=None)
 XTERM_ASCII = XTERM.with_glyphs(ASCII_GLYPHS, name="xterm-ascii")
 
@@ -106,11 +119,12 @@ PROFILES: dict[str, TermProfile] = {"linux": LINUX, "xterm": XTERM}
 _XTERMISH = ("xterm", "screen", "tmux", "rxvt", "alacritty", "kitty", "foot", "vt100", "vt220", "wezterm", "ghostty", "konsole", "gnome", "putty")  # fmt: skip
 
 
-def profile_for_term(term: str | None) -> TermProfile:
-    """Pick a profile from a TERM string (or a profile name from a J frame)."""
+def profile_for_term(term: str | None, glyphs: str | None = None) -> TermProfile:
+    """Pick a profile from a TERM string (or a profile name from a J frame) and, on the linux console, the glyph
+    coverage the client reports (``blocks`` = its patched font)."""
     t = (term or "").strip().lower()
     if t == "linux" or t.startswith("linux-"):
-        return LINUX
+        return LINUX_BLOCKS if glyphs == "blocks" else LINUX
     if t == "xterm-ascii":
         return XTERM_ASCII
     if t.startswith(_XTERMISH):

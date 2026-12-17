@@ -14,7 +14,7 @@ from ttywall.core.httpclient import HttpSessions
 from ttywall.core.state import Snapshot, SourceState, SourceStatus, SourceView
 from ttywall.plugin_api import Canvas, Context, Plugin
 from ttywall.render.cells import Grid
-from ttywall.render.term import LINUX, XTERM
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 T0 = 1_800_000_000.0
@@ -67,7 +67,9 @@ def view_of(snap: Snapshot, now: float = T0, age: float = 0.0, state: SourceStat
     return SourceView("t1", snap.items, snap.facts, SourceStatus(state=state, last_ok=now - age), now)
 
 
-SIZES = (("40x8", 40, 8, (LINUX, XTERM)), ("80x24", 80, 24, (LINUX, XTERM)), ("240x67", 240, 67, (LINUX,)))
+# linux-blocks = the console font the client patched (the usual case); linux = a stock font, at one size
+SIZES = (("40x8", 40, 8, (LINUX_BLOCKS, LINUX, XTERM)), ("80x24", 80, 24, (LINUX_BLOCKS, LINUX, XTERM)),
+         ("240x67", 240, 67, (LINUX_BLOCKS,)))
 
 
 def render(widget: Any, view: SourceView, w: int, h: int, profile: Any) -> str:

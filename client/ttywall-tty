@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import base64
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -869,6 +870,19 @@ def sd_notify(msg: str) -> None:
         pass
 
 
+def _font_rank(name: str) -> tuple[int, str]:  # noqa: D401
+    """Order of the font list sent to the server (it keeps the first ones): the tested Terminus faces in the
+    Unicode code sets first, then other Terminus, then Fixed/VGA, then the rest."""
+    cs, _, face = name.partition("-")
+    sets = ("Uni2", "Uni3", "Uni1", "Lat15", "Lat2")
+    order = sets.index(cs) if cs in sets else len(sets)
+    if face.startswith("Terminus"):
+        return (0 if order == 0 else 1 + order), name
+    if face.startswith(("Fixed", "VGA")) and order < len(sets):
+        return 10 + order, name
+    return 20, name
+
+
 def list_fonts(directory: str = FONT_DIR) -> list[str]:
     try:
         names = os.listdir(directory)
@@ -879,7 +893,190 @@ def list_fonts(directory: str = FONT_DIR) -> list[str]:
         base = re.sub(r"\.(psfu?|fnt|cp|fon)(\.gz)?$", "", n)
         if base != n and FONT_RE.match(base):
             out.add(base)
-    return sorted(out)[:200]
+    return sorted(out, key=_font_rank)[:200]
+
+
+# ---------------------------------------------------------------- console font patch
+#
+# Stock console fonts (Terminus Uni2 and friends) lack the block elements the dashboard uses for sparklines,
+# meters and big digits (measured on a Raspberry Pi, docs/display-device.md). The client loads a copy of the
+# chosen font in which a few unused legacy symbols are redrawn as those blocks. The copy is made on the device
+# from the device's own font and lives in the state directory; nothing is downloaded.
+
+BLOCKS = (0x2580, 0x2584, 0x258C, 0x2590, 0x2593, 0x2581, 0x2582, 0x2583, 0x2585, 0x2586, 0x2587)
+EXTRA = (0x25BC, 0x25B6)  # ▼ ▶ get glyphs of their own when slots are left (stock fonts draw them as ↓ →)
+DONORS = (0x263A, 0x263B, 0x2195, 0x21A8, 0x221F, 0x263C, 0x2310, 0x2320, 0x2321, 0x21D4, 0x21D5, 0x21D0,
+          0x21D1, 0x21D3, 0x2302)  # ☺ ☻ ↕ ↨ ∟ ☼ ⌐ ⌠ ⌡ ⇔ ⇕ ⇐ ⇑ ⇓ ⌂ (CP437 leftovers)
+PSF1, PSF2 = b"\x36\x04", b"\x72\xb5\x4a\x86"
+
+
+def _psf_read(data: bytes) -> dict[str, Any]:
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    if data[:2] == PSF1:
+        mode, h = data[2], data[3]
+        n, w, bpr, off = (512 if mode & 1 else 256), 8, 1, 4
+        if not mode & 2:
+            raise ValueError("font has no unicode table")
+        glyphs = [bytearray(data[off + i * h: off + (i + 1) * h]) for i in range(n)]
+        t = data[off + n * h:]
+        table: list[list[int]] = []
+        cur: list[int] = []
+        seq = False
+        for (v,) in struct.iter_unpack("<H", t[: len(t) // 2 * 2]):
+            if v == 0xFFFF:
+                table.append(cur)
+                cur, seq = [], False
+            elif v == 0xFFFE:
+                seq = True
+            elif not seq:
+                cur.append(v)
+        return {"v": 1, "mode": mode, "h": h, "w": w, "bpr": bpr, "glyphs": glyphs, "table": table[:n]}
+    if data[:4] == PSF2:
+        _, hs, flags, n, size, h, w = struct.unpack("<IIIIIII", data[4:32])
+        if not flags & 1:
+            raise ValueError("font has no unicode table")
+        glyphs = [bytearray(data[hs + i * size: hs + (i + 1) * size]) for i in range(n)]
+        table = []
+        for chunk in data[hs + n * size:].split(b"\xff")[:n]:
+            try:
+                table.append([ord(c) for c in chunk.split(b"\xfe")[0].decode("utf-8")])
+            except UnicodeDecodeError:
+                table.append([])
+        return {"v": 2, "h": h, "w": w, "bpr": (w + 7) // 8, "glyphs": glyphs, "table": table}
+    raise ValueError("not a PSF font")
+
+
+def _psf_write(f: dict[str, Any]) -> bytes:
+    out = bytearray()
+    if f["v"] == 1:
+        out += PSF1 + bytes([f["mode"] | 2, f["h"]])
+        for g in f["glyphs"]:
+            out += g
+        for cps in f["table"]:
+            for c in cps:
+                if c <= 0xFFFD:
+                    out += struct.pack("<H", c)
+            out += b"\xff\xff"
+    else:
+        size = f["bpr"] * f["h"]
+        out += PSF2 + struct.pack("<IIIIIII", 0, 32, 1, len(f["glyphs"]), size, f["h"], f["w"])
+        for g in f["glyphs"]:
+            out += g
+        for cps in f["table"]:
+            out += "".join(chr(c) for c in cps).encode("utf-8") + b"\xff"
+    return bytes(out)
+
+
+def _block_glyph(cp: int, w: int, h: int, bpr: int) -> bytearray | None:
+    def draw(fn: Callable[[int, int], bool]) -> bytearray:
+        out = bytearray()
+        for y in range(h):
+            bits = 0
+            for x in range(w):
+                if fn(x, y):
+                    bits |= 1 << (bpr * 8 - 1 - x)
+            out += bits.to_bytes(bpr, "big")
+        return out
+
+    if 0x2581 <= cp <= 0x2587:  # lower eighths
+        top = h - round(h * (cp - 0x2580) / 8)
+        return draw(lambda x, y: y >= top)
+    mid_x, mid_y = w // 2, h // 2
+    shapes: dict[int, Callable[[int, int], bool]] = {
+        0x2580: lambda x, y: y < mid_y,
+        0x2584: lambda x, y: y >= mid_y,
+        0x258C: lambda x, y: x < mid_x,
+        0x2590: lambda x, y: x >= mid_x,
+        0x2593: lambda x, y: (x + 2 * y) % 4 != 0,
+        # triangles, a third of the cell inset at the top and bottom
+        0x25BC: lambda x, y: h // 4 <= y < h * 3 // 4 and abs(2 * x + 1 - w) <= (h * 3 // 4 - y) * w // (h // 2),
+        0x25B6: lambda x, y: h // 4 <= y < h * 3 // 4 and x < w - 1 and
+        abs(2 * y + 1 - h) <= (w - 1 - x) * (h // 2) // max(1, w - 1),
+    }
+    fn = shapes.get(cp)
+    return draw(fn) if fn else None
+
+
+def patch_font(data: bytes) -> tuple[bytes, bool]:
+    """A copy of a PSF font with the block elements added in unused slots; ``True`` when every one of BLOCKS is
+    present afterwards (the client then reports ``glyphs: blocks``)."""
+    f = _psf_read(data)
+    table: list[list[int]] = f["table"]
+    have = {c for cps in table for c in cps}
+    donors = [i for i, cps in enumerate(table) if cps and all(c in DONORS for c in cps)]
+    for cp in BLOCKS + EXTRA:
+        if cp in have and cp not in EXTRA:
+            continue
+        if not donors:
+            break
+        g = _block_glyph(cp, f["w"], f["h"], f["bpr"])
+        if g is None:
+            continue
+        i = donors.pop(0)
+        for cps in table:  # a code point maps to one glyph only
+            if cp in cps:
+                cps.remove(cp)
+        f["glyphs"][i], table[i] = g, [cp]
+        if cp == 0x25BC:
+            table[i].append(0x25BE)
+        if cp == 0x25B6:
+            table[i].append(0x25B8)
+        have.add(cp)
+    return _psf_write(f), all(c in have for c in BLOCKS)
+
+
+def font_file(face: str, directory: str = FONT_DIR) -> str:
+    for ext in (".psf.gz", ".psfu.gz", ".psf", ".psfu"):
+        p = os.path.join(directory, face + ext)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def patched_font(face: str, state_dir: str) -> tuple[str, bool]:
+    """Path of the patched copy of ``face`` (made when missing or stale) and whether it has the blocks; ``("",
+    False)`` when the font cannot be patched (then the stock font is loaded)."""
+    src = font_file(face)
+    if not src:
+        return "", False
+    try:
+        with open(src, "rb") as fh:
+            data, ok = patch_font(fh.read())
+    except (OSError, ValueError, struct.error, EOFError):
+        return "", False
+    d = os.path.join(state_dir, "fonts")
+    path = os.path.join(d, face + ".psf")
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        try:
+            with open(path, "rb") as fh:
+                same = fh.read() == data
+        except OSError:
+            same = False
+        if not same:  # write only on a change: the state directory may sit on an SD card
+            with open(path + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(path + ".tmp", path)
+    except OSError:
+        return "", False
+    return path, ok
+
+
+def system_font(conf: str = "/etc/default/console-setup") -> str:
+    """The console font console-setup loads at boot (CODESET-FONTFACE+FONTSIZE), when it exists."""
+    try:
+        with open(conf, encoding="utf-8") as fh:
+            v = parse_conf(fh.read().replace('"', ""))
+    except OSError:
+        return ""
+    cs, face, size = v.get("codeset", ""), v.get("fontface", ""), v.get("fontsize", "")
+    w, _, h = size.partition("x")  # console-setup writes WxH, the files are named H (8 wide) or HxW
+    for s in ((h if w == "8" else f"{h}x{w}") if h else size, size):
+        name = f"{cs}-{face}{s}"
+        if FONT_RE.match(name) and font_file(name):
+            return name
+    return ""
 
 
 # ---------------------------------------------------------------- tty
@@ -1097,6 +1294,7 @@ class Client:
                 h["fonts"] = fonts
             if self.font:
                 h["font"] = self.font
+            h["glyphs"] = "blocks" if self.blocks else "basic"
         elif self.creds.api_key:
             h["caps"] = ["rekey"]
         return encode_json("J", h)
@@ -1106,6 +1304,8 @@ class Client:
                               "uptime": int(self._clock() - self.started), "link": "up" if self.connected else "down"}
         if self.font:
             st["font"] = self.font
+        if getattr(self.tty, "owned", False):
+            st["glyphs"] = "blocks" if self.blocks else "basic"
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
         if self.blank_method_used:
@@ -1174,16 +1374,17 @@ class Client:
         self._save()
 
     async def apply_font(self, face: Any, remember: bool = True) -> None:
-        err = ""
+        err, blocks = "", False
         if not isinstance(face, str) or not FONT_RE.match(face):
             err = "bad font name"
-        elif face not in list_fonts():
+        elif not font_file(face):
             err = "font not installed"
         elif not self.tty.owned:
             err = "no console"
         else:
             try:
-                p = await asyncio.create_subprocess_exec("setfont", "-C", self.tty.path, face,
+                path, blocks = patched_font(face, self.s.state_dir)
+                p = await asyncio.create_subprocess_exec("setfont", "-C", self.tty.path, path or face,
                                                          stdout=asyncio.subprocess.DEVNULL,
                                                          stderr=asyncio.subprocess.PIPE)
                 _, e = await asyncio.wait_for(p.communicate(), 15)
@@ -1195,6 +1396,7 @@ class Client:
             self._font_error = err
         else:
             self.font = face
+            self.blocks = blocks
             self._font_error = ""
             self._refresh_size()
             if remember:
@@ -1209,12 +1411,13 @@ class Client:
         is left alone (the server asks again once connected)."""
         if not self.tty.owned:
             return
-        face = load_font(self.s.state_dir)
+        face = load_font(self.s.state_dir) or system_font()
         if face:
             await self.apply_font(face, remember=False)
             self._font_error = ""
 
     _font_error = ""
+    blocks = False  # the loaded console font has the block elements (patch_font)
 
     async def set_screen(self, on: bool) -> None:
         if on == self.screen_on:

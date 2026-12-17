@@ -12,7 +12,7 @@ from ttywall.render.cells import Canvas
 from ttywall.render.diff import diff
 from ttywall.render.info import HeaderInfo
 from ttywall.render.layout import Page, parse_page, box_rects, render_page
-from ttywall.render.term import LINUX, XTERM, XTERM_ASCII
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM, XTERM_ASCII
 from tests.conftest import FakeClock
 from tests.render.termmodel import normalize, replay
 
@@ -121,8 +121,22 @@ def test_golden(cols, rows, phase):
     if phase == 1 and cols != 80:
         pytest.skip("phase 1 golden only at 80x24")
     s = mk_store(FakeClock(T0))
-    g = render_page(s, "overview", cols, rows, LINUX, phase, info(now=s.clock()))
+    g = render_page(s, "overview", cols, rows, LINUX_BLOCKS, phase, info(now=s.clock()))
     check_golden(f"overview_{cols}x{rows}_p{phase}", g)
+
+
+# glyphs a stock Terminus console font (Uni2) draws, measured on a Raspberry Pi; anything else shows as a diamond
+STOCK_FONT_EXTRA = set("─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬░▒█·¦…•↑↓←→▲▼►◄■°±²³µ¼½¾×÷€£¥©®§¶")
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (80, 24)])
+def test_linux_stock_font_glyphs_only(cols, rows):
+    """The plain linux profile (a client whose font is not patched) only sends characters a stock font has."""
+    s = mk_store(FakeClock(T0))
+    g = render_page(s, "overview", cols, rows, LINUX, 0, info(now=s.clock()))
+    chars = set("".join(g.text_lines()))
+    bad = {c for c in chars if ord(c) > 0x7e and c not in STOCK_FONT_EXTRA and not ("\u00a0" <= c <= "\u024f")}
+    assert not bad, sorted(bad)
 
 
 def test_golden_content_80x24():

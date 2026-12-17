@@ -141,6 +141,7 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `term` | 1, 2 | `linux` or an xterm name; selects the terminal profile. |
 | `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key). A `--view` client in a terminal window sends none. |
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
+| `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
 | `hostname` | 2 | For the Displays page. |
 
 ### 2.5 `C` payloads
@@ -171,6 +172,7 @@ All keys optional except `screen`; unknown keys are ignored.
 | `throttled` | int | 1, 2 | Raspberry Pi only: raw bits of `vcgencmd get_throttled` (bit 0 = under-voltage now, bit 16 = under-voltage since boot). |
 | `font` | string | 2 | Console font in use. |
 | `font_error` | string | 2 | Why the last font change was not applied. |
+| `glyphs` | string | 2 | `blocks` or `basic`, as in `J`; a change makes the server repaint in full with the matching glyph set. |
 | `key_id` | string | 2 | Id of the key the client now holds (confirms a `rekey`). |
 | `blank_method` | string | 2 | Which blanking method works on this device (`tioclinux`, `fb`, `backlight`, `none`). |
 
