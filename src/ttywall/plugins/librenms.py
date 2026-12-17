@@ -210,7 +210,7 @@ class SummaryWidget:
              C_GREEN if not f["pollers_stale"] else C_YELLOW),
         ]
         if "ports" in f:
-            lines.append(("ports", f"{f['ports_down']} admin up, oper down of {f['ports']}",
+            lines.append(("ports", f"{f['ports']}  ({f['ports_down']} down)" if f["ports_down"] else f"{f['ports']}  (all up)",
                           C_GREY if not f["ports_down"] else C_YELLOW))
         kw = max(len(a) for a, _, _ in lines)
         for y, (a, b, fg) in enumerate(lines[: canvas.h]):

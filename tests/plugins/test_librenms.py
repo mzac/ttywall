@@ -238,3 +238,17 @@ async def test_widgets_survive_tiny_empty_and_stale_views(nms):
         for w in LibreNMSPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+def test_summary_ports_line_is_readable():
+    from tests.plugins.harness import render
+    from ttywall.plugins.librenms import LibreNMSPlugin
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+    facts = {"devices": 5, "devices_down": 0, "alerts": 0, "alerts_acked": 0, "pollers_stale": 0, "ports": 736,
+             "ports_down": 26}
+    w = LibreNMSPlugin.widgets["summary"]({})
+    out = render(w, view_of(Snapshot(facts=facts)), 60, 6, LINUX)
+    assert "736  (26 down)" in out and "admin up" not in out
+    out = render(w, view_of(Snapshot(facts={**facts, "ports_down": 0})), 60, 6, LINUX)
+    assert "736  (all up)" in out

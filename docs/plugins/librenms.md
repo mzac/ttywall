@@ -64,7 +64,7 @@ read as UTC would show every device as a stale poller. An unknown zone name fail
 
 | Widget | Shows | Options |
 |---|---|---|
-| `summary` | Devices up, alerts (active, acknowledged), stale pollers, ports down. | none |
+| `summary` | Devices up, alerts (active, acknowledged), stale pollers, ports (`ports 736  (26 down)`: all ports, and how many are admin up and oper down). | none |
 | `alerts` | Alerts, unacknowledged first, with age. | `max` |
 | `problems` | This source's problem list. | `max` |
 
