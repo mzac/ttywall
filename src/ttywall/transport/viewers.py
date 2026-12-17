@@ -352,15 +352,15 @@ class ViewerRegistry:
             return True
         return False
 
-    def next_page(self, v: Viewer) -> None:
+    def next_page(self, v: Viewer, step: int = 1) -> None:
         pages = self.pages_for(v.display_id)
         if not pages:
             return
         try:
             i = pages.index(v.page)
         except ValueError:
-            i = -1
-        self._set_page(v, pages[(i + 1) % len(pages)], manual=True)
+            i = -1 if step > 0 else 0
+        self._set_page(v, pages[(i + step) % len(pages)], manual=True)
 
     # ---- ViewerControl --------------------------------------------------------------------
 
@@ -410,6 +410,14 @@ class ViewerRegistry:
             return False
         self._foreign_command(v)
         self.next_page(v)
+        return True
+
+    def command_prev_page(self, display: str) -> bool:
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        self._foreign_command(v)
+        self.next_page(v, -1)
         return True
 
     def keyboard_active(self, display: str) -> bool:

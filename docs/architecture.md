@@ -1829,7 +1829,7 @@ Additive changes stay in `v1`; anything breaking gets `v2` beside it.
 |---|---|---|
 | Sign-in | `GET /auth/methods`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password`, `POST /setup`, `GET /auth/oidc/start`, `GET /auth/oidc/callback` | `me` returns user, role and the CSRF token. |
 | Status | `GET /state`, `GET /problems`, `GET /events` (server-sent events: state, problems, displays, pairing) | `/state` is the PoC's `/api/state`, now behind login. |
-| Control | `POST /problems/ack` (`keys` or `all`), `POST /mute`, `DELETE /mute`, `POST /displays/{id}/command` (`screen`, `dashboard`, `page`, `next_page`, `rotate`, `identify`, `reconnect`) | The same controller MQTT commands use. Scope `control`. |
+| Control | `POST /problems/ack` (`keys` or `all`), `POST /mute`, `DELETE /mute`, `POST /displays/{id}/command` (`screen`, `dashboard`, `page`, `next_page`, `prev_page`, `rotate`, `identify`, `reconnect`) | The same controller MQTT commands use. Scope `control`. |
 | Displays | `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST /displays/{id}/key` (rotate), `DELETE /displays/{id}/key` (revoke), `GET /displays/{id}/screen` (text mirror) | `POST /displays` returns a new key once. |
 | Pairing (admin side) | `POST /pairing/window` (open/close), `GET /pairing/requests`, `POST /pairing/requests/{id}/approve`, `POST /pairing/requests/{id}/deny` | |
 | Sources | `GET /plugin-types` (schemas, secret names, widgets), `GET/POST /plugins`, `GET/PUT/DELETE /plugins/{id}`, `POST /plugins/{id}/test`, `PUT/DELETE /plugins/{id}/secrets/{name}` | Secrets: write and delete only. |

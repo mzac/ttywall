@@ -205,7 +205,7 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
     def resize(self, v: Viewer, cols: int, rows: int) -> None
     def set_status(self, v: Viewer, status: dict) -> None   # S frame; also updates metrics
     async def run(self) -> None                      # the render loop task
-    # ViewerControl (see controller.py): command_screen/page/next_page/rotate/identify
+    # ViewerControl (see controller.py): command_screen/page/next_page/prev_page/rotate/identify
 ```
 
 - `Viewer` also gets `close: Callable[[], None] | None` (called when replaced).
@@ -222,7 +222,7 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
 - Full repaint (`last_grid = None`, preceded by `attach_sequence` only on attach):
   attach, resize, page change, every 5 min, `R` frame.
 - Page changes: `command_page` (validates against `config.page_names_for`),
-  `command_next_page` (wraps), rotation timer from `DisplayConfig.rotate`
+  `command_next_page` / `command_prev_page` (wrap), rotation timer from `DisplayConfig.rotate`
   (`command_rotate` toggles; default on iff `rotate > 0`), digit keys in pty
   mode (calls the same internals). Persist with `store.set_display_state`.
 - Heartbeat `H` every 2 s to display streams: `DisplaySession` owns it (the registry does not).

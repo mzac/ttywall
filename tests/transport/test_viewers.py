@@ -47,6 +47,12 @@ def test_pages_commands_and_persistence(keys, clock):
     assert store.display_state("d1")["page"] == "p3"
     assert not reg.command_page("d1", "nope")
     assert reg.command_next_page("d1") and v.page == "p1"
+    pages = reg.pages_for("d1")
+    assert reg.command_prev_page("d1") and v.page == pages[-1]  # wraps backwards
+    assert reg.command_prev_page("d1") and v.page == pages[-2]
+    assert reg.command_next_page("d1") and v.page == pages[-1]
+    assert not reg.command_prev_page("zzz")
+    assert reg.command_page("d1", "p1") and v.page == "p1"
     assert not reg.command_next_page("zzz") and not reg.command_screen("zzz", True)
     v2, _ = viewer("d1")
     reg.remove(v)

@@ -199,6 +199,8 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
             icon="mdi:calendar-clock")
         add("button", dev, dev_block, "next_page", "Next page", both,
             command_topic=n.d_entity_set(d, "next_page"), payload_press="PRESS", icon="mdi:page-next")
+        add("button", dev, dev_block, "prev_page", "Previous page", both,
+            command_topic=n.d_entity_set(d, "prev_page"), payload_press="PRESS", icon="mdi:page-previous")
         add("switch", dev, dev_block, "rotate", "Rotate pages", both,
             command_topic=n.d_entity_set(d, "rotate"), state_topic=n.d_entity_state(d, "rotate"),
             payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
@@ -350,7 +352,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
 
 @dataclass(frozen=True)
 class Command:
-    name: str  # screen, page, next_page, rotate, identify, dashboard, theme, schedules, ack_all, mute, ...
+    name: str  # screen, page, next_page, prev_page, rotate, identify, dashboard, theme, schedules, ack_all, mute, ...
     display: str | None
     value: Any = None
 
@@ -373,7 +375,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode"}
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode"}
     elif len(parts) == 1:
         entity = parts[0]
         valid = {"ack_all", "mute", "mute_minutes", "flashing"}
@@ -385,7 +387,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity in ("screen", "rotate", "mute", "flashing", "schedules"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
-    if entity in ("next_page", "identify", "ack_all"):
+    if entity in ("next_page", "prev_page", "identify", "ack_all"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
         return Command(entity, display, p) if p in page_options(config, display or "") else None
@@ -570,6 +572,8 @@ class MqttBridge:
             c.set_page(d, v)  # type: ignore[arg-type]
         elif cmd.name == "next_page":
             c.next_page(d)  # type: ignore[arg-type]
+        elif cmd.name == "prev_page":
+            c.prev_page(d)  # type: ignore[arg-type]
         elif cmd.name == "rotate":
             c.rotate(d, v)  # type: ignore[arg-type]
         elif cmd.name == "identify":

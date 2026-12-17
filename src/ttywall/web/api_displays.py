@@ -22,7 +22,7 @@ from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
-COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate", "dashboard", "theme", "schedules",
+COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
             "font_test", "mode")
 
 
@@ -260,6 +260,8 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         c.set_page(row.id, body["page"])
     elif cmd == "next_page":
         c.next_page(row.id)
+    elif cmd == "prev_page":
+        c.prev_page(row.id)
     elif cmd in ("dashboard", "theme"):
         value = body.get(cmd)
         if value is not None and not isinstance(value, str):

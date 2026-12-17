@@ -134,6 +134,7 @@ def test_stale_sources_attribute(world, clock):
     ("ttywall/display/desk-1/screen/set", "off", ("screen", "desk-1", False)),
     ("ttywall/display/desk-1/page/set", "net", ("page", "desk-1", "net")),
     ("ttywall/display/wall.2/next_page/set", "PRESS", ("next_page", "wall.2", None)),
+    ("ttywall/display/wall.2/prev_page/set", "PRESS", ("prev_page", "wall.2", None)),
     ("ttywall/display/desk-1/rotate/set", "ON", ("rotate", "desk-1", True)),
     ("ttywall/display/desk-1/identify/set", "PRESS", ("identify", "desk-1", None)),
     ("ttywall/ack_all/set", "PRESS", ("ack_all", None, None)),

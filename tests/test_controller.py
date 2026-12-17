@@ -10,6 +10,7 @@ class FakeViewers:
     def command_screen(self, d, on): self.calls.append(("screen", d, on)); return True
     def command_page(self, d, p): self.calls.append(("page", d, p)); return True
     def command_next_page(self, d): self.calls.append(("next", d)); return True
+    def command_prev_page(self, d): self.calls.append(("prev", d)); return True
     def command_rotate(self, d, on): self.calls.append(("rotate", d, on)); return True
     def command_identify(self, d): self.calls.append(("identify", d)); return True
 
