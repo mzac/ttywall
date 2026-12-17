@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
 import base64
 import fcntl
 import gzip
 import hashlib
 import json
+import mmap
 import os
 import re
 import signal
@@ -34,6 +36,7 @@ import sys
 import termios
 import time
 import tty as _tty
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,8 +46,9 @@ from urllib.parse import urlsplit
 VERSION = "0.2.0"
 PROTO = 2
 MAX_MESSAGE = 1 << 20
-FRAME_TYPES = b"JDHCSR"
+FRAME_TYPES = b"JDHCSRGPA"
 FRAME_TIMEOUT = 10.0
+GFX_DEFAULT_FPS = 20.0
 BACKOFF = (1, 2, 5, 10)
 STATUS_INTERVAL = 30.0
 CONNECT_TIMEOUT = 10.0
@@ -475,6 +479,9 @@ class Settings:
     name: str = ""  # shown on the local screens until the server has told us the display's name
     view: bool = False
     report_health: bool = True  # temperature, under-voltage, CPU, memory, disk, load, uptime in S frames
+    graphics: str = "auto"  # auto|off: draw graphics pages into the framebuffer when there is one (D26)
+    graphics_fps: float = GFX_DEFAULT_FPS  # the ceiling sent in the hello; the server may ask for less
+    framebuffer: str = "/dev/fb0"
 
 
 def parse_conf(text: str) -> dict[str, str]:
@@ -508,6 +515,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-plaintext", action="store_true", default=None, help="accept http:// (key in clear)")
     ap.add_argument("--name", help="display name for local screens")
     ap.add_argument("--report-health", choices=["yes", "no"], help="send the device's health in status frames")
+    ap.add_argument("--graphics", choices=["auto", "off"], help="draw graphics pages into the framebuffer (default auto)")
     ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
     ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
     ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
@@ -530,16 +538,23 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
     except OSError as e:
         ap.error(f"cannot read {a.config}: {e.strerror}")
     s = Settings()
-    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name"):
+    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name", "graphics", "framebuffer"):
         if name in conf:
             setattr(s, name, conf[name])
+    if s.graphics not in ("auto", "off"):
+        ap.error("graphics must be auto or off")
+    if "graphics_fps" in conf:
+        try:
+            s.graphics_fps = min(60.0, max(1.0, float(conf["graphics_fps"])))
+        except ValueError:
+            ap.error("graphics_fps must be a number")
     if "dim_after" in conf:
         s.dim_after = float(conf["dim_after"])
     if "allow_plaintext" in conf:
         s.allow_plaintext = _bool(conf["allow_plaintext"])
     if "report_health" in conf:
         s.report_health = _bool(conf["report_health"])
-    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name"):
+    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name", "graphics"):
         v = getattr(a, name)
         if v is not None:
             setattr(s, name, v)
@@ -1292,6 +1307,298 @@ class NullTty:
         return None
 
 
+# ---------------------------------------------------------------- graphics (D26): framebuffer and VT
+
+FBIOGET_VSCREENINFO, FBIOGET_FSCREENINFO = 0x4600, 0x4602
+KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
+FB_VISUAL_TRUECOLOR, FB_VISUAL_DIRECTCOLOR = 2, 4
+FB_FIX = struct.Struct("@16sLIIIIHHHI")  # id, smem_start, smem_len, type, type_aux, visual, x/y/ywrap step, line_length
+P_HDR = struct.Struct("<IBBH")           # seq, flags, enc, nrect
+P_RECT = struct.Struct("<HHHH")
+A_FRAME = struct.Struct("<IH")           # seq, milliseconds
+P_END, P_KEY, ENC_IDX8Z = 1, 2, 1
+GFX_ENCODINGS = ["idx8z"]
+GFX_SCALES = [1, 2]
+
+
+class Fb:
+    """The framebuffer, mapped: geometry from the ``FBIOGET_*SCREENINFO`` ioctls (``geometry`` replaces them in
+    tests, with a plain file instead of ``/dev/fb0``), palette -> one 256 byte translate table per byte of a
+    pixel, rectangles copied row by row. Accepts 16, 24 and 32 bit true colour."""
+
+    def __init__(self, path: str = "/dev/fb0", geometry: dict[str, Any] | None = None) -> None:
+        self.fd = os.open(path, os.O_RDWR)
+        try:
+            g = geometry or self._query()
+            self.name = str(g.get("name", ""))
+            self.w, self.h, self.vh = int(g["w"]), int(g["h"]), int(g.get("vh", g["h"]))
+            self.xoff, self.yoff = int(g.get("xoff", 0)), int(g.get("yoff", 0))
+            self.bpp, self.stride = int(g["bpp"]), int(g["stride"])
+            self.rgb: tuple[int, int, int, int, int, int] = tuple(g["rgb"])  # type: ignore[assignment]
+            if self.bpp not in (16, 24, 32) or any(self.rgb[i] > 8 or self.rgb[i] < 1 for i in (1, 3, 5)) \
+                    or not g.get("truecolor", True):
+                raise ValueError(f"unsupported framebuffer format: {self.bpp} bpp {self.rgb}")
+            if self.w < 1 or self.h < 1 or self.stride < self.w * (self.bpp // 8):
+                raise ValueError("framebuffer geometry makes no sense")
+            self.Bpp = self.bpp // 8
+            self.mm = mmap.mmap(self.fd, self.stride * max(self.vh, self.yoff + self.h), mmap.MAP_SHARED,
+                                mmap.PROT_READ | mmap.PROT_WRITE)
+        except BaseException:
+            os.close(self.fd)
+            raise
+        self.tables: list[bytes] | None = None
+
+    def _query(self) -> dict[str, Any]:
+        v = bytearray(160)
+        fcntl.ioctl(self.fd, FBIOGET_VSCREENINFO, v)
+        (xres, yres, _xv, yv, xoff, yoff, bpp, _gray, ro, rl, _r, go, gl, _g, bo, bl, _b) = struct.unpack_from("17I", v)
+        f = bytearray(128)
+        fcntl.ioctl(self.fd, FBIOGET_FSCREENINFO, f)
+        fix = FB_FIX.unpack_from(f)
+        return {"name": fix[0].rstrip(b"\0").decode("ascii", "replace"), "w": xres, "h": yres, "vh": yv,
+                "xoff": xoff, "yoff": yoff, "bpp": bpp, "stride": fix[9], "rgb": (ro, rl, go, gl, bo, bl),
+                "truecolor": fix[5] in (FB_VISUAL_TRUECOLOR, FB_VISUAL_DIRECTCOLOR)}
+
+    def fmt(self) -> str:
+        ro, rl, go, gl, bo, bl = self.rgb
+        if self.bpp == 16 and self.rgb == (11, 5, 5, 6, 0, 5):
+            return "rgb565"
+        if self.bpp == 32 and self.rgb == (16, 8, 8, 8, 0, 8):
+            return "xrgb8888"
+        return f"{self.bpp}:{ro}/{rl},{go}/{gl},{bo}/{bl}"
+
+    def set_palette(self, pal: bytes) -> None:
+        ro, rl, go, gl, bo, bl = self.rgb
+        vals = [((pal[3 * i] >> (8 - rl)) << ro) | ((pal[3 * i + 1] >> (8 - gl)) << go)
+                | ((pal[3 * i + 2] >> (8 - bl)) << bo) for i in range(256)]
+        order = range(self.Bpp) if sys.byteorder == "little" else range(self.Bpp - 1, -1, -1)
+        self.tables = [bytes((v >> (8 * k)) & 255 for v in vals) for k in order]
+
+    def clear(self) -> None:
+        """Black over the visible area (the console text that was there, a picture smaller than the screen)."""
+        row = bytes(self.w * self.Bpp)
+        for y in range(self.h):
+            base = (y + self.yoff) * self.stride + self.xoff * self.Bpp
+            self.mm[base:base + len(row)] = row
+
+    def blit(self, rects: list[tuple[int, int, int, int]], raw: bytes, scale: int = 1,
+             ox: int = 0, oy: int = 0) -> None:
+        """``raw``: the rectangles' palette indices, concatenated (rectangle after rectangle, row after row).
+        Converted once (``bytes.translate`` per byte of a pixel), then copied row by row; scale 2 doubles each
+        index horizontally before the conversion and writes every row twice."""
+        if self.tables is None:
+            raise ValueError("no palette")
+        B = self.Bpp
+        if scale == 2:
+            dbl = bytearray(2 * len(raw))
+            dbl[0::2] = raw
+            dbl[1::2] = raw
+            raw = bytes(dbl)
+        px = bytearray(len(raw) * B)
+        for k, t in enumerate(self.tables):
+            px[k::B] = raw.translate(t)
+        pm = memoryview(px)
+        mm, stride = self.mm, self.stride
+        off = 0
+        for x, y, w, h in rects:
+            rowb = w * scale * B
+            base = (y * scale + oy + self.yoff) * stride + (x * scale + ox + self.xoff) * B
+            if scale == 1 and rowb == stride:
+                mm[base:base + rowb * h] = pm[off:off + rowb * h]
+                off += rowb * h
+                continue
+            for _ in range(h):
+                row = pm[off:off + rowb]
+                for _ in range(scale):
+                    mm[base:base + rowb] = row
+                    base += stride
+                off += rowb
+
+    def close(self) -> None:
+        try:
+            self.mm.close()
+        finally:
+            os.close(self.fd)
+
+
+class Vt:
+    """The client's own virtual terminal: ``KDSETMODE`` between ``KD_TEXT`` and ``KD_GRAPHICS``, and whether it is
+    the one on screen. ``restore`` is safe to call any number of times. ``fd`` belongs to the caller; ``ioctl``
+    replaces ``fcntl.ioctl`` in tests."""
+
+    def __init__(self, fd: int, name: str = "tty1", ioctl: Callable[..., Any] = fcntl.ioctl,
+                 active_path: str = "/sys/class/tty/tty0/active") -> None:
+        self.fd, self.name, self._ioctl, self.active_path = fd, name, ioctl, active_path
+        self.gfx = False
+
+    def enter(self) -> None:
+        self._ioctl(self.fd, KDSETMODE, KD_GRAPHICS)
+        self.gfx = True
+
+    def restore(self) -> None:
+        try:
+            self._ioctl(self.fd, KDSETMODE, KD_TEXT)
+        except OSError as e:
+            sys.stderr.write(f"KD_TEXT failed: {e.strerror or e}\n")
+        self.gfx = False
+
+    def is_active(self) -> bool:
+        try:
+            with open(self.active_path, encoding="ascii") as fh:
+                return fh.read().strip() == self.name
+        except OSError:
+            return True  # cannot tell: draw
+
+
+class Graphics:
+    """The display side of a graphics page (docs/wire.md section 5): validates ``G`` and ``P``, owns the mode of
+    the VT. Pixels are only ever drawn between a key picture and the next time the client left graphics."""
+
+    def __init__(self, fb: Fb, vt: Vt, fps: float = GFX_DEFAULT_FPS) -> None:
+        self.fb, self.vt, self.fps = fb, vt, fps
+        self.on = False        # the server said G on
+        self.W = self.H = 0
+        self.scale = 1
+        self.need_key = True   # until a key picture arrives, pictures are acknowledged and dropped
+        self.r_pending = False  # the VT was not ours when a picture came: R when it is again
+        self.hold = False      # a local screen (identify) is showing: no pictures
+        self.frames = 0
+        self.error = ""
+
+    @property
+    def drawing(self) -> bool:
+        return self.vt.gfx
+
+    def hello(self) -> dict[str, Any]:
+        return {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": GFX_ENCODINGS,
+                "scale": GFX_SCALES, "fps": self.fps}
+
+    def leave(self) -> bool:
+        """Back to text mode (the kernel shows the VT's text buffer at once). True when graphics was on."""
+        was = self.vt.gfx
+        if was:
+            self.vt.restore()
+        self.need_key = True
+        return was
+
+    def close(self) -> None:
+        self.on = False
+        self.vt.restore()
+        try:
+            self.fb.close()
+        except (OSError, ValueError):
+            pass
+
+    def on_g(self, payload: bytes) -> None:
+        try:
+            g = json.loads(payload)
+        except ValueError:
+            raise WireError("bad G frame") from None
+        if not isinstance(g, dict):
+            raise WireError("bad G frame")
+        if g.get("on") is not True:
+            self.leave()
+            self.on = False
+            return
+        w, h, sc, pal = g.get("w"), g.get("h"), g.get("scale", 1), g.get("pal")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (w, h, sc)) or sc not in GFX_SCALES \
+                or w < 1 or h < 1 or w * sc > self.fb.w or h * sc > self.fb.h:
+            raise WireError("G: picture does not fit the framebuffer")
+        try:
+            raw = base64.b64decode(pal, validate=True) if isinstance(pal, str) else b""
+        except ValueError:
+            raw = b""
+        if len(raw) != 768:
+            raise WireError("G: palette must be 768 bytes")
+        geom = (w, h, sc)
+        if geom != (self.W, self.H, self.scale):
+            self.need_clear = True
+        self.W, self.H, self.scale = geom
+        self.fb.set_palette(raw)
+        self.on = True
+        self.need_key = True  # a key picture always follows G on
+
+    need_clear = True
+
+    def on_p(self, payload: bytes, screen_on: bool = True) -> bytes | None:
+        """One ``P`` message. Returns the ``A`` payload to send (the last message of a picture), else None.
+        Raises WireError for anything malformed; OSError when the framebuffer cannot be written."""
+        t0 = time.perf_counter()
+        if not self.on:
+            raise WireError("P outside graphics mode")
+        if len(payload) < P_HDR.size:
+            raise WireError("short P frame")
+        seq, flags, enc, n = P_HDR.unpack_from(payload)
+        if enc != ENC_IDX8Z:
+            raise WireError("P: unknown encoding")
+        head = P_HDR.size + n * P_RECT.size
+        if len(payload) < head:
+            raise WireError("short P frame")
+        W, H = self.W, self.H
+        rects, total = [], 0
+        for i in range(n):
+            x, y, w, h = P_RECT.unpack_from(payload, P_HDR.size + i * P_RECT.size)
+            if not w or not h or x + w > W or y + h > H:
+                raise WireError("P: rectangle outside the picture")
+            rects.append((x, y, w, h))
+            total += w * h
+        if not n or total > 2 * W * H:
+            raise WireError("P: bad rectangle list")
+        d = zlib.decompressobj()
+        try:
+            raw = d.decompress(memoryview(payload)[head:], total)
+            ok = len(raw) == total and not d.unconsumed_tail and d.eof and not d.unused_data
+        except zlib.error:
+            ok = False
+        if not ok:
+            raise WireError("P: pixel data does not match the rectangles")
+        key = bool(flags & P_KEY)
+        if screen_on and not self.hold and self.vt.is_active():
+            if self.need_key and not key:
+                pass  # a delta after we left graphics (or before the key picture): dropped
+            else:
+                if not self.vt.gfx:
+                    if self.need_clear or self.fb.w != W * self.scale or self.fb.h != H * self.scale:
+                        self.fb.clear()
+                        self.need_clear = False
+                    self.vt.enter()
+                if key:
+                    self.need_key = False
+                self.fb.blit(rects, raw, self.scale, (self.fb.w - W * self.scale) // 2,
+                             (self.fb.h - H * self.scale) // 2)
+                self.frames += 1
+        elif screen_on and not self.hold:
+            self.need_key, self.r_pending = True, True  # another VT is on screen: R when ours is back
+        return A_FRAME.pack(seq, min(65535, int((time.perf_counter() - t0) * 1000))) if flags & P_END else None
+
+    def poll(self, screen_on: bool = True) -> bool:
+        """True once when an R should be sent: our VT is on screen again after pictures were skipped."""
+        if self.on and self.r_pending and screen_on and not self.hold and self.vt.is_active():
+            self.r_pending = False
+            self.need_key = True
+            return True
+        return False
+
+
+def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
+    """The framebuffer and VT of the service's console, or (None, why not). Always puts the VT in text mode first
+    (a previous client that was killed may have left it in graphics mode)."""
+    if s.graphics == "off":
+        return None, "graphics = off"
+    if s.view or not getattr(tty, "owned", False):
+        return None, ""
+    m = re.fullmatch(r"/dev/(tty[0-9]+)", getattr(tty, "path", "") or "")
+    if not m:
+        return None, "the console is not a /dev/ttyN virtual terminal"
+    vt = Vt(tty.fd, m.group(1))
+    vt.restore()
+    try:
+        fb = Fb(s.framebuffer)
+    except (OSError, ValueError, KeyError) as e:
+        return None, f"no usable framebuffer {s.framebuffer}: {getattr(e, 'strerror', None) or e}"[:100]
+    return Graphics(fb, vt, s.graphics_fps), ""
+
+
 # ---------------------------------------------------------------- the client
 
 
@@ -1299,8 +1606,12 @@ class Client:
     def __init__(self, settings: Settings, tty: Any, *, clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time, status_interval: float = STATUS_INTERVAL,
                  frame_timeout: float = FRAME_TIMEOUT, backoff: Callable[[int], float] = backoff_delay,
-                 probes: bool = True, say: Callable[[str], None] | None = None) -> None:
+                 probes: bool = True, say: Callable[[str], None] | None = None,
+                 graphics: Callable[[], "tuple[Graphics | None, str]"] | None = None) -> None:
         self.s = settings
+        self._open_graphics = graphics or (lambda: open_graphics(settings, tty))
+        self.gfx: Graphics | None = None
+        self.gfx_error = ""
         self.tty = tty
         self.target = parse_server(settings.server)
         self._clock = clock
@@ -1362,6 +1673,11 @@ class Client:
             if self.font:
                 h["font"] = self.font
             h["glyphs"] = "blocks" if self.blocks else "basic"
+            if self.gfx is not None:
+                h["caps"].append("gfx")
+                h["gfx"] = self.gfx.hello()
+            elif self.gfx_error:
+                h["gfx_error"] = self.gfx_error
         elif self.creds.api_key:
             h["caps"] = ["rekey"]
         return encode_json("J", h)
@@ -1373,6 +1689,8 @@ class Client:
             st["font"] = self.font
         if getattr(self.tty, "owned", False):
             st["glyphs"] = "blocks" if self.blocks else "basic"
+        if self.gfx is not None:
+            st["gfx"] = self.gfx.drawing
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
         if self.blank_method_used:
@@ -1417,7 +1735,11 @@ class Client:
                 self.creds.name = self.name
                 self._save()
         if isinstance(msg.get("font"), dict):
+            # the kernel refuses a font change outside text mode: leave graphics first, ask for it back afterwards
+            was = self.leave_graphics()
             await self.apply_font(msg["font"].get("file"))
+            if was:
+                await self._send(encode_frame("R"))
         if isinstance(msg.get("rekey"), dict):
             self.rekey(msg["rekey"].get("api_key"))
         if isinstance(msg.get("pin"), str) and self.trust().mode == "pin":
@@ -1492,6 +1814,8 @@ class Client:
         if on == self.screen_on:
             return
         self.screen_on = on
+        if not on:
+            self.leave_graphics()  # text mode first, then the panel goes dark; the server stops drawing
         method = self.tty.set_screen(on)
         if method:
             self.blank_method_used = method
@@ -1503,9 +1827,16 @@ class Client:
     async def _identify(self) -> None:
         if not self.screen_on:
             return
-        await self.tty.write(render_identify(self.name, self.cols, self.rows))
-        await asyncio.sleep(5)
-        await self.tty.write(CLEAR)
+        if self.gfx is not None:
+            self.gfx.hold = True
+            self.leave_graphics()
+        try:
+            await self.tty.write(render_identify(self.name, self.cols, self.rows))
+            await asyncio.sleep(5)
+            await self.tty.write(CLEAR)
+        finally:
+            if self.gfx is not None:
+                self.gfx.hold = False
         await self._send(encode_frame("R"))
 
     async def _send(self, frame: bytes) -> None:
@@ -1515,6 +1846,45 @@ class Client:
                 await ws.send(frame)
             except (ConnectionError, OSError, RuntimeError):
                 pass
+
+    # -- graphics
+    def leave_graphics(self) -> bool:
+        """Text mode again (idempotent). True when pixels were on screen."""
+        if self.gfx is None:
+            return False
+        was = self.gfx.leave()
+        if was:
+            self._status_now.set()
+        return was
+
+    def close_graphics(self) -> None:
+        if self.gfx is not None:
+            self.gfx.close()
+            self.gfx = None
+
+    async def _on_graphics(self, ftype: bytes, payload: bytes) -> None:
+        gfx = self.gfx
+        if gfx is None:
+            raise WireError("graphics frame without the gfx capability")
+        was = gfx.drawing
+        try:
+            if ftype == b"G":
+                gfx.on_g(payload)
+            else:
+                ack = gfx.on_p(payload, self.screen_on)
+                if ack is not None:
+                    await self._send(encode_frame("A", ack))
+        except OSError as e:
+            # the framebuffer cannot be written: back to text, and no more pictures in this run
+            self.last_error = f"framebuffer: {e.strerror or e}"[:100]
+            self.gfx_error = self.last_error
+            self.close_graphics()
+            self._reconnect = True
+            return
+        if gfx.drawing != was:
+            self._status_now.set()
+        if gfx.poll(self.screen_on):
+            await self._send(encode_frame("R"))
 
     # -- one connection
     async def run_session(self) -> bool:
@@ -1561,6 +1931,8 @@ class Client:
             return False
         self._ws = ws
         self.connections += 1
+        if self.gfx is not None:
+            self.gfx.on = self.gfx.r_pending = False  # a new stream starts in text; the server sends G on
         wd = FrameWatchdog(self.frame_timeout, self._clock)
         queue: asyncio.Queue = asyncio.Queue()
         reader = asyncio.ensure_future(self._reader(ws, queue))
@@ -1574,6 +1946,8 @@ class Client:
                     sd_notify("WATCHDOG=1")
                     if self._refresh_size():
                         self._status_now.set()
+                    if self.gfx is not None and self.gfx.poll(self.screen_on):
+                        await self._send(encode_frame("R"))
                     if wd.expired():
                         self.last_error = f"no frame from server for {self.frame_timeout:g} s"
                         break
@@ -1596,13 +1970,18 @@ class Client:
                 self.last_frame_wall = self._wall()
                 if first:
                     await self._on_first_frame()
-                await self._on_frame(ftype, payload)
+                try:
+                    await self._on_frame(ftype, payload)
+                except WireError as exc:
+                    self.last_error = f"protocol error: {exc}"
+                    break
                 sd_notify("WATCHDOG=1")
                 if self._reconnect:
                     break
                 if wd.expired():  # defensive: a flood of unusable frames
                     break
         finally:
+            self.leave_graphics()  # before anything of ours is drawn: DISCONNECTED etc. are text
             status_task.cancel()
             reader.cancel()
             ws.abort()
@@ -1651,7 +2030,10 @@ class Client:
         elif ftype == b"C":
             self._session_ctrl = True
             await self.handle_control(payload)
-        # H: only feeds the watchdog; J/S/R are client->server only
+        elif ftype in (b"G", b"P"):
+            self._session_ctrl = True
+            await self._on_graphics(ftype, payload)
+        # H: only feeds the watchdog; J/S/R/A are client->server only
 
     async def _status_loop(self) -> None:
         while True:
@@ -1837,6 +2219,7 @@ class Client:
 
     # -- the main loop
     async def run(self) -> None:
+        self.setup_graphics()
         await self.load_saved_font()
         sd_notify("READY=1")
         await self._draw(render_connecting(self.cols, self.rows))
@@ -1876,6 +2259,13 @@ class Client:
             await self.disconnected(self._backoff(self.attempt))
 
     fatal: "tuple[str, str] | None" = None
+
+    def setup_graphics(self) -> None:
+        if self.gfx is None:
+            self.gfx, why = self._open_graphics()
+            if why:
+                self.gfx_error = why
+                sys.stderr.write(f"graphics not available: {why}\n")
 
     async def shutdown(self) -> None:
         self.stop.set()
@@ -1918,13 +2308,15 @@ async def amain(s: Settings) -> int:
     tty = open_tty(s)
     client = Client(s, tty)
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
+    atexit.register(lambda: client.gfx and client.gfx.vt.restore())  # whatever ends the process: KD_TEXT
     task = asyncio.ensure_future(client.run())
     drain = asyncio.ensure_future(_drain_loop(tty, client))
     try:
         await task
     finally:
+        client.close_graphics()
         drain.cancel()
         if s.view:
             await tty.write(b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[2J\x1b[H")
