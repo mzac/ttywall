@@ -20,7 +20,7 @@ pages:
     min_size: {cols: 80, rows: 24}        # smaller displays skip it when rotating
     grid: {cols: 12, rows: 12}
     boxes:
-      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar}                 # the scope; its own flight list when wide
+      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar, options: {list: off}}   # the list is its own box
       - {widget: sky.list, at: [8, 0, 4, 8], title: Traffic}
       - {widget: sky.stats, at: [8, 8, 4, 4], title: Receiver}
 

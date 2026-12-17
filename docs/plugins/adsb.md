@@ -159,7 +159,7 @@ pages:
     min_size: {cols: 80, rows: 24}
     grid: {cols: 12, rows: 12}
     boxes:
-      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar}
+      - {widget: sky.radar, at: [0, 0, 8, 12], title: Radar, options: {list: off}}
       - {widget: sky.list, at: [8, 0, 4, 8], title: Traffic}
       - {widget: sky.stats, at: [8, 8, 4, 4], title: Receiver}
 ```
