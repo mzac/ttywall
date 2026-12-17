@@ -27,6 +27,7 @@ import aiohttp
 
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, bar, draw_table, fmt_age, notice)
 
@@ -994,3 +995,9 @@ class SummaryWidget:
 
 KubernetesPlugin.widgets = {"nodes": NodesWidget, "workloads": WorkloadsWidget, "summary": SummaryWidget,
                             "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+NodesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+WorkloadsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")

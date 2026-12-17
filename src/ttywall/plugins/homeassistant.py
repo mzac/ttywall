@@ -31,6 +31,7 @@ import aiohttp
 
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, bar, draw_table, fmt_age, notice, spark)
 
@@ -1111,3 +1112,13 @@ HomeAssistantPlugin.widgets = {
     "entities": EntitiesWidget, "tiles": TilesWidget, "climate": ClimateWidget, "weather": WeatherWidget,
     "energy": EnergyWidget, "presence": PresenceWidget, "updates": UpdatesWidget, "problems": ProblemsWidget,
 }
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+EntitiesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+TilesWidget.size_hints = SizeHints((24, 6), (60, 12), None, "both")
+ClimateWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+WeatherWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+EnergyWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+PresenceWidget.size_hints = SizeHints((24, 5), (40, 10), (80, 20), "both")
+UpdatesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

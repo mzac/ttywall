@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 
 C_RED, C_GREEN, C_YELLOW, C_BLUE, C_CYAN, C_GREY, C_DIM, C_WHITE = 1, 2, 3, 4, 6, 7, 8, 15
 SEV_FG = {Severity.OK: C_GREEN, Severity.INFO: C_CYAN, Severity.WARN: C_YELLOW,
@@ -291,3 +292,7 @@ async def read_capped(response: Any, limit: int, what: str = "the answer") -> by
         if len(buf) > limit:
             raise ValueError(f"{what} is too large (over {limit // (1024 * 1024)} MiB)")
     return bytes(buf)
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+ProblemsWidget.size_hints = SizeHints((32, 8), (100, 24), None, "both")

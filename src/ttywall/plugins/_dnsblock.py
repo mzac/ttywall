@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, Tile,
                                      draw_table, draw_tiles, fmt_age, fmt_num, notice)
 
@@ -159,3 +160,8 @@ class RedundancyWidget:
 
 def widgets(extra: Mapping[str, Callable[..., Any]] | None = None) -> dict[str, Callable[..., Any]]:
     return {"summary": SummaryWidget, "redundancy": RedundancyWidget, "problems": ProblemsWidget, **(extra or {})}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+RedundancyWidget.size_hints = SizeHints((28, 3), (50, 5), (100, 10), "both")

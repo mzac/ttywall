@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ttywall.plugin_api import (Canvas, Context, Plugin, Snapshot, SourceView, TermProfile, big_number, big_size,
                                 fit_scale)
+from ttywall.plugin_api import SizeHints
 
 C_WHITE = 15
 C_GREY = 7
@@ -116,3 +117,7 @@ class ClockPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         tz = str(ctx.config.get("timezone") or "UTC")
         return Snapshot(facts=clock_facts(self._now(), tz))
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+ClockWidget.size_hints = SizeHints((16, 3), (30, 6), (80, 16), "both")

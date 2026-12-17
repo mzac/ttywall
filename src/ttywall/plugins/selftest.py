@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ttywall.config import parse_duration
 from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile, big_number, fit_scale)
+from ttywall.plugin_api import SizeHints
 
 # private colour table (ANSI order); shared names live in render/widgets.py
 _SEV_FG = {
@@ -265,3 +266,8 @@ class SelfTestPlugin(Plugin):
 
 class _Skip(Exception):
     pass
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+ItemsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

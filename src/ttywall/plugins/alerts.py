@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice, read_capped)
 
@@ -312,3 +313,8 @@ class AlertsWidget:
 
 
 AlertsPlugin.widgets = {"summary": SummaryWidget, "alerts": AlertsWidget, "problems": ProblemsWidget}
+
+
+# page editor sizes in characters (docs/plugins.md, size_hints)
+SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+AlertsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

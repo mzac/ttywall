@@ -13,7 +13,7 @@ import pytest
 import ttywall.plugin_api as api
 
 PUBLIC_NAMES = ["API_VERSION", "AuthError", "Canvas", "Column", "Context", "Item", "Plugin", "Severity",
-                "Snapshot", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
+                "SizeHints", "Snapshot", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 
 def test_version_and_names():
@@ -79,6 +79,9 @@ def test_data_classes():
     assert [f.name for f in dataclasses.fields(api.Snapshot)] == ["items", "facts", "partial", "removed"]
     assert [(m.name, m.value) for m in api.Severity] == [("OK", 0), ("INFO", 1), ("WARN", 2), ("UNKNOWN", 3), ("CRIT", 4)]
     assert issubclass(api.AuthError, Exception)
+    assert [f.name for f in dataclasses.fields(api.SizeHints)] == ["min", "preferred", "max", "grow"]
+    with pytest.raises(ValueError):
+        api.SizeHints((1, 1), (2, 2), grow="diagonal")
     assert [f.name for f in dataclasses.fields(api.Column)] == ["title", "min_width", "priority", "align", "max_width"]
 
 

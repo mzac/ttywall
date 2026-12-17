@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView,
-                                TermProfile)
+from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot,
+                                SourceView, TermProfile)
 
 # --- 1. what the instance may be configured with -------------------------------------------------------
 # This schema is also the web form. Do not declare the common options (id, type, interval, verify, ca_file,
@@ -54,6 +54,8 @@ SEV_COLOUR = {Severity.OK: GREEN, Severity.INFO: 6, Severity.WARN: YELLOW, Sever
 # --- 3. the widget: a pure function of the view; no I/O, no borders, from 40x8 up ----------------------
 class ServicesWidget:
     """One row per service: state word, name, detail. Options: ``max`` (rows)."""
+
+    size_hints = SizeHints((32, 6), (60, 12))  # characters: minimum and preferred size in the page editor
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.max = int((options or {}).get("max") or 0) or None

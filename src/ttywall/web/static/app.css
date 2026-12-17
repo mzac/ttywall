@@ -171,7 +171,7 @@ button.primary { color:var(--on-accent); background:var(--green); }
 .pe-pad > .dim { width:auto; }
 .pe-pad button { min-width:2.6rem; padding:.35rem .6rem; }
 .pe-info { margin:.2rem 0; min-height:1.4em; }
-.pe-tools { flex:none; display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:.8rem; margin-top:.6rem; }
+.pe-tools { flex:none; display:grid; grid-template-columns:minmax(0,2.4fr) minmax(0,1fr); gap:.8rem; margin-top:.6rem; }
 .pe-group { margin:0; padding:.3rem .7rem .5rem; border:1px solid var(--line); min-width:0; }
 .pe-group legend { color:var(--cyan); padding:0 .3rem; }
 .pe-group p { margin:.35rem 0; }
