@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Displays</h1>
+{% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
+<p class="error" id="form-error" role="alert"></p>
+<section>
+<h2>Displays</h2>
+<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th></th></tr></thead>
+<tbody>{% for d in displays %}<tr data-id="{{ d.id|ident }}">
+<td>{{ d.name }}{% if not d.paired %} (configuration only){% endif %}</td>
+<td>{% if not d.enabled %}disabled{% elif d.connected %}connected{% else %}offline{% endif %}</td>
+<td>{{ d.size[0] ~ "x" ~ d.size[1] if d.size else "-" }}</td>
+<td>{{ d.page or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td>
+<td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
+<td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
+<td>{% if d.paired %}
+<button type="button" class="act" data-act="identify">Identify</button>
+<button type="button" class="act" data-act="reconnect">Reconnect</button>
+<button type="button" class="act" data-act="rotate">Rotate key</button>
+<button type="button" class="act" data-act="revoke">Revoke</button>
+<button type="button" class="act" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
+<button type="button" class="act" data-act="delete">Delete</button>
+{% endif %}</td></tr>
+{% else %}<tr><td colspan="10" class="empty">no displays yet: use Add display below</td></tr>{% endfor %}</tbody></table>
+</section>
+
+<section id="pairing">
+<h2>Add display</h2>
+<p>Pairing is only possible while a window is open (10 minutes). The device shows a code; approve the request with the same code.</p>
+<p class="actions">
+  <button type="button" id="window-open">Open pairing window</button>
+  <button type="button" id="window-close">Close it</button>
+  <span id="window-state">closed</span>
+</p>
+<table id="requests"><thead><tr><th>Code</th><th>Host name</th><th>Address</th><th>Size</th><th>Name for the display</th><th></th></tr></thead>
+<tbody><tr><td colspan="6" class="empty">no pairing requests</td></tr></tbody></table>
+<h3>Install the client on the device</h3>
+<p>Download, check the checksum, run (as root on the device). The server certificate's fingerprint is the pin:</p>
+<pre class="doc" id="install-cmds">loading...</pre>
+<h3>Or create a key and paste it</h3>
+<p class="actions"><input id="new-name" type="text" placeholder="display name" maxlength="40" size="20">
+<button type="button" id="create-key">Create key</button></p>
+<pre class="doc" id="new-key" hidden></pre>
+</section>
+{% endblock %}

@@ -129,6 +129,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "additionalProperties": False,
                     "properties": {"listen": {"type": "string"}},
                 },
+                "https": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"listen": {"type": "string"}},
+                },
+                "trusted_proxies": {"type": "array", "items": {"type": "string"}},
                 "timezone": {"type": "string"},
                 "theme": {"enum": ["dark16"]},
                 "max_viewers": {"type": "integer", "minimum": 1},
@@ -136,19 +142,24 @@ CONFIG_SCHEMA: dict[str, Any] = {
             },
         },
         "timezone": {"type": "string"},
+        "general": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "timezone": {"type": "string"},
+                "instance": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$"},
+                # displays may use plain http/ws (off by default: the API key would travel in clear)
+                "allow_plaintext_displays": {"type": "boolean"},
+            },
+        },
         "plugin_dirs": {"type": "array", "items": {"type": "string"}},
         "displays": {
             "type": "object",
             "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
             "additionalProperties": {
                 "type": "object",
-                "required": ["public_key"],
                 "additionalProperties": False,
                 "properties": {
-                    "public_key": {
-                        "type": "string",
-                        "pattern": r"^(ssh-|ecdsa-|sk-)\S+\s+\S+(\s.*)?$",
-                    },
                     "pages": {"type": "array", "items": {"type": "string"}},
                     "rotate": {"$ref": "#/$defs/duration"},
                 },
@@ -289,7 +300,6 @@ _VALIDATOR = jsonschema.Draft202012Validator(CONFIG_SCHEMA)
 @dataclass(frozen=True)
 class DisplayConfig:
     id: str
-    public_key: str
     pages: tuple[str, ...] = ()  # empty = all pages in config order
     rotate: float = 0.0  # seconds, 0 = only on command
 
@@ -299,17 +309,23 @@ class PluginConfig:
     id: str
     type: str
     raw: Mapping[str, Any]  # the whole entry, for the plugin to validate/read
+    # (name, updated) of secrets stored for this instance: a change restarts it
+    secret_rev: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass
 class Config:
     raw: Mapping[str, Any]
     path: Path | None = None
+    ssh_enabled: bool = False  # the optional pty viewer: only when server.ssh.listen is given
     ssh_host: str = "0.0.0.0"
     ssh_port: int = 2222
     host_key_file: str | None = None
     http_host: str = "0.0.0.0"
     http_port: int = 8080
+    https_host: str = "0.0.0.0"
+    https_port: int | None = 8443  # None: no TLS listener (server.https.listen: "")
+    allow_plaintext_displays: bool = False
     timezone: str = "UTC"
     theme: str = "dark16"
     max_viewers: int = 8
@@ -321,6 +337,15 @@ class Config:
     plugins: list[PluginConfig] = field(default_factory=list)
     rules: list[Mapping[str, Any]] = field(default_factory=list)
     pages: Mapping[str, Any] = field(default_factory=dict)
+    data_dir: str | None = None
+    revision: int = 0  # settings store revision this snapshot was built from
+    displays_revision: int = 0  # revision of the paired-displays table this snapshot was built from
+    # (kind, owner) -> lookup(config_section, name) for secrets (settings store); None = file/env only
+    secret_lookup_factory: Any = None
+
+    def secret_lookup(self, kind: str, owner: str) -> Any:
+        f = self.secret_lookup_factory
+        return f(kind, owner) if f is not None else None
 
     def page_names_for(self, display_id: str) -> list[str]:
         d = self.displays.get(display_id)
@@ -355,7 +380,7 @@ def _scrub(msg: str) -> str:
     return msg if len(msg) <= 160 else msg[:157] + "..."
 
 
-def build_config(data: Mapping[str, Any], path: Path | None = None) -> Config:
+def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir: str | None = None) -> Config:
     """Validate ``data`` and build a typed Config."""
     if data is None:
         data = {}
@@ -363,8 +388,11 @@ def build_config(data: Mapping[str, Any], path: Path | None = None) -> Config:
         raise ConfigError("configuration must be a YAML mapping")
     validate_dict(data)
     server = data.get("server", {})
-    ssh_host, ssh_port = parse_listen(server.get("ssh", {}).get("listen", "0.0.0.0:2222"), 2222)
+    ssh_listen = server.get("ssh", {}).get("listen")
+    ssh_host, ssh_port = parse_listen(ssh_listen or "0.0.0.0:2222", 2222)
     http_host, http_port = parse_listen(server.get("http", {}).get("listen", "0.0.0.0:8080"), 8080)
+    https_listen = server.get("https", {}).get("listen", "0.0.0.0:8443")
+    https_host, https_port = parse_listen(https_listen, 8443) if https_listen else ("0.0.0.0", None)
 
     pages = dict(data.get("pages", {}))
     displays: dict[str, DisplayConfig] = {}
@@ -375,7 +403,6 @@ def build_config(data: Mapping[str, Any], path: Path | None = None) -> Config:
                 raise ConfigError(f"displays.{did}.pages: unknown page {n!r}")
         displays[did] = DisplayConfig(
             id=did,
-            public_key=d["public_key"].strip(),
             pages=names,
             rotate=parse_duration(d.get("rotate", 0)),
         )
@@ -399,12 +426,16 @@ def build_config(data: Mapping[str, Any], path: Path | None = None) -> Config:
     return Config(
         raw=data,
         path=path,
+        ssh_enabled=bool(ssh_listen),
         ssh_host=ssh_host,
         ssh_port=ssh_port,
+        https_host=https_host,
+        https_port=https_port,
+        allow_plaintext_displays=bool(data.get("general", {}).get("allow_plaintext_displays", False)),
         host_key_file=server.get("ssh", {}).get("host_key_file"),
         http_host=http_host,
         http_port=http_port,
-        timezone=server.get("timezone") or data.get("timezone") or "UTC",
+        timezone=server.get("timezone") or data.get("general", {}).get("timezone") or data.get("timezone") or "UTC",
         theme=server.get("theme", "dark16"),
         max_viewers=server.get("max_viewers", 8),
         state_file=server.get("state_file"),
@@ -415,6 +446,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None) -> Config:
         plugins=plugins,
         rules=list(data.get("rules", [])),
         pages=pages,
+        data_dir=data_dir,
     )
 
 

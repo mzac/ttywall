@@ -1,0 +1,304 @@
+"""Displays, pairing, the display stream and the client download (M8).
+
+Admin side (``@require``): list/create/edit/delete displays, rotate and revoke keys, open the pairing window,
+approve or deny requests, commands. Device side (no sign-in, off while the default administrator password is
+unchanged): ``POST /pair/start``, ``POST /pair/poll``, ``GET /display/ws``. ``/client/*`` is open (4.1).
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from aiohttp import web
+
+from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
+from ttywall.transport.pairing import WINDOW_SECONDS
+from ttywall.web import clientpack
+from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json, require
+from ttywall.web.context import CTX
+
+COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate")
+
+
+def display_docs(ctx) -> list[dict[str, Any]]:
+    """Every display: the paired ones (with live state) and any declared only by the configuration."""
+    from ttywall.control.http import build_state
+
+    cfg = ctx.config_getter()
+    live = {d["id"]: d for d in build_state(cfg, ctx.store, ctx.registry)["displays"]}
+    paired = {r.id: r for r in ctx.displays.list()}
+    out: list[dict[str, Any]] = []
+    for did, d in cfg.displays.items():
+        row = paired.get(did)
+        lv = live.get(did, {"connected": False, "size": None, "page": None, "screen_on": True})
+        doc = {"id": did, "paired": row is not None, "pages": list(d.pages) or list(cfg.pages), "rotate": d.rotate,
+               "connected": lv["connected"], "size": lv["size"], "page": lv["page"], "screen_on": lv["screen_on"]}
+        if row is not None:
+            doc.update(row.public())
+        else:
+            doc.update({"name": did, "key_id": None, "enabled": True, "created": None, "last_seen": None,
+                        "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None,
+                        "rekey_pending": False})
+        out.append(doc)
+    for did, row in paired.items():  # paired just now, not yet in the running configuration
+        if did not in cfg.displays:
+            out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
+                        "size": None, "page": None, "screen_on": True, **row.public()})
+    return out
+
+
+def _server_urls(ctx, request: web.Request) -> dict[str, Any]:
+    """What a device needs to know about this server: URL, pin, installer checksum."""
+    cfg = ctx.config_getter()
+    host = request.host.rsplit(":", 1)[0] if not request.host.startswith("[") else request.host.rsplit("]", 1)[0] + "]"
+    out: dict[str, Any] = {"https_url": None, "pin": None, "fingerprint": None, "self_signed": None,
+                           "installer_sha256": None, "plaintext_allowed": cfg.allow_plaintext_displays}
+    if ctx.tls is not None and cfg.https_port:
+        # Opened over the TLS listener itself: the address the browser used is the one a device can use too
+        # (a published port such as 18443 -> 8443 is only known from it). Over HTTP: a guess from the host.
+        url = f"https://{request.host}" if request.scheme == "https" else f"https://{host}:{cfg.https_port}"
+        out.update(https_url=url, pin=ctx.tls.pin, fingerprint=ctx.tls.fingerprint, self_signed=ctx.tls.self_signed)
+    elif ctx.auth.is_https(request):
+        out["https_url"] = f"https://{request.host}"
+    try:
+        out["installer_sha256"] = ctx.client_pack.installer_sha256()
+    except Exception:  # noqa: BLE001 - client files not installed with this server
+        pass
+    return out
+
+
+@require("admin")
+async def displays(request: web.Request) -> web.Response:
+    return web.json_response({"displays": display_docs(request.app[CTX])})
+
+
+@require("admin")
+async def display_create(request: web.Request) -> web.Response:
+    """The alternative to pairing: make a display and its key, shown once, to paste into the installer."""
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    body = await read_json(request)
+    row, key = ctx.displays.create(body.get("name"), actor=p.actor)
+    return web.json_response({"display": row.public(), "api_key": key}, status=201)
+
+
+def _row(ctx, request: web.Request):
+    row = ctx.displays.get(request.match_info["id"])
+    if row is None:
+        raise ApiError(404, "not_found", "no such display")
+    return row
+
+
+@require("admin")
+async def display_one(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    row = _row(ctx, request)
+    doc = next((d for d in display_docs(ctx) if d["id"] == row.id), row.public())
+    return web.json_response(doc)
+
+
+@require("admin")
+async def display_patch(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    body = await read_json(request)
+    unknown = set(body) - {"name", "enabled"}
+    if unknown or not body:
+        raise ApiError(400, "bad_request", 'send {"name": ...} and/or {"enabled": true|false}')
+    if "enabled" in body:
+        if not isinstance(body["enabled"], bool):
+            raise ApiError(400, "bad_request", "enabled must be true or false")
+        ctx.displays.set_enabled(row.id, body["enabled"], actor=p.actor)
+        if not body["enabled"]:
+            ctx.hub.close_display(row.id, CLOSE_DISABLED, "display disabled")
+    if "name" in body:
+        ctx.displays.rename(row.id, body["name"], actor=p.actor)
+        ctx.hub.send_control(row.id, {"name": body["name"]})
+    return web.json_response(ctx.displays.get(row.id).public())
+
+
+@require("admin")
+async def display_delete(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    ctx.displays.delete(row.id, actor=p.actor)
+    ctx.hub.close_display(row.id, CLOSE_REVOKED, "key revoked")
+    return web.json_response({"deleted": row.id})
+
+
+@require("admin")
+async def key_rotate(request: web.Request) -> web.Response:
+    """The new key travels inside the authenticated stream; without a live, capable session there is no safe
+    way to deliver it, so this refuses."""
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    if "rekey" not in ctx.hub.caps(row.id):
+        raise ApiError(409, "rekey_unavailable", "rotating needs the display to be connected and to support "
+                                                 "key replacement; otherwise revoke the key and pair again")
+    row, key = ctx.displays.begin_rotation(row.id, actor=p.actor)
+    ctx.hub.rekey(row.id, key)
+    return web.json_response({"display": row.public(), "rotating": True})  # the key is never shown
+
+
+@require("admin")
+async def key_revoke(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    ctx.displays.revoke(row.id, actor=p.actor)
+    ctx.hub.close_display(row.id, CLOSE_REVOKED, "key revoked")  # the device shows it within a second or two
+    return web.json_response(ctx.displays.get(row.id).public())
+
+
+@require("control")
+async def display_command(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    body = await read_json(request)
+    cmd = body.get("command")
+    if cmd not in COMMANDS:
+        raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
+    if not ctx.hub.connected(row.id):
+        raise ApiError(409, "not_connected", "the display is not connected")
+    c = ctx.controller
+    if cmd == "screen":
+        if not isinstance(body.get("on"), bool):
+            raise ApiError(400, "bad_request", 'send {"command": "screen", "on": true|false}')
+        c.set_screen(row.id, body["on"])
+    elif cmd == "identify":
+        c.identify(row.id)
+    elif cmd == "reconnect":
+        ctx.hub.send_control(row.id, {"reconnect": True})
+    elif cmd == "page":
+        if not isinstance(body.get("page"), str):
+            raise ApiError(400, "bad_request", 'send {"command": "page", "page": "<name>"}')
+        c.set_page(row.id, body["page"])
+    elif cmd == "next_page":
+        c.next_page(row.id)
+    else:
+        if not isinstance(body.get("on"), bool):
+            raise ApiError(400, "bad_request", 'send {"command": "rotate", "on": true|false}')
+        c.rotate(row.id, body["on"])
+    ctx.settings.audit(p.actor, "display_command", f"{row.id}: {cmd}", ctx.auth.client_ip(request))
+    return web.json_response({"ok": True})
+
+
+# ---- pairing, administrator side --------------------------------------------------------------------------------
+
+
+@require("admin")
+async def pairing_state(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    pr = ctx.pairing
+    return web.json_response({
+        "window": {"open": pr.window_open, "until": pr.window_until if pr.window_open else None,
+                   "seconds": WINDOW_SECONDS},
+        "requests": [r.public() for r in pr.pending()], "server": _server_urls(ctx, request), "now": time.time()})
+
+
+@require("admin")
+async def pairing_window(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    body = await read_json(request)
+    if not isinstance(body.get("open"), bool):
+        raise ApiError(400, "bad_request", 'send {"open": true} or {"open": false}')
+    if body["open"]:
+        ctx.pairing.open_window()
+    else:
+        ctx.pairing.close_window()
+    ctx.settings.audit(p.actor, "pairing_window_opened" if body["open"] else "pairing_window_closed", None,
+                       ctx.auth.client_ip(request))
+    return await pairing_state(request)
+
+
+@require("admin")
+async def pairing_approve(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    body = await read_json(request)
+    name, did = body.get("name"), body.get("display_id")
+    if (name is None) == (did is None):
+        raise ApiError(400, "bad_request", 'send {"name": ...} for a new display or {"display_id": ...} to give '
+                                           "an existing one a new key")
+    if did is not None and (not isinstance(did, str) or ctx.displays.get(did) is None):
+        raise ApiError(404, "not_found", "no such display")
+    row = ctx.pairing.approve(request.match_info["id"], name=name, display_id=did, actor=p.actor)
+    ctx.settings.audit(p.actor, "pairing_approved", row.id, ctx.auth.client_ip(request))
+    return web.json_response({"display": row.public()})
+
+
+@require("admin")
+async def pairing_deny(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    ctx.pairing.deny(request.match_info["id"])
+    ctx.settings.audit(p.actor, "pairing_denied", request.match_info["id"], ctx.auth.client_ip(request))
+    return web.json_response({"ok": True})
+
+
+# ---- pairing, device side -----------------------------------------------------------------------------------------
+
+
+def _need_secure(ctx, request: web.Request) -> None:
+    if not (ctx.auth.is_https(request) or ctx.config_getter().allow_plaintext_displays):
+        raise ApiError(403, "plaintext_refused", "pairing needs TLS (https) on this server")
+
+
+@public
+async def pair_start(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    _need_secure(ctx, request)
+    body = await read_json(request)
+    return web.json_response(ctx.pairing.start(body, ctx.auth.client_ip(request)))
+
+
+@public
+async def pair_poll(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    _need_secure(ctx, request)
+    body = await read_json(request)
+    return web.json_response(ctx.pairing.poll(body.get("pairing_id"), body.get("poll_token"),
+                                              ctx.auth.client_ip(request)))
+
+
+@public
+async def display_stream(request: web.Request) -> web.StreamResponse:
+    return await display_ws(request)
+
+
+# ---- the client download --------------------------------------------------------------------------------------------
+
+CLIENT_FILES = {"install.sh": ("ttywall-client-install.sh", "text/x-shellscript"),
+                "ttywall-tty": ("ttywall-tty", "text/x-python"), "SHA256SUMS": ("SHA256SUMS", "text/plain")}
+
+
+@public_open
+async def client_file(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    name = request.match_info["name"]
+    if name not in CLIENT_FILES:
+        raise web.HTTPNotFound()
+    try:
+        body = ctx.client_pack.files()[name]
+    except clientpack.ClientFilesMissing:
+        raise ApiError(404, "not_found", "this server was installed without the display client files") from None
+    fname, ctype = CLIENT_FILES[name]
+    return web.Response(body=body, content_type=ctype, charset="utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-cache"})
+
+
+def add_routes(app: web.Application, prefix: str) -> None:
+    r = app.router
+    r.add_get(prefix + "/displays", displays)
+    r.add_post(prefix + "/displays", display_create)
+    r.add_get(prefix + "/displays/{id}", display_one)
+    r.add_patch(prefix + "/displays/{id}", display_patch)
+    r.add_delete(prefix + "/displays/{id}", display_delete)
+    r.add_post(prefix + "/displays/{id}/key", key_rotate)
+    r.add_delete(prefix + "/displays/{id}/key", key_revoke)
+    r.add_post(prefix + "/displays/{id}/command", display_command)
+    r.add_get(prefix + "/pairing/requests", pairing_state)
+    r.add_post(prefix + "/pairing/window", pairing_window)
+    r.add_post(prefix + "/pairing/requests/{id}/approve", pairing_approve)
+    r.add_post(prefix + "/pairing/requests/{id}/deny", pairing_deny)
+    r.add_post(prefix + "/pair/start", pair_start)
+    r.add_post(prefix + "/pair/poll", pair_poll)
+    r.add_get(prefix + "/display/ws", display_stream)
+    r.add_get("/client/{name}", client_file)

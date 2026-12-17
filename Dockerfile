@@ -8,13 +8,16 @@ RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install .
 
 FROM python:3.13-slim
 LABEL org.opencontainers.image.title="ttywall" \
-      org.opencontainers.image.description="Text-mode wall/desk status dashboard served over SSH" \
+      org.opencontainers.image.description="Text-mode wall/desk status dashboard for text terminals, served to display clients over TLS" \
       org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/ttywall/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    HOME=/tmp
+    HOME=/tmp \
+    TTYWALL_CLIENT_DIR=/app/client
 COPY --from=build /opt/ttywall /opt/ttywall
+# The display client and its installer are served by the server at /client/*.
+COPY client /app/client
 # Fixed non-root uid; nothing is written outside /tmp and /data, so the root
 # filesystem can be read-only (mount an emptyDir/tmpfs on /tmp, a volume on /data).
 RUN groupadd --system --gid 10001 ttywall \
@@ -22,7 +25,7 @@ RUN groupadd --system --gid 10001 ttywall \
  && install -d -o 10001 -g 10001 -m 0750 /data
 USER 10001:10001
 WORKDIR /data
-EXPOSE 2222 8080
+EXPOSE 8080 8443
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/livez', timeout=2).status == 200 else 1)"]

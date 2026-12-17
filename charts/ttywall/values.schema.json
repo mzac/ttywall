@@ -96,6 +96,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["LoadBalancer", "ClusterIP", "NodePort"]},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "annotations": {"type": "object"},
+            "loadBalancerIP": {"type": "string"},
+            "externalTrafficPolicy": {"enum": ["", "Cluster", "Local"]}
+          }
+        },
         "ssh": {
           "type": "object",
           "additionalProperties": false,

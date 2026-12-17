@@ -1,21 +1,15 @@
-# Development config for docker compose (template).
-# The public keys below are placeholders. `scripts/dev.sh keys` generates
-# throwaway keys under .dev/ (gitignored) and writes a copy of this file with
-# the real public keys to .dev/ttywall.yaml, which compose.yml mounts. This
-# tracked file is never rewritten. The container reads the host key from
-# /secrets/ssh/host_key (mounted from .dev/ssh_host_key).
+# Development config for docker compose. Displays are paired in the web interface (or made with
+# `scripts/dev.sh view`); the entries below only give a display (matched by its name) its pages.
 server:
-  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
   http: {listen: "0.0.0.0:8080"}
+  https: {listen: "0.0.0.0:8443"}
   timezone: UTC
   state_file: /data/state.json
 
 displays:
   view:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME view"
     pages: [overview, detail]
   desk-1:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME desk-1"
     pages: [overview, detail]
 
 mqtt:

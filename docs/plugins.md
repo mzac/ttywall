@@ -1,0 +1,364 @@
+# Writing a ttywall plugin
+
+For people and AI coding agents. Read this file and `AGENTS.md`, copy `examples/plugin-template/`, follow the
+checklist at the end, run `scripts/plugin-check <name>`. The design behind it is `docs/architecture.md` 3.4 and
+19. Facts that exist in code (names, signatures, schema keywords, option tables) are generated from the code by
+`scripts/plugin-check --write-docs`; a test fails when this page is out of date.
+
+A plugin is one Python class that reads from one kind of source (an API, a service) and publishes **items**
+(things that can be a problem) and **facts** (values for widgets). It never draws a screen, never flashes
+anything, never writes to its source.
+
+## 1. Start here
+
+```
+cp -r examples/plugin-template/ my-plugin/        # example.py, fake_server.py, test_example.py, fixtures/
+# rename the class and `name`, change the three marked places, keep the tests honest
+scripts/plugin-check myname --file my-plugin/myname.py --tests my-plugin --golden my-plugin/golden
+```
+
+Make it available: a file in a directory listed in `TTYWALL_PLUGIN_DIRS` (a bind mount, a ConfigMap), a Python
+package with an entry point in group `ttywall.plugins`, or (in this repository) a module in
+`src/ttywall/plugins/` plus the `BUILTIN_PLUGINS` table in `plugins/base.py` and `[project.entry-points]` in
+`pyproject.toml`. Loading a plugin runs its code in the server process; plugin directories are a process setting
+that the web interface can never change.
+
+## 2. The public surface
+
+Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anything else in the package is
+internal and changes without notice.
+
+<!-- BEGIN GENERATED:public-names -->
+`API_VERSION = (1, 0)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+
+| Name | Kind | What it is |
+|---|---|---|
+| `API_VERSION` | constant | `(1, 0)`: (major, minor) of the contract |
+| `AuthError` | class | Raise from a plugin when credentials are rejected. |
+| `Canvas` | class | A clipped rectangular window onto a Grid. |
+| `Column` | class | Table column. |
+| `Context` | class | What the scheduler hands to `Plugin.run`. |
+| `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
+| `Plugin` | class | Base class for source plugins. |
+| `Severity` | class | Ordered severity. |
+| `Snapshot` | class | What a plugin publishes. |
+| `SourceView` | class | Read-only view of one source, handed to widgets. |
+| `TermProfile` | class | The terminal profile a widget draws for: `name` (`linux` or `xterm`), `colors`, `glyphs` (spark, shades, ellipsis, bullet, box characters with ASCII fallbacks). |
+<!-- END GENERATED:public-names -->
+
+<!-- BEGIN GENERATED:signatures -->
+```python
+class Plugin:
+    async def collect(self, ctx: Context) -> 'AsyncIterator[Snapshot]'
+    async def poll(self, ctx: Context) -> 'Snapshot'
+    async def run(self, ctx: Context) -> 'None'
+    async def test(self, ctx: Context) -> 'str'
+    api = None
+    name = ''
+    title = ''
+    config_schema = {'type': 'object'}
+    secrets = {}
+    default_interval = 30.0
+    widgets = {}
+class Context:
+    def http(self, **options: 'Any') -> 'Any'
+    def publish(self, snapshot: 'Snapshot') -> 'None'
+    def secret(self, name: 'str', *, required: 'bool' = False) -> 'str | None'
+    def set_status(self, state: 'SourceState | str', error: 'str | None' = None) -> 'None'
+    def value(self, name: 'str', default: 'str | None' = None) -> 'str | None'
+```
+<!-- END GENERATED:signatures -->
+
+A plugin may also import the standard library and `aiohttp` (for types and for `ws_connect`), nothing else.
+No new dependency without asking.
+
+## 3. The plugin class
+
+```python
+class MyPlugin(Plugin):
+    api = 1                    # the major plugin API version this was written for
+    name = "mything"           # the type name used in settings (lower case, no spaces)
+    title = "My thing"         # shown in the web interface
+    config_schema = {...}      # JSON Schema of the instance's options (section 9)
+    secrets = {"token": "API token of a read-only user"}   # secret option names -> label; never values
+    default_interval = 30.0    # seconds; the instance can override it with `interval`
+    widgets = {"summary": SummaryWidget}                     # name -> factory(options) -> widget
+```
+
+Implement **one** of three shapes:
+
+| Shape | Use it for | Contract |
+|---|---|---|
+| `async def poll(self, ctx) -> Snapshot` | A source you ask every `ctx.interval` seconds | Return the complete current state. Raise on failure. |
+| `async def collect(self, ctx)` (async generator of `Snapshot`) | Your own loop, one snapshot per iteration | Sleep between iterations yourself. |
+| `async def run(self, ctx) -> None` | Streams and watches (WebSocket, Kubernetes watch, event streams) | Run until cancelled; call `ctx.publish(...)`; keep the source alive (section 7). |
+
+Optional: `async def test(self, ctx) -> str`: one cheap authenticated request; the one-line answer is shown by the
+"Test" button in the web interface. Raise `AuthError` for bad credentials, any exception for other failures.
+
+A plugin class is instantiated once per configured instance (`id` differs; two clusters, two sites are fine).
+Constructor arguments must all have defaults (tests inject a clock this way, see `HomeAssistantPlugin(now=...)`).
+Keep per-run state on `self` and reset it at the start of `run` (the task is restarted after errors).
+
+## 4. Items, facts, snapshots
+
+```python test
+from ttywall.plugin_api import Item, Severity, Snapshot
+
+disk = Item(key="disk/nas1!volume1", title="nas1 / volume1", severity=Severity.WARN,
+            detail="91% full", labels={"host": "nas1"})
+snap = Snapshot(items=[disk], facts={"nas1/volume1/used_pct": 91, "nas1/volume1/history": [88, 89, 91]})
+assert snap.items[0].severity is Severity.WARN and not snap.partial
+event = Snapshot(items=[disk], partial=True, removed=("disk/nas1!old",))   # a merge, for event streams
+assert event.removed == ("disk/nas1!old",)
+```
+
+| Part | Contract |
+|---|---|
+| `Item.key` | `"<kind>/<object>"`, unique and **stable** within the source (the store adds the source id). A changing key looks like a problem that resolved and a new one that appeared: acknowledgements are lost. |
+| `Item.severity` | `OK`, `INFO` (shown, never a problem), `WARN`, `CRIT`, `UNKNOWN` (we cannot tell). Warn, crit and unknown are problems. |
+| `Item.title`, `detail` | One line each, human text. Text from the source is untrusted: only printable characters reach the screen. Keep `detail` short (under about 80 characters). |
+| `Item.since` | When it entered this severity (epoch seconds). Give the source's own timestamp when it has one; `None` lets the store use "now", which is right for the first sighting. |
+| `Item.upstream_ack` | True when the source says it is acknowledged or in a downtime: shown as acknowledged, never flashes. |
+| `Item.labels` | `{str: str}` for user rules and grouping (`host`, `namespace`, `kind`). |
+| Facts | `key -> number, string or list of numbers` for widgets. Never a secret and never a raw API answer; keep only what a widget shows. |
+| `partial=False` | Replaces the instance's whole item and fact set. The default; use it unless you stream. |
+| `partial=True` | Merges items and facts by key and deletes the keys in `removed`. |
+
+Severity mapping lives in the plugin: it knows what CRITICAL means for its source. Give users defaults they can
+override (`severity: {down: warn}` in the schema), and mention them in the plugin's docs page. Do not publish
+`ok` items for thousands of healthy objects: publish problems, counts as facts, and OK items only for things a
+user would look for (nodes, hosts).
+
+User rules (ignore, cap, raise, rename, `for:`) are applied by ttywall after the plugin. Do not implement
+"for 5 minutes" yourself unless the source gives a timestamp that makes it exact (Kubernetes pending age does).
+
+## 5. Context
+
+| | |
+|---|---|
+| `ctx.id` | The instance id. |
+| `ctx.config` | The instance's options, read-only. Already validated against `config_schema`; secrets are not in it. |
+| `ctx.interval` | Seconds between polls (the configured `interval`, else `default_interval`). For streams: the keep-alive period. |
+| `ctx.secret(name, required=False)` | The secret's value **at call time**. See section 8. |
+| `ctx.value(name, default)` | A non-secret option that may also come from `<name>_file` / `<name>_env`. |
+| `ctx.http(**options)` | The source's shared `aiohttp.ClientSession`. Options `verify`, `ca_file`, `fingerprint`, `timeout` (call arguments first, then the instance's config). One session per source, **at most 4 concurrent connections**, request metrics, credentials redacted in error text. Never create your own session, never close this one. Use `session.get(...)` as `async with`. For long streams pass a per-request `timeout=aiohttp.ClientTimeout(total=None, sock_read=...)`; `session.ws_connect(...)` works. |
+| `ctx.publish(snapshot)` | Publish. Cheap; a stream may call it often, but see section 7. |
+| `ctx.set_status(state, error=None)` | `"fresh"` (keep-alive), `"stale"`, `"failed"`, `"auth_failed"`. The error text is redacted but must not hold secrets anyway. |
+| `ctx.logger` | A logger that carries the instance id. Never log request headers, bodies or secret values. |
+
+## 6. Errors and what ttywall does with them
+
+A plugin does not catch errors to stay green. When the source cannot be read, **raise**: stale data shown as
+fresh is worse than an honest "STALE 3m".
+
+| You raise | The source becomes | Retry |
+|---|---|---|
+| `AuthError("...")` (credentials rejected, or a stored secret needs re-entry) | `auth_failed`, shown as "auth failed" in its box | Slowly (15 min), to avoid account lock-outs. Fix the secret and the instance restarts at once. |
+| Any other exception (`ConnectionError`, `ValueError` for a malformed answer, timeouts) | `failed` | Restart with exponential back-off, 1 s up to 5 min |
+| Nothing, but no publish or keep-alive for 3x `interval` | `stale` (set by the store) | n/a |
+
+In every case the previous items stay on screen, marked with the age of the data, and one synthetic `unknown`
+problem per source appears. Messages must not contain secrets; the runtime also strips anything that looks like a
+URL credential, `Authorization` header or a known secret value, as a second line of defence.
+
+Raise `AuthError` for HTTP 401/403 (and for a WebSocket auth rejection). A 403 on one resource is usually a
+missing permission: say which ("check the ClusterRole"). A malformed answer is `ValueError`, never an empty
+healthy snapshot.
+
+## 7. Liveness for streams
+
+`poll` and `collect` are alive as long as they publish every interval. A stream (`run`) may be silent for long
+stretches, so it must say it is alive:
+
+- call `ctx.set_status("fresh")` at least every `ctx.interval` (the examples do it every half interval), but
+  **only while the connection is demonstrably healthy** (pings answered, watch connected);
+- notice a hung connection yourself (no frame for 3 x tick: send a ping, then raise `ConnectionError`);
+- when the connection drops, raise; ttywall restarts `run` with back-off and the box shows the age;
+- coalesce bursts: publish at most about 4 snapshots per second (both built-in stream plugins do), and skip a
+  publish when nothing changed.
+
+## 8. Secrets
+
+Two ways in, one way out: `ctx.secret(name)`.
+
+- Declare every secret in `secrets = {"name": "label"}`. Never put it in `config_schema`.
+- Entered in the web interface: stored encrypted (AES-256-GCM), write-only, never shown again.
+- In a bootstrap file: `<name>_file: /path` (a mounted Kubernetes Secret; re-read at next use, so rotation works)
+  or `<name>_env: VARIABLE`. A secret written in clear (`token: abc`) is refused.
+- Call `ctx.secret()` when you need the value and **do not cache it across reconnects**. Never put a secret, or
+  anything derived from it, in a log line, an exception message, an item, a fact, a docs example or a fixture.
+- A stored secret that cannot be decrypted raises `AuthError` from `ctx.secret()` ("needs re-entry"); let it
+  propagate.
+- Declare the `<name>_file` and `<name>_env` keys in `config_schema` (as plain strings) when `additionalProperties`
+  is false; the template shows how.
+
+The secret-leak test plants a marker value as the secret and searches logs, items, facts and statuses for it.
+
+## 9. `config_schema` becomes the web form
+
+Settings are edited in the web interface, so the schema is also the form definition. It is JSON Schema (draft
+2020-12) for the instance's options, with `additionalProperties: false` on the root. The common options `id`,
+`type`, `interval`, `verify` and `ca_file` are added by the runtime: list them as empty or minimal properties
+only so that `additionalProperties: false` accepts them (as the template does), never redeclare their meaning.
+
+<!-- BEGIN GENERATED:form-keywords -->
+| Keyword | Form behaviour |
+|---|---|
+| `type` | `string`, `integer`, `number`, `boolean`, `array` (of strings only), `object` (one level) |
+| `enum` | drop-down |
+| `default` | pre-filled, and used when the option is absent |
+| `title` | field label |
+| `description` | help text under the field |
+| `minimum` | number input bound |
+| `maximum` | number input bound |
+| `format` | only `uri` (checked as a URL) |
+| `items` | arrays: `{"type": "string"}`, one line per entry |
+| `properties` | nested object, one level |
+| `required` | marks fields as required |
+| `additionalProperties` | set `false` on the root |
+
+Accepted and enforced on save, but not shown in the form: `minLength`, `maxLength`, `pattern`, `minItems`, `maxItems`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`.
+
+`x-ttywall` keys:
+
+| Key | Meaning |
+|---|---|
+| `order` | field order in the form |
+| `group` | form section the field belongs to |
+| `advanced` | true: collapsed under 'Advanced' |
+| `unit` | text shown after the input (s, %, h) |
+<!-- END GENERATED:form-keywords -->
+
+Anything else (`oneOf`, `$ref`, arrays of objects, objects inside objects) does not render: `plugin-check` fails
+on it. Give **every** option a `title` or `description`: they are the field label and help text. Use `enum` for
+choices, `default` for the value used when the option is absent, `x-ttywall.group` to make sections and
+`x-ttywall.advanced` for rarely used options.
+
+```python test
+import jsonschema
+
+schema = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["url"],
+    "properties": {
+        "id": {"type": "string"}, "type": {"type": "string"}, "interval": {},
+        "url": {"type": "string", "format": "uri", "title": "Service URL",
+                "description": "Base URL, e.g. https://svc.example.com", "x-ttywall": {"order": 1}},
+        "verbose": {"type": "boolean", "default": False, "title": "Verbose detail", "x-ttywall": {"advanced": True}},
+    },
+}
+jsonschema.validate({"id": "a", "type": "mything", "url": "https://svc.example.com"}, schema)
+```
+
+That schema renders as a form with a required "Service URL" text field (help text beneath it) and a collapsed
+"Advanced" section with one checkbox. Defaults apply when an option is absent; read them with
+`ctx.config.get("verbose", False)`, because the config mapping holds only what was stored.
+
+## 10. Widgets
+
+A widget turns the plugin's `SourceView` (items, facts, status, `now`) into text on a `Canvas`:
+
+```python
+class SummaryWidget:
+    def __init__(self, options): ...                     # the box's `options:` mapping (empty when absent)
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None: ...
+```
+
+Page configuration names it `<instance id>.<widget name>`; `problems` (without a prefix) is the shared problem
+list of all sources. Many plugins also offer their own `problems` widget for their source.
+
+| Rule | |
+|---|---|
+| Size | Render sensibly from **40x8** cells up to 240x67. Drop low-priority columns when narrow (`Column(title, min_width, priority, align, max_width)` is exported for that), show "+N more" when rows do not fit. Never write outside the canvas (it clips) and never assume a size. |
+| No I/O, no borders | A widget is a pure function of the view. The box, title, border colour and the STALE/age marker are drawn by the layout. |
+| Words, not just colour | Say `CRIT`, `open`, `--`; colour only reinforces. |
+| Colours | ANSI ints 0-15 (1 red, 2 green, 3 amber, 6 cyan, 7 grey, 8 dim, 15 white). Named theme roles are not in the API yet (see gaps); keep your colours in one small table at the top of the module. |
+| Glyphs | Take them from `caps.glyphs` (`spark`, `shades`, `ellipsis`, `bullet`, `box(style)`), never hard-code box or block characters: the `linux` profile and the ASCII fallback depend on it. |
+| Empty and stale | Handle "no data yet", a stale source (`view.status.state`, `view.age`) and a canvas of 0x0 without raising. |
+| Options | `__init__(options)` reads them; an optional class attribute `options_schema` (same dialect as section 9) lets the page editor offer them. |
+| Untrusted text | `Canvas.text` strips control characters; still keep names and details short. |
+
+`Canvas` offers `text`, `text_ellipsis`, `put`, `fill`, `hline`, `vline`, `box`, `sub` and the size `w`, `h`.
+There are no `table`/`spark`/`bar` helpers in the public API yet: the built-in plugins share
+`ttywall/plugins/_common.py` (a copy of what you need is in the template widget; copy from there).
+
+Golden frames: render each widget at 40x8 and 80x24 in the `linux` and `xterm` profiles (and one realistic large
+size) into a text file with the foreground colours, commit it, and compare in the test. Regenerate with
+`UPDATE_GOLDEN=1` only after looking at the diff. `tests/plugins/harness.py` has `check_golden`.
+
+## 11. Rate discipline
+
+Be a polite client; many home-lab APIs are small devices.
+
+- Ask no faster than the source updates its own data (a poller that runs every 5 minutes gains nothing from 5 s).
+- One session, at most 4 connections (`ctx.http`), and no bursts: sequence requests, do not `gather` dozens.
+- Prefer a stream or watch when the source has one; then publish changes (coalesced), not on a timer.
+- Add jitter when you poll more than one endpoint, and let the scheduler's back-off do its job: do not retry in a
+  tight loop inside `poll`.
+- State the request rate in the plugin's docs page. A stream states how it stays alive.
+- Long-lived streams hold one of the 4 connections for as long as they run: the Kubernetes plugin therefore
+  watches only three resource kinds and polls the others.
+
+## 12. Read-only
+
+A plugin only reads. No write, acknowledge, restart or configuration call to the source, ever. Where a source
+needs a POST for a query or an event subscription, or a WebSocket command that returns data, say so in the
+plugin's docs page, and let the fake server in the tests fail on anything else (see `violations` in the fakes).
+The Home Assistant plugin's only service call is `weather.get_forecasts`, which changes nothing. ttywall's own
+writes are its own acknowledgements, mute state and MQTT topics, none of which a plugin touches.
+
+## 13. Testing
+
+Test against a **fake server** you start in the test (`aiohttp.test_utils.TestServer` on an ephemeral port).
+Fixtures are synthetic or scrubbed: example names only (`node1`, `example.com`, `192.0.2.0/24`). Never record a
+real system by hand into the repository.
+
+A plugin needs tests for: a healthy answer; each problem condition it claims to detect, appearing and clearing;
+wrong credentials (`AuthError`, no secret in the text or the log); an unreachable source (raises); a malformed
+answer (raises, nothing invented); the read-only check (the fake counts requests that are not reads and the test
+asserts none); the secret-leak check; golden frames of every widget. `examples/plugin-template/test_example.py`
+shows each one in under 150 lines; `tests/plugins/harness.py` is a reusable `Context` wired to the real shared
+HTTP sessions.
+
+Drive time with an injected clock (`Plugin.__init__(now=...)`) instead of sleeping.
+
+## 14. Versioning
+
+`API_VERSION = (major, minor)`. Minor versions only add (new optional attributes, canvas helpers, context
+methods). A plugin states the major it was written for (`api = 1`). The runtime refuses a different major with a
+clear message in the log and the web interface and never crashes because of it; a plugin that declares nothing is
+treated as major 1 with a warning. A major version keeps working for at least two minor releases of ttywall after
+its successor appears, with a deprecation warning. `tests/plugin_api/` pins the public surface and fails when a
+name, signature or documented behaviour changes without a version bump. A plugin change never changes the plugin
+API, the wire protocol or the database schema as a side effect.
+
+## 15. Known gaps in API 1
+
+Things a plugin author will notice; they are tracked, not hidden.
+
+- `ctx.http` caps a source at 4 concurrent connections and has no option to raise it, so a plugin cannot hold
+  more than three long streams and still make requests.
+- `ctx.http` supports a CA file, a pinned fingerprint or `verify: false`, but no client certificates; sources that
+  need mutual TLS (a kubeconfig with a client certificate) are not reachable yet.
+- The public API has no `table`, `kv`, `bar` or `spark` helper and no named theme colours; built-ins use
+  `plugins/_common.py`, which is internal.
+- `Context.config` holds only stored options: apply defaults yourself.
+- External plugin types (`exec`, `http_snapshot`) and `docs/snapshot.schema.json` are planned, not built.
+
+## 16. The checklist ("done")
+
+`scripts/plugin-check <name>` runs every automated item and prints pass/fail; paste its output in the pull request.
+
+1. `api = 1`, `name`, `title`, `config_schema` (titles and descriptions, `additionalProperties: false`), `secrets`
+   declared; the schema validates and renders to a form (automated).
+2. Unit tests against a fake server: healthy, each problem condition, wrong credentials, unreachable, malformed
+   answer (automated).
+3. Read-only check, secret-leak check and the static rules (only `ttywall.plugin_api` imports, no own sessions,
+   no write calls) pass (automated).
+4. Each widget has golden frames at 40x8 and 80x24, `linux` and `xterm` (automated).
+5. `docs/plugins/<name>.md` exists with the generated options table, the account to create at the source and what
+   counts as a problem (automated for existence and table, human for the content).
+6. The request rate is stated and reasonable; streams send keep-alives (human).
+7. Registered as a built-in or as an entry point (automated).

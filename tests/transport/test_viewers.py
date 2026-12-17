@@ -11,7 +11,7 @@ from ttywall.transport.viewers import Viewer, ViewerRegistry
 def mk(keys, clock, **kw):
     store = Store(clock=clock)
     cfg = make_config(keys, **kw)
-    cfg.displays["d1"] = type(cfg.displays["d1"])("d1", cfg.displays["d1"].public_key, (), 10.0)
+    cfg.displays["d1"] = type(cfg.displays["d1"])("d1", (), 10.0)
     reg = ViewerRegistry(store, cfg, clock=clock, render=fake_render, differ=fake_diff, attach=lambda p: b"A")
     return store, cfg, reg
 

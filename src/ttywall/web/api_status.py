@@ -1,0 +1,132 @@
+"""Status and control: ``/api/v1/state``, ``problems``, ``problems/ack``, ``mute``, ``events``."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+from aiohttp import web
+
+from ttywall.control.http import build_state
+from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
+from ttywall.web.context import CTX
+
+log = logging.getLogger("ttywall.web")
+
+MAX_MUTE_MINUTES = 7 * 24 * 60
+MAX_ACK_KEYS = 1000
+SSE_KEEPALIVE = 15.0
+SSE_MIN_GAP = 0.5  # at most two state events per second per stream
+
+
+def state_doc(ctx) -> dict:
+    return build_state(ctx.config_getter(), ctx.store, ctx.registry)
+
+
+@require("read")
+async def state(request: web.Request) -> web.Response:
+    return web.json_response(state_doc(request.app[CTX]))
+
+
+@require("read")
+async def problems(request: web.Request) -> web.Response:
+    d = state_doc(request.app[CTX])
+    return web.json_response({k: d[k] for k in ("problems", "counts", "muted_until", "flashing_enabled", "now")})
+
+
+@require("control")
+async def ack(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    body = await read_json(request)
+    addr = ctx.auth.client_ip(request)
+    if body.get("all") is True:
+        before = ctx.store.counts()["unacked"]
+        ctx.controller.ack_all()
+        ctx.settings.audit(p.actor, "ack_all", None, addr)
+        return web.json_response({"acked": before, "unknown": []})
+    keys = body.get("keys")
+    if not isinstance(keys, list) or not keys or len(keys) > MAX_ACK_KEYS or not all(isinstance(k, str) for k in keys):
+        raise ApiError(400, "bad_request", 'send {"keys": [...]} or {"all": true}')
+    unknown = [k for k in keys if not ctx.controller.ack(k)]
+    ctx.settings.audit(p.actor, "ack", f"{len(keys) - len(unknown)} problem(s)", addr)
+    return web.json_response({"acked": len(keys) - len(unknown), "unknown": unknown})
+
+
+@require("control")
+async def mute(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    body = await read_json(request) if request.can_read_body else {}
+    minutes = body.get("minutes")
+    if minutes is None:
+        minutes = ctx.store.policy.mute_default / 60
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 < minutes <= MAX_MUTE_MINUTES:
+        raise ApiError(400, "bad_request", f"minutes must be a number from 0 to {MAX_MUTE_MINUTES}")
+    ctx.controller.mute(float(minutes))
+    ctx.settings.audit(p.actor, "mute", f"{minutes:g} min", ctx.auth.client_ip(request))
+    return web.json_response({"muted_until": ctx.store.muted_until})
+
+
+@require("control")
+async def unmute(request: web.Request) -> web.Response:
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    ctx.controller.unmute()
+    ctx.settings.audit(p.actor, "unmute", None, ctx.auth.client_ip(request))
+    return web.json_response({"muted_until": None})
+
+
+async def _next_version(ctx, version: int) -> int | None:
+    """The store version after ``version`` (or the same one after the keep-alive interval); None when the
+    server is shutting down."""
+    if ctx.closing.is_set():
+        return None
+    if version < 0:
+        return ctx.store.version
+    changed = asyncio.ensure_future(ctx.store.wait_changed(version, SSE_KEEPALIVE))
+    closing = asyncio.ensure_future(ctx.closing.wait())
+    try:
+        await asyncio.wait((changed, closing), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        changed.cancel()
+        closing.cancel()
+    if ctx.closing.is_set() or not changed.done() or changed.cancelled():
+        return None
+    return changed.result()
+
+
+@require("read")
+async def events(request: web.Request) -> web.StreamResponse:
+    """Server-sent events: ``event: state`` with the /state document whenever something changed. Ends when
+    the session or token stops being valid (logout, password change, revoke, expiry) and at shutdown."""
+    ctx = request.app[CTX]
+    resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store",
+                                       "X-Accel-Buffering": "no"})
+    await resp.prepare(request)
+    version = -1
+    try:
+        while True:
+            v = await _next_version(ctx, version)
+            if v is None:
+                break
+            p = ctx.auth.principal(request)
+            if p is None or not p.allows("read") or p.must_change:
+                break
+            if v != version:
+                version = v
+                payload = json.dumps(state_doc(ctx), separators=(",", ":"))
+                await resp.write(f"event: state\ndata: {payload}\n\n".encode())
+                await asyncio.sleep(SSE_MIN_GAP)
+            else:
+                await resp.write(b": keepalive\n\n")
+    except ConnectionResetError:
+        pass
+    return resp
+
+
+def add_routes(app: web.Application, prefix: str) -> None:
+    app.router.add_get(prefix + "/state", state)
+    app.router.add_get(prefix + "/problems", problems)
+    app.router.add_post(prefix + "/problems/ack", ack)
+    app.router.add_post(prefix + "/mute", mute)
+    app.router.add_delete(prefix + "/mute", unmute)
+    app.router.add_get(prefix + "/events", events)

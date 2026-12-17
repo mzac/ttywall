@@ -8,12 +8,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import signal
 import sys
 from typing import Any, Sequence
 
 from ttywall import __version__
-from ttywall.config import Config, ConfigError, load_config, load_config_or_exit
+from ttywall.config import Config, ConfigError, load_config_or_exit
 from ttywall.control.controller import StoreController
 from ttywall.control.metrics import Metrics
 from ttywall.core.state import Store
@@ -22,8 +23,10 @@ log = logging.getLogger("ttywall")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="ttywall", description="Text-mode status dashboard over SSH")
-    p.add_argument("--config", "-c", default="/config/ttywall.yaml", help="path to the YAML config")
+    p = argparse.ArgumentParser(prog="ttywall", description="Text-mode status dashboard for display devices")
+    p.add_argument("--config", "-c", default=None,
+                   help="optional bootstrap YAML (default: $TTYWALL_CONFIG, else /config/ttywall.yaml if present)")
+    p.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
     p.add_argument("--check", action="store_true", help="validate the config and exit")
     p.add_argument("--log-level", default="INFO")
     p.add_argument("--version", action="version", version=f"ttywall {__version__}")
@@ -39,9 +42,11 @@ async def _tick_loop(store: Store) -> None:
         await asyncio.sleep(1.0)
 
 
+WATCH_INTERVAL = 2.0  # seconds between looks at the settings revision (changes by ``ttywall config``)
+
 # Settings that only apply at start; a reload that changes them logs a warning.
-RESTART_FIELDS = ("ssh_host", "ssh_port", "host_key_file", "http_host", "http_port",
-                  "state_file", "plugin_dirs", "theme")
+RESTART_FIELDS = ("ssh_enabled", "ssh_host", "ssh_port", "host_key_file", "http_host", "http_port",
+                  "https_host", "https_port", "state_file", "plugin_dirs", "theme")
 
 
 async def apply_config(new: Config, old: Config, *, store: Store, registry: Any, scheduler: Any,
@@ -97,25 +102,72 @@ def _supervise(task: asyncio.Task, stop: asyncio.Event) -> None:
     task.add_done_callback(done)
 
 
-async def run(config: Config, config_path: str | None = None) -> None:
+def _ssh_host_key(config: Config, settings: Any) -> str | None:
+    """The viewer's host key: the configured file, else ``ssh_host_key`` in the data directory (made once)."""
+    if config.host_key_file:
+        return config.host_key_file
+    dd = getattr(getattr(settings, "process", None), "data_dir", None)
+    if not dd:
+        return None
+    path = os.path.join(dd, "ssh_host_key")
+    if not os.path.exists(path):
+        import asyncssh
+
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(key.export_private_key())
+    return path
+
+
+def open_settings(config_path: str | None, data_dir: str | None = None):
+    """Process settings -> open store -> import bootstrap file -> snapshot.
+    Returns (settings store, Config). Raises ConfigError / SchemaTooNew / MasterKeyError."""
+    from ttywall.settings import SettingsStore
+    from ttywall.settings.process import process_settings, read_bootstrap
+
+    data = read_bootstrap(config_path)
+    proc = process_settings(data, config_path, data_dir_flag=data_dir)
+    st = SettingsStore.open(proc)
+    try:
+        if proc.data_dir:
+            legacy = proc.legacy_state_file or os.path.join(proc.data_dir, "state.json")
+            st.import_state_json(legacy)
+        if data is not None:
+            rep = st.import_bootstrap(data)
+            if rep.changed:
+                log.info("bootstrap file applied: %s", "; ".join(
+                    rep.added + rep.updated + rep.overridden + rep.removed))
+        return st, st.snapshot()
+    except BaseException:
+        st.close()
+        raise
+
+
+async def run(config: Config, config_path: str | None = None, settings: Any = None) -> None:
     from ttywall.control.http import start_http
     from ttywall.control.mqtt import MqttBridge
     from ttywall.core.httpclient import HttpSessions
     from ttywall.core.rules import RuleSet
     from ttywall.core.scheduler import Scheduler
     from ttywall.plugins.base import load_registry
-    from ttywall.transport.sshd import SshContext, start_ssh_server
+    from ttywall.transport.sshd import SshContext, start_ssh_server, viewer_keys
     from ttywall.transport.viewers import ViewerRegistry
 
-    store = Store(path=config.state_file, policy=config.problems)
+    store = Store(runtime=settings, policy=config.problems) if settings is not None \
+        else Store(path=config.state_file, policy=config.problems)
     store.pages = config.pages
     metrics = Metrics()
     registry = ViewerRegistry(store, config, metrics)
     controller = StoreController(store, registry)
     plugin_registry = load_registry(config.plugin_dirs)
+    if settings is not None:
+        settings.use_plugin_registry(plugin_registry)
     http_sessions = HttpSessions(metrics)
-    scheduler = Scheduler(store, plugin_registry, RuleSet(config.rules), metrics, http_factory=http_sessions)
-    ssh_ctx = SshContext(config, registry, store)
+    scheduler = Scheduler(store, plugin_registry, RuleSet(config.rules), metrics, http_factory=http_sessions,
+                          secret_factory=config.secret_lookup_factory)
+    ssh_ctx = SshContext(config, registry, store, keys=(lambda: viewer_keys(settings.db)) if settings else None) \
+        if config.ssh_enabled else None
     bridge = MqttBridge(config, store, registry, controller, metrics=metrics) if config.mqtt else None
 
     stop = asyncio.Event()
@@ -124,28 +176,62 @@ async def run(config: Config, config_path: str | None = None) -> None:
         loop.add_signal_handler(sig, stop.set)
 
     current = {"config": config}
+    failed_rev: dict[str, Any] = {"rev": None}  # last revision whose snapshot was invalid (log once)
     reloading: dict[str, asyncio.Task | None] = {"task": None}
+    apply_lock = asyncio.Lock()
+
+    async def reapply(origin: str) -> None:
+        """Build a snapshot from the store and hand it to the apply path."""
+        async with apply_lock:
+            rev = (settings.revision, settings.displays_revision)
+            try:
+                new = settings.snapshot()
+            except ConfigError as e:
+                if failed_rev["rev"] != rev:
+                    log.error("%s: stored configuration is invalid, keeping the old one: %s", origin, e)
+                failed_rev["rev"] = rev
+                return
+            try:
+                applied, restart = await apply_config(new, current["config"], store=store, registry=registry,
+                                                      scheduler=scheduler, ssh_ctx=ssh_ctx, bridge=bridge)
+            except Exception:
+                log.exception("%s: applying the new configuration failed", origin)
+                return
+            current["config"] = new
+            log.info("%s: applied: %s", origin, "; ".join(applied) or "nothing changed")
+            if restart:
+                log.warning("%s: changed but needs a restart: %s", origin, ", ".join(restart))
 
     async def do_reload() -> None:
-        assert config_path
+        from ttywall.settings.process import process_settings, read_bootstrap
+
+        assert config_path and settings is not None
         try:
-            new = load_config(config_path)
+            data = read_bootstrap(config_path)
+            settings.import_bootstrap(data or {})
         except ConfigError as e:
             log.error("SIGHUP: new configuration is invalid, keeping the old one: %s", e)
             return
-        try:
-            applied, restart = await apply_config(new, current["config"], store=store, registry=registry,
-                                                  scheduler=scheduler, ssh_ctx=ssh_ctx, bridge=bridge)
-        except Exception:
-            log.exception("SIGHUP: applying the new configuration failed")
-            return
-        current["config"] = new
-        log.info("SIGHUP: applied: %s", "; ".join(applied) or "nothing changed")
-        if restart:
-            log.warning("SIGHUP: changed but needs a restart: %s", ", ".join(restart))
+        # process settings from the file's server: block (changes need a restart)
+        proc = process_settings(data, config_path, data_dir_flag=settings.process.data_dir)
+        settings.process.server = proc.server
+        settings.process.plugin_dirs = proc.plugin_dirs
+        await reapply("SIGHUP")
+
+    async def watch_revision() -> None:
+        """Another process (``ttywall config``) changed the database: apply it."""
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL)
+            try:
+                rev = (settings.revision, settings.displays_revision)
+                cur = current["config"]
+                if rev != (cur.revision, cur.displays_revision) and rev != failed_rev["rev"]:
+                    await reapply("settings change")
+            except Exception:  # noqa: BLE001
+                log.exception("settings watcher failed")
 
     def reload() -> None:
-        if not config_path:
+        if not config_path or settings is None:
             return
         t = reloading["task"]
         if t is not None and not t.done():
@@ -155,53 +241,108 @@ async def run(config: Config, config_path: str | None = None) -> None:
 
     loop.add_signal_handler(signal.SIGHUP, reload)
 
+    web_ctx = None
+    if settings is not None:
+        from ttywall.web.auth import AuthService
+        from ttywall.web.context import WebContext
+        from ttywall.web.tls import ensure_certificate
+
+        proc = settings.process
+        auth = AuthService(settings, trusted_proxies=proc.trusted_proxies)
+        auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
+        tls = None
+        if config.https_port:
+            try:
+                tls = ensure_certificate(proc.data_dir, proc.tls_cert_file, proc.tls_key_file)
+            except (OSError, ValueError) as e:
+                log.error("no TLS certificate (%s): the https listener stays off", e)
+            if tls is None:
+                log.warning("no data directory and no TLS_CERT_FILE: the https listener is off, displays can only "
+                            "connect through a TLS-terminating proxy")
+        web_ctx = WebContext(settings=settings, auth=auth, store=store, controller=controller,
+                             config_getter=lambda: current["config"], registry=registry,
+                             plugin_registry=plugin_registry, readonly=proc.readonly, tls=tls)
+        loop_ref = asyncio.get_running_loop()
+        # a display paired, revoked or deleted changes the configuration snapshot (it lists the displays)
+        web_ctx.displays.on_change(lambda _id: loop_ref.call_soon_threadsafe(
+            lambda: asyncio.ensure_future(reapply("displays changed"))))
+
     tasks: list[asyncio.Task] = [
         asyncio.create_task(_tick_loop(store), name="tick"),
         asyncio.create_task(registry.run(), name="viewers"),
     ]
+    if settings is not None:
+        tasks.append(asyncio.create_task(watch_revision(), name="settings-watch"))
     scheduler.start(config.plugins)
-    ssh = await start_ssh_server(config, registry, store, ssh_ctx)
-    http = await start_http(config, store, registry, metrics,
-                            ready=lambda: None, alive=registry.render_stalled)
+    ssh = None
+    if ssh_ctx is not None:
+        ssh = await start_ssh_server(config, registry, store, ssh_ctx,
+                                     host_key_file=_ssh_host_key(config, settings))
+    http = await start_http(config, store, registry, metrics, ready=lambda: None, alive=registry.render_stalled,
+                            web_ctx=web_ctx, tls=web_ctx.tls if web_ctx else None)
     if bridge is not None:
         tasks.append(asyncio.create_task(bridge.run(), name="mqtt"))
     for t in tasks:
         _supervise(t, stop)
-    log.info("ttywall %s running (ssh %s:%s, http %s:%s)", __version__,
-             config.ssh_host, config.ssh_port, config.http_host, config.http_port)
+    log.info("ttywall %s running (http %s:%s, https %s, ssh viewer %s)", __version__, config.http_host,
+             config.http_port, f"{config.https_host}:{config.https_port}" if web_ctx and web_ctx.tls else "off",
+             f"{config.ssh_host}:{config.ssh_port}" if ssh else "off")
     try:
         await stop.wait()
     finally:
         log.info("shutting down")
+        if reloading["task"] is not None:
+            tasks.append(reloading["task"])
         for t in tasks:
             t.cancel()
         # the mqtt task publishes 'offline' before it disconnects
         await asyncio.gather(*tasks, return_exceptions=True)
         await scheduler.stop()
         await http_sessions.close()
-        ssh.close()
-        try:
-            await asyncio.wait_for(ssh.wait_closed(), 3)
-        except Exception:
-            pass
+        if ssh is not None:
+            ssh.close()
+            try:
+                await asyncio.wait_for(ssh.wait_closed(), 3)
+            except Exception:
+                pass
         await http.cleanup()
         try:
             store.save()
         except Exception:
             log.exception("final state save failed")
+        if settings is not None:
+            settings.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "config":
+        from ttywall.settings.cli import main as config_main
+
+        return config_main(argv[1:])
     args = parse_args(argv)
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    config = load_config_or_exit(args.config)
+    from ttywall.settings import MasterKeyError, StoreUnusable
+    from ttywall.settings.process import resolve_config_path
+
+    config_path = resolve_config_path(args.config)
     if args.check:
+        if config_path:
+            load_config_or_exit(config_path)
         print("configuration OK")
         return 0
     try:
-        asyncio.run(run(config, args.config))
+        settings, config = open_settings(config_path, args.data_dir)
+    except (ConfigError, StoreUnusable, MasterKeyError) as e:
+        print(f"ttywall: {e}", file=sys.stderr)
+        return 2
+    try:
+        asyncio.run(run(config, config_path, settings))
     except KeyboardInterrupt:
         pass
+    except ConfigError as e:  # e.g. an unreadable TTYWALL_ADMIN_PASSWORD_FILE
+        print(f"ttywall: {e}", file=sys.stderr)
+        return 2
     return 0
 
 

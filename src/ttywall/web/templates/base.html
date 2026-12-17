@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} - ttywall</title>
+<link rel="icon" type="image/svg+xml" href="static/logo.svg">
+<link rel="stylesheet" href="static/app.css">
+{% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
+<script src="static/app.js" defer></script>
+</head>
+<body data-page="{{ page }}">
+<header>
+  <a class="brand" href="./"><img src="static/logo.svg" alt="" width="28" height="28"><span>ttywall</span></a>
+  {% if user %}
+  <nav>{% for href, label in nav %}<a href="{{ href }}"{% if page == (label|lower) %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button></div>
+  {% endif %}
+</header>
+<main>
+{% if readonly and user %}<p class="warn">Configuration is read-only (TTYWALL_CONFIG_READONLY).</p>{% endif %}
+{% block body %}{% endblock %}
+</main>
+<footer>ttywall {{ version }}</footer>
+</body>
+</html>

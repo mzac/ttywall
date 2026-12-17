@@ -7,10 +7,7 @@ from datetime import datetime
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ttywall.core.state import Snapshot, SourceView
-from ttywall.plugins.base import Context, Plugin
-from ttywall.render.cells import Canvas
-from ttywall.render.term import TermProfile
+from ttywall.plugin_api import Canvas, Context, Plugin, Snapshot, SourceView, TermProfile
 
 C_WHITE = 15
 C_GREY = 7
@@ -62,6 +59,7 @@ class ClockWidget:
 
 
 class ClockPlugin(Plugin):
+    api = 1
     name = "clock"
     default_interval = 1.0
     config_schema = {

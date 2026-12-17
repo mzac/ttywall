@@ -2,20 +2,19 @@
 # Secrets are never written here: use *_file (a path) or *_env (a variable name).
 
 server:
-  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
-  http: {listen: "0.0.0.0:8080"}
+  http: {listen: "0.0.0.0:8080"}     # the web interface; plain HTTP, for a proxy / ingress in front
+  https: {listen: "0.0.0.0:8443"}    # displays (and browsers) directly, TLS with a self-signed certificate
+  # ssh: {listen: "0.0.0.0:2222"}    # the optional pty viewer (off unless given); keys: ttywall config viewer-key add
   timezone: America/New_York
   theme: dark16
   max_viewers: 8
   state_file: /data/state.json      # acks and mutes survive a restart (needs a writable /data)
 
-displays:                           # one entry per viewer key; the key name is the display id
-  desk-1:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXA desk-1"
+displays:                           # optional settings per display, matched by the display's name
+  desk-1:                           # displays themselves are paired in the web interface (Displays > Add display)
     pages: [overview, kubernetes]
     rotate: 0                       # seconds; 0 = only on command
-  laptop:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXB me@laptop"
+  laptop: {}
 
 mqtt:
   host: mqtt.example.com

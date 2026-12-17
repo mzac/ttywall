@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ttywall"
-version = "0.1.0"
+version = "0.2.0"
 description = "Text-mode wall/desk status dashboard served over SSH"
 requires-python = ">=3.13"
 license = { text = "MIT" }
@@ -14,6 +14,8 @@ dependencies = [
     "aiomqtt",
     "PyYAML",
     "jsonschema",
+    "cryptography",
+    "Jinja2",
 ]
 
 [project.optional-dependencies]
@@ -25,9 +27,14 @@ ttywall = "ttywall.app:main"
 [project.entry-points."ttywall.plugins"]
 clock = "ttywall.plugins.clock:ClockPlugin"
 selftest = "ttywall.plugins.selftest:SelfTestPlugin"
+homeassistant = "ttywall.plugins.homeassistant:HomeAssistantPlugin"
+kubernetes = "ttywall.plugins.kubernetes:KubernetesPlugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+ttywall = ["web/templates/*.html", "web/static/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

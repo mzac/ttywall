@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""plugin-check: the automated half of the plugin checklist (docs/architecture.md 19.3, docs/plugins.md).
+
+    scripts/plugin-check homeassistant                 # a built-in or entry-point plugin
+    scripts/plugin-check mything --file my/mything.py  # a plugin file (also: --tests, --golden, --docs)
+    scripts/plugin-check example --template            # examples/plugin-template/
+    scripts/plugin-check --all                         # every built-in plugin: docs page + current tables
+    scripts/plugin-check --write-docs                  # regenerate the generated parts of docs/plugins*.md
+
+Prints every item with PASS / FAIL / SKIP and exits 1 when an automated item fails.
+Items that need a person (request rate, content of the docs page) are listed as REVIEW.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib
+import json
+import importlib.util
+import inspect
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+VENV_PY = ROOT / ".venv" / "bin" / "python"
+if VENV_PY.exists() and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve() and not os.environ.get("PLUGIN_CHECK_REEXEC"):
+    os.environ["PLUGIN_CHECK_REEXEC"] = "1"
+    os.execv(str(VENV_PY), [str(VENV_PY), __file__, *sys.argv[1:]])
+sys.path.insert(0, str(ROOT / "src"))
+
+RUNTIME_KEYS = {"id", "type", "interval", "verify", "ca_file"}
+FORM_SCALARS = {"string", "integer", "number", "boolean"}
+FORM_KEYWORDS = ("type", "enum", "default", "title", "description", "minimum", "maximum", "format", "items",
+                 "properties", "required", "additionalProperties")
+FORM_VALIDATION_ONLY = ("minLength", "maxLength", "pattern", "minItems", "maxItems", "exclusiveMinimum",
+                        "exclusiveMaximum", "multipleOf")
+FORM_X_KEYS = {"order": "field order in the form", "group": "form section the field belongs to",
+               "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)"}
+ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api", "ttywall.plugins._common"}  # _common: built-ins only
+FORBIDDEN_MODULES = {"requests", "httpx", "urllib3", "threading", "subprocess", "socket", "urllib.request",
+                     "http.client", "multiprocessing"}
+SECTION = {"REVIEW": "REVIEW"}
+results: list[tuple[str, str, str]] = []
+
+
+def report(status: str, item: str, detail: str = "") -> None:
+    results.append((status, item, detail))
+
+
+# ---- loading ------------------------------------------------------------------------------------
+
+
+def load_plugin(name: str, file: str | None) -> tuple[Any, str]:
+    from ttywall.plugins.base import Plugin, load_registry
+
+    if file:
+        reg = load_registry()
+        spec = importlib.util.spec_from_file_location(f"plugin_under_check_{name}", file)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        sys.path.insert(0, str(Path(file).resolve().parent))
+        spec.loader.exec_module(mod)
+        for obj in vars(mod).values():
+            if inspect.isclass(obj) and issubclass(obj, Plugin) and obj is not Plugin and obj.name == name:
+                return obj, "file"
+        raise SystemExit(f"no Plugin subclass with name {name!r} in {file}")
+    reg = load_registry()
+    reg.load_dirs([])
+    try:
+        cls = reg.get(name)
+    except KeyError as e:
+        raise SystemExit(f"plugin {name!r} not found: {e.args[0]}")
+    return cls, "registry"
+
+
+# ---- schema / form --------------------------------------------------------------------------------
+
+
+def form_problems(schema: dict[str, Any]) -> list[str]:
+    """Constructs the web form cannot render (docs/plugins.md, 'config_schema becomes a form')."""
+    bad: list[str] = []
+
+    def walk(s: dict[str, Any], path: str, depth: int) -> None:
+        for k in s:
+            if k in ("oneOf", "anyOf", "allOf", "not", "$ref", "patternProperties", "if", "then", "else", "$defs"):
+                bad.append(f"{path or '(root)'}: '{k}' is not supported by the form")
+        for name, sub in (s.get("properties") or {}).items():
+            if (not path and name in RUNTIME_KEYS) or name.endswith(("_file", "_env")):
+                continue
+            p = f"{path}.{name}" if path else name
+            t = sub.get("type")
+            if t not in FORM_SCALARS | {"array", "object"} and "enum" not in sub:
+                bad.append(f"{p}: needs a supported 'type'")
+                continue
+            for xk in (sub.get("x-ttywall") or {}):
+                if xk not in FORM_X_KEYS:
+                    bad.append(f"{p}: unknown x-ttywall key {xk!r}")
+            if sub.get("format") not in (None, "uri"):
+                bad.append(f"{p}: only format 'uri' is supported")
+            if t == "array" and (sub.get("items") or {}).get("type") != "string":
+                bad.append(f"{p}: only arrays of strings are supported")
+            if t == "object":
+                if depth >= 1:
+                    bad.append(f"{p}: objects nest one level only")
+                else:
+                    walk(sub, p, depth + 1)
+
+    walk(schema, "", 0)
+    return bad
+
+
+def untitled(schema: dict[str, Any]) -> list[str]:
+    out = []
+    for name, sub in (schema.get("properties") or {}).items():
+        if name in RUNTIME_KEYS or name.endswith(("_file", "_env")):
+            continue
+        if "title" not in sub and "description" not in sub:
+            out.append(name)
+    return out
+
+
+# ---- static rules (19.2) ---------------------------------------------------------------------------------
+
+
+def static_scan(path: str) -> list[str]:
+    tree = ast.parse(Path(path).read_text(), filename=path)
+    bad: list[str] = []
+    for node in ast.walk(tree):
+        mods: list[str] = []
+        if isinstance(node, ast.Import):
+            mods = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            mods = [node.module]
+        for m in mods:
+            if m.startswith("ttywall") and m not in ALLOWED_IMPORT_ROOTS and not m.startswith("ttywall.plugin_api"):
+                bad.append(f"line {node.lineno}: imports {m} (only ttywall.plugin_api is public)")
+            if m in FORBIDDEN_MODULES or m.split(".")[0] in {"requests", "httpx", "threading", "subprocess", "socket"}:
+                bad.append(f"line {node.lineno}: imports {m} (network only through ctx.http, no threads or subprocess)")
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            if name == "ClientSession":
+                bad.append(f"line {node.lineno}: creates its own ClientSession (use ctx.http())")
+            if name in ("post", "put", "patch", "delete") and isinstance(f, ast.Attribute):
+                bad.append(f"line {node.lineno}: .{name}() is a write call; a plugin only reads "
+                           "(a read-only POST such as a query must be listed in docs/plugins/<name>.md)")
+            if name == "sleep" and isinstance(f, ast.Attribute) and getattr(f.value, "id", "") == "time":
+                bad.append(f"line {node.lineno}: time.sleep blocks the event loop")
+    return bad
+
+
+# ---- generated docs ------------------------------------------------------------------------------------------
+
+
+def block(id_: str, body: str) -> str:
+    return f"<!-- BEGIN GENERATED:{id_} -->\n{body.rstrip()}\n<!-- END GENERATED:{id_} -->"
+
+
+def replace_block(text: str, id_: str, body: str) -> str:
+    pat = re.compile(rf"<!-- BEGIN GENERATED:{re.escape(id_)} -->.*?<!-- END GENERATED:{re.escape(id_)} -->", re.S)
+    if not pat.search(text):
+        raise KeyError(id_)
+    return pat.sub(lambda _m: block(id_, body), text)
+
+
+NAME_NOTES = {  # for dataclasses, whose generated docstring says nothing
+    "Item": "One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels.",
+    "TermProfile": "The terminal profile a widget draws for: `name` (`linux` or `xterm`), `colors`, `glyphs` (spark, shades, ellipsis, bullet, box characters with ASCII fallbacks).",
+}
+
+
+def _first_sentence(doc: str) -> str:
+    para = doc.split("\n\n")[0].replace("\n", " ").replace("``", "`").strip()
+    m = re.match(r"(.+?[.!?])(\s|$)", para)
+    return (m.group(1) if m else para).replace("|", "/")
+
+
+def gen_names() -> str:
+    import ttywall.plugin_api as api
+
+    rows = ["| Name | Kind | What it is |", "|---|---|---|"]
+    for n in sorted(api.__all__):
+        o = getattr(api, n)
+        if not (inspect.isclass(o) or callable(o)):
+            rows.append(f"| `{n}` | constant | `{o!r}`: (major, minor) of the contract |")
+            continue
+        doc = inspect.getdoc(o) or ""
+        text = NAME_NOTES.get(n) or ("" if doc.startswith(f"{n}(") else _first_sentence(doc))
+        rows.append(f"| `{n}` | class | {text} |")
+    return f"`API_VERSION = {api.API_VERSION!r}`. The public surface is exactly `ttywall.plugin_api.__all__`:\n\n" + "\n".join(rows)
+
+
+def gen_signatures() -> str:
+    import ttywall.plugin_api as api
+
+    out = ["```python"]
+    for cls in (api.Plugin, api.Context):
+        out.append(f"class {cls.__name__}:")
+        for n, m in inspect.getmembers(cls):
+            if n.startswith("_") or not callable(m):
+                continue
+            if m.__qualname__.split(".")[0] != cls.__name__:
+                continue
+            out.append(f"    {'async ' if inspect.iscoroutinefunction(m) or inspect.isasyncgenfunction(m) else ''}def {n}{inspect.signature(m)}")
+        attrs = [a for a in ("api", "name", "title", "config_schema", "secrets", "default_interval", "widgets")
+                 if cls is api.Plugin and hasattr(cls, a)]
+        for a in attrs:
+            out.append(f"    {a} = {getattr(cls, a)!r}")
+    out.append("```")
+    return "\n".join(out).replace("'Context'", "Context")
+
+
+def gen_form_keywords() -> str:
+    rows = ["| Keyword | Form behaviour |", "|---|---|"]
+    notes = {"type": "`string`, `integer`, `number`, `boolean`, `array` (of strings only), `object` (one level)",
+             "enum": "drop-down", "default": "pre-filled, and used when the option is absent",
+             "title": "field label", "description": "help text under the field", "minimum": "number input bound",
+             "maximum": "number input bound", "format": "only `uri` (checked as a URL)",
+             "items": "arrays: `{\"type\": \"string\"}`, one line per entry", "properties": "nested object, one level",
+             "required": "marks fields as required", "additionalProperties": "set `false` on the root"}
+    for k in FORM_KEYWORDS:
+        rows.append(f"| `{k}` | {notes[k]} |")
+    rows += ["", "Accepted and enforced on save, but not shown in the form: " +
+             ", ".join(f"`{k}`" for k in FORM_VALIDATION_ONLY) + ".", "",
+             "`x-ttywall` keys:", "", "| Key | Meaning |", "|---|---|"]
+    rows += [f"| `{k}` | {v} |" for k, v in FORM_X_KEYS.items()]
+    return "\n".join(rows)
+
+
+def _type_of(s: dict[str, Any]) -> str:
+    t = s.get("type", "any")
+    if "enum" in s:
+        return " / ".join(f"`{e}`" for e in s["enum"])
+    if t == "array":
+        return "list of text" if (s.get("items") or {}).get("type") == "string" else "list of groups"
+    if t == "object":
+        return "group"
+    return str(t) + (" (uri)" if s.get("format") == "uri" else "")
+
+
+def gen_options(cls: Any) -> str:
+    schema = cls.config_schema
+    props = schema.get("properties") or {}
+    req = set(schema.get("required") or [])
+    rows = ["| Option | Type | Default | Description |", "|---|---|---|---|"]
+
+    def add(name: str, s: dict[str, Any], prefix: str = "") -> None:
+        full = prefix + name
+        desc = " ".join(x for x in ((f"**{s['title']}.**" if s.get("title") else ""), s.get("description")) if x)
+        x = s.get("x-ttywall") or {}
+        if x.get("unit"):
+            desc += f" ({x['unit']})"
+        if x.get("advanced"):
+            desc += " *Advanced.*"
+        d = s.get("default")
+        rows.append(f"| `{full}`{' *' if full in req else ''} | {_type_of(s)} | "
+                    f"{'' if d is None else '`' + json.dumps(d) + '`'} | {desc.replace('|', '/')} |")
+        for sub, ss in (s.get("properties") or {}).items():
+            add(sub, ss, full + ".")
+
+    for name, s in sorted(props.items(), key=lambda kv: ((kv[1].get("x-ttywall") or {}).get("order", 99), kv[0])):
+        if name in RUNTIME_KEYS or name.endswith(("_file", "_env")):
+            continue
+        add(name, s)
+    out = "\n".join(rows) + "\n\n`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`."
+    if cls.secrets:
+        out += "\n\nSecrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):\n\n"
+        out += "| Secret | Description | Bootstrap file |\n|---|---|---|\n"
+        out += "\n".join(f"| `{k}` | {v} | `{k}_file: /path` or `{k}_env: VARIABLE` |" for k, v in cls.secrets.items())
+    return out
+
+
+def docs_state(write: bool) -> list[tuple[str, bool]]:
+    """(file, up to date) for docs/plugins.md and each docs/plugins/<builtin>.md; writes when ``write``."""
+    from ttywall.plugins.base import load_registry
+
+    out: list[tuple[str, bool]] = []
+    f = ROOT / "docs" / "plugins.md"
+    if f.exists():
+        text = f.read_text()
+        new = text
+        for id_, body in (("public-names", gen_names()), ("signatures", gen_signatures()),
+                          ("form-keywords", gen_form_keywords())):
+            try:
+                new = replace_block(new, id_, body)
+            except KeyError:
+                out.append((f"{f.relative_to(ROOT)} (block {id_} missing)", False))
+        out.append((str(f.relative_to(ROOT)), new == text))
+        if write and new != text:
+            f.write_text(new)
+    reg = load_registry()
+    for n in reg.names():
+        page = ROOT / "docs" / "plugins" / f"{n}.md"
+        if not page.exists():
+            continue
+        text = page.read_text()
+        try:
+            new = replace_block(text, "options", gen_options(reg.get(n)))
+        except KeyError:
+            out.append((f"{page.relative_to(ROOT)} (block options missing)", False))
+            continue
+        out.append((str(page.relative_to(ROOT)), new == text))
+        if write and new != text:
+            page.write_text(new)
+    return out
+
+
+# ---- the checklist -----------------------------------------------------------------------------------------------
+
+
+def check(name: str, a: argparse.Namespace) -> None:
+    from ttywall.plugins.base import API_MAJOR, BUILTIN_PLUGINS
+
+    tmpl = ROOT / "examples" / "plugin-template"
+    file = a.file or (str(tmpl / "example.py") if a.template else None)
+    tests = a.tests or (str(tmpl) if a.template else str(ROOT / "tests" / "plugins" / f"test_{name}.py"))
+    golden = Path(a.golden or (tmpl / "golden" if a.template else ROOT / "tests" / "plugins" / "golden"))
+    cls, _ = load_plugin(name, file)
+    src = inspect.getsourcefile(cls) or ""
+
+    # 1. declaration
+    problems = []
+    if cls.api != API_MAJOR:
+        problems.append(f"api = {cls.api!r}, server provides {API_MAJOR}")
+    if not cls.name or not cls.title:
+        problems.append("name and title must be set")
+    schema = cls.config_schema
+    try:
+        import jsonschema
+
+        jsonschema.Draft202012Validator.check_schema(schema)
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"config_schema invalid: {type(e).__name__}")
+    if schema.get("additionalProperties") is not False:
+        problems.append("config_schema needs additionalProperties: false")
+    if not isinstance(cls.secrets, dict):
+        problems.append("secrets must be a mapping name -> description")
+    clear = [s for s in cls.secrets if s in (schema.get("properties") or {})]
+    if clear:
+        problems.append(f"secrets {clear} are declared in config_schema (secrets are never schema options)")
+    clash = [k for k in (schema.get("properties") or {}) if k in ("password", "token", "api_key", "secret") and k not in cls.secrets]
+    if clash:
+        problems.append(f"{clash} look like secrets but are not in 'secrets'")
+    report("FAIL" if problems else "PASS", "1a declaration: api, name, title, strict schema, secrets", "; ".join(problems))
+    fp = form_problems(schema)
+    ut = untitled(schema)
+    report("FAIL" if fp or ut else "PASS", "1b schema renders to a form; every option has a title or description",
+           "; ".join(fp + [f"{n}: no title/description" for n in ut]))
+
+    # 2. tests
+    if a.no_tests:
+        report("SKIP", "2 unit tests pass (healthy, problems, auth_failed, unreachable, malformed)", "--no-tests")
+    elif not Path(tests).exists():
+        report("FAIL", "2 unit tests exist", f"{tests} not found")
+    else:
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", tests], cwd=ROOT, capture_output=True, text=True)
+        last = (r.stdout.strip().splitlines() or ["no output"])[-1]
+        report("PASS" if r.returncode == 0 else "FAIL", f"2 unit tests pass ({tests})", last)
+    tfiles = [p for p in ([Path(tests)] if Path(tests).is_file() else sorted(Path(tests).glob("test_*.py")))]
+    ttext = "\n".join(p.read_text() for p in tfiles if p.exists())
+    cov = {"auth_failed": ("AuthError" in ttext or "AUTH_FAILED" in ttext), "unreachable": bool(re.search(r"unreachable|FAILED|ConnectionError", ttext)),
+           "malformed": bool(re.search(r"malformed|raw\s*=|bad (data|answer)", ttext, re.I)),
+           "problem appears and clears": bool(re.search(r"clear|appears", ttext, re.I))}
+    miss = [k for k, v in cov.items() if not v]
+    report("FAIL" if miss else "PASS", "2b tests mention: wrong credentials, unreachable, malformed answer, problem clears",
+           "missing: " + ", ".join(miss) if miss else "")
+
+    # 3. read-only and secret leak
+    ro = "violations" in ttext
+    leak = bool(re.search(r"leak|marker", ttext, re.I)) and bool(re.search(r"caplog", ttext))
+    report("PASS" if ro else "FAIL", "3a read-only check: the fake server records non-GET requests and the tests assert none", "" if ro else "no 'violations' assertion in the tests")
+    report("PASS" if leak else "FAIL", "3b secret-leak check: a marker secret is searched for in logs and snapshots", "" if leak else "no leak test using caplog")
+    scan = static_scan(src) if src else []
+    report("FAIL" if scan else "PASS", "3c static rules: only ttywall.plugin_api imports, ctx.http only, no write calls", "; ".join(scan[:4]))
+
+    # 4. golden frames
+    widgets = sorted(cls.widgets)
+    miss_g = []
+    for w in widgets:
+        gf = golden / f"{name}_{w}.txt"
+        if not gf.exists():
+            miss_g.append(f"{gf.name} missing")
+            continue
+        t = gf.read_text()
+        for sec in ("40x8 linux", "40x8 xterm", "80x24 linux", "80x24 xterm"):
+            if f"=== {sec} ===" not in t:
+                miss_g.append(f"{gf.name}: no {sec} frame")
+    report("FAIL" if miss_g or not widgets else "PASS", "4 golden frames for every widget (40x8 and 80x24, linux and xterm)",
+           "; ".join(miss_g[:4]) if miss_g else ("no widgets declared" if not widgets else f"{len(widgets)} widgets"))
+
+    # 5. docs
+    if a.template:
+        report("SKIP", "5 docs/plugins/<name>.md", "template")
+    else:
+        page = Path(a.docs) if a.docs else ROOT / "docs" / "plugins" / f"{name}.md"
+        if not page.exists():
+            report("FAIL", f"5a {page.relative_to(ROOT) if page.is_relative_to(ROOT) else page} exists", "missing")
+        else:
+            t = page.read_text()
+            stale = [f for f, ok in docs_state(False) if f.endswith(f"/{name}.md") and not ok]
+            needs = [k for k, pat in (("options table block", r"BEGIN GENERATED:options"),
+                                      ("account / permission section", r"(?im)^#+ .*(account|permission|role|least)"),
+                                      ("'what counts as a problem' section", r"(?im)^#+ .*problem")) if not re.search(pat, t)]
+            report("FAIL" if stale or needs else "PASS", "5 docs page: options table current, account and problems sections",
+                   "; ".join(stale + [f"missing {n}" for n in needs]))
+        report("REVIEW", "5b the docs page names exactly the account/role/permission to create at the source", "human")
+    report("REVIEW", "6 request rate is stated and reasonable; streams send keep-alives", "human")
+
+    # 7. registered
+    if a.template:
+        report("SKIP", "7 registered as built-in or entry point", "template")
+    else:
+        pyproj = (ROOT / "pyproject.toml").read_text()
+        ok = name in BUILTIN_PLUGINS or re.search(rf'(?m)^{re.escape(name)}\s*=', pyproj) is not None
+        entry = re.search(rf'(?m)^{re.escape(name)}\s*=\s*"[^"]+"', pyproj) is not None
+        report("PASS" if ok and (entry or name not in BUILTIN_PLUGINS) else "FAIL" if not ok else "PASS",
+               "7 registered (built-in table or [project.entry-points])", "" if ok else "not registered")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("name", nargs="?")
+    ap.add_argument("--file")
+    ap.add_argument("--tests")
+    ap.add_argument("--golden")
+    ap.add_argument("--docs")
+    ap.add_argument("--template", action="store_true")
+    ap.add_argument("--no-tests", action="store_true", help="skip running the tests (used by tests that call this script)")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--write-docs", action="store_true")
+    a = ap.parse_args()
+    if a.write_docs:
+        for f, ok in docs_state(True):
+            print(f"{'updated or current':>18}: {f}")
+        return 0
+    if a.all:
+        from ttywall.plugins.base import load_registry
+
+        for n in load_registry().names():
+            page = ROOT / "docs" / "plugins" / f"{n}.md"
+            report("PASS" if page.exists() else "FAIL", f"{n}: docs/plugins/{n}.md exists", "")
+        for f, ok in docs_state(False):
+            report("PASS" if ok else "FAIL", f"{f} is current", "" if ok else "run scripts/plugin-check --write-docs")
+    elif a.name:
+        check(a.name, a)
+        for f, ok in docs_state(False):
+            if f == "docs/plugins.md" and not ok:
+                report("FAIL", "docs/plugins.md generated blocks are current", "run scripts/plugin-check --write-docs")
+    else:
+        ap.error("give a plugin name, --all or --write-docs")
+    width = max(len(i) for _, i, _ in results)
+    failed = 0
+    for st, item, detail in results:
+        print(f"{st:<6} {item.ljust(width)}  {detail}".rstrip())
+        failed += st == "FAIL"
+    print(f"\n{'FAILED' if failed else 'OK'}: {failed} automated item(s) failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

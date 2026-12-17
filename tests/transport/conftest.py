@@ -10,7 +10,6 @@ from ttywall.core.state import Store
 from ttywall.render.cells import Grid
 from ttywall.transport import sshd
 from ttywall.transport.viewers import ViewerRegistry
-from ttywall.transport.wire import FrameDecoder
 
 DEV = Path(__file__).resolve().parents[2] / ".dev" / "test-ssh"
 
@@ -48,8 +47,8 @@ def make_config(keys, port=0, max_viewers=8, host_key=True) -> Config:
     data = {
         "server": {"max_viewers": max_viewers, "ssh": {"listen": "127.0.0.1:0"}},
         "displays": {
-            "d1": {"public_key": keys["d1"][1], "rotate": 0},
-            "d2": {"public_key": keys["d2"][1]},
+            "d1": {"rotate": 0},
+            "d2": {},
         },
         "pages": {n: {"boxes": []} for n in ("p1", "p2", "p3")},
     }
@@ -61,8 +60,8 @@ def make_config(keys, port=0, max_viewers=8, host_key=True) -> Config:
 
 
 class Env:
-    def __init__(self, store, cfg, registry, server):
-        self.store, self.cfg, self.registry, self.server = store, cfg, registry, server
+    def __init__(self, store, cfg, registry, server, ctx=None):
+        self.store, self.cfg, self.registry, self.server, self.ctx = store, cfg, registry, server, ctx
         self.port = server.get_port()
 
     async def connect(self, key: str | None = "d1", **kw):
@@ -88,35 +87,14 @@ async def env(keys, clock):
         store, cfg, render=fake_render, differ=fake_diff, attach=lambda p: b"ATTACH"
     )
     registry.min_pass_interval = 0.01
-    server = await sshd.start_ssh_server(cfg, registry, store)
+    keymap = {keys[n][0].get_fingerprint(): n for n in ("d1", "d2")}  # the viewer keys: fingerprint -> name
+    ctx = sshd.SshContext(cfg, registry, store, keys=lambda: keymap)
+    server = await sshd.start_ssh_server(cfg, registry, store, ctx)
     import asyncio
 
     task = asyncio.ensure_future(registry.run())
-    e = Env(store, cfg, registry, server)
+    e = Env(store, cfg, registry, server, ctx)
     yield e
     task.cancel()
     server.close()
     await server.wait_closed()
-
-
-class FramedClient:
-    def __init__(self, writer, reader):
-        self.w, self.r = writer, reader
-        self.dec = FrameDecoder()
-        self.pending: list[tuple[bytes, bytes]] = []
-
-    async def next(self, timeout: float = 3.0):
-        import asyncio
-
-        while not self.pending:
-            data = await asyncio.wait_for(self.r.read(65536), timeout)
-            if not data:
-                raise EOFError
-            self.pending += self.dec.feed(data)
-        return self.pending.pop(0)
-
-    async def until(self, ftype: bytes, timeout: float = 3.0):
-        while True:
-            t, p = await self.next(timeout)
-            if t == ftype:
-                return p

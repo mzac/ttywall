@@ -4,7 +4,7 @@ import json
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from ttywall.control.http import make_app
+from ttywall.control.http import build_state, make_app
 from ttywall.control.metrics import Metrics
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot, SourceState, Store
@@ -27,11 +27,11 @@ async def test_livez_readyz(clock):
         # sources that have not reported never hold readiness back (3.8)
         store.register_source("icinga", 30)
         assert (await c.get("/readyz")).status == 200
-        st = await (await c.get("/api/state")).json()
-        assert st["starting_sources"] == ["icinga"]
+        assert build_state(make_config(), store, None)["starting_sources"] == ["icinga"]
         store.set_source_status("icinga", SourceState.FAILED, last_error="boom")
-        st = await (await c.get("/api/state")).json()
-        assert st["starting_sources"] == []  # failed: no longer "starting"
+        assert build_state(make_config(), store, None)["starting_sources"] == []  # failed: no longer "starting"
+        # without a web context only probes and metrics are served: /api/state is behind the sign-in (M7)
+        assert (await c.get("/api/state")).status == 404
     finally:
         await c.close()
 
@@ -79,10 +79,15 @@ async def test_api_state_shape_and_no_secrets(clock, tmp_path, monkeypatch):
     cfg = make_config(password_file=str(pw), username="mquser-literal")
     store = Store(clock=clock)
     store.publish("a", Snapshot(items=[Item("x", "disk full", Severity.WARN, "details")]))
-    reg = FakeRegistry()
-    reg.add("desk-1", page="net", status={"screen": "on"})
-    c = await _client(cfg, store, reg, Metrics())
+    from tests.web.conftest import build_env
+
+    e = await build_env(config=cfg)
+    e.store.publish("a", Snapshot(items=[Item("x", "disk full", Severity.WARN, "details")]))
+    e.registry.add("desk-1", page="net", status={"screen": "on"})
+    c = e.client
     try:
+        assert (await c.get("/api/state")).status == 401  # behind the sign-in
+        await e.login()
         r = await c.get("/api/state")
         assert r.status == 200
         raw = await r.text()
@@ -117,3 +122,4 @@ async def test_api_state_shape_and_no_secrets(clock, tmp_path, monkeypatch):
             assert s not in raw
     finally:
         await c.close()
+        e.settings.close()

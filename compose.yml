@@ -1,22 +1,19 @@
 # Local development stack: ttywall + a throwaway MQTT broker.
 #
-# One-time setup (keys and configs under .dev/, which is gitignored):
-#   scripts/dev.sh keys     # .dev/{view_key,desk1_key,ssh_host_key} + .dev/ttywall.yaml
-#
-# Then:  docker compose up --build    (or scripts/dev.sh up)
-# Connect (pty mode):  scripts/dev.sh view
-#   = ssh -tt -p 2222 -i .dev/view_key -o IdentitiesOnly=yes view@127.0.0.1
+# docker compose up --build    (or scripts/dev.sh up)
+# Web interface http://127.0.0.1:18080 (first sign-in admin/admin), displays connect to https://127.0.0.1:18443
+# (self-signed certificate made on first start, its pin is on the About page).
+# Look at the display stream in a terminal:  scripts/dev.sh view
 services:
   ttywall:
     build: .
     image: ttywall:dev
     depends_on: [mosquitto]
     ports:
-      - "127.0.0.1:2222:2222"
       - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18443:8443"
     volumes:
-      - ./.dev/ttywall.yaml:/config/ttywall.yaml:ro
-      - ./.dev/ssh_host_key:/secrets/ssh/host_key:ro
+      - ./deploy/dev/ttywall.yaml:/config/ttywall.yaml:ro
       - ttywall-data:/data
     read_only: true
     tmpfs:

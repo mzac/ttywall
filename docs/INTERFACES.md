@@ -149,25 +149,21 @@ def spark(canvas, x, y, w, values: Sequence[float], fg) -> None   # uses canvas.
   NFC, zero-width characters (Mn/Me/Cf) dropped, wide/fullwidth characters and
   emoji replaced by `?`, so every character is exactly one cell.
 
-## 4. transport/wire.py (owner: wire agent)
+## 4. transport/wire.py (wire v2)
 
 ```python
+PROTO = 2
 FRAME_TYPES = b"JDHCSR"
 MAX_PAYLOAD = 1 << 20
-def encode_frame(ftype: bytes | str, payload: bytes = b"") -> bytes: ...   # 1 + 4 BE + payload
+def encode_frame(ftype: bytes | str, payload: bytes = b"") -> bytes: ...   # 1 type byte + payload (one WebSocket binary message)
 def encode_json(ftype: bytes | str, obj: Any) -> bytes: ...                # compact UTF-8 JSON payload
-class FrameDecoder:
-    def feed(self, data: bytes) -> list[tuple[bytes, bytes]]: ...   # incremental; returns (type, payload) pairs
+def split_frame(message: bytes) -> tuple[bytes, bytes]: ...                # (type, payload); WireError on an unknown type / too large
+def parse_json(payload: bytes) -> dict: ...
 class WireError(Exception): ...
 ```
 
-- Unknown type byte or length > MAX_PAYLOAD raises `WireError` (connection is dropped).
-- `feed` handles frames split across calls and many frames in one call.
-- Payload meanings: see ARCHITECTURE 3.7. `J` JSON `{"proto":1,"client":"...","cols":240,
-  "rows":67,"term":"linux","caps":["blank"]}`; `H` payload JSON `{"t": epoch}`;
-  `C` JSON `{"screen":"off"|"on"}` | `{"identify":true}` | `{"reconnect":true}`;
-  `S` JSON status; `R` empty; `D` raw bytes.
-- Document the protocol in `docs/wire.md`.
+- The WebSocket supplies the framing, so there is no length field and no decoder class (`FrameDecoder` was v1).
+- Protocol in `docs/wire.md`.
 
 ## 5. transport/viewers.py (owner: viewers agent)
 
@@ -180,10 +176,10 @@ class Viewer:
     profile: TermProfile
     page: str
     send: Callable[[bytes], None]            # raw terminal bytes (D payload or pty stream); must not block
-    send_control: Callable[[dict], None] | None = None   # framed mode only (C frames)
+    send_control: Callable[[dict], None] | None = None   # display streams (C frames); None for pty viewers
     last_grid: Grid | None = None
     connected_since: float = 0.0
-    framed: bool = False
+    framed: bool = False                         # True for display streams (WebSocket), False for pty viewers
     status: dict = field(default_factory=dict)   # last S frame
     screen_on: bool = True
     rotating: bool = False
@@ -207,7 +203,7 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
 - `Viewer` also gets `close: Callable[[], None] | None` (called when replaced).
 - Initial page: `store.display_state(id)["page"]` if valid, else the first of
   `config.page_names_for(id)`. Initial screen: `store.display_state(id).get("screen", True)`;
-  framed viewers get `C {"screen":"on"|"off"}` *before* the attach bytes (so a
+  display-stream viewers get `C {"screen":"on"|"off"}` *before* the attach bytes (so a
   client kept dark across a reconnect does not wake up), and rendering goes on.
 - Render loop: wakes on `store.wait_changed`, every second (clock, flash phase), and on
   explicit viewer events; **coalesces to at most 10 renders/s** (min 100 ms
@@ -221,56 +217,62 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
   `command_next_page` (wraps), rotation timer from `DisplayConfig.rotate`
   (`command_rotate` toggles; default on iff `rotate > 0`), digit keys in pty
   mode (calls the same internals). Persist with `store.set_display_state`.
-- Heartbeat `H` every 2 s to framed viewers (via `send_control`-independent
-  path: the sshd module owns frame encoding; the registry calls
-  `v.send_heartbeat()` if present). Keep it simple: sshd runs its own heartbeat
-  task per framed session; the registry does not.
+- Heartbeat `H` every 2 s to display streams: `DisplaySession` owns it (the registry does not).
 - Metrics (names): `ttywall_viewers` (gauge), `ttywall_render_seconds`
   (histogram), `ttywall_tx_bytes_total{display}`, `ttywall_full_repaints_total{display}`.
 
-## 6. transport/sshd.py (owner: sshd agent)
+## 6. transport/sshd.py (optional pty viewer)
 
 ```python
-async def start_ssh_server(config: Config, registry: ViewerRegistry, store: Store) -> asyncssh.SSHAcceptor: ...
+async def start_ssh_server(config, registry, store, ctx: SshContext | None = None, host_key_file: str | None = None) -> asyncssh.SSHAcceptor: ...
+def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_keys table
 ```
 
-- Public-key auth only; key -> display id by comparing against
-  `config.displays[*].public_key` (the username in the SSH login is ignored for
-  identity; the matching key decides the display id). Password and
-  keyboard-interactive off. Host key from `config.host_key_file`; if unset,
-  generate an ephemeral ed25519 key and log a warning (dev only).
-- Always refused: shell without pty-mode-viewer, exec, SFTP/SCP, agent/X11/port
-  forwarding, any subsystem except `ttywall`.
-- pty mode: session with a pty request -> Viewer(`framed=False`), size from the
-  pty request, `term` -> `profile_for_term`, window-change -> `registry.resize`.
-  Keys: `q` quits, digits `1-9` select page, `n` next page, `a` acknowledges all;
-  everything else ignored. Output goes through `v.send`. On exit send
-  `detach_sequence` and `registry.remove`.
-- framed mode: subsystem `ttywall`, frames per section 4. First frame must be
-  `J` within 5 s, else close. `S` -> `registry.set_status`, `R` ->
-  `request_repaint`. Sends `H` every 2 s. `send_control` encodes `C` frames.
-- Non-blocking sends: if the transport write buffer exceeds a limit (256 kB)
-  drop the viewer (it will reconnect) rather than buffering unboundedly.
-- Tests use a real asyncssh client against `127.0.0.1` with keys under `.dev/`.
+- Started only when `server.ssh.listen` (or `TTYWALL_SSH_LISTEN`) is given; off by default. Public-key auth only; the key
+  must be in `viewer_keys` (`ttywall config viewer-key add|list|delete`). Registry ids are `viewer:<name>`; one session per
+  viewer name replaces the older. Host key: `server.ssh.host_key_file`, else `<data>/ssh_host_key` (made once, 0600).
+- Always refused: exec, SFTP/SCP, agent/X11/port forwarding, every subsystem (the old `ttywall` framed subsystem included),
+  shell without a pty.
+- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges.
+- Non-blocking sends: a write buffer over 256 kB drops the viewer.
+
+## 6a. transport/pairing.py, displayws.py, web/api_displays.py, web/tls.py, web/clientpack.py (M8)
+
+- `DisplayService` (table `displays`): `create/issue_key/authenticate/begin_rotation/confirm_rotation/revoke/set_enabled/rename/delete/
+  record_seen`; keys are `ttw_<8 hex>_<43 base64url>`, only their SHA-256 is stored; revoke sets `key_hash` NULL; rotation keeps
+  `prev_key_hash` valid up to 24 h until the client confirms with an `S` frame carrying `key_id`. Every change bumps
+  `meta.displays_revision`, which the app watches (with the settings revision) and applies by `reapply`. The display id is the lower-cased name.
+- `Pairing`: in-memory window (10 min) and requests (`XXXX-XXXX` codes), 6 starts/min per address, 10 pending at most.
+- `DisplayHub` / `DisplaySession`: one live session per display (a newer one replaces the older, close 4409); write queue with a 256 KiB
+  limit; `H` every 2 s; key re-checked against the database every 2 s; ends on `ctx.closing` (1001). Display ids in the viewer registry are the plain display id.
+  `DisplayHub.rekey(id, key)` sends `C {"rekey"}` and remembers the new key's (id, hash) in the session; the `S` frame that confirms it
+  switches the hash the session re-checks (else retiring the old key would close the session as revoked). `MaskGuard` sits in front of
+  aiohttp's frame reader (`install_mask_guard`, right after `prepare`): an unmasked client frame closes with 1002 (RFC 6455 5.1).
+- Routes: admin `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST/DELETE /displays/{id}/key`, `POST /displays/{id}/command`,
+  `GET /pairing/requests`, `POST /pairing/window`, `POST /pairing/requests/{id}/approve|deny`; device (`@public`) `POST /pair/start`,
+  `POST /pair/poll`, `GET /display/ws`; `@public_open` `GET /client/{install.sh,ttywall-tty,SHA256SUMS}`.
+- TLS: `ensure_certificate(data_dir, cert_file, key_file)` makes an ECDSA P-256 certificate (10 years) in `<data>/tls/` once;
+  `TlsMaterial.pin` is `sha256:<hex of DER>`. The listener is `server.https.listen` (default 8443, `""` disables). Displays over plain HTTP are
+  refused unless `general.allow_plaintext_displays` or a trusted proxy says `X-Forwarded-Proto: https`.
+- `clientpack.build_installer(client_dir, version)` fills `client/install/install.sh.in` (`@@FILE name@@`, `@@VERSION@@`); the client files
+  are found in `$TTYWALL_CLIENT_DIR`, else the repository `client/`, else `/app/client`.
 
 ## 7. control/http.py (owner: http agent)
 
 ```python
-async def start_http(config: Config, store: Store, registry: ViewerRegistry | None,
-                     metrics: Metrics) -> aiohttp.web.AppRunner: ...
+async def start_http(config, store, registry, metrics, *, ready=None, alive=None,
+                     web_ctx: ttywall.web.context.WebContext | None = None) -> aiohttp.web.AppRunner: ...
+def make_app(...same...) -> aiohttp.web.Application
 ```
 
-- `GET /livez` -> 200 `ok` while the core loops run (optional `alive` probe
-  callback; 503 with a reason otherwise). `GET /readyz` -> 200 once the config
-  is loaded and SSH listens (optional `ready` callback); source start-up never
-  holds readiness back (sources still in their startup grace are listed in
-  `/api/state` as `starting_sources`). `GET /metrics` -> `metrics.exposition()` as
-  `text/plain; version=0.0.4`. `GET /api/state` -> read-only JSON: `{version,
-  now, starting_sources, counts, muted_until, flashing_enabled, sources: [{id, state, last_ok,
-  age, items: n}], problems: [{key, source, title, severity, detail, since,
-  acked, synthetic}], displays: [{id, connected, size, page, screen_on}]}`.
-  No secrets, no config echo, no plugin raw config. Listen address from
-  `config.http_host/http_port`.
+- Unauthenticated, always: `GET /livez` (200 `ok` while the core loops run; 503 with a reason from the optional
+  `alive` callback), `GET /readyz` (200 once the config is loaded and SSH listens; sources in their startup grace
+  never hold it back), `GET /metrics` (`metrics.exposition()` as `text/plain; version=0.0.4`).
+- `build_state(config, store, registry)` is the document of `/api/v1/state` (`{version, now, starting_sources,
+  counts, muted_until, flashing_enabled, sources, problems, displays}`); no secrets, no config echo.
+- With `web_ctx` the web interface and `/api/v1` are mounted (section 12). Without it nothing else is served.
+  `GET /api/state` is an alias of `/api/v1/state` for one release and requires a sign-in or token.
+- Listen address from `config.http_host/http_port`. Request bodies are limited to 1 MiB.
 
 ## 8. control/mqtt.py (owner: mqtt agent)
 
@@ -365,3 +367,185 @@ class Scheduler:
   `ttywall_source_request_seconds{source}`. `verify: false` (option or entry key)
   logs a warning once. Do not close the session yourself.
 - Tests use `Context(id, config, publish=list.append, set_status=..., interval=...)`.
+
+### 10.1 Source plugins built in S1
+
+- `plugins/homeassistant.py` (`HomeAssistantPlugin`) and `plugins/kubernetes.py` (`KubernetesPlugin`); shared drawing
+  helpers (table, spark, bar, `ProblemsWidget`) in `plugins/_common.py` (built-ins only; imports only `plugin_api`).
+  Both are streams (`run`) with their own keep-alive (`ctx.set_status("fresh")` every half interval while healthy),
+  coalesced publishing (at most 4 snapshots/s) and a constructor `now=` clock for tests.
+- Facts layout read by their widgets: Home Assistant `entity/<entity_id>/<field>`, `weather/<id>/<daily|hourly>/<n>/<field>`,
+  `energy/<name>`; Kubernetes `node/<name>/<field>`, `nodes/*`, `pods/*`, `workloads/*`, `workload/<Kind>/<ns>/<name>/<field>`.
+- Kubernetes keeps at most three watches (nodes, pods, deployments) because `ctx.http()` allows 4 connections; other
+  kinds are listed every `poll_interval`. `ca_file` is passed to `ctx.http(ca_file=...)` (in-cluster CA, kubeconfig CA).
+  Kubeconfig `certificate-authority-data` is written to a private temporary file for the run. `kubeconfig` parsing imports
+  PyYAML lazily (already a dependency).
+- Plugin documentation and tooling: `docs/plugins.md`, `docs/plugins/<name>.md` (option tables generated from
+  `config_schema` by `scripts/plugin-check --write-docs`), `examples/plugin-template/`, `AGENTS.md`.
+- Test support: `tests/plugins/harness.py` (`Harness`, `check_golden`, `view_of`), fakes `tests/plugins/fakes/ha.py`
+  and `k8s.py` (record violations: any non-read request), fixtures `tests/plugins/fixtures/*.json` (synthetic).
+
+## 11. settings/ and plugin_api (M6)
+
+The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
+`tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
+
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 0))
+
+```python
+# The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
+#   API_VERSION, Plugin, Context, Snapshot, Item, Severity, AuthError, SourceView, Canvas, TermProfile, Column
+class Plugin:
+    api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
+                                # so a future major bump refuses old plugins instead of running them under a new contract.
+    name: str; title: str = ""; default_interval: float = 30.0
+    config_schema: Mapping       # JSON Schema of the instance's non-secret options (also the web form, M10)
+    secrets: Mapping[str, str]   # secret option name -> label. A secret given IN CLEAR in the config (e.g. "password: x")
+                                 # is refused: by the store on every write (ConfigError, nothing stored) and by the
+                                 # scheduler (source "failed", message names the option only).
+    widgets: Mapping[str, factory(options) -> Widget]
+    async def poll(ctx) -> Snapshot | collect(ctx) -> AsyncIterator[Snapshot] | run(ctx) -> None
+    async def test(ctx) -> str   # optional; NotImplementedError = no Test button
+class Context:
+    id: str; interval: float; logger: logging.Logger
+    config: Mapping              # read-only (MappingProxyType)
+    secret(name, *, required=False) -> str | None
+        # "<name>_file"/"<name>_env" of the instance first, else the encrypted store. Undecryptable stored value
+        # -> AuthError("secret 'x' needs re-entry") -> source auth_failed. Missing + required -> ConfigError -> failed.
+    value(name, default=None)    # non-secret option, literal or _file/_env
+    http(**options)              # shared aiohttp session of the source; never close it
+    publish(snapshot); set_status(state: SourceState | "fresh"|"stale"|"failed"|"auth_failed", error=None)
+# Loading: PluginRegistry.register refuses another major -> registry.refused[type] = reason (log + web UI, M7),
+#   registry.get(type) raises KeyError(reason); the source shows "failed", everything else runs.
+```
+
+### 11.2 Settings store (`ttywall.settings`, stdlib sqlite3, no ORM)
+
+```python
+SettingsStore.open(ProcessSettings(data_dir=...), env=None) -> SettingsStore   # data_dir None = in memory
+    # raises StoreUnusable (SchemaTooNew is a subclass; corrupt file, unwritable dir) / MasterKeyError: printable
+app.open_settings(config_path, data_dir) -> (store, Config)   # process settings -> store -> state.json -> bootstrap -> snapshot
+app.run(config, config_path, settings)
+
+# Revisions and change notification
+.revision                       # int; bumped by every committed configuration change (also by other processes)
+.on_change(cb(rev))             # same-process writers only, called synchronously in the WRITER's thread.
+                                # The server also polls .revision every 2 s (WATCH_INTERVAL), so a write from the
+                                # web (M7) or the CLI is applied through app.apply_config without extra wiring.
+.history(limit=20) -> [{revision, at, actor, summary}]   # snapshot column = export(placeholders=False), no secrets
+.audit(actor, action, target=None, address=None)          # trimmed to 90 days
+
+# Sections (one JSON row each): general, problems, mqtt, rules   (store.SECTIONS)
+#   adding one (M7 "auth", M12 "backup", ...) = add it to config.CONFIG_SCHEMA and store.SECTIONS.
+.get_section(name) -> (doc, origin) | None ; .sections()
+.set_section(name, doc, *, actor) -> rev ; .delete_section(name, *, actor) -> rev
+
+# Objects (one row each, doc in the bootstrap file's shape): kinds plugins, pages, display_configs
+#   (display_configs = YAML "displays" with SSH keys; transitional, dropped at M8 for the `displays` table)
+.list_objects(kind, *, only_enabled=False) -> [ObjectRow(kind, id, doc, origin, enabled, position, .locked)]
+.get_object(kind, id) -> ObjectRow | None
+.put_object(kind, id, doc, *, enabled=True, actor) -> rev ; .delete_object(kind, id, *, actor) -> rev
+.validate_section(name, doc) / .validate_object(kind, id, doc)   # static, for form pre-checks (raise ConfigError)
+
+# Every write: validate -> (in ONE write transaction) lock check -> write -> whole-configuration check
+# (build_snapshot) -> revision + history -> commit -> on_change. Errors: ConfigError (invalid; nothing written),
+# LockedError (origin "file": the web UI shows it greyed out, "managed by the configuration file"), KeyError (missing).
+
+# Origins: "file" objects come only from import_bootstrap (start + SIGHUP); they win over "ui" objects of the same id
+# (ImportReport.overridden, logged) and disappear when the file stops declaring them. "ui" objects are never
+# touched by the file. A missing/unreadable bootstrap file at start is an error (never wipes file objects).
+.import_bootstrap(data, *, actor="file") -> ImportReport(added, updated, removed, overridden, skipped)
+.import_document(data, *, replace=False, actor) -> ImportReport   # CLI/web import as "ui"; locked ones -> skipped
+.export(*, placeholders=True) -> dict   # bootstrap shape; each stored secret -> "<name>_file: /secrets/<owner>/<name>"
+.snapshot() -> Config                   # consistent read transaction; Config.revision, Config.secret_lookup(kind, owner)
+
+# Secrets (AES-256-GCM, random nonce, AAD = kind/owner/name). kind: plugins|pages|display_configs (owner = object id,
+# must exist) or settings (owner = a section name). Names: [A-Za-z0-9_]+. Values never in logs/API/history/export.
+.set_secret(kind, owner, name, value, *, actor) -> rev   # a change restarts that plugin instance (PluginConfig.secret_rev)
+.delete_secret(kind, owner, name, *, actor) -> rev       # KeyError if not set
+.get_secret(kind, owner, name) -> str | None             # runtime only; raises NeedsReentry. NEVER call it for an API answer
+.secret_info(kind=None, owner=None) -> [{"kind","owner","name","set": True,"updated","needs_reentry"}]  # what APIs show
+.secret_lookup(kind, owner) -> lookup(config, name)      # <name>_file / <name>_env win, then the stored value
+.rekey(new_box, *, drop_undecryptable=False) -> rev      # no CLI yet ("ttywall secrets rekey", 3.9)
+.plugin_secret_names(type) ; .use_plugin_registry(reg)   # the server passes its registry (incl. TTYWALL_PLUGIN_DIRS)
+.box.key_id / .box.source ("env"|"file"|"generated"|"memory")   # safe to show; never the key
+
+# Runtime state (was state.json): Store(runtime=settings) calls these on every ack/mute/display change.
+.runtime_read() -> dict | None ; .runtime_write(dict) ; .import_state_json(path) -> bool   # once; -> *.imported
+
+# Raw access for M7/M8 tables (created by migration 1, unused so far):
+#   users, identities, sessions, api_tokens, viewer_keys, displays, pairing (see settings/db.py for columns)
+.db.query(sql, params) / .db.one(...) / .db.execute(...)   # thread-safe (one connection behind an RLock)
+.db.transaction()   # BEGIN IMMEDIATE, re-entrant;  .db.read(): consistent multi-query read
+# Threading: every call is short and synchronous. Calling from the event loop is acceptable for single small
+# writes; a handler doing several, or anything heavy (backup), uses `await asyncio.to_thread(...)`.
+# Schema changes: append a step to db.MIGRATIONS (never edit a released one); a newer DB refuses to open.
+```
+
+### 11.3 Process settings (`settings/process.py`, never in the database or the web UI)
+
+```python
+process_settings(bootstrap_data, config_path, env=None, data_dir_flag=None) -> ProcessSettings(
+    data_dir,            # --data-dir, $TTYWALL_DATA_DIR, dir of server.state_file, /data if writable, else None (memory)
+    config_path, server, # the file's server: block (+ TTYWALL_HTTP_LISTEN)
+    plugin_dirs,         # plugin_dirs: + $TTYWALL_PLUGIN_DIRS
+    readonly,            # $TTYWALL_CONFIG_READONLY (to be enforced by the web interface, M7)
+    legacy_state_file,   # server.state_file (imported once)
+    https_listen,        # $TTYWALL_HTTPS_LISTEN else server.https.listen; None = unset, "" = disabled   (M8)
+    tls_cert_file, tls_key_file,   # $TTYWALL_TLS_CERT_FILE / _KEY_FILE                                     (M8)
+    trusted_proxies,     # $TTYWALL_TRUSTED_PROXIES (comma/space list) else server.trusted_proxies          (M7)
+    admin_password, admin_password_file,   # $TTYWALL_ADMIN_PASSWORD (repr hidden) / _FILE                  (M7)
+    ha_mode)             # $TTYWALL_HA_MODE auto|true|false                                                  (M9)
+# Master key: $TTYWALL_SECRET_KEY / $TTYWALL_SECRET_KEY_FILE (hex, base64 or a passphrase -> scrypt),
+#   else <data dir>/secret.key (0600, generated). ttywall.db is 0600 (WAL/SHM inherit it).
+```
+
+### 11.4 CLI
+
+`ttywall config [--data-dir D] get [path] | set path value|@file|- | delete path | import FILE [--replace] |
+export [--no-placeholders] | history | secret set|delete path name | secret list`. Paths: a section name or
+`plugins/<id>`, `pages/<id>`, `displays/<id>`. Secret values come from stdin, `--from-env VAR` or `--from-file F`,
+never argv, and are never printed (a note says when a `*_file`/`*_env` key shadows the stored value). Exit codes:
+0 ok, 1 not found, 2 invalid input / unusable store, 3 locked by the configuration file.
+
+## 12. web/ (M7): web interface, authentication, `/api/v1`
+
+Package `ttywall.web`, mounted by `control.http.make_app(web_ctx=...)` through `web.app.mount_web(app, ctx)`.
+`app.run` builds the `WebContext` (settings store, `AuthService`, controller, live config getter, viewer registry,
+plugin registry) and runs `AuthService.bootstrap()` before anything listens.
+
+| Module | Content |
+|---|---|
+| `passwords.py` | scrypt (N=2^15, r=8, p=1, 16-byte salt) as `scrypt$N$r$p$salt$hash`; `hash_password`, `verify_password` (constant time, same work for an unknown user), `needs_rehash`; minimum length 10 |
+| `auth.py` | `AuthService` (first run, login, sessions, tokens, throttle, `client_ip`, `prefix`, `is_https`), decorators, middlewares, `ApiError`, `read_json`, `Principal`, `PRINCIPAL` request key |
+| `context.py` | `WebContext`, keys `CTX`/`JINJA`, `visible()` (control characters -> visible symbols, ESC -> U+241B), `redact()` (documents shown by read-only views) |
+| `api_auth.py` | `/auth/methods`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/password` |
+| `api_status.py` | `/state`, `/problems`, `/problems/ack`, `/mute` (POST, DELETE), `/events` (SSE) |
+| `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info`. M10 adds writes here |
+| `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings`, `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+
+**Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
+Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
+the first-run default password is unchanged: use it for `/pair/start`, `/pair/poll`, `/display/ws`, which then do
+their own authentication) or `@public_open` (sign-in itself). `request[PRINCIPAL]` is the `Principal` (`name`, `role`,
+`scopes`, `kind` session|token, `actor` for audit). Roles: admin = read+control+admin, viewer = read+control. API tokens
+(`ttwa_...`, SHA-256 in `api_tokens`, scope read|control|admin) work as `Authorization: Bearer`; their creation API is M13.
+The middleware enforces, before the handler: sign-in (401), forced password change (403 `password_change_required`),
+scope (403 `forbidden`), and for POST/PUT/PATCH/DELETE: cross-site check (`Sec-Fetch-Site`, else `Origin` vs host; 403
+`cross_site`) and, for cookie sessions, the `X-CSRF-Token` header (403 `csrf`). Bearer-token requests carry no cookie and
+skip only the CSRF token. Errors are `{"error": {"code", "message"}}`. Write JSON-only handlers with
+`body = await read_json(request)` (415/400 on anything else) and audit with `ctx.settings.audit(p.actor, action, target,
+ctx.auth.client_ip(request))`. Pages are one level below the root and use only relative URLs (path prefix, ingress).
+`ctx.readonly` is `TTYWALL_CONFIG_READONLY`; write routes (M10) answer 409 `managed_by_file` for it and for `locked` objects.
+
+**First run (14.2).** `AuthService.bootstrap()`: no user -> `admin` (password from `TTYWALL_ADMIN_PASSWORD[_FILE]`, else
+`admin` with `must_change` and the `meta.default_admin_pending` row). While pending (`auth.setup_pending`): the login page
+and `/auth/methods` show the default, the session can only change its password, tokens are refused, `@public` routes answer
+403, and every start logs a warning. A password change deletes all sessions of the user and issues a fresh one.
+Sessions: `sessions.id_hash` = SHA-256 of the cookie value, idle 7 d, absolute 30 d (`AuthService.idle_timeout`,
+`absolute_timeout`; not yet a stored setting); the CSRF token is derived from the session id (never stored).
+Throttle: per user name and per address, delay 2^(n-3) s up to 30 s, answered 429 `throttled` + `Retry-After`; an attempt is counted before its (off-loop) scrypt check so parallel guesses are throttled too, and at most `HASH_CONCURRENCY` (2) scrypt calls run at once.
+Long-lived handlers (`/events`, M8's display WebSocket) must end when `ctx.closing` (an `asyncio.Event`, set by `app.on_shutdown`) is set, else a server stop waits `shutdown_timeout` (5 s in `start_http`) for each; `/events` also re-checks the principal each round and ends on logout, password change, revoke or expiry.
+Trusted proxies (`ProcessSettings.trusted_proxies`) decide whether `X-Forwarded-For/-Proto/-Host/-Prefix` and
+`X-Ingress-Path` are believed.

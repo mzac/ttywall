@@ -23,11 +23,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.config import parse_duration
-from ttywall.core.severity import Severity
-from ttywall.core.state import Item, Snapshot, SourceView
-from ttywall.plugins.base import AuthError, Context, Plugin
-from ttywall.render.cells import Canvas
-from ttywall.render.term import TermProfile
+from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
+                                SourceView, TermProfile)
 
 # private colour table (ANSI order); shared names live in render/widgets.py
 _SEV_FG = {
@@ -213,6 +210,7 @@ class ItemsWidget:
 
 
 class SelfTestPlugin(Plugin):
+    api = 1
     name = "selftest"
     default_interval = 5.0
     config_schema = {

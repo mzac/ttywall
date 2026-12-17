@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Run pi/ttywall-tty against a server on a pty and exercise stop/start/pause.
+"""Run client/ttywall-tty against the compose server on a pty and exercise stop/pause recovery.
 
-Writes everything under .dev/run/. Prints a timeline of events.
+Pair the client once first (state under .dev/run/client): approve its code on the Displays page. Writes everything under
+.dev/run/. Prints a timeline of events. Usage: scripts/picheck.py [stop] [pause]
 """
 import fcntl, os, pty, re, select, struct, subprocess, sys, termios, time
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 os.chdir(ROOT)
+os.makedirs(".dev/run/client", exist_ok=True)
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 tty = os.ttyname(slave)
-log = open(".dev/run/pi-client.log", "wb")
+log = open(".dev/run/client.log", "wb")
 proc = subprocess.Popen(
-    [sys.executable, "pi/ttywall-tty", "--host", "127.0.0.1", "--port", "2222", "--user", "desk-1",
-     "--key", ".dev/desk1_key", "--known-hosts", ".dev/run/pi_known_hosts", "--display-id", "desk-1",
-     "--tty", tty, "--blank-method", "black", "--term", "xterm-256color"],
+    [sys.executable, "client/ttywall-tty", "--server", os.environ.get("URL", "https://127.0.0.1:18443"),
+     "--state-dir", ".dev/run/client", "--name", "desk-1", "--tty", tty, "--blank-method", "black",
+     "--term", "xterm-256color"],
     stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 buf = bytearray(); t0 = time.time()
 def pump(secs=0.2):
@@ -34,7 +36,7 @@ def wait_for(pat, timeout, since=0):
 def dc(*a): return subprocess.run(["docker", "compose", *a], capture_output=True, text=True)
 
 steps = sys.argv[1:] or ["stop", "pause"]
-r = wait_for(rb"TTYWALL", 20); ev(f"first frame (TTYWALL header) after {r}s" if r else "NO FRAMES")
+r = wait_for(rb"TTYWALL", 60); ev(f"first frame (TTYWALL header) after {r}s" if r else "NO FRAMES (not paired yet? see the code on the pty / Displays page)")
 ev(f"bytes so far {len(buf)}")
 for step in steps:
     mark = len(buf)
@@ -48,10 +50,4 @@ for step in steps:
         r = wait_for(rb"D I S C O N N E C T E D", 20, mark); ev(f"DISCONNECTED drawn after {r}s" if r else "DISCONNECTED NOT drawn in 20s")
         mark = len(buf); dc("unpause", "ttywall"); ev("docker compose unpause ttywall")
         r = wait_for(rb"TTYWALL ", 30, mark); ev(f"recovered after {r}s" if r else "NOT recovered in 30s")
-    elif step.startswith("wait"):
-        n = float(step[4:]); pump(n); ev(f"waited {n}s, bytes {len(buf)}")
-    elif step.startswith("sh:"):
-        rr = subprocess.run(step[3:], shell=True, capture_output=True, text=True); ev(f"ran {step[3:]!r}: {rr.stdout.strip()[:300]}")
-        pump(2); ev(f"bytes now {len(buf)}")
-open(".dev/run/pi-tty.bin", "wb").write(bytes(buf))
-proc.terminate(); proc.wait(timeout=10)
+proc.terminate()

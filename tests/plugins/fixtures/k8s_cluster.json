@@ -1,0 +1,1539 @@
+{
+ "nodes": [
+  {
+   "metadata": {
+    "name": "node1",
+    "uid": "00000000-0000-0000-0000-277141217498",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "labels": {
+     "node-role.kubernetes.io/control-plane": "",
+     "kubernetes.io/hostname": "node1"
+    },
+    "annotations": {
+     "node.alpha.kubernetes.io/ttl": "0"
+    }
+   },
+   "spec": {
+    "podCIDR": "10.244.0.0/24"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "MemoryPressure",
+      "status": "False"
+     },
+     {
+      "type": "DiskPressure",
+      "status": "False"
+     },
+     {
+      "type": "PIDPressure",
+      "status": "False"
+     },
+     {
+      "type": "Ready",
+      "status": "True",
+      "reason": "KubeletReady",
+      "lastTransitionTime": "2098-12-01T00:10:00Z"
+     }
+    ],
+    "nodeInfo": {
+     "kubeletVersion": "v1.99.0",
+     "osImage": "Synthetic OS"
+    },
+    "images": [
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "node2",
+    "uid": "00000000-0000-0000-0000-533533401763",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "labels": {
+     "node-role.kubernetes.io/worker": "",
+     "kubernetes.io/hostname": "node2"
+    },
+    "annotations": {
+     "node.alpha.kubernetes.io/ttl": "0"
+    }
+   },
+   "spec": {
+    "podCIDR": "10.244.0.0/24"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "MemoryPressure",
+      "status": "False"
+     },
+     {
+      "type": "DiskPressure",
+      "status": "False"
+     },
+     {
+      "type": "PIDPressure",
+      "status": "False"
+     },
+     {
+      "type": "Ready",
+      "status": "True",
+      "reason": "KubeletReady",
+      "lastTransitionTime": "2098-12-01T00:10:00Z"
+     }
+    ],
+    "nodeInfo": {
+     "kubeletVersion": "v1.99.0",
+     "osImage": "Synthetic OS"
+    },
+    "images": [
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "node3",
+    "uid": "00000000-0000-0000-0000-370530345928",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "labels": {
+     "node-role.kubernetes.io/worker": "",
+     "kubernetes.io/hostname": "node3"
+    },
+    "annotations": {
+     "node.alpha.kubernetes.io/ttl": "0"
+    }
+   },
+   "spec": {
+    "podCIDR": "10.244.0.0/24"
+   },
+   "status": {
+    "conditions": [
+     {
+      "type": "MemoryPressure",
+      "status": "False"
+     },
+     {
+      "type": "DiskPressure",
+      "status": "False"
+     },
+     {
+      "type": "PIDPressure",
+      "status": "False"
+     },
+     {
+      "type": "Ready",
+      "status": "True",
+      "reason": "KubeletReady",
+      "lastTransitionTime": "2098-12-01T00:10:00Z"
+     }
+    ],
+    "nodeInfo": {
+     "kubeletVersion": "v1.99.0",
+     "osImage": "Synthetic OS"
+    },
+    "images": [
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     },
+     {
+      "names": [
+       "registry.example.com/app:1"
+      ],
+      "sizeBytes": 1
+     }
+    ]
+   }
+  }
+ ],
+ "pods": [
+  {
+   "metadata": {
+    "name": "web-7d9f-abcde",
+    "uid": "00000000-0000-0000-0000-415106525282",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps",
+    "ownerReferences": [
+     {
+      "kind": "ReplicaSet",
+      "name": "web-7d9f"
+     }
+    ]
+   },
+   "spec": {
+    "nodeName": "node2",
+    "containers": [
+     {
+      "name": "app",
+      "image": "registry.example.com/app:1",
+      "env": [
+       {
+        "name": "X",
+        "value": "synthetic"
+       }
+      ]
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running",
+    "conditions": [
+     {
+      "type": "PodScheduled",
+      "status": "True",
+      "lastTransitionTime": "2098-12-01T00:00:00Z"
+     }
+    ],
+    "containerStatuses": [
+     {
+      "name": "app",
+      "ready": true,
+      "restartCount": 0,
+      "state": {
+       "running": {
+        "startedAt": "2098-12-01T00:00:00Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "web-7d9f-fghij",
+    "uid": "00000000-0000-0000-0000-151981447036",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps",
+    "ownerReferences": [
+     {
+      "kind": "ReplicaSet",
+      "name": "web-7d9f"
+     }
+    ]
+   },
+   "spec": {
+    "nodeName": "node3",
+    "containers": [
+     {
+      "name": "app",
+      "image": "registry.example.com/app:1",
+      "env": [
+       {
+        "name": "X",
+        "value": "synthetic"
+       }
+      ]
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running",
+    "conditions": [
+     {
+      "type": "PodScheduled",
+      "status": "True",
+      "lastTransitionTime": "2098-12-01T00:00:00Z"
+     }
+    ],
+    "containerStatuses": [
+     {
+      "name": "app",
+      "ready": true,
+      "restartCount": 0,
+      "state": {
+       "running": {
+        "startedAt": "2098-12-01T00:00:00Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "db-0",
+    "uid": "00000000-0000-0000-0000-727069928058",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps",
+    "ownerReferences": [
+     {
+      "kind": "StatefulSet",
+      "name": "db"
+     }
+    ]
+   },
+   "spec": {
+    "nodeName": "node3",
+    "containers": [
+     {
+      "name": "app",
+      "image": "registry.example.com/app:1",
+      "env": [
+       {
+        "name": "X",
+        "value": "synthetic"
+       }
+      ]
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running",
+    "conditions": [
+     {
+      "type": "PodScheduled",
+      "status": "True",
+      "lastTransitionTime": "2098-12-01T00:00:00Z"
+     }
+    ],
+    "containerStatuses": [
+     {
+      "name": "app",
+      "ready": true,
+      "restartCount": 0,
+      "state": {
+       "running": {
+        "startedAt": "2098-12-01T00:00:00Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "coredns-1",
+    "uid": "00000000-0000-0000-0000-663634876409",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "kube-system",
+    "ownerReferences": []
+   },
+   "spec": {
+    "nodeName": "node1",
+    "containers": [
+     {
+      "name": "app",
+      "image": "registry.example.com/app:1",
+      "env": [
+       {
+        "name": "X",
+        "value": "synthetic"
+       }
+      ]
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running",
+    "conditions": [
+     {
+      "type": "PodScheduled",
+      "status": "True",
+      "lastTransitionTime": "2098-12-01T00:00:00Z"
+     }
+    ],
+    "containerStatuses": [
+     {
+      "name": "app",
+      "ready": true,
+      "restartCount": 0,
+      "state": {
+       "running": {
+        "startedAt": "2098-12-01T00:00:00Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "backup-1-xyz",
+    "uid": "00000000-0000-0000-0000-728439702039",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps",
+    "ownerReferences": [
+     {
+      "kind": "Job",
+      "name": "backup-1"
+     }
+    ]
+   },
+   "spec": {
+    "nodeName": "node2",
+    "containers": [
+     {
+      "name": "app",
+      "image": "registry.example.com/app:1",
+      "env": [
+       {
+        "name": "X",
+        "value": "synthetic"
+       }
+      ]
+     }
+    ]
+   },
+   "status": {
+    "phase": "Succeeded",
+    "conditions": [
+     {
+      "type": "PodScheduled",
+      "status": "True",
+      "lastTransitionTime": "2098-12-01T00:00:00Z"
+     }
+    ],
+    "containerStatuses": [
+     {
+      "name": "app",
+      "ready": true,
+      "restartCount": 0,
+      "state": {
+       "running": {
+        "startedAt": "2098-12-01T00:00:00Z"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "events": [],
+ "pvcs": [
+  {
+   "metadata": {
+    "name": "data-db-0",
+    "uid": "00000000-0000-0000-0000-617789323960",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps"
+   },
+   "status": {
+    "phase": "Bound"
+   }
+  }
+ ],
+ "deployments": [
+  {
+   "metadata": {
+    "name": "web",
+    "uid": "00000000-0000-0000-0000-775917499924",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps"
+   },
+   "spec": {
+    "replicas": 2
+   },
+   "status": {
+    "replicas": 2,
+    "readyReplicas": 2,
+    "availableReplicas": 2,
+    "conditions": [
+     {
+      "type": "Available",
+      "status": "True",
+      "lastTransitionTime": "2099-01-01T11:30:00Z"
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "coredns",
+    "uid": "00000000-0000-0000-0000-249010148594",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "kube-system"
+   },
+   "spec": {
+    "replicas": 1
+   },
+   "status": {
+    "replicas": 1,
+    "readyReplicas": 1,
+    "availableReplicas": 1,
+    "conditions": [
+     {
+      "type": "Available",
+      "status": "True",
+      "lastTransitionTime": "2099-01-01T11:30:00Z"
+     }
+    ]
+   }
+  }
+ ],
+ "statefulsets": [
+  {
+   "metadata": {
+    "name": "db",
+    "uid": "00000000-0000-0000-0000-436092551464",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps"
+   },
+   "spec": {
+    "replicas": 1
+   },
+   "status": {
+    "replicas": 1,
+    "readyReplicas": 1
+   }
+  }
+ ],
+ "daemonsets": [
+  {
+   "metadata": {
+    "name": "agent",
+    "uid": "00000000-0000-0000-0000-486972120927",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "kube-system"
+   },
+   "status": {
+    "desiredNumberScheduled": 3,
+    "numberReady": 3,
+    "numberUnavailable": 0
+   }
+  }
+ ],
+ "jobs": [
+  {
+   "metadata": {
+    "name": "backup-1",
+    "uid": "00000000-0000-0000-0000-628424863410",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps",
+    "ownerReferences": [
+     {
+      "kind": "CronJob",
+      "name": "backup"
+     }
+    ]
+   },
+   "status": {
+    "succeeded": 1,
+    "conditions": [
+     {
+      "type": "Complete",
+      "status": "True"
+     }
+    ]
+   }
+  }
+ ],
+ "cronjobs": [
+  {
+   "metadata": {
+    "name": "backup",
+    "uid": "00000000-0000-0000-0000-969951641115",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps"
+   },
+   "spec": {
+    "schedule": "0 3 * * *",
+    "suspend": false
+   },
+   "status": {
+    "lastScheduleTime": "2099-01-01T03:00:00Z",
+    "lastSuccessfulTime": "2099-01-01T03:01:00Z"
+   }
+  }
+ ],
+ "pdbs": [
+  {
+   "metadata": {
+    "name": "web",
+    "uid": "00000000-0000-0000-0000-775917499924",
+    "resourceVersion": "100",
+    "creationTimestamp": "2098-12-01T00:00:00Z",
+    "managedFields": [
+     {
+      "manager": "x"
+     }
+    ],
+    "namespace": "apps"
+   },
+   "status": {
+    "currentHealthy": 2,
+    "desiredHealthy": 1,
+    "expectedPods": 2
+   }
+  }
+ ]
+}

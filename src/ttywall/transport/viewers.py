@@ -1,6 +1,7 @@
 """Viewer registry and the render loop.
 
-A ``Viewer`` is one attached terminal (an SSH pty session or a framed client).
+A ``Viewer`` is one attached terminal (a display's WebSocket stream, or an SSH pty viewer whose id is
+``viewer:<key name>``).
 The registry owns the per-viewer page/screen state and one render task that
 re-renders every viewer when the store changes (coalesced to at most 10 passes
 per second) and at least once per second: the header clock shows seconds, so
@@ -122,7 +123,7 @@ class ViewerRegistry:
         self.max_viewers = config.max_viewers
         touched: list[str] = []
         for v in list(self._viewers.values()):
-            if v.display_id not in config.displays:
+            if v.display_id not in config.displays and not v.display_id.startswith("viewer:"):
                 self.remove(v)
                 self._m_conn.remove(display=v.display_id)
                 touched.append(v.display_id)

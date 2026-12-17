@@ -1,0 +1,199 @@
+"""The generated installer, run without root against a copy of the file tree (--root)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ttywall.web.clientpack import build_installer
+
+REPO = Path(__file__).resolve().parents[2]
+PIN = "sha256:" + "a" * 64
+SERVER = "https://192.0.2.10:8443"
+COMMON = ["--no-pair", "--no-packages", "--yes", "--server", SERVER, "--pin", PIN]
+
+
+@pytest.fixture(scope="session")
+def script(tmp_path_factory):
+    p = REPO / ".dev" / "tmp" / "install-under-test.sh"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(build_installer(REPO / "client"))
+    return p
+
+
+def make_root(base: Path, pi: bool = True) -> Path:
+    r = base / "root"
+    (r / "etc/default").mkdir(parents=True)
+    (r / "etc/os-release").write_text("ID=debian\nID_LIKE=debian\n")
+    (r / "etc/fstab").write_text("# static\nUUID=x / ext4 defaults 0 1\nUUID=y /data ext4 defaults 0 2\n")
+    (r / "etc/default/console-setup").write_text('FONTFACE="Fixed"\nFONTSIZE="8x16"\n')
+    if pi:
+        (r / "boot/firmware").mkdir(parents=True)
+        (r / "boot/firmware/cmdline.txt").write_text("console=serial0,115200 console=tty1 root=PARTUUID=x rootfstype=ext4 rootwait\n")
+        (r / "boot/firmware/config.txt").write_text("[all]\ndtparam=audio=on\n")
+    else:
+        (r / "etc/default/grub").write_text('GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n')
+    return r
+
+
+def sh(script, root, *args, check=True, env=None):
+    e = dict(os.environ, TMPDIR=str(REPO / ".dev" / "tmp"))
+    e.update(env or {})
+    (REPO / ".dev" / "tmp").mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["sh", str(script), "--root", str(root), *args], capture_output=True, text=True, env=e, timeout=60)
+    if check:
+        assert r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+def snapshot(root: Path) -> dict[str, str]:
+    out = {}
+    for p in sorted(root.rglob("*")):
+        rel = str(p.relative_to(root))
+        if p.is_symlink():
+            out[rel] = "-> " + os.readlink(p)
+        elif p.is_file():
+            out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+        else:
+            out[rel] = "dir"
+    return out
+
+
+def test_script_is_valid_posix_sh_and_self_contained(script):
+    for shell in ("sh", "dash"):
+        if shutil.which(shell):
+            assert subprocess.run([shell, "-n", str(script)]).returncode == 0
+    text = script.read_text()
+    assert "@@" not in text.replace("@@", "", 0) or "@@FILE" not in text and "@@VERSION" not in text
+    assert (REPO / "client" / "ttywall-tty").read_text().rstrip("\n") in text  # the client is embedded
+    assert text.rstrip("\n").endswith('ttywall_install_main "$@"')  # nothing runs before the last line
+    assert "bash" not in text.splitlines()[0]
+
+
+def test_served_installer_equals_generated_one(script):
+    from ttywall.web.clientpack import ClientPack
+
+    served = ClientPack(REPO / "client").files()["install.sh"]
+    assert hashlib.sha256(served[0] if isinstance(served, tuple) else served).hexdigest() == hashlib.sha256(script.read_bytes()).hexdigest()
+
+
+def test_usage_errors_exit_2(script, tmp_path):
+    r = make_root(tmp_path)
+    assert sh(script, r, "--non-interactive", "--no-packages", check=False).returncode == 2  # no --server
+    assert sh(script, r, "--server", "ftp://x", check=False).returncode == 2
+    assert sh(script, r, "--server", SERVER, "--pin", "sha256:12", check=False).returncode == 2
+    assert sh(script, r, "--server", "http://192.0.2.10:8080", check=False).returncode == 2  # plain http needs a switch
+    assert sh(script, r, "--bogus", check=False).returncode == 2
+    k = sh(script, r, "--key", "ttw_secret", check=False)
+    assert k.returncode == 2 and "ttw_secret" not in k.stdout + k.stderr
+    assert sh(script, r, "--server", SERVER, "--key-file", str(tmp_path / "nope"), check=False).returncode == 2
+    assert sh(script, r, "--upgrade", check=False).returncode == 2  # nothing installed
+    assert snapshot(r) == snapshot(make_root(tmp_path / "again"))  # failures changed nothing
+
+
+def test_unsupported_system_exit_3(script, tmp_path):
+    r = tmp_path / "root"
+    (r / "etc").mkdir(parents=True)
+    (r / "etc/os-release").write_text("ID=alpine\n")
+    res = sh(script, r, *COMMON, check=False)
+    assert res.returncode == 3 and "By hand" in res.stderr
+
+
+def test_dry_run_changes_nothing(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    res = sh(script, r, *COMMON, "--dry-run")
+    assert snapshot(r) == before
+    assert "would write" in res.stdout and "dry run" in res.stdout
+
+
+def test_install_idempotent_and_uninstall_restores_every_byte(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    res = sh(script, r, *COMMON)
+    assert "reboot" in res.stdout.lower()
+    after = snapshot(r)
+    assert after != before
+    # the pieces
+    assert (r / "usr/local/bin/ttywall-tty").read_bytes() == (REPO / "client" / "ttywall-tty").read_bytes()
+    assert os.access(r / "usr/local/bin/ttywall-tty", os.X_OK)
+    conf = (r / "etc/ttywall/client.conf").read_text()
+    assert f"server = {SERVER}" in conf and f"pin = {PIN}" in conf
+    assert os.readlink(r / "etc/systemd/system/getty@tty1.service") == "/dev/null"
+    unit = (r / "etc/systemd/system/ttywall-display.service").read_text()
+    assert "ExecStart=/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf" in unit
+    cmd = (r / "boot/firmware/cmdline.txt").read_text()
+    assert cmd.count("\n") == 1 and "console=tty3" in cmd and "console=tty1" not in cmd
+    for arg in ("quiet", "loglevel=3", "consoleblank=0", "vt.global_cursor_default=0"):
+        assert arg in cmd.split()
+    assert "FONTFACE=\"Terminus\"" in (r / "etc/default/console-setup").read_text()
+    fstab = (r / "etc/fstab").read_text()
+    assert "# static" in fstab and "UUID=x / ext4 defaults,noatime 0 1" in fstab and "UUID=y /data ext4 defaults 0 2" in fstab
+    assert (r / "etc/systemd/journald.conf.d/ttywall.conf").read_text().strip().endswith("Storage=volatile")
+    assert (r / "var/lib/ttywall/install-manifest").exists()
+    assert oct((r / "var/lib/ttywall").stat().st_mode & 0o777) == "0o700"
+
+    # a second run changes nothing at all
+    res2 = sh(script, r, *COMMON)
+    assert snapshot(r) == after
+    assert "wrote" not in res2.stdout
+
+    # status changes nothing and reports what is there
+    st = sh(script, r, "--status")
+    assert snapshot(r) == after and "installed client" in st.stdout and SERVER in st.stdout and "not paired" in st.stdout
+
+    # uninstall: kernel arguments, getty, fstab, font byte for byte; configuration kept without --purge
+    sh(script, r, "--uninstall")
+    assert (r / "boot/firmware/cmdline.txt").read_text() == "console=serial0,115200 console=tty1 root=PARTUUID=x rootfstype=ext4 rootwait\n"
+    assert not os.path.lexists(r / "etc/systemd/system/getty@tty1.service")
+    assert not (r / "usr/local/bin/ttywall-tty").exists()
+    assert (r / "etc/ttywall/client.conf").exists()
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+    assert sh(script, r, "--uninstall").stdout.startswith("Nothing is installed")
+
+
+def test_upgrade_keeps_configuration(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    conf = r / "etc/ttywall/client.conf"
+    conf.write_text(conf.read_text() + "dim_after = 60\n")
+    (r / "usr/local/bin/ttywall-tty").write_text("old\n")
+    sh(script, r, "--upgrade", "--no-packages", "--yes", "--no-pair")
+    assert (r / "usr/local/bin/ttywall-tty").read_bytes() == (REPO / "client" / "ttywall-tty").read_bytes()
+    assert "dim_after = 60" in conf.read_text() and PIN in conf.read_text()
+
+
+def test_grub_machine(script, tmp_path):
+    r = make_root(tmp_path, pi=False)
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    drop = (r / "etc/default/grub.d/ttywall.cfg").read_text()
+    assert "quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0" in drop
+    assert (r / "etc/default/grub").read_text() == 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n'  # the distribution's file is untouched
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+def test_user_modified_file_is_not_overwritten_on_uninstall(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    cmd = r / "boot/firmware/cmdline.txt"
+    cmd.write_text(cmd.read_text().strip() + " mine=1\n")
+    res = sh(script, r, "--uninstall", "--purge")
+    assert "mine=1" in cmd.read_text() and "was changed after the installation" in res.stderr
+
+
+def test_key_is_read_from_a_file_only(script, tmp_path):
+    r = make_root(tmp_path)
+    keyfile = tmp_path / "k"
+    keyfile.write_text("ttw_" + "0" * 8 + "_" + "A" * 43 + "\n")
+    res = sh(script, r, "--server", SERVER, "--pin", PIN, "--no-packages", "--yes", "--key-file", str(keyfile), "--no-start")
+    assert "A" * 43 not in res.stdout + res.stderr
+    creds = r / "var/lib/ttywall/credentials.json"
+    assert creds.exists() and oct(creds.stat().st_mode & 0o777) == "0o600"

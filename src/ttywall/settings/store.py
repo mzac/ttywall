@@ -1,0 +1,631 @@
+"""The settings store: configuration objects with origin ``file`` | ``ui``, encrypted
+secrets, runtime state, revisions. Public API for the other milestones.
+
+Objects are validated JSON documents in the bootstrap file's shape. An object whose
+origin is ``file`` is locked: only ``import_bootstrap`` may change or delete it, and
+the file always wins over a ``ui`` object of the same id (reported, not silent).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+from ttywall.config import Config, ConfigError, get_secret, validate_dict
+from ttywall.settings.db import Database
+from ttywall.settings.process import ProcessSettings
+from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
+
+log = logging.getLogger(__name__)
+
+HISTORY_KEEP = 20
+DB_FILE = "ttywall.db"
+
+# bootstrap top-level key -> storage. Sections are one JSON row each.
+SECTIONS = ("general", "problems", "mqtt", "rules")
+# kind -> table. 'plugins' is a list in the file, the others are mappings id -> doc.
+OBJECT_KINDS = ("plugins", "pages", "display_configs")
+FILE_KEY = {"plugins": "plugins", "pages": "pages", "display_configs": "displays"}
+
+
+class LockedError(Exception):
+    """The object is managed by the configuration file and cannot be changed here."""
+
+
+def _dumps(doc: Any) -> str:
+    return json.dumps(doc, sort_keys=True, default=str, separators=(",", ":"))
+
+
+def _norm(doc: Any) -> Any:
+    """The document as it will read back from the database (YAML dates, int keys,
+    tuples become JSON types), so comparisons do not see phantom changes."""
+    return json.loads(_dumps(doc))
+
+
+@dataclass
+class ObjectRow:
+    kind: str
+    id: str
+    doc: Any
+    origin: str
+    enabled: bool = True
+    position: int = 0
+
+    @property
+    def locked(self) -> bool:
+        return self.origin == "file"
+
+
+@dataclass
+class ImportReport:
+    added: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    overridden: list[str] = field(default_factory=list)  # a ui object the file took over (file wins)
+    skipped: list[str] = field(default_factory=list)  # (non-file import) locked objects left alone
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.added or self.updated or self.removed or self.overridden)
+
+
+class SettingsStore:
+    def __init__(self, db: Database, box: SecretBox, process: ProcessSettings | None = None) -> None:
+        self.db = db
+        self.box = box
+        self.process = process or ProcessSettings()
+        self._listeners: list[Callable[[int], None]] = []
+        # plugin type -> names of its secret options; the server sets its full
+        # registry (``use_plugin_registry``), otherwise built-ins + entry points.
+        self._plugin_registry: Any = None
+
+    # ---- open / close --------------------------------------------------------------
+
+    @classmethod
+    def open(cls, process: ProcessSettings | None = None, env: Mapping[str, str] | None = None) -> "SettingsStore":
+        """Open (and migrate) ``<data_dir>/ttywall.db``; no data dir = in-memory.
+        Raises ``SchemaTooNew`` / ``MasterKeyError`` with printable messages."""
+        process = process or ProcessSettings()
+        dd = process.data_dir
+        if dd is None:
+            log.warning("no data directory: settings are kept in memory only (set TTYWALL_DATA_DIR)")
+        box = SecretBox.load(dd, env)
+        db = Database(os.path.join(dd, DB_FILE) if dd else None)
+        st = cls(db, box, process)
+        st._init_meta()
+        return st
+
+    def close(self) -> None:
+        self.db.close()
+
+    def _init_meta(self) -> None:
+        with self.db.transaction() as c:
+            c.execute("INSERT OR IGNORE INTO meta VALUES ('instance_id', ?)", (os.urandom(8).hex(),))
+            c.execute("INSERT OR IGNORE INTO meta VALUES ('created', ?)", (str(time.time()),))
+            c.execute("INSERT OR IGNORE INTO meta VALUES ('config_revision', '0')")
+
+    def meta(self, key: str) -> str | None:
+        r = self.db.one("SELECT value FROM meta WHERE key=?", (key,))
+        return r["value"] if r else None
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (key, value))
+
+    @property
+    def revision(self) -> int:
+        """Configuration revision; another process (the CLI) bumping it is how a
+        running server notices a change."""
+        return int(self.meta("config_revision") or 0)
+
+    @property
+    def displays_revision(self) -> int:
+        """Bumped by every change of the paired-displays table (which has no configuration history)."""
+        return int(self.meta("displays_revision") or 0)
+
+    def on_change(self, cb: Callable[[int], None]) -> None:
+        """``cb(revision)`` after every committed configuration change made through
+        this store object (not by another process: compare ``revision`` for that).
+        Called synchronously in the writer's thread: an asyncio user must hop back
+        with ``loop.call_soon_threadsafe`` if it writes from a worker thread."""
+        self._listeners.append(cb)
+
+    def use_plugin_registry(self, registry: Any) -> None:
+        self._plugin_registry = registry
+
+    def plugin_secret_names(self, type_name: str) -> list[str]:
+        """Secret option names of a plugin type ([] when the type is unknown)."""
+        reg = self._plugin_registry
+        if reg is None:
+            from ttywall.plugins.base import PluginRegistry
+
+            reg = PluginRegistry()
+            reg.load_builtins()
+            reg.load_entry_points()
+            self._plugin_registry = reg
+        try:
+            return list(reg.get(type_name).secrets)
+        except KeyError:
+            return []
+
+    def _committed(self, summary: str, actor: str) -> int:
+        """Inside the transaction: bump the revision and record history."""
+        rev = self.revision + 1
+        self._set_meta("config_revision", str(rev))
+        self.db.execute(
+            "INSERT INTO history (revision, at, actor, summary, snapshot) VALUES (?,?,?,?,?)",
+            (rev, time.time(), actor, summary[:500], _dumps(self.export(placeholders=False))),
+        )
+        self.db.execute("DELETE FROM history WHERE revision <= ?", (rev - HISTORY_KEEP,))
+        return rev
+
+    def _notify(self, rev: int) -> None:
+        for cb in list(self._listeners):
+            try:
+                cb(rev)
+            except Exception:  # noqa: BLE001
+                log.exception("settings change listener failed")
+
+    def history(self, limit: int = HISTORY_KEEP) -> list[dict[str, Any]]:
+        return [{"revision": r["revision"], "at": r["at"], "actor": r["actor"], "summary": r["summary"]}
+                for r in self.db.query("SELECT revision, at, actor, summary FROM history "
+                                       "ORDER BY revision DESC LIMIT ?", (limit,))]
+
+    def _check(self) -> None:
+        """Consistency check of the whole configuration (raises ConfigError)."""
+        from ttywall.settings.snapshot import build_snapshot
+
+        build_snapshot(self)
+
+    # ---- sections ------------------------------------------------------------------
+
+    def get_section(self, name: str) -> tuple[Any, str] | None:
+        r = self.db.one("SELECT json, origin FROM settings WHERE section=?", (name,))
+        return (json.loads(r["json"]), r["origin"]) if r else None
+
+    def sections(self) -> dict[str, tuple[Any, str]]:
+        return {r["section"]: (json.loads(r["json"]), r["origin"])
+                for r in self.db.query("SELECT section, json, origin FROM settings ORDER BY section")}
+
+    @staticmethod
+    def validate_section(name: str, doc: Any) -> None:
+        if name not in SECTIONS:
+            raise ConfigError(f"unknown settings section {name!r} (known: {', '.join(SECTIONS)})")
+        validate_dict({name: doc})
+
+    def _put_section(self, name: str, doc: Any, origin: str) -> None:
+        self.db.execute(
+            "INSERT INTO settings (section, json, origin, revision, updated) VALUES (?,?,?,1,?) "
+            "ON CONFLICT(section) DO UPDATE SET json=excluded.json, origin=excluded.origin, "
+            "revision=revision+1, updated=excluded.updated", (name, _dumps(doc), origin, time.time()))
+
+    def set_section(self, name: str, doc: Any, *, actor: str = "system") -> int:
+        self.validate_section(name, doc)
+        doc = _norm(doc)
+        with self.db.transaction():
+            cur = self.get_section(name)
+            if cur and cur[1] == "file":
+                raise LockedError(f"section {name!r} is managed by the configuration file")
+            self._put_section(name, doc, "ui")
+            self._check()
+            rev = self._committed(f"set {name}", actor)
+        self._notify(rev)
+        return rev
+
+    def delete_section(self, name: str, *, actor: str = "system") -> int:
+        with self.db.transaction():
+            cur = self.get_section(name)
+            if cur is None:
+                raise KeyError(name)
+            if cur[1] == "file":
+                raise LockedError(f"section {name!r} is managed by the configuration file")
+            self.db.execute("DELETE FROM settings WHERE section=?", (name,))
+            self.db.execute("DELETE FROM secrets WHERE kind='settings' AND owner=?", (name,))
+            self._check()
+            rev = self._committed(f"delete {name}", actor)
+        self._notify(rev)
+        return rev
+
+    # ---- objects -------------------------------------------------------------------
+
+    @staticmethod
+    def _table(kind: str) -> str:
+        if kind not in OBJECT_KINDS:
+            raise ConfigError(f"unknown object kind {kind!r} (known: {', '.join(OBJECT_KINDS)})")
+        return kind
+
+    @staticmethod
+    def validate_object(kind: str, oid: str, doc: Any) -> None:
+        if kind == "plugins":
+            if not isinstance(doc, Mapping) or doc.get("id") != oid:
+                raise ConfigError("a plugin document must contain an 'id' equal to its id")
+            validate_dict({"plugins": [doc]})
+        else:
+            validate_dict({FILE_KEY[kind]: {oid: doc}})
+
+    def list_objects(self, kind: str, *, only_enabled: bool = False) -> list[ObjectRow]:
+        t = self._table(kind)
+        rows = self.db.query(f"SELECT id, json, origin, enabled, position FROM {t} "
+                             + ("WHERE enabled=1 " if only_enabled else "") + "ORDER BY position, id")
+        return [ObjectRow(kind, r["id"], json.loads(r["json"]), r["origin"], bool(r["enabled"]), r["position"])
+                for r in rows]
+
+    def get_object(self, kind: str, oid: str) -> ObjectRow | None:
+        t = self._table(kind)
+        r = self.db.one(f"SELECT id, json, origin, enabled, position FROM {t} WHERE id=?", (oid,))
+        return ObjectRow(kind, r["id"], json.loads(r["json"]), r["origin"], bool(r["enabled"]), r["position"]) if r else None
+
+    def _next_position(self, t: str) -> int:
+        r = self.db.one(f"SELECT COALESCE(MAX(position), -1) + 1 AS p FROM {t}")
+        return int(r["p"])
+
+    def put_object(self, kind: str, oid: str, doc: Any, *, enabled: bool = True, actor: str = "system") -> int:
+        """Create or replace a ``ui`` object. ``LockedError`` if the file manages it."""
+        t = self._table(kind)
+        self.validate_object(kind, oid, doc)
+        doc = _norm(doc)
+        with self.db.transaction():
+            cur = self.get_object(kind, oid)
+            if cur and cur.locked:
+                raise LockedError(f"{kind}/{oid} is managed by the configuration file")
+            pos = cur.position if cur else self._next_position(t)
+            self.db.execute(
+                f"INSERT INTO {t} (id, json, origin, enabled, position, updated) VALUES (?,?,'ui',?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET json=excluded.json, enabled=excluded.enabled, updated=excluded.updated",
+                (oid, _dumps(doc), int(enabled), pos, time.time()))
+            self._check()
+            rev = self._committed(f"{'update' if cur else 'add'} {kind}/{oid}", actor)
+        self._notify(rev)
+        return rev
+
+    def delete_object(self, kind: str, oid: str, *, actor: str = "system") -> int:
+        t = self._table(kind)
+        with self.db.transaction():
+            cur = self.get_object(kind, oid)
+            if cur is None:
+                raise KeyError(f"{kind}/{oid}")
+            if cur.locked:
+                raise LockedError(f"{kind}/{oid} is managed by the configuration file")
+            self.db.execute(f"DELETE FROM {t} WHERE id=?", (oid,))
+            self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", (kind, oid))
+            self._check()
+            rev = self._committed(f"delete {kind}/{oid}", actor)
+        self._notify(rev)
+        return rev
+
+    # ---- secrets -------------------------------------------------------------------
+
+    def set_secret(self, kind: str, owner: str, name: str, value: str, *, actor: str = "system") -> int:
+        """Store (encrypted) a secret of an object or section. Write-only: there is
+        no API that returns the value except ``get_secret`` for the plugin runtime."""
+        if not value:
+            raise ConfigError("an empty secret is not stored (delete it instead)")
+        if not re.fullmatch(r"[A-Za-z0-9_]+", name or ""):
+            raise ConfigError("a secret name is letters, digits and '_'")
+        if kind == "settings":
+            if owner not in SECTIONS:
+                raise ConfigError(f"unknown settings section {owner!r} (known: {', '.join(SECTIONS)})")
+        elif kind not in OBJECT_KINDS:
+            raise ConfigError(f"unknown secret owner kind {kind!r}")
+        nonce, ct = self.box.encrypt(kind, owner, name, value)
+        with self.db.transaction():
+            if kind in OBJECT_KINDS and self.get_object(kind, owner) is None:
+                raise KeyError(f"{kind}/{owner}")
+            self.db.execute(
+                "INSERT INTO secrets (kind, owner, name, nonce, ciphertext, key_id, updated) VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT(kind, owner, name) DO UPDATE SET nonce=excluded.nonce, "
+                "ciphertext=excluded.ciphertext, key_id=excluded.key_id, updated=excluded.updated",
+                (kind, owner, name, nonce, ct, self.box.key_id, time.time()))
+            rev = self._committed(f"set secret {kind}/{owner}/{name}", actor)
+        self._notify(rev)
+        return rev
+
+    def delete_secret(self, kind: str, owner: str, name: str, *, actor: str = "system") -> int:
+        with self.db.transaction():
+            cur = self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=? AND name=?", (kind, owner, name))
+            if cur.rowcount == 0:
+                raise KeyError(f"{kind}/{owner}/{name}")
+            rev = self._committed(f"delete secret {kind}/{owner}/{name}", actor)
+        self._notify(rev)
+        return rev
+
+    def get_secret(self, kind: str, owner: str, name: str) -> str | None:
+        """Decrypted value, None if not stored. Raises ``NeedsReentry``."""
+        r = self.db.one("SELECT nonce, ciphertext, key_id FROM secrets WHERE kind=? AND owner=? AND name=?",
+                        (kind, owner, name))
+        if r is None:
+            return None
+        return self.box.decrypt(kind, owner, name, r["nonce"], r["ciphertext"])
+
+    def secret_info(self, kind: str | None = None, owner: str | None = None) -> list[dict[str, Any]]:
+        """What the API may show: ``{"kind","owner","name","set": True,"updated","needs_reentry"}``,
+        never a value."""
+        sql, args = "SELECT kind, owner, name, key_id, updated FROM secrets", []
+        conds = []
+        if kind:
+            conds.append("kind=?"); args.append(kind)
+        if owner:
+            conds.append("owner=?"); args.append(owner)
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        out = []
+        for r in self.db.query(sql + " ORDER BY kind, owner, name", args):
+            ok = self._decryptable(r["kind"], r["owner"], r["name"])
+            out.append({"kind": r["kind"], "owner": r["owner"], "name": r["name"], "set": True,
+                        "updated": r["updated"], "needs_reentry": not ok})
+        return out
+
+    def _decryptable(self, kind: str, owner: str, name: str) -> bool:
+        try:
+            self.get_secret(kind, owner, name)
+            return True
+        except NeedsReentry:
+            return False
+
+    def secret_names(self, kind: str, owner: str) -> list[tuple[str, float]]:
+        return [(r["name"], r["updated"]) for r in
+                self.db.query("SELECT name, updated FROM secrets WHERE kind=? AND owner=? ORDER BY name", (kind, owner))]
+
+    def secret_lookup(self, kind: str, owner: str) -> Callable[[Mapping[str, Any], str], str | None]:
+        """``lookup(section_config, name)``: a ``<name>_file`` / ``<name>_env`` key of the
+        object wins (file-declared); else the stored value; else None.
+        Raises ``NeedsReentry`` / ``ConfigError``."""
+        def lookup(config: Mapping[str, Any], name: str) -> str | None:
+            v = get_secret(config, name)
+            if v is not None:
+                return v
+            return self.get_secret(kind, owner, name)
+        return lookup
+
+    def rekey(self, new_box: SecretBox, *, drop_undecryptable: bool = False, actor: str = "system") -> int:
+        """Re-encrypt every secret under ``new_box`` in one transaction. Values that
+        cannot be decrypted with the current key raise ``NeedsReentry`` unless
+        ``drop_undecryptable`` (they are then deleted: re-entry needed anyway)."""
+        with self.db.transaction():
+            for r in self.db.query("SELECT kind, owner, name, nonce, ciphertext FROM secrets"):
+                try:
+                    v = self.box.decrypt(r["kind"], r["owner"], r["name"], r["nonce"], r["ciphertext"])
+                except NeedsReentry:
+                    if not drop_undecryptable:
+                        raise
+                    self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=? AND name=?",
+                                    (r["kind"], r["owner"], r["name"]))
+                    continue
+                nonce, ct = new_box.encrypt(r["kind"], r["owner"], r["name"], v)
+                self.db.execute("UPDATE secrets SET nonce=?, ciphertext=?, key_id=?, updated=? "
+                                "WHERE kind=? AND owner=? AND name=?",
+                                (nonce, ct, new_box.key_id, time.time(), r["kind"], r["owner"], r["name"]))
+            rev = self._committed("rekey secrets", actor)
+        self.box = new_box
+        self._notify(rev)
+        return rev
+
+    # ---- bootstrap import / export -----------------------------------------------------
+
+    @staticmethod
+    def _declared(data: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, list[tuple[str, Any]]]]:
+        """Split a validated bootstrap mapping into sections and ordered objects."""
+        sections: dict[str, Any] = {}
+        for s in SECTIONS:
+            if s in data:
+                sections[s] = data[s]
+        if "timezone" in data and "timezone" not in (sections.get("general") or {}):
+            sections["general"] = {**(sections.get("general") or {}), "timezone": data["timezone"]}
+        objects: dict[str, list[tuple[str, Any]]] = {k: [] for k in OBJECT_KINDS}
+        seen: set[str] = set()
+        for p in data.get("plugins", []):
+            if p["id"] in seen:
+                raise ConfigError(f"plugins: duplicate id {p['id']!r}")
+            seen.add(p["id"])
+            objects["plugins"].append((p["id"], _norm(dict(p))))
+        objects["pages"] = [(k, _norm(v)) for k, v in data.get("pages", {}).items()]
+        objects["display_configs"] = [(k, _norm(v)) for k, v in data.get("displays", {}).items()]
+        return {k: _norm(v) for k, v in sections.items()}, objects
+
+    def import_bootstrap(self, data: Mapping[str, Any], *, actor: str = "file") -> ImportReport:
+        """Make the store match the bootstrap file: every declared object is written
+        with origin ``file`` (winning over a ``ui`` object of the same id), every
+        ``file`` object no longer declared is deleted. ``ui`` objects are never
+        touched otherwise. All or nothing: an inconsistent file changes nothing."""
+        validate_dict(data)
+        sections, objects = self._declared(data)
+        rep = ImportReport()
+        with self.db.transaction():
+            for s in SECTIONS:
+                cur = self.get_section(s)
+                if s in sections:
+                    if cur is None:
+                        rep.added.append(f"section {s}")
+                    elif cur[1] == "ui":
+                        rep.overridden.append(f"section {s}")
+                    elif cur[0] != sections[s]:
+                        rep.updated.append(f"section {s}")
+                    else:
+                        continue
+                    self._put_section(s, sections[s], "file")
+                elif cur and cur[1] == "file":
+                    self.db.execute("DELETE FROM settings WHERE section=?", (s,))
+                    self.db.execute("DELETE FROM secrets WHERE kind='settings' AND owner=?", (s,))
+                    rep.removed.append(f"section {s}")
+            for kind in OBJECT_KINDS:
+                declared = dict(objects[kind])
+                existing = {o.id: o for o in self.list_objects(kind)}
+                for pos, (oid, doc) in enumerate(objects[kind]):
+                    cur = existing.get(oid)
+                    label = f"{kind}/{oid}"
+                    if cur is None:
+                        rep.added.append(label)
+                    elif cur.origin == "ui":
+                        rep.overridden.append(label)
+                        log.warning("%s was changed in the web interface/CLI but the configuration file "
+                                    "declares it: the file wins", label)
+                    elif cur.doc != doc or cur.position != pos or not cur.enabled:
+                        rep.updated.append(label)
+                    else:
+                        continue
+                    self.db.execute(
+                        f"INSERT INTO {kind} (id, json, origin, enabled, position, updated) VALUES (?,?,'file',1,?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET json=excluded.json, origin='file', enabled=1, "
+                        "position=excluded.position, updated=excluded.updated",
+                        (oid, _dumps(doc), pos, time.time()))
+                for oid, cur in existing.items():
+                    if cur.origin == "file" and oid not in declared:
+                        self.db.execute(f"DELETE FROM {kind} WHERE id=?", (oid,))
+                        self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", (kind, oid))
+                        rep.removed.append(f"{kind}/{oid}")
+            self._check()
+            rev = self._committed("bootstrap file: " + (", ".join(
+                rep.added + rep.updated + rep.overridden + rep.removed) or "no change"), actor) if rep.changed else None
+        if rev is not None:
+            self._notify(rev)
+        return rep
+
+    def import_document(self, data: Mapping[str, Any], *, replace: bool = False, actor: str = "system") -> ImportReport:
+        """``ttywall config import``: load a YAML document as ``ui`` objects. Objects
+        the file manages are left alone (reported in ``skipped``). ``replace``
+        also deletes ``ui`` objects the document does not declare."""
+        validate_dict(data)
+        sections, objects = self._declared(data)
+        rep = ImportReport()
+        with self.db.transaction():
+            for s, doc in sections.items():
+                cur = self.get_section(s)
+                if cur and cur[1] == "file":
+                    rep.skipped.append(f"section {s}")
+                    continue
+                if cur is None:
+                    rep.added.append(f"section {s}")
+                elif cur[0] != doc:
+                    rep.updated.append(f"section {s}")
+                else:
+                    continue
+                self._put_section(s, doc, "ui")
+            for kind in OBJECT_KINDS:
+                existing = {o.id: o for o in self.list_objects(kind)}
+                for oid, doc in objects[kind]:
+                    cur = existing.get(oid)
+                    if cur and cur.locked:
+                        rep.skipped.append(f"{kind}/{oid}")
+                        continue
+                    if cur and cur.doc == doc:
+                        continue
+                    (rep.updated if cur else rep.added).append(f"{kind}/{oid}")
+                    pos = cur.position if cur else self._next_position(kind)
+                    self.db.execute(
+                        f"INSERT INTO {kind} (id, json, origin, enabled, position, updated) VALUES (?,?,'ui',1,?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET json=excluded.json, updated=excluded.updated",
+                        (oid, _dumps(doc), pos, time.time()))
+                if replace:
+                    declared = {oid for oid, _ in objects[kind]}
+                    for oid, cur in existing.items():
+                        if cur.origin == "ui" and oid not in declared:
+                            self.db.execute(f"DELETE FROM {kind} WHERE id=?", (oid,))
+                            self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", (kind, oid))
+                            rep.removed.append(f"{kind}/{oid}")
+            if replace:
+                for s in SECTIONS:
+                    cur = self.get_section(s)
+                    if cur and cur[1] == "ui" and s not in sections:
+                        self.db.execute("DELETE FROM settings WHERE section=?", (s,))
+                        self.db.execute("DELETE FROM secrets WHERE kind='settings' AND owner=?", (s,))
+                        rep.removed.append(f"section {s}")
+            self._check()
+            rev = self._committed("import: " + (", ".join(rep.added + rep.updated + rep.removed) or "no change"),
+                                  actor) if rep.changed else None
+        if rev is not None:
+            self._notify(rev)
+        return rep
+
+    def export(self, *, placeholders: bool = True) -> dict[str, Any]:
+        """Everything in the bootstrap file's shape. Secrets never appear; with
+        ``placeholders`` each stored secret becomes ``<name>_file: /secrets/<owner>/<name>``
+        so the document can be loaded elsewhere."""
+        with self.db.read():
+            return self._export(placeholders)
+
+    def _export(self, placeholders: bool) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name, (doc, _origin) in self.sections().items():
+            doc = json.loads(json.dumps(doc))
+            if placeholders and isinstance(doc, dict):
+                for sname, _ in self.secret_names("settings", name):
+                    if f"{sname}_file" not in doc and f"{sname}_env" not in doc:
+                        doc[f"{sname}_file"] = f"/secrets/{name}/{sname}"
+            out[name] = doc
+        plugins = []
+        for o in self.list_objects("plugins"):
+            doc = dict(o.doc)
+            if placeholders:
+                for sname, _ in self.secret_names("plugins", o.id):
+                    if f"{sname}_file" not in doc and f"{sname}_env" not in doc:
+                        doc[f"{sname}_file"] = f"/secrets/{o.id}/{sname}"
+            plugins.append(doc)
+        if plugins:
+            out["plugins"] = plugins
+        for kind in ("pages", "display_configs"):
+            objs = self.list_objects(kind)
+            if objs:
+                out[FILE_KEY[kind]] = {o.id: o.doc for o in objs}
+        return out
+
+    # ---- snapshot ------------------------------------------------------------------------
+
+    def snapshot(self) -> Config:
+        from ttywall.settings.snapshot import build_snapshot
+
+        return build_snapshot(self)
+
+    # ---- runtime state (state.json) ---------------------------------------------------------
+
+    def runtime_read(self) -> dict[str, Any] | None:
+        """The PoC's state.json document ({"version","acks","mute","displays"}), or None."""
+        rows = self.db.query("SELECT key, json FROM runtime")
+        if not rows:
+            return None
+        try:
+            return {r["key"]: json.loads(r["json"]) for r in rows}
+        except ValueError:
+            return None
+
+    def runtime_write(self, data: Mapping[str, Any]) -> None:
+        now = time.time()
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM runtime")
+            for k, v in data.items():
+                c.execute("INSERT INTO runtime (key, json, updated) VALUES (?,?,?)", (k, _dumps(v), now))
+
+    def import_state_json(self, path: str | os.PathLike[str]) -> bool:
+        """One-time import of a PoC ``state.json``; the file is renamed to
+        ``state.json.imported``. Returns True if something was imported."""
+        p = Path(path)
+        if not p.is_file() or self.meta("state_json_imported"):
+            return False
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as e:
+            log.warning("not importing unreadable state file %s: %s", p, e)
+            return False
+        with self.db.transaction():
+            self.runtime_write(data)
+            self._set_meta("state_json_imported", str(time.time()))
+        try:
+            os.replace(p, str(p) + ".imported")
+        except OSError as e:
+            log.warning("imported %s but cannot rename it: %s", p, e.strerror)
+        log.info("imported runtime state from %s", p)
+        return True
+
+    # ---- audit ------------------------------------------------------------------------------
+
+    def audit(self, actor: str, action: str, target: str | None = None, address: str | None = None) -> None:
+        self.db.execute("INSERT INTO audit (at, actor, action, target, address) VALUES (?,?,?,?,?)",
+                        (time.time(), actor, action, target, address))
+        self.db.execute("DELETE FROM audit WHERE at < ?", (time.time() - 90 * 86400,))

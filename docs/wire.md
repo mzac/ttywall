@@ -2,14 +2,10 @@
 
 How a display client talks to the server. Design and reasons: `docs/architecture.md` 3.7.
 
-Two protocol versions exist during the transition:
-
-| Version | Transport | Authentication | State |
-|---|---|---|---|
-| 2 | WebSocket over HTTP(S), `GET /api/v1/display/ws` | API key, `Authorization: Bearer` | The design. Built in milestone M8. |
-| 1 | SSH subsystem `ttywall` | SSH public key in the server's configuration | What the code speaks today. Removed one release after version 2 ships. |
-
-The frame types, their payloads and the client's behaviour are the same in both, except where marked "v2".
+There is one protocol, version 2: WebSocket over HTTPS, `GET /api/v1/display/ws`, authenticated by an API key
+(`Authorization: Bearer`). It is built (milestone M8). Version 1 (framed mode over an SSH subsystem) is gone: the server
+refuses every SSH subsystem. SSH remains only as an optional pty viewer for people (off by default, keys from the
+`viewer_keys` table), which speaks no frames.
 
 ## 1. Enrollment (v2)
 
@@ -49,7 +45,7 @@ Request: `{"pairing_id": "...", "poll_token": "..."}`. Poll every `interval` sec
 | Answer | Body |
 |---|---|
 | waiting | `{"status": "pending"}` |
-| approved | `{"status": "approved", "display": {"id": "d_81c2", "name": "desk-1"}, "api_key": "ttw_81c2a0b7_..."}`. Given once; the request is then deleted. |
+| approved | `{"status": "approved", "display": {"id": "desk-1", "name": "desk-1"}, "api_key": "ttw_81c2a0b7_..."}`. Given once; the request is then deleted. |
 | refused | `{"status": "denied"}` |
 | too late | `{"status": "expired"}`. Start again. |
 
@@ -67,6 +63,9 @@ At pairing, with no trust stored: the client first tries `system`; if the chain 
 certificate's SHA-256 as the pin and shows the first 16 hex digits next to the pairing code. A pin given to the
 installer (`--pin`) is used instead and must match. A mismatch at any later connection is final until a person
 runs pairing again: the client shows "SERVER IDENTITY CHANGED" and sends nothing.
+
+A key stored without pairing and without a pin (`--key-file`, no `--pin`): the first stream connection applies the
+same rule (system trust store, else the certificate seen is pinned) and records it BEFORE the key is sent.
 
 ### 1.4 API key
 
@@ -86,6 +85,7 @@ Sec-WebSocket-Key: <16 random bytes, base64>
 Sec-WebSocket-Version: 13
 Authorization: Bearer ttw_81c2a0b7_...
 User-Agent: ttywall-tty/0.2.0
+X-Ttywall-Protocol: 2
 ```
 
 No `Sec-WebSocket-Extensions` and no `Sec-WebSocket-Protocol` header is sent. The client checks
@@ -94,7 +94,7 @@ No `Sec-WebSocket-Extensions` and no `Sec-WebSocket-Protocol` header is sent. Th
 | Status | Code | Client does |
 |---|---|---|
 | 101 | - | Sends `J`. |
-| 401 | `key_unknown` | Deletes nothing, shows "key not accepted", goes to pairing. |
+| 401 | `key_unknown` | Treats the key as revoked: shows KEY REVOKED, deletes the key, goes to pairing. |
 | 403 | `display_disabled`, `plaintext_refused` | Shows the reason, retries every 60 s. |
 | 426 | `protocol_unsupported` | Shows "client too old for this server (or the reverse)", retries every 60 s. |
 | 503 | - | Normal back-off. |
@@ -106,10 +106,8 @@ v2: every WebSocket **binary** message is one frame: 1 byte type, then the paylo
 fragment). Text messages are a protocol error. WebSocket ping is answered with pong by both sides; the server
 pings every 10 s.
 
-v1: every frame is 1 byte type, 4 bytes big-endian payload length, payload, on the SSH channel
-(`ssh -T -s -p 2222 <user>@host ttywall`; the key identifies the display, the login name is ignored).
-
-In both: an unknown type or an oversized payload drops the connection.
+An unknown type or an oversized payload drops the connection. The server answers `426 protocol_unsupported` when the
+optional `X-Ttywall-Protocol` request header is present and is not `2`.
 
 ### 2.3 Frames
 
@@ -201,6 +199,12 @@ and receives a `D` frame before any `C` frame in that session turns its screen o
 | 4401 | Key revoked or display deleted | Shows "key revoked", goes to pairing. |
 | 4403 | Display disabled | Shows it, retries every 60 s. |
 | 4409 | Replaced by a newer connection with the same key | Shows "another device is using this display's key", retries every 60 s. |
+| 1013 | Server overloaded (the display's write queue passed 256 KiB) | Normal back-off. |
+| 1002 | Protocol error at the WebSocket level (an unmasked client frame, RFC 6455 5.1) | Normal back-off. |
+| 1009 | A message over 1 MiB | Normal back-off. |
+
+The server checks the key against the database every 2 s while a stream is open, so a revocation made by the command line
+(`ttywall config display revoke NAME`) also ends the stream with 4401 within about 2 s.
 
 ## 3. What a client must never do
 

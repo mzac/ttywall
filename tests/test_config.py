@@ -24,11 +24,9 @@ server:
   theme: dark16
 displays:
   desk-1:
-    public_key: "{KEY}"
     pages: [overview, net]
     rotate: 30s
-  laptop:
-    public_key: "{KEY}"
+  laptop: {{}}
 mqtt:
   host: mqtt.example.com
   port: 1883
@@ -110,10 +108,9 @@ def test_secrets_lazy(tmp_path, monkeypatch):
     [
         {"bogus": 1},
         {"server": {"ssh": {"listen": 5}}},
-        {"displays": {"d": {"public_key": "not a key"}}},
-        {"displays": {"d": {}}},
-        {"displays": {"bad id!": {"public_key": KEY}}},
-        {"displays": {"d": {"public_key": KEY, "pages": ["nope"]}}},
+        {"displays": {"d": {"public_key": KEY}}},  # SSH keys are gone: displays use API keys
+        {"displays": {"bad id!": {}}},
+        {"displays": {"d": {"pages": ["nope"]}}},
         {"mqtt": {"port": 1883}},
         {"mqtt": {"host": "h", "port": 0}},
         {"problems": {"ack_ttl": "soon"}},

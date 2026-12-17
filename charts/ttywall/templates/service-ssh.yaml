@@ -1,3 +1,4 @@
+{{- if .Values.sshHostKey.existingSecret }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -20,3 +21,4 @@ spec:
     - {name: ssh, port: {{ .Values.service.ssh.port }}, targetPort: ssh, protocol: TCP}
   selector:
     {{- include "ttywall.selectorLabels" . | nindent 4 }}
+{{- end }}

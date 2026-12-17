@@ -213,13 +213,13 @@ def test_credentials_resolved_lazily(world, tmp_path, monkeypatch):
 # ---- S frame contract: the real Pi client's status() feeds the bridge ----------
 
 
-def _load_pi_client():
+def _load_client():
     import importlib.machinery
     import importlib.util
     import sys
     from pathlib import Path
 
-    path = Path(__file__).resolve().parents[2] / "pi" / "ttywall-tty"
+    path = Path(__file__).resolve().parents[2] / "client" / "ttywall-tty"
     loader = importlib.machinery.SourceFileLoader("ttywall_tty_x", str(path))
     spec = importlib.util.spec_from_loader("ttywall_tty_x", loader)
     mod = importlib.util.module_from_spec(spec)
@@ -230,7 +230,7 @@ def _load_pi_client():
 
 @pytest.mark.parametrize("raw,uv", [("0x50005", "ON"), ("0x50000", "OFF"), ("0x0", "OFF")])
 def test_real_client_status_reaches_ha_entities(world, monkeypatch, raw, uv):
-    tt = _load_pi_client()
+    tt = _load_client()
     real_read_throttled = tt.read_throttled
     monkeypatch.setattr(tt, "read_temp", lambda *a, **k: 48.3)
     monkeypatch.setattr(tt, "read_throttled", lambda *a, **k: real_read_throttled(lambda argv: f"throttled={raw}\n"))
@@ -239,7 +239,7 @@ def test_real_client_status_reaches_ha_entities(world, monkeypatch, raw, uv):
         def size(self):
             return 240, 67
 
-    s = tt.Settings(host="example.com", user="desk-1", display_id="desk-1")
+    s = tt.Settings(server="https://example.com:8443", name="desk-1", state_dir=".dev/none")
     status = json.loads(json.dumps(tt.Client(s, _Tty(), probes=True).status()))  # as on the wire
     cfg, store, reg = world
     reg.add("desk-1", status=status)

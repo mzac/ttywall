@@ -1,0 +1,1703 @@
+#!/usr/bin/env python3
+"""ttywall-tty: the display client of ttywall. Python standard library only (Python >= 3.9).
+
+It writes what the server sends to a console (or, with --view, to the terminal it runs in) and draws its own
+screens when there is nothing to show: pairing, DISCONNECTED, server identity changed, key revoked.
+
+Transport (docs/wire.md, version 2): TLS with the server's certificate pinned (SHA-256), then a WebSocket
+(RFC 6455, no extensions) carrying one frame per binary message: 1 byte type + payload. Enrollment is
+pairing: the client shows a code, an administrator approves it in the web interface, the client receives its
+API key once and stores it (mode 0600). The key is sent only after the server's identity has been checked.
+
+    ttywall-tty                       run as the display service (reads /etc/ttywall/client.conf)
+    ttywall-tty --pair                pair now (the installer does this), print the code, then exit
+    ttywall-tty --store-key FILE      store an API key made in the web interface ("-" = stdin)
+    ttywall-tty --check               can the server be reached, and is its identity the pinned one
+    ttywall-tty --view --server URL   show the dashboard in this terminal window
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import ssl
+import struct
+import sys
+import termios
+import time
+import tty as _tty
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+VERSION = "0.2.0"
+PROTO = 2
+MAX_MESSAGE = 1 << 20
+FRAME_TYPES = b"JDHCSR"
+FRAME_TIMEOUT = 10.0
+BACKOFF = (1, 2, 5, 10)
+STATUS_INTERVAL = 30.0
+CONNECT_TIMEOUT = 10.0
+CLEAR = b"\x1b[2J\x1b[H"
+CONF_DEFAULT = "/etc/ttywall/client.conf"
+STATE_DEFAULT = "/var/lib/ttywall"
+FONT_DIR = "/usr/share/consolefonts"
+KEY_RE = re.compile(r"^ttw_([0-9a-f]{8})_[A-Za-z0-9_-]{43}$")
+PIN_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+FONT_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+EXIT_OK, EXIT_USAGE, EXIT_UNREACHABLE, EXIT_PAIR_FAILED = 0, 2, 4, 5
+
+# ---------------------------------------------------------------- frames (one WebSocket message each)
+
+
+class WireError(Exception):
+    pass
+
+
+def encode_frame(ftype: bytes | str, payload: bytes = b"") -> bytes:
+    if isinstance(ftype, str):
+        ftype = ftype.encode("ascii")
+    if len(ftype) != 1 or ftype not in [bytes([c]) for c in FRAME_TYPES]:
+        raise ValueError(f"bad frame type {ftype!r}")
+    if len(payload) > MAX_MESSAGE:
+        raise ValueError("payload too large")
+    return ftype + payload
+
+
+def encode_json(ftype: bytes | str, obj: Any) -> bytes:
+    return encode_frame(ftype, json.dumps(obj, separators=(",", ":")).encode())
+
+
+def split_frame(message: bytes) -> tuple[bytes, bytes]:
+    if not message:
+        raise WireError("empty message")
+    t = message[:1]
+    if t not in [bytes([c]) for c in FRAME_TYPES]:
+        raise WireError(f"unknown frame type {t!r}")
+    return t, message[1:]
+
+
+# ---------------------------------------------------------------- watchdog and back-off
+
+
+class FrameWatchdog:
+    """Pure logic: 'no frame for `timeout` seconds' counts as a dead connection."""
+
+    def __init__(self, timeout: float = FRAME_TIMEOUT, clock: Callable[[], float] = time.monotonic) -> None:
+        self.timeout = timeout
+        self._clock = clock
+        self.last = clock()
+        self.frames = 0
+
+    def reset(self) -> None:
+        self.last = self._clock()
+        self.frames = 0
+
+    def note_frame(self) -> None:
+        self.last = self._clock()
+        self.frames += 1
+
+    def age(self) -> float:
+        return self._clock() - self.last
+
+    def expired(self) -> bool:
+        return self.age() > self.timeout
+
+
+def backoff_delay(attempt: int) -> int:
+    """attempt is 1-based: 1, 2, 5, 10, 10, ..."""
+    return BACKOFF[min(max(attempt, 1), len(BACKOFF)) - 1]
+
+
+# ---------------------------------------------------------------- minimal WebSocket (RFC 6455, client side)
+
+
+class WsError(Exception):
+    """The server broke the protocol: drop the connection."""
+
+
+class WsClosed(Exception):
+    def __init__(self, code: int = 1006, reason: str = "") -> None:
+        super().__init__(f"closed ({code}) {reason}".strip())
+        self.code, self.reason = code, reason
+
+
+def ws_accept_value(key: str) -> str:
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+def _mask(data: bytes, key: bytes) -> bytes:
+    if not data:
+        return b""
+    k = (key * (len(data) // 4 + 1))[: len(data)]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(k, "big")).to_bytes(len(data), "big")
+
+
+def ws_frame(opcode: int, payload: bytes = b"", *, fin: bool = True, mask: bytes | None = None) -> bytes:
+    """One client frame. Clients MUST mask; ``mask`` is only given by tests."""
+    mask = os.urandom(4) if mask is None else mask
+    n = len(payload)
+    head = bytes([(0x80 if fin else 0) | opcode])
+    if n < 126:
+        head += bytes([0x80 | n])
+    elif n < 65536:
+        head += bytes([0x80 | 126]) + struct.pack(">H", n)
+    else:
+        head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+    return head + mask + _mask(payload, mask)
+
+
+class WebSocket:
+    """Messages in and out over an established stream. Accepts continuation frames, answers ping, refuses
+    masked server frames, reserved bits, text messages and anything over ``max_message``."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, max_message: int = MAX_MESSAGE):
+        self.reader, self.writer, self.max_message = reader, writer, max_message
+        self._frag: list[bytes] | None = None
+        self._frag_len = 0
+        self._closing = False
+
+    async def _write(self, data: bytes) -> None:
+        self.writer.write(data)
+        await self.writer.drain()
+
+    async def send(self, message: bytes) -> None:
+        await self._write(ws_frame(2, message))
+
+    async def read_message(self) -> bytes:
+        rd = self.reader
+        while True:
+            try:
+                b0, b1 = await rd.readexactly(2)
+                fin, rsv, op, masked, n = b0 & 0x80, b0 & 0x70, b0 & 0x0F, b1 & 0x80, b1 & 0x7F
+                if n == 126:
+                    (n,) = struct.unpack(">H", await rd.readexactly(2))
+                elif n == 127:
+                    (n,) = struct.unpack(">Q", await rd.readexactly(8))
+                    if n >> 63:
+                        raise WsError("bad payload length")
+                if rsv:
+                    raise WsError("reserved bits set (no extension was negotiated)")
+                if masked:
+                    raise WsError("server frame is masked")
+                if op >= 8:
+                    if not fin or n > 125:
+                        raise WsError("bad control frame")
+                    payload = await rd.readexactly(n)
+                    if op == 8:
+                        code = struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else 1005
+                        reason = payload[2:].decode("utf-8", "replace")
+                        if not self._closing:
+                            self._closing = True
+                            try:
+                                await self._write(ws_frame(8, struct.pack(">H", code if code < 5000 else 1000)))
+                            except (OSError, ConnectionError):
+                                pass
+                        raise WsClosed(code, reason)
+                    if op == 9:
+                        await self._write(ws_frame(10, payload))
+                    elif op != 10:
+                        raise WsError(f"unknown opcode {op}")
+                    continue
+                if op in (1, 2):
+                    if self._frag is not None:
+                        raise WsError("a new message began inside a fragmented one")
+                    if op == 1:
+                        raise WsError("text message (the protocol is binary)")
+                    self._frag, self._frag_len = [], 0
+                elif op == 0:
+                    if self._frag is None:
+                        raise WsError("continuation without a message")
+                else:
+                    raise WsError(f"unknown opcode {op}")
+                if self._frag_len + n > self.max_message:
+                    raise WsError("message too large")
+                self._frag.append(await rd.readexactly(n))
+                self._frag_len += n
+                if fin:
+                    msg, self._frag = b"".join(self._frag), None
+                    return msg
+            except asyncio.IncompleteReadError:
+                raise WsClosed(1006, "connection lost") from None
+            except (ConnectionError, OSError) as e:
+                raise WsClosed(1006, str(e)) from None
+
+    async def close(self, code: int = 1000) -> None:
+        if not self._closing:
+            self._closing = True
+            try:
+                await asyncio.wait_for(self._write(ws_frame(8, struct.pack(">H", code))), 2)
+            except Exception:  # noqa: BLE001
+                pass
+        self.abort()
+
+    def abort(self) -> None:
+        try:
+            self.writer.transport.abort()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ---------------------------------------------------------------- server address, trust, HTTP
+
+
+class IdentityChanged(Exception):
+    """The server presented another certificate than the pinned one. Nothing has been sent."""
+
+    def __init__(self, seen: str) -> None:
+        super().__init__("server certificate does not match the pin")
+        self.seen = seen
+
+
+class PlaintextRefused(Exception):
+    pass
+
+
+class Refused(Exception):
+    """The server answered the request with an error status."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(f"{status} {code}: {message}")
+        self.status, self.code, self.message = status, code, message
+
+
+@dataclass
+class Target:
+    scheme: str
+    host: str
+    port: int
+    prefix: str = ""
+
+    @property
+    def secure(self) -> bool:
+        return self.scheme == "https"
+
+    @property
+    def host_header(self) -> str:
+        h = f"[{self.host}]" if ":" in self.host else self.host
+        default = 443 if self.secure else 80
+        return h if self.port == default else f"{h}:{self.port}"
+
+    @property
+    def url(self) -> str:
+        return f"{self.scheme}://{self.host_header}{self.prefix}"
+
+
+def parse_server(url: str) -> Target:
+    u = urlsplit(url.strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError(f"not a server URL: {url!r} (use https://host:8443)")
+    return Target(u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/"))
+
+
+def normalize_pin(p: str) -> str:
+    p = p.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{64}", p):
+        p = "sha256:" + p
+    if not PIN_RE.match(p):
+        raise ValueError("a pin looks like sha256:<64 hex digits>")
+    return p
+
+
+@dataclass
+class Trust:
+    """How the server is trusted: ``pin`` (SHA-256 of its certificate), ``system`` (trust store + host name),
+    or ``unset`` (nothing recorded yet: system first, else remember what is seen, trust on first use)."""
+
+    mode: str = "unset"
+    pins: list = field(default_factory=list)
+
+    @staticmethod
+    def of(pin: str, extra: list | None, trust: str) -> "Trust":
+        if pin:
+            return Trust("pin", [pin] + [p for p in (extra or []) if p != pin])
+        return Trust("system" if trust == "system" else "unset")
+
+
+@dataclass
+class Conn:
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    fingerprint: str  # lowercase hex SHA-256 of the certificate, "" on plain HTTP
+    verified: bool  # the chain was verified against the system trust store (or the pin matched)
+
+
+def _peer_fingerprint(writer: asyncio.StreamWriter) -> str:
+    sslobj = writer.get_extra_info("ssl_object")
+    der = sslobj.getpeercert(binary_form=True) if sslobj else None
+    return hashlib.sha256(der).hexdigest() if der else ""
+
+
+async def open_conn(target: Target, trust: Trust, *, allow_plaintext: bool = False,
+                    timeout: float = CONNECT_TIMEOUT) -> Conn:
+    """Connect and check the server's identity BEFORE returning (so before anything is sent)."""
+    if not target.secure:
+        if not allow_plaintext:
+            raise PlaintextRefused("plain http:// is refused (use https://, or allow_plaintext in client.conf)")
+        r, w = await asyncio.wait_for(asyncio.open_connection(target.host, target.port), timeout)
+        return Conn(r, w, "", False)
+
+    def ctx(verify: bool) -> ssl.SSLContext:
+        c = ssl.create_default_context() if verify else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        if not verify:
+            c.check_hostname = False
+            c.verify_mode = ssl.CERT_NONE
+        c.minimum_version = ssl.TLSVersion.TLSv1_2
+        return c
+
+    async def go(verify: bool) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        return await asyncio.wait_for(asyncio.open_connection(target.host, target.port, ssl=ctx(verify),
+                                                              server_hostname=target.host), timeout)
+
+    if trust.mode == "system":
+        r, w = await go(True)
+        return Conn(r, w, _peer_fingerprint(w), True)
+    if trust.mode == "unset":
+        try:
+            r, w = await go(True)
+            return Conn(r, w, _peer_fingerprint(w), True)
+        except ssl.SSLCertVerificationError:
+            pass
+    r, w = await go(False)
+    fp = _peer_fingerprint(w)
+    if trust.mode == "pin" and "sha256:" + fp not in trust.pins:
+        w.transport.abort()
+        raise IdentityChanged(fp)
+    return Conn(r, w, fp, trust.mode == "pin")
+
+
+async def _read_head(reader: asyncio.StreamReader) -> tuple[int, dict[str, str]]:
+    try:
+        raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), CONNECT_TIMEOUT)
+    except asyncio.LimitOverrunError:
+        raise WsError("response header too large") from None
+    except asyncio.IncompleteReadError:
+        raise WsError("the server closed the connection") from None
+    lines = raw.decode("latin-1").split("\r\n")
+    m = re.match(r"HTTP/1\.[01] (\d{3})", lines[0])
+    if not m:
+        raise WsError("not an HTTP answer")
+    headers: dict[str, str] = {}
+    for ln in lines[1:]:
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    return int(m.group(1)), headers
+
+
+async def _read_body(reader: asyncio.StreamReader, headers: dict[str, str], limit: int = 65536) -> bytes:
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        out = b""
+        while True:
+            size = int((await reader.readline()).split(b";")[0].strip() or b"0", 16)
+            if size == 0:
+                await reader.readline()
+                return out
+            out += await reader.readexactly(size)
+            await reader.readexactly(2)
+            if len(out) > limit:
+                raise WsError("response too large")
+    if "content-length" in headers:
+        n = int(headers["content-length"])
+        if n > limit:
+            raise WsError("response too large")
+        return await reader.readexactly(n)
+    return (await reader.read(limit))[:limit]
+
+
+def _error_of(status: int, body: bytes) -> Refused:
+    try:
+        e = json.loads(body.decode("utf-8", "replace")).get("error", {})
+        return Refused(status, str(e.get("code", "error")), str(e.get("message", ""))[:200])
+    except (ValueError, AttributeError):
+        return Refused(status, "error", "")
+
+
+async def http_post_json(conn: Conn, target: Target, path: str, obj: dict) -> tuple[int, dict]:
+    body = json.dumps(obj).encode()
+    conn.writer.write((f"POST {target.prefix}{path} HTTP/1.1\r\nHost: {target.host_header}\r\n"
+                       f"User-Agent: ttywall-tty/{VERSION}\r\nContent-Type: application/json\r\n"
+                       f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body)
+    await conn.writer.drain()
+    status, headers = await _read_head(conn.reader)
+    data = await _read_body(conn.reader, headers)
+    try:
+        doc = json.loads(data.decode("utf-8", "replace")) if data else {}
+    except ValueError:
+        doc = {}
+    return status, doc if isinstance(doc, dict) else {}
+
+
+async def ws_connect(conn: Conn, target: Target, path: str, api_key: str) -> WebSocket:
+    """The opening handshake; the key is sent here and only here."""
+    key = base64.b64encode(os.urandom(16)).decode()
+    conn.writer.write((f"GET {target.prefix}{path} HTTP/1.1\r\nHost: {target.host_header}\r\nUpgrade: websocket\r\n"
+                       f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                       f"Authorization: Bearer {api_key}\r\nUser-Agent: ttywall-tty/{VERSION}\r\n"
+                       f"X-Ttywall-Protocol: {PROTO}\r\n\r\n").encode())
+    await conn.writer.drain()
+    status, h = await _read_head(conn.reader)
+    if status != 101:
+        raise _error_of(status, await _read_body(conn.reader, h, 4096))
+    if (h.get("upgrade", "").lower() != "websocket" or "upgrade" not in h.get("connection", "").lower()
+            or h.get("sec-websocket-accept") != ws_accept_value(key)):
+        raise WsError("bad WebSocket handshake answer")
+    if "sec-websocket-extensions" in h or "sec-websocket-protocol" in h:
+        raise WsError("the server selected an extension or sub-protocol that was not offered")
+    return WebSocket(conn.reader, conn.writer)
+
+
+# ---------------------------------------------------------------- configuration and credentials
+
+
+@dataclass
+class Settings:
+    server: str = ""
+    pin: str = ""
+    tty: str = "/dev/tty1"
+    blank_method: str = "auto"  # auto|ioctl|setterm|fb|backlight|black
+    dim_after: float = 1800.0
+    term: str = ""
+    state_dir: str = STATE_DEFAULT
+    allow_plaintext: bool = False
+    name: str = ""  # shown on the local screens until the server has told us the display's name
+    view: bool = False
+
+
+def parse_conf(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        out[k.strip().lower().replace("-", "_")] = v
+    return out
+
+
+def _bool(v: str) -> bool:
+    return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="ttywall-tty", description="ttywall display client")
+    ap.add_argument("--config", default=CONF_DEFAULT)
+    ap.add_argument("--server", help="server URL, e.g. https://192.0.2.10:8443")
+    ap.add_argument("--pin", help="sha256:<hex> of the server certificate")
+    ap.add_argument("--tty")
+    ap.add_argument("--blank-method", choices=["auto", "ioctl", "setterm", "fb", "backlight", "black"])
+    ap.add_argument("--dim-after", type=float, help="seconds disconnected before the burn-in notice")
+    ap.add_argument("--term", help="TERM profile sent in the hello (default: $TERM or linux)")
+    ap.add_argument("--state-dir", help=f"where credentials.json lives (default {STATE_DEFAULT})")
+    ap.add_argument("--allow-plaintext", action="store_true", default=None, help="accept http:// (key in clear)")
+    ap.add_argument("--name", help="display name for local screens")
+    ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
+    ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
+    ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
+    ap.add_argument("--store-key", metavar="FILE", help="store an API key from FILE (or - for stdin) and exit")
+    ap.add_argument("--forget-key", action="store_true", help="delete the stored key and pin (pair again afterwards)")
+    ap.add_argument("--check", action="store_true", help="test the connection and the pin, print, exit")
+    ap.add_argument("--version", action="version", version=VERSION)
+    return ap
+
+
+def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Namespace]:
+    ap = build_parser()
+    a = ap.parse_args(argv)
+    conf: dict[str, str] = {}
+    try:
+        with open(a.config, encoding="utf-8") as fh:
+            conf = parse_conf(fh.read())
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        ap.error(f"cannot read {a.config}: {e.strerror}")
+    s = Settings()
+    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name"):
+        if name in conf:
+            setattr(s, name, conf[name])
+    if "dim_after" in conf:
+        s.dim_after = float(conf["dim_after"])
+    if "allow_plaintext" in conf:
+        s.allow_plaintext = _bool(conf["allow_plaintext"])
+    for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name"):
+        v = getattr(a, name)
+        if v is not None:
+            setattr(s, name, v)
+    if a.dim_after is not None:
+        s.dim_after = a.dim_after
+    if a.allow_plaintext:
+        s.allow_plaintext = True
+    s.view = a.view
+    if s.view and a.state_dir is None and "state_dir" not in conf:
+        s.state_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ttywall-tty")
+    if s.pin:
+        try:
+            s.pin = normalize_pin(s.pin)
+        except ValueError as e:
+            ap.error(str(e))
+    if not s.server and not (a.forget_key or a.store_key):
+        ap.error("no server URL (set server= in the config file or pass --server)")
+    try:
+        if s.server:
+            parse_server(s.server)
+    except ValueError as e:
+        ap.error(str(e))
+    return s, a
+
+
+@dataclass
+class Credentials:
+    api_key: str = ""
+    key_id: str = ""
+    pin: str = ""
+    extra_pins: list = field(default_factory=list)
+    trust: str = ""  # "pin" | "system" | ""
+    name: str = ""
+
+
+def credentials_path(state_dir: str) -> str:
+    return os.path.join(state_dir, "credentials.json")
+
+
+def load_credentials(state_dir: str) -> Credentials:
+    try:
+        with open(credentials_path(state_dir), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return Credentials()
+    if not isinstance(d, dict):
+        return Credentials()
+    c = Credentials()
+    key = d.get("api_key")
+    if isinstance(key, str) and KEY_RE.match(key):
+        c.api_key, c.key_id = key, key.split("_")[1]
+    if isinstance(d.get("pin"), str) and PIN_RE.match(d["pin"]):
+        c.pin = d["pin"]
+    c.extra_pins = [p for p in d.get("extra_pins", []) if isinstance(p, str) and PIN_RE.match(p)][:2]
+    c.trust = d["trust"] if d.get("trust") in ("pin", "system") else ""
+    c.name = d["name"][:64] if isinstance(d.get("name"), str) else ""
+    return c
+
+
+def save_credentials(state_dir: str, c: Credentials) -> None:
+    """Atomic replace, mode 0600. Written at pairing, at key rotation, when the display is renamed, and at
+    no other time."""
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = credentials_path(state_dir)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"api_key": c.api_key, "pin": c.pin, "extra_pins": c.extra_pins, "trust": c.trust,
+                   "name": c.name}, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------- local screens
+
+_FONT = {  # 3x5 glyphs for the identify and pairing screens
+    "0": "111/101/101/101/111", "1": "010/110/010/010/111", "2": "111/001/111/100/111",
+    "3": "111/001/111/001/111", "4": "101/101/111/001/001", "5": "111/100/111/001/111",
+    "6": "111/100/111/101/111", "7": "111/001/001/001/001", "8": "111/101/111/101/111",
+    "9": "111/101/111/001/111", "A": "010/101/111/101/101", "B": "110/101/110/101/110",
+    "C": "011/100/100/100/011", "D": "110/101/101/101/110", "E": "111/100/110/100/111",
+    "F": "111/100/110/100/100", "G": "011/100/101/101/011", "H": "101/101/111/101/101",
+    "I": "111/010/010/010/111", "J": "001/001/001/101/010", "K": "101/101/110/101/101",
+    "L": "100/100/100/100/111", "M": "101/111/111/101/101", "N": "110/101/101/101/101",
+    "O": "010/101/101/101/010", "P": "110/101/110/100/100", "Q": "010/101/101/110/011",
+    "R": "110/101/110/101/101", "S": "011/100/010/001/110", "T": "111/010/010/010/010",
+    "U": "101/101/101/101/111", "V": "101/101/101/101/010", "W": "101/101/111/111/101",
+    "X": "101/101/010/101/101", "Y": "101/101/010/010/010", "Z": "111/001/010/100/111",
+    "-": "000/000/111/000/000", "_": "000/000/000/000/111", ".": "000/000/000/000/010",
+    " ": "000/000/000/000/000",
+}
+
+
+def _at(row: int, col: int, text: str) -> str:
+    return f"\x1b[{max(row, 1)};{max(col, 1)}H{text}"
+
+
+def _center(row: int, cols: int, text: str) -> str:
+    return _at(row, (cols - len(text)) // 2 + 1, text)
+
+
+def hhmm(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%H:%M") if ts else "--:--"
+
+
+def _printable(s: str) -> str:
+    """Text from the network is untrusted: only printable characters reach the console."""
+    return "".join(c if c.isprintable() else "?" for c in s)
+
+
+def _big(text: str, cols: int, top: int, scale_y: int = 2) -> list[str]:
+    """``text`` in 3x5 block glyphs starting at row ``top``; [] when it does not fit."""
+    scale_x = 3
+    width = lambda sx: len(text) * (3 * sx + sx) - sx  # noqa: E731
+    while scale_x > 1 and width(scale_x) > cols:
+        scale_x -= 1
+    if width(scale_x) > cols:
+        return []
+    left = max((cols - width(scale_x)) // 2 + 1, 1)
+    out = []
+    for r in range(5):
+        line = ""
+        for ch in text:
+            g = _FONT.get(ch, _FONT[" "]).split("/")[r]
+            line += "".join(("\u2588" if b == "1" else " ") * scale_x for b in g) + " " * scale_x
+        for k in range(scale_y):
+            out.append(_at(top + r * scale_y + k, left, line.rstrip()))
+    return out
+
+
+def render_connecting(cols: int, rows: int) -> bytes:
+    return (CLEAR.decode() + _center(rows // 2, cols, "connecting...")).encode()
+
+
+def render_identify(name: str, cols: int, rows: int) -> bytes:
+    text = _printable(name).upper()[:24]
+    scale_y = 2
+    big = _big(text, cols, max((rows - 5 * scale_y) // 2, 1), scale_y)
+    if not big:
+        return (CLEAR.decode() + _center(rows // 2, cols, text)).encode()
+    return (CLEAR.decode() + "\x1b[1;97m" + "".join(big) + "\x1b[0m").encode()
+
+
+def _border(cols: int, rows: int) -> list[str]:
+    out: list[str] = []
+    if cols >= 20 and rows >= 8:
+        out.append(_at(1, 1, "\u2554" + "\u2550" * (cols - 2) + "\u2557"))
+        for r in range(2, rows):
+            out.append(_at(r, 1, "\u2551") + _at(r, cols, "\u2551"))
+        out.append(_at(rows, 1, "\u255a" + "\u2550" * (cols - 2) + "\u255d"))
+    return out
+
+
+def render_notice(title: str, lines: list[str], cols: int, rows: int, foot: str = "") -> bytes:
+    """A full-screen message the device draws itself: title, lines, optional dim footer."""
+    out = [CLEAR.decode(), "\x1b[0m", *_border(cols, rows)]
+    mid = max(rows // 2 - (len(lines) + 2) // 2 - 1, 2)
+    body: list[tuple[str, str]] = [("\x1b[1;37m", title), ("", "")] + [("", ln) for ln in lines]
+    if foot:
+        body += [("", ""), ("\x1b[2;37m", foot)]
+    for i, (sgr, text) in enumerate(body):
+        if text and mid + i < rows:
+            text = _printable(text)[: max(cols - 4, 1)]
+            out.append(_at(mid + i, (cols - len(text)) // 2 + 1, sgr + text + ("\x1b[0m" if sgr else "")))
+    return "".join(out).encode()
+
+
+def render_pairing(code: str, server: str, fingerprint: str, cols: int, rows: int, name: str = "") -> bytes:
+    lines = ["In the ttywall web interface open  Displays > Add display  and approve this code:"]
+    out = [CLEAR.decode(), "\x1b[0m", *_border(cols, rows)]
+    out.append(_center(max(rows // 2 - 8, 2), cols, "\x1b[1;37mP A I R I N G\x1b[0m"))
+    out.append(_center(max(rows // 2 - 6, 3), cols, _printable(lines[0])[: cols - 4]))
+    big = _big(_printable(code), cols - 2, max(rows // 2 - 3, 4))
+    if big:
+        out.append("\x1b[1;92m" + "".join(big) + "\x1b[0m")
+    else:
+        out.append(_center(rows // 2, cols, "\x1b[1;92m" + _printable(code) + "\x1b[0m"))
+    info = [f"server    {server}"]
+    if fingerprint:
+        info.append(f"server certificate (SHA-256, first 16 digits)    {fingerprint[:16]}")
+    if name:
+        info.append(f"this device    {name}")
+    for i, ln in enumerate(info):
+        r = rows // 2 + 5 + i
+        if r < rows:
+            out.append(_center(r, cols, _printable(ln)[: cols - 4]))
+    return "".join(out).encode()
+
+
+@dataclass
+class DisconnectInfo:
+    server: str = ""
+    last_error: str = ""
+    last_frame: float | None = None  # wall-clock time of the last frame (None = never)
+    retry: int = 0
+    next_in: int = 0
+    display_id: str = ""
+    ip: str = ""
+    link: str = ""
+    since: float = 0.0  # wall-clock time the disconnect started
+
+
+def render_disconnected(info: DisconnectInfo, now: float, cols: int, rows: int, notice_only: bool = False) -> bytes:
+    """Static (non-flashing) screen drawn entirely by the device."""
+    if notice_only:
+        # burn-in protection: one small line that moves every minute
+        text = f"disconnected since {hhmm(info.last_frame or info.since)}  {datetime.fromtimestamp(now):%H:%M:%S}"
+        minute = int(now // 60)
+        row = 1 + (minute * 7) % max(rows - 1, 1)
+        col = 1 + (minute * 13) % max(cols - len(text), 1)
+        return (CLEAR.decode() + _at(row, col, "\x1b[2;37m" + text[:cols] + "\x1b[0m")).encode()
+    c = cols
+    since = hhmm(info.last_frame) if info.last_frame else "start"
+    ago = int(now - (info.last_frame or info.since))
+    ago_txt = f"{ago // 60} min {ago % 60} s ago" if ago >= 60 else f"{ago} s ago"
+    out = [CLEAR.decode(), "\x1b[0m", *_border(cols, rows)]
+    mid = max(rows // 2 - 4, 2)
+    lines: list[tuple[str, str]] = [
+        ("\x1b[1;37m", "D I S C O N N E C T E D"),
+        ("", ""),
+        ("", f"no data from the dashboard server since  {since}  ({ago_txt})"),
+        ("", ""),
+        ("", f"server    {info.server}"),
+        ("", f"last error    {info.last_error or '-'}"),
+        ("", f"retry    #{info.retry}, next in {info.next_in} s"),
+        ("", ""),
+        ("", f"this display    {info.display_id}    {info.ip or 'no address'} ({info.link or 'link unknown'})"),
+        ("", f"local time    {datetime.fromtimestamp(now):%a %Y-%m-%d  %H:%M:%S}"),
+        ("", ""),
+        ("\x1b[2;37m", "The picture above this line is drawn by this device itself. Nothing shown here comes "
+                       "from the server."),
+    ]
+    for i, (sgr, text) in enumerate(lines):
+        if text and mid + i < rows:
+            text = _printable(text)[: c - 4]
+            out.append(_at(mid + i, (c - len(text)) // 2 + 1, sgr + text + ("\x1b[0m" if sgr else "")))
+    return "".join(out).encode()
+
+
+# ---------------------------------------------------------------- system probes
+
+
+def read_temp(path: str = "/sys/class/thermal/thermal_zone0/temp") -> float | None:
+    try:
+        with open(path) as fh:
+            return round(int(fh.read().strip()) / 1000.0, 1)
+    except (OSError, ValueError):
+        return None
+
+
+def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str, Any] | None:
+    """`vcgencmd get_throttled` -> {'raw': '0x50005', 'under_voltage': bool, ...} or None."""
+    import subprocess
+
+    def run(argv: list[str]) -> str:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=3, check=True).stdout
+
+    try:
+        text = (runner or run)(["vcgencmd", "get_throttled"])
+        raw = int(text.strip().split("=", 1)[1], 16)
+    except Exception:  # noqa: BLE001 - probe must never raise
+        return None
+    return {
+        "raw": hex(raw),
+        "under_voltage": bool(raw & 0x1),
+        "freq_capped": bool(raw & 0x2),
+        "throttled": bool(raw & 0x4),
+        "under_voltage_seen": bool(raw & 0x10000),
+    }
+
+
+def link_state() -> str:
+    try:
+        for name in sorted(os.listdir("/sys/class/net")):
+            if name == "lo":
+                continue
+            with open(f"/sys/class/net/{name}/operstate") as fh:
+                state = fh.read().strip()
+            if state == "up":
+                return f"{name} up"
+        return "no link"
+    except OSError:
+        return ""
+
+
+def local_ip(host: str) -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((host if host else "192.0.2.1", 9))  # UDP connect sends nothing
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def sd_notify(msg: str) -> None:
+    path = os.environ.get("NOTIFY_SOCKET")
+    if not path:
+        return
+    if path.startswith("@"):
+        path = "\0" + path[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(msg.encode(), path)
+    except OSError:
+        pass
+
+
+def list_fonts(directory: str = FONT_DIR) -> list[str]:
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    out = set()
+    for n in names:
+        base = re.sub(r"\.(psfu?|fnt|cp|fon)(\.gz)?$", "", n)
+        if base != n and FONT_RE.match(base):
+            out.add(base)
+    return sorted(out)[:200]
+
+
+# ---------------------------------------------------------------- tty
+
+
+class Tty:
+    """The console: raw, non-blocking output, input discarded, screen power. With ``fd`` it is a terminal the
+    client does not own (``--view``): blocking writes, no raw mode, no blanking."""
+
+    def __init__(self, path: str | None, blank_method: str = "auto", fd: int | None = None) -> None:
+        self.path = path or ""
+        self.blank_method = blank_method
+        self.owned = fd is None
+        self._saved: Any = None
+        if fd is None:
+            self.fd = os.open(self.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            if os.isatty(self.fd):
+                try:
+                    self._saved = termios.tcgetattr(self.fd)
+                    _tty.setraw(self.fd)
+                except termios.error:
+                    self._saved = None
+        else:
+            self.fd = os.dup(fd)
+        self._lock = asyncio.Lock()
+
+    def size(self) -> tuple[int, int]:
+        try:
+            rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(self.fd, termios.TIOCGWINSZ, b"\0" * 8))
+            if cols and rows:
+                return cols, rows
+        except OSError:
+            pass
+        return 80, 25
+
+    async def write(self, data: bytes) -> None:
+        if not self.owned:
+            view = memoryview(data)
+            while view:
+                try:
+                    view = view[os.write(self.fd, view):]
+                except InterruptedError:
+                    continue
+                except OSError:
+                    return
+            return
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            view = memoryview(data)
+            while view:
+                try:
+                    n = os.write(self.fd, view)
+                    view = view[n:]
+                except BlockingIOError:
+                    fut: asyncio.Future[None] = loop.create_future()
+                    loop.add_writer(self.fd, lambda: fut.done() or fut.set_result(None))
+                    try:
+                        await fut
+                    finally:
+                        loop.remove_writer(self.fd)
+
+    def drain_input(self) -> None:
+        if not self.owned:
+            return
+        try:
+            while os.read(self.fd, 4096):
+                pass
+        except (BlockingIOError, OSError):
+            pass
+
+    # screen power: first method that works wins (docs/architecture.md 4.6)
+    def _ioctl_blank(self, off: bool) -> None:
+        if off:
+            fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([10, 3]))  # vesa powerdown mode
+            fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([14]))  # blank now
+        else:
+            fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([4]))  # unblank (poke)
+
+    def _setterm_blank(self, off: bool) -> None:
+        import subprocess
+
+        arg = "force" if off else "poke"
+        subprocess.run(["setterm", "--term", "linux", "--blank", arg], stdin=self.fd,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
+
+    @staticmethod
+    def _fb_blank(off: bool, path: str = "/sys/class/graphics/fb0/blank") -> None:
+        with open(path, "w") as fh:
+            fh.write("4" if off else "0")
+
+    @staticmethod
+    def _backlight_blank(off: bool) -> None:
+        base = "/sys/class/backlight"
+        names = os.listdir(base)
+        if not names:
+            raise OSError("no backlight")
+        for n in names:
+            with open(os.path.join(base, n, "bl_power"), "w") as fh:
+                fh.write("4" if off else "0")
+
+    def set_screen(self, on: bool) -> str:
+        """Returns the method used ('' when none worked; black fill is the caller's job)."""
+        if not self.owned:
+            return ""
+        methods = {"ioctl": self._ioctl_blank, "setterm": self._setterm_blank, "fb": self._fb_blank,
+                   "backlight": self._backlight_blank}
+        order = list(methods) if self.blank_method == "auto" else [self.blank_method]
+        for name in order:
+            fn = methods.get(name)
+            if fn is None:
+                continue
+            try:
+                fn(not on)
+                return name
+            except Exception:  # noqa: BLE001
+                continue
+        return ""
+
+    def close(self) -> None:
+        try:
+            if self._saved is not None:
+                termios.tcsetattr(self.fd, termios.TCSANOW, self._saved)
+        except termios.error:
+            pass
+        os.close(self.fd)
+
+
+class NullTty:
+    """No console available (``--pair`` over ssh without a tty1): screens are simply not drawn."""
+
+    owned = False
+    path = ""
+
+    def size(self) -> tuple[int, int]:
+        return 80, 25
+
+    async def write(self, data: bytes) -> None:
+        return None
+
+    def drain_input(self) -> None:
+        return None
+
+    def set_screen(self, on: bool) -> str:
+        return ""
+
+    def close(self) -> None:
+        return None
+
+
+# ---------------------------------------------------------------- the client
+
+
+class Client:
+    def __init__(self, settings: Settings, tty: Any, *, clock: Callable[[], float] = time.monotonic,
+                 wall: Callable[[], float] = time.time, status_interval: float = STATUS_INTERVAL,
+                 frame_timeout: float = FRAME_TIMEOUT, backoff: Callable[[int], float] = backoff_delay,
+                 probes: bool = True, say: Callable[[str], None] | None = None) -> None:
+        self.s = settings
+        self.tty = tty
+        self.target = parse_server(settings.server)
+        self._clock = clock
+        self._wall = wall
+        self.status_interval = status_interval
+        self.frame_timeout = frame_timeout
+        self._backoff = backoff
+        self._probes = probes
+        self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
+        self.started = clock()
+        self.cols, self.rows = tty.size()
+        self.creds = load_credentials(settings.state_dir)
+        self.name = self.creds.name or settings.name or socket.gethostname()
+        self.font = ""
+        self.blank_method_used = ""
+        self.screen_on = True
+        self.last_frame_wall: float | None = None
+        self.last_error = ""
+        self.attempt = 0
+        self.drew_local = False
+        self.stop = asyncio.Event()
+        self.connected = False
+        self.connections = 0
+        self._ws: WebSocket | None = None
+        self._status_now = asyncio.Event()
+        self._identify_task: asyncio.Task[None] | None = None
+        self._session_ctrl = False  # a C or D frame has arrived in this session
+        self._reconnect = False
+
+    # -- trust
+    def trust(self) -> Trust:
+        pin = self.s.pin or self.creds.pin
+        return Trust.of(pin, self.creds.extra_pins, self.creds.trust)
+
+    # -- output helpers
+    async def _draw(self, data: bytes) -> None:
+        if not self.screen_on:
+            return
+        self.drew_local = True
+        await self.tty.write(data)
+
+    def _refresh_size(self) -> bool:
+        cols, rows = self.tty.size()
+        if (cols, rows) != (self.cols, self.rows):
+            self.cols, self.rows = cols, rows
+            return True
+        return False
+
+    def hello(self) -> bytes:
+        term = self.s.term or os.environ.get("TERM") or "linux"
+        h: dict[str, Any] = {"proto": PROTO, "client": f"ttywall-tty/{VERSION}", "cols": self.cols,
+                             "rows": self.rows, "term": term, "caps": [], "hostname": socket.gethostname()}
+        if self.tty.owned:
+            h["caps"] = ["blank", "font", "rekey"]
+            fonts = list_fonts()
+            if fonts:
+                h["fonts"] = fonts
+            if self.font:
+                h["font"] = self.font
+        elif self.creds.api_key:
+            h["caps"] = ["rekey"]
+        return encode_json("J", h)
+
+    def status(self) -> dict[str, Any]:
+        st: dict[str, Any] = {"screen": "on" if self.screen_on else "off", "cols": self.cols, "rows": self.rows,
+                              "uptime": int(self._clock() - self.started), "link": "up" if self.connected else "down"}
+        if self.font:
+            st["font"] = self.font
+        if self.creds.key_id:
+            st["key_id"] = self.creds.key_id
+        if self.blank_method_used:
+            st["blank_method"] = self.blank_method_used
+        if self._probes:
+            t = read_temp()
+            if t is not None:
+                st["temp_c"] = t
+            th = read_throttled()
+            if th is not None:
+                st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
+        return st
+
+    # -- control frames
+    async def handle_control(self, payload: bytes) -> None:
+        try:
+            msg = json.loads(payload)
+        except ValueError:
+            return
+        if not isinstance(msg, dict):
+            return
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin"}
+        for k in msg:
+            if k not in known:
+                sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
+        scr = msg.get("screen")
+        if scr in ("on", "off"):
+            await self.set_screen(scr == "on")
+        if msg.get("identify") is True:
+            if self._identify_task and not self._identify_task.done():
+                self._identify_task.cancel()
+            self._identify_task = asyncio.ensure_future(self._identify())
+        if msg.get("reconnect") is True:
+            self._reconnect = True
+            if self._ws:
+                self._ws.abort()
+        if isinstance(msg.get("name"), str) and msg["name"] != self.name:
+            self.name = _printable(msg["name"])[:64]
+            if self.name != self.creds.name and self.creds.api_key:
+                self.creds.name = self.name
+                self._save()
+        if isinstance(msg.get("font"), dict):
+            await self.apply_font(msg["font"].get("file"))
+        if isinstance(msg.get("rekey"), dict):
+            self.rekey(msg["rekey"].get("api_key"))
+        if isinstance(msg.get("pin"), str) and self.trust().mode == "pin":
+            self.add_pin(msg["pin"])
+
+    def _save(self) -> None:
+        try:
+            save_credentials(self.s.state_dir, self.creds)
+        except OSError as e:
+            sys.stderr.write(f"cannot write credentials: {e.strerror}\n")
+
+    def rekey(self, key: Any) -> None:
+        if not isinstance(key, str) or not KEY_RE.match(key):
+            return
+        self.creds.api_key, self.creds.key_id = key, key.split("_")[1]
+        self._save()
+        self._status_now.set()  # the confirmation: the next status frame carries the new key id
+
+    def add_pin(self, pin: str) -> None:
+        if not PIN_RE.match(pin) or pin == self.creds.pin or pin in self.creds.extra_pins:
+            return
+        self.creds.extra_pins = (self.creds.extra_pins + [pin])[-2:]
+        self._save()
+
+    async def apply_font(self, face: Any) -> None:
+        err = ""
+        if not isinstance(face, str) or not FONT_RE.match(face):
+            err = "bad font name"
+        elif face not in list_fonts():
+            err = "font not installed"
+        elif not self.tty.owned:
+            err = "no console"
+        else:
+            try:
+                p = await asyncio.create_subprocess_exec("setfont", "-C", self.tty.path, face,
+                                                         stdout=asyncio.subprocess.DEVNULL,
+                                                         stderr=asyncio.subprocess.PIPE)
+                _, e = await asyncio.wait_for(p.communicate(), 15)
+                if p.returncode != 0:
+                    err = (e.decode("utf-8", "replace").strip() or "setfont failed")[:100]
+            except (OSError, asyncio.TimeoutError) as ex:
+                err = f"setfont: {ex}"[:100]
+        if err:
+            self._font_error = err
+        else:
+            self.font = face
+            self._font_error = ""
+            self._refresh_size()
+        self._status_now.set()
+
+    _font_error = ""
+
+    async def set_screen(self, on: bool) -> None:
+        if on == self.screen_on:
+            return
+        self.screen_on = on
+        method = self.tty.set_screen(on)
+        if method:
+            self.blank_method_used = method
+        if not on and not method:
+            await self.tty.write(CLEAR + b"\x1b[?25l")  # black fill, panel stays lit
+            self.blank_method_used = self.blank_method_used or "none"
+        self._status_now.set()
+
+    async def _identify(self) -> None:
+        if not self.screen_on:
+            return
+        await self.tty.write(render_identify(self.name, self.cols, self.rows))
+        await asyncio.sleep(5)
+        await self.tty.write(CLEAR)
+        await self._send(encode_frame("R"))
+
+    async def _send(self, frame: bytes) -> None:
+        ws = self._ws
+        if ws is not None:
+            try:
+                await ws.send(frame)
+            except (ConnectionError, OSError, RuntimeError):
+                pass
+
+    # -- one connection
+    async def run_session(self) -> bool:
+        """Run one WebSocket session. Returns True when at least one frame was received."""
+        self.last_error = ""
+        self.fatal: tuple[str, str] | None = None
+        self._reconnect = False
+        try:
+            trust = self.trust()
+            conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
+            if trust.mode == "unset" and conn.fingerprint:
+                # a key given without a pin (--key-file): trust on first use, BEFORE the key is sent, so a
+                # later impostor never gets it (the same rule pairing applies)
+                if conn.verified:
+                    self.creds.trust, self.creds.pin = "system", ""
+                else:
+                    self.creds.trust, self.creds.pin = "pin", "sha256:" + conn.fingerprint
+                    sys.stderr.write(f"pinned the server certificate seen now: sha256:{conn.fingerprint}\n")
+                self._save()
+            try:
+                ws = await ws_connect(conn, self.target, "/api/v1/display/ws", self.creds.api_key)
+            except BaseException:
+                conn.writer.transport.abort()
+                raise
+        except IdentityChanged as e:
+            self.fatal = ("identity", e.seen)
+            self.last_error = "SERVER IDENTITY CHANGED"
+            return False
+        except PlaintextRefused as e:
+            self.fatal = ("plaintext", str(e))
+            self.last_error = str(e)
+            return False
+        except Refused as e:
+            self.last_error = f"{e.status} {e.code}"
+            if e.status == 401:
+                self.fatal = ("revoked", e.message)
+            elif e.status == 403:
+                self.fatal = ("refused", e.message or e.code)
+            elif e.status == 426:
+                self.fatal = ("unsupported", e.message)
+            return False
+        except (OSError, ssl.SSLError, asyncio.TimeoutError, WsError) as e:
+            self.last_error = _describe(e)
+            return False
+        self._ws = ws
+        self.connections += 1
+        wd = FrameWatchdog(self.frame_timeout, self._clock)
+        queue: asyncio.Queue = asyncio.Queue()
+        reader = asyncio.ensure_future(self._reader(ws, queue))
+        status_task = asyncio.ensure_future(self._status_loop())
+        await self._send(self.hello())
+        try:
+            while not self.stop.is_set():
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=min(1.0, max(0.05, self.frame_timeout - wd.age())))
+                except asyncio.TimeoutError:
+                    sd_notify("WATCHDOG=1")
+                    if self._refresh_size():
+                        self._status_now.set()
+                    if wd.expired():
+                        self.last_error = f"no frame from server for {self.frame_timeout:g} s"
+                        break
+                    if self._reconnect:
+                        break
+                    continue
+                if isinstance(item, WsClosed):
+                    self._on_close(item)
+                    break
+                if isinstance(item, BaseException):
+                    self.last_error = "protocol error: " + _describe(item)
+                    break
+                try:
+                    ftype, payload = split_frame(item)
+                except WireError as exc:
+                    self.last_error = f"protocol error: {exc}"
+                    break
+                first = wd.frames == 0
+                wd.note_frame()
+                self.last_frame_wall = self._wall()
+                if first:
+                    await self._on_first_frame()
+                await self._on_frame(ftype, payload)
+                sd_notify("WATCHDOG=1")
+                if self._reconnect:
+                    break
+                if wd.expired():  # defensive: a flood of unusable frames
+                    break
+        finally:
+            status_task.cancel()
+            reader.cancel()
+            ws.abort()
+            await asyncio.gather(reader, status_task, return_exceptions=True)
+            self._ws = None
+            self.connected = False
+        return wd.frames > 0
+
+    async def _reader(self, ws: WebSocket, queue: asyncio.Queue) -> None:
+        try:
+            while True:
+                queue.put_nowait(await ws.read_message())
+        except asyncio.CancelledError:
+            raise
+        except BaseException as e:  # noqa: BLE001 - handed to the session loop
+            queue.put_nowait(e)
+
+    def _on_close(self, c: WsClosed) -> None:
+        self.last_error = f"closed by server ({c.code}) {c.reason}".strip()
+        if c.code == 4401:
+            self.fatal = ("revoked", c.reason)
+        elif c.code == 4403:
+            self.fatal = ("refused", c.reason or "display disabled")
+        elif c.code == 4409:
+            self.fatal = ("replaced", c.reason)
+
+    async def _on_first_frame(self) -> None:
+        # The screen stays as it was across reconnects: the server sends C {"screen": ...} before its first
+        # D frame. Only a server that sends D without any C first unblanks us (see _on_frame).
+        self.connected = True
+        self.attempt = 0
+        self._session_ctrl = False
+        if self.drew_local and self.screen_on:
+            self.drew_local = False
+            await self.tty.write(CLEAR)
+        self._status_now.set()
+
+    async def _on_frame(self, ftype: bytes, payload: bytes) -> None:
+        if ftype == b"D":
+            if not self.screen_on and not self._session_ctrl:
+                self._session_ctrl = True
+                await self.set_screen(True)
+            self._session_ctrl = True
+            if self.screen_on:
+                await self.tty.write(payload)
+        elif ftype == b"C":
+            self._session_ctrl = True
+            await self.handle_control(payload)
+        # H: only feeds the watchdog; J/S/R are client->server only
+
+    async def _status_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self._status_now.wait(), self.status_interval)
+            except asyncio.TimeoutError:
+                pass
+            self._status_now.clear()
+            st = self.status()
+            if self._font_error:
+                st["font_error"] = self._font_error
+            await self._send(encode_json("S", st))
+
+    # -- local screens while there is no stream
+    async def disconnected(self, delay: float) -> None:
+        """Draw the DISCONNECTED screen, ticking each second, for `delay` seconds."""
+        since = self._wall()
+        info = DisconnectInfo(server=self.target.url, last_error=self.last_error, last_frame=self.last_frame_wall,
+                              retry=self.attempt, next_in=int(delay), display_id=self.name,
+                              ip=local_ip(self.target.host) if self._probes else "",
+                              link=link_state() if self._probes else "", since=since)
+        end = self._clock() + delay
+        t0 = self._clock()
+        while not self.stop.is_set():
+            remaining = end - self._clock()
+            if remaining <= 0:
+                break
+            self._refresh_size()
+            info.next_in = max(int(remaining + 0.99), 0)
+            dim = (self._clock() - t0) >= self.s.dim_after or (
+                self._wall() - (self.last_frame_wall or since) >= self.s.dim_after)
+            await self._draw(render_disconnected(info, self._wall(), self.cols, self.rows, notice_only=dim))
+            sd_notify("WATCHDOG=1")
+            await self._sleep(min(1.0, remaining))
+
+    async def _sleep(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self.stop.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+
+    async def notice(self, title: str, lines: list[str], wait: float, foot: str = "") -> None:
+        """A message screen for ``wait`` seconds, with the watchdog fed meanwhile."""
+        end = self._clock() + wait
+        while not self.stop.is_set() and self._clock() < end:
+            self._refresh_size()
+            await self._draw(render_notice(title, lines, self.cols, self.rows, foot))
+            sd_notify("WATCHDOG=1")
+            await self._sleep(min(5.0, max(end - self._clock(), 0.05)))
+
+    # -- pairing
+    async def pair(self, *, timeout: float | None = None) -> int:
+        """Ask for a pairing code and wait for the approval. Returns EXIT_OK once the key is stored, or
+        EXIT_UNREACHABLE / EXIT_PAIR_FAILED when ``timeout`` ends first (None: for ever)."""
+        deadline = None if timeout is None else self._clock() + timeout
+        reached = False
+        shown_closed = False
+        trust = self.trust()
+        while not self.stop.is_set():
+            if deadline is not None and self._clock() >= deadline:
+                return EXIT_PAIR_FAILED if reached else EXIT_UNREACHABLE
+            try:
+                conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
+                try:
+                    status, doc = await http_post_json(conn, self.target, "/api/v1/pair/start", {
+                        "client": f"ttywall-tty/{VERSION}", "hostname": socket.gethostname(), "cols": self.cols,
+                        "rows": self.rows, "term": self.s.term or os.environ.get("TERM") or "linux",
+                        "caps": ["blank", "font", "rekey"] if self.tty.owned else []})
+                finally:
+                    conn.writer.transport.abort()
+            except IdentityChanged as e:
+                self.say(f"SERVER IDENTITY CHANGED: the certificate is {e.seen[:16]}..., not the pinned one")
+                await self.notice("SERVER IDENTITY CHANGED", [
+                    "The server's certificate is not the one this display has pinned.",
+                    f"seen (SHA-256, first 16 digits)    {e.seen[:16]}",
+                    "Nothing was sent. If the change is expected, run:  sudo sh ttywall-client-install.sh --pair"],
+                    60)
+                reached = True
+                if timeout is not None:
+                    return EXIT_UNREACHABLE
+                continue
+            except PlaintextRefused as e:
+                self.say(str(e))
+                if timeout is not None:
+                    return EXIT_USAGE
+                await self.notice("PLAIN HTTP REFUSED", [str(e), f"server    {self.target.url}"], 60)
+                continue
+            except (OSError, ssl.SSLError, asyncio.TimeoutError, WsError) as e:
+                self.last_error = _describe(e)
+                self.say(f"cannot reach {self.target.url}: {self.last_error}")
+                self.attempt += 1
+                await self.disconnected(self._backoff(self.attempt))
+                continue
+            reached = True
+            self.attempt = 0
+            if trust.mode == "unset":  # trust on first use: the identity seen now is the one for this pairing
+                if not conn.verified and conn.fingerprint:
+                    trust = Trust("pin", ["sha256:" + conn.fingerprint])
+                elif conn.verified:
+                    trust = Trust("system")
+            if status == 403 and (doc.get("error") or {}).get("code") == "pairing_closed":
+                if not shown_closed:
+                    self.say("waiting for a pairing window: open Displays > Add display in the web interface")
+                    shown_closed = True
+                await self.notice("W A I T I N G   F O R   P A I R I N G", [
+                    "The server is not accepting pairing requests.",
+                    "In the web interface open  Displays > Add display  (it opens a 10 minute window).",
+                    f"server    {self.target.url}"], 10)
+                continue
+            if status == 429:
+                await self._sleep(15)
+                continue
+            if status != 200 or "code" not in doc:
+                err = doc.get("error") or {}
+                self.last_error = f"{status} {err.get('code', '')}".strip()
+                self.say(f"pairing request refused: {self.last_error} {err.get('message', '')}")
+                await self.notice("PAIRING REFUSED", [f"{status} {_printable(str(err.get('code', '')))}",
+                                                      _printable(str(err.get('message', '')))[:100]], 10)
+                continue
+            shown_closed = False
+            code, token, pid = str(doc["code"]), str(doc["poll_token"]), str(doc["pairing_id"])
+            interval = max(1.0, float(doc.get("interval", 3)))
+            expires = self._clock() + float(doc.get("expires_in", 600))
+            fp = conn.fingerprint if trust.mode != "system" else ""
+            self.say(f"Pairing code: {code}" + (f"   (server certificate {fp[:16]})" if fp else ""))
+            result = await self._poll_pairing(code, pid, token, interval, expires, trust, fp, deadline)
+            if result == "approved":
+                return EXIT_OK
+            if result == "timeout" or (result == "denied" and timeout is not None):
+                return EXIT_PAIR_FAILED
+        return EXIT_PAIR_FAILED
+
+    async def _poll_pairing(self, code: str, pid: str, token: str, interval: float, expires: float, trust: Trust,
+                            fp: str, deadline: float | None) -> str:
+        last_draw = 0.0
+        while not self.stop.is_set() and self._clock() < expires:
+            if deadline is not None and self._clock() >= deadline:
+                return "timeout"
+            if self._clock() - last_draw >= 20:
+                last_draw = self._clock()
+                await self._draw(render_pairing(code, self.target.url, fp, self.cols, self.rows, self.name))
+            sd_notify("WATCHDOG=1")
+            await self._sleep(interval)
+            try:
+                conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
+                try:
+                    status, doc = await http_post_json(conn, self.target, "/api/v1/pair/poll",
+                                                       {"pairing_id": pid, "poll_token": token})
+                finally:
+                    conn.writer.transport.abort()
+            except IdentityChanged:
+                self.say("SERVER IDENTITY CHANGED while pairing: stopped")
+                return "identity"
+            except (OSError, ssl.SSLError, asyncio.TimeoutError, WsError):
+                continue
+            st = doc.get("status")
+            if status == 200 and st == "approved":
+                key = doc.get("api_key")
+                if not isinstance(key, str) or not KEY_RE.match(key):
+                    self.say("the server sent no usable key")
+                    return "failed"
+                disp = doc.get("display") if isinstance(doc.get("display"), dict) else {}
+                # what the server's identity is from now on: the pin seen (or given), or the system trust store
+                if trust.mode == "pin":
+                    self.creds.trust, self.creds.pin = "pin", trust.pins[0]
+                else:
+                    self.creds.trust, self.creds.pin = ("system" if trust.mode == "system" else ""), ""
+                self.creds.api_key, self.creds.key_id = key, key.split("_")[1]
+                self.creds.name = _printable(str(disp.get("name", "")))[:64] or self.name
+                self.name = self.creds.name
+                self._save()
+                self.say(f"approved: this display is called {self.name}")
+                await self._draw(render_notice("PAIRED", [f"This display is called  {self.name}",
+                                                          "The dashboard follows in a moment."], self.cols, self.rows))
+                return "approved"
+            if st == "denied":
+                self.say("the request was denied")
+                await self.notice("PAIRING DENIED", ["An administrator refused this request."], 5)
+                return "denied"
+            if st == "expired":
+                return "expired"
+        return "expired"
+
+    # -- the main loop
+    async def run(self) -> None:
+        sd_notify("READY=1")
+        await self._draw(render_connecting(self.cols, self.rows))
+        while not self.stop.is_set():
+            if not self.creds.api_key:
+                if await self.pair() != EXIT_OK:
+                    break
+                continue
+            ok = await self.run_session()
+            if self.stop.is_set():
+                break
+            fatal = self.fatal
+            if fatal and fatal[0] == "revoked":
+                self.say("key revoked")
+                self.creds.api_key = self.creds.key_id = ""
+                self._save()
+                await self.notice("KEY REVOKED", ["This display's key is no longer accepted by the server.",
+                                                   "It will ask to be paired again."], 3)
+                continue
+            if fatal and fatal[0] == "identity":
+                await self.notice("SERVER IDENTITY CHANGED", [
+                    "The server's certificate is not the one this display has pinned. Nothing was sent.",
+                    f"seen (SHA-256, first 16 digits)    {fatal[1][:16]}",
+                    "If this is expected, run on the device:  sudo sh ttywall-client-install.sh --pair"],
+                    60)
+                continue
+            if fatal and fatal[0] in ("refused", "replaced", "unsupported", "plaintext"):
+                titles = {"refused": "DISPLAY NOT ALLOWED", "replaced": "ANOTHER DEVICE IS USING THIS KEY",
+                          "unsupported": "CLIENT AND SERVER DO NOT MATCH", "plaintext": "PLAIN HTTP REFUSED"}
+                await self.notice(titles[fatal[0]], [_printable(fatal[1]) or self.last_error,
+                                                     f"server    {self.target.url}"], 60)
+                continue
+            if self._reconnect:
+                self.attempt = 0
+                continue
+            self.attempt = 1 if ok else self.attempt + 1
+            await self.disconnected(self._backoff(self.attempt))
+
+    fatal: "tuple[str, str] | None" = None
+
+    async def shutdown(self) -> None:
+        self.stop.set()
+        if self._ws:
+            self._ws.abort()
+
+
+def _describe(e: BaseException) -> str:
+    if isinstance(e, asyncio.TimeoutError):
+        return "timed out"
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "certificate not trusted"
+    if isinstance(e, OSError) and e.strerror:
+        return e.strerror
+    return (str(e) or type(e).__name__)[:120]
+
+
+# ---------------------------------------------------------------- entry points
+
+
+async def _drain_loop(tty: Any, client: Client) -> None:
+    while not client.stop.is_set():
+        tty.drain_input()
+        await asyncio.sleep(0.5)
+
+
+def open_tty(s: Settings, *, required: bool = True) -> Any:
+    if s.view:
+        return Tty(None, s.blank_method, fd=1)
+    try:
+        return Tty(s.tty, s.blank_method)
+    except OSError as e:
+        if required:
+            raise
+        sys.stderr.write(f"no console at {s.tty} ({e.strerror}): screens are not drawn\n")
+        return NullTty()
+
+
+async def amain(s: Settings) -> int:
+    tty = open_tty(s)
+    client = Client(s, tty)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
+    task = asyncio.ensure_future(client.run())
+    drain = asyncio.ensure_future(_drain_loop(tty, client))
+    try:
+        await task
+    finally:
+        drain.cancel()
+        if s.view:
+            await tty.write(b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[2J\x1b[H")
+        tty.close()
+    return 0
+
+
+async def pair_main(s: Settings, timeout: float) -> int:
+    tty = open_tty(s, required=False)
+    lines: list[str] = []
+
+    def say(m: str) -> None:
+        print(m, flush=True)
+        lines.append(m)
+
+    client = Client(s, tty, say=say)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
+    try:
+        return await client.pair(timeout=timeout)
+    finally:
+        tty.close()
+
+
+async def check_main(s: Settings) -> int:
+    c = load_credentials(s.state_dir)
+    trust = Trust.of(s.pin or c.pin, c.extra_pins, c.trust)
+    target = parse_server(s.server)
+    try:
+        conn = await open_conn(target, trust, allow_plaintext=s.allow_plaintext)
+    except IdentityChanged as e:
+        print(f"SERVER IDENTITY CHANGED: certificate {e.seen} is not the pinned one")
+        return EXIT_UNREACHABLE
+    except PlaintextRefused as e:
+        print(str(e))
+        return EXIT_USAGE
+    except (OSError, ssl.SSLError, asyncio.TimeoutError) as e:
+        print(f"unreachable: {_describe(e)}")
+        return EXIT_UNREACHABLE
+    conn.writer.transport.abort()
+    print(f"reachable: {target.url}")
+    if conn.fingerprint:
+        print(f"certificate sha256:{conn.fingerprint}")
+    print(f"trust: {trust.mode}" + (" (matches)" if trust.mode == "pin" else ""))
+    print(f"key: {'stored (' + c.key_id + ')' if c.api_key else 'none, this display is not paired'}")
+    return EXIT_OK
+
+
+def store_key(s: Settings, source: str) -> int:
+    text = sys.stdin.read() if source == "-" else open(source, encoding="utf-8").read()
+    key = text.strip()
+    if not KEY_RE.match(key):
+        print("that is not an API key (ttw_<8 hex>_<43 characters>)", file=sys.stderr)
+        return EXIT_USAGE
+    c = load_credentials(s.state_dir)
+    c.api_key, c.key_id = key, key.split("_")[1]
+    if s.pin:
+        c.pin, c.trust = s.pin, "pin"
+    save_credentials(s.state_dir, c)
+    print(f"stored key {c.key_id}")
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    s, a = load_settings(argv)
+    try:
+        if a.store_key:
+            return store_key(s, a.store_key)
+        if a.forget_key:
+            c = load_credentials(s.state_dir)
+            c.api_key = c.key_id = ""
+            c.pin, c.trust, c.extra_pins = "", "", []  # a changed certificate is accepted only by pairing afresh
+            save_credentials(s.state_dir, c)
+            print("key forgotten")
+            return EXIT_OK
+        if a.check:
+            return asyncio.run(check_main(s))
+        if a.pair:
+            return asyncio.run(pair_main(s, a.pair_timeout))
+        return asyncio.run(amain(s))
+    except KeyboardInterrupt:
+        return 0
+    except OSError as e:
+        print(f"ttywall-tty: {e.strerror or e}: {e.filename or ''}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

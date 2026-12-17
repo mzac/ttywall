@@ -1,0 +1,188 @@
+"""Read-only views of the configuration (admin): plugin types, sources, pages, settings sections, history,
+audit, users, sessions, system info. Every document goes through ``redact`` and no secret value is ever read:
+secrets are shown as ``secret_info`` (name, set, updated, needs_reentry).
+
+M10 adds the write routes next to these (same URLs, other methods) and enforces ``managed_by_file``
+(``locked``) and ``TTYWALL_CONFIG_READONLY`` (``ctx.readonly``) there.
+"""
+
+from __future__ import annotations
+
+import platform
+import sys
+import time
+from typing import Any
+
+from aiohttp import web
+
+from ttywall import __version__
+from ttywall.plugin_api import API_VERSION
+from ttywall.web.auth import PRINCIPAL, ApiError, require  # noqa: F401
+from ttywall.web.context import CTX, redact
+
+PAGE_LIMIT = 200
+
+
+def _limit(request: web.Request, default: int = 50) -> int:
+    try:
+        n = int(request.query.get("limit", default))
+    except ValueError:
+        raise ApiError(400, "bad_request", "limit must be a number") from None
+    return max(1, min(n, PAGE_LIMIT))
+
+
+def plugin_type_docs(ctx) -> list[dict[str, Any]]:
+    reg = ctx.plugin_registry
+    out = []
+    if reg is None:
+        return out
+    for name in reg.names():
+        cls = reg.get(name)
+        out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
+                    "config_schema": getattr(cls, "config_schema", {}),
+                    "secrets": dict(getattr(cls, "secrets", {}) or {}),
+                    "default_interval": getattr(cls, "default_interval", None),
+                    "widgets": sorted(getattr(cls, "widgets", {}) or {})})
+    return out
+
+
+def _hidden_for(ctx, ptype: str) -> frozenset[str]:
+    reg = ctx.plugin_registry
+    if reg is None:
+        return frozenset()
+    try:
+        return frozenset(getattr(reg.get(ptype), "secrets", {}) or {})
+    except KeyError:
+        return frozenset()
+
+
+def source_docs(ctx) -> list[dict[str, Any]]:
+    secrets = ctx.settings.secret_info("plugins")
+    out = []
+    for row in ctx.settings.list_objects("plugins"):
+        doc = row.doc if isinstance(row.doc, dict) else {}
+        ptype = str(doc.get("type", ""))
+        v = ctx.store.view(row.id) if row.id in ctx.store.source_ids() else None
+        out.append({
+            "id": row.id, "type": ptype, "enabled": row.enabled, "origin": row.origin, "locked": row.locked,
+            "config": redact(doc, _hidden_for(ctx, ptype)),
+            "secrets": [{k: s[k] for k in ("name", "set", "updated", "needs_reentry")}
+                        for s in secrets if s["owner"] == row.id],
+            "state": v.status.state.value if v else None,
+            "last_ok": v.status.last_ok if v else None,
+            "last_error": v.status.last_error if v else None,
+            "age": v.age if v else None,
+            "items": len(v.items) if v else None,
+        })
+    return out
+
+
+@require("admin")
+async def plugin_types(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    refused = dict(getattr(ctx.plugin_registry, "refused", {}) or {})
+    return web.json_response({"types": plugin_type_docs(ctx), "refused": refused})
+
+
+@require("admin")
+async def plugins(request: web.Request) -> web.Response:
+    return web.json_response({"plugins": source_docs(request.app[CTX])})
+
+
+@require("admin")
+async def plugin_one(request: web.Request) -> web.Response:
+    for d in source_docs(request.app[CTX]):
+        if d["id"] == request.match_info["id"]:
+            return web.json_response(d)
+    raise ApiError(404, "not_found", "no such source")
+
+
+def page_docs(ctx) -> list[dict[str, Any]]:
+    return [{"id": r.id, "origin": r.origin, "locked": r.locked, "enabled": r.enabled, "page": redact(r.doc)}
+            for r in ctx.settings.list_objects("pages")]
+
+
+@require("admin")
+async def pages(request: web.Request) -> web.Response:
+    return web.json_response({"pages": page_docs(request.app[CTX])})
+
+
+@require("admin")
+async def settings_section(request: web.Request) -> web.Response:
+    ctx, name = request.app[CTX], request.match_info["section"]
+    got = ctx.settings.get_section(name)
+    if got is None:
+        raise ApiError(404, "not_found", "no such settings section, or nothing stored for it")
+    doc, origin = got
+    return web.json_response({"section": name, "origin": origin, "locked": origin == "file", "settings": redact(doc)})
+
+
+@require("admin")
+async def history(request: web.Request) -> web.Response:
+    return web.json_response({"history": request.app[CTX].settings.history(_limit(request, 20))})
+
+
+@require("admin")
+async def audit(request: web.Request) -> web.Response:
+    rows = request.app[CTX].settings.db.query(
+        "SELECT at, actor, action, target, address FROM audit ORDER BY id DESC LIMIT ?", (_limit(request, 100),))
+    return web.json_response({"audit": [dict(r) for r in rows]})
+
+
+@require("admin")
+async def users(request: web.Request) -> web.Response:
+    rows = request.app[CTX].settings.db.query(
+        "SELECT id, name, role, must_change, disabled, created, last_login FROM users ORDER BY name")
+    return web.json_response({"users": [
+        {"id": r["id"], "name": r["name"], "role": r["role"], "must_change": bool(r["must_change"]),
+         "disabled": bool(r["disabled"]), "created": r["created"], "last_login": r["last_login"]} for r in rows]})
+
+
+@require("admin")
+async def sessions(request: web.Request) -> web.Response:
+    ctx, me = request.app[CTX], request[PRINCIPAL]
+    rows = ctx.settings.db.query(
+        "SELECT s.id_hash, s.created, s.expires, s.address, u.name FROM sessions s JOIN users u ON u.id=s.user_id "
+        "WHERE s.expires > ? ORDER BY s.created DESC", (ctx.auth.clock(),))
+    return web.json_response({"sessions": [
+        {"id": r["id_hash"][:12], "user": r["name"], "created": r["created"], "expires": r["expires"],
+         "address": r["address"], "current": r["id_hash"] == me.session_hash} for r in rows]})
+
+
+def system_doc(ctx) -> dict[str, Any]:
+    cfg = ctx.config_getter()
+    reg = ctx.plugin_registry
+    box = getattr(ctx.settings, "box", None)
+    return {
+        "version": __version__, "plugin_api": f"{API_VERSION[0]}.{API_VERSION[1]}", "python": platform.python_version(),
+        "platform": sys.platform, "revision": ctx.settings.revision, "started": ctx.started,
+        "uptime": time.time() - ctx.started, "config_readonly": ctx.readonly,
+        "listeners": {"ssh_viewer": f"{cfg.ssh_host}:{cfg.ssh_port}" if cfg.ssh_enabled else "off",
+                      "http": f"{cfg.http_host}:{cfg.http_port}",
+                      "https": f"{cfg.https_host}:{cfg.https_port}" if ctx.tls is not None and cfg.https_port else "off",
+                      **ctx.listeners},
+        "tls": ({"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
+                if ctx.tls is not None else None),
+        "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {})},
+        "secret_key": {"source": getattr(box, "source", None), "id": getattr(box, "key_id", None)},
+        "data_dir_configured": bool(getattr(ctx.settings.process, "data_dir", None)),
+    }
+
+
+@require("admin")
+async def system_info(request: web.Request) -> web.Response:
+    return web.json_response(system_doc(request.app[CTX]))
+
+
+def add_routes(app: web.Application, prefix: str) -> None:
+    g = app.router.add_get
+    g(prefix + "/plugin-types", plugin_types)
+    g(prefix + "/plugins", plugins)
+    g(prefix + "/plugins/{id}", plugin_one)
+    g(prefix + "/pages", pages)
+    g(prefix + "/settings/{section}", settings_section)
+    g(prefix + "/config/history", history)
+    g(prefix + "/audit", audit)
+    g(prefix + "/users", users)
+    g(prefix + "/sessions", sessions)
+    g(prefix + "/system/info", system_info)

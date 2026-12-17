@@ -1,6 +1,6 @@
 {{- $secrets := .Values.secrets }}
-{{- /* the default config reads /secrets/ssh/host_key: without it the pod would crash-loop */}}
-{{- $hostKeySecret := required "sshHostKey.existingSecret is required: a Secret holding the SSH host key (see values.yaml)" .Values.sshHostKey.existingSecret }}
+{{- /* the SSH pty viewer is optional: its host key Secret is mounted only when given */}}
+{{- $hostKeySecret := .Values.sshHostKey.existingSecret }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,8 +51,11 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["python", "-m", "ttywall", "--config", "/config/ttywall.yaml"]
           ports:
-            - {name: ssh, containerPort: 2222, protocol: TCP}
             - {name: http, containerPort: 8080, protocol: TCP}
+            - {name: https, containerPort: 8443, protocol: TCP}
+            {{- if $hostKeySecret }}
+            - {name: ssh, containerPort: 2222, protocol: TCP}
+            {{- end }}
           livenessProbe:
             httpGet: {path: /livez, port: http}
             periodSeconds: 10
@@ -78,7 +81,9 @@ spec:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: data, mountPath: /data}
+            {{- if $hostKeySecret }}
             - {name: ssh-host-key, mountPath: /secrets/ssh, readOnly: true}
+            {{- end }}
             {{- range $id, $s := $secrets }}
             - {name: {{ printf "secret-%s" $id }}, mountPath: {{ printf "/secrets/%s" $id }}, readOnly: true}
             {{- end }}
@@ -95,12 +100,14 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $hostKeySecret }}
         - name: ssh-host-key
           secret:
             secretName: {{ $hostKeySecret }}
             defaultMode: 0440
             items:
               - {key: {{ .Values.sshHostKey.key }}, path: host_key}
+        {{- end }}
         {{- range $id, $s := $secrets }}
         - name: {{ printf "secret-%s" $id }}
           secret:

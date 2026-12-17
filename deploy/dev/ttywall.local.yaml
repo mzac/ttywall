@@ -1,17 +1,14 @@
 # Same as ttywall.yaml but for a local (non-docker) run: paths under .dev/, no mqtt.
-# Template: `scripts/dev.sh keys` writes .dev/ttywall.local.yaml with real keys;
-# `scripts/dev.sh run` uses that copy.
+# `scripts/dev.sh run` uses it.
 server:
-  ssh: {listen: "127.0.0.1:2222", host_key_file: .dev/ssh_host_key}
   http: {listen: "127.0.0.1:18080"}
+  https: {listen: "127.0.0.1:18443"}
   timezone: UTC
   state_file: .dev/state.json
 displays:
   view:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME view"
     pages: [overview, detail]
   desk-1:
-    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME desk-1"
     pages: [overview, detail]
 
 

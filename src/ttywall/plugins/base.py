@@ -9,14 +9,25 @@ import importlib.util
 import inspect
 import logging
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, AsyncIterator, Callable, Mapping, Protocol, runtime_checkable
 
-from ttywall.config import get_secret, get_value
+from ttywall.config import ConfigError, get_secret, get_value
+from ttywall.settings.secrets import NeedsReentry
 from ttywall.core.state import Snapshot, SourceState, SourceView
 from ttywall.render.cells import Canvas
 from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
+
+API_VERSION: tuple[int, int] = (1, 0)
+"""(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
+versions only add; a plugin declares the major it was written for (``api = 1``)."""
+API_MAJOR = API_VERSION[0]
+UNDECLARED_API = 1
+"""Major assumed for a plugin that declares no ``api`` (written before versioning).
+Fixed at 1 on purpose: after a major bump such plugins are refused, never silently
+accepted under the new contract."""
 
 # type name -> "module:Class". Modules that do not exist (yet) are skipped.
 BUILTIN_PLUGINS: dict[str, str] = {
@@ -53,6 +64,11 @@ WidgetFactory = Callable[[Mapping[str, Any]], Widget]
 ``options:`` mapping from the page config (empty when absent)."""
 
 
+SecretLookup = Callable[[Mapping[str, Any], str], "str | None"]
+"""``lookup(config, name) -> value | None``. Raises ``settings.secrets.NeedsReentry``
+(a stored value cannot be decrypted) or ``ConfigError`` (unreadable file/env)."""
+
+
 class Context:
     """What the scheduler hands to ``Plugin.run``."""
 
@@ -66,18 +82,35 @@ class Context:
         interval: float = 30.0,
         logger: logging.Logger | None = None,
         http_factory: Callable[..., Any] | None = None,
+        secret_lookup: SecretLookup | None = None,
     ) -> None:
         self.id = id
-        self.config = config
+        # read-only view: a plugin must not change its own options
+        self.config: Mapping[str, Any] = config if isinstance(config, MappingProxyType) else MappingProxyType(dict(config))
         self.interval = interval
         self.logger = logger or logging.getLogger(f"ttywall.plugin.{id}")
         self._publish = publish
         self._set_status = set_status
         self._http_factory = http_factory
+        self._secret_lookup = secret_lookup
 
     def secret(self, name: str, *, required: bool = False) -> str | None:
-        """Resolve ``<name>_file`` / ``<name>_env`` lazily (see config.get_secret)."""
-        return get_secret(self.config, name, required=required)
+        """The secret's value at call time: a ``<name>_file`` / ``<name>_env``
+        option of the instance, else the encrypted settings store. The plugin
+        cannot tell which and must not care. Do not cache it across
+        reconnects (rotation). A stored value that cannot be decrypted raises
+        ``AuthError`` (the source becomes ``auth_failed``: "needs re-entry")."""
+        if self._secret_lookup is None:
+            return get_secret(self.config, name, required=required)
+        try:
+            v = self._secret_lookup(self.config, name)
+        except ConfigError:
+            raise
+        except NeedsReentry:
+            raise AuthError(f"secret {name!r} needs re-entry") from None
+        if v is None and required:
+            raise ConfigError(f"missing secret {name!r}: set it in the settings or give {name}_file / {name}_env")
+        return v
 
     def value(self, name: str, default: str | None = None) -> str | None:
         """Non-secret option that may also come from ``_file``/``_env``."""
@@ -95,15 +128,19 @@ class Context:
         """Replace (or with ``partial=True`` merge into) this instance's items."""
         self._publish(snapshot)
 
-    def set_status(self, state: SourceState, error: str | None = None) -> None:
-        """Report source health. Normally the scheduler does this."""
-        self._set_status(state, error)
+    def set_status(self, state: SourceState | str, error: str | None = None) -> None:
+        """Report source health (``"fresh"``, ``"stale"``, ``"failed"``,
+        ``"auth_failed"`` or the ``SourceState`` member). A stream with nothing new
+        calls ``set_status("fresh")`` at least once per interval as keep-alive."""
+        self._set_status(SourceState(state), error)
 
 
 class Plugin:
     """Base class for source plugins. One instance per configured entry."""
 
+    api: int | None = None  # major plugin API version this plugin was written for (set it: ``api = 1``)
     name: str = ""  # type name used in the config
+    title: str = ""  # shown in the web interface (defaults to name)
     config_schema: Mapping[str, Any] = {"type": "object"}  # extra keys of the entry
     secrets: Mapping[str, str] = {}  # secret name -> description (names only)
     default_interval: float = 30.0
@@ -123,6 +160,11 @@ class Plugin:
     async def poll(self, ctx: Context) -> Snapshot:
         raise NotImplementedError(f"plugin {self.name!r} implements neither run, collect nor poll")
 
+    async def test(self, ctx: Context) -> str:
+        """Optional: one cheap authenticated request; returns a one-line
+        result for "Test" in the web interface."""
+        raise NotImplementedError(f"plugin {self.name!r} has no test")
+
 
 # ---- registry ----------------------------------------------------------------------
 
@@ -132,14 +174,30 @@ class PluginRegistry:
 
     def __init__(self) -> None:
         self._classes: dict[str, type[Plugin]] = {}
+        self.refused: dict[str, str] = {}  # type name -> why it was not loaded
 
     def register(self, cls: type[Plugin], name: str | None = None) -> None:
         n = name or cls.name
         if not n:
             raise ValueError(f"{cls!r} has no name")
+        api = getattr(cls, "api", None)
+        if api is None:
+            log.warning("plugin %r declares no 'api'; assuming plugin API %d (add 'api = %d')",
+                        n, UNDECLARED_API, UNDECLARED_API)
+            api = UNDECLARED_API
+        if api != API_MAJOR:
+            reason = (f"plugin {n!r} refused: written for plugin API {api!r}, "
+                      f"this server provides API {API_MAJOR} (version {API_VERSION[0]}.{API_VERSION[1]})")
+            self.refused[n] = reason
+            self._classes.pop(n, None)
+            log.error(reason)
+            return
+        self.refused.pop(n, None)
         self._classes[n] = cls
 
     def get(self, type_name: str) -> type[Plugin]:
+        if type_name in self.refused:
+            raise KeyError(self.refused[type_name])
         try:
             return self._classes[type_name]
         except KeyError:

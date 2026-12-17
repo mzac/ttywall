@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="card narrow">
+  <h1>Sign in</h1>
+  {% if default_admin %}
+  <p class="notice">First run: sign in as <code>admin</code> with the password <code>admin</code>. You must choose a new password
+  straight away; display pairing and the API stay off until then.
+  <button type="button" id="fill-default">Fill in for me</button></p>
+  {% endif %}
+  <form id="login-form" autocomplete="on">
+    <label>User name <input name="username" id="username" autocomplete="username" required maxlength="256"></label>
+    <label>Password <input name="password" id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+    <p class="error" id="form-error" role="alert"></p>
+    <button type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

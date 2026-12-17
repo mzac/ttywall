@@ -45,12 +45,13 @@ def redact(text: str, secrets: Sequence[str] = ()) -> str:
     return text[:MAX_ERROR_LEN]
 
 
-def _secret_values(plugin: Plugin, raw: Mapping[str, Any]) -> list[str]:
+def _secret_values(plugin: Plugin, raw: Mapping[str, Any], lookup: Callable[..., Any] | None = None) -> list[str]:
+    """Current secret values of an instance (for redaction of its error messages)."""
     out: list[str] = []
     for name in plugin.secrets:
         try:
-            v = get_secret(raw, name)
-        except ConfigError:
+            v = lookup(raw, name) if lookup is not None else get_secret(raw, name)
+        except Exception:  # noqa: BLE001 ConfigError, NeedsReentry: nothing to redact
             continue
         if v:
             out.append(v)
@@ -73,7 +74,10 @@ class Scheduler:
         http_factory: Callable[..., Any] | None = None,
         sleep: Callable[[float], Any] = asyncio.sleep,
         clock: Callable[[], float] = time.time,
+        secret_factory: Callable[[str, str], Any] | None = None,
     ) -> None:
+        # secret_factory(kind, owner) -> lookup(config, name): the settings store's resolver
+        self.secret_factory = secret_factory
         self.store = store
         self.registry = registry
         self.rules = rules
@@ -125,7 +129,7 @@ class Scheduler:
             new = wanted.get(sid)
             if new is None or inst.cfg.type != new.type:
                 removed.append(sid)
-            elif inst.cfg.raw != new.raw:
+            elif inst.cfg.raw != new.raw or inst.cfg.secret_rev != new.secret_rev:
                 restarted.append(sid)
             else:
                 continue
@@ -221,6 +225,11 @@ class Scheduler:
             )
             self.store.register_source(sid, interval, widgets=plugin.widgets)
             jsonschema.validate(dict(raw), plugin.config_schema)
+            clear = [n for n in plugin.secrets if n in raw]
+            if clear:
+                # never use (or echo) a secret written in clear into the configuration
+                raise ConfigError(f"secret option {clear[0]!r} given in clear: store it encrypted "
+                                  f"or use {clear[0]}_file / {clear[0]}_env")
         except asyncio.CancelledError:
             raise
         except jsonschema.ValidationError as e:
@@ -236,7 +245,8 @@ class Scheduler:
             log.error("plugin %s: cannot start: %s", sid, msg)
             return
 
-        secrets = _secret_values(plugin, raw)
+        lookup = self.secret_factory("plugins", sid) if self.secret_factory else None
+        secrets = _secret_values(plugin, raw, lookup)
         first_publish: list[float] = []  # mutable cell: time of first publish of this run
 
         def publish(snap: Snapshot) -> None:
@@ -262,6 +272,7 @@ class Scheduler:
             set_status=set_status,
             interval=interval,
             http_factory=self.http_factory,
+            secret_lookup=lookup,
         )
         backoff = BACKOFF_START
         while True:

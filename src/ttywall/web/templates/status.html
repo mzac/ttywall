@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Status</h1>
+{% for w in warnings %}<p class="warn">{{ w }}</p>{% endfor %}
+<section>
+  <h2>Problems</h2>
+  <p id="counts" class="counts">
+    <span class="sev-crit">{{ state.counts.crit }} critical</span>
+    <span class="sev-warn">{{ state.counts.warn }} warning</span>
+    <span class="sev-unknown">{{ state.counts.unknown }} unknown</span>
+    <span>{{ state.counts.unacked }} unacknowledged</span>
+    <span id="muted">{% if state.muted_until %}muted until {{ state.muted_until|ts }}{% endif %}</span>
+  </p>
+</section>
+<section>
+  <h2>Sources</h2>
+  <table id="sources"><thead><tr><th>Source</th><th>State</th><th>Age</th><th>Items</th></tr></thead>
+  <tbody>{% for s in state.sources %}<tr><td>{{ s.id }}</td><td class="st-{{ s.state }}">{{ s.state }}</td><td>{{ s.age|age }}</td><td>{{ s["items"] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="empty">no sources</td></tr>{% endfor %}</tbody></table>
+</section>
+<section>
+  <h2>Displays</h2>
+  <table id="displays"><thead><tr><th>Display</th><th>Connected</th><th>Size</th><th>Page</th><th>Screen</th></tr></thead>
+  <tbody>{% for d in state.displays %}<tr><td>{{ d.id }}</td><td>{{ "yes" if d.connected else "no" }}</td><td>{% if d.size %}{{ d.size[0] }}x{{ d.size[1] }}{% else %}-{% endif %}</td><td>{{ d.page or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td></tr>
+  {% else %}<tr><td colspan="5" class="empty">no displays</td></tr>{% endfor %}</tbody></table>
+</section>
+{% endblock %}

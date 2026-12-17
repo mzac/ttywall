@@ -1,0 +1,370 @@
+"""The display stream: ``GET /api/v1/display/ws`` (docs/wire.md v2).
+
+One WebSocket per display. Each binary message is one frame. The key is checked before the upgrade; after it
+the first frame must be ``J`` within 5 s. The viewer registry (render loop, pages, screen state) is shared with
+the SSH pty viewer. The session re-checks the key against the database every 2 s, so a revoke made by another
+process (the CLI) also ends the stream within 2 s.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from aiohttp import WSMsgType, web
+
+from ttywall.render.term import profile_for_term
+from ttywall.transport import wire
+from ttywall.transport.viewers import Viewer
+from ttywall.web.auth import ApiError
+
+log = logging.getLogger("ttywall.display")
+
+HELLO_TIMEOUT = 5.0
+TICK = 2.0  # heartbeat interval and key re-check interval
+WRITE_BUFFER_LIMIT = 256 * 1024
+MAX_DIM = 1000
+DATA_CHUNK = 64 * 1024
+RECORD_EVERY = 5.0  # at most one database write per display every few seconds
+
+CLOSE_SHUTDOWN, CLOSE_PROTOCOL, CLOSE_REVOKED, CLOSE_DISABLED, CLOSE_REPLACED = 1001, 4400, 4401, 4403, 4409
+CLOSE_OVERLOAD = 1013
+CLOSE_RFC_PROTOCOL = 1002  # RFC 6455: an unmasked frame from a client
+
+
+class MaskGuard:
+    """RFC 6455 5.1: a server MUST close the connection when a client frame is not masked. aiohttp's reader
+    accepts such frames, so this sits in front of it: a header-only state machine that checks the mask bit of
+    every frame and hands the bytes on unchanged; on the first unmasked frame it drops the data and calls
+    ``on_violation``. Payload bytes are skipped in bulk, only frame headers are looked at."""
+
+    def __init__(self, inner: Any, on_violation: Any) -> None:
+        self.inner, self.on_violation = inner, on_violation
+        self._hdr = bytearray()
+        self._skip = 0
+        self.bad = False
+
+    def feed_eof(self) -> None:
+        self.inner.feed_eof()
+
+    def feed_data(self, data: Any) -> Any:
+        if self.bad:
+            return False, b""
+        data = bytes(data)
+        i, n = 0, len(data)
+        while i < n:
+            if self._skip:
+                k = min(self._skip, n - i)
+                self._skip -= k
+                i += k
+                continue
+            self._hdr.append(data[i])
+            i += 1
+            h = self._hdr
+            if len(h) < 2:
+                continue
+            if not h[1] & 0x80:
+                self.bad = True
+                self.on_violation()
+                return False, b""
+            ln7 = h[1] & 0x7F
+            if len(h) < 2 + (2 if ln7 == 126 else 8 if ln7 == 127 else 0) + 4:
+                continue
+            self._skip = int.from_bytes(h[2:4], "big") if ln7 == 126 else (
+                int.from_bytes(h[2:10], "big") if ln7 == 127 else ln7)
+            self._hdr = bytearray()
+        return self.inner.feed_data(data)
+
+
+def install_mask_guard(request: web.Request, on_violation: Any) -> bool:
+    """Put a ``MaskGuard`` in front of the WebSocket reader of this (just upgraded) connection."""
+    proto = request.protocol
+    inner = getattr(proto, "_payload_parser", None)
+    if inner is None or not hasattr(inner, "feed_data"):
+        log.debug("cannot check frame masking with this aiohttp version")
+        return False
+    proto._payload_parser = MaskGuard(inner, on_violation)
+    return True
+
+
+class DisplayHub:
+    """The live sessions, by display id."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, "DisplaySession"] = {}
+
+    def connected(self, display_id: str) -> bool:
+        return display_id in self.sessions
+
+    def close_display(self, display_id: str, code: int, message: str) -> bool:
+        s = self.sessions.get(display_id)
+        if s is None:
+            return False
+        s.close(code, message)
+        return True
+
+    def send_control(self, display_id: str, obj: dict) -> bool:
+        s = self.sessions.get(display_id)
+        if s is None:
+            return False
+        s.send_control(obj)
+        return True
+
+    def rekey(self, display_id: str, key: str) -> bool:
+        """Send a replacement key inside the live stream. The session switches the hash it re-checks every
+        2 s to the new key once the client confirms it (S frame with the new key id); otherwise retiring the
+        old key would end this very session as "revoked"."""
+        s = self.sessions.get(display_id)
+        if s is None:
+            return False
+        s.pending_key = (key.split("_")[1], hashlib.sha256(key.encode()).hexdigest())
+        s.send_control({"rekey": {"api_key": key}})
+        return True
+
+    def caps(self, display_id: str) -> list[str]:
+        s = self.sessions.get(display_id)
+        return list(s.caps) if s else []
+
+
+def bearer(request: web.Request) -> str:
+    h = request.headers.get("Authorization", "")
+    return h[7:].strip() if h[:7].lower() == "bearer " else ""
+
+
+class DisplaySession:
+    def __init__(self, ctx: Any, ws: web.WebSocketResponse, row: Any, key_hash: str, address: str,
+                 used_previous: bool) -> None:
+        self.ctx, self.ws, self.row, self.key_hash, self.address = ctx, ws, row, key_hash, address
+        self.used_previous = used_previous
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self.queued = 0
+        self.dead = False
+        self.viewer: Viewer | None = None
+        self.caps: list[str] = []
+        self.hello: dict[str, Any] = {}
+        self.close_code: int | None = None
+        self.pending_key: tuple[str, str] | None = None  # (key id, hash) sent in a rekey, not yet confirmed
+        self._last_record = 0.0
+        self._close_task: asyncio.Future | None = None
+
+    # ---- output (sync callbacks of the registry -> a queue drained by the writer task) ---------------------------
+
+    def _enqueue(self, data: bytes) -> None:
+        if self.dead:
+            return
+        self.queued += len(data)
+        if self.queued > WRITE_BUFFER_LIMIT:
+            log.warning("display %s: write buffer over limit, closing", self.row.id)
+            self.close(CLOSE_OVERLOAD, "too slow")
+            return
+        self.queue.put_nowait(data)
+
+    def send_data(self, data: bytes) -> None:
+        for i in range(0, len(data), DATA_CHUNK):
+            self._enqueue(wire.encode_frame("D", data[i:i + DATA_CHUNK]))
+
+    def send_control(self, obj: dict) -> None:
+        self._enqueue(wire.encode_json("C", obj))
+
+    async def _writer(self) -> None:
+        try:
+            while True:
+                data = await self.queue.get()
+                self.queued = max(0, self.queued - len(data))
+                await self.ws.send_bytes(data)
+        except (ConnectionError, RuntimeError, asyncio.CancelledError):
+            pass
+
+    # ---- closing -------------------------------------------------------------------------------------------------
+
+    def close(self, code: int, message: str) -> None:
+        if self.close_code is None:
+            self.close_code = code
+            self._close_task = asyncio.ensure_future(self._close(code, message))  # keep a reference
+
+    async def _close(self, code: int, message: str) -> None:
+        self.dead = True
+        try:
+            await asyncio.wait_for(self.ws.close(code=code, message=message.encode()), 3.0)
+        except Exception:  # noqa: BLE001 - the peer is gone or slow; the receive loop ends either way
+            pass
+
+    def _replaced(self) -> None:
+        self.viewer = None  # the registry already dropped it
+        self.close(CLOSE_REPLACED, "another device is using this display's key")
+
+    # ---- the session ----------------------------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        ctx = self.ctx
+        writer = asyncio.ensure_future(self._writer())
+        ticker: asyncio.Future | None = None
+        try:
+            hello = await self._read_hello()
+            if hello is None:
+                return
+            ticker = asyncio.ensure_future(self._ticker())
+            await self._receive_loop()
+        finally:
+            self.dead = True
+            for t in (ticker, writer):
+                if t is not None:
+                    t.cancel()
+            if self.viewer is not None:
+                ctx.registry.remove(self.viewer)
+                self.viewer = None
+            if ctx.hub.sessions.get(self.row.id) is self:
+                del ctx.hub.sessions[self.row.id]
+            try:
+                ctx.displays.record_seen(self.row.id, self.address)
+            except Exception:  # noqa: BLE001 - the database may be closing at shutdown
+                pass
+
+    async def _read_hello(self) -> dict | None:
+        try:
+            msg = await asyncio.wait_for(self.ws.receive(), HELLO_TIMEOUT)
+        except asyncio.TimeoutError:
+            await self._protocol_error("no hello within %.0f s" % HELLO_TIMEOUT)
+            return None
+        if msg.type != WSMsgType.BINARY:
+            if msg.type == WSMsgType.TEXT:
+                await self._protocol_error("text message")
+            return None
+        try:
+            ftype, payload = wire.split_frame(msg.data)
+            if ftype != b"J":
+                raise wire.WireError("first frame must be J")
+            hello = wire.parse_json(payload)
+            if hello.get("proto") != wire.PROTO:
+                raise wire.WireError("unsupported protocol version")
+            cols, rows = hello.get("cols"), hello.get("rows")
+            if not (isinstance(cols, int) and isinstance(rows, int) and not isinstance(cols, bool)
+                    and 1 <= cols <= MAX_DIM and 1 <= rows <= MAX_DIM):
+                raise wire.WireError("bad size in hello")
+        except wire.WireError as e:
+            await self._protocol_error(str(e))
+            return None
+        term = hello.get("term")
+        caps = hello.get("caps")
+        self.caps = [c for c in caps if isinstance(c, str)][:16] if isinstance(caps, list) else []
+        self.hello = {k: hello[k] for k in ("client", "cols", "rows", "term", "hostname", "font") if k in hello}
+        ctx = self.ctx
+        v = Viewer(display_id=self.row.id, cols=cols, rows=rows, profile=profile_for_term(term if isinstance(term, str) else ""),
+                   page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
+                   framed=True, close=self._replaced)
+        self.send_control({"name": self.row.name})
+        if not ctx.registry.add(v):
+            log.warning("display %s: refused, too many viewers", self.row.id)
+            self.close(CLOSE_OVERLOAD, "too many viewers")
+            return None
+        self.viewer = v
+        ctx.hub.sessions[self.row.id] = self
+        ctx.displays.record_seen(self.row.id, self.address, hello=self.hello)
+        return hello
+
+    async def _protocol_error(self, why: str) -> None:
+        log.warning("display %s: protocol error: %s", self.row.id, why)
+        self.close_code = CLOSE_PROTOCOL
+        self.dead = True
+        try:
+            await self.ws.close(code=CLOSE_PROTOCOL, message=why[:100].encode())
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _ticker(self) -> None:
+        ctx = self.ctx
+        while not self.dead:
+            self._enqueue(wire.encode_json("H", {"t": time.time()}))
+            try:
+                reason = ctx.displays.key_valid(self.row.id, self.key_hash)
+            except Exception:  # noqa: BLE001
+                reason = None
+            if reason == "revoked":
+                self.close(CLOSE_REVOKED, "key revoked")
+            elif reason == "disabled":
+                self.close(CLOSE_DISABLED, "display disabled")
+            try:
+                await asyncio.wait_for(ctx.closing.wait(), TICK)
+                self.close(CLOSE_SHUTDOWN, "server shutting down")
+                return
+            except asyncio.TimeoutError:
+                pass
+
+    async def _receive_loop(self) -> None:
+        reg = self.ctx.registry
+        while True:
+            msg = await self.ws.receive()
+            if msg.type != WSMsgType.BINARY:
+                if msg.type == WSMsgType.TEXT:
+                    await self._protocol_error("text message")
+                return
+            try:
+                ftype, payload = wire.split_frame(msg.data)
+                v = self.viewer
+                if ftype == b"J":
+                    h = wire.parse_json(payload)
+                    cols, rows = h.get("cols"), h.get("rows")
+                    if v is not None and isinstance(cols, int) and isinstance(rows, int) \
+                            and 1 <= cols <= MAX_DIM and 1 <= rows <= MAX_DIM:
+                        reg.resize(v, cols, rows)
+                elif v is None:
+                    return  # replaced while we were reading
+                elif ftype == b"S":
+                    self._status(v, wire.parse_json(payload))
+                elif ftype == b"R":
+                    reg.request_repaint(v)
+                # D, H, C from the client are ignored
+            except wire.WireError as e:
+                await self._protocol_error(str(e))
+                return
+
+    def _status(self, v: Viewer, st: dict[str, Any]) -> None:
+        reg, ctx = self.ctx.registry, self.ctx
+        reg.set_status(v, st)
+        cols, rows = st.get("cols"), st.get("rows")
+        if (isinstance(cols, int) and isinstance(rows, int) and 1 <= cols <= MAX_DIM and 1 <= rows <= MAX_DIM
+                and (cols, rows) != (v.cols, v.rows)):
+            reg.resize(v, cols, rows)
+        kid = st.get("key_id")
+        if isinstance(kid, str):
+            ctx.displays.confirm_rotation(self.row.id, kid)
+            if self.pending_key is not None and kid == self.pending_key[0]:
+                self.key_hash, self.pending_key = self.pending_key[1], None
+        now = time.monotonic()
+        if now - self._last_record >= RECORD_EVERY:
+            self._last_record = now
+            safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
+                                       "font_error", "key_id", "blank_method") if k in st}
+            ctx.displays.record_seen(self.row.id, self.address, status=safe)
+
+
+async def display_ws(request: web.Request) -> web.StreamResponse:
+    """The handler behind ``/api/v1/display/ws`` (registered ``@public`` in ``web/api_displays``)."""
+    from ttywall.web.context import CTX
+
+    ctx = request.app[CTX]
+    if not (ctx.auth.is_https(request) or ctx.config_getter().allow_plaintext_displays):
+        raise ApiError(403, "plaintext_refused", "displays must connect over TLS (https/wss)")
+    if request.headers.get("X-Ttywall-Protocol", str(wire.PROTO)) != str(wire.PROTO):
+        raise ApiError(426, "protocol_unsupported", "this server speaks display protocol 2")
+    key = bearer(request)
+    found = ctx.displays.authenticate(key) if key else None
+    if found is None:
+        raise ApiError(401, "key_unknown", "the API key is not accepted")
+    row, used_previous = found
+    if not row.enabled:
+        raise ApiError(403, "display_disabled", "this display is disabled")
+    if ctx.closing.is_set():
+        raise ApiError(503, "shutting_down", "the server is shutting down")
+    ws = web.WebSocketResponse(heartbeat=10.0, max_msg_size=wire.MAX_PAYLOAD + 1, compress=False)
+    await ws.prepare(request)
+    session = DisplaySession(ctx, ws, row, hashlib.sha256(key.encode()).hexdigest(), ctx.auth.client_ip(request),
+                             used_previous)
+    install_mask_guard(request, lambda: session.close(CLOSE_RFC_PROTOCOL, "unmasked frame"))  # no await before it
+    await session.run()
+    return ws

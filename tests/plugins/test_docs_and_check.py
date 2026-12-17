@@ -1,0 +1,76 @@
+"""Plugin documentation stays true: doctested examples, generated parts current, plugin-check green."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = ROOT / "scripts" / "plugin-check"
+
+
+def run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(CHECK), *args], cwd=ROOT, capture_output=True, text=True, timeout=300)
+
+
+def test_doc_examples_run():
+    text = (ROOT / "docs" / "plugins.md").read_text()
+    blocks = re.findall(r"```python test\n(.*?)```", text, re.S)
+    assert len(blocks) >= 2
+    for i, code in enumerate(blocks):
+        exec(compile(code, f"docs/plugins.md block {i}", "exec"), {})
+
+
+def test_generated_docs_are_current():
+    r = run("--all")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("name", ["homeassistant", "kubernetes"])
+def test_builtin_plugins_pass_the_checklist(name):
+    r = run(name, "--no-tests")  # their tests are the rest of this directory
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "PASS   4 golden frames" in r.stdout and "PASS   7 registered" in r.stdout
+
+
+def test_the_template_is_a_tested_plugin():
+    r = run("example", "--template")  # runs the template's own tests too
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "PASS   2 unit tests pass" in r.stdout
+
+
+def test_check_fails_on_a_bad_plugin(dev_tmp):
+    bad = dev_tmp / "bad.py"
+    bad.write_text('''
+import threading
+from ttywall.plugin_api import Plugin, Snapshot
+from ttywall.core.state import Store
+
+
+class Bad(Plugin):
+    name = "bad"
+    title = "Bad"
+    api = 1
+    config_schema = {"type": "object", "properties": {"token": {"type": "string"}}}
+    secrets = {"token": "x"}
+
+    async def poll(self, ctx):
+        import aiohttp
+        async with aiohttp.ClientSession() as s:
+            await s.post("http://example.com", data=b"x")
+        return Snapshot()
+''')
+    r = run("bad", "--file", str(bad), "--no-tests", "--tests", str(dev_tmp))
+    assert r.returncode == 1
+    for needle in ("additionalProperties", "secrets ['token']", "own ClientSession", "write call", "threading",
+                   "ttywall.core.state", "golden"):
+        assert needle in r.stdout, needle
+
+
+def test_unknown_plugin_is_an_error():
+    r = run("nonesuch", "--no-tests")
+    assert r.returncode != 0 and "not found" in (r.stdout + r.stderr)

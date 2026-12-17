@@ -45,7 +45,7 @@ class _Crit(Plugin):
 
 def _cfg(pages, plugins, problems=None, rules=(), displays=None):
     raw = {
-        "displays": displays or {"d1": {"public_key": KEY1, "pages": list(pages)}},
+        "displays": displays or {"d1": {"pages": list(pages)}},
         "pages": {p: {"grid": {"cols": 1, "rows": 1}, "boxes": []} for p in pages},
         "plugins": [{"id": i, "type": "crit"} for i in plugins],
         "rules": list(rules),
@@ -103,12 +103,12 @@ async def test_reload_reports_restart_only_settings():
     reg = ViewerRegistry(store, old)
     sched = Scheduler(store, PluginRegistry(), RuleSet([]))
     applied, restart = await app.apply_config(new, old, store=store, registry=reg, scheduler=sched)
-    assert restart == ["ssh_port"]
+    assert restart == ["ssh_enabled", "ssh_port"]
     await sched.stop()
 
 
 async def test_reload_closes_viewer_of_removed_display_and_inits_metrics():
-    old = _cfg(["main"], [], displays={"d1": {"public_key": KEY1}, "d2": {"public_key": KEY2}})
+    old = _cfg(["main"], [], displays={"d1": {}, "d2": {}})
     store = Store()
     reg = ViewerRegistry(store, old)
     g = reg.metrics.gauge("ttywall_display_connected", labelnames=["display"])
@@ -116,7 +116,7 @@ async def test_reload_closes_viewer_of_removed_display_and_inits_metrics():
     closed = []
     v = Viewer("d2", 80, 24, XTERM, "", lambda b: None, close=lambda: closed.append(1))
     reg.add(v)
-    new = _cfg(["main"], [], displays={"d1": {"public_key": KEY1}})
+    new = _cfg(["main"], [], displays={"d1": {}})
     sched = Scheduler(store, PluginRegistry(), RuleSet([]))
     applied, _ = await app.apply_config(new, old, store=store, registry=reg, scheduler=sched)
     assert reg.get("d2") is None and closed == [1]

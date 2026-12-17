@@ -1,21 +1,18 @@
-"""Framing for the ``ttywall`` SSH subsystem: 1 byte type, 4 bytes big-endian length, payload.
-
-See docs/wire.md for the protocol description.
-"""
+"""Frames of the display protocol, version 2 (docs/wire.md): one WebSocket binary message is one frame,
+1 byte type followed by the payload. The WebSocket layer does the framing, so there is no length field."""
 
 from __future__ import annotations
 
 import json
-import struct
 from typing import Any
 
 FRAME_TYPES = b"JDHCSR"
 MAX_PAYLOAD = 1 << 20
-_HEADER = struct.Struct(">cI")
+PROTO = 2
 
 
 class WireError(Exception):
-    """Protocol violation: the connection must be dropped."""
+    """Protocol violation: the connection must be closed."""
 
 
 def _type_byte(ftype: bytes | str) -> bytes:
@@ -29,33 +26,24 @@ def encode_frame(ftype: bytes | str, payload: bytes = b"") -> bytes:
     b = _type_byte(ftype)
     if len(payload) > MAX_PAYLOAD:
         raise WireError(f"payload too large ({len(payload)} bytes)")
-    return _HEADER.pack(b, len(payload)) + payload
+    return b + payload
 
 
 def encode_json(ftype: bytes | str, obj: Any) -> bytes:
     return encode_frame(ftype, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
-class FrameDecoder:
-    """Incremental decoder: feed arbitrary chunks, get complete ``(type, payload)`` pairs."""
-
-    def __init__(self) -> None:
-        self._buf = bytearray()
-
-    def feed(self, data: bytes) -> list[tuple[bytes, bytes]]:
-        self._buf += data
-        out: list[tuple[bytes, bytes]] = []
-        while len(self._buf) >= _HEADER.size:
-            t, n = _HEADER.unpack_from(self._buf)
-            if t not in (bytes([c]) for c in FRAME_TYPES):
-                raise WireError(f"unknown frame type {t!r}")
-            if n > MAX_PAYLOAD:
-                raise WireError(f"frame length {n} exceeds limit")
-            if len(self._buf) < _HEADER.size + n:
-                break
-            out.append((t, bytes(self._buf[_HEADER.size : _HEADER.size + n])))
-            del self._buf[: _HEADER.size + n]
-        return out
+def split_frame(message: bytes) -> tuple[bytes, bytes]:
+    """One received message -> (type, payload); raises ``WireError`` for an empty message, an unknown type or
+    an oversized payload."""
+    if not message:
+        raise WireError("empty message")
+    t = message[:1]
+    if t not in (bytes([c]) for c in FRAME_TYPES):
+        raise WireError(f"unknown frame type {t!r}")
+    if len(message) - 1 > MAX_PAYLOAD:
+        raise WireError("payload too large")
+    return t, message[1:]
 
 
 def parse_json(payload: bytes) -> dict[str, Any]:

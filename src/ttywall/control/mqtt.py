@@ -387,8 +387,23 @@ def load_client_id(instance: str, data_dir: str | os.PathLike[str] | None) -> st
     return f"ttywall-{instance}-{suffix}"
 
 
-def resolve_credentials(mqtt_cfg: Mapping[str, Any]) -> tuple[str | None, str | None]:
-    return get_value(mqtt_cfg, "username"), get_secret(mqtt_cfg, "password")
+def resolve_credentials(mqtt_cfg: Mapping[str, Any], lookup: Any = None) -> tuple[str | None, str | None]:
+    """``lookup(config, name)``: the settings store's resolver (file/env keys first,
+    then the encrypted value). A stored password that cannot be decrypted is
+    "needs re-entry": connect without one (the broker will say why)."""
+    if lookup is None:
+        return get_value(mqtt_cfg, "username"), get_secret(mqtt_cfg, "password")
+    def stored(name: str) -> str | None:
+        try:
+            return lookup(mqtt_cfg, name)
+        except ConfigError:
+            raise
+        except Exception as e:  # noqa: BLE001 NeedsReentry: the message names the field only
+            log.error("mqtt %s: %s", name, e)
+            return None
+
+    user = str(mqtt_cfg["username"]) if "username" in mqtt_cfg else stored("username")
+    return user, stored("password")
 
 
 # ---- bridge ----------------------------------------------------------------------
@@ -406,7 +421,7 @@ class MqttBridge:
         self.names = Names.of(config)
         self._connected = metrics.gauge("ttywall_mqtt_connected", "1 while connected to the broker") if metrics else None
         self.mute_minutes = float(min(MUTE_MAX, max(MUTE_MIN, store.policy.mute_default / 60)))
-        data_dir = os.path.dirname(config.state_file) if config.state_file else None
+        data_dir = config.data_dir or (os.path.dirname(config.state_file) if config.state_file else None)
         self.client_id = load_client_id(self.names.instance, data_dir or None)
         self._last: dict[str, str] = {}
         self._client: aiomqtt.Client | None = None
@@ -519,7 +534,7 @@ class MqttBridge:
 
     def _client_kwargs(self) -> dict[str, Any]:
         m = self.config.mqtt or {}
-        user, pw = resolve_credentials(m)
+        user, pw = resolve_credentials(m, self.config.secret_lookup("settings", "mqtt"))
         kw: dict[str, Any] = {
             "hostname": str(m["host"]),
             "port": int(m.get("port", 8883 if m.get("tls") else 1883)),

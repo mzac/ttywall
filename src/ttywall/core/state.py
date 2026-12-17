@@ -167,8 +167,13 @@ class Store:
         path: str | os.PathLike[str] | None = None,
         clock: Callable[[], float] = time.time,
         policy: ProblemsPolicy | None = None,
+        runtime: Any = None,
     ) -> None:
+        """``runtime``: object with ``runtime_read() -> dict | None`` and
+        ``runtime_write(dict)`` (the settings store); else ``path``: a JSON
+        file (tests, legacy); else nothing is persisted."""
         self.clock = clock
+        self._runtime = runtime
         self.policy = policy or ProblemsPolicy()
         self.path = os.fspath(path) if path else None
         # Set by the app from config; read by render/layout.py.
@@ -184,7 +189,7 @@ class Store:
         self._display: dict[str, dict[str, Any]] = {}
         self._version = 0
         self._event = asyncio.Event()
-        if self.path:
+        if self.path or self._runtime is not None:
             self._load()
 
     # ---- change notification -------------------------------------------------
@@ -597,15 +602,16 @@ class Store:
     # ---- persistence -----------------------------------------------------------------
 
     def _dirty_save(self) -> None:
-        if self.path:
+        if self.path or self._runtime is not None:
             try:
                 self.save()
-            except OSError as e:
-                log.warning("cannot save state to %s: %s", self.path, e)
+            except Exception as e:  # noqa: BLE001 OSError or sqlite3.Error: never break the caller
+                log.warning("cannot save state: %s", type(e).__name__)
 
     def save(self) -> None:
-        """Atomically write acks, mute and display state to ``path``."""
-        if not self.path:
+        """Atomically write acks, mute and display state (to the runtime
+        backend, else to ``path``)."""
+        if not self.path and self._runtime is None:
             return
         data = {
             "version": 1,
@@ -620,6 +626,9 @@ class Store:
             ),
             "displays": self._display,
         }
+        if self._runtime is not None:
+            self._runtime.runtime_write(data)
+            return
         tmp = f"{self.path}.tmp.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, sort_keys=True)
@@ -628,10 +637,15 @@ class Store:
         os.replace(tmp, self.path)
 
     def _load(self) -> None:
-        assert self.path
         try:
-            with open(self.path, encoding="utf-8") as f:
-                data = json.load(f)
+            if self._runtime is not None:
+                data = self._runtime.runtime_read()
+                if data is None:
+                    return
+            else:
+                assert self.path
+                with open(self.path, encoding="utf-8") as f:
+                    data = json.load(f)
             for k, a in data.get("acks", {}).items():
                 self._acks[str(k)] = _Ack(str(a["source"]), int(a["severity"]), float(a["at"]))
             m = data.get("mute")
@@ -646,7 +660,7 @@ class Store:
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             # fail safe: a broken state file means everything flashes again
-            log.warning("ignoring unreadable state file %s: %s", self.path, e)
+            log.warning("ignoring unreadable saved state (%s): %s", self.path or "database", e)
             self._acks.clear()
             self._muted_until = self._muted_at = None
             self._display.clear()

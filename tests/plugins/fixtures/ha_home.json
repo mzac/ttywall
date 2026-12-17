@@ -1,0 +1,83 @@
+{
+  "ha_version": "2099.1.0",
+  "labels": [
+    {"label_id": "ttywall", "name": "ttywall"},
+    {"label_id": "ttywall_alert", "name": "ttywall-alert"},
+    {"label_id": "rack", "name": "rack"}
+  ],
+  "areas": [
+    {"area_id": "office", "name": "Office"},
+    {"area_id": "garage", "name": "Garage"}
+  ],
+  "devices": [
+    {"id": "dev_rack", "area_id": "office"},
+    {"id": "dev_garage", "area_id": "garage"}
+  ],
+  "entities": [
+    {"entity_id": "sensor.office_temperature", "labels": ["ttywall", "rack"], "area_id": "office", "device_id": null,
+     "name": null, "original_name": "Office temperature", "options": {"sensor": {"display_precision": 1}}},
+    {"entity_id": "sensor.office_humidity", "labels": ["ttywall"], "area_id": null, "device_id": "dev_rack",
+     "name": null, "original_name": "Office humidity", "options": {}},
+    {"entity_id": "sensor.rack_temperature", "labels": ["ttywall", "ttywall_alert", "rack"], "area_id": null,
+     "device_id": "dev_rack", "name": null, "original_name": "Rack temperature", "options": {"sensor": {"display_precision": 1}}},
+    {"entity_id": "binary_sensor.garage_door", "labels": ["ttywall"], "area_id": null, "device_id": "dev_garage",
+     "name": null, "original_name": "Garage door", "options": {}},
+    {"entity_id": "binary_sensor.basement_leak", "labels": ["ttywall_alert"], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Basement leak", "options": {}},
+    {"entity_id": "sensor.nas_battery", "labels": ["ttywall_alert"], "area_id": null, "device_id": null,
+     "name": null, "original_name": "NAS UPS battery", "options": {}},
+    {"entity_id": "sensor.zigbee_probe", "labels": ["ttywall_alert"], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Zigbee probe", "options": {}},
+    {"entity_id": "sensor.house_power", "labels": ["ttywall"], "area_id": null, "device_id": null,
+     "name": null, "original_name": "House power", "options": {}},
+    {"entity_id": "sensor.energy_today", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Energy today", "options": {}},
+    {"entity_id": "sensor.battery_level", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Home battery", "options": {}},
+    {"entity_id": "climate.office", "labels": ["ttywall"], "area_id": "office", "device_id": null,
+     "name": null, "original_name": "Office heat pump", "options": {}},
+    {"entity_id": "weather.home", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Home", "options": {}},
+    {"entity_id": "person.alex", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Alex", "options": {}},
+    {"entity_id": "update.core", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Core update", "options": {}},
+    {"entity_id": "light.hidden_lamp", "labels": [], "area_id": null, "device_id": null,
+     "name": null, "original_name": "Lamp", "options": {}}
+  ],
+  "states": {
+    "sensor.office_temperature": {"s": "21.46", "a": {"friendly_name": "Office temperature", "unit_of_measurement": "°C", "device_class": "temperature", "secret_note": "never-kept"}},
+    "sensor.office_humidity": {"s": "41", "a": {"friendly_name": "Office humidity", "unit_of_measurement": "%", "device_class": "humidity"}},
+    "sensor.rack_temperature": {"s": "27.9", "a": {"friendly_name": "Rack temperature", "unit_of_measurement": "°C", "device_class": "temperature"}},
+    "binary_sensor.garage_door": {"s": "off", "a": {"friendly_name": "Garage door", "device_class": "garage_door"}},
+    "binary_sensor.basement_leak": {"s": "off", "a": {"friendly_name": "Basement leak", "device_class": "moisture"}},
+    "sensor.nas_battery": {"s": "80", "a": {"friendly_name": "NAS UPS battery", "unit_of_measurement": "%", "device_class": "battery"}},
+    "sensor.zigbee_probe": {"s": "12.5", "a": {"friendly_name": "Zigbee probe", "unit_of_measurement": "°C", "device_class": "temperature"}},
+    "sensor.house_power": {"s": "640", "a": {"friendly_name": "House power", "unit_of_measurement": "W", "device_class": "power"}},
+    "sensor.energy_today": {"s": "7.4", "a": {"friendly_name": "Energy today", "unit_of_measurement": "kWh"}},
+    "sensor.battery_level": {"s": "64", "a": {"friendly_name": "Home battery", "unit_of_measurement": "%"}},
+    "climate.office": {"s": "heat", "a": {"friendly_name": "Office heat pump", "current_temperature": 21.5, "temperature": 22, "current_humidity": 41, "hvac_action": "heating", "gps_hint": "never-kept"}},
+    "weather.home": {"s": "partlycloudy", "a": {"friendly_name": "Home", "temperature": 14.2, "humidity": 71, "wind_speed": 12.0, "temperature_unit": "°C", "wind_speed_unit": "km/h", "latitude": 0.0}},
+    "person.alex": {"s": "home", "a": {"friendly_name": "Alex", "latitude": 0.0, "longitude": 0.0}},
+    "update.core": {"s": "on", "a": {"friendly_name": "Core update", "installed_version": "2099.1.0", "latest_version": "2099.2.0"}},
+    "light.hidden_lamp": {"s": "on", "a": {"friendly_name": "Lamp"}}
+  },
+  "history": {
+    "sensor.office_temperature": [20.1, 20.4, 20.9, 21.2, 21.0, 21.3, 21.4],
+    "sensor.office_humidity": [40, 41, 42, 41, 40, 41],
+    "sensor.rack_temperature": [27.0, 27.2, 27.5, 27.9],
+    "sensor.house_power": [300, 450, 900, 600, 640]
+  },
+  "forecast": {
+    "daily": [
+      {"datetime": "2099-01-02T00:00:00+00:00", "condition": "sunny", "temperature": 16.0, "templow": 7.0, "precipitation_probability": 5},
+      {"datetime": "2099-01-03T00:00:00+00:00", "condition": "rainy", "temperature": 12.0, "templow": 8.0, "precipitation_probability": 80},
+      {"datetime": "2099-01-04T00:00:00+00:00", "condition": "cloudy", "temperature": 13.0, "templow": 6.0}
+    ],
+    "hourly": [
+      {"datetime": "2099-01-01T13:00:00+00:00", "condition": "partlycloudy", "temperature": 14.0},
+      {"datetime": "2099-01-01T14:00:00+00:00", "condition": "cloudy", "temperature": 15.0},
+      {"datetime": "2099-01-01T15:00:00+00:00", "condition": "rainy", "temperature": 13.0}
+    ]
+  }
+}

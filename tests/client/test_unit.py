@@ -1,0 +1,237 @@
+"""The display client without a server: codec, WebSocket, watchdog, back-off, configuration, screens, files."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import os
+import re
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+CLIENT = Path(__file__).resolve().parents[2] / "client"
+
+
+# -- frames
+def test_frame_roundtrip_and_errors(tt):
+    msg = tt.encode_frame("D", b"hello")
+    assert msg == b"Dhello" and tt.split_frame(msg) == (b"D", b"hello")
+    assert tt.split_frame(tt.encode_json("S", {"a": 1}))[0] == b"S"
+    for bad in (b"", b"X", b"Xabc"):
+        with pytest.raises(tt.WireError):
+            tt.split_frame(bad)
+    with pytest.raises(ValueError):
+        tt.encode_frame("Z", b"")
+
+
+def test_watchdog_counts_any_frame_and_expires():
+    tt = sys.modules["ttywall_tty"]
+    now = [100.0]
+    wd = tt.FrameWatchdog(10.0, lambda: now[0])
+    now[0] = 109.9
+    assert not wd.expired()
+    wd.note_frame()
+    now[0] = 119.0
+    assert not wd.expired() and wd.frames == 1
+    now[0] = 119.95
+    assert wd.expired()
+    wd.reset()
+    assert not wd.expired() and wd.frames == 0
+
+
+def test_backoff_sequence(tt):
+    assert [tt.backoff_delay(n) for n in range(0, 8)] == [1, 1, 2, 5, 10, 10, 10, 10]
+
+
+# -- WebSocket
+def reader_of(data: bytes):
+    r = asyncio.StreamReader()
+    r.feed_data(data)
+    r.feed_eof()
+    return r
+
+
+class Sink:
+    def __init__(self):
+        self.data = b""
+        self.transport = self
+
+    def write(self, d):
+        self.data += d
+
+    async def drain(self):
+        pass
+
+    def abort(self):
+        pass
+
+
+def srv_frame(op, payload=b"", fin=True, rsv=0, masked=False):
+    n = len(payload)
+    b0 = (0x80 if fin else 0) | rsv | op
+    if n < 126:
+        h = bytes([b0, (0x80 if masked else 0) | n])
+    elif n < 65536:
+        h = bytes([b0, (0x80 if masked else 0) | 126]) + struct.pack(">H", n)
+    else:
+        h = bytes([b0, (0x80 if masked else 0) | 127]) + struct.pack(">Q", n)
+    return h + (b"\0\0\0\0" if masked else b"") + payload
+
+
+async def read(tt, data, **kw):
+    ws = tt.WebSocket(reader_of(data), Sink(), **kw)
+    return await ws.read_message(), ws
+
+
+async def test_ws_reads_binary_fragments_and_answers_ping(tt):
+    data = srv_frame(9, b"p") + srv_frame(2, b"ab", fin=False) + srv_frame(10) + srv_frame(0, b"cd", fin=False) + srv_frame(0, b"ef")
+    msg, ws = await read(tt, data)
+    assert msg == b"abcdef"
+    assert ws.writer.data[0] == 0x8A  # pong, masked, with our payload
+    assert ws.writer.data[1] & 0x80
+
+
+async def test_ws_extended_lengths(tt):
+    big = os.urandom(70000)
+    msg, _ = await read(tt, srv_frame(2, big))
+    assert msg == big
+    msg, _ = await read(tt, srv_frame(2, b"x" * 300))
+    assert len(msg) == 300
+
+
+@pytest.mark.parametrize("data, why", [
+    (srv_frame(2, b"x", masked=True), "masked"),
+    (srv_frame(2, b"x", rsv=0x40), "reserved"),
+    (srv_frame(1, b"text"), "text"),
+    (srv_frame(0, b"x"), "continuation"),
+    (srv_frame(2, b"a", fin=False) + srv_frame(2, b"b"), "inside"),
+    (srv_frame(9, b"x" * 200), "control"),
+    (srv_frame(9, b"x", fin=False), "control"),
+    (srv_frame(3, b"x"), "opcode"),
+])
+async def test_ws_protocol_violations(tt, data, why):
+    with pytest.raises(tt.WsError):
+        await read(tt, data)
+
+
+async def test_ws_oversized_message_refused_before_it_is_read(tt):
+    data = srv_frame(2, b"x" * 100)
+    with pytest.raises(tt.WsError, match="too large"):
+        await read(tt, data, max_message=50)
+    # a fragmented message adds up
+    data = srv_frame(2, b"x" * 40, fin=False) + srv_frame(0, b"x" * 40)
+    with pytest.raises(tt.WsError, match="too large"):
+        await read(tt, data, max_message=50)
+
+
+async def test_ws_close_and_truncation(tt):
+    with pytest.raises(tt.WsClosed) as e:
+        await read(tt, srv_frame(8, struct.pack(">H", 4401) + b"revoked"))
+    assert e.value.code == 4401 and e.value.reason == "revoked"
+    with pytest.raises(tt.WsClosed):
+        await read(tt, srv_frame(2, b"abcdef")[:4])
+
+
+def test_client_frames_are_masked(tt):
+    f = tt.ws_frame(2, b"hi", mask=b"\x01\x02\x03\x04")
+    assert f[1] & 0x80 and f[2:6] == b"\x01\x02\x03\x04" and f[6:] == bytes([ord("h") ^ 1, ord("i") ^ 2])
+    assert tt.ws_frame(2, b"x")[2:6] != tt.ws_frame(2, b"x")[2:6]  # a fresh mask each time
+    assert tt.ws_accept_value("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="  # RFC 6455 section 1.3
+
+
+# -- configuration
+def test_parse_conf_and_pins(tt):
+    c = tt.parse_conf('# c\nserver = https://192.0.2.10:8443\npin="sha256:' + "a" * 64 + '"\nblank-method = black\nbad line\n')
+    assert c == {"server": "https://192.0.2.10:8443", "pin": "sha256:" + "a" * 64, "blank_method": "black"}
+    assert tt.normalize_pin("A" * 64) == "sha256:" + "a" * 64
+    with pytest.raises(ValueError):
+        tt.normalize_pin("sha256:12")
+
+
+def test_settings_precedence_flags_win(tt, tmp_path):
+    f = tmp_path / "c.conf"
+    f.write_text("server = https://192.0.2.10:8443\ntty = /dev/tty2\ndim_after = 60\n")
+    s, _ = tt.load_settings(["--config", str(f), "--tty", "/dev/tty9"])
+    assert s.server == "https://192.0.2.10:8443" and s.tty == "/dev/tty9" and s.dim_after == 60
+    with pytest.raises(SystemExit):
+        tt.load_settings(["--config", str(tmp_path / "none")])  # no server
+    with pytest.raises(SystemExit):
+        tt.load_settings(["--config", str(f), "--pin", "nonsense"])
+
+
+def test_parse_server(tt):
+    t = tt.parse_server("https://192.0.2.10:8443/")
+    assert (t.scheme, t.host, t.port, t.secure) == ("https", "192.0.2.10", 8443, True)
+    assert tt.parse_server("https://example.com").port == 443
+    assert tt.parse_server("https://[2001:db8::1]:8443").host_header == "[2001:db8::1]:8443"
+    for bad in ("ssh://x", "example.com:8443", "https://"):
+        with pytest.raises(ValueError):
+            tt.parse_server(bad)
+
+
+def test_credentials_are_written_0600_atomically(tt, tmp_path):
+    c = tt.Credentials(api_key="ttw_" + "0" * 8 + "_" + "A" * 43, key_id="0" * 8, name="desk-1")
+    tt.save_credentials(str(tmp_path / "s"), c)
+    p = tmp_path / "s" / "credentials.json"
+    assert oct(p.stat().st_mode & 0o777) == "0o600"
+    assert tt.load_credentials(str(tmp_path / "s")).api_key == c.api_key
+    assert tt.load_credentials(str(tmp_path / "other")).api_key == ""
+    p.write_text("{not json")
+    assert tt.load_credentials(str(tmp_path / "s")).api_key == ""  # a damaged file means "not paired", not a crash
+
+
+# -- screens
+def plain(b: bytes) -> str:
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", b.decode())
+
+
+def test_screens_fit_and_never_carry_control_characters(tt):
+    evil = "x\x1b[31m\x07\r\ny"
+    for cols, rows in ((80, 24), (40, 12), (240, 67)):
+        for out in (tt.render_connecting(cols, rows), tt.render_identify(evil, cols, rows),
+                    tt.render_notice("T", [evil, "b"], cols, rows),
+                    tt.render_pairing("ABCD-EFGH", "https://192.0.2.10:8443", "ab" * 32, cols, rows, evil)):
+            text = out.decode()
+            assert "\x07" not in text and "\r" not in text and "31mxy" not in text.replace("\x1b[", "")
+            assert "\x1b[31m" not in text
+    assert "DISCONNECTED" in plain(tt.render_disconnected(tt.DisconnectInfo(since=0.0), 5.0, 80, 24)).replace(" ", "")
+
+
+def test_read_throttled_decodes_flags_and_never_raises(tt):
+    r = tt.read_throttled(lambda argv: "throttled=0x50005\n")
+    assert r["under_voltage"] and r["throttled"] and r["under_voltage_seen"] and not r["freq_capped"]
+    assert tt.read_throttled(lambda argv: "garbage") is None
+
+    def boom(argv):
+        raise FileNotFoundError
+
+    assert tt.read_throttled(boom) is None
+
+
+# -- the file itself
+def test_client_is_standard_library_only_and_old_python_safe():
+    src = (CLIENT / "ttywall-tty").read_text()
+    tree = ast.parse(src)
+    mods = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            mods |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.level == 0:
+            mods.add(n.module.split(".")[0])
+        assert not isinstance(n, ast.Match), "match needs Python 3.10"
+    assert mods <= set(sys.stdlib_module_names), mods - set(sys.stdlib_module_names)
+    assert "asyncio.timeout(" not in src and "from __future__ import annotations" in src
+    assert os.access(CLIENT / "ttywall-tty", os.X_OK)
+    ast.parse(src, feature_version=(3, 9))
+
+
+def test_unit_file_fields():
+    unit = (CLIENT / "ttywall-display.service").read_text()
+    for line in ("ExecStart=/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf", "Conflicts=getty@tty1.service",
+                 "TTYPath=/dev/tty1", "User=ttywall", "StateDirectory=ttywall", "StateDirectoryMode=0700",
+                 "WatchdogSec=30", "Restart=always", "NoNewPrivileges=yes", "ProtectSystem=strict"):
+        assert line in unit, line
+    assert "ssh" not in unit.lower()

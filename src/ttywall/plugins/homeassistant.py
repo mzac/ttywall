@@ -1,0 +1,1046 @@
+"""homeassistant plugin: Home Assistant over its WebSocket API (docs/architecture.md 1.1, 1.4).
+
+Two roles over one connection, both read-only:
+
+- problems: entities with the alert label (default ``ttywall-alert``) that stay unavailable, problem-class
+  binary sensors that are on, values past thresholds, low batteries, pending updates;
+- display: entities with the display label (default ``ttywall``), listed ids/globs, shown by the widgets.
+
+Only ``subscribe_entities`` (limited to the selected ids), registry list commands, one history read at
+start and ``weather.get_forecasts`` are ever sent. Facts hold state, unit, name, area and device class,
+never other attributes (unless listed in ``attributes``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import itertools
+import json
+import math
+import re
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit, urlunsplit
+
+import aiohttp
+
+from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
+                                SourceView, TermProfile)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
+                                     ProblemsWidget, bar, draw_table, fmt_age, notice, spark)
+
+PROBLEM_CLASSES = {"problem", "moisture", "smoke", "gas", "safety", "tamper", "carbon_monoxide"}
+BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
+    "door": ("open", "closed"), "window": ("open", "closed"), "garage_door": ("open", "closed"),
+    "opening": ("open", "closed"), "moisture": ("wet", "dry"), "occupancy": ("occupied", "clear"),
+    "motion": ("motion", "clear"), "presence": ("home", "away"), "smoke": ("smoke", "clear"),
+    "gas": ("gas", "clear"), "carbon_monoxide": ("CO", "clear"), "problem": ("problem", "ok"),
+    "safety": ("unsafe", "safe"), "tamper": ("tampered", "ok"), "battery": ("low", "ok"),
+    "connectivity": ("connected", "disconnected"), "lock": ("unlocked", "locked"),
+    "cold": ("cold", "normal"), "heat": ("hot", "normal"), "running": ("running", "stopped"),
+}
+NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
+DOWN = {"unavailable", "unknown"}
+BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
+DOMAIN_ATTRS = {
+    "climate": ("current_temperature", "temperature", "current_humidity", "hvac_action"),
+    "weather": ("temperature", "humidity", "wind_speed", "temperature_unit", "wind_speed_unit"),
+    "update": ("installed_version", "latest_version"),
+}
+EVENTS_REGISTRY = ("entity_registry_updated", "device_registry_updated", "area_registry_updated",
+                   "label_registry_updated")
+THRESHOLD_RE = re.compile(r"^\s*(\S+)\s*(>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s+(warn|crit)\s*$")
+MIN_PUBLISH = 0.25  # seconds between snapshots
+SPARK_LEN = 60
+SPARK_GAP = 60.0  # seconds between samples kept for sparklines
+
+
+class HAError(RuntimeError):
+    """A command was answered with ``success: false``."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+def ws_url(url: str) -> str:
+    """``http(s)://host:8123`` -> ``ws(s)://host:8123/api/websocket`` (a path ending in ``websocket`` is kept)."""
+    p = urlsplit(url.strip())
+    scheme = {"http": "ws", "https": "wss", "ws": "ws", "wss": "wss"}.get(p.scheme)
+    if scheme is None or not p.netloc:
+        raise ValueError("url must be http(s)://host[:port] or ws(s)://host[:port]")
+    path = p.path.rstrip("/")
+    if not path.endswith("websocket"):
+        path += "/api/websocket"
+    return urlunsplit((scheme, p.netloc, path, "", ""))
+
+
+@dataclass(frozen=True)
+class Threshold:
+    pattern: str
+    op: str
+    value: float
+    severity: Severity
+
+    def violated(self, v: float) -> bool:
+        return {">": v > self.value, ">=": v >= self.value, "<": v < self.value, "<=": v <= self.value}[self.op]
+
+
+def parse_threshold(text: str) -> Threshold:
+    m = THRESHOLD_RE.match(text)
+    if not m:
+        raise ValueError(f"bad threshold {text!r}: use '<entity or glob> <|<=|>|>= <number> warn|crit'")
+    return Threshold(m.group(1), m.group(2), float(m.group(3)), Severity.parse(m.group(4)))
+
+
+def _num(s: Any) -> float | None:
+    try:
+        v = float(s)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def fmt_num(v: float, precision: int | None = None) -> str:
+    if precision is not None:
+        return f"{v:.{max(0, precision)}f}"
+    return f"{v:.2f}".rstrip("0").rstrip(".") if v != int(v) or abs(v) < 1e15 else str(v)
+
+
+def _domain(eid: str) -> str:
+    return eid.partition(".")[0]
+
+
+@dataclass
+class _State:
+    state: str = "unknown"
+    attrs: dict[str, Any] = field(default_factory=dict)
+    changed: float = 0.0
+
+
+@dataclass
+class _Reg:
+    """What the registries say, reduced to what selection needs."""
+
+    labels: dict[str, str] = field(default_factory=dict)  # label_id -> name
+    areas: dict[str, str] = field(default_factory=dict)
+    device_area: dict[str, str | None] = field(default_factory=dict)
+    entities: dict[str, dict[str, Any]] = field(default_factory=dict)  # eid -> {labels, area, name, precision}
+
+    def area_of(self, eid: str) -> str:
+        e = self.entities.get(eid)
+        if not e:
+            return ""
+        return self.areas.get(e["area"] or "", "") or ""
+
+
+class _Conn:
+    """One WebSocket connection: ids, request/response matching, subscription dispatch."""
+
+    def __init__(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        self.ws = ws
+        self._ids = itertools.count(1)
+        self.pending: dict[int, asyncio.Future] = {}
+        self.subs: dict[int, Callable[[Mapping[str, Any]], None]] = {}
+        self.wake = asyncio.Event()
+        self.last_rx = time.monotonic()
+
+    async def send(self, payload: dict[str, Any]) -> int:
+        i = next(self._ids)
+        await self.ws.send_str(json.dumps({"id": i, **payload}))
+        return i
+
+    async def call(self, payload: dict[str, Any], timeout: float = 30.0) -> Any:
+        fut = asyncio.get_running_loop().create_future()
+        i = next(self._ids)
+        self.pending[i] = fut
+        await self.ws.send_str(json.dumps({"id": i, **payload}))
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            self.pending.pop(i, None)
+
+    async def subscribe(self, payload: dict[str, Any], handler: Callable[[Mapping[str, Any]], None]) -> int:
+        fut = asyncio.get_running_loop().create_future()
+        i = next(self._ids)
+        self.pending[i] = fut
+        self.subs[i] = handler
+        await self.ws.send_str(json.dumps({"id": i, **payload}))
+        try:
+            await asyncio.wait_for(fut, 30.0)
+        except BaseException:
+            self.subs.pop(i, None)
+            raise
+        finally:
+            self.pending.pop(i, None)
+        return i
+
+    async def read_loop(self) -> None:
+        try:
+            while True:
+                msg = await self.ws.receive()
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    raise ConnectionError("connection to Home Assistant closed")
+                self.last_rx = time.monotonic()
+                data = json.loads(msg.data)
+                mid = data.get("id")
+                t = data.get("type")
+                if t == "result":
+                    fut = self.pending.get(mid)
+                    if fut is not None and not fut.done():
+                        if data.get("success"):
+                            fut.set_result(data.get("result"))
+                        else:
+                            err = data.get("error") or {}
+                            fut.set_exception(HAError(str(err.get("code", "error")), str(err.get("message", ""))[:120]))
+                elif t == "event":
+                    h = self.subs.get(mid)
+                    if h is not None:
+                        h(data.get("event") or {})
+                        self.wake.set()
+        except BaseException as e:
+            cancelled = isinstance(e, asyncio.CancelledError)
+            err = (e if isinstance(e, ConnectionError) else
+                   ConnectionError("connection to Home Assistant lost" if cancelled
+                                   else f"bad data from Home Assistant ({type(e).__name__})"))
+            for fut in self.pending.values():
+                if not fut.done():
+                    fut.set_exception(err)
+            self.wake.set()
+            if cancelled:
+                raise
+            raise err from None
+
+
+# ---- the plugin ---------------------------------------------------------------------------------
+
+
+class HomeAssistantPlugin(Plugin):
+    api = 1
+    name = "homeassistant"
+    title = "Home Assistant"
+    default_interval = 30.0
+    REG_DEBOUNCE = 2.0  # seconds: a burst of registry edits is read once
+    secrets = {"token": "Long-lived access token of a dedicated user"}
+    config_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["url"],
+        "properties": {
+            "id": {"type": "string"},
+            "type": {"type": "string"},
+            "interval": {},
+            "verify": {"type": "boolean"},
+            "ca_file": {"type": "string"},
+            "token_file": {"type": "string"},
+            "token_env": {"type": "string"},
+            "url": {"type": "string", "format": "uri", "title": "Home Assistant URL",
+                    "description": "http(s)://host:8123 (the WebSocket address is derived from it)",
+                    "x-ttywall": {"order": 1}},
+            "display_label": {"type": "string", "default": "ttywall", "title": "Display label",
+                              "description": "Entities with this label are shown by the widgets",
+                              "x-ttywall": {"order": 2, "group": "Selection"}},
+            "alert_label": {"type": "string", "default": "ttywall-alert", "title": "Alert label",
+                            "description": "Entities with this label count as problems when they fail",
+                            "x-ttywall": {"order": 3, "group": "Selection"}},
+            "entities": {"type": "array", "items": {"type": "string"}, "title": "Extra entities",
+                         "description": "Entity ids or globs (sensor.*_temperature) to show, besides the label",
+                         "x-ttywall": {"order": 4, "group": "Selection"}},
+            "unavailable_after": {"type": "number", "minimum": 0, "default": 120, "title": "Unavailable after",
+                                  "description": "Seconds an alert entity may be unavailable before it is a problem",
+                                  "x-ttywall": {"order": 5, "group": "Problems", "unit": "s"}},
+            "thresholds": {"type": "array", "items": {"type": "string"}, "title": "Thresholds",
+                           "description": "One per line: 'sensor.rack_temp > 35 crit', 'sensor.*_humidity < 20 warn'",
+                           "x-ttywall": {"order": 6, "group": "Problems"}},
+            "battery_low": {"type": "number", "minimum": 0, "maximum": 100, "default": 15, "title": "Battery low",
+                            "description": "Percent below which a labelled battery is an info item",
+                            "x-ttywall": {"order": 7, "group": "Problems", "unit": "%"}},
+            "updates": {"type": "boolean", "default": True, "title": "Show pending updates",
+                        "description": "update.* entities that are on become info items",
+                        "x-ttywall": {"order": 8, "group": "Display"}},
+            "presence": {"type": "boolean", "default": False, "title": "Collect presence",
+                         "description": "person.* states for the presence widget (visitors can see the monitor)",
+                         "x-ttywall": {"order": 9, "group": "Display"}},
+            "weather_entity": {"type": "string", "title": "Weather entity", "description": "weather.* entity id",
+                               "x-ttywall": {"order": 10, "group": "Display"}},
+            "weather_interval": {"type": "integer", "minimum": 300, "default": 1800, "title": "Forecast interval",
+                                 "x-ttywall": {"order": 11, "group": "Display", "unit": "s", "advanced": True}},
+            "energy": {"type": "object", "additionalProperties": False, "title": "Energy sensors",
+                       "properties": {k: {"type": "string", "title": t} for k, t in (
+                           ("power", "Power now"), ("today", "Energy today"), ("solar", "Solar power"),
+                           ("battery", "Battery level"), ("grid", "Grid power"))},
+                       "x-ttywall": {"order": 12, "group": "Display"}},
+            "history_hours": {"type": "number", "minimum": 0, "maximum": 24, "default": 3, "title": "Sparkline history",
+                              "description": "Hours read once at start to fill sparklines (0 = off)",
+                              "x-ttywall": {"order": 13, "group": "Display", "unit": "h", "advanced": True}},
+            "attributes": {"type": "array", "items": {"type": "string"}, "title": "Extra attributes",
+                           "description": "Attribute names to keep as facts; all others are dropped",
+                           "x-ttywall": {"order": 14, "advanced": True}},
+            "severity": {"type": "object", "additionalProperties": False, "title": "Severity overrides",
+                         "properties": {k: {"enum": ["ok", "info", "warn", "crit"], "default": d, "title": t}
+                                        for k, d, t in (("unavailable", "warn", "Unavailable too long"),
+                                                        ("binary_problem", "crit", "Problem-class sensor on"),
+                                                        ("battery", "info", "Battery low"),
+                                                        ("update", "info", "Update available"))},
+                         "x-ttywall": {"order": 15, "group": "Problems", "advanced": True}},
+        },
+    }
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+        self._reset()
+
+    def _reset(self) -> None:
+        self._reg = _Reg()
+        self._states: dict[str, _State] = {}
+        self._sel: tuple[frozenset[str], frozenset[str], frozenset[str]] = (frozenset(), frozenset(), frozenset())
+        self._series: dict[str, deque[float]] = {}
+        self._series_at: dict[str, float] = {}
+        self._forecasts: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        self._sub_id: int | None = None
+        self._reg_due: float | None = None
+        self._ha_version = ""
+        self._thresholds: list[Threshold] = []
+        self._extra_attrs: tuple[str, ...] = ()
+        self._since: dict[str, tuple[Severity, float]] = {}
+
+    # -- options --
+
+    def _opt(self, ctx: Context, name: str, default: Any) -> Any:
+        v = ctx.config.get(name)
+        return default if v is None else v
+
+    def _sev(self, ctx: Context, name: str, default: str) -> Severity:
+        return Severity.parse((ctx.config.get("severity") or {}).get(name, default))
+
+    # -- connection --
+
+    async def _connect(self, ctx: Context) -> tuple[aiohttp.ClientWebSocketResponse, _Conn]:
+        url = ws_url(str(ctx.config["url"]))
+        token = ctx.secret("token", required=True)
+        assert token is not None
+        session = ctx.http()
+        ws = await session.ws_connect(url, max_msg_size=32 * 1024 * 1024, heartbeat=None)
+        try:
+            first = await asyncio.wait_for(ws.receive_json(), 15)
+            if first.get("type") == "auth_required":
+                self._ha_version = str(first.get("ha_version", ""))[:20]
+                await ws.send_json({"type": "auth", "access_token": token})
+                reply = await asyncio.wait_for(ws.receive_json(), 15)
+                if reply.get("type") == "auth_invalid":
+                    raise AuthError("Home Assistant rejected the access token")
+                if reply.get("type") != "auth_ok":
+                    raise ConnectionError("unexpected answer to authentication")
+            elif first.get("type") != "auth_ok":
+                raise ConnectionError("not a Home Assistant WebSocket API")
+        except BaseException:
+            await ws.close()
+            raise
+        return ws, _Conn(ws)
+
+    async def test(self, ctx: Context) -> str:
+        ws, conn = await self._connect(ctx)
+        reader = asyncio.create_task(conn.read_loop())
+        try:
+            labels = await conn.call({"type": "config/label_registry/list"})
+            return f"authenticated; Home Assistant {self._ha_version or '?'}; {len(labels)} labels"
+        except HAError as e:
+            if e.code == "unauthorized":
+                return f"authenticated; Home Assistant {self._ha_version or '?'}; registries not readable by this user"
+            raise
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            await ws.close()
+
+    async def run(self, ctx: Context) -> None:
+        self._reset()
+        self._thresholds = [parse_threshold(t) for t in self._opt(ctx, "thresholds", [])]
+        ws, conn = await self._connect(ctx)
+        reader = asyncio.create_task(conn.read_loop())
+        try:
+            await self._session(ctx, conn, reader)
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            await ws.close()
+
+    # -- registries and selection --
+
+    async def _load_registry(self, ctx: Context, conn: _Conn) -> None:
+        reg = _Reg()
+        try:
+            labels = await conn.call({"type": "config/label_registry/list"})
+            areas = await conn.call({"type": "config/area_registry/list"})
+            devices = await conn.call({"type": "config/device_registry/list"})
+            entities = await conn.call({"type": "config/entity_registry/list"})
+        except HAError as e:
+            if e.code != "unauthorized":
+                raise
+            ctx.logger.warning("this user cannot read the registries: labels, areas and globs are unavailable; "
+                               "only listed entity ids are used")
+            self._reg = reg
+            return
+        reg.labels = {str(x["label_id"]): str(x.get("name", x["label_id"])) for x in labels}
+        reg.areas = {str(x["area_id"]): str(x.get("name", x["area_id"])) for x in areas}
+        reg.device_area = {str(x["id"]): x.get("area_id") for x in devices}
+        for e in entities:
+            if e.get("disabled_by") or e.get("hidden_by"):
+                continue
+            opts = e.get("options") or {}
+            prec = None
+            for dom_opts in opts.values():
+                if isinstance(dom_opts, dict) and isinstance(dom_opts.get("display_precision"), int):
+                    prec = dom_opts["display_precision"]
+            reg.entities[str(e["entity_id"])] = {
+                "labels": {str(x) for x in (e.get("labels") or [])},
+                "area": e.get("area_id") or reg.device_area.get(str(e.get("device_id") or "")),
+                "name": e.get("name") or e.get("original_name"),
+                "precision": prec,
+            }
+        self._reg = reg
+
+    def _with_label(self, ctx: Context, name: str) -> set[str]:
+        want = name.strip().lower()
+        if not want:
+            return set()
+        ids = {lid for lid, n in self._reg.labels.items() if lid.lower() == want or n.lower() == want}
+        return {eid for eid, e in self._reg.entities.items() if e["labels"] & ids}
+
+    def _select(self, ctx: Context) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+        """(display, alert, aux) entity ids."""
+        known = set(self._reg.entities)
+        display = self._with_label(ctx, str(self._opt(ctx, "display_label", "ttywall")))
+        alert = self._with_label(ctx, str(self._opt(ctx, "alert_label", "ttywall-alert")))
+        for pat in self._opt(ctx, "entities", []):
+            if any(c in pat for c in "*?["):
+                display |= {e for e in known if fnmatch.fnmatchcase(e, pat)}
+            else:
+                display.add(pat)
+        for th in self._thresholds:
+            if any(c in th.pattern for c in "*?["):
+                alert |= {e for e in known if fnmatch.fnmatchcase(e, th.pattern)}
+            else:
+                alert.add(th.pattern)
+        aux: set[str] = set()
+        we = self._opt(ctx, "weather_entity", "")
+        if we:
+            aux.add(we)
+        aux |= {v for v in (self._opt(ctx, "energy", {}) or {}).values() if v}
+        if self._opt(ctx, "updates", True):
+            aux |= {e for e in known if _domain(e) == "update"}
+        if self._opt(ctx, "presence", False):
+            aux |= {e for e in known if _domain(e) == "person"}
+        return frozenset(display), frozenset(alert), frozenset(aux - display - alert)
+
+    async def _subscribe(self, ctx: Context, conn: _Conn) -> None:
+        sel = self._select(ctx)
+        if self._sub_id is not None and sel == self._sel:
+            return
+        if self._sub_id is not None:
+            self.state_drop_unselected(sel)
+            try:
+                await conn.call({"type": "unsubscribe_events", "subscription": self._sub_id})
+            except HAError:
+                pass
+            conn.subs.pop(self._sub_id, None)
+            self._sub_id = None
+        self._sel = sel
+        ids = sorted(set().union(*sel))
+        if ids:
+            self._sub_id = await conn.subscribe({"type": "subscribe_entities", "entity_ids": ids}, self._on_entities)
+
+    def state_drop_unselected(self, sel: tuple[frozenset[str], ...]) -> None:
+        keep = set().union(*sel)
+        for eid in [e for e in self._states if e not in keep]:
+            del self._states[eid]
+
+    # -- state events (compressed format of subscribe_entities) --
+
+    def _on_entities(self, ev: Mapping[str, Any]) -> None:
+        now = self._now()
+        for eid, d in (ev.get("a") or {}).items():
+            st = self._states.setdefault(eid, _State())
+            self._apply(eid, st, d, now)
+        for eid, d in (ev.get("c") or {}).items():
+            st = self._states.setdefault(eid, _State())
+            self._apply(eid, st, d.get("+") or {}, now)
+            for k in ((d.get("-") or {}).get("a") or []):
+                st.attrs.pop(k, None)
+        for eid in ev.get("r") or []:
+            self._states.pop(eid, None)
+
+    def _apply(self, eid: str, st: _State, d: Mapping[str, Any], now: float) -> None:
+        if "s" in d:
+            st.state = str(d["s"])
+            lc = d.get("lc") or d.get("lu")
+            st.changed = float(lc) if lc else now
+            self._sample(eid, st.state, now)
+        elif not st.changed:
+            st.changed = now
+        a = d.get("a")
+        if isinstance(a, dict):
+            st.attrs.update(self._keep(eid, a))
+
+    def _keep(self, eid: str, attrs: Mapping[str, Any]) -> dict[str, Any]:
+        names = set(BASE_ATTRS) | set(DOMAIN_ATTRS.get(_domain(eid), ())) | set(self._extra_attrs)
+        return {k: v for k, v in attrs.items() if k in names}
+
+    def _sample(self, eid: str, state: str, now: float) -> None:
+        v = _num(state) if _domain(eid) in NUMERIC_DOMAINS else None
+        if v is None:
+            return
+        if now - self._series_at.get(eid, 0.0) >= SPARK_GAP or eid not in self._series:
+            self._series.setdefault(eid, deque(maxlen=SPARK_LEN)).append(v)
+            self._series_at[eid] = now
+        else:
+            self._series[eid][-1] = v
+
+    # -- history and forecast --
+
+    async def _prefill(self, ctx: Context, conn: _Conn) -> None:
+        hours = float(self._opt(ctx, "history_hours", 3))
+        ids = [e for e in sorted(self._sel[0]) if _domain(e) == "sensor" and e in self._states
+               and _num(self._states[e].state) is not None]
+        if hours <= 0 or not ids:
+            return
+        now = self._now()
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()  # noqa: E731
+        try:
+            res = await conn.call({"type": "history/history_during_period", "start_time": iso(now - hours * 3600),
+                                   "end_time": iso(now), "entity_ids": ids, "minimal_response": True,
+                                   "no_attributes": True, "significant_changes_only": False})
+        except (HAError, asyncio.TimeoutError):
+            return
+        for eid, rows in (res or {}).items():
+            vals = [v for v in (_num(r.get("s")) for r in rows if isinstance(r, dict)) if v is not None]
+            if len(vals) > SPARK_LEN - 1:
+                step = len(vals) / (SPARK_LEN - 1)
+                vals = [vals[int(i * step)] for i in range(SPARK_LEN - 1)]
+            if vals:
+                cur = self._series.get(eid)
+                self._series[eid] = deque(vals + (list(cur)[-1:] if cur else []), maxlen=SPARK_LEN)
+                self._series_at[eid] = now
+
+    async def _fetch_forecast(self, ctx: Context, conn: _Conn) -> None:
+        eid = self._opt(ctx, "weather_entity", "")
+        if not eid:
+            return
+        for kind in ("daily", "hourly"):
+            try:
+                res = await conn.call({"type": "call_service", "domain": "weather", "service": "get_forecasts",
+                                       "service_data": {"type": kind}, "target": {"entity_id": eid},
+                                       "return_response": True})
+                rows = ((res or {}).get("response") or {}).get(eid, {}).get("forecast") or []
+                self._forecasts.setdefault(eid, {})[kind] = [r for r in rows[:8] if isinstance(r, dict)]
+            except (HAError, asyncio.TimeoutError) as e:
+                ctx.logger.debug("forecast %s unavailable: %s", kind, type(e).__name__)
+
+    # -- facts and items --
+
+    def _display_state(self, eid: str, st: _State) -> tuple[str, float | None]:
+        """(text shown, numeric value or None)."""
+        if st.state in DOWN:
+            return "--", None
+        dom = _domain(eid)
+        if dom == "binary_sensor":
+            words = BINARY_WORDS.get(str(st.attrs.get("device_class", "")))
+            if words and st.state in ("on", "off"):
+                return (words[0] if st.state == "on" else words[1]), None
+            return st.state, None
+        if dom in NUMERIC_DOMAINS:
+            v = _num(st.state)
+            if v is not None:
+                prec = (self._reg.entities.get(eid) or {}).get("precision")
+                return fmt_num(v, prec), v
+        return st.state[:40], None
+
+    def _name(self, eid: str, st: _State) -> str:
+        n = st.attrs.get("friendly_name") or (self._reg.entities.get(eid) or {}).get("name") or eid
+        return str(n)[:60]
+
+    def _facts(self, ctx: Context) -> dict[str, Any]:
+        facts: dict[str, Any] = {}
+        display, alert, aux = self._sel
+        for eid, st in self._states.items():
+            p = f"entity/{eid}/"
+            text, value = self._display_state(eid, st)
+            facts[p + "name"] = self._name(eid, st)
+            facts[p + "state"] = text
+            facts[p + "domain"] = _domain(eid)
+            facts[p + "role"] = "display" if eid in display else ("alert" if eid in alert else "aux")
+            facts[p + "area"] = self._reg.area_of(eid)
+            facts[p + "avail"] = 0 if st.state in DOWN else 1
+            facts[p + "since"] = st.changed
+            if st.attrs.get("unit_of_measurement"):
+                facts[p + "unit"] = str(st.attrs["unit_of_measurement"])[:12]
+            if st.attrs.get("device_class"):
+                facts[p + "class"] = str(st.attrs["device_class"])
+            lab = sorted(self._reg.labels.get(x, x) for x in (self._reg.entities.get(eid) or {}).get("labels", ()))
+            if lab:
+                facts[p + "labels"] = ",".join(lab)
+            if value is not None:
+                facts[p + "value"] = value
+                ser = self._series.get(eid)
+                if ser and len(ser) >= 2:
+                    facts[p + "spark"] = list(ser)
+            dom = _domain(eid)
+            if dom == "climate":
+                for k, a in (("cur_temp", "current_temperature"), ("setpoint", "temperature"),
+                             ("humidity", "current_humidity")):
+                    if _num(st.attrs.get(a)) is not None:
+                        facts[p + k] = float(st.attrs[a])
+                if st.attrs.get("hvac_action"):
+                    facts[p + "action"] = str(st.attrs["hvac_action"])
+            elif dom == "weather":
+                for k, a in (("temp", "temperature"), ("humidity", "humidity"), ("wind", "wind_speed")):
+                    if _num(st.attrs.get(a)) is not None:
+                        facts[p + k] = float(st.attrs[a])
+                facts[p + "temp_unit"] = str(st.attrs.get("temperature_unit", ""))[:4]
+                facts[p + "wind_unit"] = str(st.attrs.get("wind_speed_unit", ""))[:6]
+            elif dom == "update":
+                facts[p + "installed"] = str(st.attrs.get("installed_version", ""))[:20]
+                facts[p + "latest"] = str(st.attrs.get("latest_version", ""))[:20]
+            for a in self._extra_attrs:
+                if a in st.attrs and isinstance(st.attrs[a], (str, int, float, bool)):
+                    facts[p + "attr/" + a] = str(st.attrs[a])[:60]
+        for eid, kinds in self._forecasts.items():
+            for kind, rows in kinds.items():
+                for i, r in enumerate(rows):
+                    q = f"weather/{eid}/{kind}/{i}/"
+                    facts[q + "dt"] = str(r.get("datetime", ""))[:25]
+                    facts[q + "cond"] = str(r.get("condition", ""))[:24]
+                    for k, a in (("hi", "temperature"), ("lo", "templow"), ("pop", "precipitation_probability")):
+                        if _num(r.get(a)) is not None:
+                            facts[q + k] = float(r[a])
+        for k, eid in (self._opt(ctx, "energy", {}) or {}).items():
+            st = self._states.get(eid)
+            if st is not None and _num(st.state) is not None:
+                facts[f"energy/{k}"] = float(st.state)
+                if st.attrs.get("unit_of_measurement"):
+                    facts[f"energy/{k}_unit"] = str(st.attrs["unit_of_measurement"])[:8]
+        return facts
+
+    def _items(self, ctx: Context) -> list[Item]:
+        now = self._now()
+        display, alert, aux = self._sel
+        after = float(self._opt(ctx, "unavailable_after", 120))
+        battery_low = float(self._opt(ctx, "battery_low", 15))
+        s_unav, s_bin = self._sev(ctx, "unavailable", "warn"), self._sev(ctx, "binary_problem", "crit")
+        s_bat, s_upd = self._sev(ctx, "battery", "info"), self._sev(ctx, "update", "info")
+        items: list[Item] = []
+        for eid in sorted(alert):
+            st = self._states.get(eid)
+            if st is None:
+                continue
+            name = self._name(eid, st)
+            labels = {"entity_id": eid, "area": self._reg.area_of(eid)}
+            sev, detail, since = Severity.OK, "", None
+            text, value = self._display_state(eid, st)
+            cls = str(st.attrs.get("device_class", ""))
+            if st.state in DOWN:
+                detail = f"{st.state} for {fmt_age(now - st.changed)}"
+                if now - st.changed >= after:
+                    sev, since = s_unav, st.changed
+            elif _domain(eid) == "binary_sensor" and cls in PROBLEM_CLASSES and st.state == "on":
+                sev, detail, since = s_bin, text, st.changed
+            elif _domain(eid) == "binary_sensor" and cls == "battery" and st.state == "on":
+                sev, detail, since = s_bat, "battery low", st.changed
+            elif value is not None:
+                unit = str(st.attrs.get("unit_of_measurement", ""))
+                for th in self._thresholds:
+                    if fnmatch.fnmatchcase(eid, th.pattern) and th.violated(value) and th.severity > sev:
+                        sev, detail = th.severity, f"{text}{unit} {th.op} {fmt_num(th.value)}"
+                if sev is Severity.OK and cls == "battery" and value < battery_low:
+                    sev, detail = s_bat, f"battery {text}{unit}"
+            if sev is Severity.OK:
+                self._since.pop(eid, None)
+            elif since is None:  # no upstream timestamp (thresholds): when we first saw this severity
+                prev = self._since.get(eid)
+                since = prev[1] if prev and prev[0] is sev else now
+                self._since[eid] = (sev, since)
+            items.append(Item(f"entity/{eid}", name, sev, detail, since, labels=labels))
+        for eid in sorted(aux):
+            st = self._states.get(eid)
+            if st is not None and _domain(eid) == "update" and st.state == "on":
+                a = st.attrs
+                detail = f"{a.get('installed_version', '?')} -> {a.get('latest_version', '?')}"
+                items.append(Item(f"update/{eid}", self._name(eid, st), s_upd, detail[:60], st.changed,
+                                  labels={"entity_id": eid}))
+        return items
+
+    # -- main loop --
+
+    async def _session(self, ctx: Context, conn: _Conn, reader: asyncio.Task) -> None:
+        self._extra_attrs = tuple(str(a) for a in self._opt(ctx, "attributes", []))
+        await self._load_registry(ctx, conn)
+        await self._subscribe(ctx, conn)
+        for ev in EVENTS_REGISTRY:
+            await conn.subscribe({"type": "subscribe_events", "event_type": ev}, self._on_registry_event)
+        await self._settle(conn)
+        await self._prefill(ctx, conn)
+        weather_every = float(self._opt(ctx, "weather_interval", 1800))
+        tick = max(0.2, min(ctx.interval / 3, 5.0))
+        next_weather = 0.0
+        last_sig = None
+        last_pub = 0.0
+        last_keep = time.monotonic()
+        dirty = True
+        while True:
+            wait = tick if not dirty else max(0.01, min(tick, MIN_PUBLISH - (time.monotonic() - last_pub)))
+            try:
+                await asyncio.wait_for(conn.wake.wait(), wait)
+                dirty = True
+            except asyncio.TimeoutError:
+                pass
+            conn.wake.clear()
+            if reader.done():
+                reader.result()
+                raise ConnectionError("connection to Home Assistant closed")
+            mono = time.monotonic()
+            if self._reg_due is not None and mono >= self._reg_due:
+                self._reg_due = None
+                await self._load_registry(ctx, conn)
+                await self._subscribe(ctx, conn)
+                dirty = True
+            if self._opt(ctx, "weather_entity", "") and mono >= next_weather:
+                next_weather = mono + weather_every
+                await self._fetch_forecast(ctx, conn)
+                dirty = True
+            silent = mono - conn.last_rx
+            if silent > tick * 3:
+                raise ConnectionError(f"no data from Home Assistant for {int(silent)}s")
+            if silent > tick:
+                await conn.send({"type": "ping"})
+            # items depend on the clock (unavailable for > N): recompute on every wake
+            if mono - last_pub >= MIN_PUBLISH:
+                items, facts = self._items(ctx), self._facts(ctx)
+                sig = (tuple((i.key, i.severity, i.detail) for i in items),
+                       json.dumps(facts, sort_keys=True, default=str))
+                if sig != last_sig:
+                    ctx.publish(Snapshot(items=tuple(items), facts=facts))
+                    last_sig, last_pub, last_keep, dirty = sig, mono, mono, False
+                    continue
+                dirty = False
+            if mono - last_keep >= ctx.interval / 2:
+                ctx.set_status("fresh")
+                last_keep = mono
+
+    async def _settle(self, conn: _Conn) -> None:
+        """Wait (briefly) for the initial state event so the first snapshot is complete."""
+        if self._sub_id is None:
+            return
+        for _ in range(100):
+            if self._states:
+                return
+            conn.wake.clear()
+            try:
+                await asyncio.wait_for(conn.wake.wait(), 0.1)
+            except asyncio.TimeoutError:
+                pass
+
+    def _on_registry_event(self, ev: Mapping[str, Any]) -> None:
+        if self._reg_due is None:
+            self._reg_due = time.monotonic() + self.REG_DEBOUNCE  # debounce a burst of edits
+
+
+# ---- widgets ------------------------------------------------------------------------------------
+
+
+@dataclass
+class _E:
+    eid: str
+    f: Mapping[str, Any]
+
+    def get(self, k: str, d: Any = "") -> Any:
+        return self.f.get(f"entity/{self.eid}/{k}", d)
+
+    @property
+    def avail(self) -> bool:
+        return bool(self.get("avail", 1))
+
+    @property
+    def spark(self) -> list[float]:
+        return list(self.get("spark", []) or [])
+
+
+def _entities(view: SourceView, role: str | None = None, domain: str | None = None) -> list[_E]:
+    ids = {k[7:k.rfind("/")] for k in view.facts if k.startswith("entity/")}
+    out = [_E(e, view.facts) for e in sorted(ids)]
+    return [e for e in out if (role is None or e.get("role") == role) and (domain is None or e.get("domain") == domain)]
+
+
+def _value_cell(e: _E) -> Cell:
+    if not e.avail:
+        return Cell("--", C_DIM)
+    st = e.get("state")
+    unit = e.get("unit")
+    text = f"{st} {unit}".strip() if e.get("value", None) is not None else st
+    return Cell(text, C_WHITE, True)
+
+
+def _filter(es: list[_E], o: Mapping[str, Any]) -> list[_E]:
+    if o.get("entities"):
+        order = {e: i for i, e in enumerate(o["entities"])}
+        es = sorted((e for e in es if e.eid in order), key=lambda e: order[e.eid])
+    if o.get("label"):
+        es = [e for e in es if str(o["label"]).lower() in str(e.get("labels")).lower().split(",")]
+    if o.get("area"):
+        es = [e for e in es if e.get("area").lower() == str(o["area"]).lower()]
+    return es
+
+
+class EntitiesWidget:
+    """Name / value rows of the display entities, grouped by area, with a sparkline column.
+
+    Options: ``group`` (``area`` | ``none``), ``label``, ``area``, ``entities`` (ids), ``spark`` (bool), ``max``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "group": {"enum": ["area", "none"], "default": "area"}, "label": {"type": "string"},
+        "area": {"type": "string"}, "entities": {"type": "array", "items": {"type": "string"}},
+        "spark": {"type": "boolean", "default": True}, "max": {"type": "integer", "minimum": 1}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.o = dict(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        es = _filter(_entities(view, "display"), self.o)
+        if self.o.get("max"):
+            es = es[: int(self.o["max"])]
+        if not es:
+            notice(canvas, view, "no entities selected" if not view.facts else "nothing matches")
+            return
+        group = self.o.get("group", "area") == "area" and canvas.h >= 6
+        es.sort(key=lambda e: (e.get("area") if group else "", e.get("name").lower()))
+        cw = min(canvas.w, 100)  # rows do not stretch across a very wide box
+        show_spark = bool(self.o.get("spark", True)) and cw >= 44
+        spark_w = min(20, max(8, cw // 5)) if show_spark else 0
+        val_w = min(16, max(8, max(len(_value_cell(e).text) for e in es)))
+        name_w = max(6, cw - val_w - (spark_w + 2 if spark_w else 0) - 2)
+        y, last = 0, None
+        for e in es:
+            if y >= canvas.h:
+                break
+            if group and e.get("area") != last:
+                last = e.get("area")
+                if y > 0 and y < canvas.h - 1:
+                    y += 1
+                if y >= canvas.h:
+                    break
+                canvas.text_ellipsis(0, y, last or "(no area)", canvas.w, C_CYAN, bold=True)
+                y += 1
+                if y >= canvas.h:
+                    break
+            canvas.text_ellipsis(0, y, e.get("name"), name_w, C_GREY)
+            v = _value_cell(e)
+            canvas.text_ellipsis(name_w + 2, y, v.text.rjust(val_w), val_w, v.fg, bold=v.bold)
+            if spark_w and e.avail:
+                spark(canvas, name_w + val_w + 4, y, spark_w, e.spark)
+            elif not e.avail and canvas.w >= name_w + val_w + 8:
+                canvas.text_ellipsis(name_w + val_w + 4, y, fmt_age(view.now - float(e.get("since", view.now))),
+                                     8, C_DIM)
+            y += 1
+
+
+class TilesWidget:
+    """Big-value tiles (name, value, sparkline). Options: ``entities`` (ids, in order), ``label``, ``area``, ``max``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "entities": {"type": "array", "items": {"type": "string"}}, "label": {"type": "string"},
+        "area": {"type": "string"}, "max": {"type": "integer", "minimum": 1}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.o = dict(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        es = [e for e in _filter(_entities(view, "display"), self.o) if self.o.get("entities") or e.get("value", None) is not None]
+        if self.o.get("max"):
+            es = es[: int(self.o["max"])]
+        if not es:
+            notice(canvas, view, "no numeric entities")
+            return
+        th = 3 if canvas.h >= 3 else 1
+        tw = 22 if canvas.w >= 44 else max(10, canvas.w)
+        cols = max(1, canvas.w // tw)
+        tw = canvas.w // cols
+        for i, e in enumerate(es):
+            cx, cy = (i % cols) * tw, (i // cols) * (th + (1 if th > 1 else 0))
+            if cy + th > canvas.h:
+                break
+            t = canvas.sub(cx, cy, tw - 1, th)
+            t.text_ellipsis(0, 0, e.get("name"), t.w, C_GREY)
+            if th >= 2:
+                v = _value_cell(e)
+                t.text_ellipsis(0, 1, v.text, t.w, v.fg, bold=True)
+            if th >= 3 and e.avail:
+                spark(t, 0, 2, t.w, e.spark)
+
+
+class ClimateWidget:
+    """Per area: temperature, humidity, setpoint and HVAC action. Options: ``area``."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.o = dict(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows: dict[str, dict[str, Any]] = {}
+        for e in _entities(view, "display"):
+            area = e.get("area") or "(no area)"
+            if self.o.get("area") and area.lower() != str(self.o["area"]).lower():
+                continue
+            r = rows.setdefault(area, {})
+            if e.get("domain") == "climate":
+                r["temp"] = e.get("cur_temp", r.get("temp"))
+                r["set"] = e.get("setpoint", None)
+                r["hum"] = e.get("humidity", r.get("hum"))
+                r["act"] = e.get("action", "")
+                r["unit"] = e.get("unit", "") or r.get("unit", "")
+            elif e.get("class") == "temperature" and e.avail and e.get("value", None) is not None and "temp" not in r:
+                r["temp"], r["unit"] = e.get("value"), e.get("unit")
+            elif e.get("class") == "humidity" and e.avail and e.get("value", None) is not None and "hum" not in r:
+                r["hum"] = e.get("value")
+        rows = {a: r for a, r in rows.items() if r.get("temp") is not None or r.get("hum") is not None}
+        if not rows:
+            notice(canvas, view, "no climate data")
+            return
+        def f(v: Any, s: str = "") -> str:
+            return "--" if v is None else f"{float(v):.1f}{s}"
+
+        data = [(a, f(r.get("temp")), f(r.get("hum"), "%"), f(r.get("set")) if r.get("set") is not None else "",
+                 str(r.get("act", ""))) for a, r in sorted(rows.items())]
+        cols = (Column("AREA", 6, 10, max_width=20), Column("TEMP", 5, 9, "r"), Column("HUM", 4, 6, "r"),
+                Column("SET", 4, 5, "r"), Column("ACTION", 6, 3))
+        draw_table(canvas, cols, [(Cell(a, C_WHITE), Cell(t, C_WHITE, True), h, s, act) for a, t, h, s, act in data])
+
+
+_COND = {"sunny": "Sunny", "clear-night": "Clear", "partlycloudy": "Part cloudy", "cloudy": "Cloudy",
+         "rainy": "Rain", "pouring": "Heavy rain", "snowy": "Snow", "fog": "Fog", "windy": "Windy",
+         "lightning": "Storm", "lightning-rainy": "Storm", "hail": "Hail", "snowy-rainy": "Sleet",
+         "exceptional": "Exceptional"}
+
+
+class WeatherWidget:
+    """Now, the next hours and days of one ``weather.*`` entity (set ``weather_entity`` in the plugin). Options: ``entity``."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.o = dict(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        es = _entities(view, domain="weather")
+        if self.o.get("entity"):
+            es = [e for e in es if e.eid == self.o["entity"]]
+        if not es:
+            notice(canvas, view, "no weather entity")
+            return
+        e = es[0]
+        cond = _COND.get(e.get("state"), e.get("state"))
+        tu = e.get("temp_unit")
+        now = f"{cond}" if not e.avail else f"{cond}  {float(e.get('temp', 0)):.0f}{tu}" if e.get("temp", None) is not None else cond
+        canvas.text_ellipsis(0, 0, e.get("name") + ": " + now, canvas.w, C_WHITE, bold=True)
+        y = 1
+        if canvas.h > y and e.get("humidity", None) is not None:
+            wind = f"  wind {float(e.get('wind', 0)):.0f} {e.get('wind_unit')}" if e.get("wind", None) is not None else ""
+            canvas.text_ellipsis(0, y, f"humidity {float(e.get('humidity')):.0f}%{wind}", canvas.w, C_GREY)
+            y += 1
+        for kind, label, n in (("hourly", "next hours", 6), ("daily", "next days", 5)):
+            rows = []
+            for i in range(n):
+                p = f"weather/{e.eid}/{kind}/{i}/"
+                if p + "dt" not in view.facts:
+                    break
+                dt = str(view.facts[p + "dt"])
+                when = dt[11:16] if kind == "hourly" else dt[5:10]
+                hi = view.facts.get(p + "hi")
+                rows.append((when, _COND.get(str(view.facts.get(p + "cond", "")), str(view.facts.get(p + "cond", ""))),
+                             "" if hi is None else f"{float(hi):.0f}{tu}",
+                             "" if view.facts.get(p + "lo") is None else f"{float(view.facts[p + 'lo']):.0f}{tu}"))
+            if not rows or y >= canvas.h - 1:
+                continue
+            y += 1 if y < canvas.h - 2 else 0
+            canvas.text_ellipsis(0, y, label, canvas.w, C_CYAN, bold=True)
+            y += 1
+            if canvas.w >= 40:
+                sub = canvas.sub(0, y, canvas.w, canvas.h - y)
+                cols = (Column("WHEN", 5, 9), Column("SKY", 6, 5, max_width=14), Column("HI", 3, 8, "r"), Column("LO", 3, 4, "r"))
+                y += draw_table(sub, cols, rows, header=False)
+            else:
+                for r in rows:
+                    if y >= canvas.h:
+                        break
+                    canvas.text_ellipsis(0, y, f"{r[0]} {r[2]}", canvas.w, C_GREY)
+                    y += 1
+
+
+class EnergyWidget:
+    """Power now, energy today, solar, battery and grid from the sensors set in ``energy`` (plugin options)."""
+
+    LABELS = (("power", "Power now"), ("today", "Energy today"), ("solar", "Solar"), ("grid", "Grid"),
+              ("battery", "Battery"))
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows = [(label, view.facts[f"energy/{k}"], str(view.facts.get(f"energy/{k}_unit", "")), k)
+                for k, label in self.LABELS if f"energy/{k}" in view.facts]
+        if not rows:
+            notice(canvas, view, "no energy sensors configured")
+            return
+        kw = max(len(r[0]) for r in rows)
+        for y, (label, v, unit, k) in enumerate(rows[: canvas.h]):
+            canvas.text_ellipsis(0, y, label, kw, C_GREY)
+            text = f"{v:.0f}" if abs(v) >= 100 else f"{v:.1f}"
+            x = kw + 2
+            x += canvas.text_ellipsis(x, y, f"{text} {unit}".strip(), max(0, canvas.w - x), C_WHITE, bold=True)
+            if k == "battery" and canvas.w - x > 12:
+                bar(canvas, x + 2, y, min(20, canvas.w - x - 2), v / 100.0, C_GREEN if v > 20 else C_YELLOW)
+
+
+class PresenceWidget:
+    """person.* home/away and occupancy sensors. Off unless the plugin option ``presence`` is true."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        people = _entities(view, domain="person")
+        occ = [e for e in _entities(view, "display") if e.get("class") in ("occupancy", "motion", "presence")]
+        if not people and not occ:
+            notice(canvas, view, "presence is off (set presence: true)")
+            return
+        y = 0
+        for e in people + occ:
+            if y >= canvas.h:
+                break
+            state = e.get("state")
+            home = state in ("home", "occupied", "motion")
+            canvas.text_ellipsis(0, y, e.get("name"), max(4, canvas.w // 2), C_GREY)
+            x = max(4, canvas.w // 2) + 2
+            canvas.text_ellipsis(x, y, "--" if not e.avail else state.replace("_", " "), max(0, canvas.w - x),
+                                 C_GREEN if home else C_DIM, bold=home)
+            y += 1
+
+
+class UpdatesWidget:
+    """update.* entities with a version waiting (information only)."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        ups = [i for i in view.items if i.key.startswith("update/")]
+        if not ups:
+            notice(canvas, view, "everything is up to date" if view.facts else "no data")
+            return
+        cols = (Column("NAME", 8, 9), Column("VERSION", 10, 5, max_width=30))
+        draw_table(canvas, cols, [(Cell(i.title, C_WHITE), i.detail) for i in sorted(ups, key=lambda i: i.title)])
+
+
+HomeAssistantPlugin.widgets = {
+    "entities": EntitiesWidget, "tiles": TilesWidget, "climate": ClimateWidget, "weather": WeatherWidget,
+    "energy": EnergyWidget, "presence": PresenceWidget, "updates": UpdatesWidget, "problems": ProblemsWidget,
+}

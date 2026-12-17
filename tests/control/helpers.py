@@ -4,13 +4,11 @@ from types import SimpleNamespace
 
 from ttywall.config import build_config
 
-KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"
-
 
 def make_config(**mqtt_extra):
     mqtt = {"host": "192.0.2.10", "instance": "ttywall", **mqtt_extra}
     return build_config({
-        "displays": {"desk-1": {"public_key": KEY}, "wall.2": {"public_key": KEY, "pages": ["net"]}},
+        "displays": {"desk-1": {}, "wall.2": {"pages": ["net"]}},
         "pages": {"main": {"grid": {"cols": 12, "rows": 12}, "boxes": []},
                   "net": {"grid": {"cols": 12, "rows": 12}, "boxes": []}},
         "mqtt": mqtt,

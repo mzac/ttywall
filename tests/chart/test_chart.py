@@ -23,7 +23,6 @@ def helm_render(*values_files):
     cmd = [HELM, "template", "ttywall", str(CHART), "--namespace", "ttywall"]
     for v in values_files:
         cmd += ["-f", str(CHART / v)]
-    cmd += ["--set", "sshHostKey.existingSecret=ttywall-ssh"]
     out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 
@@ -128,17 +127,22 @@ def test_deployment_hardening_static():
                    "/secrets/%s", "emptyDir: {}"):
         assert needle in text, needle
     assert "subPath" not in text  # secret rotation needs whole-directory mounts
-    # no host key Secret -> render fails instead of a pod that crash-loops on a missing key file
-    assert 'required "sshHostKey.existingSecret' in text
-    assert "if .Values.sshHostKey.existingSecret" not in text
+    # the display port is always published; the SSH viewer (and its host key Secret) only when asked for
+    assert "{name: https, containerPort: 8443" in text
+    assert "if $hostKeySecret" in text and "required" not in text.split("hostKeySecret :=")[1].split("\n")[0]
 
 
 def test_services_static():
-    ssh = (CHART / "templates" / "service-ssh.yaml").read_text()
+    disp = (CHART / "templates" / "service-display.yaml").read_text()
     http = (CHART / "templates" / "service-http.yaml").read_text()
-    assert "type: {{ .Values.service.ssh.type }}" in ssh and "type: {{ .Values.service.http.type }}" in http
+    assert "type: {{ .Values.service.display.type }}" in disp and "targetPort: https" in disp
+    assert "type: {{ .Values.service.http.type }}" in http
+    assert "if .Values.sshHostKey.existingSecret" in (CHART / "templates" / "service-ssh.yaml").read_text()
     v = load("values.yaml")
-    assert v["service"]["ssh"]["type"] == "LoadBalancer" and v["service"]["http"]["type"] == "ClusterIP"
+    assert v["service"]["display"]["type"] == "LoadBalancer" and v["service"]["display"]["port"] == 8443
+    assert v["service"]["http"]["type"] == "ClusterIP"
+    assert v["config"]["server"]["https"]["listen"] == "0.0.0.0:8443" and "ssh" not in v["config"]["server"]
+    assert v["sshHostKey"]["existingSecret"] == ""
     for k in ("serviceMonitor", "vmServiceScrape", "prometheusRule", "ingress", "persistence"):
         assert v[k]["enabled"] is False
 
@@ -152,5 +156,5 @@ def test_helm_render_deployment():
     c = spec["template"]["spec"]["containers"][0]
     assert c["securityContext"]["readOnlyRootFilesystem"] is True
     mounts = {m["mountPath"] for m in c["volumeMounts"]}
-    assert {"/tmp", "/data", "/secrets/ssh", "/secrets/icinga", "/secrets/mqtt"} <= mounts
+    assert {"/tmp", "/data", "/secrets/icinga", "/secrets/mqtt"} <= mounts
     assert {d["kind"] for d in docs} >= {"ServiceMonitor", "VMServiceScrape", "PersistentVolumeClaim"}

@@ -16,16 +16,19 @@ fullnameOverride: ""
 existingConfigMap: ""
 config:
   server:
-    ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
     http: {listen: "0.0.0.0:8080"}
+    https: {listen: "0.0.0.0:8443"}   # displays: TLS, self-signed certificate kept in /data/tls
     state_file: /data/state.json
   displays: {}
   plugins: []
   pages: {}
 
 # Secrets are created by hand (kubectl create secret generic ...), never by this chart.
+# Optional SSH pty viewer (off by default). To enable it set sshHostKey.existingSecret (a Secret holding the SSH host key),
+# add  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}  under config.server, and add viewer keys with
+# `ttywall config display ...` / `viewer-key add`.
 sshHostKey:
-  existingSecret: ""     # REQUIRED (rendering fails without it): Secret holding the SSH host key
+  existingSecret: ""
   key: host_key          # key name inside that Secret
 # Each entry mounts the Secret read-only (no subPath, so rotation works) at /secrets/<id>/.
 # Example: secrets: {icinga: {existingSecret: ttywall-icinga}, mqtt: {existingSecret: ttywall-mqtt}}
@@ -60,7 +63,13 @@ talos:
     roles: ["os:reader"]
 
 service:
-  ssh:
+  display:               # TLS port the display clients connect to (pairing, WebSocket, /client/install.sh)
+    type: LoadBalancer
+    port: 8443
+    annotations: {}
+    loadBalancerIP: ""
+    externalTrafficPolicy: ""
+  ssh:                   # only rendered when sshHostKey.existingSecret is set
     type: LoadBalancer
     port: 2222
     annotations: {}

@@ -1,4 +1,3 @@
-sshHostKey: {existingSecret: ttywall-ssh}
 secrets:
   icinga: {existingSecret: ttywall-icinga}
   mqtt: {existingSecret: ttywall-mqtt}

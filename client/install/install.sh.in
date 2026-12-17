@@ -1,0 +1,694 @@
+#!/bin/sh
+# ttywall-client-install.sh @@VERSION@@
+#
+# Installs, upgrades, pairs, inspects and removes the ttywall display client on a Linux device with a console
+# (Raspberry Pi OS Lite 64-bit, Debian, Ubuntu Server). One POSIX sh file; the client (ttywall-tty), the systemd
+# unit and the small configuration snippets are embedded. GENERATED from client/install/install.sh.in by
+# scripts/build-installer.py: do not edit the generated file.
+#
+#   sh ttywall-client-install.sh --server https://192.0.2.10:8443 --pin sha256:<64 hex>   install / repair
+#   sh ttywall-client-install.sh --upgrade                                               new client, config kept
+#   sh ttywall-client-install.sh --pair [--pin P]                                        forget the key, pair again
+#   sh ttywall-client-install.sh --status                                                what is installed (changes nothing)
+#   sh ttywall-client-install.sh --uninstall [--purge]                                   remove, restore every original
+#
+# Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
+#   --blank-method M  --video MODE  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
+#   --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+# Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
+#   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
+# The API key is never taken as an argument (process list, shell history): use --key-file.
+#
+# Nothing runs until the last line: a cut-off download does nothing at all.
+
+VERSION="@@VERSION@@"
+MARK="# ttywall"
+
+say() { printf '%s\n' "$*"; }
+note() { printf '  %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { code=$1; shift; printf 'ttywall-client-install: %s\n' "$*" >&2; exit "$code"; }
+
+usage() {
+  cat <<USAGE_END
+ttywall-client-install $VERSION
+
+  install / repair   sh ttywall-client-install.sh --server https://192.0.2.10:8443 [--pin sha256:HEX] [--name N]
+  upgrade            --upgrade                  new client and unit; configuration, key and pin are kept
+  pair again         --pair [--pin P]           forget the stored key (and pin), pair again
+  status             --status                   what is installed; changes nothing
+  uninstall          --uninstall [--purge]      remove everything recorded, restore the originals
+
+  enrollment         --key-file F|-  (a key made in the web interface)   --no-pair   --pair-timeout S
+  device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --allow-plaintext
+  skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
+  automation         --yes  --non-interactive  (exit 6 = reboot required)
+  testing            --dry-run  --root DIR
+
+Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
+5 pairing timed out or denied, 6 reboot required.
+USAGE_END
+}
+
+# ------------------------------------------------------------------ embedded files
+
+payload_client() {
+  cat <<'TTYWALL_PAYLOAD_END'
+@@FILE ttywall-tty@@
+TTYWALL_PAYLOAD_END
+}
+
+payload_unit() {
+  cat <<'TTYWALL_PAYLOAD_END'
+@@FILE ttywall-display.service@@
+TTYWALL_PAYLOAD_END
+}
+
+payload_udev() {
+  cat <<'TTYWALL_PAYLOAD_END'
+# ttywall: let the display service (group video) blank the panel
+SUBSYSTEM=="graphics", KERNEL=="fb0", RUN+="/bin/chgrp video /sys/class/graphics/%k/blank", RUN+="/bin/chmod g+w /sys/class/graphics/%k/blank"
+SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod g+w /sys/class/backlight/%k/bl_power"
+TTYWALL_PAYLOAD_END
+}
+
+# ------------------------------------------------------------------ small helpers
+
+run() {  # run a system command, or only show it with --dry-run
+  if [ "$DRY" = 1 ]; then note "+ $*"; return 0; fi
+  "$@"
+}
+
+sysrun() {  # a command that only makes sense on the real system (not under --root)
+  if [ "$DRY" = 1 ]; then note "+ $*"; return 0; fi
+  if [ -n "$ROOT" ]; then note "skipped under --root: $*"; return 0; fi
+  "$@"
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+shasum_of() {
+  if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else cksum "$1" | cut -d' ' -f1,2 | tr ' ' '-'; fi
+}
+
+manifest_has() { [ -f "$MANIFEST" ] && grep -Fxq -- "$1" "$MANIFEST"; }
+
+manifest_add() {  # one line; never twice
+  [ "$DRY" = 1 ] && return 0
+  manifest_has "$1" && return 0
+  if [ ! -d "$STATE" ]; then  # the state directory (and parents) belong to us: record them first, outermost first
+    miss= d=$STATE
+    while [ ! -d "$d" ]; do miss="$d $miss"; d=$(dirname "$d"); done
+    mkdir -p "$STATE" || die 1 "cannot create $STATE"
+    for d in $miss; do printf 'dir\t%s\n' "$d" >> "$MANIFEST"; done
+  fi
+  printf '%s\n' "$1" >> "$MANIFEST"
+  chmod 0600 "$MANIFEST"
+}
+
+manifest_set_sha() {  # remember what we wrote into a shared file: uninstall restores the original only if untouched
+  [ "$DRY" = 1 ] && return 0
+  mkdir -p "$STATE"
+  tabs=$(printf 'sha\t%s\t' "$1")
+  if [ -f "$MANIFEST" ]; then
+    grep -Fv -- "$tabs" "$MANIFEST" > "$WORK/manifest.new" || true
+    cat "$WORK/manifest.new" > "$MANIFEST"
+  fi
+  printf '%s%s\n' "$tabs" "$(shasum_of "$1")" >> "$MANIFEST"
+}
+
+backup_once() {  # before the first change of a file: keep the original, record what happened
+  f=$1
+  if manifest_has "$(printf 'created\t%s' "$f")" || manifest_has "$(printf 'modified\t%s' "$f")"; then return 0; fi
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    cp -p "$f" "$f.ttywall-orig"
+    manifest_add "$(printf 'modified\t%s' "$f")"
+  else
+    manifest_add "$(printf 'created\t%s' "$f")"
+  fi
+}
+
+ensure_dir() {  # a directory, recorded when we made it (uses only $1: it recurses)
+  [ -d "$1" ] && return 0
+  [ "$DRY" = 1 ] && { note "mkdir $1"; return 0; }
+  ensure_dir "$(dirname "$1")"
+  mkdir "$1" || die 1 "cannot create $1"
+  manifest_add "$(printf 'dir\t%s' "$1")"
+}
+
+put() {  # put PATH MODE [shared]: new content on stdin; writes only when different; records for uninstall
+  path=$1 mode=$2 shared=${3:-}
+  LAST_PUT=0
+  cat > "$WORK/put.new"
+  if [ -f "$path" ] && cmp -s "$WORK/put.new" "$path"; then note "unchanged  $path"; return 0; fi
+  CHANGED=1 LAST_PUT=1
+  if [ "$DRY" = 1 ]; then note "would write $path"; return 0; fi
+  ensure_dir "$(dirname "$path")"
+  backup_once "$path"
+  if [ -f "$path" ]; then cat "$WORK/put.new" > "$path" || die 1 "cannot write $path"
+  else cp "$WORK/put.new" "$path" && chmod "$mode" "$path" || die 1 "cannot write $path"; fi
+  note "wrote      $path"
+  [ -n "$shared" ] && manifest_set_sha "$path"
+  return 0
+}
+
+kv_set() {  # kv_set FILE KEY VALUE STYLE: set a key in a key=value file (STYLE spaced: "k = v", quoted: k="v")
+  file=$1 key=$2 value=$3 style=$4
+  [ -f "$file" ] || : > "$WORK/empty"
+  src=$file; [ -f "$file" ] || src="$WORK/empty"
+  KV_V=$value awk -v k="$key" -v style="$style" '
+    function line() { return style == "quoted" ? k "=\"" ENVIRON["KV_V"] "\"" : k " = " ENVIRON["KV_V"] }
+    { t = $0; sub(/^[ \t]+/, "", t)
+      if (match(t, "^" k "[ \t]*=")) { if (!done) { print line(); done = 1 } ; next }
+      print }
+    END { if (!done) print line() }' "$src"
+}
+
+kv_get() {  # kv_get FILE KEY
+  [ -f "$1" ] || return 0
+  awk -v k="$2" '{ t=$0; sub(/^[ \t]+/, "", t); if (match(t, "^" k "[ \t]*=")) { v=substr(t, RLENGTH+1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); gsub(/^"|"$/, "", v); print v; exit } }' "$1"
+}
+
+kv_del() {
+  [ -f "$1" ] || return 0
+  awk -v k="$2" '{ t=$0; sub(/^[ \t]+/, "", t); if (match(t, "^" k "[ \t]*=")) next; print }' "$1"
+}
+
+# ------------------------------------------------------------------ arguments
+
+parse_args() {
+  MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
+  TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
+  PIN_GIVEN=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --server) need_arg "$@"; SERVER=$2; shift 2 ;;
+      --pin) need_arg "$@"; PIN=$2; PIN_GIVEN=1; shift 2 ;;
+      --name) need_arg "$@"; NAME=$2; shift 2 ;;
+      --key-file) need_arg "$@"; KEYFILE=$2; shift 2 ;;
+      --key|--api-key) die 2 "the key is never accepted as an argument (it would show in the process list and shell history): use --key-file FILE, or --key-file - for standard input" ;;
+      --pair-timeout) need_arg "$@"; PAIR_TIMEOUT=$2; shift 2 ;;
+      --font) need_arg "$@"; FONT=$2; shift 2 ;;
+      --tty) need_arg "$@"; TTY=$2; shift 2 ;;
+      --blank-method) need_arg "$@"; BLANK=$2; shift 2 ;;
+      --video) need_arg "$@"; VIDEO=$2; shift 2 ;;
+      --root) need_arg "$@"; ROOT=${2%/}; shift 2 ;;
+      --upgrade) MODE=upgrade; shift ;;
+      --pair) MODE=pair; shift ;;
+      --status) MODE=status; shift ;;
+      --uninstall) MODE=uninstall; shift ;;
+      --purge) PURGE=1; shift ;;
+      --yes|-y) YES=1; shift ;;
+      --non-interactive) NONINT=1; YES=1; shift ;;
+      --no-packages) PACKAGES=0; shift ;;
+      --no-font) DOFONT=0; shift ;;
+      --no-boot-config) BOOTCFG=0; shift ;;
+      --no-low-write) LOWWRITE=0; shift ;;
+      --no-pair) PAIR=0; shift ;;
+      --no-start) START=0; shift ;;
+      --firewall) FIREWALL=1; shift ;;
+      --allow-plaintext) PLAIN=1; shift ;;
+      --dry-run) DRY=1; shift ;;
+      --version) say "ttywall-client-install $VERSION"; exit 0 ;;
+      -h|--help) usage; exit 0 ;;
+      *) die 2 "unknown option: $1 (see --help)" ;;
+    esac
+  done
+}
+
+need_arg() { [ $# -ge 2 ] || die 2 "$1 needs a value"; }
+
+derive_paths() {
+  case "$ROOT" in ""|/*) ;; *) ROOT="$PWD/$ROOT" ;; esac
+  BIN="$ROOT/usr/local/bin/ttywall-tty"
+  CONF_DIR="$ROOT/etc/ttywall"
+  CONF="$CONF_DIR/client.conf"
+  STATE="$ROOT/var/lib/ttywall"
+  MANIFEST="$STATE/install-manifest"
+  UNIT="$ROOT/etc/systemd/system/ttywall-display.service"
+  OSREL="$ROOT/etc/os-release"
+  if [ "$DRY" = 1 ] || [ -n "$ROOT" ]; then REAL=0; else REAL=1; fi
+  CHANGED=0 REBOOT=0 LAST_PUT=0
+}
+
+validate_args() {
+  case "$FONT" in *:*) FONTFACE=${FONT%%:*} FONTSIZE=${FONT#*:} ;; *) die 2 "--font wants FACE:SIZE, for example Terminus:8x16" ;; esac
+  case "${TTY#/dev/tty}" in ''|*[!0-9]*) die 2 "--tty wants /dev/ttyN (a virtual console)" ;; esac
+  case "$TTY" in /dev/tty*) ;; *) die 2 "--tty wants /dev/ttyN (a virtual console)" ;; esac
+  case "$VIDEO" in ''|[0-9]*x[0-9]*) ;; *) die 2 "--video wants WIDTHxHEIGHT, for example 1920x1080" ;; esac
+  case "$VIDEO" in *[!0-9x]*) die 2 "--video wants WIDTHxHEIGHT, for example 1920x1080" ;; esac
+  case "$FONTFACE$FONTSIZE" in *[!A-Za-z0-9x._-]*|'') die 2 "--font wants FACE:SIZE, for example Terminus:8x16" ;; esac
+  case "$NAME" in *[!A-Za-z0-9_.-]*) die 2 "--name is letters, digits, '.', '_' or '-'" ;; esac
+  v=$(printf '%s' "$SERVER$PIN" | tr -d '[]')  # IPv6 literals: https://[2001:db8::1]:8443
+  case "$v" in *[!A-Za-z0-9:/._~%@-]*) die 2 "--server and --pin contain characters a URL or pin never has" ;; esac
+  case "$BLANK" in auto|ioctl|setterm|fb|backlight|black) ;; *) die 2 "--blank-method is auto, ioctl, setterm, fb, backlight or black" ;; esac
+  case "$PAIR_TIMEOUT" in ''|*[!0-9]*) die 2 "--pair-timeout wants seconds" ;; esac
+  [ -z "$PIN" ] || case "$PIN" in sha256:????????????????????????????????????????????????????????????????) ;; *) die 2 "--pin looks like sha256:<64 hex digits>" ;; esac
+  [ -z "$SERVER" ] || case "$SERVER" in https://*|http://*) ;; *) die 2 "--server wants a URL such as https://192.0.2.10:8443" ;; esac
+  case "$SERVER" in http://*) [ "$PLAIN" = 1 ] || die 2 "http:// sends the display's key unencrypted: use https://, or add --allow-plaintext if the server allows it" ;; esac
+  [ -z "$KEYFILE" ] || [ "$KEYFILE" = - ] || [ -r "$KEYFILE" ] || die 2 "cannot read the key file $KEYFILE"
+  if [ "$FIREWALL" = 1 ]; then die 2 "--firewall is not available in this version"; fi
+}
+
+# ------------------------------------------------------------------ system checks
+
+os_family() {
+  [ -r "$OSREL" ] || return 1
+  id_=$(kv_get "$OSREL" ID); like=$(kv_get "$OSREL" ID_LIKE)
+  case " $id_ $like " in *" debian "*|*" ubuntu "*|*" raspbian "*) return 0 ;; esac
+  return 1
+}
+
+is_pi() { [ -f "$ROOT/boot/firmware/cmdline.txt" ] || [ -f "$ROOT/boot/cmdline.txt" ]; }
+pi_cmdline() { if [ -f "$ROOT/boot/firmware/cmdline.txt" ]; then echo "$ROOT/boot/firmware/cmdline.txt"; else echo "$ROOT/boot/cmdline.txt"; fi; }
+pi_config() { d=$(dirname "$(pi_cmdline)"); echo "$d/config.txt"; }
+
+manual_steps() {
+  cat >&2 <<EOF
+This system is not Debian-family with systemd, so the installer stops. By hand:
+  1. install python3 (>= 3.9), kbd and the Terminus console fonts;
+  2. copy ttywall-tty to /usr/local/bin and /etc/ttywall/client.conf with  server = https://HOST:8443  and  pin = sha256:...;
+  3. run it on a console as a service (see the unit in this script: ttywall-display.service);
+  4. pair it:  ttywall-tty --pair
+EOF
+}
+
+check_system() {
+  if ! os_family; then
+    if [ -z "$ROOT" ] || [ -r "$OSREL" ]; then manual_steps; die 3 "unsupported system (no Debian-family /etc/os-release)"; fi
+    die 3 "no $OSREL under --root: create a fake one for a test (ID=debian)"
+  fi
+  if [ "$REAL" = 1 ]; then
+    [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 ...)"
+    [ -d /run/systemd/system ] || { manual_steps; die 3 "systemd is not running"; }
+    arch=$(uname -m)
+    case "$arch" in x86_64|amd64|aarch64|arm64|armv7l|armv6l) ;; *) warn "architecture $arch is untested" ;; esac
+    [ -e "$TTY" ] || die 3 "$TTY does not exist (no virtual console on this system)"
+  fi
+  if have python3; then
+    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || die 3 "python3 is older than 3.9"
+  elif [ "$PACKAGES" = 0 ] || [ "$REAL" = 0 ]; then
+    [ "$REAL" = 0 ] || die 3 "python3 is missing and --no-packages was given"
+    warn "python3 is not installed here: needed for the client (a real run installs it)"
+  fi
+}
+
+# ------------------------------------------------------------------ steps
+
+step_packages() {
+  [ "$PACKAGES" = 1 ] || { note "packages skipped (--no-packages)"; return 0; }
+  need=
+  have python3 || need="$need python3"
+  have setfont || need="$need kbd"
+  have setupcon || need="$need console-setup"
+  [ -n "$need" ] || { note "packages present"; return 0; }
+  if [ "$REAL" = 0 ]; then note "would install:$need"; return 0; fi
+  have apt-get || die 3 "apt-get not found: install$need by hand"
+  say "installing:$need"
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  # shellcheck disable=SC2086
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $need
+}
+
+step_user() {
+  if [ "$REAL" = 1 ]; then
+    if ! id ttywall >/dev/null 2>&1; then
+      useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin ttywall
+      manifest_add "$(printf 'user\tttywall')"
+      note "created user ttywall"
+    fi
+    usermod -aG video,tty ttywall
+  else
+    note "user ttywall: skipped (needs a real system)"
+  fi
+}
+
+step_files() {
+  payload_client | put "$BIN" 0755
+  ensure_dir "$CONF_DIR"
+  ensure_dir "$STATE"
+  [ "$DRY" = 1 ] || chmod 0700 "$STATE"
+  manifest_add "$(printf 'keep\t%s' "$CONF_DIR")"
+  manifest_add "$(printf 'keep\t%s' "$STATE")"
+  # configuration: written when missing; server, pin and tty are updated when given (re-runs stay quiet)
+  if [ -f "$CONF" ]; then cp "$CONF" "$WORK/conf.cur"; else
+    printf '# ttywall display client (written by the installer; kept on upgrade)\n' > "$WORK/conf.cur"
+  fi
+  cp "$WORK/conf.cur" "$WORK/conf.new"
+  setk() { kv_set "$WORK/conf.new" "$1" "$2" spaced > "$WORK/conf.tmp" && cp "$WORK/conf.tmp" "$WORK/conf.new"; }
+  [ -z "$SERVER" ] || setk server "$SERVER"
+  [ -z "$PIN" ] || setk pin "$PIN"
+  [ -z "$NAME" ] || setk name "$NAME"
+  [ -n "$(kv_get "$WORK/conf.new" tty)" ] && [ "$TTY" = /dev/tty1 ] || setk tty "$TTY"
+  [ -n "$(kv_get "$WORK/conf.new" blank_method)" ] && [ "$BLANK" = auto ] || setk blank_method "$BLANK"
+  [ -n "$(kv_get "$WORK/conf.new" dim_after)" ] || setk dim_after 1800
+  [ "$PLAIN" = 0 ] || setk allow_plaintext yes
+  cp "$WORK/conf.new" "$WORK/conf.final"
+  put "$CONF" 0644 < "$WORK/conf.final"
+  render_unit | put "$UNIT" 0644
+}
+
+render_unit() {
+  n=${TTY#/dev/}
+  payload_unit | sed -e "s|^TTYPath=.*|TTYPath=$TTY|" -e "s|getty@tty1\\.service|getty@$n.service|g"
+}
+
+step_console() {
+  n=${TTY#/dev/}
+  link="$ROOT/etc/systemd/system/getty@$n.service"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = /dev/null ]; then
+    note "unchanged  getty@$n is masked"
+  elif [ -e "$link" ] || [ -L "$link" ]; then
+    warn "$link exists and is not a mask: left alone (the display service conflicts with getty@$n)"
+  else
+    sysrun systemctl disable --now "getty@$n.service" || true
+    CHANGED=1
+    if [ "$DRY" = 1 ]; then note "would mask getty@$n"; else
+      ensure_dir "$(dirname "$link")"
+      ln -s /dev/null "$link"
+      manifest_add "$(printf 'link\t%s' "$link")"
+      note "masked     getty@$n"
+    fi
+  fi
+  printf '[Login]\nNAutoVTs=0\nReserveVT=0\n' | put "$ROOT/etc/systemd/logind.conf.d/ttywall.conf" 0644
+}
+
+step_font() {
+  [ "$DOFONT" = 1 ] || { note "font skipped (--no-font)"; return 0; }
+  f="$ROOT/etc/default/console-setup"
+  if [ -f "$f" ]; then cp "$f" "$WORK/cs.new"; else : > "$WORK/cs.new"; fi
+  n=${TTY#/dev/}
+  for kv in "ACTIVE_CONSOLES|/dev/$n" "CHARMAP|UTF-8" "CODESET|Uni2" "FONTFACE|$FONTFACE" "FONTSIZE|$FONTSIZE"; do
+    k=${kv%%|*} v=${kv#*|}
+    kv_set "$WORK/cs.new" "$k" "$v" quoted > "$WORK/cs.tmp" && cp "$WORK/cs.tmp" "$WORK/cs.new"
+  done
+  put "$f" 0644 shared < "$WORK/cs.new"
+  if [ "$LAST_PUT" = 1 ] && have setupcon; then sysrun setupcon --save || warn "setupcon --save failed"; fi
+  return 0
+}
+
+# The kernel command line of a Raspberry Pi: one line in cmdline.txt (4.2, 4.3).
+step_boot_pi() {
+  cl=$(pi_cmdline) cfg=$(pi_config)
+  line=$(cat "$cl")
+  for want in consoleblank=0 vt.global_cursor_default=0 quiet loglevel=3 logo.nologo systemd.show_status=0; do
+    key=${want%%=*}
+    case " $line " in
+      *" $key "*|*" $key="*) ;;
+      *) line="$line $want" ;;
+    esac
+  done
+  line=$(printf '%s' "$line" | sed -e 's/ consoleblank=[^ ]*/ consoleblank=0/' -e 's/^consoleblank=[^ ]*/consoleblank=0/')
+  line=$(printf ' %s ' "$line" | sed -e 's/ console=tty1 / console=tty3 /' -e 's/^ //' -e 's/ $//')
+  if [ -n "$VIDEO" ]; then
+    case " $line " in *" video="*) ;; *) line="$line video=HDMI-A-1:${VIDEO}M@60D" ;; esac
+  fi
+  printf '%s\n' "$line" | put "$cl" 0644 shared
+  [ "$LAST_PUT" = 0 ] || REBOOT=1
+  if [ -f "$cfg" ]; then cp "$cfg" "$WORK/cfg.new"; else : > "$WORK/cfg.new"; fi
+  grep -q '^disable_splash=1' "$WORK/cfg.new" || printf '%s\ndisable_splash=1\n' "$MARK" >> "$WORK/cfg.new"
+  put "$cfg" 0644 shared < "$WORK/cfg.new"
+  [ "$LAST_PUT" = 0 ] || REBOOT=1
+  return 0
+}
+
+# Other Debian-family machines boot through GRUB (4.9).
+step_boot_grub() {
+  if [ ! -f "$ROOT/etc/default/grub" ]; then note "no /etc/default/grub: kernel arguments not changed (set quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0 yourself)"; return 0; fi
+  {
+    printf '%s: quiet console, no blanking, no cursor (removed by --uninstall)\n' "$MARK"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 logo.nologo systemd.show_status=0"\n'
+    printf 'GRUB_TIMEOUT=0\n'
+    [ -z "$VIDEO" ] || printf 'GRUB_GFXPAYLOAD_LINUX=%s\n' "$VIDEO"
+  } > "$WORK/grub.new"
+  put "$ROOT/etc/default/grub.d/ttywall.cfg" 0644 < "$WORK/grub.new"
+  if [ "$LAST_PUT" = 1 ]; then
+    REBOOT=1
+    if have update-grub; then sysrun update-grub || warn "update-grub failed"; fi
+  fi
+  return 0
+}
+
+step_boot() {
+  [ "$BOOTCFG" = 1 ] || { note "boot configuration skipped (--no-boot-config)"; return 0; }
+  if is_pi; then step_boot_pi; else step_boot_grub; fi
+  printf '# ttywall: keep kernel messages off the dashboard\nkernel.printk = 3 4 1 3\n' | put "$ROOT/etc/sysctl.d/ttywall.conf" 0644
+}
+
+step_blanking() {
+  payload_udev | put "$ROOT/etc/udev/rules.d/99-ttywall-blank.rules" 0644
+  if [ "$LAST_PUT" = 1 ] && have udevadm; then sysrun udevadm control --reload-rules || true; fi
+  return 0
+}
+
+step_lowwrite() {
+  [ "$LOWWRITE" = 1 ] || { note "low-write settings skipped (--no-low-write)"; return 0; }
+  printf '[Journal]\nStorage=volatile\n' | put "$ROOT/etc/systemd/journald.conf.d/ttywall.conf" 0644
+  fs="$ROOT/etc/fstab"
+  if [ -f "$fs" ]; then  # noatime on an ext2/3/4 root; only that one line changes
+    awk '$1 !~ /^#/ && $2 == "/" && $3 ~ /^ext[234]$/ && $4 !~ /(^|,)noatime(,|$)/ { $4 = $4 ",noatime" } { print }' "$fs" > "$WORK/fstab.new"
+    put "$fs" 0644 shared < "$WORK/fstab.new"
+  fi
+  if is_pi; then
+    printf '[Manager]\nRuntimeWatchdogSec=15s\nRebootWatchdogSec=2min\n' | put "$ROOT/etc/systemd/system.conf.d/ttywall-watchdog.conf" 0644
+    cfg=$(pi_config)
+    if [ -f "$cfg" ]; then cp "$cfg" "$WORK/cfg2.new"; else : > "$WORK/cfg2.new"; fi
+    if ! grep -q '^dtparam=watchdog=on' "$WORK/cfg2.new"; then
+      printf '%s\ndtparam=watchdog=on\n' "$MARK" >> "$WORK/cfg2.new"
+      put "$cfg" 0644 shared < "$WORK/cfg2.new"
+      [ "$LAST_PUT" = 0 ] || REBOOT=1
+    fi
+  fi
+  return 0
+}
+
+have_key() { [ -f "$STATE/credentials.json" ] && grep -q '"api_key": "ttw_' "$STATE/credentials.json"; }
+
+client_cmd() {  # the installed client, with this install's configuration and state directory
+  if [ "$REAL" = 1 ]; then python3 "$BIN" --config "$CONF" --state-dir "$STATE" "$@"
+  else python3 "$BIN" --config "$CONF" --state-dir "$STATE" --tty /dev/null "$@"; fi  # never touch the real console
+}
+
+service_active() { [ "$REAL" = 1 ] && have systemctl && systemctl is-active --quiet ttywall-display.service; }
+
+step_enroll() {
+  if [ -n "$KEYFILE" ]; then
+    [ "$DRY" = 0 ] || { note "would store the key from $KEYFILE"; return 0; }
+    client_cmd --store-key "$KEYFILE" || die 2 "the key was not accepted by the client"
+    fix_state_owner
+    return 0
+  fi
+  [ "$PAIR" = 1 ] || { note "pairing skipped (--no-pair): the screen shows the pairing code whenever a pairing window is open"; return 0; }
+  if have_key && [ "$MODE" != pair ]; then note "this display already has a key"; return 0; fi
+  [ "$DRY" = 0 ] || { note "would pair with ${SERVER:-$(kv_get "$CONF" server)} (waiting up to ${PAIR_TIMEOUT}s)"; return 0; }
+  service_active && run systemctl stop ttywall-display.service
+  say "Pairing: approve the code below in the ttywall web interface (Displays > Add display)."
+  client_cmd --pair --pair-timeout "$PAIR_TIMEOUT"
+  rc=$?
+  case $rc in
+    0) fix_state_owner ;;
+    4) die 4 "the server could not be reached, or its certificate is not the pinned one" ;;
+    *) die 5 "pairing did not finish (timed out, denied, or refused)" ;;
+  esac
+}
+
+fix_state_owner() {
+  [ "$REAL" = 1 ] && chown -R ttywall:ttywall "$STATE" 2>/dev/null
+  return 0
+}
+
+step_start() {
+  if [ "$REAL" = 0 ]; then note "service not started ($( [ "$DRY" = 1 ] && echo dry-run || echo "--root" ))"; return 0; fi
+  systemctl daemon-reload
+  systemctl enable ttywall-display.service >/dev/null 2>&1 || true
+  if [ "$START" = 1 ]; then
+    if [ "$REBOOT" = 1 ]; then note "boot settings changed: the service starts after the reboot"; else systemctl restart ttywall-display.service; fi
+  else
+    note "service enabled, not started (--no-start)"
+  fi
+}
+
+# ------------------------------------------------------------------ modes
+
+do_install() {
+  if [ "$MODE" = upgrade ] && [ ! -f "$CONF" ]; then die 2 "nothing to upgrade: $CONF does not exist (run the installer with --server first)"; fi
+  if [ -z "$SERVER" ] && [ -z "$(kv_get "$CONF" server)" ]; then
+    if [ "$NONINT" = 0 ] && [ -t 0 ]; then
+      printf 'ttywall server URL (for example https://192.0.2.10:8443): '
+      read -r SERVER
+      [ -n "$SERVER" ] || die 2 "no server given"
+      validate_args
+    else
+      die 2 "--server is required (the URL of the ttywall server, for example https://192.0.2.10:8443)"
+    fi
+  fi
+  check_system
+  say "ttywall display client $VERSION: $MODE${ROOT:+ (under $ROOT)}$([ "$DRY" = 1 ] && echo ' (dry run: nothing is changed)')"
+  step_packages
+  step_user
+  step_files
+  step_console
+  step_font
+  step_boot
+  step_blanking
+  step_lowwrite
+  # reach the server before pairing: a wrong URL or pin is reported now, not as a silent screen
+  if [ "$DRY" = 0 ] && [ "$PAIR" = 1 ] && [ -z "$KEYFILE" ] && ! have_key; then
+    out=$(client_cmd --check 2>&1) || { printf '%s\n' "$out" >&2; die 4 "the server could not be reached, or its certificate is not the pinned one"; }
+    printf '%s\n' "$out" | sed 's/^/  /'
+    [ -n "$PIN" ] || [ -n "$(kv_get "$CONF" pin)" ] || say "No pin was given: compare the certificate fingerprint above with the one shown in the web interface (About, or Displays > Add display)."
+  fi
+  step_enroll
+  step_start
+  if [ "$REBOOT" = 1 ]; then
+    say "Done. Boot settings changed: reboot to apply them."
+    [ "$NONINT" = 1 ] && exit 6
+  else
+    say "Done."
+  fi
+  return 0
+}
+
+do_pair() {
+  [ -f "$CONF" ] || die 2 "not installed here: run the installer with --server first"
+  check_system
+  if [ "$DRY" = 1 ]; then say "would forget the stored key and pair again"; return 0; fi
+  service_active && run systemctl stop ttywall-display.service
+  client_cmd --forget-key >/dev/null
+  if [ "$PIN_GIVEN" = 0 ]; then  # a server without its old certificate: accept what is seen now (or give --pin)
+    kv_del "$CONF" pin > "$WORK/conf.nopin" && cat "$WORK/conf.nopin" > "$CONF"
+  else
+    kv_set "$CONF" pin "$PIN" spaced > "$WORK/conf.pin" && cat "$WORK/conf.pin" > "$CONF"
+  fi
+  [ -z "$SERVER" ] || { kv_set "$CONF" server "$SERVER" spaced > "$WORK/conf.srv" && cat "$WORK/conf.srv" > "$CONF"; }
+  PAIR=1
+  step_enroll
+  [ "$REAL" = 0 ] || { systemctl restart ttywall-display.service || true; }
+  say "Done."
+}
+
+do_status() {
+  say "ttywall display client: status${ROOT:+ (under $ROOT)}"
+  inst=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$BIN" 2>/dev/null | head -n1)
+  note "installer version   $VERSION"
+  note "installed client    ${inst:-not installed}"
+  if [ -z "$inst" ]; then say "Not installed."; return 0; fi
+  note "server              $(kv_get "$CONF" server)"
+  p=$(kv_get "$CONF" pin); c=$(sed -n 's/.*"pin": "\([^"]*\)".*/\1/p' "$STATE/credentials.json" 2>/dev/null | head -n1)
+  note "pin                 ${p:-${c:-none (system trust, or trust on first use)}}"
+  note "console             $(kv_get "$CONF" tty)"
+  if have_key; then note "key                 stored"; else note "key                 none: this display is not paired"; fi
+  if [ "$REAL" = 1 ] && have systemctl; then
+    note "service             $(systemctl is-active ttywall-display.service 2>/dev/null || true) ($(systemctl is-enabled ttywall-display.service 2>/dev/null || echo not enabled))"
+    n=$(kv_get "$CONF" tty); n=${n#/dev/}
+    note "getty@$n          $(systemctl is-enabled "getty@$n.service" 2>/dev/null || echo unknown)"
+    [ -r "$(kv_get "$CONF" tty)" ] && note "console size        $(stty size < "$(kv_get "$CONF" tty)" 2>/dev/null || echo unknown)"
+  fi
+  fb="$ROOT/sys/class/graphics/fb0/blank"; bl="$ROOT/sys/class/backlight"
+  if [ -w "$fb" ]; then m="fb (/sys/class/graphics/fb0/blank is writable)"
+  elif [ -d "$bl" ] && [ -n "$(ls "$bl" 2>/dev/null)" ]; then m="backlight"
+  else m="console ioctl / setterm (probed by the client when it first blanks)"; fi
+  note "blanking            $m"
+  if [ "$DRY" = 0 ] && have python3; then
+    out=$(client_cmd --check 2>&1) && r=0 || r=$?
+    printf '%s\n' "$out" | sed 's/^/  /'
+  fi
+  if grep -Eqs '^[[:space:]]*PasswordAuthentication[[:space:]]+yes' "$ROOT/etc/ssh/sshd_config" "$ROOT"/etc/ssh/sshd_config.d/*.conf 2>/dev/null; then
+    warn "ssh password login is enabled on this device: use keys only (the installer does not change sshd)"
+  fi
+  return 0
+}
+
+do_uninstall() {
+  [ -f "$MANIFEST" ] || [ -f "$BIN" ] || { say "Nothing is installed here."; return 0; }
+  if [ ! -f "$BIN" ] && [ "$PURGE" = 0 ] && [ -f "$MANIFEST" ] && ! grep -q '^\(created\|modified\|link\|user\)' "$MANIFEST"; then
+    say "Nothing is installed here (the configuration and key are kept: --uninstall --purge deletes them)."; return 0
+  fi
+  check_uninstall_root
+  say "removing the ttywall display client${ROOT:+ (under $ROOT)}"
+  if [ "$REAL" = 1 ] && have systemctl; then
+    systemctl disable --now ttywall-display.service >/dev/null 2>&1 || true
+  fi
+  if [ -f "$MANIFEST" ]; then
+    awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST" > "$WORK/manifest.rev"
+    while IFS="$(printf '\t')" read -r kind path extra; do
+      case "$kind" in
+        created|modified) case "$path" in "$CONF_DIR"/*|"$STATE"/*) [ "$PURGE" = 1 ] || continue ;; esac ;;
+      esac
+      case "$kind" in
+        created) rm_path "$path" ;;
+        modified) restore_path "$path" ;;
+        link) if [ -L "$path" ]; then [ "$DRY" = 1 ] && note "would remove $path" || { rm -f "$path"; note "removed    $path"; }; fi ;;
+        dir) if [ -d "$path" ]; then [ "$DRY" = 1 ] || rmdir "$path" 2>/dev/null || true; fi ;;
+        user) [ "$REAL" = 0 ] || { userdel ttywall 2>/dev/null && note "removed user ttywall"; } ;;
+        keep) [ "$PURGE" = 0 ] || { [ "$DRY" = 1 ] && note "would delete $path" || { rm -rf "$path"; note "deleted    $path"; }; } ;;
+      esac
+    done < "$WORK/manifest.rev"
+    if [ "$DRY" = 0 ]; then
+      if [ "$PURGE" = 1 ]; then  # directories last: the manifest itself lives in one of them
+        rm -f "$MANIFEST"
+        while IFS="$(printf '\t')" read -r kind path extra; do
+          [ "$kind" = dir ] && [ -d "$path" ] && rmdir "$path" 2>/dev/null
+        done < "$WORK/manifest.rev"
+      else  # keep what a later --purge needs: the configuration and state directories (and the ones above them)
+        : > "$WORK/manifest.keep"
+        while IFS="$(printf '\t')" read -r kind path extra; do
+          case "$kind" in
+            keep) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;;
+            dir) case "$STATE/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac
+                 case "$CONF_DIR/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac ;;
+          esac
+        done < "$WORK/manifest.rev"
+        awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) if (!seen[a[i]]++) print a[i] }' "$WORK/manifest.keep" > "$MANIFEST"
+      fi
+    fi
+  else
+    # installed without a manifest (older or damaged): remove what is certainly ours
+    rm_path "$BIN"; rm_path "$UNIT"
+  fi
+  [ "$DRY" = 1 ] || rmdir "$STATE" 2>/dev/null || true
+  [ "$REAL" = 0 ] || { systemctl daemon-reload || true; }
+  if [ "$PURGE" = 1 ]; then say "Done (configuration and key deleted). Reboot to return to the old console settings."
+  else say "Done. The configuration and the key were kept ($CONF_DIR, $STATE): add --purge to delete them. Reboot to return to the old console settings."; fi
+}
+
+check_uninstall_root() { [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --uninstall)"; }
+
+rm_path() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    if [ "$DRY" = 1 ]; then note "would remove $1"; else rm -f "$1"; note "removed    $1"; fi
+  fi
+  [ "$DRY" = 1 ] || rm -f "$1.ttywall-orig" 2>/dev/null || true
+}
+
+restore_path() {
+  f=$1
+  [ -e "$f.ttywall-orig" ] || [ -L "$f.ttywall-orig" ] || { warn "no saved original for $f"; return 0; }
+  want=$(awk -F'\t' -v p="$f" '$1 == "sha" && $2 == p { s = $3 } END { print s }' "$MANIFEST")
+  if [ -n "$want" ] && [ -f "$f" ] && [ "$(shasum_of "$f")" != "$want" ]; then
+    warn "$f was changed after the installation: left as it is (the original is $f.ttywall-orig)"
+    return 0
+  fi
+  if [ "$DRY" = 1 ]; then note "would restore $f"; return 0; fi
+  cp -p "$f.ttywall-orig" "$f" && rm -f "$f.ttywall-orig"
+  note "restored   $f"
+}
+
+# ------------------------------------------------------------------ main
+
+ttywall_install_main() {
+  set -u
+  parse_args "$@"
+  derive_paths
+  validate_args
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/ttywall-install.XXXXXX") || die 1 "cannot make a temporary directory"
+  trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+  case "$MODE" in
+    install|upgrade) do_install ;;
+    pair) do_pair ;;
+    status) do_status ;;
+    uninstall) do_uninstall ;;
+  esac
+}
+
+ttywall_install_main "$@"

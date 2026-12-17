@@ -1,4 +1,5 @@
-"""Small HTTP listener: health probes, Prometheus metrics, read-only state."""
+"""HTTP listener: health probes and metrics (unauthenticated), plus the web interface and ``/api/v1``
+(``ttywall.web``, behind sign-in) when a web context is given."""
 
 from __future__ import annotations
 
@@ -112,9 +113,11 @@ Probe = Callable[[], "str | None"]  # None = healthy, else a short reason
 
 
 def make_app(config: Config, store: Store, registry: Any, metrics: Metrics,
-             *, ready: Probe | None = None, alive: Probe | None = None) -> web.Application:
+             *, ready: Probe | None = None, alive: Probe | None = None, web_ctx: Any = None) -> web.Application:
     """``ready``: None once SSH listens (the config is loaded by then).
-    ``alive``: None while the core loops (render, housekeeping) are running."""
+    ``alive``: None while the core loops (render, housekeeping) are running.
+    ``web_ctx``: a ``ttywall.web.context.WebContext``; mounts the sign-in protected web interface and
+    ``/api/v1`` (and the ``/api/state`` alias). Without it only the probes and metrics are served."""
 
     async def livez(_: web.Request) -> web.Response:
         why = alive() if alive else None
@@ -133,23 +136,33 @@ def make_app(config: Config, store: Store, registry: Any, metrics: Metrics,
         return web.Response(body=metrics.exposition().encode(),
                             headers={"Content-Type": "text/plain; version=0.0.4; charset=utf-8"})
 
-    async def api_state(_: web.Request) -> web.Response:
-        return web.json_response(build_state(config, store, registry))
+    from ttywall.web.auth import MAX_BODY
 
-    app = web.Application()
+    app = web.Application(client_max_size=MAX_BODY)
     app[_STORE], app[_CONFIG], app[_METRICS] = store, config, metrics
     app.router.add_get("/livez", livez)
     app.router.add_get("/readyz", readyz)
     app.router.add_get("/metrics", metrics_h)
-    app.router.add_get("/api/state", api_state)
+    if web_ctx is not None:
+        from ttywall.web.app import mount_web
+
+        mount_web(app, web_ctx)
     return app
 
 
 async def start_http(config: Config, store: Store, registry: Any, metrics: Metrics,
-                     *, ready: Probe | None = None, alive: Probe | None = None) -> web.AppRunner:
-    runner = web.AppRunner(make_app(config, store, registry, metrics, ready=ready, alive=alive), access_log=None)
+                     *, ready: Probe | None = None, alive: Probe | None = None,
+                     web_ctx: Any = None, tls: Any = None) -> web.AppRunner:
+    """The plain HTTP listener and, given ``tls`` (a ``web.tls.TlsMaterial``) and ``config.https_port``, the TLS
+    listener: the same application on both."""
+    # shutdown_timeout: how long a stop waits for running requests (long-lived streams end on app.on_shutdown)
+    runner = web.AppRunner(make_app(config, store, registry, metrics, ready=ready, alive=alive, web_ctx=web_ctx),
+                           access_log=None, shutdown_timeout=5.0)
     await runner.setup()
-    site = web.TCPSite(runner, config.http_host, config.http_port)
-    await site.start()
+    await web.TCPSite(runner, config.http_host, config.http_port).start()
     log.info("http listening on %s:%s", config.http_host, config.http_port)
+    if tls is not None and config.https_port:
+        await web.TCPSite(runner, config.https_host, config.https_port, ssl_context=tls.context()).start()
+        log.info("https listening on %s:%s (certificate %s)", config.https_host, config.https_port,
+                 tls.pin[:23] + "...")
     return runner

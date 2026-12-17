@@ -1,0 +1,8 @@
+{
+  "version": "1.4.2",
+  "services": [
+    {"name": "db", "state": "ok", "detail": ""},
+    {"name": "queue", "state": "ok", "detail": ""},
+    {"name": "search", "state": "ok", "detail": ""}
+  ]
+}

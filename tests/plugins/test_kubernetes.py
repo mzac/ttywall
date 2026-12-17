@@ -1,0 +1,576 @@
+"""kubernetes plugin against the fake API server (synthetic data only)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from base64 import b64encode
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.k8s import FakeK8s
+from tests.plugins.harness import T0, Harness, check_golden, view_of
+from ttywall.config import PluginConfig
+from ttywall.core.httpclient import HttpSessions
+from ttywall.core.rules import RuleSet
+from ttywall.core.scheduler import Scheduler
+from ttywall.core.severity import Severity
+from ttywall.core.state import SourceState, Store
+from ttywall.plugin_api import AuthError
+from ttywall.plugins import kubernetes as K
+from ttywall.plugins.base import load_registry
+from ttywall.plugins.kubernetes import KubernetesPlugin, cron_period
+
+TOKEN = "synthetic-sa-token-5678"
+
+
+class Clock:
+    def __init__(self, t: float = T0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@pytest.fixture
+async def k8s():
+    f = FakeK8s()
+    f.url = await f.start()
+    yield f
+    await f.stop()
+
+
+def mk(k8s: FakeK8s, clock: Clock | None = None, config: dict | None = None, **kw) -> Harness:
+    return Harness(KubernetesPlugin(now=clock or Clock()), {"api_server": k8s.url, **(config or {})},
+                   {"token": TOKEN}, **kw)
+
+
+def sev(h: Harness, key: str):
+    i = h.item(key)
+    return None if i is None else i.severity
+
+
+def pod(name, ns="apps", phase="Running", waiting=None, terminated=None, node="node2", created="2099-01-01T11:00:00Z"):
+    cs = {"name": "app", "ready": waiting is None, "restartCount": 3 if waiting or terminated else 0,
+          "state": {"waiting": {"reason": waiting}} if waiting else {"running": {}}}
+    if terminated:
+        cs["lastState"] = {"terminated": {"reason": "OOMKilled", "finishedAt": terminated}}
+    return {"metadata": {"name": name, "namespace": ns, "creationTimestamp": created, "resourceVersion": "1"},
+            "spec": {"nodeName": node},
+            "status": {"phase": phase, "containerStatuses": [cs] if phase != "Pending" else [],
+                       "conditions": [{"type": "PodScheduled", "status": "False" if phase == "Pending" else "True",
+                                       "reason": "Unschedulable" if phase == "Pending" else "",
+                                       "lastTransitionTime": created}]}}
+
+
+# ---- units ----------------------------------------------------------------------------------------------
+
+
+def test_cron_period():
+    assert cron_period("0 3 * * *") == 86400
+    assert cron_period("*/5 * * * *") == 300
+    assert cron_period("@hourly") == 3600
+    assert cron_period("0 3 * * 1") == 7 * 86400
+    assert cron_period("15 2 1 * *") in (28 * 86400, 29 * 86400, 30 * 86400, 31 * 86400)
+    assert cron_period("nonsense") is None and cron_period("99 * * * *") is None
+
+
+def test_schema_and_registration():
+    assert "kubernetes" in load_registry().names()
+    jsonschema.Draft202012Validator.check_schema(KubernetesPlugin.config_schema)
+    jsonschema.validate({"id": "k", "type": "kubernetes"}, KubernetesPlugin.config_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"id": "k", "type": "kubernetes", "token": "clear"}, KubernetesPlugin.config_schema)
+    assert set(KubernetesPlugin.widgets) == {"nodes", "workloads", "summary", "problems"}
+    assert set(KubernetesPlugin.secrets) == {"token"}
+
+
+def test_slimming_drops_the_bulk():
+    node = json.loads(K.Path(K.__file__).parent.parent.parent.parent.joinpath(
+        "tests/plugins/fixtures/k8s_cluster.json").read_text())["nodes"][0]
+    out = K.slim("nodes", node, "ttywall/maintenance")
+    assert "images" not in json.dumps(out) and "managedFields" not in json.dumps(out)
+    assert out["metadata"]["roles"] == ["control-plane"]
+
+
+# ---- healthy cluster -------------------------------------------------------------------------------------
+
+
+async def test_healthy_cluster_and_read_only(k8s):
+    h = mk(k8s)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        f = h.last.facts
+        assert f["nodes/total"] == 3 and f["nodes/ready"] == 3
+        assert f["pods/running"] == 4 and f["pods/completed"] == 1
+        assert f["workloads/total"] == 4 and f["workloads/degraded"] == 0
+        assert f["node/node1/roles"] == "control-plane" and f["node/node2/status"] == "Ready"
+        assert [i for i in h.last.items if i.severity >= Severity.WARN] == []
+        # list then watch with bookmarks and a resource version, GET only, never secrets
+        assert k8s.violations == [] and k8s.count("GET", "/nodes") >= 2
+        watch = next(q for m, p, q in k8s.requests if q.get("watch") and p.endswith("/pods"))
+        assert watch["allowWatchBookmarks"] == "true" and watch["resourceVersion"]
+        assert not any("secrets" in p for _, p, _ in k8s.requests)
+    finally:
+        await h.stop()
+
+
+# ---- induced problems --------------------------------------------------------------------------------------
+
+
+async def test_pod_problem_appears_within_two_seconds_and_clears(k8s):
+    h = mk(k8s)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        t0 = asyncio.get_running_loop().time()
+        k8s.add("pods", pod("web-crash", waiting="CrashLoopBackOff"))
+        await h.until(lambda: sev(h, "pod/apps/web-crash") is Severity.CRIT, timeout=2)
+        assert asyncio.get_running_loop().time() - t0 < 2
+        assert "CrashLoopBackOff" in h.item("pod/apps/web-crash").detail
+        k8s.delete("pods", "apps", "web-crash")
+        await h.until(lambda: h.item("pod/apps/web-crash") is None, timeout=2)
+        for reason, want in (("ImagePullBackOff", Severity.WARN), ("ErrImagePull", Severity.WARN)):
+            k8s.add("pods", pod("img", waiting=reason))
+            await h.until(lambda: sev(h, "pod/apps/img") is want)
+            k8s.delete("pods", "apps", "img")
+            await h.until(lambda: h.item("pod/apps/img") is None)
+        assert k8s.violations == []
+    finally:
+        await h.stop()
+
+
+async def test_pending_and_oom_windows():
+    k = FakeK8s()
+    k.url = await k.start()
+    clock = Clock()
+    h = mk(k, clock)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        k.add("pods", pod("stuck", phase="Pending", created="2099-01-01T11:59:00Z"))
+        k.add("pods", pod("hungry", terminated="2099-01-01T11:55:00Z"))
+        await h.until(lambda: sev(h, "pod/apps/hungry") is None)  # clock is T0 = 2027: both far in the future
+        clock.t = ts_of("2099-01-01T12:00:00Z")
+        k.add("pods", pod("poke"))  # an event wakes the loop
+        await h.until(lambda: sev(h, "pod/apps/hungry") is Severity.WARN)  # finished 5 min ago: inside 15 min
+        assert sev(h, "pod/apps/stuck") is None  # pending only 1 min
+        clock.t += 400
+        k.delete("pods", "apps", "poke")
+        await h.until(lambda: sev(h, "pod/apps/stuck") is Severity.WARN)
+        assert "Pending" in h.item("pod/apps/stuck").detail and "Unschedulable" in h.item("pod/apps/stuck").detail
+        clock.t += 600  # OOM is now 17 minutes old
+        k.add("pods", pod("poke2"))
+        await h.until(lambda: h.item("pod/apps/hungry") is None)
+    finally:
+        await h.stop()
+        await k.stop()
+
+
+def ts_of(s: str) -> float:
+    return K.ts(s) or 0.0
+
+
+async def test_node_notready_cordon_and_maintenance(k8s):
+    h = mk(k8s, config={"maintenance_annotation": "example.com/maint"})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert sev(h, "node/node2") is Severity.OK
+
+        def not_ready(o):
+            for c in o["status"]["conditions"]:
+                if c["type"] == "Ready":
+                    c["status"], c["reason"] = "False", "KubeletNotReady"
+        k8s.modify("nodes", None, "node2", not_ready)
+        await h.until(lambda: sev(h, "node/node2") is Severity.CRIT)
+        assert h.last.facts["nodes/ready"] == 2 and h.item("node/node2").detail == "NotReady: KubeletNotReady"
+        # the deliberately-down node is not a problem: the configured annotation turns it into info
+        k8s.modify("nodes", None, "node2", lambda o: o["metadata"].setdefault("annotations", {}).update({"example.com/maint": "true"}))
+        await h.until(lambda: sev(h, "node/node2") is Severity.INFO)
+        assert h.item("node/node2").detail.startswith("maintenance:")
+        k8s.modify("nodes", None, "node2", lambda o: o["metadata"]["annotations"].update({"example.com/maint": "false"}))
+        await h.until(lambda: sev(h, "node/node2") is Severity.CRIT)
+        # back to ready, then cordoned (unexpectedly)
+        k8s.modify("nodes", None, "node2", lambda o: [c.update(status="True") for c in o["status"]["conditions"] if c["type"] == "Ready"])
+        await h.until(lambda: sev(h, "node/node2") is Severity.OK)
+        k8s.modify("nodes", None, "node3", lambda o: o["spec"].update(unschedulable=True))
+        await h.until(lambda: sev(h, "node/node3") is Severity.WARN)
+        assert h.last.facts["node/node3/status"] == "Ready,SchedulingDisabled"
+        k8s.modify("nodes", None, "node3", lambda o: o["status"]["conditions"].append({"type": "DiskPressure", "status": "True"}) or [c.update(status="True") for c in o["status"]["conditions"] if c["type"] == "DiskPressure"])
+        await h.until(lambda: "DiskPressure" in (h.item("node/node3").detail or ""))
+    finally:
+        await h.stop()
+
+
+async def test_workload_unavailable_grace_and_recovery():
+    k = FakeK8s()
+    k.url = await k.start()
+    clock = Clock(ts_of("2099-01-01T12:00:00Z"))
+    h = mk(k, clock)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+
+        def down(o):
+            o["status"].update(readyReplicas=1, availableReplicas=1)
+            o["status"]["conditions"][0].update(status="False", lastTransitionTime="2099-01-01T11:59:00Z")
+        k.modify("deployments", "apps", "web", down)
+        await h.until(lambda: h.last.facts["workloads/degraded"] == 1)
+        assert h.item("workload/deployments/apps/web") is None  # 1 minute: inside the 5 minute grace
+        clock.t += 300
+        k.add("pods", pod("poke"))
+        await h.until(lambda: sev(h, "workload/deployments/apps/web") is Severity.WARN)
+        assert "1/2 ready" in h.item("workload/deployments/apps/web").detail
+        k.modify("deployments", "apps", "web", lambda o: o["status"].update(readyReplicas=0))
+        await h.until(lambda: sev(h, "workload/deployments/apps/web") is Severity.CRIT)
+        k.modify("deployments", "apps", "web", lambda o: o["status"].update(readyReplicas=2))
+        await h.until(lambda: h.item("workload/deployments/apps/web") is None)
+        assert h.last.facts["workloads/degraded"] == 0
+        # a workload under maintenance is info
+        k.modify("deployments", "apps", "web", lambda o: (o["status"].update(readyReplicas=0), o["metadata"].setdefault("annotations", {}).update({"ttywall/maintenance": "yes"})))
+        await h.until(lambda: sev(h, "workload/deployments/apps/web") is Severity.INFO)
+    finally:
+        await h.stop()
+        await k.stop()
+
+
+async def test_jobs_cronjobs_pvc_pdb_events():
+    k = FakeK8s()
+    k.url = await k.start()
+    clock = Clock(ts_of("2099-01-02T12:00:00Z"))
+    h = mk(k, clock, config={"poll_interval": 0.2})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        failed = {"metadata": {"name": "backup-0", "namespace": "apps", "creationTimestamp": "2098-11-30T03:00:00Z",
+                               "ownerReferences": [{"kind": "CronJob", "name": "backup"}]},
+                  "status": {"failed": 1, "conditions": [{"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded",
+                                                         "lastTransitionTime": "2098-12-31T03:05:00Z"}]}}
+        k.add("jobs", failed)  # older than the successful backup-1: not a problem
+        k.add("jobs", {**failed, "metadata": {"name": "migrate", "namespace": "apps", "creationTimestamp": "2099-01-02T03:00:00Z"}})
+        await h.until(lambda: sev(h, "job/apps/migrate") is Severity.WARN)
+        assert h.item("job/apps/backup-0") is None
+        # the cron job last succeeded a day ago: period 1d, 2 periods not over yet; then it is
+        assert h.item("cronjob/apps/backup") is None
+        clock.t = ts_of("2099-01-04T12:00:00Z")
+        k.add("pods", pod("poke"))
+        await h.until(lambda: sev(h, "cronjob/apps/backup") is Severity.WARN)
+        k.modify("cronjobs", "apps", "backup", lambda o: o["spec"].update(suspend=True))
+        await h.until(lambda: h.item("cronjob/apps/backup") is None)
+        k.modify("pvcs", "apps", "data-db-0", lambda o: o["status"].update(phase="Lost"))
+        await h.until(lambda: sev(h, "pvc/apps/data-db-0") is Severity.CRIT)
+        k.modify("pdbs", "apps", "web", lambda o: o["status"].update(currentHealthy=0))
+        await h.until(lambda: sev(h, "pdb/apps/web") is Severity.WARN)
+        # Warning events are info and only recent ones count
+        ev = {"metadata": {"name": "e1", "namespace": "apps", "creationTimestamp": "2099-01-04T11:55:00Z"},
+              "type": "Warning", "reason": "BackOff", "message": "Back-off restarting failed container",
+              "lastTimestamp": "2099-01-04T11:55:00Z", "involvedObject": {"kind": "Pod", "name": "web-1", "namespace": "apps"}}
+        k.add("events", ev)
+        await h.until(lambda: sev(h, "event/apps/e1") is Severity.INFO)
+        assert "BackOff" in h.item("event/apps/e1").detail
+        assert k.violations == []
+    finally:
+        await h.stop()
+        await k.stop()
+
+
+async def test_namespace_scope_and_exclusion(k8s):
+    k8s.add("pods", pod("crash-a", ns="apps", waiting="CrashLoopBackOff"))
+    k8s.add("pods", pod("crash-b", ns="kube-system", waiting="CrashLoopBackOff"))
+    h = mk(k8s, config={"namespaces": ["apps"]})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("pod/apps/crash-a"))
+        assert h.item("pod/kube-system/crash-b") is None
+        assert all("/namespaces/apps/" in p for m, p, _ in k8s.requests if "/pods" in p)
+    finally:
+        await h.stop()
+    h2 = mk(k8s, config={"exclude_namespaces": ["apps"]})
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and h2.item("pod/kube-system/crash-b"))
+        assert h2.item("pod/apps/crash-a") is None
+    finally:
+        await h2.stop()
+
+
+# ---- watch mechanics ----------------------------------------------------------------------------------------
+
+
+async def test_gone_relists_and_dropped_watch_reconnects(k8s):
+    h = mk(k8s)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        lists = k8s.lists["pods"]
+        k8s.bookmark()
+        k8s.error_gone()  # ERROR 410 in the stream -> re-list
+        await h.until(lambda: k8s.lists["pods"] > lists, timeout=5)
+        k8s.add("pods", pod("after-gone", waiting="CrashLoopBackOff"))
+        await h.until(lambda: sev(h, "pod/apps/after-gone") is Severity.CRIT)
+        lists, watches = k8s.lists["pods"], k8s.watches["pods"]
+        k8s.drop_watches()  # connection lost: re-watch (from the last resource version), no list needed
+        await h.until(lambda: k8s.watches["pods"] > watches, timeout=5)
+        assert k8s.lists["pods"] == lists
+        k8s.gone_kinds.add("pods")  # HTTP 410 on the watch request
+        k8s.drop_watches()
+        await h.until(lambda: k8s.lists["pods"] > lists, timeout=5)
+    finally:
+        await h.stop()
+
+
+async def test_only_three_watches_the_rest_is_polled(k8s):
+    """ctx.http() allows 4 connections per source: more than 3 long watches would starve the lists."""
+    h = mk(k8s, config={"poll_interval": 5})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert set(k8s.watches) == {"nodes", "pods", "deployments"}
+        assert {"statefulsets", "daemonsets", "jobs", "cronjobs", "pvcs", "pdbs", "events"} <= set(k8s.lists)
+    finally:
+        await h.stop()
+
+
+async def test_periodic_resync(k8s):
+    h = mk(k8s, config={"resync": 0.3, "watch_timeout": 5})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        lists = k8s.lists["pods"]
+        await h.until(lambda: k8s.lists["pods"] >= lists + 2, timeout=5)
+    finally:
+        await h.stop()
+
+
+# ---- credentials, errors ----------------------------------------------------------------------------------------
+
+
+async def test_wrong_token_is_auth_error_without_secret(k8s, caplog):
+    caplog.set_level(logging.DEBUG)
+    h = Harness(KubernetesPlugin(), {"api_server": k8s.url}, {"token": "wrong-token-marker-4321"})
+    with pytest.raises(AuthError) as e:
+        await asyncio.wait_for(h.plugin.run(h.ctx), 5)
+    await h.sessions.close()
+    assert "wrong-token-marker-4321" not in str(e.value) + caplog.text and "401" in str(e.value)
+
+
+async def test_malformed_answer_is_a_failure_not_an_empty_cluster(k8s):
+    k8s.garbage_lists = True
+    h = mk(k8s)
+    with pytest.raises(ConnectionError, match="unreachable"):
+        await asyncio.wait_for(h.plugin.run(h.ctx), 10)
+    await h.sessions.close()
+    assert not h.snaps  # nothing invented
+
+
+async def test_forbidden_resource_names_the_role(k8s):
+    k8s.forbidden.add("jobs")
+    h = mk(k8s)
+    with pytest.raises(AuthError, match="ClusterRole"):
+        await asyncio.wait_for(h.plugin.run(h.ctx), 5)
+    await h.sessions.close()
+
+
+async def test_scheduler_shows_auth_failed(k8s, clock, caplog, monkeypatch):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("K8S_TEST_TOKEN", "wrong-token-marker-4321")
+    store = Store(clock=clock)
+    park = asyncio.Event()
+
+    async def sleep(_):
+        await park.wait()
+
+    sessions = HttpSessions()
+    sched = Scheduler(store, load_registry(), RuleSet([], clock=clock), http_factory=sessions, sleep=sleep, clock=clock)
+    sched.start([PluginConfig("kube", "kubernetes", {"id": "kube", "type": "kubernetes", "api_server": k8s.url,
+                                                      "token_env": "K8S_TEST_TOKEN"})])
+    for _ in range(300):
+        if store.view("kube").status.state is SourceState.AUTH_FAILED:
+            break
+        await asyncio.sleep(0.02)
+    st = store.view("kube").status
+    park.set()
+    await sched.stop()
+    await sessions.close()
+    assert st.state is SourceState.AUTH_FAILED
+    assert "wrong-token-marker-4321" not in (st.last_error or "") + caplog.text
+
+
+async def test_unreachable_api_server_fails_with_old_data_kept(k8s, clock):
+    store = Store(clock=clock)
+    park = asyncio.Event()
+
+    async def sleep(_):
+        await park.wait()
+
+    os.environ["K8S_TEST_TOKEN2"] = TOKEN
+    sessions = HttpSessions()
+    sched = Scheduler(store, load_registry(), RuleSet([], clock=clock), http_factory=sessions, sleep=sleep, clock=clock)
+    sched.start([PluginConfig("kube", "kubernetes", {"id": "kube", "type": "kubernetes", "api_server": k8s.url,
+                                                      "token_env": "K8S_TEST_TOKEN2", "interval": 1})])
+    try:
+        for _ in range(300):
+            if store.view("kube").facts:
+                break
+            await asyncio.sleep(0.02)
+        assert store.view("kube").status.state is SourceState.FRESH
+        await k8s.stop()
+        for _ in range(500):
+            if store.view("kube").status.state is SourceState.FAILED:
+                break
+            await asyncio.sleep(0.02)
+        v = store.view("kube")
+        assert v.status.state is SourceState.FAILED and v.facts["nodes/total"] == 3
+        assert "unreachable" in (v.status.last_error or "")
+        clock.advance(90)
+        assert store.view("kube").age == 90
+    finally:
+        park.set()
+        await sched.stop()
+        await sessions.close()
+        os.environ.pop("K8S_TEST_TOKEN2", None)
+
+
+def _self_signed_pem() -> bytes:
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "synthetic-ca.example.com")])
+    now = datetime.datetime(2099, 1, 1, tzinfo=datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+            .sign(key, hashes.SHA256()))
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+async def test_kubeconfig_with_token_and_embedded_ca(k8s, dev_tmp, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(dev_tmp))  # never /tmp
+    kc = dev_tmp / "kubeconfig"
+    kc.write_text(f"""apiVersion: v1
+kind: Config
+current-context: lab
+clusters:
+- name: lab
+  cluster: {{server: "{k8s.url}", certificate-authority-data: "{b64encode(_self_signed_pem()).decode()}"}}
+users:
+- name: reader
+  user: {{token: {TOKEN}}}
+contexts:
+- name: lab
+  context: {{cluster: lab, user: reader}}
+""")
+    p = KubernetesPlugin()
+    h = Harness(p, {"kubeconfig": str(kc)})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert h.last.facts["nodes/total"] == 3
+        assert p._tmp and os.path.exists(os.path.join(p._tmp[0], "ca.crt"))
+    finally:
+        await h.stop()
+    assert p._tmp == []  # the temporary CA file is removed again
+
+
+def test_kubeconfig_rejects_client_certs(dev_tmp):
+    kc = dev_tmp / "kubeconfig"
+    kc.write_text("""current-context: c
+clusters: [{name: c, cluster: {server: "https://k.example.com"}}]
+users: [{name: u, user: {client-certificate-data: abc, client-key-data: def}}]
+contexts: [{name: c, context: {cluster: c, user: u}}]
+""")
+    with pytest.raises(ValueError, match="token"):
+        K.load_kubeconfig(str(kc), None, [])
+
+
+def test_in_cluster_endpoint_rereads_rotating_token(dev_tmp, monkeypatch):
+    monkeypatch.setattr(K, "SA_DIR", str(dev_tmp))
+    (dev_tmp / "token").write_text("tok-one\n")
+    (dev_tmp / "ca.crt").write_text("x")
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "192.0.2.10")
+    monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "443")
+    from ttywall.plugin_api import Context
+    ctx = Context("k", {}, publish=lambda s: None, set_status=lambda *a: None)
+    ep = KubernetesPlugin()._endpoint(ctx)
+    assert ep.base == "https://192.0.2.10:443" and ep.ca_file == f"{dev_tmp}/ca.crt" and ep.token() == "tok-one"
+    (dev_tmp / "token").write_text("tok-two\n")
+    assert ep.token() == "tok-two"
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST")
+    with pytest.raises(ValueError, match="not running in a cluster"):
+        KubernetesPlugin()._endpoint(ctx)
+
+
+async def test_test_method(k8s):
+    h = mk(k8s)
+    assert "v1.99.0" in await h.plugin.test(h.ctx)
+    await h.stop()
+    bad = Harness(KubernetesPlugin(), {"api_server": k8s.url}, {"token": "nope"})
+    with pytest.raises(AuthError):
+        await bad.plugin.test(bad.ctx)
+    await bad.stop()
+
+
+async def test_keepalive_and_secret_hygiene(k8s, caplog):
+    caplog.set_level(logging.DEBUG)
+    h = mk(k8s, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: any(s is SourceState.FRESH for s, _ in h.statuses), timeout=3)
+        k8s.add("pods", pod("crash", waiting="CrashLoopBackOff"))
+        await h.until(lambda: h.item("pod/apps/crash"))
+    finally:
+        await h.stop()
+    blob = json.dumps([[i.__dict__ for i in s.items] + [dict(s.facts)] for s in h.snaps], default=str) + caplog.text
+    assert TOKEN not in blob and "synthetic" not in json.dumps([dict(s.facts) for s in h.snaps])  # env values are not collected
+
+
+# ---- golden frames ------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def golden_view():
+    k = FakeK8s()
+    k.url = await k.start()
+    k.add("pods", pod("web-crash", waiting="CrashLoopBackOff"))
+    k.add("pods", pod("queue-0", phase="Pending", created="2099-01-01T11:00:00Z"))
+    k.add("deployments", {"metadata": {"name": "queue", "namespace": "apps", "creationTimestamp": "2098-12-01T00:00:00Z"},
+                          "spec": {"replicas": 3}, "status": {"readyReplicas": 1, "conditions": [
+                              {"type": "Available", "status": "False", "lastTransitionTime": "2099-01-01T11:00:00Z"}]}})
+    k.add("deployments", {"metadata": {"name": "cache", "namespace": "apps", "creationTimestamp": "2098-12-01T00:00:00Z"},
+                          "spec": {"replicas": 1}, "status": {"readyReplicas": 0, "conditions": [
+                              {"type": "Available", "status": "False", "lastTransitionTime": "2099-01-01T11:00:00Z"}]}})
+    k.modify("nodes", None, "node3", lambda o: o["spec"].update(unschedulable=True))
+    k.modify("nodes", None, "node2", lambda o: [c.update(status="False", reason="KubeletNotReady") for c in o["status"]["conditions"] if c["type"] == "Ready"])
+    k.modify("nodes", None, "node2", lambda o: o["metadata"].setdefault("annotations", {}).update({"ttywall/maintenance": "true"}))
+    h = mk(k, Clock(ts_of("2099-01-01T12:00:00Z")))
+    h.start()
+    await h.until(lambda: h.snaps and h.item("workload/deployments/apps/cache") and h.item("pod/apps/queue-0"))
+    snap = h.last
+    await h.stop()
+    await k.stop()
+    return view_of(snap, now=ts_of("2099-01-01T12:00:00Z"))
+
+
+@pytest.mark.parametrize("widget", sorted(KubernetesPlugin.widgets))
+def test_widget_golden_frames(golden_view, widget):
+    check_golden(f"kubernetes_{widget}", KubernetesPlugin.widgets[widget]({}), golden_view)
+
+
+def test_widgets_survive_empty_and_stale_views():
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+    for factory in KubernetesPlugin.widgets.values():
+        for w, h in ((40, 8), (1, 1), (0, 0), (10, 2)):
+            render(factory({}), view_of(Snapshot(), state=SourceState.STALE, age=500), w, h, LINUX)

@@ -8,13 +8,19 @@ Repo: `github.com/mzac/ttywall` (branch `main`). The design is `docs/architectur
 (decisions D1-D22) before any work, section 9 for milestones and acceptance tests, and **section 18 for what
 changes in the existing code, in order**. Decisions marked "O" there are the owner's and are not to be reopened.
 
-The code is behind the design. Built: the PoC core (renderer, state/problem model, plugin runtime with
-`clock`/`selftest`, embedded SSH server with pty + framed modes, the display client over SSH, MQTT, HTTP
-probes/metrics/state, container, compose, Helm chart), configured by one YAML file. Not built yet: settings
-store, web interface and login, display API (WebSocket + API keys + pairing), installer script, Home Assistant
-app mode, backups, dashboards/themes/fonts/schedules, real source plugins. Until a milestone lands, the
-"Commands" section and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers both protocol
-versions.
+The code is behind the design. M6 (settings store) is built: `src/ttywall/settings/` (SQLite `ttywall.db`, origins
+file|ui, AES-256-GCM secrets, snapshot -> `Config`, `ttywall config` CLI), `ttywall.plugin_api`, runtime state in the
+DB. M7 (web foundation) is built: `src/ttywall/web/` (login, first-run `admin`/`admin` with forced change, scrypt users, server-side
+sessions, CSRF + cross-site checks, roles, audit, throttling, Jinja2 shell with Status/Problems and read-only views, `/api/v1`
+skeleton; authorisation model in docs/INTERFACES.md section 12). Built before: the PoC core (renderer, state/problem model, plugin runtime with
+`clock`/`selftest`, MQTT, HTTP
+probes/metrics/state, container, compose, Helm chart), configured by one YAML file. M8 (display API) is built: TLS listener (`web/tls.py`, self-signed, pin on About), pairing + hashed API keys + WebSocket stream
+(`transport/pairing.py`, `displayws.py`, `web/api_displays.py`), the new stdlib-only client `client/ttywall-tty` (wire v2), the
+generated installer (`client/install/install.sh.in`, `web/clientpack.py`, `scripts/build-installer.py`); SSH framed mode is gone and the pty viewer is
+optional/off by default. Not built yet: web configuration forms (M10), text mirror/dashboards/schedules (M10, M11), Home Assistant
+app mode, backups, dashboards/themes/fonts/schedules, the other source plugins (S2/S3). Built (S1): the `homeassistant` and
+`kubernetes` source plugins, `examples/plugin-template/`, `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`. Until a milestone lands, the
+"Commands" section and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by
 `docs/architecture.md` where they differ; its Appendix A is private (rules below).
@@ -70,8 +76,8 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   display (stored hashed), WebSocket `/api/v1/display/ws` with binary frames `1 byte type + payload`: `J` hello,
   `D` data, `H` heartbeat (2 s), `C` control (closed set: screen, identify, reconnect, name, font, rekey, pin),
   `S` status, `R` repaint. TLS required for displays (self-signed cert pinned at pairing, or public cert via
-  proxy). Client treats 10 s without a frame as disconnected. SSH (`asyncssh`) stays only as an optional pty
-  viewer. Today: SSH public keys in YAML, framed mode over the SSH subsystem (wire v1).
+  proxy). Client treats 10 s without a frame as disconnected. SSH (`asyncssh`) is only an optional pty
+  viewer (off unless `server.ssh.listen`; keys in the `viewer_keys` table). Built (M8).
 - **Web** (target: `web/`, aiohttp + Jinja2, no front-end build): web interface for all configuration and
   control (it never draws the dashboard: D2; only a text mirror), REST `/api/v1`, login (local users with scrypt,
   setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC / proxy header).
@@ -80,11 +86,12 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   `unique_id`s, random-suffix client id — never fixed, retained availability/LWT). Commands from MQTT, web, API
   and time schedules go through one controller; a schedule acts only at its start/end, in between the latest
   command wins (17.5). Presence and "critical wakes the screen" stay in HA automations (D13).
-- **Display client** (`pi/ttywall-tty`, moving to `client/`): single-file, **stdlib-only** Python 3, run by a
-  systemd service bound to tty1; writes `D` frames to the tty, handles blanking and `setfont`, draws its own
-  "DISCONNECTED since HH:MM" screen. Target: own minimal WebSocket client over TLS, pairing, one generated
-  installer script (`ttywall-client-install.sh`, install/upgrade/status/uninstall). The server can never run
-  commands on or update a client.
+- **Display client** (`client/ttywall-tty`): single-file, **stdlib-only** Python (3.9+), run by a
+  systemd service bound to tty1; own minimal WebSocket client over TLS with a SHA-256 pin, pairing with a code on the
+  console, `--view` mode; writes `D` frames to the tty, handles blanking and `setfont`, draws its own
+  "DISCONNECTED since HH:MM" screen. One generated installer script (`ttywall-client-install.sh`:
+  install/upgrade/pair/status/uninstall, `--root`/`--dry-run`, manifest). The server can never run
+  commands on or update a client. Docs: `docs/display-device.md`.
 - **Packaging**: one image, no `USER` (entrypoint drops root to uid 10001; runs as-is when started non-root).
   Helm chart `charts/ttywall` + kustomize in `deploy/kubernetes`: 1 replica, `Recreate`; Pod Security
   `restricted`; ClusterRole read-only (CI must fail if any rule has `secrets`, `*` or a write verb); chart
@@ -98,12 +105,14 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
 Dev environment: `.venv/` (create with `python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio`).
 `scripts/dev.sh` wraps the common tasks:
 
-- `scripts/dev.sh keys` once: throwaway SSH keys + gitignored configs under `.dev/` (tracked dev configs hold placeholder keys; never commit real ones).
 - `scripts/dev.sh test` = `.venv/bin/python -m pytest -q`. One test: `.venv/bin/python -m pytest -q tests/render/test_diff.py::test_name`.
   MQTT integration test runs only with `TTYWALL_TEST_MQTT=host:port` set (e.g. the compose mosquitto). Helm test skips without `helm`.
-- `scripts/dev.sh run` (local server, 127.0.0.1:2222 SSH, :18080 HTTP), then `scripts/dev.sh view` to watch it (`q` quits, digits switch page, `a` acks).
+- `scripts/dev.sh run` (local server: :18080 HTTP, :18443 TLS for displays, data in `.dev/data`), then `scripts/dev.sh view` (`client/ttywall-tty --view`, a throwaway key made with `ttywall config display add`).
 - `scripts/dev.sh docker-build` / `up` / `down` / `logs`: container + mosquitto via `compose.yml` (host HTTP port 18080; 8080 is taken on the dev host).
-- `scripts/ptycap.py` records an SSH session on a pty, reports bytes/s and replays the screen (`--replay linux --snap T`); `scripts/picheck.py` drives `pi/ttywall-tty` against compose (stop/pause recovery).
-- Golden frames live in `tests/golden/`; regenerate only on intended visual changes.
+- `scripts/ptycap.py` records an SSH viewer session on a pty, reports bytes/s and replays the screen (`--replay linux --snap T`); `scripts/picheck.py` drives `client/ttywall-tty` against compose (stop/pause recovery). `scripts/build-installer.py [--out DIR]` builds `ttywall-client-install.sh` (+ `SHA256SUMS`); the server serves the same bytes at `/client/install.sh`. Installer tests run under `--root` without root (`tests/installer/`); client + server end to end in `tests/client/`.
+- `ttywall config [--data-dir D] get|set|delete|import|export|history|secret ...` edits the settings database (server picks changes up within 2 s); secret values come from stdin / `--from-env` / `--from-file`, never argv. Data dir: `--data-dir`, `$TTYWALL_DATA_DIR`, dir of `server.state_file`, else `/data`, else in-memory. Master key: `$TTYWALL_SECRET_KEY[_FILE]` else `<data dir>/secret.key`.
+- Web interface: `http://127.0.0.1:18080/` (HTTP port of the dev server). First run signs in as `admin`/`admin` and forces a new password; `TTYWALL_ADMIN_PASSWORD[_FILE]` presets it. `/api/state` and `/api/v1/*` answer 401 without a session or token (`tests/web/`).
+- Golden frames live in `tests/golden/` (dashboard) and `tests/plugins/golden/` (plugin widgets); regenerate only on intended visual changes (`UPDATE_GOLDEN=1`).
+- `scripts/plugin-check <name>` runs the plugin checklist (19.3); `--template` checks the template, `--all` the docs pages, `--write-docs` regenerates the generated parts of `docs/plugins.md` and `docs/plugins/<name>.md`. Plugin tests: `tests/plugins/` (fake servers in `fakes/`, synthetic `fixtures/`, `harness.py`); `AGENTS.md` carries the same public-repo rules as this file (`tests/test_docs_rules.py` keeps them identical).
 
-Contracts between modules (as built) are in `docs/INTERFACES.md`; the display protocol (v1 SSH as built, v2 WebSocket as designed) in `docs/wire.md`.
+Contracts between modules (as built) are in `docs/INTERFACES.md`; the display protocol (v2, WebSocket; v1 SSH is removed) in `docs/wire.md`.

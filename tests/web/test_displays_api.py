@@ -1,0 +1,139 @@
+"""Display API on the web app: pairing window, requests, approve/deny, keys (hashed), the client download."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+
+import pytest
+
+from tests.web.conftest import build_env
+from ttywall.transport.pairing import KEY_RE, hash_key
+
+HTTPS = {"X-Forwarded-Proto": "https"}
+
+
+@pytest.fixture
+async def denv(tmp_path):
+    e = await build_env(data_dir=str(tmp_path / "data"), trusted=("127.0.0.1",))
+    await e.login()
+    yield e
+    await e.client.close()
+    e.settings.close()
+
+
+async def start(env, name="desk-1", headers=HTTPS):
+    r = await env.client.post("/api/v1/pair/start", json={"name": name, "hostname": "pi", "cols": 80, "rows": 24}, headers=headers)
+    return r.status, await r.json()
+
+
+async def test_pairing_needs_an_open_window_and_tls(denv):
+    st, doc = await start(denv, headers={})
+    assert st == 403 and doc["error"]["code"] == "plaintext_refused"
+    st, doc = await start(denv)
+    assert st == 403 and doc["error"]["code"] == "pairing_closed"
+    r = await denv.client.post("/api/v1/pairing/window", json={"open": True}, headers=denv.hdr())
+    assert r.status == 200 and (await r.json())["window"]["open"] is True
+    st, doc = await start(denv)
+    assert st == 200 and re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", doc["code"])
+    # closing the window forgets what was waiting
+    await denv.client.post("/api/v1/pairing/window", json={"open": False}, headers=denv.hdr())
+    assert (await (await denv.client.get("/api/v1/pairing/requests")).json())["requests"] == []
+
+
+async def test_window_expires_after_ten_minutes(denv):
+    await denv.client.post("/api/v1/pairing/window", json={"open": True}, headers=denv.hdr())
+    denv.clock.advance(601)
+    assert (await start(denv))[1]["error"]["code"] == "pairing_closed"
+
+
+async def test_approve_issues_the_key_once_and_stores_only_its_hash(denv):
+    await denv.client.post("/api/v1/pairing/window", json={"open": True}, headers=denv.hdr())
+    _, doc = await start(denv)
+    pid, token = doc["pairing_id"], doc["poll_token"]
+    poll = lambda: denv.client.post("/api/v1/pair/poll", json={"pairing_id": pid, "poll_token": token}, headers=HTTPS)
+    assert (await (await poll()).json())["status"] == "pending"
+    wrong = await denv.client.post("/api/v1/pair/poll", json={"pairing_id": pid, "poll_token": "x" * 20}, headers=HTTPS)
+    assert (await wrong.json()) == {"status": "expired"}  # an unknown id and a wrong token look the same
+    reqs = (await (await denv.client.get("/api/v1/pairing/requests")).json())["requests"]
+    assert reqs[0]["code"] == doc["code"] and "poll_token" not in str(reqs)
+    r = await denv.client.post(f"/api/v1/pairing/requests/{pid}/approve", json={"name": "Desk 1"}, headers=denv.hdr())
+    assert r.status == 400  # the name must be a slug-like name
+    r = await denv.client.post(f"/api/v1/pairing/requests/{pid}/approve", json={"name": "desk-1"}, headers=denv.hdr())
+    assert r.status == 200
+    got = await (await poll()).json()
+    key = got["api_key"]
+    assert got["status"] == "approved" and KEY_RE.match(key)
+    # the key is handed over once; afterwards the request is gone
+    assert await (await poll()).json() == {"status": "expired"}
+    # stored hashed, never returned by the admin API
+    row = denv.settings.db.query("SELECT key_hash FROM displays WHERE id = ?", ("desk-1",))[0]
+    assert tuple(row)[0] == hash_key(key)
+    for path in ("/api/v1/displays", "/api/v1/displays/desk-1", "/api/v1/pairing/requests", "/api/v1/audit", "/api/v1/system/info"):
+        resp = await denv.client.get(path)
+        assert key not in await resp.text(), path
+    assert hash_key(key) == hashlib.sha256(key.encode()).hexdigest()
+
+
+async def test_deny_and_rate_limits(denv):
+    await denv.client.post("/api/v1/pairing/window", json={"open": True}, headers=denv.hdr())
+    _, doc = await start(denv)
+    r = await denv.client.post(f"/api/v1/pairing/requests/{doc['pairing_id']}/deny", headers=denv.hdr())
+    assert r.status == 200
+    poll = await denv.client.post("/api/v1/pair/poll", json={"pairing_id": doc["pairing_id"], "poll_token": doc["poll_token"]}, headers=HTTPS)
+    assert (await poll.json())["status"] == "denied"
+    codes = []
+    for i in range(12):
+        s, d = await start(denv, name=f"d{i}")
+        codes.append(s)
+    assert 429 in codes  # per-address limit
+
+
+async def test_create_key_to_paste_revoke_and_delete(denv):
+    r = await denv.client.post("/api/v1/displays", json={"name": "kitchen"}, headers=denv.hdr())
+    assert r.status in (200, 201)
+    doc = await r.json()
+    key = doc["api_key"]
+    assert KEY_RE.match(key)
+    listing = await (await denv.client.get("/api/v1/displays")).json()
+    assert "kitchen" in [d["name"] for d in listing["displays"]] and key not in str(listing)
+    assert denv.ctx.displays.authenticate(key) is not None
+    r = await denv.client.delete("/api/v1/displays/kitchen/key", headers=denv.hdr())
+    assert r.status == 200 and denv.ctx.displays.authenticate(key) is None
+    r = await denv.client.delete("/api/v1/displays/kitchen", headers=denv.hdr())
+    assert r.status == 200
+    assert "kitchen" not in [d["name"] for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]]
+
+
+async def test_display_admin_routes_need_admin(denv):
+    denv.add_user("viewer", "viewer", "viewer-password-1")
+    r = await denv.client.post("/api/v1/auth/logout", headers=denv.hdr())
+    await denv.login("viewer", "viewer-password-1")
+    for method, path in (("post", "/api/v1/pairing/window"), ("post", "/api/v1/displays"), ("get", "/api/v1/pairing/requests")):
+        resp = await getattr(denv.client, method)(path, json={"open": True, "name": "x"}, headers=denv.hdr())
+        assert resp.status == 403, path
+
+
+async def test_ws_without_key_or_over_plain_http_is_refused(denv):
+    r = await denv.client.get("/api/v1/display/ws")
+    assert r.status == 403  # plain HTTP
+    r = await denv.client.get("/api/v1/display/ws", headers=HTTPS)
+    assert r.status == 401
+    r = await denv.client.get("/api/v1/display/ws", headers={**HTTPS, "Authorization": "Bearer ttw_00000000_" + "A" * 43})
+    assert r.status == 401 and (await r.json())["error"]["code"] == "key_unknown"
+
+
+async def test_client_download_is_public_and_matches_checksums(denv):
+    from ttywall.web.clientpack import build_installer
+    from pathlib import Path
+
+    anon = denv.client
+    await anon.post("/api/v1/auth/logout", headers=denv.hdr())
+    sums = await (await anon.get("/client/SHA256SUMS")).text()
+    sh = await (await anon.get("/client/install.sh")).read()
+    tty = await (await anon.get("/client/ttywall-tty")).read()
+    assert (await anon.get("/client/nothing")).status == 404
+    assert f"{hashlib.sha256(sh).hexdigest()}  ttywall-client-install.sh" in sums
+    assert f"{hashlib.sha256(tty).hexdigest()}  ttywall-tty" in sums
+    assert sh == build_installer(Path(__file__).resolve().parents[2] / "client")
+    assert sh.startswith(b"#!/bin/sh")

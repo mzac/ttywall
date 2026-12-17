@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ title }}</h1>
+{% for s in sections %}
+<section>
+  <h2>{{ s.title }}</h2>
+  {% if s.table is defined %}
+  <table><thead><tr>{% for h in s.table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in s.table.rows %}<tr>{% for c in row %}<td>{{ c if c is not none else "-" }}</td>{% endfor %}</tr>
+  {% else %}<tr><td colspan="{{ s.table.head|length }}" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
+  {% else %}
+  <pre class="doc">{{ s.doc|pretty }}</pre>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

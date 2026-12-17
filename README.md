@@ -75,12 +75,13 @@ Built and tested today:
   fallbacks for missing glyphs, and layouts that reflow from 80&times;24 up to 320&times;90.
 - **Problem model**: acknowledge (one problem or all), timed mute, acknowledgements that end when a problem
   clears or gets worse, user rules (ignore, cap, raise, rename, "must last 5 minutes").
-- **Display client** (`pi/ttywall-tty`): one Python file, standard library only, runs as a systemd service on
-  tty1. Watchdog, local DISCONNECTED screen, automatic reconnect, screen blanking on command, and it reports
-  the Pi's temperature and under-voltage.
+- **Display client** (`client/ttywall-tty`): one Python file, standard library only, runs as a systemd service on
+  tty1. It connects over TLS with a pinned certificate, pairs with a code you approve in the web interface, and keeps
+  an API key (stored hashed on the server). Watchdog, local DISCONNECTED screen, automatic reconnect, screen blanking
+  on command, and it reports the Pi's temperature and under-voltage. One generated installer script sets the device up.
 - **Home Assistant control over MQTT discovery**: problem counts, a *problem* binary sensor for automations,
   acknowledge-all and mute, and per display: screen on/off, page select, next page, identify.
-- **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only `/api/state`.
+- **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind the web interface sign-in (`/api/v1/state`).
 - **One container** for Docker or Kubernetes: non-root, read-only root filesystem, Helm chart with a
   read-only ClusterRole.
 
@@ -110,36 +111,39 @@ On the way (see the [architecture](docs/architecture.md)):
 
 ## Quick start
 
-Today ttywall runs from source with demo data. You need Docker, Python 3.13 and an SSH client.
+Today ttywall runs from source with demo data. You need Docker and Python 3.13.
 
 ```bash
 git clone https://github.com/mzac/ttywall && cd ttywall
 python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
-scripts/dev.sh keys       # throwaway keys and a local config under .dev/
-scripts/dev.sh run        # server on 127.0.0.1:2222
-scripts/dev.sh view       # in another terminal: watch the dashboard (q quits, a acknowledges)
+scripts/dev.sh run        # server: web 127.0.0.1:18080, displays (TLS) 127.0.0.1:18443, data in .dev/data
+scripts/dev.sh view       # in another terminal: watch the display stream (the client in --view mode)
 ```
 
 <details>
 <summary><b>Docker Compose (with an MQTT broker)</b></summary>
 
 ```bash
-scripts/dev.sh keys
 scripts/dev.sh docker-build
 scripts/dev.sh up         # ttywall + Mosquitto
 scripts/dev.sh view
 scripts/dev.sh down
 ```
 
-The HTTP endpoints (`/livez`, `/readyz`, `/metrics`, `/api/state`) are on http://127.0.0.1:18080.
+The HTTP endpoints (`/livez`, `/readyz`, `/metrics`) and the web interface are on http://127.0.0.1:18080. First run: sign in as `admin` / `admin` (the login page offers to fill it in) and choose a new password; or set `TTYWALL_ADMIN_PASSWORD[_FILE]`.
 </details>
 
 <details>
 <summary><b>Raspberry Pi display</b></summary>
 
-See [pi/README.md](pi/README.md): Raspberry Pi OS Lite, the console font, the tty1 service and screen
-blanking. The connection and setup steps will change when display clients move to API keys issued from
-the web interface.
+See [docs/display-device.md](docs/display-device.md). On the device, as root:
+
+    curl -fsSk https://SERVER:8443/client/install.sh -o install.sh
+    sh install.sh --server https://SERVER:8443 --pin sha256:...
+
+The pin is on the web interface's About page. The screen then shows a code; approve it under Displays. The installer
+(also a release asset, `scripts/build-installer.py`) sets up the console, font, tty1 service, blanking and a quiet,
+low-write system, and `--uninstall` restores every file it changed.
 </details>
 
 <details>
@@ -207,7 +211,7 @@ About 320 pytest tests, no hardware needed:
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Raspberry Pi setup](pi/README.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Display devices](docs/display-device.md) · [Development](CLAUDE.md)
 
 ## License
 

@@ -1,0 +1,377 @@
+"""homeassistant plugin against the fake WebSocket API (synthetic data only)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.ha import FakeHA
+from tests.plugins.harness import T0, Harness, check_golden, view_of
+from ttywall.config import PluginConfig
+from ttywall.core.rules import RuleSet
+from ttywall.core.scheduler import Scheduler
+from ttywall.core.severity import Severity
+from ttywall.core.state import SourceState, Store
+from ttywall.plugin_api import AuthError
+from ttywall.plugins.base import load_registry
+from ttywall.plugins.homeassistant import (HomeAssistantPlugin, parse_threshold, ws_url)
+
+TOKEN = "synthetic-token-1234"
+CFG = {"thresholds": ["sensor.rack_temperature > 30 crit", "sensor.rack_temperature > 25 warn"],
+       "weather_entity": "weather.home", "presence": True,
+       "energy": {"power": "sensor.house_power", "today": "sensor.energy_today", "battery": "sensor.battery_level"}}
+
+
+class Clock:
+    def __init__(self, t: float = T0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@pytest.fixture
+async def ha():
+    f = FakeHA()
+    f.clock = Clock()
+    url = await f.start()
+    f.url = url
+    yield f
+    await f.stop()
+
+
+def mk(ha: FakeHA, clock: Clock | None = None, config: dict | None = None, **kw) -> Harness:
+    p = HomeAssistantPlugin(now=clock or ha.clock)
+    h = Harness(p, {"url": ha.url, **(config if config is not None else CFG)}, {"token": TOKEN}, **kw)
+    return h
+
+
+def test_ws_url():
+    assert ws_url("http://ha.example.com:8123") == "ws://ha.example.com:8123/api/websocket"
+    assert ws_url("https://ha.example.com/") == "wss://ha.example.com/api/websocket"
+    assert ws_url("ws://supervisor/core/websocket") == "ws://supervisor/core/websocket"
+    with pytest.raises(ValueError):
+        ws_url("ftp://x")
+    with pytest.raises(ValueError):
+        ws_url("not a url")
+
+
+def test_threshold_parser():
+    t = parse_threshold("sensor.*_temp >= 35.5 crit")
+    assert (t.pattern, t.op, t.value, t.severity) == ("sensor.*_temp", ">=", 35.5, Severity.CRIT)
+    assert t.violated(35.5) and not t.violated(35.4)
+    for bad in ("sensor.x > hot crit", "sensor.x ! 3 warn", "sensor.x > 3 info", ""):
+        with pytest.raises(ValueError):
+            parse_threshold(bad)
+
+
+def test_registered_and_schema():
+    assert "homeassistant" in load_registry().names()
+    s = HomeAssistantPlugin.config_schema
+    jsonschema.Draft202012Validator.check_schema(s)
+    jsonschema.validate({"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"}, s)
+    for bad in ({"id": "ha", "type": "homeassistant"},
+                {"id": "ha", "type": "homeassistant", "url": "http://x", "token": "clear"},
+                {"id": "ha", "type": "homeassistant", "url": "http://x", "severity": {"battery": "bogus"}}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, s)
+    assert set(HomeAssistantPlugin.secrets) == {"token"}
+    assert set(HomeAssistantPlugin.widgets) == {"entities", "tiles", "climate", "weather", "energy", "presence",
+                                                "updates", "problems"}
+
+
+async def test_healthy_display_and_selection(ha):
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "energy/power" in h.last.facts and "weather/weather.home/daily/0/dt" in h.last.facts)
+        f = h.last.facts
+        # labels, areas (entity area and device area), precision from the registry, binary words
+        assert f["entity/sensor.office_temperature/state"] == "21.5"
+        assert f["entity/sensor.office_temperature/area"] == "Office"
+        assert f["entity/sensor.office_humidity/area"] == "Office"  # from the device
+        assert f["entity/binary_sensor.garage_door/state"] == "closed"
+        assert f["entity/sensor.office_temperature/unit"] == "°C"
+        assert f["entity/sensor.office_temperature/role"] == "display"
+        assert f["entity/sensor.office_temperature/labels"] == "rack,ttywall"
+        # sparkline pre-filled from history
+        assert len(f["entity/sensor.office_temperature/spark"]) >= 7
+        # only selected entities are subscribed; nothing else is ever in the facts
+        sub = ha.sent("subscribe_entities")
+        assert len(sub) == 1 and "light.hidden_lamp" not in sub[0]["entity_ids"]
+        assert not any("hidden_lamp" in k for k in f)
+        dumped = json.dumps(dict(f))
+        assert "never-kept" not in dumped and "latitude" not in dumped
+        # climate/weather/update/presence facts
+        assert f["entity/climate.office/action"] == "heating" and f["entity/climate.office/setpoint"] == 22.0
+        assert f["entity/person.alex/state"] == "home"
+        assert f["weather/weather.home/daily/1/cond"] == "rainy"
+        assert f["energy/today"] == 7.4 and f["energy/today_unit"] == "kWh"
+        assert h.item("update/update.core").severity is Severity.INFO
+        assert h.item("update/update.core").detail == "2099.1.0 -> 2099.2.0"
+        assert ha.violations == []
+    finally:
+        await h.stop()
+
+
+async def test_induced_problems_appear_and_clear(ha):
+    clock = ha.clock
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("entity/sensor.rack_temperature"))
+        sev = lambda k: h.item(k).severity  # noqa: E731
+        assert sev("entity/sensor.rack_temperature") is Severity.WARN  # 27.9 > 25
+        assert sev("entity/binary_sensor.basement_leak") is Severity.OK
+        # a problem-class binary sensor turns on -> crit, off -> clears
+        await ha.set_state("binary_sensor.basement_leak", "on")
+        await h.until(lambda: sev("entity/binary_sensor.basement_leak") is Severity.CRIT)
+        assert h.item("entity/binary_sensor.basement_leak").detail == "wet"
+        await ha.set_state("binary_sensor.basement_leak", "off")
+        await h.until(lambda: sev("entity/binary_sensor.basement_leak") is Severity.OK)
+        # threshold: crit wins over warn, and clears
+        await ha.set_state("sensor.rack_temperature", "31.2")
+        await h.until(lambda: sev("entity/sensor.rack_temperature") is Severity.CRIT)
+        assert "> 30" in h.item("entity/sensor.rack_temperature").detail
+        await ha.set_state("sensor.rack_temperature", "20")
+        await h.until(lambda: sev("entity/sensor.rack_temperature") is Severity.OK)
+        # low battery is info, not a problem
+        await ha.set_state("sensor.nas_battery", "9")
+        await h.until(lambda: sev("entity/sensor.nas_battery") is Severity.INFO)
+        # unavailable: ok until the grace period is over, then warn, then clears
+        await ha.set_state("sensor.zigbee_probe", "unavailable")
+        await h.until(lambda: h.item("entity/sensor.zigbee_probe").detail.startswith("unavailable for"))
+        assert sev("entity/sensor.zigbee_probe") is Severity.OK
+        clock.t += 130
+        await ha.set_state("sensor.house_power", "650")  # any event wakes the loop; the clock is what matters
+        await h.until(lambda: sev("entity/sensor.zigbee_probe") is Severity.WARN)
+        await ha.set_state("sensor.zigbee_probe", "13.0")
+        await h.until(lambda: sev("entity/sensor.zigbee_probe") is Severity.OK)
+        assert ha.violations == []
+    finally:
+        await h.stop()
+
+
+async def test_registry_change_resubscribes(ha, monkeypatch):
+    monkeypatch.setattr(HomeAssistantPlugin, "REG_DEBOUNCE", 0.05)
+    h = mk(ha, config={})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "entity/sensor.office_temperature/state" in h.last.facts)
+        assert "entity/sensor.energy_today/state" not in h.last.facts
+        await ha.registry_changed("sensor.energy_today", ["ttywall"])
+        await h.until(lambda: "entity/sensor.energy_today/state" in h.last.facts)
+        assert len(ha.sent("subscribe_entities")) == 2 and len(ha.sent("unsubscribe_events")) == 1
+        assert ha.violations == []
+    finally:
+        await h.stop()
+
+
+async def test_registry_unauthorized_falls_back_to_listed_entities():
+    f = FakeHA(registry_unauthorized=True)
+    f.clock = Clock()
+    f.url = await f.start()
+    h = mk(f, config={"entities": ["sensor.house_power"]})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "entity/sensor.house_power/state" in h.last.facts)
+        assert "entity/sensor.office_temperature/state" not in h.last.facts
+    finally:
+        await h.stop()
+        await f.stop()
+
+
+async def test_glob_entities(ha):
+    h = mk(ha, config={"entities": ["sensor.office_*"], "updates": False})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "entity/sensor.office_humidity/state" in h.last.facts)
+        names = {k.split("/")[1] for k in h.last.facts if k.startswith("entity/")}
+        assert "sensor.office_temperature" in names and "update.core" not in names
+    finally:
+        await h.stop()
+
+
+async def test_wrong_token_is_auth_error_without_the_secret(ha, caplog):
+    caplog.set_level(logging.DEBUG)
+    h = Harness(HomeAssistantPlugin(now=ha.clock), {"url": ha.url}, {"token": "wrong-token-marker-9876"})
+    with pytest.raises(AuthError) as e:
+        await h.plugin.run(h.ctx)
+    await h.sessions.close()
+    assert "wrong-token-marker-9876" not in str(e.value)
+    assert "wrong-token-marker-9876" not in caplog.text and not h.snaps
+
+
+async def test_scheduler_auth_failed_and_secret_hygiene(ha, clock, caplog, monkeypatch):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("HA_TEST_TOKEN", "wrong-token-marker-9876")
+    store = Store(clock=clock)
+    park = asyncio.Event()
+
+    async def sleep(_):
+        await park.wait()
+
+    from ttywall.core.httpclient import HttpSessions
+    sessions = HttpSessions()
+    sched = Scheduler(store, load_registry(), RuleSet([], clock=clock), http_factory=sessions, sleep=sleep, clock=clock)
+    sched.start([PluginConfig("ha", "homeassistant", {"id": "ha", "type": "homeassistant", "url": ha.url,
+                                                       "token_env": "HA_TEST_TOKEN"})])
+    for _ in range(200):
+        if store.view("ha").status.state is SourceState.AUTH_FAILED:
+            break
+        await asyncio.sleep(0.02)
+    st = store.view("ha").status
+    park.set()
+    await sched.stop()
+    await sessions.close()
+    assert st.state is SourceState.AUTH_FAILED
+    assert "wrong-token-marker-9876" not in (st.last_error or "") and "wrong-token-marker-9876" not in caplog.text
+
+
+async def test_unreachable_after_healthy_is_failed_with_age(ha, clock):
+    store = Store(clock=clock)
+    park = asyncio.Event()
+
+    async def sleep(_):
+        await park.wait()
+
+    from ttywall.core.httpclient import HttpSessions
+    sessions = HttpSessions()
+    import os
+    os.environ["HA_TEST_TOKEN2"] = TOKEN
+    sched = Scheduler(store, load_registry(), RuleSet([], clock=clock), http_factory=sessions, sleep=sleep, clock=clock)
+    sched.start([PluginConfig("ha", "homeassistant", {"id": "ha", "type": "homeassistant", "url": ha.url,
+                                                       "token_env": "HA_TEST_TOKEN2", "interval": 3, **CFG})])
+    try:
+        for _ in range(300):
+            if store.view("ha").facts:
+                break
+            await asyncio.sleep(0.02)
+        assert store.view("ha").status.state is SourceState.FRESH
+        await ha.stop()  # the server goes away
+        for _ in range(300):
+            if store.view("ha").status.state is SourceState.FAILED:
+                break
+            await asyncio.sleep(0.02)
+        v = store.view("ha")
+        assert v.status.state is SourceState.FAILED and v.facts  # old data stays, marked failed
+        clock.advance(75)
+        assert v.status.last_ok is not None and store.view("ha").age == 75
+    finally:
+        park.set()
+        await sched.stop()
+        await sessions.close()
+        os.environ.pop("HA_TEST_TOKEN2", None)
+
+
+async def test_hung_connection_is_detected(ha):
+    h = mk(ha, interval=0.3)
+    h.start()
+    await h.until(lambda: h.snaps)
+    ha.silent = True
+    with pytest.raises(ConnectionError, match="no data"):
+        await asyncio.wait_for(h.task, 5)
+    await h.stop()
+
+
+async def test_malformed_answer_raises(ha):
+    ha.garbage = True
+    h = mk(ha)
+    with pytest.raises(ConnectionError, match="bad data"):
+        await asyncio.wait_for(h.plugin.run(h.ctx), 5)
+    await h.stop()
+    assert not h.snaps
+
+
+async def test_dropped_connection_raises(ha):
+    h = mk(ha)
+    h.start()
+    await h.until(lambda: h.snaps)
+    await ha.drop()
+    with pytest.raises(ConnectionError):
+        await asyncio.wait_for(h.task, 5)
+    await h.stop()
+
+
+async def test_keepalive_status(ha):
+    h = mk(ha, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: any(s is SourceState.FRESH for s, _ in h.statuses), timeout=3)
+    finally:
+        await h.stop()
+
+
+async def test_bad_threshold_fails_clearly(ha):
+    h = mk(ha, config={"thresholds": ["nonsense"]})
+    with pytest.raises(ValueError, match="bad threshold"):
+        await h.plugin.run(h.ctx)
+    await h.stop()
+
+
+async def test_test_method(ha):
+    h = mk(ha, config={})
+    assert "authenticated" in await h.plugin.test(h.ctx) and "2099.1.0" in await h.plugin.test(h.ctx)
+    await h.stop()
+    bad = Harness(HomeAssistantPlugin(), {"url": ha.url}, {"token": "nope"})
+    with pytest.raises(AuthError):
+        await bad.plugin.test(bad.ctx)
+    await bad.stop()
+
+
+async def test_secret_never_leaks(ha, caplog):
+    caplog.set_level(logging.DEBUG)
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "energy/power" in h.last.facts)
+        await ha.set_state("binary_sensor.basement_leak", "on")
+        await h.until(lambda: h.item("entity/binary_sensor.basement_leak").severity is Severity.CRIT)
+    finally:
+        await h.stop()
+    blob = json.dumps([[i.__dict__ for i in s.items] + [dict(s.facts)] for s in h.snaps], default=str)
+    blob += caplog.text + json.dumps([str(x) for x in h.statuses])
+    assert TOKEN not in blob
+
+
+# ---- golden frames -----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def golden_view():
+    f = FakeHA()
+    f.clock = lambda: T0 - 600
+    f.states["sensor.zigbee_probe"]["s"] = "unavailable"
+    f.states["sensor.rack_temperature"]["s"] = "33.2"
+    f.states["binary_sensor.basement_leak"]["s"] = "on"
+    f.states["sensor.nas_battery"]["s"] = "9"
+    f.states["binary_sensor.garage_door"]["s"] = "on"
+    f.url = await f.start()
+    clock = Clock(T0)
+    h = mk(f, clock, config={**CFG, "entities": ["sensor.zigbee_probe"], "unavailable_after": 120})
+    h.start()
+    await h.until(lambda: h.snaps and "energy/power" in h.last.facts
+                  and "weather/weather.home/hourly/0/dt" in h.last.facts)
+    await asyncio.sleep(0.4)
+    snap = h.last
+    await h.stop()
+    await f.stop()
+    return view_of(snap)
+
+
+@pytest.mark.parametrize("widget", sorted(HomeAssistantPlugin.widgets))
+def test_widget_golden_frames(golden_view, widget):
+    check_golden(f"homeassistant_{widget}", HomeAssistantPlugin.widgets[widget]({}), golden_view)
+
+
+def test_widgets_survive_empty_and_stale_views():
+    from ttywall.core.state import Snapshot
+    for name, factory in HomeAssistantPlugin.widgets.items():
+        for w, h in ((40, 8), (1, 1), (0, 0), (10, 2)):
+            from tests.plugins.harness import render
+            from ttywall.render.term import LINUX
+            render(factory({}), view_of(Snapshot(), state=SourceState.STALE, age=500), w, h, LINUX)
