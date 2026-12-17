@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ttywall logo: a monitor showing a green prompt">
-  <rect x="10" y="16" width="108" height="78" rx="10" fill="#0d1117" stroke="#3ddc68" stroke-width="6"/>
-  <rect x="20" y="26" width="88" height="58" rx="3" fill="none" stroke="#3ddc68" stroke-width="2" opacity="0.45"/>
-  <path d="M34 42 L48 55 L34 68" fill="none" stroke="#3ddc68" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="54" y="63" width="20" height="7" rx="2" fill="#3ddc68"/>
-  <path d="M52 94 L48 108 M76 94 L80 108" stroke="#3ddc68" stroke-width="6" stroke-linecap="round"/>
-  <path d="M38 110 H90" stroke="#3ddc68" stroke-width="6" stroke-linecap="round"/>
-</svg>

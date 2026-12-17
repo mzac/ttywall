@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ttywall logo: a green terminal prompt">
-  <rect width="128" height="128" rx="28" fill="#0d1117"/>
-  <path d="M34 40 L60 64 L34 88" fill="none" stroke="#3ddc68" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="68" y="80" width="30" height="12" rx="3" fill="#3ddc68"/>
-</svg>
