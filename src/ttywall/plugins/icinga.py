@@ -118,6 +118,15 @@ class IcingaPlugin(Plugin):
     async def _get(self, ctx: Context, path: str, params: list[tuple[str, str]] | None = None) -> list[Mapping[str, Any]]:
         base = str(ctx.config["url"]).rstrip("/")
         async with ctx.http().get(f"{base}{path}", params=params, headers=self._headers(ctx)) as r:
+            if r.status == 404 and params and any(k == "filter" for k, _ in params):
+                # Icinga 2 answers a filter that matches nothing with 404 "No objects found." (all hosts up):
+                # an empty result, not an error. A 404 without a filter still means a wrong URL.
+                try:
+                    body = await r.json(content_type=None)
+                except ValueError:
+                    body = None
+                if isinstance(body, dict) and "no objects found" in str(body.get("status", "")).lower():
+                    return []
             self._check(r, f"read {path}")
             try:
                 body = await r.json(content_type=None)

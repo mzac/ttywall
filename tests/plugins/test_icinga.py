@@ -355,3 +355,17 @@ async def test_widgets_survive_tiny_empty_and_stale_views(ic):
         for w in IcingaPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+
+async def test_all_up_is_icingas_404_no_objects_found_not_an_error(ic):
+    """Icinga answers a filter that matches nothing with 404 "No objects found." (the fake does too)."""
+    async with Run(ic) as r:
+        assert r.h.last.items == () and not r.h.statuses
+    assert any(m == "GET" and p.startswith("/v1/objects/hosts?") for m, p in ic.requests)
+
+
+async def test_a_404_for_a_wrong_url_is_still_an_error(ic):
+    h = Harness(IcingaPlugin(), {"url": ic.url + "/wrong", "username": "ttywall-ro"}, {"password": PASSWORD})
+    with pytest.raises(ConnectionError, match="404"):
+        await h.plugin.run(h.ctx)

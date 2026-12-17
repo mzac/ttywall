@@ -118,10 +118,12 @@ class FakeIcinga(FakeBase):
             return web.Response(text=self.raw, content_type="application/json")
         if request.path == "/v1/events":
             return await self._events(request)
-        if request.path == "/v1/objects/hosts":
-            return web.json_response({"results": self._rows("host")})
-        if request.path == "/v1/objects/services":
-            return web.json_response({"results": self._rows("service")})
+        if request.path in ("/v1/objects/hosts", "/v1/objects/services"):
+            rows = self._rows("host" if request.path.endswith("hosts") else "service")
+            if not rows and "filter" in request.query:
+                # what Icinga 2 really answers when a filter matches nothing
+                return web.json_response({"error": 404, "status": "No objects found."}, status=404)
+            return web.json_response({"results": rows})
         if request.path == "/v1/status/CIB":
             return web.json_response({"results": [{"name": "CIB", "status": self._cib(), "perfdata": []}]})
         return web.json_response({"error": 404}, status=404)
