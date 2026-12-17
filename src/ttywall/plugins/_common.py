@@ -167,3 +167,127 @@ class ProblemsWidget:
             rows.append((Cell(SEV_WORD[it.severity], fg, True), Cell(it.title, C_WHITE),
                          age, Cell(it.detail, C_GREY)))
         draw_table(canvas, PROBLEM_COLUMNS, rows)
+
+
+# ---- number formatting, thresholds, meters and tiles (used by promql and http_json) --------------------------------
+
+
+def fmt_num(v: float, unit: str = "") -> str:
+    """A number for a table cell: no trailing zeros, k/M/G for large unit-less values and bytes."""
+    if v != v:
+        return "NaN"
+    if v in (float("inf"), float("-inf")):
+        return "+Inf" if v > 0 else "-Inf"
+    a = abs(v)
+    if unit in ("", "B") and a >= 1000:
+        for div, suf in ((1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k")):
+            if a >= div:
+                n = f"{v / div:.1f}".rstrip("0").rstrip(".") + suf
+                return n + (" B" if unit == "B" else "")
+    n = f"{v:.2f}".rstrip("0").rstrip(".") if a < 1e6 else f"{v:.3g}"
+    if n in ("-0", ""):
+        n = "0"
+    if not unit:
+        return n
+    return n + unit if unit == "%" else f"{n} {unit}"
+
+
+def threshold_severity(value: float, warn: float | None, crit: float | None, direction: str = "above") -> Severity:
+    """``above``: value >= threshold is bad; ``below``: value <= threshold is bad. crit wins over warn."""
+    def hit(t: float | None) -> bool:
+        return t is not None and (value >= t if direction != "below" else value <= t)
+    if hit(crit):
+        return Severity.CRIT
+    if hit(warn):
+        return Severity.WARN
+    return Severity.OK
+
+
+def meter_row(canvas: Canvas, y: int, name: str, fraction: float, text: str, fg: int, name_w: int,
+              val_w: int = 0) -> None:
+    """``name  ████░░░░  value`` on one row; the bar takes what the name and value leave."""
+    if y < 0 or y >= canvas.h or canvas.w <= 0:
+        return
+    name_w = max(0, min(name_w, canvas.w // 2))
+    canvas.text_ellipsis(0, y, name, name_w, C_WHITE)
+    vw = min(max(len(text), val_w), max(0, canvas.w - name_w - 4))
+    bw = canvas.w - name_w - vw - 2 - (1 if vw else 0)
+    x = name_w + 1
+    if bw >= 3:
+        bar(canvas, x, y, bw, fraction, fg)
+        x += bw + 1
+    if vw:
+        canvas.text_ellipsis(max(x, canvas.w - vw), y, text.rjust(vw), vw, fg, bold=fg in (C_RED, C_YELLOW))
+
+
+@dataclass(frozen=True)
+class Tile:
+    label: str
+    value: str
+    fg: int = C_GREEN
+    note: str = ""
+
+
+def draw_tiles(canvas: Canvas, tiles: Sequence[Tile], tile_w: int = 18) -> None:
+    """KPI blocks: label (dim), value (bright, coloured by threshold), note (dim); three rows each."""
+    if canvas.w <= 0 or canvas.h <= 0 or not tiles:
+        return
+    cols = max(1, canvas.w // tile_w)
+    w = canvas.w // cols
+    rows_fit = max(1, canvas.h // 3)
+    shown = tiles[: cols * rows_fit]
+    for n, t in enumerate(shown):
+        x, y = (n % cols) * w, (n // cols) * 3
+        iw = max(1, w - 1)
+        canvas.text_ellipsis(x, y, t.label, iw, C_DIM)
+        if y + 1 < canvas.h:
+            canvas.text_ellipsis(x, y + 1, t.value, iw, t.fg, bold=True)
+        if y + 2 < canvas.h and t.note:
+            canvas.text_ellipsis(x, y + 2, t.note, iw, C_DIM)
+    hidden = len(tiles) - len(shown)
+    if hidden > 0 and canvas.h > 0:
+        canvas.text_ellipsis(max(0, canvas.w - 8), canvas.h - 1, f"+{hidden}", 8, C_DIM)
+
+
+def parse_options(text: str, allowed: Mapping[str, Any], where: str) -> dict[str, Any]:
+    """``key=value key="a value" ...`` -> dict. ``allowed`` maps a key to ``float``, ``int``, ``str``, ``list``
+    (comma separated) or a tuple of allowed words. Errors name ``where`` (a line number), never a value."""
+    import shlex
+
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        raise ValueError(f"{where}: unbalanced quotes in the options") from None
+    out: dict[str, Any] = {}
+    for p in parts:
+        k, eq, v = p.partition("=")
+        if not eq or k not in allowed:
+            raise ValueError(f"{where}: unknown option {k[:30]!r} (known: {', '.join(sorted(allowed))})")
+        kind = allowed[k]
+        try:
+            if kind is float:
+                out[k] = float(v)
+            elif kind is int:
+                out[k] = int(v)
+            elif kind is list:
+                out[k] = [x.strip() for x in v.split(",") if x.strip()]
+            elif isinstance(kind, tuple):
+                if v not in kind:
+                    raise ValueError
+                out[k] = v
+            else:
+                out[k] = v
+        except ValueError:
+            raise ValueError(f"{where}: option {k} needs {'one of ' + '/'.join(kind) if isinstance(kind, tuple) else getattr(kind, '__name__', 'a value')}") from None
+    return out
+
+
+async def read_capped(response: Any, limit: int, what: str = "the answer") -> bytes:
+    """The whole body of an aiohttp response, refused (``ValueError``) when it is larger than ``limit`` bytes.
+    (``content.read(n)`` returns what has arrived so far, not ``n`` bytes: a large answer would be cut.)"""
+    buf = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        buf += chunk
+        if len(buf) > limit:
+            raise ValueError(f"{what} is too large (over {limit // (1024 * 1024)} MiB)")
+    return bytes(buf)

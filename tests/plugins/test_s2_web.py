@@ -9,15 +9,18 @@ import json
 
 import pytest
 
+from tests.plugins.fakes.alerts import FakeAlerts
+from tests.plugins.fakes.httpjson import FakeHttpJson
 from tests.plugins.fakes.icinga import FakeIcinga
 from tests.plugins.fakes.librenms import FakeLibreNMS
+from tests.plugins.fakes.prometheus import FakePrometheus
 from tests.plugins.fakes.tailscale import FakeTailscale
 from tests.plugins.fakes.talosctl import FakeTalos
 from tests.plugins.fakes.unifi import FakeUnifi
 from tests.web.conftest import env  # noqa: F401 - the web environment fixture
 from tests.web.test_m10 import wire
 
-S2 = ("icinga", "unifi", "librenms", "tailscale", "talos")
+S2 = ("icinga", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json")
 
 
 @pytest.fixture
@@ -52,6 +55,21 @@ async def _fake(kind: str, d):
         await f.start()
         return f, {"client_id": f.client_id, "api_base": f.url, "infra_tags": ["tag:infra"]}, \
             {"client_secret": f.client_secret}, "devices"
+    if kind == "alerts":
+        f = FakeAlerts("web-marker-alerts-5151")
+        f.fire("HostDown", "critical")
+        await f.start()
+        return f, {"url": f.url}, {"token": f.token}, "alerts"
+    if kind == "promql":
+        f = FakePrometheus("web-marker-prom-5151")
+        f.set("cpu", ({"instance": "node1"}, 12.5))
+        await f.start()
+        return f, {"url": f.url, "queries": ["cpu | unit=% warn=70 rows=instance | cpu"]}, {"token": f.token}, "cpu"
+    if kind == "http_json":
+        f = FakeHttpJson("web-marker-json-5151")
+        await f.start()
+        return f, {"base_url": f.url, "auth": "bearer", "endpoints": ["stats /api/stats"],
+                   "values": ["stats temp /temp unit=C warn=60"]}, {"token": f.token}, "stats_temp"
     f = FakeTalos(d)
     return f, {"talosconfig_path": str(f.config), "binary": str(f.script), "nodes": ["192.0.2.11", "192.0.2.21"]}, {}, \
         "nodes_reachable"

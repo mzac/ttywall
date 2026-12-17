@@ -14,6 +14,14 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   overlaps are prevented while editing, shown in red, and refused by the server (`PUT /pages/{id}` and the YAML
   import answer 422, at most 100 boxes per page; new `POST /pages/layout`); x/y/width/height moved under Advanced.
   Preview size and theme can be changed on a page the configuration file manages.
+- Source plugin `alerts` (#17): firing alerts of Alertmanager, Prometheus or VictoriaMetrics (vmalert) as problems;
+  severity label mapping, silenced/inhibited alerts are acknowledged, ignore list (Watchdog, InfoInhibitor), label
+  filter, grouping, optional "alert pipeline" warning when the Watchdog alert is missing.
+- Source plugin `promql` (#18): instant PromQL queries with unit and warn/crit thresholds (above or below), one row per
+  series, group rows, widgets `table`, `meters`, `tiles`, `kpi` and KPI facts per query.
+- Source plugin `http_json` (#19): GET + JSON pointer values with severity rules (numbers, text globs, missing),
+  several endpoints per instance (an unreadable endpoint makes only its values unknown), bearer / header / basic
+  authentication from secrets (redirects not followed with credentials), widgets `table`, `tiles`, `kpi`.
 - Kubernetes source: paste a kubeconfig in the source form (write-only multi-line secret `kubeconfig_data`),
   choose the context from a drop-down filled from the pasted file, token or client-certificate authentication,
   validation when saving and in Test. In-cluster stays the default. (#3)

@@ -40,6 +40,9 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
     "homeassistant": "ttywall.plugins.homeassistant:HomeAssistantPlugin",
+    "alerts": "ttywall.plugins.alerts:AlertsPlugin",
+    "promql": "ttywall.plugins.promql:PromqlPlugin",
+    "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
 }
 
 log = logging.getLogger(__name__)

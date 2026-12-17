@@ -103,7 +103,8 @@ Built and tested:
   an optional passphrase that also wraps the master key. A backup without the key contains no credential in clear.
 - **Source plugins** (all read-only, tested against fake servers):
   [Home Assistant](docs/plugins/homeassistant.md), [Kubernetes](docs/plugins/kubernetes.md),
-  [Icinga 2](docs/plugins/icinga.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md),
+  [Icinga 2](docs/plugins/icinga.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md), [Alerts (Prometheus / Alertmanager)](docs/plugins/alerts.md),
+  [PromQL](docs/plugins/promql.md), [HTTP JSON](docs/plugins/http_json.md),
   [Tailscale](docs/plugins/tailscale.md) and [Talos](docs/plugins/talos.md) (`talosctl` with a fixed read-only
   allow-list), plus a plugin template, `scripts/plugin-check` and an author guide ([docs/plugins.md](docs/plugins.md),
   [AGENTS.md](AGENTS.md)).
@@ -135,7 +136,7 @@ Not built yet (see the [architecture](docs/architecture.md), section 9):
 | Web interface: sign-in, users and roles, every configuration page, text mirror | ✅ built, browser-tested at desktop and phone size |
 | Dashboards, rotation, themes, fonts, schedules | ✅ built |
 | Backup and restore | ✅ built |
-| Source plugins: Home Assistant, Kubernetes, Icinga, UniFi, LibreNMS, Tailscale, Talos | ✅ built, tested against fake servers; not yet tried against real instances |
+| Source plugins: Home Assistant, Kubernetes, Icinga, UniFi, LibreNMS, Tailscale, Talos, Alerts, PromQL, HTTP JSON | ✅ built, tested against fake servers; not yet tried against real instances |
 | Home Assistant MQTT discovery and control | ✅ built, tested against Mosquitto; not yet checked in a real Home Assistant |
 | Docker image, compose, Helm chart, kustomize manifests, Home Assistant app entry, multi-arch publish in CI | ✅ built; not yet run on Home Assistant OS or a real cluster; no image published yet |
 | OIDC / proxy sign-in, API tokens, signed releases | 🚧 next (M13) |

@@ -347,7 +347,8 @@ class Scheduler:
 - Class names the registry expects (`BUILTIN_PLUGINS` in `plugins/base.py`):
   `clock.ClockPlugin`, `selftest.SelfTestPlugin`, `kubernetes.KubernetesPlugin`,
   `talos.TalosPlugin`, `icinga.IcingaPlugin`, `librenms.LibreNMSPlugin`,
-  `unifi.UnifiPlugin`, `tailscale.TailscalePlugin`, `homeassistant.HomeAssistantPlugin`.
+  `unifi.UnifiPlugin`, `tailscale.TailscalePlugin`, `homeassistant.HomeAssistantPlugin`,
+  `alerts.AlertsPlugin`, `promql.PromqlPlugin`, `http_json.HttpJsonPlugin`.
 - Implement `poll(ctx) -> Snapshot` (simple polling) or `collect(ctx)` (async
   iterator of Snapshots) or `run(ctx)` (streams; call `ctx.publish`). Item keys
   `"<kind>/<object>"` are unique within the source (the store prefixes the
