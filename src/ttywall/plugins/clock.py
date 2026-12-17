@@ -8,6 +8,7 @@ from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ttywall.plugin_api import Canvas, Context, Plugin, Snapshot, SourceView, TermProfile
+from ttywall.render.bignum import MAX_SCALE, big_number, big_size, fit_scale
 
 C_WHITE = 15
 C_GREY = 7
@@ -35,23 +36,58 @@ def clock_facts(now: float, tz: str = "UTC") -> dict[str, Any]:
 
 
 class ClockWidget:
-    """Time on the first row, date below it; centred. Options: ``seconds`` (bool, default true)."""
+    """Time, date and zone, centred. Options: ``seconds`` (bool, default true), ``date`` (bool, default true: date
+    and zone lines when there is room) and ``size`` (``auto`` | ``small`` | ``large``, default auto).
+
+    ``auto`` draws big block digits (``render.bignum``) at the largest size that fits the box, dropping the seconds
+    when that makes them at least twice as big, and plain text when even the smallest big digits do not fit.
+    ``large`` is the same without dropping the seconds, ``small`` always uses the smallest big digits.
+    The console cannot mix font sizes (docs/architecture.md 17.4); this is block-character art."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        self.seconds = bool((options or {}).get("seconds", True))
+        o = options or {}
+        self.seconds = bool(o.get("seconds", True))
+        self.date = bool(o.get("date", True))
+        size = str(o.get("size", "auto"))
+        self.size = size if size in ("auto", "small", "large") else "auto"
+
+    def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile) -> tuple[str, int]:
+        g = caps.glyphs
+        cap = 1 if self.size == "small" else MAX_SCALE
+        t = t_full if self.seconds else t_hm
+        k = fit_scale(t, canvas.w, canvas.h, g, cap)
+        if self.size == "auto" and self.seconds:
+            k2 = fit_scale(t_hm, canvas.w, canvas.h, g, cap)
+            if k < 2 <= k2:
+                t, k = t_hm, k2
+        return t, k
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
         if "time" not in f:
             canvas.text(0, 0, "no time yet", C_GREY)
             return
-        t = f["time"] if self.seconds else f["time_hm"]
         date = f"{f['weekday']} {f['date']}"
         zone = f["tz_abbr"]
+        t, k = self._scale(f["time"], f["time_hm"], canvas, caps)
+        if k:
+            bw, bh = big_size(t, caps.glyphs, k)
+            extra = [date, zone] if self.date else []
+            spare = canvas.h - bh
+            # a blank row between the digits and the text below them, then one row per text line
+            n = min(len(extra), max(0, spare - 1))
+            extra = extra[:n]
+            total = bh + (1 + n if n else 0)
+            top = max(0, (canvas.h - total) // 2)
+            big_number(canvas, max(0, (canvas.w - bw) // 2), top, t, C_WHITE, k)
+            for i, s in enumerate(extra):
+                canvas.text(max(0, (canvas.w - len(s)) // 2), top + bh + 1 + i, s, C_GREY, max_w=canvas.w)
+            return
+        t = f["time"] if self.seconds else f["time_hm"]
         lines = [(t, C_WHITE, True)]
-        if canvas.h >= 2:
+        if canvas.h >= 2 and self.date:
             lines.append((date, C_GREY, False))
-        if canvas.h >= 3:
+        if canvas.h >= 3 and self.date:
             lines.append((zone, C_GREY, False))
         top = max(0, (canvas.h - len(lines)) // 2)
         for i, (s, fg, bold) in enumerate(lines):

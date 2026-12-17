@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.config import parse_duration
+from ttywall.render.bignum import big_number, fit_scale
 from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 
@@ -179,6 +180,12 @@ class SummaryWidget:
             age = view.age
             state = view.status.state.value
             canvas.text(0, 2, f"{state}" + ("" if age is None else f" {int(age)}s ago"), _GREY)
+        if canvas.h >= 4 and view.items:
+            # spare rows: the problem count as big digits below the text lines
+            n = str(len(view.problems))
+            k = fit_scale(n, canvas.w, canvas.h - 4, caps.glyphs, 6)
+            if k:
+                big_number(canvas, 0, 4, n, _SEV_FG.get(w, _GREY), k)
 
 
 class ItemsWidget:

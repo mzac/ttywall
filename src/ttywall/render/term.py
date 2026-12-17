@@ -33,6 +33,7 @@ class GlyphSet:
     spark: str  # 8 (or fewer) levels, lowest to highest
     ellipsis: str = "…"
     bullet: str = "•"
+    half_blocks: bool = False  # ▀ ▄ exist in the font (xterm, or the patched console font)
 
     def box(self, style: str) -> BoxChars:
         try:
@@ -51,6 +52,7 @@ UNICODE_GLYPHS = GlyphSet(
     dotted=BoxChars("┄", "┆", "┌", "┐", "└", "┘"),
     shades=" ░▒▓█",
     spark="▁▂▃▄▅▆▇█",
+    half_blocks=True,
 )
 
 # Linux console + a stock Terminus console font (Uni1/2/3, Lat*): measured on a Raspberry Pi (M0, Debian 13 fonts):
@@ -76,6 +78,7 @@ LINUX_BLOCKS_GLYPHS = GlyphSet(
     spark="▁▂▃▄▅▆▇█",
     ellipsis="…",
     bullet="•",
+    half_blocks=True,
 )
 
 # Pure 7-bit fallback.

@@ -26,9 +26,9 @@ def ctx_for(config, interval=0.0):
     return Context("t", config, publish=got.append, set_status=lambda s, e: None, interval=interval), got
 
 
-def canvas(w, h):
+def canvas(w, h, prof=LINUX):
     g = Grid(w, h)
-    return Canvas(g, 0, 0, w, h, LINUX.glyphs), g
+    return Canvas(g, 0, 0, w, h, prof.glyphs), g
 
 
 def view(items=(), facts=None, state=SourceState.FRESH):
@@ -207,3 +207,45 @@ def test_widgets_tiny_and_empty():
             SelfTestPlugin.widgets[name]({}).render(view(), c, LINUX)
             snap = scenario_at(SCN, 12).snapshot
             SelfTestPlugin.widgets[name]({"max": 1}).render(view(snap.items), c, LINUX)
+
+
+# ---- big digits ----------------------------------------------------------------
+
+
+def test_big_number_glyph_profiles():
+    from ttywall.render.bignum import big_number, big_size, fit_scale
+    from ttywall.render.term import ASCII_GLYPHS, LINUX_BLOCKS
+    c, g = canvas(20, 6, LINUX_BLOCKS)
+    big_number(c, 0, 0, "10", 15, 1)
+    used = set("".join(g.text_lines()))
+    assert used <= {" ", "█", "▀", "▄"} and used & {"▀", "▄"}
+    for prof in (LINUX, XTERM.with_glyphs(ASCII_GLYPHS)):
+        c, g = canvas(20, 6, prof)
+        big_number(c, 0, 0, "10:5", 15, 1)
+        used = set("".join(g.text_lines())) - {" ", "\n"}
+        assert used <= {"█"} or used <= {"#"}  # stock console: only the full block (no half blocks)
+    assert big_size("00:00", LINUX_BLOCKS.glyphs, 2) == (34, 5)
+    assert big_size("00:00", LINUX.glyphs, 2) == (68, 10)
+    assert fit_scale("00:00", 40, 8, LINUX.glyphs) == 1
+    assert fit_scale("00:00", 10, 8, LINUX.glyphs) == 0
+
+
+def test_clock_big_digits_sizes():
+    from ttywall.render.term import LINUX_BLOCKS
+    v = view(facts=clock_facts(0.0))
+    for w, h, prof in ((40, 8, LINUX_BLOCKS), (80, 24, LINUX), (240, 67, LINUX_BLOCKS)):
+        c, g = canvas(w, h, prof)
+        ClockPlugin.widgets["clock"]({}).render(v, c, prof)
+        t = "\n".join(g.text_lines())
+        assert "█" in t
+    c, g = canvas(240, 67, LINUX_BLOCKS)
+    ClockPlugin.widgets["clock"]({"size": "small", "date": False}).render(v, c, LINUX_BLOCKS)
+    assert sum(1 for ln in g.text_lines() if ln.strip()) == 3 and "Thursday" not in "\n".join(g.text_lines())
+
+
+def test_golden_clock_and_summary():
+    from tests.plugins.harness import check_golden
+    check_golden("clock_clock", ClockPlugin.widgets["clock"]({"seconds": False}), view(facts=clock_facts(1_800_000_000.0)))
+    check_golden("clock_clock_seconds", ClockPlugin.widgets["clock"]({}), view(facts=clock_facts(1_800_000_000.0)))
+    snap = scenario_at(SCN, 12).snapshot
+    check_golden("selftest_summary", SelfTestPlugin.widgets["summary"]({}), view(snap.items, snap.facts))

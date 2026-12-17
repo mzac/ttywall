@@ -13,6 +13,7 @@ the integrator):
 | `ttywall.core.state` | `Item`, `Snapshot`, `SourceState`, `SourceStatus`, `SourceView`, `Problem`, `FlashPolicy`, `ProblemsPolicy`, `Store` |
 | `ttywall.config` | `Config`, `DisplayConfig`, `PluginConfig`, `load_config`, `get_secret`, `get_value`, `parse_duration`, `parse_listen`, `ConfigError` |
 | `ttywall.render.cells` | `Grid`, `Canvas`, `ATTR_BOLD`, colour ints 0-15 |
+| `ttywall.render.bignum` | `big_number(canvas, x, y, text, fg, scale)`, `big_size`, `fit_scale` (3x5 pixel digits for `0-9 : . -`; `GlyphSet.half_blocks` selects `▀▄█` or full blocks only) |
 | `ttywall.render.term` | `TermProfile`, `GlyphSet`, `LINUX`, `XTERM`, `XTERM_ASCII`, `profile_for_term` |
 | `ttywall.render.info` | `HeaderInfo` |
 | `ttywall.plugins.base` | `Plugin`, `Context`, `AuthError`, `Widget`, `PluginRegistry`, `load_registry` |

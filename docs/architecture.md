@@ -2025,6 +2025,12 @@ window, the SSH viewer) show the option as not available.
 | 12x24 | 160 x 45 | 106 x 30 | 320 x 90 | readable from 2 m |
 | 16x32 | 120 x 33 | 80 x 22 | 240 x 67 | wall display across a room |
 
+The console cannot mix font sizes: one font is loaded for the whole screen, so a widget cannot print a larger
+"font" in its box. Bigger content is block-character art instead: `render/bignum.py` (`big_number`, `fit_scale`) draws
+digits from a 3x5 pixel font, each pixel a block of cells, at the largest integer scale the box allows. The stock
+`linux` profile uses only `█` (the stock font has no half blocks, 17.7); `linux-blocks` and `xterm` also use `▀ ▄`.
+The `clock` widget (box options `size`, `seconds`, `date`) and the headline count of the `selftest` summary use it.
+
 Small fonts are the point of a wall display (owner): the default is the smallest size that stays sharp on the
 panel (8x16 at 1080p; 8x14 or 6x12 for more detail on a large screen), and every display's font and size are
 chosen in the web interface (Displays page), with the resulting grid shown before saving. The installer puts
