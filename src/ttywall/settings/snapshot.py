@@ -61,13 +61,28 @@ def build_snapshot(store: Any) -> Config:
 
 def _refuse_clear_secrets(store: Any, plugins: Any) -> None:
     """A plugin's secret option given as a plain value would sit unencrypted in the
-    database, the history and the export: refused (3.4, 3.9)."""
+    database, the history and the export: refused (3.4, 3.9). The options are then
+    checked against the plugin's ``config_schema`` (the same check the runtime makes),
+    so a bad source is refused when it is saved, not when it starts. Unknown types
+    pass here; the runtime reports them on the source."""
+    import jsonschema
+
+    from ttywall.plugins.base import describe_invalid, validate_options
+
     for doc in plugins:
-        for name in store.plugin_secret_names(str(doc.get("type", ""))):
+        cls = store.plugin_class(str(doc.get("type", "")))
+        for name in (list(cls.secrets) if cls is not None else []):
             if name in doc:
                 raise ConfigError(
                     f"plugins/{doc.get('id')}: {name!r} is a secret and is never stored in clear: use "
                     f"'ttywall config secret set plugins/{doc.get('id')} {name}' or {name}_file / {name}_env")
+        if cls is None:
+            continue
+        try:
+            validate_options(cls, doc)
+        except jsonschema.ValidationError as e:
+            # the message may quote values (a secret typed into the wrong field): location and rule only
+            raise ConfigError(f"plugins/{doc.get('id')}: invalid option {describe_invalid(e)}") from None
 
 
 __all__ = ["ConfigError", "build_snapshot", "snapshot_data"]

@@ -20,19 +20,13 @@ from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severi
                                 TermProfile)
 
 # --- 1. what the instance may be configured with -------------------------------------------------------
-# This schema is also the web form. Do not declare id, type, interval, verify or ca_file: the runtime adds them.
+# This schema is also the web form. Do not declare the common options (id, type, interval, verify, ca_file,
+# fingerprint, timeout) or the secrets' api_key_file / api_key_env references: the runtime owns them and
+# removes them before this schema is applied.
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        # the runtime's own keys must be allowed because additionalProperties is false
-        "id": {"type": "string"},
-        "type": {"type": "string"},
-        "interval": {},
-        "verify": {"type": "boolean"},
-        "ca_file": {"type": "string"},
-        "api_key_file": {"type": "string"},  # bootstrap file only: a secret given as a file or variable
-        "api_key_env": {"type": "string"},
         "url": {"type": "string", "format": "uri", "title": "Service URL",
                 "description": "Base URL of exampled, e.g. https://exampled.example.com",
                 "x-ttywall": {"order": 1}},

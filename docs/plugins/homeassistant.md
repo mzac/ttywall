@@ -23,11 +23,13 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
   It never calls any other service.
 - Home Assistant has no practical per-entity read limits: the token can read **every** state. Treat it as sensitive;
   it lives encrypted in ttywall's settings (or in a mounted file) and is never logged or shown.
-- Home Assistant restricts the registry commands (`config/*_registry/list`, which carry labels and areas) to
-  administrators. With a non-admin user the plugin logs a warning and falls back to the entities listed in the
-  `entities` option (ids only, no globs, no labels, no areas). To use labels and areas, give the account the
-  administrator role; it cannot do more through this plugin, but the token then can in the hands of someone else.
-  Decide that trade-off deliberately. (Verify against your Home Assistant version.)
+- Use a **non-administrator** user (design 1.1). The registry list commands (`config/*_registry/list`, which carry
+  labels and areas) are, to our knowledge, readable by any authenticated user; the write commands next to them
+  are admin-only, and the plugin never sends those. This has not been checked against every Home Assistant
+  version (VERIFY on yours with the "Test" button: it reports "registries not readable by this user" when they
+  are refused). If they are refused, the plugin logs a warning and falls back to the ids listed in the `entities`
+  option (no globs, no labels, no areas). Do not make the account an administrator to work around it: the token
+  would then be an administrator's token.
 - Connection: `url` is the same address you open in a browser (`http://homeassistant.example.com:8123`); `ws://` is
   derived. Behind TLS with a private CA give `ca_file`; avoid `verify: false`.
 - As a Home Assistant app the plugin can later default to the Supervisor's token and URL; that wiring is the
@@ -63,7 +65,7 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | `severity.battery` | `ok` / `info` / `warn` / `crit` | `"info"` | **Battery low.** |
 | `severity.update` | `ok` / `info` / `warn` / `crit` | `"info"` | **Update available.** |
 
-`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`.
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
 Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
 

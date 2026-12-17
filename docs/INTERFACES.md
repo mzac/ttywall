@@ -319,9 +319,9 @@ class Scheduler:
   it has held a problem severity continuously that long; state kept in the
   RuleSet per `(source, key)`, reset when it goes ok or disappears). Pure
   apart from `for` state; returns a new Snapshot (items are frozen).
-- Scheduler per instance: validate the plugin entry against
-  `Plugin.config_schema` (jsonschema; on failure log, set source `failed` with
-  a short error, do not start). `store.register_source(id, interval,
+- Scheduler per instance: refuse a secret given in clear, then
+  `plugins.base.validate_options(cls, raw)` (on failure log, set source `failed` with
+  `describe_invalid(e)`: path + rule (+ unknown option names), never a value; do not start). `store.register_source(id, interval,
   widgets=plugin.widgets)`. Build a `Context` whose `publish` runs the rules
   then `store.publish`. Run `plugin.run(ctx)`; on `AuthError`: `store.set_source_status(id,
   AUTH_FAILED, last_error=str(e))` and **sleep 15 min** (no fast retry) before
@@ -337,9 +337,13 @@ class Scheduler:
 
 ## 10. Plugins (clock, selftest, ... other agents)
 
-- Subclass `plugins.base.Plugin`; set `name`, `config_schema` (JSON Schema for the
-  extra keys of the entry; `additionalProperties: false` recommended, allowing
-  `id`, `type`, `interval`), `secrets`, `default_interval`, `widgets`.
+- Subclass `plugins.base.Plugin`; set `name`, `config_schema` (JSON Schema of the plugin's
+  OWN options, `additionalProperties: false`), `secrets`, `default_interval`, `widgets`.
+- `plugins.base.RUNTIME_OPTIONS` (`id`, `type`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) are owned
+  by the runtime; `plugin_options(cls, raw)` removes them and the `<secret>_file`/`_env` (and `<option>_file`/`_env`)
+  references, `validate_options(cls, raw)` checks the runtime options and then `config_schema` on the rest. Used by
+  the scheduler and by the settings store on every write (`snapshot._refuse_clear_secrets`; unknown types pass
+  there and fail at start). `plugin-check` fails a schema that declares a runtime option or a secret reference.
 - Class names the registry expects (`BUILTIN_PLUGINS` in `plugins/base.py`):
   `clock.ClockPlugin`, `selftest.SelfTestPlugin`, `kubernetes.KubernetesPlugin`,
   `talos.TalosPlugin`, `icinga.IcingaPlugin`, `librenms.LibreNMSPlugin`,
@@ -379,7 +383,9 @@ class Scheduler:
 - Kubernetes keeps at most three watches (nodes, pods, deployments) because `ctx.http()` allows 4 connections; other
   kinds are listed every `poll_interval`. `ca_file` is passed to `ctx.http(ca_file=...)` (in-cluster CA, kubeconfig CA).
   Kubeconfig `certificate-authority-data` is written to a private temporary file for the run. `kubeconfig` parsing imports
-  PyYAML lazily (already a dependency).
+  PyYAML lazily (already a dependency); YAML errors are reported by line only (never quoting the file). A kind the API
+  server answers 404 for (group not served) is logged once, treated as empty and re-checked every `resync`.
+  `cron_period(schedule)` is the LONGEST gap between runs (weekday jobs: 3 days), `CRON_TZ=` ignored, cached.
 - Plugin documentation and tooling: `docs/plugins.md`, `docs/plugins/<name>.md` (option tables generated from
   `config_schema` by `scripts/plugin-check --write-docs`), `examples/plugin-template/`, `AGENTS.md`.
 - Test support: `tests/plugins/harness.py` (`Harness`, `check_golden`, `view_of`), fakes `tests/plugins/fakes/ha.py`
@@ -441,11 +447,14 @@ app.run(config, config_path, settings)
 .set_section(name, doc, *, actor) -> rev ; .delete_section(name, *, actor) -> rev
 
 # Objects (one row each, doc in the bootstrap file's shape): kinds plugins, pages, display_configs
-#   (display_configs = YAML "displays" with SSH keys; transitional, dropped at M8 for the `displays` table)
+#   (display_configs = YAML "displays": pages/rotate per display name; device identity and API key hashes live in
+#   the `displays` table since M8)
 .list_objects(kind, *, only_enabled=False) -> [ObjectRow(kind, id, doc, origin, enabled, position, .locked)]
 .get_object(kind, id) -> ObjectRow | None
 .put_object(kind, id, doc, *, enabled=True, actor) -> rev ; .delete_object(kind, id, *, actor) -> rev
 .validate_section(name, doc) / .validate_object(kind, id, doc)   # static, for form pre-checks (raise ConfigError)
+.plugin_class(type) -> class | None; .plugin_secret_names(type)   # registry: use_plugin_registry(), else built-ins + entry points
+# plugin objects: a known type's options are validated against its config_schema on every write (validate_options)
 
 # Every write: validate -> (in ONE write transaction) lock check -> write -> whole-configuration check
 # (build_snapshot) -> revision + history -> commit -> on_change. Errors: ConfigError (invalid; nothing written),
@@ -473,8 +482,8 @@ app.run(config, config_path, settings)
 # Runtime state (was state.json): Store(runtime=settings) calls these on every ack/mute/display change.
 .runtime_read() -> dict | None ; .runtime_write(dict) ; .import_state_json(path) -> bool   # once; -> *.imported
 
-# Raw access for M7/M8 tables (created by migration 1, unused so far):
-#   users, identities, sessions, api_tokens, viewer_keys, displays, pairing (see settings/db.py for columns)
+# Raw access for the M7/M8 tables (created by migration 1): users, identities, sessions, api_tokens (web/auth.py),
+#   viewer_keys, displays, pairing (transport/pairing.py, displayws.py); columns in settings/db.py
 .db.query(sql, params) / .db.one(...) / .db.execute(...)   # thread-safe (one connection behind an RLock)
 .db.transaction()   # BEGIN IMMEDIATE, re-entrant;  .db.read(): consistent multi-query read
 # Threading: every call is short and synchronous. Calling from the event loop is acceptable for single small
@@ -489,7 +498,7 @@ process_settings(bootstrap_data, config_path, env=None, data_dir_flag=None) -> P
     data_dir,            # --data-dir, $TTYWALL_DATA_DIR, dir of server.state_file, /data if writable, else None (memory)
     config_path, server, # the file's server: block (+ TTYWALL_HTTP_LISTEN)
     plugin_dirs,         # plugin_dirs: + $TTYWALL_PLUGIN_DIRS
-    readonly,            # $TTYWALL_CONFIG_READONLY (to be enforced by the web interface, M7)
+    readonly,            # $TTYWALL_CONFIG_READONLY (shown by the web interface; write enforcement comes with the M10 forms)
     legacy_state_file,   # server.state_file (imported once)
     https_listen,        # $TTYWALL_HTTPS_LISTEN else server.https.listen; None = unset, "" = disabled   (M8)
     tls_cert_file, tls_key_file,   # $TTYWALL_TLS_CERT_FILE / _KEY_FILE                                     (M8)

@@ -26,6 +26,7 @@ from fake_server import FakeExampled  # noqa: E402
 from ttywall.core.httpclient import HttpSessions  # noqa: E402
 from ttywall.core.state import SourceState, SourceStatus, SourceView  # noqa: E402
 from ttywall.plugin_api import AuthError, Canvas, Context, Severity  # noqa: E402
+from ttywall.plugins.base import validate_options  # noqa: E402  (test only: what the runtime applies)
 from ttywall.render.cells import Grid  # noqa: E402
 from ttywall.render.term import LINUX, XTERM  # noqa: E402
 
@@ -59,13 +60,17 @@ async def poll(server, **config):
 
 
 def test_schema_is_valid_and_strict():
+    # validate_options is what the runtime applies: the common options (id, type, interval, verify, ...) and
+    # the api_key_file / api_key_env references are removed, the rest must match config_schema
     jsonschema.Draft202012Validator.check_schema(ExamplePlugin.config_schema)
-    jsonschema.validate({"id": "a", "type": "example", "url": "https://x.example.com"}, ExamplePlugin.config_schema)
+    validate_options(ExamplePlugin, {"id": "a", "type": "example", "interval": 30, "verify": True,
+                                     "api_key_file": "/run/secrets/exampled", "url": "https://x.example.com"})
     for bad in ({"id": "a", "type": "example"},  # url required
                 {"id": "a", "type": "example", "url": "https://x", "api_key": "clear text secret"},
-                {"id": "a", "type": "example", "url": "https://x", "severity": {"down": "boom"}}):
+                {"id": "a", "type": "example", "url": "https://x", "severity": {"down": "boom"}},
+                {"id": "a", "type": "example", "url": "https://x", "verify": "no"}):
         with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(bad, ExamplePlugin.config_schema)
+            validate_options(ExamplePlugin, bad)
     assert ExamplePlugin.api == 1 and ExamplePlugin.secrets == {"api_key": "API key of a read-only exampled user"}
 
 

@@ -109,7 +109,8 @@ async def test_scheduler_refuses_clear_secret_without_echoing_it():
 
 def test_yaml_types_do_not_cause_phantom_revisions(tmp_path):
     st = open_store(tmp_path)
-    doc = {"plugins": [{"id": "c", "type": "clock", "since": datetime.date(2026, 1, 2), "n": (1, 2)}]}
+    # a type this store does not know (a plugin directory not loaded here): its options are checked when it runs
+    doc = {"plugins": [{"id": "c", "type": "custom", "since": datetime.date(2026, 1, 2), "n": (1, 2)}]}
     assert st.import_bootstrap(doc).changed
     rev = st.revision
     st.close()

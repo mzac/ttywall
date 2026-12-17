@@ -11,6 +11,7 @@ configurable) is never a problem: its problems are shown as ``info`` ("maintenan
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import re
@@ -128,7 +129,15 @@ _ALIASES = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1
             "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@hourly": "0 * * * *"}
 
 
+_NAMES = {n: i for i, n in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"))}
+_MONTHS = {n: i + 1 for i, n in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
+                                           "NOV", "DEC"))}
+
+
 def _field(spec: str, lo: int, hi: int) -> set[int]:
+    names = _MONTHS if (lo, hi) == (1, 12) else _NAMES if (lo, hi) == (0, 7) else {}
+    for n, v in names.items():  # MON-FRI, JAN,JUL (cron accepts names in these two fields)
+        spec = re.sub(rf"(?i)\b{n}\b", str(v), spec)
     out: set[int] = set()
     for part in spec.split(","):
         step = 1
@@ -146,10 +155,15 @@ def _field(spec: str, lo: int, hi: int) -> set[int]:
     return {v for v in out if lo <= v <= hi}
 
 
+@functools.lru_cache(maxsize=512)
 def cron_period(schedule: str) -> float | None:
-    """Seconds between two consecutive runs of a 5-field cron schedule (None when it cannot be told).
-    Time zones do not matter for a period; a month/weekday-restricted schedule uses its next two runs."""
-    sched = _ALIASES.get(schedule.strip(), schedule.strip())
+    """The LONGEST gap in seconds between two consecutive runs of a 5-field cron schedule (None when it
+    cannot be told or runs less than twice in four years). The longest gap, not the first: a weekday job
+    ("0 3 * * 1-5") is 3 days apart over a weekend, and "no success within 2 periods" must not fire every
+    Monday. Time zones do not matter for a gap. Day by day over four years (one of them a leap year);
+    cached, because problems are re-evaluated up to four times a second on the event loop."""
+    sched = re.sub(r"^\s*(CRON_)?TZ=\S+\s+", "", schedule)  # a time zone does not change the gaps
+    sched = _ALIASES.get(sched.strip(), sched.strip())
     f = sched.split()
     if len(f) != 5:
         return None
@@ -158,18 +172,33 @@ def cron_period(schedule: str) -> float | None:
                                       _field(f[3], 1, 12), {d % 7 for d in _field(f[4], 0, 7)})
     except ValueError:
         return None
-    t = datetime(2001, 1, 1, tzinfo=timezone.utc)  # fixed reference: the period is what matters
-    hits: list[datetime] = []
-    for _ in range(60 * 24 * 400):
-        if (t.minute in mins and t.hour in hours and t.month in mon
-                and ((t.day in dom) if f[2] not in ("*", "?") and f[4] in ("*", "?") else
-                     (t.isoweekday() % 7 in dow) if f[4] not in ("*", "?") and f[2] in ("*", "?") else
-                     (t.day in dom or t.isoweekday() % 7 in dow) if f[2] not in ("*", "?") else True)):
-            hits.append(t)
-            if len(hits) == 2:
-                return (hits[1] - hits[0]).total_seconds()
-        t += timedelta(minutes=1)
-    return None
+    times = sorted(h * 60 + m for h in hours for m in mins)  # minutes of the day
+    if not times or not dom or not mon or not dow:
+        return None
+    dom_any, dow_any = f[2].startswith(("*", "?")), f[4].startswith(("*", "?"))
+
+    def runs_on(d: datetime) -> bool:
+        if d.month not in mon:
+            return False
+        if dom_any and dow_any:
+            return True
+        if dow_any:
+            return d.day in dom
+        if dom_any:
+            return d.isoweekday() % 7 in dow
+        return d.day in dom or d.isoweekday() % 7 in dow  # both restricted: cron runs on either
+
+    gap = max((b - a for a, b in zip(times, times[1:])), default=0)  # within one day
+    day0 = datetime(2001, 1, 1, tzinfo=timezone.utc)
+    prev: int | None = None
+    count = 0
+    for i in range(4 * 365 + 2):  # 2001-01-01 .. 2005-01-01 (2004 is a leap year)
+        if runs_on(day0 + timedelta(days=i)):
+            count += len(times)
+            if prev is not None:
+                gap = max(gap, (i - prev) * 1440 + times[0] - times[-1])
+            prev = i
+    return gap * 60.0 if count >= 2 and gap > 0 else None
 
 
 # ---- connection details --------------------------------------------------------------------------
@@ -190,7 +219,15 @@ def load_kubeconfig(path: str, context: str | None, tmpdir: list[str]) -> Endpoi
     import yaml  # PyYAML is already a ttywall dependency; imported lazily (kubeconfig is YAML)
 
     base_dir = Path(path).parent
-    cfg = yaml.safe_load(Path(path).read_text()) or {}
+    try:
+        cfg = yaml.safe_load(Path(path).read_text()) or {}
+    except yaml.YAMLError as e:  # its message quotes the offending line: never let file content reach a log
+        mark = getattr(e, "problem_mark", None)
+        raise ValueError(f"kubeconfig is not valid YAML (line {mark.line + 1 if mark else '?'})") from None
+    except UnicodeDecodeError:
+        raise ValueError("kubeconfig is not a text file") from None
+    if not isinstance(cfg, dict):
+        raise ValueError("kubeconfig is not a kubeconfig (no mapping at the top)")
 
     def named(section: str, name: str) -> dict[str, Any]:
         for e in cfg.get(section) or []:
@@ -251,6 +288,7 @@ class _Informer:
         self.connected = False
         self.down_since: float | None = None
         self.rv = ""
+        self.missing = False  # the API server does not serve this kind (404)
         self.watch_timeout = int(ctx.config.get("watch_timeout", 300))
 
     def _params(self, **extra: Any) -> dict[str, str]:
@@ -339,6 +377,22 @@ class _Informer:
                 await self._list(session)
             except asyncio.CancelledError:
                 raise
+            except _ApiError as e:
+                if e.status != 404:
+                    self._failed(e)
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, 30.0)
+                    continue
+                # the API group is not served by this cluster (an old policy/v1, a trimmed distribution):
+                # nothing of that kind to show, and no reason to fail the whole source over it
+                if not self.missing:
+                    self.ctx.logger.warning("%s: not served by this API server (HTTP 404); ignored", self.kind)
+                self.missing = True
+                self.cache.clear()
+                self._up()
+                self.synced.set()
+                await asyncio.sleep(resync)
+                continue
             except Exception as e:  # noqa: BLE001
                 self._failed(e)
                 await asyncio.sleep(backoff)
@@ -346,6 +400,7 @@ class _Informer:
                 continue
             self._up()
             self.synced.set()
+            self.missing = False
             backoff = 0.25
             if not self.watch:
                 await asyncio.sleep(poll)
@@ -393,13 +448,6 @@ class KubernetesPlugin(Plugin):
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "id": {"type": "string"},
-            "type": {"type": "string"},
-            "interval": {},
-            "verify": {"type": "boolean"},
-            "ca_file": {"type": "string"},
-            "token_file": {"type": "string"},
-            "token_env": {"type": "string"},
             "kubeconfig": {"type": "string", "title": "Kubeconfig file",
                            "description": "Path of a kubeconfig whose user has a token (outside a cluster)",
                            "x-ttywall": {"order": 1, "group": "Connection"}},
@@ -467,7 +515,21 @@ class KubernetesPlugin(Plugin):
         return Endpoint(f"https://{host}:{port}", lambda: _read(f"{SA_DIR}/token"),
                         cfg.get("ca_file") or (f"{SA_DIR}/ca.crt" if Path(SA_DIR, "ca.crt").exists() else None))
 
+    def _cleanup(self) -> None:
+        """Remove the private copies of an embedded kubeconfig CA."""
+        for d in self._tmp:
+            for f in Path(d).glob("*"):
+                f.unlink(missing_ok=True)
+            Path(d).rmdir()
+        self._tmp.clear()
+
     async def test(self, ctx: Context) -> str:
+        try:
+            return await self._test(ctx)
+        finally:
+            self._cleanup()
+
+    async def _test(self, ctx: Context) -> str:
         ep = self._endpoint(ctx)
         session = ctx.http(**({"ca_file": ep.ca_file} if ep.ca_file else {}))
         async with session.get(ep.base + "/version", headers={"Authorization": f"Bearer {ep.token()}"}) as r:
@@ -486,25 +548,22 @@ class KubernetesPlugin(Plugin):
         self.annotation = str(ctx.config.get("maintenance_annotation") or "ttywall/maintenance")
         self.dirty = asyncio.Event()
         self._first = {}
-        ep = self._endpoint(ctx)
-        namespaces = list(ctx.config.get("namespaces") or [])
-        kinds = [k for k in KINDS if k != "events" or ctx.config.get("events", True)]
-        wanted: list[tuple[str, str | None]] = []
-        for k in kinds:
-            wanted += [(k, ns) for ns in namespaces] if KINDS[k][1] and namespaces else [(k, None)]
-        inf = [_Informer(self, ctx, ep, k, ns, watch=i < WATCH_BUDGET) for i, (k, ns) in enumerate(wanted)]
-        tasks = [asyncio.create_task(i.run(), name=f"k8s:{i.kind}") for i in inf]
+        tasks: list[asyncio.Task] = []
         try:
+            ep = self._endpoint(ctx)
+            namespaces = list(ctx.config.get("namespaces") or [])
+            kinds = [k for k in KINDS if k != "events" or ctx.config.get("events", True)]
+            wanted: list[tuple[str, str | None]] = []
+            for k in kinds:
+                wanted += [(k, ns) for ns in namespaces] if KINDS[k][1] and namespaces else [(k, None)]
+            inf = [_Informer(self, ctx, ep, k, ns, watch=i < WATCH_BUDGET) for i, (k, ns) in enumerate(wanted)]
+            tasks = [asyncio.create_task(i.run(), name=f"k8s:{i.kind}") for i in inf]
             await self._loop(ctx, inf, tasks)
         finally:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            for d in self._tmp:
-                for f in Path(d).glob("*"):
-                    f.unlink(missing_ok=True)
-                Path(d).rmdir()
-            self._tmp.clear()
+            self._cleanup()
 
     async def _loop(self, ctx: Context, inf: list[_Informer], tasks: list[asyncio.Task]) -> None:
         tick = max(0.2, min(ctx.interval / 3, 5.0))

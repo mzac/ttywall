@@ -499,6 +499,9 @@ def state_label(problems: Sequence[Problem], view: SourceView) -> tuple[str, int
     if st.state is SourceState.AUTH_FAILED:
         return "AUTH FAILED", C_RED
     if st.state is SourceState.FAILED:
+        # the source is unreachable: the box keeps its last data, so say how old it is (1.2 "staleness")
+        if st.last_ok is not None and view.now - st.last_ok >= 60:
+            return f"FAILED {int((view.now - st.last_ok) // 60)} min", C_RED
         return "FAILED", C_RED
     if st.state is SourceState.STALE:
         if st.last_ok is None:

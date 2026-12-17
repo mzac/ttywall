@@ -18,7 +18,7 @@ None: this plugin reads nothing from outside ttywall.
 | `loop` | any |  |  |
 | `stale` | list of groups |  |  |
 
-`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`.
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

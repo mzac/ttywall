@@ -45,6 +45,55 @@ BUILTIN_PLUGINS: dict[str, str] = {
 log = logging.getLogger(__name__)
 
 
+RUNTIME_OPTIONS: dict[str, dict[str, Any]] = {
+    "id": {"type": "string"},
+    "type": {"type": "string"},
+    "interval": {},  # a duration; checked by the configuration schema and parse_duration
+    "verify": {"type": "boolean"},
+    "ca_file": {"type": "string"},
+    "fingerprint": {"type": "string"},
+    "timeout": {"type": "number", "exclusiveMinimum": 0},
+}
+"""Options every instance has, owned by the runtime (``ctx.http`` reads the TLS and timeout ones).
+A plugin's ``config_schema`` never declares them: they are removed before it is applied."""
+
+_RUNTIME_SCHEMA = {"type": "object", "properties": RUNTIME_OPTIONS}
+
+
+def plugin_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of an instance's configuration that ``cls.config_schema`` describes: ``raw``
+    without the runtime options and without the ``<name>_file`` / ``<name>_env`` references of
+    its secrets (and of its own options, which ``ctx.value`` resolves)."""
+    names = set(cls.secrets) | set((cls.config_schema or {}).get("properties") or {})
+    refs = {f"{n}{s}" for n in names for s in ("_file", "_env")}
+    declared = set((cls.config_schema or {}).get("properties") or {})
+    return {k: v for k, v in raw.items() if k not in RUNTIME_OPTIONS and (k not in refs or k in declared)}
+
+
+def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
+    """Validate an instance's configuration: the runtime options, then ``cls.config_schema``
+    on what is left (:func:`plugin_options`). Raises ``jsonschema.ValidationError``; its
+    message may quote values, so callers report only its path and validator."""
+    import jsonschema
+
+    jsonschema.validate(dict(raw), _RUNTIME_SCHEMA)
+    jsonschema.validate(plugin_options(cls, raw), cls.config_schema)
+
+
+def describe_invalid(e: Any) -> str:
+    """A ``jsonschema.ValidationError`` as "at <path> (<rule>)" without quoting any value
+    (a secret typed into the wrong field must not reach a log or an API answer). For an
+    unknown option the option's name is given: names are never secret."""
+    where = ".".join(str(p) for p in e.absolute_path) or "(entry)"
+    extra = ""
+    if e.validator == "additionalProperties" and isinstance(e.instance, Mapping):
+        known = set((e.schema.get("properties") or {}) if isinstance(e.schema, Mapping) else ())
+        names = sorted(str(k) for k in e.instance if k not in known)
+        if names:
+            extra = ": unknown option " + ", ".join(repr(n[:40]) for n in names[:5])
+    return f"at {where} ({e.validator}{extra})"
+
+
 class AuthError(Exception):
     """Raise from a plugin when credentials are rejected. The source becomes
     ``auth_failed`` and is NOT retried quickly (avoids account lock-outs).

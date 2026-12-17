@@ -216,7 +216,7 @@ class SelfTestPlugin(Plugin):
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "properties": {"id": {"type": "string"}, "type": {"type": "string"}, "interval": {}, **SCENARIO_PROPS},
+        "properties": dict(SCENARIO_PROPS),
     }
     widgets = {"summary": SummaryWidget, "items": ItemsWidget}
 

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import jsonschema
 import pytest
 
+from ttywall.plugins.base import validate_options
 from ttywall.core.severity import Severity
 from ttywall.core.state import Snapshot, SourceState, SourceStatus, SourceView
 from ttywall.plugins.base import AuthError, Context, load_registry
@@ -43,14 +44,14 @@ def test_registry_finds_both():
 
 
 def test_schemas_accept_minimal_entries():
-    jsonschema.validate({"id": "c", "type": "clock", "interval": "1s"}, ClockPlugin.config_schema)
-    jsonschema.validate({"id": "s", "type": "selftest"}, SelfTestPlugin.config_schema)
+    validate_options(ClockPlugin, {"id": "c", "type": "clock", "interval": "1s"})
+    validate_options(SelfTestPlugin, {"id": "s", "type": "selftest"})
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"id": "s", "type": "selftest", "bogus": 1}, SelfTestPlugin.config_schema)
+        validate_options(SelfTestPlugin, {"id": "s", "type": "selftest", "bogus": 1})
 
 
 def test_demo_scenario_validates():
-    jsonschema.validate({"id": "s", "type": "selftest", **DEMO_SCENARIO}, SelfTestPlugin.config_schema)
+    validate_options(SelfTestPlugin, {"id": "s", "type": "selftest", **DEMO_SCENARIO})
 
 
 # ---- clock ---------------------------------------------------------------------

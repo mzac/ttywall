@@ -93,7 +93,7 @@ async def test_throttle_grows_without_waiting_and_is_per_address(env):
     # a different user name from the same address is not blocked by that (address limit is higher)
     r = await c.post("/api/v1/auth/login", json={"username": "admin", "password": PRESET})
     assert r.status == 200
-    assert env.auth.throttle.retry_after("nobody", "9.9.9.9") > 0  # still delayed for that name
+    assert env.auth.throttle.retry_after("nobody", "203.0.113.9") > 0  # still delayed for that name
 
 
 async def test_forged_forwarded_for_is_ignored_from_untrusted_peer(env):

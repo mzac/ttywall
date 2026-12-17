@@ -39,10 +39,10 @@ plugins:
     ca_file: /secrets/icinga/ca.crt
   - id: ha
     type: homeassistant
-    url: wss://ha.example.com/api/websocket
+    url: https://ha.example.com                        # the WebSocket address is derived from it
     token_file: /secrets/ha/token
-    label: ttywall
-    thresholds: {sensor.freezer_temperature: {crit_above: -12}}
+    alert_label: ttywall-alert                         # entities with this Home Assistant label are problems
+    thresholds: ["sensor.freezer_temperature > -12 crit"]
 
 rules:
   - {match: {source: k8s, key: "pod/ci/*"}, action: ignore}

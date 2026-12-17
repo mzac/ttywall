@@ -13,6 +13,7 @@ import pytest
 
 from tests.plugins.fakes.k8s import FakeK8s
 from tests.plugins.harness import T0, Harness, check_golden, view_of
+from ttywall.plugins.base import validate_options
 from ttywall.config import PluginConfig
 from ttywall.core.httpclient import HttpSessions
 from ttywall.core.rules import RuleSet
@@ -74,16 +75,22 @@ def test_cron_period():
     assert cron_period("*/5 * * * *") == 300
     assert cron_period("@hourly") == 3600
     assert cron_period("0 3 * * 1") == 7 * 86400
-    assert cron_period("15 2 1 * *") in (28 * 86400, 29 * 86400, 30 * 86400, 31 * 86400)
+    assert cron_period("15 2 1 * *") == 31 * 86400  # the longest gap between two runs
+    assert cron_period("0 3 * * 1-5") == cron_period("0 3 * * MON-FRI") == 3 * 86400  # over the weekend
+    assert cron_period("0 9,17 * * *") == 16 * 3600
+    assert cron_period("0 0 1 JAN,JUL *") == 184 * 86400
+    assert cron_period("@yearly") == 366 * 86400 and cron_period("0 0 29 2 *") is None
+    assert cron_period("*/0 * * * *") is None
+    assert cron_period("CRON_TZ=Etc/UTC 0 3 * * *") == 86400
     assert cron_period("nonsense") is None and cron_period("99 * * * *") is None
 
 
 def test_schema_and_registration():
     assert "kubernetes" in load_registry().names()
     jsonschema.Draft202012Validator.check_schema(KubernetesPlugin.config_schema)
-    jsonschema.validate({"id": "k", "type": "kubernetes"}, KubernetesPlugin.config_schema)
+    validate_options(KubernetesPlugin, {"id": "k", "type": "kubernetes"})
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"id": "k", "type": "kubernetes", "token": "clear"}, KubernetesPlugin.config_schema)
+        validate_options(KubernetesPlugin, {"id": "k", "type": "kubernetes", "token": "clear"})
     assert set(KubernetesPlugin.widgets) == {"nodes", "workloads", "summary", "problems"}
     assert set(KubernetesPlugin.secrets) == {"token"}
 
@@ -368,6 +375,21 @@ async def test_malformed_answer_is_a_failure_not_an_empty_cluster(k8s):
     assert not h.snaps  # nothing invented
 
 
+async def test_kind_not_served_is_ignored_not_a_failure(k8s, caplog):
+    # an API group the cluster does not serve (404) must not fail the source over and over
+    k8s.not_served.add("pdbs")
+    h = mk(k8s, interval=0.6)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "nodes/total" in h.last.facts)
+        await asyncio.sleep(2.0)  # > grace: an informer counted as down would raise by now
+        assert not h.task.done()
+        assert h.last.facts["nodes/total"] == 3
+        assert "pdbs: not served" in caplog.text
+    finally:
+        await h.stop()
+
+
 async def test_forbidden_resource_names_the_role(k8s):
     k8s.forbidden.add("jobs")
     h = mk(k8s)
@@ -492,6 +514,18 @@ contexts: [{name: c, context: {cluster: c, user: u}}]
 """)
     with pytest.raises(ValueError, match="token"):
         K.load_kubeconfig(str(kc), None, [])
+
+
+def test_kubeconfig_errors_never_quote_the_file(dev_tmp):
+    # a path set in the web interface can point at any file the server can read: an error must not quote it
+    bad = dev_tmp / "notyaml"
+    bad.write_text('users: [{name: u, user: {token: "synthetic-leak-9999"}}]\n  oops: [\n\tsynthetic-leak-9999\n')
+    for content in (None, "just-a-string-synthetic-leak-9999\n"):
+        if content is not None:
+            bad.write_text(content)
+        with pytest.raises(ValueError) as e:
+            K.load_kubeconfig(str(bad), None, [])
+        assert "synthetic-leak-9999" not in str(e.value) and "kubeconfig" in str(e.value)
 
 
 def test_in_cluster_endpoint_rereads_rotating_token(dev_tmp, monkeypatch):

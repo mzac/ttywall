@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ttywall.core.severity import Severity
-from ttywall.core.state import Item, Snapshot, Store
+from ttywall.core.state import SourceState, Item, Snapshot, Store
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas, Grid
 from ttywall.render.term import ASCII_GLYPHS, LINUX_GLYPHS, UNICODE_GLYPHS
@@ -148,4 +148,10 @@ def test_state_label(clock):
     clock.advance(200)
     s.tick()
     assert W.state_label(s.problems(), s.view("a"))[0].startswith("STALE 3")
+    # an unreachable source (plugin raised) keeps its data on screen: the box says how old it is
+    s.set_source_status("a", SourceState.FAILED, last_error="unreachable")
+    assert W.state_label(s.problems(), s.view("a"))[0] == "FAILED 3 min"
+    s.register_source("b", 10)
+    s.set_source_status("b", SourceState.FAILED, last_error="unreachable")
+    assert W.state_label([], s.view("b"))[0] == "FAILED"  # never had data
     assert W.fmt_age(59) == "59s" and W.fmt_age(7300) == "2h" and W.fmt_age(None) == "-"

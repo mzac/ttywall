@@ -14,13 +14,22 @@ case "$cmd" in
   up)           docker compose up -d ;;
   down)         docker compose down ;;
   logs)         docker compose logs -f ttywall ;;
-  view)         # the display stream on this terminal (client --view); q or Ctrl-C quits. Local server: scripts/dev.sh run
-    DATA=${DATA:-.dev/data}; VIEW=.dev/view; mkdir -p "$VIEW"
-    URL=${URL:-https://127.0.0.1:18443}
+  view)         # the display stream on this terminal (client --view); q or Ctrl-C quits.
+    # Local server (scripts/dev.sh run): scripts/dev.sh view. Compose stack: COMPOSE=1 scripts/dev.sh view
+    # (URL defaults to the compose display port; set URL=https://127.0.0.1:PORT if you publish another one).
+    if [ -n "${COMPOSE:-}" ]; then
+      VIEW=.dev/view-compose; URL=${URL:-https://127.0.0.1:18443}
+      cfg() { docker compose exec -T -u ttywall ttywall python -m ttywall config "$@" 2>/dev/null; }
+    else
+      DATA=${DATA:-.dev/data}; VIEW=.dev/view; URL=${URL:-https://127.0.0.1:18443}
+      cfg() { $PY -m ttywall config --data-dir "$DATA" "$@"; }
+    fi
+    mkdir -p "$VIEW"
     if [ ! -f "$VIEW/credentials.json" ]; then
-      [ -d "$DATA" ] || { echo "no $DATA: start the local server first (scripts/dev.sh run)"; exit 1; }
-      $PY -m ttywall config --data-dir "$DATA" display delete view >/dev/null 2>&1 || true
-      $PY -m ttywall config --data-dir "$DATA" display add view | sed -n 's/.*\(ttw_[A-Za-z0-9_-]*\).*/\1/p' | head -n1 > "$VIEW/key"
+      if [ -z "${COMPOSE:-}" ] && [ ! -d "$DATA" ]; then echo "no $DATA: start the local server first (scripts/dev.sh run)"; exit 1; fi
+      cfg display delete view >/dev/null 2>&1 || true
+      (umask 077; cfg display add view | sed -n 's/.*\(ttw_[A-Za-z0-9_-]*\).*/\1/p' | head -n1 > "$VIEW/key")
+      [ -s "$VIEW/key" ] || { rm -f "$VIEW/key"; echo "could not make a display key (is the server's data dir reachable?)"; exit 1; }
       chmod 0600 "$VIEW/key"
       python3 client/ttywall-tty --state-dir "$VIEW" --server "$URL" --store-key "$VIEW/key"
       rm -f "$VIEW/key"

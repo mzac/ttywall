@@ -63,6 +63,7 @@ by a check where one is possible.
 | Secrets only through `ctx.secret()`; never in logs, exceptions, facts, item text, fixtures or docs. | The secret-leak test plants a marker and searches logs and snapshots |
 | Import only `ttywall.plugin_api`, the standard library and `aiohttp`. No new dependency without asking. | `plugin-check` import scan; `pyproject.toml` review |
 | Network only through `ctx.http()`: no own sessions, no blocking calls, no threads, no subprocess. | `plugin-check` static scan |
+| `config_schema` describes only the plugin's own options (`additionalProperties: false`, a title or description on each); never the common options (`id`, `type`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) or `<secret>_file`/`_env`, which the runtime owns. | `plugin-check` 1a/1b; the store and the scheduler validate every source against it |
 | No real host names, addresses or domains; fixtures are synthetic or scrubbed. | Review; the public-repo rules above |
 | Staleness over invention: when the source cannot be read, raise (`AuthError` for rejected credentials); never publish made-up or cached-as-fresh data. | Tests: unreachable, wrong credentials, malformed answer |
 | Widgets render from 40x8, use ASCII-safe glyphs from `caps.glyphs`, draw no borders, do no I/O. | Golden frames at 40x8 and 80x24, `linux` and `xterm` |

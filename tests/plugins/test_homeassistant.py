@@ -11,6 +11,7 @@ import pytest
 
 from tests.plugins.fakes.ha import FakeHA
 from tests.plugins.harness import T0, Harness, check_golden, view_of
+from ttywall.plugins.base import validate_options
 from ttywall.config import PluginConfig
 from ttywall.core.rules import RuleSet
 from ttywall.core.scheduler import Scheduler
@@ -73,12 +74,13 @@ def test_registered_and_schema():
     assert "homeassistant" in load_registry().names()
     s = HomeAssistantPlugin.config_schema
     jsonschema.Draft202012Validator.check_schema(s)
-    jsonschema.validate({"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"}, s)
+    validate_options(HomeAssistantPlugin, {"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123",
+                                           "interval": 30, "verify": True, "token_file": "/run/secrets/ha"})
     for bad in ({"id": "ha", "type": "homeassistant"},
                 {"id": "ha", "type": "homeassistant", "url": "http://x", "token": "clear"},
                 {"id": "ha", "type": "homeassistant", "url": "http://x", "severity": {"battery": "bogus"}}):
         with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(bad, s)
+            validate_options(HomeAssistantPlugin, bad)
     assert set(HomeAssistantPlugin.secrets) == {"token"}
     assert set(HomeAssistantPlugin.widgets) == {"entities", "tiles", "climate", "weather", "energy", "presence",
                                                 "updates", "problems"}
@@ -375,3 +377,21 @@ def test_widgets_survive_empty_and_stale_views():
             from tests.plugins.harness import render
             from ttywall.render.term import LINUX
             render(factory({}), view_of(Snapshot(), state=SourceState.STALE, age=500), w, h, LINUX)
+
+
+async def test_source_text_with_escape_sequences_is_shown_literally(ha):
+    # entity names and states are untrusted text: no ESC, BEL or other control byte may reach a grid cell
+    await ha.set_state("sensor.rack_temperature", "\x1b[2J\x07", {"friendly_name": "Rack\x1b]0;pwned\x07 \x1b[31m"})
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "\x1b" in str(h.last.facts.get("entity/sensor.rack_temperature/name", "")))
+        snap = h.last
+    finally:
+        await h.stop()
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX, XTERM
+    for name, factory in HomeAssistantPlugin.widgets.items():
+        for prof in (LINUX, XTERM):
+            out = render(factory({}), view_of(snap), 80, 24, prof)
+            assert not any(ord(c) < 32 and c != "\n" or 0x7f <= ord(c) < 0xa0 for c in out), name

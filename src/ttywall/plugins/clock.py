@@ -66,10 +66,8 @@ class ClockPlugin(Plugin):
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "id": {"type": "string"},
-            "type": {"type": "string"},
-            "interval": {},
-            "timezone": {"type": "string", "minLength": 1},
+            "timezone": {"type": "string", "minLength": 1, "title": "Time zone",
+                         "description": "IANA name, e.g. Europe/Berlin (default UTC)"},
         },
     }
     widgets = {"clock": ClockWidget}

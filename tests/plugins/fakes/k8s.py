@@ -32,6 +32,7 @@ class FakeK8s:
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.violations: list[str] = []
         self.forbidden: set[str] = set()
+        self.not_served: set[str] = set()  # kinds whose API group this "cluster" does not serve (404)
         self.status_override: int | None = None
         self.garbage_lists = False  # answer lists with HTML instead of JSON
         self.gone_kinds: set[str] = set()  # the next watch of these kinds answers HTTP 410
@@ -132,6 +133,8 @@ class FakeK8s:
         if hit is None:
             return web.json_response({"kind": "Status", "code": 404}, status=404)
         kind, ns = hit
+        if kind in self.not_served:
+            return web.json_response({"kind": "Status", "code": 404, "reason": "NotFound"}, status=404)
         if kind in self.forbidden:
             return web.json_response({"kind": "Status", "code": 403, "reason": "Forbidden"}, status=403)
         q = request.query

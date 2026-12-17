@@ -47,15 +47,18 @@ def test_check_fails_on_a_bad_plugin(dev_tmp):
     bad = dev_tmp / "bad.py"
     bad.write_text('''
 import threading
+import yaml
 from ttywall.plugin_api import Plugin, Snapshot
 from ttywall.core.state import Store
+from ttywall.plugins._common import draw_table
 
 
 class Bad(Plugin):
     name = "bad"
     title = "Bad"
     api = 1
-    config_schema = {"type": "object", "properties": {"token": {"type": "string"}}}
+    config_schema = {"type": "object", "properties": {"token": {"type": "string"}, "interval": {},
+                                                      "token_file": {"type": "string"}}}
     secrets = {"token": "x"}
 
     async def poll(self, ctx):
@@ -67,10 +70,20 @@ class Bad(Plugin):
     r = run("bad", "--file", str(bad), "--no-tests", "--tests", str(dev_tmp))
     assert r.returncode == 1
     for needle in ("additionalProperties", "secrets ['token']", "own ClientSession", "write call", "threading",
-                   "ttywall.core.state", "golden"):
+                   "ttywall.core.state", "golden", "imports yaml", "imports ttywall.plugins._common",
+                   "declares ['interval', 'token_file']"):
         assert needle in r.stdout, needle
 
 
 def test_unknown_plugin_is_an_error():
     r = run("nonesuch", "--no-tests")
     assert r.returncode != 0 and "not found" in (r.stdout + r.stderr)
+
+
+def test_check_and_runtime_agree_on_the_common_options():
+    import runpy
+
+    from ttywall.plugins.base import RUNTIME_OPTIONS
+
+    ns = runpy.run_path(str(CHECK), run_name="plugin_check_module")
+    assert tuple(ns["RUNTIME_KEYS"]) == tuple(RUNTIME_OPTIONS)

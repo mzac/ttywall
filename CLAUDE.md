@@ -18,8 +18,10 @@ probes/metrics/state, container, compose, Helm chart), configured by one YAML fi
 (`transport/pairing.py`, `displayws.py`, `web/api_displays.py`), the new stdlib-only client `client/ttywall-tty` (wire v2), the
 generated installer (`client/install/install.sh.in`, `web/clientpack.py`, `scripts/build-installer.py`); SSH framed mode is gone and the pty viewer is
 optional/off by default. Not built yet: web configuration forms (M10), text mirror/dashboards/schedules (M10, M11), Home Assistant
-app mode, backups, dashboards/themes/fonts/schedules, the other source plugins (S2/S3). Built (S1): the `homeassistant` and
-`kubernetes` source plugins, `examples/plugin-template/`, `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`. Until a milestone lands, the
+app mode (M9), backups (M12), themes/fonts (M11), OIDC/proxy sign-in (M13), `ttywall secrets rekey`, the other source plugins (S2/S3). Built (S1): the `homeassistant` and
+`kubernetes` source plugins, `examples/plugin-template/`, `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`; a plugin's
+`config_schema` holds only its own options (the runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env`
+references) and is checked on every settings write and at start (`validate_options`). Until a milestone lands, the
 "Commands" section and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by
@@ -108,7 +110,7 @@ Dev environment: `.venv/` (create with `python3 -m venv .venv && .venv/bin/pip i
 - `scripts/dev.sh test` = `.venv/bin/python -m pytest -q`. One test: `.venv/bin/python -m pytest -q tests/render/test_diff.py::test_name`.
   MQTT integration test runs only with `TTYWALL_TEST_MQTT=host:port` set (e.g. the compose mosquitto). Helm test skips without `helm`.
 - `scripts/dev.sh run` (local server: :18080 HTTP, :18443 TLS for displays, data in `.dev/data`), then `scripts/dev.sh view` (`client/ttywall-tty --view`, a throwaway key made with `ttywall config display add`).
-- `scripts/dev.sh docker-build` / `up` / `down` / `logs`: container + mosquitto via `compose.yml` (host HTTP port 18080; 8080 is taken on the dev host).
+- `scripts/dev.sh docker-build` / `up` / `down` / `logs`: container + mosquitto via `compose.yml` (host HTTP port 18080, display TLS port 18443; 8080 is taken on the dev host). `COMPOSE=1 scripts/dev.sh view` watches the compose stack's stream (display key made inside the container; `URL=https://127.0.0.1:PORT` if a local override publishes another port).
 - `scripts/ptycap.py` records an SSH viewer session on a pty, reports bytes/s and replays the screen (`--replay linux --snap T`); `scripts/picheck.py` drives `client/ttywall-tty` against compose (stop/pause recovery). `scripts/build-installer.py [--out DIR]` builds `ttywall-client-install.sh` (+ `SHA256SUMS`); the server serves the same bytes at `/client/install.sh`. Installer tests run under `--root` without root (`tests/installer/`); client + server end to end in `tests/client/`.
 - `ttywall config [--data-dir D] get|set|delete|import|export|history|secret ...` edits the settings database (server picks changes up within 2 s); secret values come from stdin / `--from-env` / `--from-file`, never argv. Data dir: `--data-dir`, `$TTYWALL_DATA_DIR`, dir of `server.state_file`, else `/data`, else in-memory. Master key: `$TTYWALL_SECRET_KEY[_FILE]` else `<data dir>/secret.key`.
 - Web interface: `http://127.0.0.1:18080/` (HTTP port of the dev server). First run signs in as `admin`/`admin` and forces a new password; `TTYWALL_ADMIN_PASSWORD[_FILE]` presets it. `/api/state` and `/api/v1/*` answer 401 without a session or token (`tests/web/`).

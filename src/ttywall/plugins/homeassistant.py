@@ -231,13 +231,6 @@ class HomeAssistantPlugin(Plugin):
         "additionalProperties": False,
         "required": ["url"],
         "properties": {
-            "id": {"type": "string"},
-            "type": {"type": "string"},
-            "interval": {},
-            "verify": {"type": "boolean"},
-            "ca_file": {"type": "string"},
-            "token_file": {"type": "string"},
-            "token_env": {"type": "string"},
             "url": {"type": "string", "format": "uri", "title": "Home Assistant URL",
                     "description": "http(s)://host:8123 (the WebSocket address is derived from it)",
                     "x-ttywall": {"order": 1}},

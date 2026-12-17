@@ -81,7 +81,7 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 | `severity.pdb` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
 | `severity.event` | `ok` / `info` / `warn` / `crit` | `"info"` |  |
 
-`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`.
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
 Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
 
@@ -109,7 +109,7 @@ warning or critical shows as `info` ("maintenance: NotReady"). Annotate the node
 | Pod | Last termination `OOMKilled` within `oom_window` (default 900 s) | warn (`oomkilled`) |
 | Deployment, StatefulSet, DaemonSet | Fewer ready than wanted for longer than `unavailable_after` (default 300 s); none ready = crit | warn / crit (`workload`, `workload_down`) |
 | Job | Failed, unless a later Job of the same CronJob succeeded | warn (`job_failed`) |
-| CronJob | No success within two schedule periods (suspended ones are skipped) | warn (`cronjob`) |
+| CronJob | No success within twice the longest gap between two scheduled runs, plus a minute (a weekday job: 2 x 3 days; a `CRON_TZ=` prefix is fine; suspended CronJobs and schedules it cannot read are skipped) | warn (`cronjob`) |
 | PersistentVolumeClaim | `Lost` | crit (`pvc_lost`) |
 | PodDisruptionBudget | Healthy pods below the required number | warn (`pdb`) |
 | Warning event | Seen in the last 15 minutes (newest 30) | info (`event`) |
@@ -134,4 +134,8 @@ listed every `poll_interval` (15 s) through the fourth. A watch lasts `watch_tim
 from the last resource version; a bookmark or event keeps it current, `410 Gone` triggers a re-list, and every
 `resync` seconds all kinds are listed again. Snapshots are published at most four times a second and only when
 something changed. If any watch cannot reconnect for longer than the interval (at least 2 s) the source fails
-and the box shows the age; the old data stays on screen. CPU and memory metrics (`metrics.k8s.io`) are not read.
+and the box shows the age; the old data stays on screen. A kind the API server does not serve at all (HTTP 404,
+for example `policy/v1` on a very old or trimmed cluster) is logged once and ignored, and checked again every
+`resync` seconds. With `namespaces` set, every namespaced kind is listed once per namespace; the three watches
+then go to nodes and to pods of the first two namespaces, and everything else is polled, so keep that list short.
+CPU and memory metrics (`metrics.k8s.io`) are not read.

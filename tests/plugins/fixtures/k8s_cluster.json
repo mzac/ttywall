@@ -20,7 +20,7 @@
     }
    },
    "spec": {
-    "podCIDR": "10.244.0.0/24"
+    "podCIDR": "198.51.100.0/24"
    },
    "status": {
     "conditions": [
@@ -371,7 +371,7 @@
     }
    },
    "spec": {
-    "podCIDR": "10.244.0.0/24"
+    "podCIDR": "198.51.100.0/24"
    },
    "status": {
     "conditions": [
@@ -722,7 +722,7 @@
     }
    },
    "spec": {
-    "podCIDR": "10.244.0.0/24"
+    "podCIDR": "198.51.100.0/24"
    },
    "status": {
     "conditions": [

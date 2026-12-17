@@ -33,7 +33,7 @@ if VENV_PY.exists() and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve()
     os.execv(str(VENV_PY), [str(VENV_PY), __file__, *sys.argv[1:]])
 sys.path.insert(0, str(ROOT / "src"))
 
-RUNTIME_KEYS = {"id", "type", "interval", "verify", "ca_file"}
+RUNTIME_KEYS = ("id", "type", "interval", "verify", "ca_file", "fingerprint", "timeout")  # = base.RUNTIME_OPTIONS (test)
 FORM_SCALARS = {"string", "integer", "number", "boolean"}
 FORM_KEYWORDS = ("type", "enum", "default", "title", "description", "minimum", "maximum", "format", "items",
                  "properties", "required", "additionalProperties")
@@ -41,7 +41,9 @@ FORM_VALIDATION_ONLY = ("minLength", "maxLength", "pattern", "minItems", "maxIte
                         "exclusiveMaximum", "multipleOf")
 FORM_X_KEYS = {"order": "field order in the form", "group": "form section the field belongs to",
                "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)"}
-ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api", "ttywall.plugins._common"}  # _common: built-ins only
+ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
+BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "yaml"}  # built-ins may use these (yaml: a core dependency)
+THIRD_PARTY_ALLOWED = {"aiohttp"}
 FORBIDDEN_MODULES = {"requests", "httpx", "urllib3", "threading", "subprocess", "socket", "urllib.request",
                      "http.client", "multiprocessing"}
 SECTION = {"REVIEW": "REVIEW"}
@@ -91,8 +93,6 @@ def form_problems(schema: dict[str, Any]) -> list[str]:
             if k in ("oneOf", "anyOf", "allOf", "not", "$ref", "patternProperties", "if", "then", "else", "$defs"):
                 bad.append(f"{path or '(root)'}: '{k}' is not supported by the form")
         for name, sub in (s.get("properties") or {}).items():
-            if (not path and name in RUNTIME_KEYS) or name.endswith(("_file", "_env")):
-                continue
             p = f"{path}.{name}" if path else name
             t = sub.get("type")
             if t not in FORM_SCALARS | {"array", "object"} and "enum" not in sub:
@@ -118,8 +118,6 @@ def form_problems(schema: dict[str, Any]) -> list[str]:
 def untitled(schema: dict[str, Any]) -> list[str]:
     out = []
     for name, sub in (schema.get("properties") or {}).items():
-        if name in RUNTIME_KEYS or name.endswith(("_file", "_env")):
-            continue
         if "title" not in sub and "description" not in sub:
             out.append(name)
     return out
@@ -131,6 +129,8 @@ def untitled(schema: dict[str, Any]) -> list[str]:
 def static_scan(path: str) -> list[str]:
     tree = ast.parse(Path(path).read_text(), filename=path)
     bad: list[str] = []
+    builtin = Path(path).resolve().parent == (ROOT / "src" / "ttywall" / "plugins").resolve()
+    allowed = ALLOWED_IMPORT_ROOTS | (BUILTIN_ONLY_IMPORTS if builtin else set())
     for node in ast.walk(tree):
         mods: list[str] = []
         if isinstance(node, ast.Import):
@@ -138,8 +138,14 @@ def static_scan(path: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             mods = [node.module]
         for m in mods:
-            if m.startswith("ttywall") and m not in ALLOWED_IMPORT_ROOTS and not m.startswith("ttywall.plugin_api"):
+            root = m.split(".")[0]
+            if m in allowed or m.startswith("ttywall.plugin_api"):
+                pass
+            elif root == "ttywall":
                 bad.append(f"line {node.lineno}: imports {m} (only ttywall.plugin_api is public)")
+            elif root not in sys.stdlib_module_names and root not in THIRD_PARTY_ALLOWED and root != "__future__":
+                bad.append(f"line {node.lineno}: imports {m} (only ttywall.plugin_api, the standard library and "
+                           "aiohttp; no new dependency without asking)")
             if m in FORBIDDEN_MODULES or m.split(".")[0] in {"requests", "httpx", "threading", "subprocess", "socket"}:
                 bad.append(f"line {node.lineno}: imports {m} (network only through ctx.http, no threads or subprocess)")
         if isinstance(node, ast.Call):
@@ -268,7 +274,7 @@ def gen_options(cls: Any) -> str:
         if name in RUNTIME_KEYS or name.endswith(("_file", "_env")):
             continue
         add(name, s)
-    out = "\n".join(rows) + "\n\n`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`."
+    out = "\n".join(rows) + "\n\n`*` required. Common to every plugin (owned by the runtime): " + ", ".join(f"`{k}`" for k in RUNTIME_KEYS if k != "type") + "."
     if cls.secrets:
         out += "\n\nSecrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):\n\n"
         out += "| Secret | Description | Bootstrap file |\n|---|---|---|\n"
@@ -320,7 +326,9 @@ def check(name: str, a: argparse.Namespace) -> None:
     tmpl = ROOT / "examples" / "plugin-template"
     file = a.file or (str(tmpl / "example.py") if a.template else None)
     tests = a.tests or (str(tmpl) if a.template else str(ROOT / "tests" / "plugins" / f"test_{name}.py"))
-    golden = Path(a.golden or (tmpl / "golden" if a.template else ROOT / "tests" / "plugins" / "golden"))
+    golden = Path(a.golden or (tmpl / "golden" if a.template else ROOT / "tests" / "plugins" / "golden")).resolve()
+    file = str(Path(file).resolve()) if file else None
+    tests = str(Path(tests).resolve())  # the tests run with the repository as working directory
     cls, _ = load_plugin(name, file)
     src = inspect.getsourcefile(cls) or ""
 
@@ -341,7 +349,12 @@ def check(name: str, a: argparse.Namespace) -> None:
         problems.append("config_schema needs additionalProperties: false")
     if not isinstance(cls.secrets, dict):
         problems.append("secrets must be a mapping name -> description")
-    clear = [s for s in cls.secrets if s in (schema.get("properties") or {})]
+    props = schema.get("properties") or {}
+    owned = [k for k in props if k in RUNTIME_KEYS or k in {f"{n}{x}" for n in cls.secrets for x in ("_file", "_env")}]
+    if owned:
+        problems.append(f"config_schema declares {owned}: the common options and the secrets' _file/_env "
+                        "references belong to the runtime and must not be declared")
+    clear = [s for s in cls.secrets if s in props]
     if clear:
         problems.append(f"secrets {clear} are declared in config_schema (secrets are never schema options)")
     clash = [k for k in (schema.get("properties") or {}) if k in ("password", "token", "api_key", "secret") and k not in cls.secrets]
@@ -377,7 +390,7 @@ def check(name: str, a: argparse.Namespace) -> None:
     report("PASS" if ro else "FAIL", "3a read-only check: the fake server records non-GET requests and the tests assert none", "" if ro else "no 'violations' assertion in the tests")
     report("PASS" if leak else "FAIL", "3b secret-leak check: a marker secret is searched for in logs and snapshots", "" if leak else "no leak test using caplog")
     scan = static_scan(src) if src else []
-    report("FAIL" if scan else "PASS", "3c static rules: only ttywall.plugin_api imports, ctx.http only, no write calls", "; ".join(scan[:4]))
+    report("FAIL" if scan else "PASS", "3c static rules: only ttywall.plugin_api imports, ctx.http only, no write calls", "; ".join(scan[:12]))
 
     # 4. golden frames
     widgets = sorted(cls.widgets)

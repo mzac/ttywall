@@ -139,8 +139,8 @@ class SettingsStore:
     def use_plugin_registry(self, registry: Any) -> None:
         self._plugin_registry = registry
 
-    def plugin_secret_names(self, type_name: str) -> list[str]:
-        """Secret option names of a plugin type ([] when the type is unknown)."""
+    def plugin_class(self, type_name: str) -> Any:
+        """The plugin class of a type name, or None when the type is unknown here."""
         reg = self._plugin_registry
         if reg is None:
             from ttywall.plugins.base import PluginRegistry
@@ -150,9 +150,14 @@ class SettingsStore:
             reg.load_entry_points()
             self._plugin_registry = reg
         try:
-            return list(reg.get(type_name).secrets)
+            return reg.get(type_name)
         except KeyError:
-            return []
+            return None
+
+    def plugin_secret_names(self, type_name: str) -> list[str]:
+        """Secret option names of a plugin type ([] when the type is unknown)."""
+        cls = self.plugin_class(type_name)
+        return list(cls.secrets) if cls is not None else []
 
     def _committed(self, summary: str, actor: str) -> int:
         """Inside the transaction: bump the revision and record history."""

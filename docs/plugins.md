@@ -69,8 +69,9 @@ class Context:
 ```
 <!-- END GENERATED:signatures -->
 
-A plugin may also import the standard library and `aiohttp` (for types and for `ws_connect`), nothing else.
-No new dependency without asking.
+A plugin may also import the standard library and `aiohttp` (for types and for `ws_connect`), nothing else;
+`plugin-check` fails any other import. No new dependency without asking. (Built-ins may also use the internal
+`ttywall.plugins._common` and PyYAML, which ttywall already depends on.)
 
 ## 3. The plugin class
 
@@ -138,7 +139,7 @@ User rules (ignore, cap, raise, rename, `for:`) are applied by ttywall after the
 | | |
 |---|---|
 | `ctx.id` | The instance id. |
-| `ctx.config` | The instance's options, read-only. Already validated against `config_schema`; secrets are not in it. |
+| `ctx.config` | The instance's options, read-only, as stored: your options (validated against `config_schema` before `run` starts), the common options (section 9) and any `<secret>_file` / `<secret>_env` reference. Never a secret value. Defaults from the schema are **not** filled in: `ctx.config.get("name", default)`. |
 | `ctx.interval` | Seconds between polls (the configured `interval`, else `default_interval`). For streams: the keep-alive period. |
 | `ctx.secret(name, required=False)` | The secret's value **at call time**. See section 8. |
 | `ctx.value(name, default)` | A non-secret option that may also come from `<name>_file` / `<name>_env`. |
@@ -190,17 +191,24 @@ Two ways in, one way out: `ctx.secret(name)`.
   anything derived from it, in a log line, an exception message, an item, a fact, a docs example or a fixture.
 - A stored secret that cannot be decrypted raises `AuthError` from `ctx.secret()` ("needs re-entry"); let it
   propagate.
-- Declare the `<name>_file` and `<name>_env` keys in `config_schema` (as plain strings) when `additionalProperties`
-  is false; the template shows how.
+- Do **not** declare `<name>_file` / `<name>_env` in `config_schema`: the runtime owns those references, removes
+  them before your schema is applied and resolves them in `ctx.secret()`.
 
 The secret-leak test plants a marker value as the secret and searches logs, items, facts and statuses for it.
 
 ## 9. `config_schema` becomes the web form
 
 Settings are edited in the web interface, so the schema is also the form definition. It is JSON Schema (draft
-2020-12) for the instance's options, with `additionalProperties: false` on the root. The common options `id`,
-`type`, `interval`, `verify` and `ca_file` are added by the runtime: list them as empty or minimal properties
-only so that `additionalProperties: false` accepts them (as the template does), never redeclare their meaning.
+2020-12) for **your** options only, with `additionalProperties: false` on the root.
+
+The runtime owns the common options every instance has, and the form shows them for every plugin: `id`, `type`,
+`interval` (a duration, default `default_interval`), `verify` (boolean), `ca_file`, `fingerprint` (SHA-256 of the
+server certificate) and `timeout` (seconds); `ctx.http()` applies the TLS and timeout ones by itself. It also owns
+the `<secret>_file` / `<secret>_env` references. **Never declare any of them** in `config_schema`: the runtime
+removes them before it validates the rest against your schema (`plugin-check` fails a schema that declares them).
+The same check runs when a source is saved (web interface, `ttywall config`, import) and when it starts, so a
+bad option is refused at save time with its location (`invalid option at thresholds.0 (type)`), never with its
+value.
 
 <!-- BEGIN GENERATED:form-keywords -->
 | Keyword | Form behaviour |
@@ -243,13 +251,12 @@ schema = {
     "additionalProperties": False,
     "required": ["url"],
     "properties": {
-        "id": {"type": "string"}, "type": {"type": "string"}, "interval": {},
         "url": {"type": "string", "format": "uri", "title": "Service URL",
                 "description": "Base URL, e.g. https://svc.example.com", "x-ttywall": {"order": 1}},
         "verbose": {"type": "boolean", "default": False, "title": "Verbose detail", "x-ttywall": {"advanced": True}},
     },
 }
-jsonschema.validate({"id": "a", "type": "mything", "url": "https://svc.example.com"}, schema)
+jsonschema.validate({"url": "https://svc.example.com"}, schema)   # what the runtime checks: your options only
 ```
 
 That schema renders as a form with a required "Service URL" text field (help text beneath it) and a collapsed
@@ -351,8 +358,9 @@ Things a plugin author will notice; they are tracked, not hidden.
 
 `scripts/plugin-check <name>` runs every automated item and prints pass/fail; paste its output in the pull request.
 
-1. `api = 1`, `name`, `title`, `config_schema` (titles and descriptions, `additionalProperties: false`), `secrets`
-   declared; the schema validates and renders to a form (automated).
+1. `api = 1`, `name`, `title`, `config_schema` (titles and descriptions, `additionalProperties: false`, none of the
+   common options or `_file`/`_env` references), `secrets` declared; the schema validates and renders to a form
+   (automated).
 2. Unit tests against a fake server: healthy, each problem condition, wrong credentials, unreachable, malformed
    answer (automated).
 3. Read-only check, secret-leak check and the static rules (only `ttywall.plugin_api` imports, no own sessions,

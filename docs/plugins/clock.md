@@ -11,9 +11,9 @@ None: this plugin reads nothing from outside ttywall.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `timezone` | string |  |  |
+| `timezone` | string |  | **Time zone.** IANA name, e.g. Europe/Berlin (default UTC) |
 
-`*` required. Common to every plugin: `id`, `interval`, `verify`, `ca_file`.
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

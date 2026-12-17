@@ -14,7 +14,7 @@ from ttywall.config import ConfigError, PluginConfig, get_secret, parse_duration
 from ttywall.control.metrics import Metrics
 from ttywall.core.rules import RuleSet
 from ttywall.core.state import Snapshot, SourceState, Store
-from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry
+from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry, describe_invalid, validate_options
 
 log = logging.getLogger(__name__)
 
@@ -224,19 +224,19 @@ class Scheduler:
                 parse_duration(raw["interval"]) if "interval" in raw else float(plugin.default_interval)
             )
             self.store.register_source(sid, interval, widgets=plugin.widgets)
-            jsonschema.validate(dict(raw), plugin.config_schema)
             clear = [n for n in plugin.secrets if n in raw]
             if clear:
                 # never use (or echo) a secret written in clear into the configuration
                 raise ConfigError(f"secret option {clear[0]!r} given in clear: store it encrypted "
                                   f"or use {clear[0]}_file / {clear[0]}_env")
+            validate_options(type(plugin), raw)
         except asyncio.CancelledError:
             raise
         except jsonschema.ValidationError as e:
-            path = ".".join(str(p) for p in e.absolute_path) or "(entry)"
             # the message may quote values: report the location and rule only
-            self._fail(sid, SourceState.FAILED, f"invalid config at {path} ({e.validator})", "config")
-            log.error("plugin %s: invalid config at %s (%s)", sid, path, e.validator)
+            where = describe_invalid(e)
+            self._fail(sid, SourceState.FAILED, f"invalid config {where}", "config")
+            log.error("plugin %s: invalid config %s", sid, where)
             return
         except Exception as e:  # noqa: BLE001 unknown type, bad interval, ...
             msg = redact(f"{type(e).__name__}: {e}")
