@@ -7,6 +7,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Source plugin `adsb` (#103, steps 1 and 2 in progress): aircraft from a local readsb/dump1090-fa/tar1090 `aircraft.json` as facts (no
+  latitude or longitude is ever published: positions become km east/north of the receiver on arrival), `list` and `stats` widgets,
+  receiver and FR24 feeder health, emergency squawks (warn by default). `render/raster.py` `PixelCanvas`: vector drawing
+  (Bresenham line, midpoint circle) flushed to half blocks or dots, exported by `ttywall.plugin_api` (plugin API 1.3).
 - MQTT settings apply without a restart (#87): changing broker, port, TLS, credentials, instance or prefix in Settings > MQTT
   publishes offline on the old connection and reconnects; the bridge idles when MQTT is removed and connects when it is added.
   The MQTT tab shows the last connection error and refreshes the state after a save.

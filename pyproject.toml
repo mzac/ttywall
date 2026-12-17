@@ -44,6 +44,7 @@ speedtest = "ttywall.plugins.speedtest:SpeedtestPlugin"
 dns = "ttywall.plugins.dns:DnsPlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
+adsb = "ttywall.plugins.adsb:AdsbPlugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]

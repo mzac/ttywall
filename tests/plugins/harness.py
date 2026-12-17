@@ -81,11 +81,15 @@ def render(widget: Any, view: SourceView, w: int, h: int, profile: Any) -> str:
     return "\n".join(l.rstrip() if not l.startswith(("---",)) else l for l in out) + "\n"
 
 
-def check_golden(name: str, widget: Any, view: SourceView) -> None:
+# every profile at every size (the adsb radar: its drawing differs per glyph set and per size)
+ALL_SIZES = tuple((label, w, h, (LINUX, LINUX_BLOCKS, XTERM)) for label, w, h, _ in SIZES)
+
+
+def check_golden(name: str, widget: Any, view: SourceView, sizes: Any = SIZES) -> None:
     """Golden frames of ``widget`` at 40x8 and 80x24 (linux and xterm) and 240x67 (linux).
     Regenerate with ``UPDATE_GOLDEN=1`` only after reviewing the change."""
     parts = []
-    for label, w, h, profiles in SIZES:
+    for label, w, h, profiles in sizes:
         for prof in profiles:
             parts.append(f"=== {label} {prof.name} ===\n{render(widget, view, w, h, prof)}")
     got = "".join(parts)
