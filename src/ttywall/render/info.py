@@ -21,3 +21,7 @@ class HeaderInfo:
     identify: bool = False  # draw the display id full-screen instead of the page
     no_flash: bool = False  # this display never flashes (per display override, 17.6)
     screen_signal: str = "border"  # whole-screen signal of a flashing crit: border | header | none
+    # keyboard layer (17.8): filled for a display whose keyboard is in use; all empty otherwise
+    hints: tuple = ()  # ((key text, label, rank), ...) in display order; a higher rank is dropped first
+    message: str = ""  # the answer to an action; replaces the hints for a few seconds
+    hold: str = ""  # "HOLD 4:12" or "PAUSED": rotation is held by the keyboard

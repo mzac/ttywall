@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from ttywall.core.severity import Severity
 from ttywall.core.state import Problem, Store, SourceState, SourceView
-from ttywall.render.cells import Canvas
+from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.info import HeaderInfo
 
 # ---- palette names (ANSI 0-15) -------------------------------------------------
@@ -200,6 +200,18 @@ def plan_columns(
     return [(i, widths[i]) for i in keep]
 
 
+def _auto_keys(rows: Sequence[Sequence["str | Cell"]]) -> list[str]:
+    """Row keys for a table whose widget gave none: the first cell's text, made unique."""
+    seen: dict[str, int] = {}
+    out = []
+    for r in rows:
+        base = "r:" + (_txt(r[0]) if r else "")
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        out.append(base if n == 0 else f"{base}#{n}")
+    return out
+
+
 def table(
     canvas: Canvas,
     columns: Sequence[Column],
@@ -210,8 +222,13 @@ def table(
     header_fg: int = C_DIM,
     gap: int = 2,
     more_label: str = "+{n} more",
+    keys: Sequence[str] | None = None,
 ) -> int:
-    """Draw a table; drops low-priority columns when narrow. Returns lines used."""
+    """Draw a table; drops low-priority columns when narrow. Returns lines used.
+
+    Keyboard support (17.8): every drawn row is announced with ``canvas.row(y, key)`` (``keys`` = one item key per
+    row, else derived from the first cell), and the table starts at ``canvas.scroll`` when the keyboard has
+    scrolled the box."""
     if canvas.w <= 0 or canvas.h <= 0 or not columns:
         return 0
     plan = plan_columns(columns, rows, canvas.w, gap)
@@ -223,13 +240,15 @@ def table(
             x += w + gap
         y = 1
     room = canvas.h - y
-    shown = rows
-    overflow = 0
-    if len(rows) > room:
-        keep_n = max(0, room - 1) if room >= 2 else room
-        overflow = len(rows) - keep_n if room >= 2 else 0
-        shown = rows[:keep_n]
-    for r in shown:
+    off = min(max(0, canvas.scroll), max(0, len(rows) - 1))
+    avail = rows[off:]
+    reserve = 1 if room >= 2 and (off > 0 or len(avail) > room) else 0
+    shown = avail[: max(0, room - reserve)]
+    overflow = len(avail) - len(shown) if reserve else 0
+    if canvas.marker is not None:
+        row_keys = list(keys) if keys is not None and len(keys) == len(rows) else _auto_keys(rows)
+        canvas.marker.keys, canvas.marker.first, canvas.marker.explicit = row_keys, off, True
+    for n, r in enumerate(shown):
         x = 0
         for i, w in plan:
             cell = r[i] if i < len(r) else ""
@@ -243,9 +262,14 @@ def table(
                 text = text[: max(0, w - 1)] + canvas.glyphs.ellipsis
             canvas.text(x, y, _align(text, w, columns[i].align), cfg, bold=bold, max_w=w)
             x += w + gap
+        if canvas.marker is not None:
+            canvas.row(y, canvas.marker.keys[off + n])
         y += 1
-    if overflow and y < canvas.h:
-        canvas.text_ellipsis(0, y, more_label.format(n=overflow), canvas.w, C_DIM)
+    if reserve and y < canvas.h:
+        note = more_label.format(n=overflow) if overflow else ""
+        if off > 0:
+            note = (note + "  " if note else "") + f"{off} above"
+        canvas.text_ellipsis(0, y, note, canvas.w, C_DIM)
         y += 1
     return y
 
@@ -349,7 +373,9 @@ def draw_problems(
     unacked = [p for p in problems if not p.acked]
     acked = [p for p in problems if p.acked]
     rows: list[list["str | Cell"]] = []
+    keys: list[str] = []
     for p in unacked:
+        keys.append(p.key)
         col = SEV_COLOR.get(p.severity, C_TEXT)
         rows.append(
             [
@@ -361,6 +387,7 @@ def draw_problems(
             ]
         )
     for p in acked:
+        keys.append(p.key)
         rows.append(
             [
                 Cell(SEV_WORD[p.severity].lower(), C_DIM),
@@ -371,6 +398,7 @@ def draw_problems(
             ]
         )
     for src, title, at in resolved:
+        keys.append(f"resolved:{src}:{title}")
         rows.append([Cell("ok", C_GREEN), Cell(src, C_DIM), Cell(title, C_DIM), Cell(fmt_age(now - at), C_DIM), Cell("resolved", C_DIM)])
     if not rows:
         canvas.text_ellipsis(0, 0, "all clear", canvas.w, C_GREEN, bold=True)
@@ -379,7 +407,7 @@ def draw_problems(
     # AGE column wide enough for the " ack" suffix when something is acked
     if acked:
         cols[3] = Column("AGE", 7, 7, "r")
-    return table(canvas, cols, rows)
+    return table(canvas, cols, rows, keys=keys)
 
 
 # ---- header / footer ----------------------------------------------------------
@@ -461,10 +489,25 @@ def draw_header(
             canvas.text(rx, 0, right, ff, fb, fbold)
 
 
+def _hint_runs(hints: Sequence[tuple[str, str, int]]) -> list[tuple[str, int, bool]]:
+    """Styled runs of a hint bar: the key bright, its label dim, two spaces between hints."""
+    runs: list[tuple[str, int, bool]] = []
+    for i, (key, label, _rank) in enumerate(hints):
+        runs.append(((" " * 2 if i else "") + key, C_WHITE, True))
+        if label:
+            runs.append((" " + label, C_DIM, False))
+    return runs
+
+
+def _runs_len(runs: Sequence[tuple[str, int, bool]]) -> int:
+    return sum(len(t) for t, _, _ in runs)
+
+
 def draw_footer(
     canvas: Canvas, store: Store, info: HeaderInfo, cols: int, rows: int, flash_phase: int | None = None
 ) -> None:
-    """One-row footer: display id/size, connection age, screen/flash/mute, freshness."""
+    """One-row footer: display id/size, connection age, screen/flash/mute, freshness. With a keyboard in use
+    (17.8) its right-hand part is the hint bar, or the answer to the last action."""
     w = canvas.w
     fg, bg, bold = _strip(canvas, flash_phase)
     canvas.fill(0, 0, w, 1, " ", fg, bg, bold)
@@ -472,7 +515,9 @@ def draw_footer(
     if info.connected_since is not None:
         parts.append("connected " + fmt_long_age(info.now - info.connected_since))
     parts.append("screen on" if info.screen_on else "screen OFF")
-    if info.rotating:
+    if info.hold:
+        parts.append(info.hold)
+    elif info.rotating:
         parts.append("rotating")
     parts.append("flash on" if store.flashing_enabled else "flash off")
     until = store.muted_until
@@ -485,12 +530,65 @@ def draw_footer(
     if flash_phase is not None and w >= len(FLASH_MARK) + 10:
         ff, fb, fbold = flash_colors(flash_phase)
         x0 = canvas.text(0, 0, FLASH_MARK, ff, fb, fbold)
+    if info.message or info.hints:
+        _draw_footer_keys(canvas, info, parts, x0, fg, bg, bold)
+        return
     text = "   ".join(parts)
     while len(text) > w - x0 - 1 and len(parts) > 2:
         # drop the least important middle part first
         parts.pop(1)
         text = "   ".join(parts)
     canvas.text_ellipsis(x0, 0, text, w - x0, fg, bg, bold)
+
+
+def _draw_footer_keys(canvas: Canvas, info: HeaderInfo, parts: list[str], x0: int, fg: int, bg: int,
+                      bold: bool) -> None:
+    """Footer with a hint bar or message on the right (17.8). Hints go first, whole and from the end of their
+    priority order, but ``? help`` outlives the footer fields, which yield from the right; the display's name and
+    the alert word never yield."""
+    w = canvas.w
+    hints = sorted(info.hints, key=lambda h: h[2])  # most important first
+    keep_hold = info.hold or None
+
+    def left_text(ps: list[str]) -> str:
+        return "   ".join(ps)
+
+    def fits(ps: list[str], right_len: int) -> bool:
+        return x0 + len(left_text(ps)) + (2 if right_len else 0) + right_len + 1 <= w
+
+    right_runs: list[tuple[str, int, bool]] = []
+    if info.message:
+        msg = sanitize(info.message)
+        room = max(0, w - x0 - len(parts[0]) - 4)
+        if len(msg) > room:
+            msg = msg[: max(0, room - 1)] + canvas.glyphs.ellipsis if room > 1 else ""
+        right_runs = [(msg, C_WHITE, True)] if msg else []
+        while not fits(parts, _runs_len(right_runs)) and len(parts) > 1:
+            parts.pop()
+    else:
+        order = list(hints)
+        chosen = list(order)
+        while chosen and not fits(parts, _runs_len(_hint_runs(sorted(chosen, key=lambda h: info.hints.index(h))))):
+            droppable = [h for h in chosen if h[2] > 0]
+            if not droppable:
+                break
+            chosen.remove(max(droppable, key=lambda h: h[2]))
+        shown = sorted(chosen, key=lambda h: info.hints.index(h))
+        right_runs = _hint_runs(shown)
+        while not fits(parts, _runs_len(right_runs)) and len(parts) > 1:
+            # footer fields yield from the right, the name and the hold marker last
+            idx = len(parts) - 1
+            if keep_hold and parts[idx] == keep_hold and idx > 1:
+                idx -= 1
+            if idx < 1:
+                break
+            parts.pop(idx)
+    canvas.text_ellipsis(x0, 0, left_text(parts), max(0, w - x0), fg, bg, bold)
+    x = w - 1 - _runs_len(right_runs)
+    if x < x0 + len(left_text(parts)) + 1:
+        return
+    for text, rfg, rbold in right_runs:
+        x += canvas.text(x, 0, text, rfg, bg, rbold)
 
 
 def state_label(problems: Sequence[Problem], view: SourceView) -> tuple[str, int]:

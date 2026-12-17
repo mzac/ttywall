@@ -257,6 +257,9 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     metrics = Metrics()
     registry = ViewerRegistry(store, config, metrics)
     controller = StoreController(store, registry)
+    registry.controller = controller  # keyboard commands (17.8) go through the same controller
+    if settings is not None:
+        registry.audit = lambda actor, action, target: settings.audit(actor, action, target)
     plugin_registry = load_registry(config.plugin_dirs)
     if settings is not None:
         settings.use_plugin_registry(plugin_registry)

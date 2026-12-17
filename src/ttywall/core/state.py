@@ -229,6 +229,10 @@ class Store:
     def version(self) -> int:
         return self._version
 
+    def notify(self) -> None:
+        """Wake everything waiting for a change (a keyboard became active or idle: MQTT, render loop)."""
+        self._bump()
+
     def _bump(self) -> None:
         self._version += 1
         ev, self._event = self._event, asyncio.Event()
@@ -524,6 +528,11 @@ class Store:
                     self._bump()
                 return True
         return False
+
+    def ack_time(self, key: str) -> float | None:
+        """When ttywall acknowledged this problem (None: not acknowledged by ttywall)."""
+        a = self._acks.get(key)
+        return a.at if a else None
 
     def ack_all(self) -> int:
         """Acknowledge every open problem; returns how many were newly acked.

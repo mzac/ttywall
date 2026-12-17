@@ -1,0 +1,210 @@
+"""The keyboard layer drawn over a rendered page (docs/architecture.md 17.8): selection and focus marks, and the
+overlay boxes (help, problem details, box details, dashboard chooser, confirmation).
+
+Everything here writes cells into a copy of the page's grid. Text comes from sources (untrusted) and passes
+``Canvas.text``'s filter like all other text. Overlays never cover the header row or the footer row.
+"""
+
+from __future__ import annotations
+
+import textwrap
+from typing import Any, Sequence
+
+from ttywall import __version__
+from ttywall.core.severity import Severity
+from ttywall.core.state import Problem, SourceState, Store
+from ttywall.render import widgets as W
+from ttywall.render.cells import BoxMark, Canvas, Grid, sanitize
+from ttywall.render.term import TermProfile
+
+# reverse video uses the theme's text and background roles (grey on black in every theme, also the mono one)
+REV_FG, REV_BG = W.C_BLACK, W.C_GREY
+
+Line = "str | tuple[str, int, bool]"
+
+
+# ---- selection and focus ----------------------------------------------------------------------------------------
+
+
+def draw_selection(grid: Grid, mark: BoxMark, key: str) -> bool:
+    """Reverse video on the row showing ``key`` (never colour alone: the border cell in front of it is ``>``).
+    False when that row is not drawn now (scrolled out, or gone)."""
+    for y, x, w, k in mark.rows:
+        if k != key:
+            continue
+        for xx in range(x, x + w):
+            cp, _fg, _bg, attrs = grid.get(xx, y)
+            grid.set(xx, y, cp, REV_FG, REV_BG, bool(attrs & 1))
+        gx = x - 1 if x > 0 else x
+        grid.set(gx, y, ">", REV_FG, REV_BG, True)
+        return True
+    return False
+
+
+def draw_focus(grid: Grid, mark: BoxMark) -> None:
+    """The title of the focused box becomes ``[ TITLE ]`` in reverse video; the border keeps its colour and its
+    flashing."""
+    if mark.w < 8 or mark.h < 2:
+        return
+    room = mark.w - 2 - 4
+    title = sanitize(mark.title)
+    if len(title) > room:
+        title = title[: max(0, room - 1)] + "~"
+    text = f"[ {title} ]"
+    for i, ch in enumerate(text):
+        grid.set(mark.x + 1 + i, mark.y, ch, REV_FG, REV_BG, True)
+
+
+# ---- overlay frame ---------------------------------------------------------------------------------------------
+
+
+def overlay_rect(cols: int, rows: int) -> tuple[int, int, int, int]:
+    """(x, y, w, h) of an overlay: centred and bounded on a big grid, everything between the header row and the
+    footer row on a grid smaller than 100x30."""
+    area_h = max(0, rows - 2)
+    if cols < 100 or rows < 30:
+        return 0, 1, cols, area_h
+    w = min(cols - 8, 96)
+    h = min(area_h - 4, 30)
+    return (cols - w) // 2, 1 + (area_h - h) // 2, w, h
+
+
+def wrap(lines: Sequence[Any], width: int) -> list[tuple[str, int, bool]]:
+    out: list[tuple[str, int, bool]] = []
+    width = max(1, width)
+    for ln in lines:
+        text, fg, bold = (ln, W.C_TEXT, False) if isinstance(ln, str) else ln
+        text = sanitize(text)
+        if not text:
+            out.append(("", fg, bold))
+            continue
+        indent = text[: len(text) - len(text.lstrip(" "))]
+        for part in textwrap.wrap(text, width, subsequent_indent=indent,
+                                  replace_whitespace=False, drop_whitespace=False, break_long_words=True) or [""]:
+            out.append((part, fg, bold))
+    return out
+
+
+def draw_overlay(grid: Grid, profile: TermProfile, title: str, lines: Sequence[Any], scroll: int = 0,
+                 right: str = "", selected: int | None = None) -> int:
+    """Draw the overlay box; returns the largest useful scroll offset (the caller clamps its state to it).
+    ``selected`` is a line index drawn in reverse (the chooser)."""
+    x, y, w, h = overlay_rect(grid.cols, grid.rows)
+    if w < 4 or h < 3:
+        return 0
+    root = Canvas(grid, glyphs=profile.glyphs)
+    c = root.sub(x, y, w, h)
+    c.fill(0, 0, w, h, " ", W.C_TEXT, W.C_BLACK)
+    inner = c.box("single", title, right, W.C_GREY, W.C_BLACK, False, title_fg=W.C_WHITE, title_bold=True)
+    pad = 1 if inner.w > 20 else 0
+    body = wrap(lines, inner.w - 2 * pad)
+    max_scroll = max(0, len(body) - inner.h)
+    scroll = min(max(0, scroll), max_scroll)
+    for i, (text, fg, bold) in enumerate(body[scroll: scroll + inner.h]):
+        sel = selected is not None and scroll + i == selected
+        if sel:
+            inner.fill(0, i, inner.w, 1, " ", REV_FG, REV_BG)
+            inner.text(pad, i, text, REV_FG, REV_BG, True)
+        else:
+            inner.text(pad, i, text, fg, W.C_BLACK, bold)
+    if max_scroll:
+        mark = f"{scroll + 1}-{min(len(body), scroll + inner.h)}/{len(body)}"
+        c.text(max(2, w - 3 - len(mark)), h - 1, f" {mark} ", W.C_DIM, W.C_BLACK)
+    return max_scroll
+
+
+# ---- contents --------------------------------------------------------------------------------------------------
+
+
+def _dur(seconds: float) -> str:
+    return W.fmt_long_age(max(0, seconds))
+
+
+def _kv(k: str, v: str, fg: int = W.C_TEXT, bold: bool = False) -> tuple[str, int, bool]:
+    return (f"{k:<14}{v}", fg, bold)
+
+
+def problem_lines(store: Store, p: Problem, *, now: float, tz: str, resolved_at: float | None = None) -> list[Any]:
+    """Problem details (17.8): everything is in the store already; nothing secret, nothing to follow."""
+    sev = W.SEV_WORD.get(p.severity, "?")
+    lines: list[Any] = []
+    if resolved_at is not None:
+        lines.append((f"RESOLVED {W.format_clock(resolved_at, tz)[1]}", W.C_GREEN, True))
+    lines.append(_kv("severity", {"CRIT": "critical", "WARN": "warning", "UNKN": "unknown", "INFO": "info",
+                                  "OK": "ok"}.get(sev, sev), W.SEV_COLOR.get(p.severity, W.C_TEXT), True))
+    lines.append(_kv("source", p.source_id))
+    kind, _, obj = p.item_key.partition("/")
+    lines.append(_kv("kind", kind if obj else "-"))
+    lines.append(_kv("object", obj or p.item_key))
+    lines.append(_kv("title", p.title, W.C_WHITE, True))
+    lines.append(_kv("since", f"{W.format_clock(p.since, tz)[1]}  ({_dur(now - p.since)} ago)"))
+    if p.synthetic:
+        lines.append(_kv("acknowledged", "no (source problem)" if not p.acked else "yes"))
+    elif resolved_at is not None:
+        lines.append(_kv("acknowledged", "-"))
+    else:
+        at = store.ack_time(p.key)
+        if at is not None:
+            lines.append(_kv("acknowledged", f"by ttywall at {W.format_clock(at, tz)[1]}"))
+        elif p.acked:
+            lines.append(_kv("acknowledged", "upstream (the source reports its own)"))
+        else:
+            lines.append(_kv("acknowledged", "no"))
+    try:
+        view = store.view(p.source_id)
+        st = view.status
+        age = "never" if st.last_ok is None else f"{_dur(now - st.last_ok)} ago"
+        lines.append(_kv("source state", f"{st.state.value}, last data {age}"))
+    except Exception:  # noqa: BLE001 - the source may be gone
+        pass
+    lines.append("")
+    lines.append(p.detail or "(no further detail)")
+    return lines
+
+
+def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[Any]:
+    lines: list[Any] = []
+    if not mark.source:
+        probs = store.problems()
+        lines.append(_kv("box", mark.title))
+        lines.append(_kv("shows", "all open problems"))
+        lines.append(_kv("open", str(len(probs))))
+    else:
+        ptype = next((pc.type for pc in getattr(config, "plugins", ()) if pc.id == mark.source), "?")
+        lines.append(_kv("source", mark.source))
+        lines.append(_kv("plugin", ptype))
+        try:
+            view = store.view(mark.source)
+        except Exception:  # noqa: BLE001
+            lines.append(_kv("state", "unknown source", W.C_AMBER))
+            return lines
+        st = view.status
+        colour = W.C_GREEN if st.state is SourceState.FRESH else W.C_AMBER
+        lines.append(_kv("state", st.state.value.replace("_", " "), colour, True))
+        lines.append(_kv("last data", "never" if st.last_ok is None else f"{_dur(now - st.last_ok)} ago"))
+        if st.last_error:
+            lines.append(_kv("last error", st.last_error))
+        counts = {s: 0 for s in (Severity.CRIT, Severity.WARN, Severity.UNKNOWN, Severity.INFO, Severity.OK)}
+        for it in view.items:
+            counts[it.severity] = counts.get(it.severity, 0) + 1
+        lines.append("")
+        lines.append(_kv("items", ", ".join(f"{n} {W.SEV_WORD[s].lower()}" for s, n in counts.items() if n) or "none"))
+    hidden = max(0, len(mark.keys) - len(mark.rows))
+    lines.append(_kv("rows", f"{len(mark.rows)} shown" + (f", {hidden} did not fit" if hidden else "")))
+    return lines
+
+
+def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
+               rows_key: Sequence[tuple[str, str]]) -> list[Any]:
+    lines: list[Any] = [(f"{k:<22}{what}", W.C_TEXT, False) for k, what in rows_key]
+    lines.append("")
+    if mode != "operate":
+        lines.append(("Not enabled on this display: acknowledge, mute, screen off (an administrator can allow "
+                      "them in the display's keyboard mode).", W.C_DIM, False))
+        lines.append("")
+    lines.append(_kv("display", display))
+    lines.append(_kv("dashboard", dashboard or "-"))
+    lines.append(_kv("page", f"{page} of {pages}"))
+    lines.append(_kv("client", client or "-"))
+    lines.append(_kv("server", f"ttywall {__version__}"))
+    return lines

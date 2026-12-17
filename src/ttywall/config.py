@@ -189,6 +189,19 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "mode": {"enum": ["text", "graphics"]},
                     "fps": {"type": "integer", "minimum": 5, "maximum": 20},
                     "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
+                    "keyboard": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "mode": {"enum": ["off", "navigate", "operate"]},
+                            "hints": {"enum": ["auto", "always", "off"]},
+                            "idle": {"$ref": "#/$defs/duration"},
+                            "hold": {"$ref": "#/$defs/duration"},
+                            "wake": {"type": "boolean"},
+                            "wake_for": {"$ref": "#/$defs/duration"},
+                            "dashboards": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                        },
+                    },
                 },
             },
         },
@@ -433,6 +446,32 @@ def fallback_timezone(data: Mapping[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
+class KeyboardConfig:
+    """What a keyboard on a display may do (17.8). Configuration, not control: no MQTT entity sets it."""
+
+    mode: str = "navigate"  # off | navigate | operate
+    hints: str = "auto"  # auto | always | off
+    idle: float = 60.0  # seconds without a key until the plain dashboard is back
+    hold: float = 300.0  # a key holds the page for this long after the last key (0 = no hold)
+    wake: bool = True  # a key wakes a screen that is off
+    wake_for: float = 600.0  # the screen goes off again this long after the last key (0 = stay on)
+    dashboards: tuple[str, ...] = ()  # dashboards the chooser offers besides the display's own
+
+
+def parse_keyboard(did: str, raw: Mapping[str, Any]) -> KeyboardConfig:
+    d = KeyboardConfig()
+    return KeyboardConfig(
+        mode=raw.get("mode", d.mode),
+        hints=raw.get("hints", d.hints),
+        idle=max(1.0, parse_duration(raw["idle"])) if "idle" in raw else d.idle,
+        hold=parse_duration(raw["hold"]) if "hold" in raw else d.hold,
+        wake=bool(raw.get("wake", d.wake)),
+        wake_for=parse_duration(raw["wake_for"]) if "wake_for" in raw else d.wake_for,
+        dashboards=tuple(dict.fromkeys(raw.get("dashboards", ()))),
+    )
+
+
+@dataclass(frozen=True)
 class DisplayConfig:
     id: str
     pages: tuple[str, ...] = ()  # empty = all pages in config order
@@ -444,6 +483,7 @@ class DisplayConfig:
     mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
     fps: int = 15  # graphics: picture rate ceiling
     bandwidth: float = 500.0  # graphics: kB/s the display may use
+    keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
 
 
 @dataclass(frozen=True)
@@ -569,6 +609,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             mode=d.get("mode", "text"),
             fps=int(d.get("fps", 15)),
             bandwidth=float(d.get("bandwidth", 500)),
+            keyboard=parse_keyboard(did, d.get("keyboard") or {}),
         )
 
     seen: set[str] = set()
@@ -656,6 +697,9 @@ def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays:
             raise ConfigError(f"displays.{did}.dashboard: unknown dashboard {d.dashboard!r}")
         if d.theme:
             need_theme(f"displays.{did}.theme", d.theme)
+        for dn in d.keyboard.dashboards:
+            if dn not in dashboards:
+                raise ConfigError(f"displays.{did}.keyboard.dashboards: unknown dashboard {dn!r}")
     if (name := (data.get("server") or {}).get("theme")):
         need_theme("server.theme", name)
     schedules: list[Schedule] = []

@@ -209,6 +209,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
         add("sensor", dev, dev_block, "pi_temperature", "Pi temperature", both, state_topic=n.d_state(d),
             value_template="{{ value_json.temperature }}", device_class="temperature",
             unit_of_measurement="°C", state_class="measurement", entity_category="diagnostic")
+        add("binary_sensor", dev, dev_block, "keyboard_active", "Keyboard active", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.keyboard_active }}", payload_on="ON", payload_off="OFF",
+            icon="mdi:keyboard")
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
@@ -323,6 +326,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "size": size,
             "temperature": _temperature(status),
             "undervoltage": _onoff(_undervoltage(status)),
+            "keyboard_active": _onoff(bool(registry is not None and getattr(registry, "keyboard_active", None)
+                                           and registry.keyboard_active(d))),
         }
         out.append((n.d_availability(d), "online" if v is not None else "offline", True))
         out.append((n.d_state(d), json.dumps(dstate), False))

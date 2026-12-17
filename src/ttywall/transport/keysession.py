@@ -1,0 +1,635 @@
+"""Per-display keyboard state and dispatch (docs/architecture.md 17.8).
+
+``KeyState`` is the view state of one attached display (focus, selection, scroll, open overlay, hint and message
+timers, hold and pause deadlines, wake bookkeeping, the rate bucket). It lives in memory only: never persisted,
+gone on disconnect. ``Keyboard`` turns key names into actions (``core.keyboard``), runs them through the
+controller with origin ``keyboard`` and draws the layer over the page the registry rendered. All clocks are the
+registry's (injectable), so the timers are testable.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from ttywall.config import KeyboardConfig
+from ttywall.core import dashboards as dash
+from ttywall.core import keyboard as K
+from ttywall.core.state import Problem
+from ttywall.render import overlays as O
+from ttywall.render.cells import BoxMark, Grid
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ttywall.transport.viewers import Viewer, ViewerRegistry
+
+log = logging.getLogger(__name__)
+
+RATE = 30.0  # keys a second the server accepts, burst 60 (wire.md 4.3)
+BURST = 60.0
+MESSAGE_SECONDS = 3.0
+PAUSE_MAX = 3600.0  # a forgotten pause ends by itself
+REPAINT_GAP = 2.0
+WAKE_RESULTS = ("accepted", "ignored", "rate_limited")
+
+
+@dataclass
+class Overlay:
+    kind: str
+    scroll: int = 0
+    problem_key: str = ""
+    problem: Problem | None = None  # the last version seen, kept when it resolves while open
+    resolved_at: float | None = None
+    box: int = -1
+    index: int = 0  # chooser
+    choices: tuple[str, ...] = ()
+    count: int = 0  # confirmation
+
+
+@dataclass
+class KeyState:
+    cfg: KeyboardConfig
+    sent: frozenset[str] = frozenset()  # the names the client was asked for
+    last_key: float | None = None
+    focus: int | None = None  # BoxMark.index
+    sel: dict[int, str] = field(default_factory=dict)  # box -> item key
+    sel_idx: dict[int, int] = field(default_factory=dict)  # box -> where it was, to follow a vanished item
+    scroll: dict[int, int] = field(default_factory=dict)
+    overlay: Overlay | None = None
+    message: str = ""
+    message_until: float = 0.0
+    hold_until: float = 0.0
+    paused_until: float = 0.0
+    wake: tuple[str, float] | None = None  # (by, at) of the screen-on command this keyboard gave
+    wake_deadline: float = 0.0
+    tokens: float = BURST
+    token_at: float = 0.0
+    last_repaint: float = -1e9
+    page_seen: str = ""
+    dashboard_seen: str = ""
+    active_seen: bool = False
+    counts: dict[str, int] = field(default_factory=lambda: {r: 0 for r in WAKE_RESULTS})
+
+    def active(self, now: float) -> bool:
+        return self.last_key is not None and now - self.last_key < self.cfg.idle
+
+    def paused(self, now: float) -> bool:
+        return now < self.paused_until
+
+    def held(self, now: float) -> bool:
+        return self.paused(now) or now < self.hold_until
+
+    def has_view(self) -> bool:
+        return bool(self.overlay or self.focus is not None or self.sel or any(self.scroll.values()))
+
+    def clear_view(self) -> None:
+        self.overlay, self.focus = None, None
+        self.sel.clear()
+        self.sel_idx.clear()
+        self.scroll.clear()
+
+
+class Keyboard:
+    """Key dispatch and the layer drawn over a page. One per registry."""
+
+    def __init__(self, reg: "ViewerRegistry") -> None:
+        self.reg = reg
+        m = reg.metrics
+        self._m_keys = m.counter("ttywall_display_keys_total", "Key presses received from displays",
+                                 ["display", "result"])
+
+    # ---- configuration ---------------------------------------------------------------------------------------
+
+    def config_for(self, display_id: str) -> KeyboardConfig:
+        d = self.reg.config.displays.get(display_id)
+        return d.keyboard if d is not None else KeyboardConfig()
+
+    def reachable(self, v: "Viewer", cfg: KeyboardConfig | None = None) -> tuple[str, ...]:
+        """Dashboards the chooser offers: the one in force, then those the administrator listed."""
+        cfg = cfg or self.config_for(v.display_id)
+        cur = self.reg.dashboard_for(v.display_id)
+        names = ([cur.id] if cur else []) + [n for n in cfg.dashboards if n in self.reg.config.dashboards]
+        return tuple(dict.fromkeys(names))
+
+    def attach(self, v: "Viewer") -> None:
+        """At attach and when the setting changed: (re)create the state and ask the client for the keys."""
+        cfg = self.config_for(v.display_id)
+        if "keys" not in v.caps or not v.send_control or cfg.mode == K.OFF:
+            v.keys = None
+            if "keys" in v.caps and v.send_control and v.sent_keys:
+                v.sent_keys = ()
+                self.reg._safe_control(v, {"keys": {"send": []}})
+            return
+        names = K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1)
+        old = v.keys
+        ks = KeyState(cfg=cfg, sent=frozenset(names), tokens=BURST, token_at=self.reg.clock())
+        if old is not None and old.cfg.mode == cfg.mode:
+            ks.__dict__.update({k: val for k, val in old.__dict__.items() if k not in ("cfg", "sent")})
+        v.keys = ks
+        if tuple(names) != v.sent_keys:
+            v.sent_keys = tuple(names)
+            self.reg._safe_control(v, {"keys": {"send": names}})
+
+    def detach(self, v: "Viewer") -> None:
+        v.keys = None
+
+    # ---- a key arrives ---------------------------------------------------------------------------------------
+
+    def origin(self, v: "Viewer") -> str:
+        return f"keyboard at {v.label or v.display_id}"
+
+    def actor(self, v: "Viewer") -> str:
+        return f"display {v.label or v.display_id} keyboard"
+
+    def _audit(self, v: "Viewer", action: str, target: str | None = None) -> None:
+        if self.reg.audit is not None:
+            try:
+                self.reg.audit(self.actor(v), action, target)
+            except Exception:  # noqa: BLE001 - never let the audit log break a key press
+                log.exception("audit failed")
+
+    def on_key(self, v: "Viewer", name: str) -> str:
+        """Handle one key name from the client; returns ``accepted``, ``ignored`` or ``rate_limited``."""
+        ks = v.keys
+        if ks is None or ks.cfg.mode == K.OFF or name not in ks.sent or name not in K.NAMES:
+            return self._count(v, "ignored")
+        now = self.reg.clock()
+        ks.tokens = min(BURST, ks.tokens + (now - ks.token_at) * RATE)
+        ks.token_at = now
+        if ks.tokens < 1.0:
+            return self._count(v, "rate_limited")
+        ks.tokens -= 1.0
+        self._count(v, "accepted")
+        was_active = ks.active(now)
+        ks.last_key = now
+        if not v.screen_on:
+            self._wake(v, ks, now)
+            self._poke(v, was_active)
+            return "accepted"
+        if ks.wake is not None and ks.cfg.wake_for > 0:
+            ks.wake_deadline = now + ks.cfg.wake_for
+        if ks.cfg.hold > 0 and not ks.paused(now):
+            ks.hold_until = now + ks.cfg.hold
+        self._sync_view(v, ks)
+        self.dispatch(v, ks, name, now)
+        self._poke(v, was_active)
+        return "accepted"
+
+    def _count(self, v: "Viewer", result: str) -> str:
+        self._m_keys.inc(display=v.display_id, result=result)
+        if v.keys is not None:
+            v.keys.counts[result] = v.keys.counts.get(result, 0) + 1
+        return result
+
+    def _poke(self, v: "Viewer", was_active: bool) -> None:
+        """A keyboard became active (MQTT "Keyboard active") or the picture changed: wake the render loop."""
+        if not was_active:
+            self.reg.store.notify()
+        self.reg._wake.set()
+
+    def _wake(self, v: "Viewer", ks: KeyState, now: float) -> None:
+        if not ks.cfg.wake:
+            return
+        by = self.origin(v)
+        ks.wake = (by, now)
+        ks.wake_deadline = now + ks.cfg.wake_for if ks.cfg.wake_for > 0 else 0.0
+        self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, True, by=by, at=now))
+        self._audit(v, "screen_on", v.display_id)
+
+    # ---- timers ----------------------------------------------------------------------------------------------
+
+    def tick(self, v: "Viewer", now: float) -> None:
+        ks = v.keys
+        if ks is None:
+            return
+        self._sync_view(v, ks)
+        if ks.last_key is not None and now - ks.last_key >= ks.cfg.idle and (ks.has_view() or ks.message):
+            ks.clear_view()
+            ks.message = ""
+        if ks.message and now >= ks.message_until:
+            ks.message = ""
+        if ks.paused_until and now >= ks.paused_until:
+            ks.paused_until = 0.0
+        if ks.wake is not None and ks.wake_deadline and now >= ks.wake_deadline:
+            by, at = ks.wake
+            ks.wake, ks.wake_deadline = None, 0.0
+            prov = self.reg.store.display_prov(v.display_id).get("screen")
+            if prov and prov.get("by") == by and prov.get("at") == at and v.screen_on:
+                # nobody said anything about the screen since the keyboard woke it: end the wake (17.8)
+                self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, False, by=by))
+                self._audit(v, "screen_off", v.display_id)
+        active = ks.active(now)
+        if active != ks.active_seen:
+            ks.active_seen = active
+            self.reg.store.notify()
+
+    def _sync_view(self, v: "Viewer", ks: KeyState) -> None:
+        """View state is gone whenever the display's page or dashboard changes, for any reason."""
+        d = self.reg.dashboard_for(v.display_id)
+        did = d.id if d else ""
+        if ks.page_seen != v.page or ks.dashboard_seen != did:
+            if ks.page_seen or ks.dashboard_seen:
+                ks.clear_view()
+            ks.page_seen, ks.dashboard_seen = v.page, did
+
+    def keyboard_active(self, v: "Viewer | None") -> bool:
+        return bool(v is not None and v.keys is not None and v.keys.active(self.reg.clock()))
+
+    # ---- dispatch --------------------------------------------------------------------------------------------
+
+    def _say(self, ks: KeyState, text: str, now: float) -> None:
+        ks.message, ks.message_until = text, now + MESSAGE_SECONDS
+
+    def _marks(self, v: "Viewer") -> list[BoxMark]:
+        return list(v.marks or [])
+
+    def _focusable(self, v: "Viewer") -> list[BoxMark]:
+        ms = [m for m in self._marks(v) if m.keys]
+        return sorted(ms, key=lambda m: (m.y, m.x, m.index))
+
+    def _mark(self, v: "Viewer", index: int | None) -> BoxMark | None:
+        return next((m for m in self._marks(v) if m.index == index), None) if index is not None else None
+
+    def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
+        mode = ks.cfg.mode
+        ov = ks.overlay
+        ctx = ov.kind if ov else K.PAGE
+        if ctx == K.CONFIRM:
+            action = K.resolve(name, ctx) or "no"
+        else:
+            action = K.resolve(name, ctx)
+        if action is None or not K.allowed(mode, action) and action not in ("no",):
+            return
+        getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
+                                else "page_n"))(v, ks, now, action)
+
+    # -- page
+    def _fit_pages(self, v: "Viewer") -> list[str]:
+        return [n for n in self.reg.pages_for(v.display_id) if dash.page_fits(self.reg.config, n, v.cols, v.rows)]
+
+    def _go(self, v: "Viewer", page: str) -> None:
+        self.reg.command_by_keyboard(lambda c: c.set_page(v.display_id, page, by=self.origin(v)))
+
+    def _do_page_prev(self, v, ks, now, action) -> None:
+        self._step_page(v, ks, now, -1)
+
+    def _do_page_next(self, v, ks, now, action) -> None:
+        self._step_page(v, ks, now, 1)
+
+    def _step_page(self, v, ks, now, d: int) -> None:
+        pages = self._fit_pages(v)
+        if not pages:
+            return
+        i = pages.index(v.page) if v.page in pages else (-1 if d > 0 else 0)
+        target = pages[(i + d) % len(pages)]
+        if target != v.page:
+            self._go(v, target)
+
+    def _do_page_n(self, v, ks, now, action) -> None:
+        n = int(action.split("_")[1])
+        pages = self.reg.pages_for(v.display_id)
+        if n <= len(pages):
+            if pages[n - 1] != v.page:
+                self._go(v, pages[n - 1])
+        else:
+            self._say(ks, f"no page {n}", now)
+
+    def _do_chooser(self, v, ks, now, action) -> None:
+        names = self.reachable(v, ks.cfg)
+        if len(names) < 2:
+            return
+        cur = self.reg.dashboard_for(v.display_id)
+        ks.overlay = Overlay(K.CHOOSER, choices=names, index=names.index(cur.id) if cur and cur.id in names else 0)
+
+    # -- focus and selection
+    def _do_focus_next(self, v, ks, now, action) -> None:
+        self._cycle_focus(v, ks, 1)
+
+    def _do_focus_prev(self, v, ks, now, action) -> None:
+        self._cycle_focus(v, ks, -1)
+
+    def _cycle_focus(self, v, ks, d: int) -> None:
+        boxes = self._focusable(v)
+        if not boxes:
+            return
+        idx = next((i for i, m in enumerate(boxes) if m.index == ks.focus), None)
+        nxt = boxes[0 if d > 0 else -1] if idx is None else boxes[(idx + d) % len(boxes)]
+        ks.focus = nxt.index
+
+    def _focused(self, v: "Viewer", ks: KeyState) -> BoxMark | None:
+        return self._mark(v, ks.focus)
+
+    def _select(self, ks: KeyState, m: BoxMark, i: int) -> None:
+        i = max(0, min(len(m.keys) - 1, i))
+        ks.sel[m.index], ks.sel_idx[m.index] = m.keys[i], i
+        cap = max(1, len(m.rows))
+        off = ks.scroll.get(m.index, m.first)
+        if i < off:
+            off = i
+        elif i >= off + cap:
+            off = i - cap + 1
+        if off:
+            ks.scroll[m.index] = off
+        else:
+            ks.scroll.pop(m.index, None)
+
+    def _cur(self, ks: KeyState, m: BoxMark) -> int:
+        k = ks.sel.get(m.index)
+        return m.keys.index(k) if k in m.keys else -1
+
+    def _move(self, v, ks, now, how: str) -> None:
+        m = self._focused(v, ks)
+        if m is None:
+            boxes = self._focusable(v)
+            if not boxes:
+                return
+            m = boxes[0]
+            ks.focus = m.index
+            self._select(ks, m, 0)
+            return
+        if not m.keys:
+            return
+        cur, cap = self._cur(ks, m), max(1, len(m.rows))
+        target = {"up": cur - 1 if cur > 0 else 0, "down": cur + 1, "pgup": cur - cap, "pgdn": cur + cap,
+                  "home": 0, "end": len(m.keys) - 1}[how]
+        self._select(ks, m, max(0, target))
+
+    def _do_sel_up(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "up")
+
+    def _do_sel_down(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "down")
+
+    def _do_sel_pgup(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "pgup")
+
+    def _do_sel_pgdn(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "pgdn")
+
+    def _do_sel_home(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "home")
+
+    def _do_sel_end(self, v, ks, now, a) -> None:
+        self._move(v, ks, now, "end")
+
+    def _do_back(self, v, ks, now, a) -> None:
+        if ks.focus is not None and ks.focus in ks.sel:
+            ks.sel.pop(ks.focus, None)
+            ks.sel_idx.pop(ks.focus, None)
+            ks.scroll.pop(ks.focus, None)
+        else:
+            ks.focus = None
+
+    def _do_close(self, v, ks, now, a) -> None:
+        if ks.overlay is not None:
+            ks.overlay = None
+        else:
+            self._do_back(v, ks, now, a)
+
+    def _problem(self, key: str | None) -> Problem | None:
+        return next((p for p in self.reg.store.problems() if p.key == key), None) if key else None
+
+    def _do_details(self, v, ks, now, a) -> None:
+        m = self._focused(v, ks)
+        if m is None:
+            self._say(ks, "Tab selects a box", now)
+            return
+        p = self._problem(ks.sel.get(m.index))
+        if p is not None:
+            ks.overlay = Overlay(K.PROBLEM, problem_key=p.key, problem=p)
+        else:
+            ks.overlay = Overlay(K.BOX, box=m.index)
+
+    def _do_help(self, v, ks, now, a) -> None:
+        if ks.overlay is not None and ks.overlay.kind == K.HELP:
+            ks.overlay = None
+        else:
+            ks.overlay = Overlay(K.HELP)
+
+    def _do_pause(self, v, ks, now, a) -> None:
+        if ks.paused(now):
+            ks.paused_until = 0.0
+            ks.hold_until = now + ks.cfg.hold if ks.cfg.hold > 0 else 0.0
+            self._say(ks, "rotation resumed", now)
+        else:
+            ks.paused_until = now + PAUSE_MAX
+            self._say(ks, "rotation paused", now)
+
+    def _do_repaint(self, v, ks, now, a) -> None:
+        if now - ks.last_repaint >= REPAINT_GAP:
+            ks.last_repaint = now
+            self.reg.request_repaint(v)
+
+    # -- overlays
+    def _do_scroll(self, ks, how: str) -> None:
+        ov = ks.overlay
+        if ov is None:
+            return
+        ov.scroll = {"up": ov.scroll - 1, "down": ov.scroll + 1, "pgup": ov.scroll - 10, "pgdn": ov.scroll + 10,
+                     "home": 0, "end": 10 ** 6}[how]
+        ov.scroll = max(0, ov.scroll)
+
+    def _do_scroll_up(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "up")
+
+    def _do_scroll_down(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "down")
+
+    def _do_scroll_pgup(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "pgup")
+
+    def _do_scroll_pgdn(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "pgdn")
+
+    def _do_scroll_home(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "home")
+
+    def _do_scroll_end(self, v, ks, now, a) -> None:
+        self._do_scroll(ks, "end")
+
+    def _step(self, ks, d: int) -> None:
+        ov = ks.overlay
+        if ov is None or ov.kind != K.PROBLEM:
+            return
+        keys = [p.key for p in self.reg.store.problems()]
+        if not keys:
+            return
+        i = keys.index(ov.problem_key) if ov.problem_key in keys else (-1 if d > 0 else 0)
+        ov.problem_key = keys[(i + d) % len(keys)]
+        ov.problem, ov.resolved_at, ov.scroll = self._problem(ov.problem_key), None, 0
+
+    def _do_step_prev(self, v, ks, now, a) -> None:
+        self._step(ks, -1)
+
+    def _do_step_next(self, v, ks, now, a) -> None:
+        self._step(ks, 1)
+
+    def _do_choose_up(self, v, ks, now, a) -> None:
+        if ks.overlay:
+            ks.overlay.index = max(0, ks.overlay.index - 1)
+
+    def _do_choose_down(self, v, ks, now, a) -> None:
+        if ks.overlay:
+            ks.overlay.index = min(len(ks.overlay.choices) - 1, ks.overlay.index + 1)
+
+    def _do_choose(self, v, ks, now, a) -> None:
+        ov, ks.overlay = ks.overlay, None
+        if ov is None or not ov.choices:
+            return
+        name = ov.choices[ov.index]
+        cur = self.reg.dashboard_for(v.display_id)
+        if cur is not None and cur.id == name:
+            return
+        self.reg.command_by_keyboard(lambda c: c.set_dashboard(v.display_id, name, by=self.origin(v)))
+        self._audit(v, "dashboard", f"{v.display_id} {name}")
+        self._say(ks, f"dashboard {name}", now)
+
+    # -- operate
+    def _do_ack(self, v, ks, now, a) -> None:
+        if ks.overlay is not None and ks.overlay.kind == K.PROBLEM:
+            p = ks.overlay.problem if self._problem(ks.overlay.problem_key) else None
+        else:
+            m = self._focused(v, ks)
+            p = self._problem(ks.sel.get(m.index)) if m is not None else None
+        if p is None:
+            self._say(ks, "select a problem first", now)
+            return
+        self.reg.command_by_keyboard(lambda c: c.ack(p.key))
+        self._audit(v, "ack", p.key)
+        self._say(ks, f"acknowledged {p.source_id} / {p.item_key}", now)
+
+    def _do_ack_all(self, v, ks, now, a) -> None:
+        n = sum(1 for p in self.reg.store.problems() if not p.acked)
+        if not n:
+            self._say(ks, "nothing to acknowledge", now)
+            return
+        ks.overlay = Overlay(K.CONFIRM, count=n)
+
+    def _do_yes(self, v, ks, now, a) -> None:
+        ks.overlay = None
+        n = sum(1 for p in self.reg.store.problems() if not p.acked)
+        self.reg.command_by_keyboard(lambda c: c.ack_all())
+        self._audit(v, "ack_all", str(n))
+        self._say(ks, f"acknowledged {n} problems", now)
+
+    def _do_no(self, v, ks, now, a) -> None:
+        ks.overlay = None
+        self._say(ks, "cancelled", now)
+
+    def _do_mute(self, v, ks, now, a) -> None:
+        store = self.reg.store
+        if store.is_muted:
+            self.reg.command_by_keyboard(lambda c: c.unmute())
+            self._audit(v, "unmute", None)
+            self._say(ks, "unmuted", now)
+            return
+        minutes = store.policy.mute_default / 60
+        self.reg.command_by_keyboard(lambda c: c.mute(minutes))
+        self._audit(v, "mute", f"{minutes:g} min")
+        self._say(ks, f"muted {minutes:g} min", now)
+
+    def _do_screen_off(self, v, ks, now, a) -> None:
+        ks.wake = None
+        self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, False, by=self.origin(v)))
+        self._audit(v, "screen_off", v.display_id)
+
+    # ---- the footer and the layer ----------------------------------------------------------------------------
+
+    def footer(self, v: "Viewer", now: float) -> tuple[tuple, str, str]:
+        """(hints, message, hold text) for the footer row."""
+        ks = v.keys
+        if ks is None:
+            return (), "", ""
+        hints: tuple = ()
+        show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
+        if show:
+            ctx = ks.overlay.kind if ks.overlay else K.PAGE
+            hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1))
+        msg = ks.message if now < ks.message_until else ""
+        hold = ""
+        if ks.paused(now):
+            hold = "PAUSED"
+        elif now < ks.hold_until and v.rotating:
+            left = int(ks.hold_until - now + 0.99)
+            hold = f"HOLD {left // 60}:{left % 60:02d}"
+        return hints, msg, hold
+
+    def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
+        ks = v.keys
+        return tuple(sorted((k, s) for k, s in ks.scroll.items() if s)) if ks else ()
+
+    def reconcile(self, v: "Viewer", grid: Grid) -> None:
+        """The selection follows its item; when the item is gone it moves to the row that took its place."""
+        ks = v.keys
+        if ks is None:
+            return
+        by_idx = {m.index: m for m in grid.marks}
+        for box, key in list(ks.sel.items()):
+            m = by_idx.get(box)
+            if m is None:
+                continue
+            if key in m.keys:
+                ks.sel_idx[box] = m.keys.index(key)
+            elif m.keys:
+                i = min(ks.sel_idx.get(box, 0), len(m.keys) - 1)
+                ks.sel[box], ks.sel_idx[box] = m.keys[i], i
+            else:
+                del ks.sel[box]
+                ks.sel_idx.pop(box, None)
+        if ks.focus is not None and ks.focus not in by_idx:
+            ks.focus = None
+
+    def layer(self, v: "Viewer", grid: Grid, now: float, *, tz: str = "UTC", page_no: int = 1, pages: int = 1) -> Grid:
+        """The page with selection, focus and the open overlay drawn on a copy of it."""
+        ks = v.keys
+        if ks is None or not ks.has_view():
+            return grid
+        out = grid.copy()
+        by_idx = {m.index: m for m in out.marks}
+        for box, key in ks.sel.items():
+            m = by_idx.get(box)
+            if m is not None:
+                O.draw_selection(out, m, key)
+        if ks.focus is not None and ks.focus in by_idx:
+            O.draw_focus(out, by_idx[ks.focus])
+        ov = ks.overlay
+        if ov is not None and out.rows >= 3:
+            self._draw_overlay(v, ks, ov, out, now, tz, page_no, pages, by_idx)
+        return out
+
+    def _draw_overlay(self, v, ks, ov, out, now, tz, page_no, pages, by_idx) -> None:
+        store, prof = self.reg.store, v.profile
+        title, right, lines, selected = "", "", [], None
+        if ov.kind == K.HELP:
+            d = self.reg.dashboard_for(v.display_id)
+            title = "HELP"
+            lines = O.help_lines(ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
+                                 display=v.label or v.display_id, dashboard=d.id if d else "", page=page_no,
+                                 pages=pages, client=v.client, rows_key=K.key_help(
+                                     ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1))
+        elif ov.kind == K.PROBLEM:
+            cur = self._problem(ov.problem_key)
+            if cur is not None:
+                ov.problem, ov.resolved_at = cur, None
+            elif ov.resolved_at is None:
+                ov.resolved_at = now
+            title = "PROBLEM"
+            lines = O.problem_lines(store, ov.problem, now=now, tz=tz, resolved_at=ov.resolved_at) \
+                if ov.problem is not None else ["(gone)"]
+        elif ov.kind == K.BOX:
+            m = by_idx.get(ov.box)
+            title = "BOX " + (m.title.upper() if m else "")
+            lines = O.box_lines(store, m, self.reg.config, now=now) if m else ["(gone)"]
+        elif ov.kind == K.CHOOSER:
+            title = "DASHBOARD"
+            lines = [("  " + c) for c in ov.choices]
+            selected = ov.index
+        elif ov.kind == K.CONFIRM:
+            title = "CONFIRM"
+            lines = [(f"Acknowledge {ov.count} problem{'s' if ov.count != 1 else ''}?", W_WHITE, True), "",
+                     "Enter = yes, any other key = no"]
+        ms = O.draw_overlay(out, prof, title, lines, ov.scroll, right, selected)
+        ov.scroll = min(ov.scroll, ms)
+
+
+W_WHITE = 15

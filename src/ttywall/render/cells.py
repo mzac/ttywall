@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import unicodedata
 from array import array
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from ttywall.render.term import UNICODE_GLYPHS, GlyphSet
@@ -65,8 +66,31 @@ def sanitize(s: str) -> str:
     return "".join(map(cell_char, unicodedata.normalize("NFC", s)))
 
 
+@dataclass
+class BoxMark:
+    """What the keyboard layer needs to know about one drawn box (17.8): where it is, and which item each of its
+    rows shows. Filled in while the page is drawn; ``Canvas.row`` is the widget's side of it."""
+
+    index: int  # position of the box in the page definition
+    widget: str
+    title: str  # as drawn on the top edge
+    source: str  # source instance id, "" for the problems box
+    x: int  # outer rectangle (cells of the whole grid)
+    y: int
+    w: int
+    h: int
+    ix: int = 0  # the canvas inside the border
+    iy: int = 0
+    iw: int = 0
+    ih: int = 0
+    rows: list = field(default_factory=list)  # (y, x, w, item_key) of the rows drawn now, in order
+    keys: list = field(default_factory=list)  # item keys of every row of the box, in order (drawn or not)
+    first: int = 0  # index in ``keys`` of the first drawn row (scroll offset)
+    explicit: bool = False  # ``keys`` was given whole by the widget (a scrollable list), not collected row by row
+
+
 class Grid:
-    __slots__ = ("cols", "rows", "cp", "fg", "bg", "attrs")
+    __slots__ = ("cols", "rows", "cp", "fg", "bg", "attrs", "marks")
 
     def __init__(self, cols: int, rows: int) -> None:
         if cols < 0 or rows < 0:
@@ -78,6 +102,7 @@ class Grid:
         self.fg = bytearray([DEFAULT_FG]) * n
         self.bg = bytearray([DEFAULT_BG]) * n
         self.attrs = bytearray(n)
+        self.marks: list[BoxMark] = []
 
     def in_bounds(self, x: int, y: int) -> bool:
         return 0 <= x < self.cols and 0 <= y < self.rows
@@ -140,6 +165,7 @@ class Grid:
         g.fg = bytearray(self.fg)
         g.bg = bytearray(self.bg)
         g.attrs = bytearray(self.attrs)
+        g.marks = self.marks  # read-only for the layer; shared with the cached grid it was copied from
         return g
 
     def __eq__(self, other: object) -> bool:
@@ -179,9 +205,13 @@ class Canvas:
         w: int | None = None,
         h: int | None = None,
         glyphs: GlyphSet = UNICODE_GLYPHS,
+        marker: BoxMark | None = None,
+        scroll: int = 0,
     ) -> None:
         self.grid = grid
         self.glyphs = glyphs
+        self.marker = marker  # set by the layout for a box whose rows can be selected (17.8)
+        self.scroll = scroll  # first row to draw, for widgets that can scroll (shared ``table``/``problems``)
         # clip the window to the grid
         x0, y0 = max(x, 0), max(y, 0)
         x1 = min(x + (grid.cols - x if w is None else w), grid.cols)
@@ -195,8 +225,20 @@ class Canvas:
         x0, y0 = max(x, 0), max(y, 0)
         x1, y1 = min(x + w, self.w), min(y + h, self.h)
         return Canvas(
-            self.grid, self.x + x0, self.y + y0, max(0, x1 - x0), max(0, y1 - y0), self.glyphs
+            self.grid, self.x + x0, self.y + y0, max(0, x1 - x0), max(0, y1 - y0), self.glyphs,
+            self.marker, self.scroll,
         )
+
+    def row(self, y: int, item_key: str) -> None:
+        """Say that row ``y`` (local) of this canvas shows the item ``item_key``: the keyboard can select it
+        (docs/architecture.md 17.8, an optional addition to plugin API 1). A no-op when nothing is listening."""
+        m = self.marker
+        if m is None or not (0 <= y < self.h):
+            return
+        item_key = str(item_key)[:200]
+        m.rows.append((self.y + y, self.x, self.w, item_key))
+        if not m.explicit:
+            m.keys.append(item_key)
 
     def put(
         self, x: int, y: int, ch: str | int, fg: int = DEFAULT_FG, bg: int = DEFAULT_BG, bold: bool = False

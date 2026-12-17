@@ -26,6 +26,7 @@ from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
+from ttywall.transport.keysession import Keyboard
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +80,13 @@ class Viewer:
     mirror_at: float = 0.0
     gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
     gfx_seen: dict = field(default_factory=dict)  # pump counters already exported to the metrics
+    # keyboard (17.8): the view state (None while the keyboard is off or the client has no ``keys``), the boxes of
+    # the last page rendered for this viewer, the key names the client was asked for, display name and client
+    keys: Any = None
+    marks: list = field(default_factory=list)
+    sent_keys: tuple[str, ...] = ()
+    label: str = ""
+    client: str = ""
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -141,6 +149,10 @@ class ViewerRegistry:
         self._m_gfx_on = m.gauge("ttywall_gfx_active", "The display shows a graphics page", ["display"])
         self._gfx_ok: bool | None = None
         self.last_pass_at: float | None = None  # monotonic time of the last render pass
+        self.controller: Any = None  # StoreController for keyboard commands (made on first use when not given)
+        self.audit: Callable[[str, str, str | None], None] | None = None  # (actor, action, target)
+        self._by_keyboard = False
+        self.keyboard = Keyboard(self)
         self._init_display_metrics()
 
     def _init_display_metrics(self) -> None:
@@ -176,6 +188,7 @@ class ViewerRegistry:
                 touched.append(v.display_id)
             v.last_grid = None  # page definitions may have changed: full repaint
             self.sync_font(v)
+            self.keyboard.attach(v)  # the keyboard setting may have changed
         self._init_display_metrics()
         self._wake.set()
         return touched
@@ -243,6 +256,8 @@ class ViewerRegistry:
         th = self.theme_for(v.display_id)
         v.profile, v.theme_key = themes.apply_profile(v.base_profile, th), th.key
         v.last_grid = None
+        v.sent_keys = ()
+        self.keyboard.attach(v)  # C {"keys"} right after the name (and font) of the attach sequence
         if v.send_control:
             # screen state first: a client kept dark across a reconnect must not
             # wake up for the attach bytes (docs/wire.md)
@@ -261,6 +276,7 @@ class ViewerRegistry:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
             self._m_gfx_on.set(0, display=v.display_id)
+        self.keyboard.detach(v)
         if self._viewers.get(v.display_id) is v:
             del self._viewers[v.display_id]
             self._m_viewers.set(len(self._viewers))
@@ -361,10 +377,30 @@ class ViewerRegistry:
         self._wake.set()
         return True
 
+    def command_by_keyboard(self, fn: Callable[[Any], Any]) -> None:
+        """Run a controller call as a keyboard command (origin ``keyboard``, 17.8): the latest command wins like
+        any other; the keyboard's own hold on the page is not cleared by it."""
+        if self.controller is None:
+            from ttywall.control.controller import StoreController
+
+            self.controller = StoreController(self.store, self)
+        self._by_keyboard = True
+        try:
+            fn(self.controller)
+        finally:
+            self._by_keyboard = False
+
+    def _foreign_command(self, v: Viewer) -> None:
+        """A page/rotation command from anywhere else ends the keyboard's hold: it wins (17.8)."""
+        if not self._by_keyboard and v.keys is not None:
+            v.keys.hold_until = 0.0
+            v.keys.paused_until = 0.0
+
     def command_page(self, display: str, page: str) -> bool:
         v = self._viewers.get(display)
         if v is None or page not in self.pages_for(display):
             return False
+        self._foreign_command(v)
         self._set_page(v, page, manual=True)
         return True
 
@@ -372,13 +408,18 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         if v is None:
             return False
+        self._foreign_command(v)
         self.next_page(v)
         return True
+
+    def keyboard_active(self, display: str) -> bool:
+        return self.keyboard.keyboard_active(self._viewers.get(display))
 
     def command_rotate(self, display: str, on: bool) -> bool:
         v = self._viewers.get(display)
         if v is None:
             return False
+        self._foreign_command(v)
         v.rotating = on
         v.next_rotate = self.clock() + (self._rotate_interval(display, v.page) or 10.0)
         v.pause_until = 0.0
@@ -478,6 +519,10 @@ class ViewerRegistry:
         for v in list(self._viewers.values()):
             if not v.rotating or now < v.pause_until:
                 continue
+            ks = v.keys
+            if ks is not None and ks.active(now):
+                continue  # someone is at the keyboard: nothing moves under their hands, a new crit included (17.8)
+            kb_held = ks is not None and ks.held(now)
             d = self.dashboard_for(v.display_id)
             if d is not None and d.hold_on_problem:
                 held = dash.holding_pages(self.store, self.config, [
@@ -488,7 +533,7 @@ class ViewerRegistry:
                     else:
                         v.next_rotate = now + (self._rotate_interval(v.display_id, v.page) or 10.0)
                     continue
-            if now >= v.next_rotate:
+            if now >= v.next_rotate and not kb_held:
                 if self._rotate_interval(v.display_id) <= 0:
                     continue  # rotation switched on by hand on a dashboard with no ``every``: stay
                 self._rotate_next(v)
@@ -513,6 +558,11 @@ class ViewerRegistry:
         self._rotate_due(now)
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
+            if v.keys is not None:
+                try:
+                    self.keyboard.tick(v, now)
+                except Exception:
+                    log.exception("keyboard timers of %s failed", v.display_id)
             if not v.screen_on and v.framed:
                 continue  # the client blanks its own screen; nothing to draw
             if now < v.font_wait_until:
@@ -529,6 +579,8 @@ class ViewerRegistry:
                 if theme.key != v.theme_key:
                     self._retheme(v, theme)
                 self.sync_font(v)
+                hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
+                scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -542,15 +594,20 @@ class ViewerRegistry:
                     identify=now < v.identify_until,
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
+                    hints=hints, message=kmsg, hold=khold,
                 )
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
                 if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
                     v.last_grid = None
                     continue
-                key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key)
+                key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll)
                 grid = cache.get(key)
                 if grid is None:
-                    grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
+                    if scroll:  # a box the keyboard scrolled is drawn for this display alone
+                        grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info,
+                                            scroll=dict(scroll))
+                    else:
+                        grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
                     remap = theme.remap()
                     if remap != themes.IDENTITY:
                         grid = themes.recolour(grid, remap)
@@ -558,6 +615,11 @@ class ViewerRegistry:
                 if gfx_on:  # the text layout is painted when the page leaves graphics (full); the mirror keeps it
                     v.mirror_grid, v.mirror_at, v.last_grid = grid, now, None
                     continue
+                if v.keys is not None:
+                    v.marks = list(getattr(grid, "marks", ()))
+                    self.keyboard.reconcile(v, grid)
+                    grid = self.keyboard.layer(v, grid, now, tz=self.config.timezone, page_no=idx + 1,
+                                               pages=len(pages))
                 if now >= v.next_full:
                     v.last_grid = None
                     v.next_full = now + FULL_REPAINT_EVERY

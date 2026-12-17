@@ -335,7 +335,8 @@ class DisplaySession:
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
-                   gfx_stop=self.stop_graphics)
+                   gfx_stop=self.stop_graphics, label=self.row.name,
+                   client=str(self.hello.get("client", ""))[:40])
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
             self.close(CLOSE_OVERLOAD, "too many viewers")
@@ -437,6 +438,8 @@ class DisplaySession:
                     seq, ms = parse_ack(payload)
                     if self.gfx_pump is not None:
                         self.gfx_pump.ack(seq, ms)
+                elif ftype == b"K":
+                    reg.keyboard.on_key(v, wire.parse_key(payload))
                 # D, H, C from the client are ignored
             except wire.WireError as e:
                 await self._protocol_error(str(e))

@@ -1,0 +1,145 @@
+"""Keyboard on a display (docs/architecture.md 17.8, docs/wire.md section 4): the closed set of key names and the
+table that maps (key, context) to an action, with the mode each action needs. No I/O: unit-testable alone.
+
+The client turns bytes into key *names* from this set and sends only the names the server asked for; everything
+a name means is decided here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+OFF, NAVIGATE, OPERATE = "off", "navigate", "operate"
+MODES = (OFF, NAVIGATE, OPERATE)
+_RANK = {OFF: 0, NAVIGATE: 1, OPERATE: 2}
+
+SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
+           "f1", "f5")
+CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?")
+NAMES: frozenset[str] = frozenset(SPECIAL + CHARS)  # the closed set (wire.md 4.2)
+MAX_SEND = 64  # most names in one ``C {"keys"}`` frame
+MAX_KEY_BYTES = 64  # a K payload is at most this long
+
+
+# ---- contexts -------------------------------------------------------------------------------------------------
+
+PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
+SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", "pgdn": "scroll_pgdn",
+               "home": "scroll_home", "end": "scroll_end"}
+_CLOSE = {"esc": "close", "q": "close"}
+_HELP = {"?": "help", "f1": "help"}
+_REPAINT = {"r": "repaint", "f5": "repaint"}
+
+_DIGITS = {c: f"page_{(int(c) or 10)}" for c in "0123456789"}
+
+_TABLE: dict[str, dict[str, str]] = {
+    PAGE: {
+        "left": "page_prev", "p": "page_prev", "right": "page_next", "n": "page_next", **_DIGITS,
+        "d": "chooser", "tab": "focus_next", "btab": "focus_prev",
+        "up": "sel_up", "down": "sel_down", "pgup": "sel_pgup", "pgdn": "sel_pgdn", "home": "sel_home",
+        "end": "sel_end", "enter": "details", "space": "pause", **_REPAINT, **_HELP, **_CLOSE,
+        "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off",
+    },
+    HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
+    PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
+              "?": "help", "f1": "help"},
+    BOX: {**_CLOSE, **SCROLL_KEYS, **_REPAINT, "?": "help", "f1": "help"},
+    CHOOSER: {**_CLOSE, "up": "choose_up", "down": "choose_down", "enter": "choose", **_REPAINT},
+    CONFIRM: {"enter": "yes"},  # any other key is "no" (handled by the caller)
+}
+
+# the least mode an action needs; actions not listed need ``navigate``
+_NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "screen_off": OPERATE, "yes": OPERATE}
+
+
+def needs(action: str) -> str:
+    return OPERATE if action in _NEEDS else NAVIGATE
+
+
+def allowed(mode: str, action: str) -> bool:
+    return _RANK.get(mode, 0) >= _RANK[needs(action)] and _RANK.get(mode, 0) > 0
+
+
+def resolve(key: str, context: str) -> str | None:
+    """The action a key has in a context, or None. The mode is checked separately (``allowed``)."""
+    return _TABLE.get(context, {}).get(key)
+
+
+def keys_for(mode: str, *, chooser: bool = False) -> list[str]:
+    """The key names the server asks the client to send in ``mode``: every name that has an action the mode
+    allows in some context. Nothing in ``navigate`` binds ``a``, ``A``, ``m`` or ``b``, so those never leave the
+    device (minimal disclosure, 17.8)."""
+    if mode not in (NAVIGATE, OPERATE):
+        return []
+    out: set[str] = set()
+    for ctx, table in _TABLE.items():
+        for key, action in table.items():
+            if allowed(mode, action) and (chooser or action not in ("chooser", "choose", "choose_up", "choose_down")):
+                out.add(key)
+    return sorted(out, key=lambda k: (k not in SPECIAL, k))[:MAX_SEND]
+
+
+# ---- the hint bar ---------------------------------------------------------------------------------------------
+# (key text, label, rank): a higher rank is dropped first on a narrow screen; ``? help`` (0) goes last.
+
+Hint = tuple[str, str, int]
+
+
+def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False) -> list[Hint]:
+    """Only keys that work in this mode and context, in display order."""
+    op = _RANK.get(mode, 0) >= _RANK[OPERATE]
+    if context == PAGE:
+        out: list[Hint] = [("</>", "page", 1), ("^v", "select", 2), ("Tab", "box", 6), ("Enter", "details", 3)]
+        if op:
+            out += [("a", "ack", 4), ("m", "mute", 5)]
+        out += [("Space", "pause", 7), ("1-9", "page", 8)]
+        if chooser:
+            out.append(("d", "dashboard", 9))
+        out.append(("?", "help", 0))
+        return out
+    if context == CONFIRM:
+        return [("Enter", "yes", 0), ("other", "no", 1)]
+    if context == CHOOSER:
+        return [("Enter", "show", 1), ("^v", "choose", 2), ("Esc", "close", 0)]
+    out = [("Esc", "close", 0), ("^v", "scroll", 1)]
+    if context == PROBLEM:
+        out.append(("</>", "step", 2))
+        if op:
+            out.append(("a", "ack", 3))
+    return out
+
+
+def key_help(mode: str, *, chooser: bool = False) -> list[tuple[str, str]]:
+    """(keys, what it does) for the help overlay: only what this display's mode allows."""
+    op = _RANK.get(mode, 0) >= _RANK[OPERATE]
+    rows = [
+        ("Left Right  p n", "previous / next page"),
+        ("1-9 0", "jump to page 1-10"),
+    ]
+    if chooser:
+        rows.append(("d", "choose a dashboard"))
+    rows += [
+        ("Tab  Shift-Tab", "focus next / previous box"),
+        ("Up Down  PgUp PgDn", "select row, scroll"),
+        ("Home End", "first / last row"),
+        ("Enter", "details of the row or box"),
+        ("Space", "pause / resume rotation"),
+        ("r  F5", "repaint this display"),
+        ("?  F1", "this help"),
+        ("Esc  q", "close, clear selection, clear focus"),
+    ]
+    if op:
+        rows += [("a", "acknowledge the selected problem"), ("A", "acknowledge all (asks first)"),
+                 ("m", "mute / unmute"), ("b", "screen off")]
+    return rows
+
+
+@dataclass(frozen=True)
+class Ctx:
+    """Where a key press lands: the innermost thing open (an overlay first, else the page)."""
+
+    overlay: str | None = None
+
+    @property
+    def name(self) -> str:
+        return self.overlay or PAGE

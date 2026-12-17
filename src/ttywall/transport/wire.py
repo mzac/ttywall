@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-FRAME_TYPES = b"JDHCSRGPA"
+FRAME_TYPES = b"JDHCSRGPAK"
 MAX_PAYLOAD = 1 << 20
 PROTO = 2
 
@@ -44,6 +44,21 @@ def split_frame(message: bytes) -> tuple[bytes, bytes]:
     if len(message) - 1 > MAX_PAYLOAD:
         raise WireError("payload too large")
     return t, message[1:]
+
+
+KEY_PAYLOAD_MAX = 64
+
+
+def parse_key(payload: bytes) -> str:
+    """A ``K`` payload (wire.md 4.2): ``{"k": "<1-8 characters>"}``, at most 64 bytes. Raises ``WireError``
+    for anything else (the connection is then closed with 4400)."""
+    if len(payload) > KEY_PAYLOAD_MAX:
+        raise WireError("key frame too large")
+    obj = parse_json(payload)
+    k = obj.get("k")
+    if set(obj) != {"k"} or not isinstance(k, str) or not 1 <= len(k) <= 8:
+        raise WireError("bad key frame")
+    return k
 
 
 def parse_json(payload: bytes) -> dict[str, Any]:

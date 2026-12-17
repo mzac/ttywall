@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
-from ttywall.render.cells import Canvas, Grid
+from ttywall.render.cells import BoxMark, Canvas, Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
 
@@ -84,10 +84,23 @@ def _draw_notice(canvas: Canvas, lines: list[str], fg: int = W.C_AMBER) -> None:
         canvas.text_ellipsis(0, i, ln, canvas.w, fg)
 
 
+def _mark(grid_marks: list[BoxMark], canvas: Canvas, inner: Canvas, box: Box, index: int, title: str, source: str,
+          scroll: Mapping[int, int]) -> None:
+    """Tell the keyboard layer (17.8) where this box is; its widget then says which item each row shows."""
+    m = BoxMark(index, box.widget, title, source, canvas.x, canvas.y, canvas.w, canvas.h,
+                inner.x, inner.y, inner.w, inner.h)
+    inner.marker = m
+    inner.scroll = max(0, int(scroll.get(index, 0)))
+    grid_marks.append(m)
+
+
 def _draw_box(
-    store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int
+    store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
+    marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
 ) -> None:
     now = store.clock()
+    marks = marks if marks is not None else []
+    scroll = scroll or {}
     if box.widget == "problems":
         probs = store.problems()
         state = W.box_state(probs, store)
@@ -99,6 +112,7 @@ def _draw_box(
             bs.style, box.title or "PROBLEMS", right, bs.fg, bs.bg, bs.bold, title_bold=True,
             accent=bs.accent,
         )
+        _mark(marks, canvas, inner, box, index, box.title or "PROBLEMS", "", scroll)
         try:
             W.draw_problems(inner, probs, now)
         except Exception:
@@ -135,6 +149,7 @@ def _draw_box(
         except Exception:
             log.exception("widget %s failed", box.widget)
     inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    _mark(marks, canvas, inner, box, index, title, plugin_id, scroll)
     if factory is None:
         _draw_notice(inner, [f"no widget '{wname}' in '{plugin_id}'"])
         return
@@ -224,7 +239,10 @@ def render_page(
     profile: TermProfile,
     phase: int,
     header_info: HeaderInfo,
+    scroll: Mapping[int, int] | None = None,
 ) -> Grid:
+    """``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
+    drawn are listed in ``grid.marks``."""
     grid = Grid(cols, rows)
     root = Canvas(grid, glyphs=profile.glyphs)
     if cols <= 0 or rows <= 0:
@@ -271,7 +289,8 @@ def render_page(
         fit = [(prob, 0, 0, area.w, area.h)]
     for b, x, y, w, h in fit:
         try:
-            _draw_box(store, area.sub(x, y, w, h), b, profile, phase)
+            idx = next((i for i, pb in enumerate(page.boxes) if pb is b), len(page.boxes))
+            _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll)
         except Exception:
             log.exception("box %s failed", b.widget)
     return grid
