@@ -4,66 +4,110 @@
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so alert behaviour is managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
-<section>
-<h2>Flashing</h2>
-<p>Master switch (this moment): <button type="button" id="flash-now" data-on="{{ 'yes' if flashing else 'no' }}">{{ "Flashing is ON - turn off" if flashing else "Flashing is OFF - turn on" }}</button>
- <span class="dim">(also an MQTT switch; the stored default is below)</span></p>
-</section>
+<nav class="subtabs" id="alerts-tabs" role="tablist" aria-label="Alerts sections" data-default="flashing">
+<a href="#flashing" role="tab" id="tabl-flashing" aria-controls="tab-flashing" data-tab="flashing">Flashing</a>
+<a href="#ack-mute" role="tab" id="tabl-ack-mute" aria-controls="tab-ack-mute" data-tab="ack-mute">Acknowledge and mute</a>
+<a href="#overrides" role="tab" id="tabl-overrides" aria-controls="tab-overrides" data-tab="overrides">Overrides <span class="count" id="ov-count" hidden></span></a>
+<a href="#rules" role="tab" id="tabl-rules" aria-controls="tab-rules" data-tab="rules">Rules <span class="count" id="rule-count" hidden></span></a>
+</nav>
+{% set lock_p %}{% if problems_locked %}<p class="warn"><span class="lock">&#128274;</span> Managed by the configuration file (<code>problems:</code>); change it there.</p>{% endif %}{% endset %}
 <form id="alerts-form" data-doc="{{ problems|tojson|forceescape }}" data-locked="{{ 'yes' if problems_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}" data-displays="{{ displays|tojson|forceescape }}" novalidate>
-{% if problems_locked %}<p class="warn"><span class="lock">&#128274;</span> The alert settings are managed by the configuration file: change them there.</p>{% endif %}
-<section>
-<h2>Flash behaviour per severity</h2>
-<table class="form"><thead><tr><th>Severity</th><th>Flash</th><th>Solid after (minutes)</th></tr></thead><tbody>
+<section id="tab-flashing" data-tabpanel="flashing" role="tabpanel" aria-labelledby="tabl-flashing">
+{{ lock_p }}
+<p id="flash-state">{% if flashing %}Flashing is on.{% else %}<strong class="warn-text">Flashing is off</strong>: no display flashes.{% endif %}
+ <button type="button" id="flash-now" data-on="{{ 'yes' if flashing else 'no' }}" title="Applies now. Also the MQTT switch. After a restart the 'Flash after a restart' setting below applies.">{{ "Turn off" if flashing else "Turn on" }}</button></p>
+<h2>Flash behaviour</h2>
+<table class="form" id="flash-table"><thead><tr><th>Severity</th><th>Flashes</th><th>Minutes</th></tr></thead><tbody>
 {% for sev in ("crit", "warn", "unknown") %}<tr><td>{{ sev }}</td>
-<td><select id="flash-{{ sev }}" aria-label="flash behaviour for {{ sev }}"><option value="until_ack">until acknowledged</option><option value="calm_after">calm to solid after N minutes</option><option value="none">never flash</option></select></td>
-<td><input id="calm-{{ sev }}" type="number" min="1" step="1" value="5" aria-label="{{ sev }}: solid after minutes"></td></tr>{% endfor %}
+<td><select id="flash-{{ sev }}" aria-label="flash behaviour for {{ sev }}"><option value="until_ack">until acknowledged</option><option value="calm_after">then solid after&hellip;</option><option value="none">never</option></select></td>
+<td><input id="calm-{{ sev }}" type="number" min="1" step="1" value="5" aria-label="{{ sev }}: solid after minutes" hidden></td></tr>{% endfor %}
 </tbody></table>
-<p class="actions"><label>Whole-screen signal for a flashing crit <select id="screen-signal"><option value="border">border flash (header and footer)</option><option value="header">header bar only</option><option value="none">none</option></select></label>
-<label>Flash rate <select id="flash-rate"><option value="1">1 Hz</option><option value="0.5">0.5 Hz</option></select></label>
-<label><input type="checkbox" id="flashing-default"> flashing on (stored default)</label></p>
+<div class="stack">
+<label>Whole-screen signal for a crit <select id="screen-signal"><option value="border">border (header and footer)</option><option value="header">header bar only</option><option value="none">none</option></select></label>
+<label>Flash rate <select id="flash-rate"><option value="1">1 per second</option><option value="0.5">1 every 2 seconds</option></select></label>
+<label class="inline" title="The stored default for the on/off switch above."><input type="checkbox" id="flashing-default"> Flash after a restart</label>
+</div>
 </section>
-<section>
+<section id="tab-ack-mute" data-tabpanel="ack-mute" role="tabpanel" aria-labelledby="tabl-ack-mute" hidden>
+{{ lock_p }}
 <h2>Acknowledge and mute</h2>
-<p class="actions"><label>Acknowledge lifetime (minutes) <input type="number" id="ack-ttl" min="1" step="1"></label>
-<label><input type="checkbox" id="ack-forever"> until resolved</label>
-<label>Mute default (minutes) <input type="number" id="mute-default" min="1" step="1"></label>
-<label>Mute maximum (minutes) <input type="number" id="mute-max" min="1" step="1"></label>
-<label>A new crit breaks through a mute after (minutes, empty = never) <input type="number" id="mute-break" min="1" step="1"></label></p>
+<p id="mute-state">{% if muted_until %}Muted until {{ muted_until|ts }}. <a href="problems">Unmute on Problems</a>{% else %}Not muted. <a href="problems">Mute or acknowledge on Problems</a>{% endif %}</p>
+<fieldset class="stack nums"><legend>Acknowledge</legend>
+<label>An acknowledgement lasts <input type="number" id="ack-ttl" min="1" step="1"><span class="unit">minutes</span></label>
+<label class="inline"><input type="checkbox" id="ack-forever"> until the problem is resolved</label>
+</fieldset>
+<fieldset class="stack nums"><legend>Mute</legend>
+<label>Default length <input type="number" id="mute-default" min="1" step="1"><span class="unit">minutes</span></label>
+<label>Longest allowed <input type="number" id="mute-max" min="1" step="1"><span class="unit">minutes</span></label>
+<label title="Empty: a mute is never broken.">A new crit ends the mute after <input type="number" id="mute-break" min="1" step="1" placeholder="never"><span class="unit">minutes</span></label>
+</fieldset>
 </section>
-<section>
-<h2>Overrides per source</h2>
-<table class="form" id="ov-sources"><thead><tr><th>Source</th><th>Never flash</th><th>crit</th><th>warn</th><th>unknown</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="ov-source-add">Add a source override</button></p>
-</section>
-<section>
-<h2>Overrides per display</h2>
-<table class="form" id="ov-displays"><thead><tr><th>Display</th><th>Never flash here</th><th>Whole-screen signal</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="ov-display-add">Add a display override</button></p>
-</section>
-<p><button type="submit" id="alerts-save">Save alert behaviour</button></p>
+<p class="actions" id="alerts-savebar">
+<button type="submit" id="alerts-save" class="primary">Save</button>
+<span id="alerts-dirty" class="dim" hidden>Unsaved changes on Flashing and Acknowledge and mute</span>
+</p>
 </form>
 
-<section id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}">
-<h2>Rules</h2>
-{% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> The rules are managed by the configuration file: change them there.</p>{% endif %}
-<p class="dim">A rule applies after the source plugin decided. The first matching fields select problems; then: ignore them, cap or raise their severity, rename them, or only show them after they last for a time. Rules are checked top to bottom.</p>
-<table id="rule-rows"><thead><tr><th>Match</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="rule-add">Add a rule</button></p>
+<section id="tab-overrides" data-tabpanel="overrides" role="tabpanel" aria-labelledby="tabl-overrides" hidden>
+{{ lock_p }}
+<h2>Overrides</h2>
+<p class="dim">Exceptions to the Flashing tab for one source or one display.</p>
+<h3>Sources</h3>
+<table id="ov-sources" class="cards"><thead><tr><th>Source</th><th>Behaviour</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="ov-source-add">Add a source override</button></p>
+<h3>Displays</h3>
+<table id="ov-displays" class="cards"><thead><tr><th>Display</th><th>Behaviour</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="ov-display-add">Add a display override</button></p>
 </section>
+
+<section id="tab-rules" data-tabpanel="rules" role="tabpanel" aria-labelledby="tabl-rules" hidden>
+<div id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}">
+{% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> Managed by the configuration file (<code>rules:</code>); change it there.</p>{% endif %}
+<h2>Rules</h2>
+<p class="dim">Rules change what the sources report. All matching rules apply, top to bottom.</p>
+<table id="rule-rows" class="cards"><thead><tr><th>#</th><th>When</th><th>Then</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="rule-add">Add a rule</button></p>
+</div>
+</section>
+
+<section id="ov-source-box" hidden>
+<h2 id="ov-source-title">Override</h2>
+<form id="ov-source-form" class="stack" novalidate>
+<label>Source <select id="ovs-source"></select></label>
+<label class="inline"><input type="checkbox" id="ovs-never"> never flash this source</label>
+<fieldset id="ovs-modes"><legend>Or per severity</legend>
+{% for sev in ("crit", "warn", "unknown") %}<div class="now-row"><label>{{ sev }} <select id="ovs-{{ sev }}"><option value="">as on the Flashing tab</option><option value="until_ack">until acknowledged</option><option value="calm_after">then solid after&hellip;</option><option value="none">never</option></select></label>
+<label class="minbox" id="ovs-{{ sev }}-wrap" hidden><span class="sr">{{ sev }}: solid after minutes</span><input id="ovs-{{ sev }}-min" type="number" min="1" step="1" value="5"><span class="unit">minutes</span></label></div>{% endfor %}
+</fieldset>
+<p class="modal-actions"><button type="button" id="ovs-cancel">Cancel</button> <button type="submit" id="ovs-save" class="primary">Save override</button></p>
+</form>
+</section>
+<section id="ov-display-box" hidden>
+<h2 id="ov-display-title">Override</h2>
+<form id="ov-display-form" class="stack" novalidate>
+<label>Display <select id="ovd-display"></select></label>
+<label class="inline"><input type="checkbox" id="ovd-never"> never flash on this display</label>
+<label>Whole-screen signal <select id="ovd-signal"><option value="">as on the Flashing tab</option><option value="border">border (header and footer)</option><option value="header">header bar only</option><option value="none">none</option></select></label>
+<p class="modal-actions"><button type="button" id="ovd-cancel">Cancel</button> <button type="submit" id="ovd-save" class="primary">Save override</button></p>
+</form>
+</section>
+
 <section id="rule-box" hidden>
 <h2 id="rule-title">Rule</h2>
 <form id="rule-form" novalidate>
-<fieldset><legend>Match (empty fields match everything)</legend>
+<fieldset><legend>When</legend>
+<p class="field-help">Empty fields match everything.</p>
 <label>Source <input id="rule-source" type="text" list="rule-sources" autocomplete="off"></label>
-<label>Key (glob, e.g. <code>pod/ci/*</code>) <input id="rule-key" type="text" autocomplete="off"></label>
-<label>Labels (k=v, k=v) <input id="rule-labels" type="text" autocomplete="off"></label>
+<label title="Glob on the problem key">Key <input id="rule-key" type="text" placeholder="pod/ci/*" autocomplete="off"></label>
+<label>Labels <input id="rule-labels" type="text" placeholder="env=lab, site=home" autocomplete="off"></label>
 </fieldset>
-<fieldset><legend>Effect (at least one)</legend>
-<label><input id="rule-ignore" type="checkbox"> ignore these problems</label>
-<label>Cap the severity at <select id="rule-cap"></select></label>
-<label>Raise the severity to <select id="rule-raise"></select></label>
-<label>Rename to (<code>{title}</code>, <code>{key}</code> allowed) <input id="rule-rename" type="text" autocomplete="off"></label>
-<label>Only show after it lasted (e.g. <code>5m</code>, seconds without a unit) <input id="rule-for" type="text" placeholder="5m" autocomplete="off"></label>
+<fieldset id="rule-then"><legend>Then</legend>
+<p class="field-help">At least one.</p>
+<label class="inline"><input id="rule-ignore" type="checkbox"> ignore</label>
+<div class="now-row" id="rule-others"><label>Cap the severity at <select id="rule-cap"></select></label>
+<label>Raise the severity to <select id="rule-raise"></select></label></div>
+<label title="{title} and {key} are replaced">Rename to <input id="rule-rename" type="text" placeholder="{title} (lab)" autocomplete="off"></label>
+<label title="A duration such as 90s, 5m, 1h; a bare number is seconds">Only after it lasted <input id="rule-for" type="text" placeholder="5m" autocomplete="off"></label>
 </fieldset>
 <p class="modal-actions"><button type="button" id="rule-cancel">Cancel</button> <button type="submit" id="rule-save" class="primary">Save rule</button></p>
 </form>

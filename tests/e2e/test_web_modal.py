@@ -149,7 +149,7 @@ def test_modal_behaviour(base, size):
             pg.wait_for_selector("#sources-admin tbody tr:has-text('clk')", state="detached")
 
             # alerts: a rule is added in a dialog, listed, and deleted through a confirm modal
-            pg.goto(base + "alerts")
+            pg.goto(base + "alerts#rules")
             pg.click("#rule-add")
             pg.wait_for_selector(".modal #rule-source")
             assert pg.evaluate(UNLABELLED) == []

@@ -567,7 +567,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
-| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts`, `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`, chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
 **Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
@@ -659,9 +659,9 @@ control and returns to the opener; a click on the backdrop closes like Esc (aski
 Save/Cancel row of a long form stays visible at the bottom of the dialog; an error shown in a dialog is scrolled into view. At 640 px and below a
 dialog is a full-screen sheet (a confirm is a bottom sheet). Text is set with `textContent` only. Pages using it: Sources (add/edit, Test, clear
 secret, delete), Displays (assign + "right now", rename prompt, revoke/delete), Alerts rules (a list on the page; add/edit in a dialog,
-every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Displays (dashboards, pages), Themes, Schedules, Users (add), every
+every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Alerts overrides per source/display (lists with add/edit dialogs that save at once with `PUT /api/v1/settings/problems`, built from the stored document), Displays (dashboards, pages), Themes, Schedules, Users (add), every
 delete/restore/import confirmation (Settings > MQTT, Backup, Import; History revert). A locked form (file-managed or read-only) keeps its Cancel
-button. Still inline: the page-level Alerts form (severity behaviour, ack/mute, overrides per source/display, one Save), the General/MQTT/backup
+button. Still inline: the page-level Alerts form (flash behaviour and acknowledge/mute only, one shared Save), the General/MQTT/backup
 schedule settings, and the Pages editor (next stage). `tests/e2e/test_web_modal.py` covers desktop and phone.
 
 ## 13. Backup and restore (M12)

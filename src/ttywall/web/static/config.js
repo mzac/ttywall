@@ -437,14 +437,15 @@
   if (af) {
     var doc = attrJson(af, 'doc') || {}, srcs = attrJson(af, 'sources') || [], dsps = attrJson(af, 'displays') || [];
     var SEV = ['crit', 'warn', 'unknown'], DEFAULT_MODE = { crit: 'until_ack', warn: 'none', unknown: 'none' };
+    var alertsLocked = af.dataset.locked === 'yes';
     function setMode(prefix, sev, spec) {
       var sel = $(prefix + sev), inp = $((prefix === 'flash-' ? 'calm-' : null) + sev);
       if (spec && typeof spec === 'object') { sel.value = 'calm_after'; if (inp) inp.value = minutesOf(spec.calm_after) || 5; }
       else sel.value = spec || DEFAULT_MODE[sev];
     }
     SEV.forEach(function (s) { setMode('flash-', s, (doc.flash || {})[s]); });
-    // the minutes only mean something for "calm to solid after N minutes"
-    function syncCalm(s) { var c = $('calm-' + s); c.disabled = $('flash-' + s).value !== 'calm_after' || af.dataset.locked === 'yes'; }
+    // the minutes only mean something for "then solid after..."; otherwise the box is not shown at all
+    function syncCalm(s) { var c = $('calm-' + s), off = $('flash-' + s).value !== 'calm_after'; c.hidden = off; c.disabled = off || alertsLocked; }
     SEV.forEach(function (s) { syncCalm(s); $('flash-' + s).addEventListener('change', function () { syncCalm(s); }); });
     $('screen-signal').value = doc.screen_signal || 'border';
     $('flash-rate').value = String(doc.flash_rate || 1);
@@ -452,56 +453,46 @@
     var ack = minutesOf(doc.ack_ttl === undefined ? '24h' : doc.ack_ttl);
     $('ack-forever').checked = ack !== null && ack >= 3650 * 1440;
     $('ack-ttl').value = $('ack-forever').checked ? '' : ack;
+    $('ack-ttl').disabled = $('ack-forever').checked;
+    $('ack-forever').addEventListener('change', function () {
+      var t = $('ack-ttl');
+      if (this.checked) { t.value = ''; t.disabled = true; } else { t.disabled = false; t.value = 1440; }
+    });
     $('mute-default').value = minutesOf(doc.mute_default === undefined ? '30m' : doc.mute_default);
     $('mute-max').value = minutesOf(doc.mute_max === undefined ? '8h' : doc.mute_max);
     $('mute-break').value = doc.mute_breakthrough === undefined ? '' : minutesOf(doc.mute_breakthrough);
+    $('flash-now').setAttribute('data-view', '');   // runtime state, not a setting: stays usable when the settings are locked
+    lockAll(af);
+    if ($('ack-forever').checked) $('ack-ttl').disabled = true;
 
-    function modeSelect(withGlobal) {
-      var s = el('select', {}, (withGlobal ? [el('option', { value: '', text: '(global)' })] : []).concat([
-        el('option', { value: 'until_ack', text: 'until acknowledged' }), el('option', { value: 'calm_after', text: 'calm after N min' }), el('option', { value: 'none', text: 'never' })]));
-      return s;
-    }
-    function nameSelect(list, value, what) {
-      var s = el('select', { 'aria-label': what }, list.map(function (x) { return el('option', { value: x, text: x }); }));
-      if (value && list.indexOf(value) < 0) s.appendChild(el('option', { value: value, text: value }));
-      s.value = value || (list[0] || ''); return s;
-    }
-    function removeBtn(tr) { var b = el('button', { type: 'button', text: 'Remove' }); b.addEventListener('click', function () { tr.remove(); }); return b; }
-    function modeCell(sev, spec) {
-      var sel = modeSelect(true), mins = el('input', { type: 'number', min: 1, step: 1, 'class': 'mins', placeholder: 'min' });
-      if (spec && typeof spec === 'object') { sel.value = 'calm_after'; mins.value = minutesOf(spec.calm_after) || 5; } else sel.value = spec || '';
-      sel.setAttribute('aria-label', 'flash ' + sev); mins.setAttribute('aria-label', sev + ': solid after minutes');
-      function sync() { mins.disabled = sel.value !== 'calm_after'; }
-      sync(); sel.addEventListener('change', sync);
-      var td = el('td', {}, [sel, mins]); td.dataset.sev = sev; return td;
-    }
-    function addSourceRow(id, o) {
-      o = o || {};
-      var tr = el('tr', {}, [el('td', {}, [nameSelect(srcs, id, 'source')]), el('td', {}, [el('input', { type: 'checkbox', 'class': 'never', 'aria-label': 'never flash this source' })])]);
-      tr.querySelector('.never').checked = !!o.never_flash;
-      SEV.forEach(function (s) { tr.appendChild(modeCell(s, (o.flash || {})[s])); });
-      tr.appendChild(el('td', {}, [removeBtn(tr)])); $('ov-sources').querySelector('tbody').appendChild(tr);
-    }
-    function addDisplayRow(id, o) {
-      o = o || {};
-      var sig = el('select', {}, [el('option', { value: '', text: '(global)' }), el('option', { value: 'border', text: 'border flash' }), el('option', { value: 'header', text: 'header only' }), el('option', { value: 'none', text: 'none' })]);
-      sig.value = o.screen_signal || '';
-      sig.setAttribute('aria-label', 'whole-screen signal on this display');
-      var tr = el('tr', {}, [el('td', {}, [nameSelect(dsps, id, 'display')]), el('td', {}, [el('input', { type: 'checkbox', 'class': 'never', 'aria-label': 'never flash on this display' })]), el('td', {}, [sig]), el('td', {}, [])]);
-      tr.querySelector('.never').checked = !!o.never_flash; tr.lastChild.appendChild(removeBtn(tr));
-      $('ov-displays').querySelector('tbody').appendChild(tr);
-    }
-    Object.keys(doc.sources || {}).forEach(function (k) { addSourceRow(k, doc.sources[k]); });
-    Object.keys(doc.displays || {}).forEach(function (k) { addDisplayRow(k, doc.displays[k]); });
-    $('ov-source-add').addEventListener('click', function () { if (srcs.length) addSourceRow(srcs[0]); else err(new Error('there are no sources yet')); });
-    $('ov-display-add').addEventListener('click', function () { if (dsps.length) addDisplayRow(dsps[0]); else err(new Error('there are no displays yet')); });
-    function readMode(sel, mins) {
-      if (sel.value === 'calm_after') { var n = Number(mins.value); if (!(n > 0)) throw new Error('give the minutes for "calm after N minutes"'); return { calm_after: durMinutes(n) }; }
+    // the Save bar belongs to two tabs; the dirty marker names both
+    var dirty = false;
+    function currentTab() { var h = (location.hash || '').replace(/^#/, ''); return ['flashing', 'ack-mute', 'overrides', 'rules'].indexOf(h) >= 0 ? h : 'flashing'; }
+    function syncSaveBar() { var t = currentTab(); $('alerts-savebar').hidden = alertsLocked || !(t === 'flashing' || t === 'ack-mute'); }
+    window.addEventListener('hashchange', syncSaveBar); syncSaveBar();
+    function setDirty(v) { dirty = v; $('alerts-dirty').hidden = !v; }
+    af.addEventListener('input', function () { if (!alertsLocked) setDirty(true); });
+    af.addEventListener('change', function () { if (!alertsLocked) setDirty(true); });
+    window.addEventListener('beforeunload', function (ev) { if (dirty) { ev.preventDefault(); ev.returnValue = ''; } });
+
+    function readMode(sel, mins, field) {
+      if (sel.value === 'calm_after') { var n = Number(mins.value); if (!(n > 0)) throw Object.assign(new Error('give the minutes for "then solid after"'), { field: field || mins.id }); return { calm_after: durMinutes(n) }; }
       return sel.value || undefined;
     }
-    lockAll(af);
+    function toField(e) {   // a validation error on another tab: switch to it and focus the field
+      var f = e.field && $(e.field);
+      if (f) {
+        var p = f.closest('[data-tabpanel]'), want = p && p.getAttribute('data-tabpanel');
+        if (want && want !== currentTab()) {
+          var once = function () { window.removeEventListener('hashchange', once); setTimeout(function () { f.focus(); }, 0); };
+          window.addEventListener('hashchange', once); location.hash = want;
+        } else f.focus();
+      }
+      err(e);
+    }
     af.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
+      if (alertsLocked) return;
       try {
         var out = JSON.parse(JSON.stringify(doc));
         out.flash = {};
@@ -509,41 +500,150 @@
         out.screen_signal = $('screen-signal').value;
         out.flash_rate = Number($('flash-rate').value);
         out.flashing = $('flashing-default').checked;
-        if ($('ack-forever').checked) out.ack_ttl = '3650d'; else { var a = numOrNull('ack-ttl'); if (!(a > 0)) throw new Error('give the acknowledge lifetime in minutes'); out.ack_ttl = durMinutes(a); }
+        if ($('ack-forever').checked) out.ack_ttl = '3650d'; else { var a = numOrNull('ack-ttl'); if (!(a > 0)) throw Object.assign(new Error("Acknowledge: give the minutes, or tick 'until the problem is resolved'"), { field: 'ack-ttl' }); out.ack_ttl = durMinutes(a); }
         var md = numOrNull('mute-default'), mx = numOrNull('mute-max'), mb = numOrNull('mute-break');
-        if (!(md > 0) || !(mx > 0)) throw new Error('give the mute default and maximum in minutes');
+        if (!(md > 0)) throw Object.assign(new Error('Mute: give the default and the longest length in minutes'), { field: 'mute-default' });
+        if (!(mx > 0)) throw Object.assign(new Error('Mute: give the default and the longest length in minutes'), { field: 'mute-max' });
         out.mute_default = durMinutes(md); out.mute_max = durMinutes(mx);
         if (mb) out.mute_breakthrough = durMinutes(mb); else delete out.mute_breakthrough;
-        var so = {}, dd = {};
-        $('ov-sources').querySelectorAll('tbody tr').forEach(function (tr) {
-          var o = {}, id = tr.querySelector('select').value;
-          if (tr.querySelector('.never').checked) o.never_flash = true;
-          var fl = {};
-          tr.querySelectorAll('td[data-sev]').forEach(function (td) { var m = readMode(td.querySelector('select'), td.querySelector('.mins')); if (m) fl[td.dataset.sev] = m; });
-          if (Object.keys(fl).length) o.flash = fl;
-          if (Object.keys(o).length) so[id] = o;
-        });
-        $('ov-displays').querySelectorAll('tbody tr').forEach(function (tr) {
-          var o = {}, sels = tr.querySelectorAll('select'), id = sels[0].value;
-          if (tr.querySelector('.never').checked) o.never_flash = true;
-          if (sels[1].value) o.screen_signal = sels[1].value;
-          if (Object.keys(o).length) dd[id] = o;
-        });
-        if (Object.keys(so).length) out.sources = so; else delete out.sources;
-        if (Object.keys(dd).length) out.displays = dd; else delete out.displays;
-        delete out.flash_decay;
-      } catch (e) { err(e); return; }
-      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved. The next render uses the new behaviour.'); doc = out; }, err);
+        delete out.flash_decay;   // sources/displays overrides pass through untouched (they save in their own dialogs)
+      } catch (e) { toField(e); return; }
+      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; setDirty(false); }, err);
     });
     $('flash-now').addEventListener('click', function () {
       var on = this.dataset.on !== 'yes';
       api('PUT', 'flashing', { on: on }).then(reload, err);
     });
 
-    // rules: a list on the page; add and edit in the shared modal; each save or delete stores the whole list
+    // ---- overrides: lists, edited in dialogs; each save or remove stores the stored document at once ----
+    function modeText(sev, m) {
+      if (m && typeof m === 'object') return sev + ': solid after ' + minutesOf(m.calm_after) + ' min';
+      return sev + ': ' + ({ until_ack: 'until acknowledged', none: 'never', calm_after: 'then solid' }[m] || m);
+    }
+    var SIGNALS = { border: 'border (header and footer)', header: 'header bar only', none: 'none' };
+    function sourceEffect(o) {
+      if (o.never_flash) return 'never flashes';
+      var parts = SEV.filter(function (s) { return (o.flash || {})[s] != null; }).map(function (s) { return modeText(s, o.flash[s]); });
+      return parts.join(', ') || 'no effect';
+    }
+    function displayEffect(o) {
+      var parts = [];
+      if (o.never_flash) parts.push('never flashes');
+      if (o.screen_signal) parts.push('whole-screen signal: ' + (SIGNALS[o.screen_signal] || o.screen_signal).replace(/ \(.*/, ''));
+      return parts.join(', ') || 'no effect';
+    }
+    function cell(label, kids) { return el('td', { 'data-label': label }, kids); }
+    function renderOverrides() {
+      var spec = [['ov-sources', 'sources', 'Source', sourceEffect, srcs, 'source', 'Add a source first', 'no source overrides: every source follows the Flashing tab', 'ov-source-add'],
+        ['ov-displays', 'displays', 'Display', displayEffect, dsps, 'display', 'Pair a display first', 'no display overrides: every display follows the Flashing tab', 'ov-display-add']];
+      spec.forEach(function (s) {
+        var tb = $(s[0]).querySelector('tbody'), map = doc[s[1]] || {}, ids = Object.keys(map).sort();
+        tb.textContent = '';
+        ids.forEach(function (id) {
+          var acts = [btn(alertsLocked ? 'View' : 'Edit', function () { s[5] === 'source' ? openSourceOv(id) : openDisplayOv(id); }, 'act')];
+          if (!alertsLocked) acts.push(btn('Remove', function () {
+            ask('Remove override', 'Remove the override for ' + visible(id) + '?', 'Remove override', function () { return storeOverride(s[1], id, null, 'Override removed.'); });
+          }, 'act'));
+          tb.appendChild(el('tr', { 'data-id': id }, [cell(s[2], [visible(id)]), cell('Behaviour', [s[3](map[id])]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]));
+        });
+        if (!ids.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 3, 'class': 'empty', text: s[7] })]));
+        var add = $(s[8]), free = s[4].filter(function (x) { return !map[x]; });
+        add.disabled = alertsLocked || !free.length;
+        if (!s[4].length) add.title = s[6]; else if (!free.length) add.title = 'Every ' + s[5] + ' already has an override'; else add.removeAttribute('title');
+      });
+      var n = Object.keys(doc.sources || {}).length + Object.keys(doc.displays || {}).length;
+      $('ov-count').textContent = n; $('ov-count').hidden = !n;
+    }
+    function storeOverride(kind, id, o, msg) {
+      var out = JSON.parse(JSON.stringify(doc));
+      out[kind] = out[kind] || {};
+      if (o) out[kind][id] = o; else delete out[kind][id];
+      if (!Object.keys(out[kind]).length) delete out[kind];
+      delete out.flash_decay;
+      return api('PUT', 'settings/problems', { settings: out }).then(function () {
+        doc = out; renderOverrides();
+        ['ov-source-box', 'ov-display-box'].forEach(function (b) { if (M.isOpen() && $(b) && !$(b).hidden) M.close($(b), true); });
+        note('save-result', msg);
+      }, err);
+    }
+    function fillIds(sel, list, map, cur) {
+      sel.textContent = '';
+      list.filter(function (x) { return !map[x] || x === cur; }).forEach(function (x) { sel.appendChild(el('option', { value: x, text: x })); });
+      if (cur) { sel.value = cur; sel.disabled = true; } else sel.disabled = false;
+    }
+    function syncOvSource() {
+      var never = $('ovs-never').checked;
+      $('ovs-modes').classList.toggle('muted', never);
+      SEV.forEach(function (s) {
+        var calm = $('ovs-' + s).value === 'calm_after';
+        $('ovs-' + s).disabled = never || alertsLocked; $('ovs-' + s + '-wrap').hidden = !calm;
+        $('ovs-' + s + '-min').disabled = never || alertsLocked;
+      });
+    }
+    var ovAt = null;
+    function openSourceOv(id) {
+      clearErr(); ovAt = id;
+      var o = id ? (doc.sources || {})[id] || {} : {};
+      $('ov-source-title').textContent = id ? 'Override for ' + id : 'New source override';
+      fillIds($('ovs-source'), srcs, doc.sources || {}, id);
+      $('ovs-never').checked = !!o.never_flash;
+      SEV.forEach(function (s) {
+        var m = (o.flash || {})[s];
+        if (m && typeof m === 'object') { $('ovs-' + s).value = 'calm_after'; $('ovs-' + s + '-min').value = minutesOf(m.calm_after) || 5; }
+        else { $('ovs-' + s).value = m || ''; $('ovs-' + s + '-min').value = 5; }
+      });
+      var f = $('ov-source-form'); f.dataset.locked = alertsLocked ? 'yes' : 'no';
+      syncOvSource(); lockAll(f); $('ovs-save').hidden = alertsLocked;
+      M.openBox($('ov-source-box'));
+    }
+    $('ovs-never').addEventListener('change', syncOvSource);
+    SEV.forEach(function (s) { $('ovs-' + s).addEventListener('change', syncOvSource); });
+    $('ov-source-add').addEventListener('click', function () { openSourceOv(null); });
+    $('ovs-cancel').addEventListener('click', function () { M.close($('ov-source-box')); });
+    $('ov-source-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      if (alertsLocked) return;
+      var o = {}, id = ovAt || $('ovs-source').value;
+      try {
+        if ($('ovs-never').checked) o.never_flash = true;
+        else {
+          var fl = {};
+          SEV.forEach(function (s) { var m = readMode($('ovs-' + s), $('ovs-' + s + '-min')); if (m) fl[s] = m; });
+          if (Object.keys(fl).length) o.flash = fl;
+        }
+        if (!id) throw new Error('choose a source');
+        if (!Object.keys(o).length) throw new Error("choose 'never flash' or change at least one severity");
+      } catch (e) { err(e); return; }
+      storeOverride('sources', id, o, 'Override saved.');
+    });
+    function openDisplayOv(id) {
+      clearErr(); ovAt = id;
+      var o = id ? (doc.displays || {})[id] || {} : {};
+      $('ov-display-title').textContent = id ? 'Override for ' + id : 'New display override';
+      fillIds($('ovd-display'), dsps, doc.displays || {}, id);
+      $('ovd-never').checked = !!o.never_flash; $('ovd-signal').value = o.screen_signal || '';
+      var f = $('ov-display-form'); f.dataset.locked = alertsLocked ? 'yes' : 'no';
+      lockAll(f); $('ovd-save').hidden = alertsLocked;
+      M.openBox($('ov-display-box'));
+    }
+    $('ov-display-add').addEventListener('click', function () { openDisplayOv(null); });
+    $('ovd-cancel').addEventListener('click', function () { M.close($('ov-display-box')); });
+    $('ov-display-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      if (alertsLocked) return;
+      var o = {}, id = ovAt || $('ovd-display').value;
+      if ($('ovd-never').checked) o.never_flash = true;
+      if ($('ovd-signal').value) o.screen_signal = $('ovd-signal').value;
+      if (!id) { err(new Error('choose a display')); return; }
+      if (!Object.keys(o).length) { err(new Error("choose 'never flash' or a whole-screen signal")); return; }
+      storeOverride('displays', id, o, 'Override saved.');
+    });
+    renderOverrides();
+
+    // ---- rules: a list on the page; add and edit in the shared modal; each save or delete stores the whole list ----
     var rf = $('rules-form'), rules = attrJson(rf, 'doc') || [], rulesRo = rf.dataset.locked === 'yes', ruleAt = -1;
     var SEVS = ['ok', 'info', 'warn', 'crit', 'unknown'];
-    var sevOpts = [{ value: '', label: '-' }].concat(SEVS.map(function (x) { return { value: x, label: x }; }));
+    var sevOpts = [{ value: '', label: 'no change' }].concat(SEVS.map(function (x) { return { value: x, label: x }; }));
     fillSelect($('rule-cap'), sevOpts, ''); fillSelect($('rule-raise'), sevOpts, '');
     rf.appendChild(el('datalist', { id: 'rule-sources' }, (attrJson(rf, 'sources') || []).map(function (s) { return el('option', { value: s }); })));
     function ruleMatch(r) {
@@ -565,16 +665,24 @@
     function renderRules() {
       var tb = $('rule-rows').querySelector('tbody'); tb.textContent = '';
       rules.forEach(function (r, i) {
-        tb.appendChild(tr([visible(ruleMatch(r)), visible(ruleEffect(r)), el('span', {}, [btn(rulesRo ? 'View' : 'Edit', function () { editRule(i); }, 'act')]
-          .concat(rulesRo ? [] : [' ', btn('Delete', function () { ask('Delete rule', 'Delete the rule for ' + visible(ruleMatch(r)) + '?', 'Delete rule', function () { return storeRules(rules.filter(function (_, j) { return j !== i; }), 'Rule deleted.'); }); }, 'act')]))]));
+        var acts = [btn(rulesRo ? 'View' : 'Edit', function () { editRule(i); }, 'act')];
+        if (!rulesRo) acts.push(btn('Delete', function () { ask('Delete rule', 'Delete the rule for ' + visible(ruleMatch(r)) + '?', 'Delete rule', function () { return storeRules(rules.filter(function (_, j) { return j !== i; }), 'Rule deleted.'); }); }, 'act'));
+        tb.appendChild(el('tr', {}, [cell('#', [String(i + 1)]), cell('When', [visible(ruleMatch(r))]), cell('Then', [visible(ruleEffect(r))]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]));
       });
-      if (!rules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 3, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
+      if (!rules.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 4, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
       $('rule-add').disabled = rulesRo;
+      $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length;
     }
     function storeRules(list, msg) {
       var p = list.length ? api('PUT', 'settings/rules', { settings: list }) : api('DELETE', 'settings/rules').catch(function (e) { if (e.status !== 404) throw e; });
       return p.then(function () { rules = list; renderRules(); M.close($('rule-box'), true); note('save-result', msg); }, err);
     }
+    // "ignore" makes the other effects moot (core/rules.py returns at once)
+    function syncIgnore() {
+      var ig = $('rule-ignore').checked;
+      ['rule-cap', 'rule-raise', 'rule-rename', 'rule-for'].forEach(function (id) { $(id).disabled = ig; $(id).closest('label').classList.toggle('dimmed', ig); });
+    }
+    $('rule-ignore').addEventListener('change', syncIgnore);
     function editRule(i) {
       clearErr(); ruleAt = i;
       var r = i < 0 ? { match: {} } : rules[i], m = r.match || {};
@@ -584,6 +692,7 @@
       $('rule-ignore').checked = r.action === 'ignore';
       $('rule-cap').value = r.cap || ''; $('rule-raise').value = r.raise || '';
       $('rule-rename').value = r.rename || ''; $('rule-for').value = r['for'] == null ? '' : r['for'];
+      syncIgnore();
       $('rule-form').dataset.locked = rulesRo ? 'yes' : 'no'; lockAll($('rule-form'));
       M.openBox($('rule-box'));
     }
@@ -601,10 +710,12 @@
           v.split(',').forEach(function (kv) { var k = kv.indexOf('='); if (k < 1) throw new Error('labels are k=v, k=v'); r.match.labels[kv.slice(0, k).trim()] = kv.slice(k + 1).trim(); });
         }
         if ($('rule-ignore').checked) r.action = 'ignore';
-        if ($('rule-cap').value) r.cap = $('rule-cap').value;
-        if ($('rule-raise').value) r.raise = $('rule-raise').value;
-        if ((v = $('rule-rename').value)) r.rename = v;
-        if ((v = $('rule-for').value.trim())) r['for'] = /^\d+$/.test(v) ? Number(v) : v;
+        else {
+          if ($('rule-cap').value) r.cap = $('rule-cap').value;
+          if ($('rule-raise').value) r.raise = $('rule-raise').value;
+          if ((v = $('rule-rename').value)) r.rename = v;
+          if ((v = $('rule-for').value.trim())) r['for'] = /^\d+$/.test(v) ? Number(v) : v;
+        }
         if (!(r.action || r.cap || r.raise || r.rename || r['for'] !== undefined)) throw new Error('every rule needs an effect: ignore, cap, raise, rename or only-after');
       } catch (e) { err(e); return; }
       var list = rules.slice();
@@ -614,8 +725,8 @@
     renderRules();
   }
 
-  // ================= sub-tabs of settings and displays (displays, add, dashboards, pages) (kept in the URL hash) =================
-  var st_tabs = $('settings-tabs') || $('displays-tabs');
+  // ================= sub-tabs of settings, displays (displays, add, dashboards, pages) and alerts (kept in the URL hash) =================
+  var st_tabs = $('settings-tabs') || $('displays-tabs') || $('alerts-tabs');
   if (st_tabs) {
     var st_links = st_tabs.querySelectorAll('a[data-tab]');
     var st_panels = document.querySelectorAll('[data-tabpanel]');

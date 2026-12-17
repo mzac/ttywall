@@ -261,7 +261,7 @@ async def alerts_page(request: web.Request) -> web.Response:
     rules, r_locked = _section(st, "rules", [])
     cfg = ctx.config_getter()
     return render(request, "alerts.html", title="Alerts", page="alerts", problems=problems, rules=rules,
-                  problems_locked=p_locked, rules_locked=r_locked, flashing=ctx.store.flashing_enabled,
+                  problems_locked=p_locked, rules_locked=r_locked, flashing=ctx.store.flashing_enabled, muted_until=ctx.store.muted_until,
                   sources=[p.id for p in cfg.plugins], displays=sorted(cfg.displays))
 
 

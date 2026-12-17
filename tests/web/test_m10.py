@@ -518,6 +518,10 @@ async def test_pages_render(wenv):
         body = await r.text()
         assert r.status == 200 and needle in body, path
         assert TOKEN not in body and PW_MQ not in body, path
+        if path == "/alerts":
+            assert 'id="alerts-tabs"' in body
+            for t in ("flashing", "ack-mute", "overrides", "rules"):
+                assert f'data-tab="{t}"' in body
         assert "static/config.js" in body
     body = await (await e.client.get("/sources")).text()
     assert 'data-act="edit"' in body and "ha1" in body and "homeassistant" in body

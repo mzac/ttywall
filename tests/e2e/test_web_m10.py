@@ -235,16 +235,18 @@ def _run(br, base: str, server) -> None:
 
     # ---- alerts: calm to solid, signal, rules ----------------------------------------------------------------
     pg.goto(base + "alerts")
-    assert pg.is_disabled("#calm-crit")  # minutes only for "calm to solid"
+    assert pg.is_hidden("#calm-crit")  # minutes only for "then solid after"
     pg.select_option("#flash-crit", "calm_after")
-    assert pg.is_enabled("#calm-crit")
+    assert pg.is_visible("#calm-crit")
     pg.fill("#calm-crit", "5")
     pg.select_option("#screen-signal", "header")
+    pg.click("#tabl-ack-mute")
     pg.fill("#mute-default", "")
     pg.click("#alerts-save")
     pg.wait_for_selector("#form-error:has-text('mute')")
     pg.fill("#mute-default", "30")
     pg.click("#alerts-save"); pg.wait_for_selector("#save-result:has-text('Saved')")
+    pg.click("#tabl-rules")
     pg.click("#rule-add")  # rules are added and edited in a dialog (issue #5)
     pg.wait_for_selector(".modal #rule-source")
     pg.click("#rule-save")
@@ -258,6 +260,7 @@ def _run(br, base: str, server) -> None:
     pg.reload()
     assert pg.input_value("#flash-crit") == "calm_after" and pg.input_value("#calm-crit") == "5"
     assert pg.input_value("#screen-signal") == "header"
+    pg.click("#tabl-rules")
     assert 'rename to "renamed"' in pg.inner_text("#rule-rows")
     pg.click("#rule-rows button:has-text('Edit')")
     assert pg.input_value(".modal #rule-rename") == "renamed" and pg.input_value("#rule-source") == "demo"

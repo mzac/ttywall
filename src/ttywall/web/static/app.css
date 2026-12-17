@@ -309,3 +309,21 @@ fieldset > p.field-help { margin:.2rem 0 .5rem; }
 #requests td { vertical-align:middle; }
 #requests input.req-name { margin-top:0; }
 #tab-add h3:first-child { margin-top:.6rem; }
+/* Alerts sub-tabs */
+.unit { color:var(--dim); margin-left:.4rem; }
+.nums input[type=number], .minbox input[type=number] { display:inline-block; width:6rem; margin-top:.25rem; }
+#flash-table select { min-width:0; }
+#flash-table input { width:5rem; min-width:0; }
+#flash-table td:nth-child(2) { width:100%; }
+.dimmed { opacity:.55; }
+.now-row .minbox { flex:0 0 auto; }
+#alerts-savebar { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; }
+#alerts-savebar[hidden], #alerts-dirty[hidden] { display:none; }
+#flash-state { margin:.4rem 0 1rem; }
+#tab-overrides h3 { margin:1.2rem 0 .4rem; }
+@media (max-width:700px) {
+  .now-row { flex-direction:column; align-items:stretch; }
+  table.cards tr .row-acts { display:flex; flex-direction:row; flex-wrap:nowrap; }
+  table.cards td.acts-cell { display:block; }
+}
+input[hidden], select[hidden], label[hidden], .now-row label[hidden] { display:none; }
