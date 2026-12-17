@@ -166,3 +166,23 @@ def test_list_header_says_n_of_m():
 def test_default_options():
     sc = scene()
     assert sc.sweeping and sc.list_small and sc.bar_h == 0
+
+
+def test_ring_labels_keep_quarter_steps_exact():
+    from ttywall.render.gfx.radar import ring_text
+    assert [ring_text(v) for v in (12.5, 6.25, 2.5, 20.0, 37.5, 1.25)] == ["12.5", "6.25", "2.5", "20", "37.5", "1.25"]
+    assert ring_text(37.06) == "37" and ring_text(3.7) == "3.7" and ring_text(112.5) == "112"
+
+
+def test_without_a_panel_a_zoomed_or_panned_view_is_named_under_the_counts():
+    sc = scene(1024, 768)
+    assert sc.layout.box is None
+    h0 = sc._hud(T).height
+    r = sc.base_range_km
+    sc.set_view(r / 2, 0.0, r / 2, None)
+    sc.render(T + 1)
+    hud = sc._hud(T + 1)
+    assert hud.height > h0
+    assert sc.view_text().startswith("offset ") and sc.view_text().endswith(" NM N")
+    # only as wide as its text: the black box never cuts into the scope's rim
+    assert sc.m + hud.width < sc.ox + sc.cx - sc.R * 0.6

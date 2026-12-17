@@ -468,3 +468,54 @@ def test_render_tiles_orientation_north_up_east_right():
     assert im.getpixel((200, 200)) > 50          # north-west of the centre
     assert im.getpixel((280, 200)) == 0          # north-east
     assert im.getpixel((200, 280)) == 0          # south-west
+
+
+def test_a_run_of_zoom_and_pan_keys_fetches_tiles_only_for_the_view_that_stays(tmp_path, fake, monkeypatch):
+    """Zoom/pan with a tile map: the views passed through while keys are pressed get no tile job; a job still running
+    for a view that was left is cancelled (no further downloads)."""
+    from ttywall.render.gfx import radar
+    started: list = []
+    real = radar.TileJob
+
+    def counting(*a, **kw):
+        job = real(*a, **kw)
+        started.append(job)
+        return job
+
+    monkeypatch.setattr(radar, "TileJob", counting)
+    sc = RadarScene(640, 360, range_km=60, map="tiles", map_tiles=fake.url, tile_cache=str(tmp_path))
+    sc.set_home(EGLL)
+    assert wait(sc)
+    assert len(started) == 1
+    for i in range(1, 7):                          # six quick pan steps, a frame after each
+        sc.set_view(None, 15.0 * i, 0.0, None)
+        sc.render(2.0)
+    assert len(started) == 1                       # nothing fetched for the views passed through
+    monkeypatch.setattr(radar, "TILE_SETTLE_S", 0.0)
+    assert wait(sc)
+    assert len(started) == 2 and sc.view_de == 90.0
+
+
+def test_a_tile_job_left_behind_is_cancelled(tmp_path, monkeypatch):
+    from ttywall.render.gfx import radar
+    monkeypatch.setattr(radar, "TILE_SETTLE_S", 0.0)
+    gate = threading.Event()
+
+    class Slow(gmap.TileCache):
+        def get(self, z, x, y, now=None):
+            gate.wait(5.0)
+            return png()
+
+    sc = RadarScene(640, 360, range_km=60, map="tiles", map_tiles="https://tiles.example.net/{z}/{x}/{y}.png",
+                    tile_cache=str(tmp_path))
+    sc._tc = Slow(sc.map_tiles, None)
+    sc.set_home(EGLL)
+    sc.render(1.0)
+    first = next(iter(sc._jobs.values()))
+    sc.set_view(None, 40.0, 0.0, None)
+    sc.render(1.5)
+    assert first.cancelled.is_set() and first not in sc._jobs.values() and len(sc._jobs) == 1
+    gate.set()
+    first.done.wait(5.0)
+    assert first.result is None                   # stopped after the tile it was fetching
+    assert wait(sc)

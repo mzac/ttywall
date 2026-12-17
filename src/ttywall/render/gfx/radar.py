@@ -49,6 +49,7 @@ COAST_SWEEPS = 3       # a track without a fresh position coasts this many sweep
 COAST_CEIL = 0.6       # ... drawn at most this bright, without a flash
 SLOW_SWEEP = 3.0       # sweep period factor while the source has no data
 DEFAULT_RANGE_KM = 80 * NM_KM
+TILE_SETTLE_S = 1.0    # a zoomed or panned view must stay this long before its map tiles are asked for
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 DIRS = ((1, -1), (1, 0), (1, 1), (-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1))
 LEADS = (20, 38)
@@ -95,6 +96,13 @@ class Layout:
     ox: int                 # x of the scope in the picture
     box: tuple[int, int, int, int] | None   # panel x, y, w, h
     show_list: bool
+
+
+def ring_text(v: float) -> str:
+    """A ring distance: a quarter of a zoom step stays exact (12.5, 6.25), anything else is rounded."""
+    if v < 100 and abs(v * 4 - round(v * 4)) < 0.02:
+        return f"{round(v, 2):g}"
+    return f"{v:.0f}" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f}"
 
 
 def plan_layout(w: int, h: int, bar_h: int = 0) -> Layout:
@@ -194,6 +202,7 @@ class RadarScene:
         self._tc = None
         self._warned: set[str] = set()
         self._jobs: dict[tuple, Any] = {}
+        self._tile_want: tuple[tuple, float] | None = None  # (view key, since): the tiles job waits for it to settle
         self._map_img: tuple[tuple, Any] | None = None
         self._map_gen = 0
         self.map_drawn = False
@@ -337,7 +346,7 @@ class RadarScene:
             return "centred"
         pts = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         brg = math.degrees(math.atan2(self.view_de, self.view_dn)) % 360
-        return f"offset {to_dist(d, self.units):.0f} {dist_unit(self.units)} {pts[int((brg + 22.5) // 45) % 8]}"
+        return f"offset {to_dist(d, self.units):.0f} {dist_unit(self.units).upper()} {pts[int((brg + 22.5) // 45) % 8]}"
 
     # ---- static layers: once per size and range ---------------------------------------------------------------------
     def _ensure_static(self) -> None:
@@ -377,7 +386,7 @@ class RadarScene:
             de.ellipse((cx - r, cy - r, cx + r, cy + r), outline=110, width=1)
             if i < rings:
                 v = disp * i / rings
-                txt = f"{v:.0f}" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f}"
+                txt = ring_text(v)
                 xy = (cx + 5, cy - r + 3)
                 ds.text(xy, txt, font=self.f_ring, fill=96)
                 bb = ds.textbbox(xy, txt, font=self.f_ring)
@@ -447,7 +456,18 @@ class RadarScene:
                 job = None
             elif job is None and cached:
                 return have                 # done earlier, its job since dropped
+            if job is None and self._jobs:
+                # a new view while another was asked for (zoom or pan keys): wait until the keys settle, so a
+                # run of key presses does not fetch the tile sets of views nobody looks at
+                if self._tile_want is None or self._tile_want[0] != key:
+                    self._tile_want = (key, time.monotonic())
+                if time.monotonic() - self._tile_want[1] < TILE_SETTLE_S:
+                    return have
             if job is None:
+                for k_, j_ in list(self._jobs.items()):   # unfinished jobs of other views: stop their downloads
+                    if not j_.done.is_set():
+                        j_.cancel()
+                        self._jobs.pop(k_, None)
                 if self._tc is None:
                     try:
                         self._tc = TileCache(self.map_tiles or DEFAULT_TILES, self.tile_cache)
@@ -854,13 +874,20 @@ class RadarScene:
 
     def _hud(self, t: float) -> Image.Image:
         """Counts for the layout without a panel (the scope fills the picture)."""
-        key = ("hud", self.alert, self.no_data_since is not None)
+        view = ""                                          # a zoomed or panned view: say so (no panel shows it)
+        if self.view_range is not None or self.view_de or self.view_dn:
+            view = f"RANGE {to_dist(self.range_km, self.units):.0f} {dist_unit(self.units).upper()}  {self.view_text()}"
+        key = ("hud", self.alert, self.no_data_since is not None, view)
         if key == self._panel_key and self._panel:
             return self._panel
         self._panel_key = key
-        fl = self.f_list
-        p = Image.new("L", (round(fl.size * 22), fl.size + 8), 0)
-        self._counts(p, 0, 2, fl)
+        fl, fs = self.f_list, self.f_small
+        p = Image.new("L", (round(fl.size * 22), fl.size + 8 + (fs.size + 8 if view else 0)), 0)
+        x = self._counts(p, 0, 2, fl)
+        if view:
+            self._accent(p, (0, fl.size + 10), view, fs, AMBER)
+            x = max(x, round(fs.getlength(view)) + 4)
+            p = p.crop((0, 0, min(p.width, x), p.height))   # only the text: the black box must not cut the rim
         self._panel = p.point(self.canon) if self.canon else p
         return self._panel
 
@@ -891,7 +918,7 @@ class RadarScene:
         u = dist_unit(self.units).upper()
         rng_v = to_dist(self.range_km, self.units)
         mps = self.facts.get("messages_per_s")
-        rows = [("RANGE", f"{rng_v:.0f} {u}"), ("RINGS", f"{rng_v / 4:.0f} {u}"),
+        rows = [("RANGE", f"{rng_v:.0f} {u}"), ("RINGS", f"{ring_text(rng_v / 4)} {u}"),
                 ("SWEEP", f"{self.period:.0f} s {60 / self.period:.0f} RPM" if self.sweeping else "OFF"), ("TRACKS", f"{len(shown)}"),
                 ("FARTHEST", f"{to_dist(far, self.units):.0f} {u}"),
                 ("MSG/S", f"{mps:.0f}" if isinstance(mps, (int, float)) and not isinstance(mps, bool) else "-")]

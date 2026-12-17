@@ -307,9 +307,14 @@ class TileJob:
         self.partial = False           # some tiles of the set could not be fetched (asked for again later)
         self.finished_at = 0.0
         self.done = threading.Event()
+        self.cancelled = threading.Event()   # nobody wants this view any more: no further downloads
         self._build = build
         self.thread = threading.Thread(target=self._run, name="ttywall-tiles", daemon=True)
         self.thread.start()
+
+    def cancel(self) -> None:
+        """Stop after the tile being fetched (the tiles fetched so far stay in the cache)."""
+        self.cancelled.set()
 
     def _run(self) -> None:
         try:
@@ -320,6 +325,9 @@ class TileJob:
                 tiles = tile_set(self.proj, self.range_km, z)
             got = {}
             for t in tiles:
+                if self.cancelled.is_set():
+                    self.failed = True
+                    return
                 data = self.cache.get(z, *t)
                 if data is not None:
                     got[t] = data

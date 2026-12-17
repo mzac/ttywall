@@ -941,8 +941,10 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   need `navigate`.
 - **Radar view in the scene** (`render/gfx/radar.py`): `set_view` changes `range_km` (view range or `base_range_km`) and
   the centre; the static layer, the map (its projection is centred on the view's centre; tiles are fetched by a new
-  background job under the 2-download limit, the scope draws without them until they arrive), the beam angle of each
-  blip (bearing from the view centre) and `_px`/`_visible` follow; the panel shows `VIEW centred` or `offset 12 nm NE`.
+  background `TileJob` under the 2-download limit once the view has stayed `TILE_SETTLE_S` (1 s), unfinished jobs of
+  other views are cancelled (`TileJob.cancel`: no further downloads); the scope draws without tiles until they arrive),
+  the beam angle of each blip (bearing from the view centre) and `_px`/`_visible` follow; the panel shows `VIEW centred`
+  or `offset 12 NM NE` (no panel: a line under the counts while the view is not the page's).
   Page options `sweep` (default true) and `list_size` (`small` default | `normal`); with the sweep off (option or key)
   `render` returns the same image object until the data, the alert state, the hints or the minute change, and
   `GfxPump._work` sends nothing for an identical image object.

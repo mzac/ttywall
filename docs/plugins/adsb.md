@@ -282,9 +282,11 @@ More options of `graphics` for the radar:
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): `+` / `=` zoom in, `-` zoom out,
 the arrows pan by a quarter of the range, `0` centres on the receiver at the page's range, `s` toggles the sweep, `<`
 `>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
-key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 nm NE`. The ring labels, the map
-(`vector` is redrawn at once, `tiles` are fetched in the background, so the scope has no tiles for a moment) and the
-blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
+key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
+1024x768 or under 720 px of height, a line under the counts shows `RANGE 50 NM  offset 12 NM NE` while the view is
+not the page's). The ring labels, the map (`vector` is redrawn at once; `tiles` are fetched in the background once the
+view has stayed for a second, so a run of zoom or pan keys does not fetch the views passed through, and a fetch for a
+view that was left stops; the scope has no tiles until they arrive) and the blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
 grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
 bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
 
