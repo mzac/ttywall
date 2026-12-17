@@ -49,6 +49,26 @@ entities through MQTT discovery.
 | D21 | O | **Several dashboards**, one assigned per display; page rotation; colour themes; console font and size chosen on the server and applied by the client; schedules. |
 | D22 | O+R | **Time schedules are built into ttywall** (O; this amends D13). They coexist with Home Assistant and the web interface by one rule: a schedule acts only at its start and end times, and between those the latest command wins, whoever sent it (R, section 17.5). |
 
+**Answers to the open questions (owner, 2026-12-17).** These settle the "R" parts above:
+
+| Question | Answer |
+|---|---|
+| Display transport (D15) | WebSocket + per-display API key. SSH stays only as an optional pty viewer, off by default. |
+| TLS for displays | On by default: self-signed certificate made by the server, pinned by the client at pairing. Plain HTTP needs an explicit switch. |
+| Ports | 8080 web interface / HTTP, 8443 displays over TLS (also the published port of the Home Assistant app). |
+| Pairing | Only while an administrator has opened a pairing window (10 minutes). |
+| First administrator | The first visitor: default `admin`/`admin` shown on the login page until changed (14.2). |
+| Home Assistant app roles | Every HA administrator is a ttywall administrator unless the app options name specific users. |
+| `homeassistant` plugin in app mode | A dedicated non-admin HA token by default; the Supervisor token is an option. |
+| Schedules (D22) | Act only at their start and end; in between the latest command wins. |
+| Helm chart | Data volume (PVC) on by default; the master key and the admin password are required as Secrets. |
+| OIDC and proxy-header sign-in | Last (M13). |
+| Build order | Platform first (M6-M8), with the `homeassistant` and `kubernetes` plugins built alongside the web interface. |
+| Client folder | `pi/` becomes `client/`; the client's config file is `/etc/ttywall/client.conf`. |
+| Installer | One script, served by the server and attached to GitHub releases; no `.deb` for now. |
+| Agent docs | `AGENTS.md` and `CLAUDE.md` both carry the full rules (19.1). |
+| Image name | `ghcr.io/mzac/ttywall` is used in the docs. |
+
 ### 0.3 Non-goals
 
 - Not an alerting system (no notifications, no escalation), not a time-series store (no history beyond sparkline
@@ -494,8 +514,8 @@ value there would lock the administrator out, and most need a restart):
 | `TTYWALL_TLS_CERT_FILE`, `TTYWALL_TLS_KEY_FILE` | unset | Certificate for the TLS listener. Unset: a self-signed one is created in `/data/tls/` at first start. |
 | `TTYWALL_TRUSTED_PROXIES` | unset | CIDR list. Only from these peers are `X-Forwarded-*` headers (and the proxy-auth header, 14.4) believed. |
 | `TTYWALL_SECRET_KEY`, `TTYWALL_SECRET_KEY_FILE` | unset | Master key for secrets at rest (3.9). Unset: generated in `/data/secret.key`. |
-| `TTYWALL_SETUP_TOKEN` | random, logged once | Token asked for by the first-run setup page (14.2). |
-| `TTYWALL_ADMIN_PASSWORD_FILE` | unset | Creates or updates the local user `admin` at start (declarative set-ups). |
+| `TTYWALL_ADMIN_PASSWORD` | `admin` | Password of the first administrator `admin`. Unset: `admin`, shown on the login page and changed at first login (14.2). |
+| `TTYWALL_ADMIN_PASSWORD_FILE` | unset | Same, read from a file (declarative set-ups, Kubernetes Secrets). |
 | `TTYWALL_CONFIG_READONLY` | `false` | `true`: the web interface cannot change configuration at all, only control (acknowledge, mute, page, screen). |
 | `TTYWALL_PLUGIN_DIRS` | unset | Directories of extra plugin files. Code is never loaded from a path set in the web interface. |
 | `TTYWALL_HA_MODE` | `auto` | Home Assistant app mode (5.4): `auto` = on when `SUPERVISOR_TOKEN` is set and `/data/options.json` exists. |
@@ -722,7 +742,7 @@ One multi-arch image (`linux/amd64`, `linux/arm64`; Home Assistant calls the sec
 | Sign-in | Home Assistant's (14.3) | Local users, first-run setup | Local users or OIDC / proxy header |
 | MQTT | Asked from the Supervisor (5.4) | Entered in the web interface | Web interface, or bootstrap file + Secret |
 | Display port | Host port 8443 | Port 8443 | Ingress host name or LoadBalancer 8443 |
-| Master key for secrets | Generated in `/data` | Generated in `/data`, or an environment variable | A Secret (`secretKey.existingSecret`), recommended |
+| Master key for secrets | Generated in `/data` | Generated in `/data`, or an environment variable | A Secret (`secretKey.existingSecret`), required by the chart |
 
 - **Entrypoint.** The image has no `USER` line. `python -m ttywall` checks its uid: as root it creates and
   chowns `/data`, then drops to uid/gid 10001 (`setgroups`, `setgid`, `setuid`) before opening any socket or
@@ -1490,7 +1510,7 @@ and bearer keys on display devices. This table is the checklist reviews are held
 |---|---|---|
 | Source credentials | In the server only: encrypted rows in the settings store, or mounted files | Read-only accounts per source (section 1). AES-256-GCM at rest, master key preferably outside the data volume (3.9). Write-only in the API. Never in logs, state, metrics, export, history or unencrypted backups; a test searches for them. Nothing on display devices. |
 | The web interface | A browser session that can reconfigure ttywall and read every source's status | Login required for everything except probes (14). Sessions server-side, cookie `HttpOnly` + `SameSite=Lax` (+ `Secure` over TLS). Cross-site request checks plus a CSRF token. Login throttling. Roles admin / viewer. Audit log of every change and sign-in. |
-| First start | An empty instance on a network | Setup needs a token printed in the server's log (or pre-set), so finding the port first is not enough. In Home Assistant app mode there is no setup page at all. |
+| First start | An empty instance on a network | Owner decision: the first visitor signs in with the default `admin`/`admin` and must change it. Until then pairing and the API are off and every start logs a warning. Mitigation: set `TTYWALL_ADMIN_PASSWORD[_FILE]` (required by the Helm chart); open the port to the network only after the first login. In Home Assistant app mode there is no local first login at all. |
 | Text from sources | Problem titles, host names and details come from monitored systems: an attacker who can name a host or a Kubernetes pod controls that text | Treated as untrusted everywhere. Terminal: only printable codepoints reach the cell grid (control characters and escape bytes are replaced), so a title cannot inject escape sequences. Web: templates auto-escape; `Content-Security-Policy: default-src 'self'`, no inline script; the text mirror is built from cells, not from HTML. |
 | Display API keys | One per display, on a device that can be stolen | A key can only open its own display's stream. Stored hashed on the server. Revoke in one click, rotate in-band. Sent only over TLS (pinned or publicly trusted) unless plaintext is switched on explicitly. |
 | Pairing | An unauthenticated endpoint | Closed except during a window an administrator opens; rate-limited; approval needs an admin session and a code matched against a physical screen; the key is delivered once, to the holder of the poll token. |
@@ -1531,9 +1551,9 @@ can run beside the platform track from M6 on), **hardware** (M0, independent of 
 | M | Deliverable | Acceptance test |
 |---|---|---|
 | M6 | **Settings store.** SQLite schema and migrations; settings objects with origin `file`/`ui`; bootstrap-file import; secrets encryption; configuration snapshot feeding the existing apply path; runtime state moved from `state.json`; `ttywall.plugin_api` module with `API_VERSION` and its contract tests. No web interface yet: a `ttywall config` CLI (`get`, `set`, `import`, `export`) exercises it. | The existing example YAML starts the server with identical golden frames. An object changed by CLI survives a restart; an object declared in the file overrides it and is reported as locked; removing it from the file removes it. A secret set by CLI is not found by `strings` on the database, nor in export, log or `/api/state`. A wrong master key yields "needs re-entry", not a crash. An existing `state.json` is imported once (acknowledges survive the upgrade). A database from a newer version refuses to start with a clear message. A plugin declaring `api = 2` is refused with a message, the rest runs. |
-| M7 | **Web foundation.** `/api/v1` skeleton; local users; first-run setup with token; sessions; cross-site and CSRF protection; roles; audit log; login throttling; web shell with Status, Problems (acknowledge, mute) and read-only views of everything. | Fresh start: every API route except probes answers 401; setup without the token fails; after setup, login works and survives a restart. A state-changing request without the CSRF token, or with a foreign `Origin`, is refused. Ten wrong passwords slow the eleventh. A viewer cannot read or change settings. Passwords are stored as scrypt hashes; no secret appears in any API answer (automated walk). A problem title `<script>alert(1)</script>` and one containing `ESC [ 2 J` are shown literally in the browser and on a display. |
+| M7 | **Web foundation.** `/api/v1` skeleton; local users; first-run default admin with forced password change; sessions; cross-site and CSRF protection; roles; audit log; login throttling; web shell with Status, Problems (acknowledge, mute) and read-only views of everything. | Fresh start: every API route except probes answers 401; setup without the token fails; after setup, login works and survives a restart. A state-changing request without the CSRF token, or with a foreign `Origin`, is refused. Ten wrong passwords slow the eleventh. A viewer cannot read or change settings. Passwords are stored as scrypt hashes; no secret appears in any API answer (automated walk). A problem title `<script>alert(1)</script>` and one containing `ESC [ 2 J` are shown literally in the browser and on a display. |
 | M8 | **Display API and new client.** HTTPS listener with the self-signed certificate; pairing window, pairing, API keys (create, revoke, rotate); WebSocket stream; `ttywall-tty` rewritten transport (TLS, pin, WebSocket, pairing, `--view`); installer script with install/upgrade/status/uninstall; served at `/client/`. SSH framed mode removed; SSH pty viewer optional. | A fresh device runs the installer with `--server` and `--pin`; the code appears on its screen and in the dialog; approval makes the dashboard appear with no file edited on the server. Server killed: DISCONNECTED with the right time within 10 s, recovery within 10 s of its return; `kill -STOP`: the same. Revoke: the screen says "key revoked" within 2 s and the device returns to pairing. Rotate: the stored key changes, the old one is refused. A changed server certificate: the client refuses and sends no key (checked with a capture). Plain `ws://` is refused by default. The stream works through nginx, Traefik and an Envoy-based gateway for 24 h idle. Fragmented, oversized and unmasked frames are handled or rejected as RFC 6455 says. Idle < 100 bytes/s; client CPU < 2 %, RSS < 20 MB on a Pi 4. Installer: a second run changes nothing; `--uninstall` restores the getty and boot arguments byte for byte; `--non-interactive` without `--server` exits 2. |
-| M9 | **Three deployments.** Entrypoint with privilege drop; app mode (options file, ingress prefix, sign-in by Home Assistant, Supervisor MQTT, Supervisor-proxied `homeassistant` source); multi-arch image in CI; the app entry in the app repository; chart and compose reworked (PVC default, `secretKey.existingSecret`, display Service, Ingress with WebSocket). | The same image digest runs: as an app on Home Assistant OS on amd64 and on aarch64 (panel opens signed in, a display pairs through host port 8443, MQTT entities appear with no broker settings typed when a broker is registered with the Supervisor); under `docker compose up` with a named volume; under Pod Security `restricted` with a read-only root file system. Forged `X-Remote-User-Id` on the direct port is ignored. A Home Assistant backup and restore brings back settings, users and paired displays (they reconnect without pairing). The open M4 checks pass. |
+| M9 | **Three deployments.** Entrypoint with privilege drop; app mode (options file, ingress prefix, sign-in by Home Assistant, Supervisor MQTT, `homeassistant` source with a dedicated token by default (Supervisor proxy as an option)); multi-arch image in CI; the app entry in the app repository; chart and compose reworked (PVC default, `secretKey.existingSecret`, display Service, Ingress with WebSocket). | The same image digest runs: as an app on Home Assistant OS on amd64 and on aarch64 (panel opens signed in, a display pairs through host port 8443, MQTT entities appear with no broker settings typed when a broker is registered with the Supervisor); under `docker compose up` with a named volume; under Pod Security `restricted` with a read-only root file system. Forged `X-Remote-User-Id` on the direct port is ignored. A Home Assistant backup and restore brings back settings, users and paired displays (they reconnect without pairing). The open M4 checks pass. |
 | M10 | **Configuring in the web interface.** Sources (forms from `config_schema`, write-only secrets, Test); alert behaviour (D12) and rules; MQTT; displays (assign, rename, identify, text mirror); configuration history and revert; YAML export/import. | A source is added, tested, shown on a display and deleted without a restart or a file. Changing "crit: flash until acknowledged" to "calm to solid after 5 min" takes effect on the next flash. A saved secret is never returned; saving a form without retyping it keeps it. Export -> wipe -> import gives the same golden frames (secrets marked for re-entry). Reverting to an earlier revision restores it. File-managed objects cannot be edited and say why. |
 | M11 | **Dashboards, rotation, themes, fonts, schedules.** Several dashboards and per-display assignment; page editor with server-rendered preview at any size; rotation with dwell times and hold-on-problem; themes (five built in, custom palettes); server-chosen font applied by the client; schedules with the precedence rule; the matching MQTT entities. | Two displays show different dashboards at different sizes. Changing a display's font in the web interface changes the console font within 3 s and the layout reflows to the new grid without overlap at 240x67, 160x45 and 120x33. A theme change repaints with the new palette on the framebuffer console and in xterm. Schedule "off 23:00-07:00": off at 23:00; a Home Assistant "on" at 23:30 stays on until 07:00; server restarted at 02:00 with no command since 23:00: the screen is off after reconnect. Rotation pauses on the page holding an unacknowledged crit. |
 | M12 | **Backup and restore.** Manual and scheduled backups with retention; download; restore from upload and from the CLI; pre-migration backup; passphrase-wrapped key option. | Backup -> new empty instance -> restore: same settings, users can log in, paired displays reconnect without pairing (same certificate and key hashes), sources work when the master key was included or is supplied, and say "needs re-entry" otherwise. A backup without the key contains no credential in clear (searched). A corrupted or newer-version archive is refused before anything is touched; a failed restore leaves the previous state. Retention keeps N. |
@@ -1622,7 +1642,7 @@ update over one event stream. Forms for sources and widget options are generated
 
 | Page | Shows and does | Role |
 |---|---|---|
-| Setup | First run only: setup token, name and password of the first administrator. | - |
+| First login | First run only: change the default `admin` password. | - |
 | Login | User name and password; buttons for configured single sign-on. Not shown through Home Assistant ingress. | - |
 | Status | Sources with state and age; problem counts; displays with connection, dashboard, page, screen; MQTT state; warnings (plaintext displays allowed, secrets needing re-entry, backup overdue). | viewer |
 | Problems | The problem list with acknowledge (one, all), mute and unmute. | viewer |
@@ -1670,10 +1690,13 @@ way an administrator can get in.
 - Passwords are hashed with scrypt from the standard library (`N=2^15, r=8, p=1`, 16-byte salt), stored with
   their parameters so they can be raised later; a successful login with old parameters re-hashes. Minimum
   length 10, no composition rules.
-- **First-run setup.** With no user in the store, every page redirects to Setup. Setup asks for the setup
-  token: a random value logged once at start ("setup token: ..."), or the one given in `TTYWALL_SETUP_TOKEN`.
-  Declarative alternative: `TTYWALL_ADMIN_PASSWORD_FILE` creates the user `admin` at start and Setup never
-  appears.
+- **First run** (owner decision, the OTADeck convention). With no user in the store, ttywall creates the
+  administrator `admin` with the password `admin` (or `TTYWALL_ADMIN_PASSWORD[_FILE]`). While that default
+  password is unchanged, the login page shows it with a *Fill in for me* button, the first login must set a
+  new password before anything else, the server logs a warning at every start, and **display pairing and
+  the API are disabled**. The hint disappears once the password is changed. Risk accepted: on a shared LAN
+  the first person to open the page becomes administrator; set `TTYWALL_ADMIN_PASSWORD[_FILE]` where that
+  matters (the Helm chart requires it; 3.8).
 - **Sessions** are rows in the store, keyed by the hash of a random 256-bit id held in a cookie
   (`HttpOnly`, `SameSite=Lax`, `Secure` when the request was HTTPS, path = the application's prefix). Idle
   time-out 7 days, absolute 30 days, both settings. Logout, password change and disabling a user delete the
@@ -2048,7 +2071,7 @@ from code**, prose explains only what code cannot say.
 | File | Reader | Content | Kept correct by |
 |---|---|---|---|
 | `README.md` | People deciding whether to use it | What it is, a picture, quick start for each deployment, links. | Hand; quick-start commands run in CI. |
-| `AGENTS.md` (repository root) | Any AI coding agent; tool-neutral | How to set up, build and run tests; repository map; the hard rules (below); where the plugin guide and template are; what "done" means (19.3). Short: one screen of rules, then pointers. `CLAUDE.md` keeps only what is specific to that tool and points here, so the rules exist once. | Hand; a CI check runs every command it quotes. |
+| `AGENTS.md` (repository root) | Any AI coding agent; tool-neutral | How to set up, build and run tests; repository map; the hard rules (below); where the plugin guide and template are; what "done" means (19.3). Short: one screen of rules, then pointers. `CLAUDE.md` carries the same full rule set (owner decision) plus what is specific to Claude Code; a CI check fails when the rule blocks of the two files differ. | Hand; a CI check runs every command it quotes. |
 | `docs/plugins.md` | Plugin authors, human and AI | The contract of 3.4 in full: `Plugin`, `Context`, `Snapshot`, `Item`, severity and its mapping, errors and `AuthError`, liveness for streams, `ctx.http` and rate discipline (one session, concurrency cap, jitter, back-off, no polling faster than the source updates), secrets, `config_schema` and how it becomes a web form (supported keywords, `x-ttywall` extensions, a schema next to a picture of its form), widgets (`Canvas` helpers, theme roles, column priorities, minimum size, glyph fallbacks), testing with a fake server, versioning policy. | Signatures, the public name list and the supported schema keywords are generated from `ttywall.plugin_api`; examples are doctested. |
 | `docs/plugins/<name>.md` | Users of a plugin | What it shows, the least-privilege account to create at the source, options table, what counts as a problem. | Options table generated from `config_schema` and `secrets`; CI fails when a built-in plugin has no page. |
 | `docs/snapshot.schema.json` | Authors of external plugins, in any language | JSON Schema of a snapshot. | Generated from the dataclasses; tested against them. |
