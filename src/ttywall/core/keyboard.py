@@ -85,16 +85,17 @@ def keys_for(mode: str, *, chooser: bool = False) -> list[str]:
 Hint = tuple[str, str, int]
 
 
-# actions that open a text layer or move a text selection: nothing to show on a graphics page (17.8)
+# actions that open a text layer or act on a text selection: nothing to show on a graphics page (17.8). ``ack``
+# needs a selected row and ``ack_all`` a confirm overlay, neither of which a picture has.
 TEXT_ONLY = frozenset({"help", "details", "chooser", "focus_next", "focus_prev", "sel_up", "sel_down", "sel_pgup",
-                       "sel_pgdn", "sel_home", "sel_end"})
-_TEXT_ONLY_HINTS = frozenset({"^v", "Tab", "Enter", "d", "?"})
+                       "sel_pgdn", "sel_home", "sel_end", "ack", "ack_all"})
+_TEXT_ONLY_HINTS = frozenset({"^v", "Tab", "Enter", "d", "?", "a"})
 
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
               graphics: bool = False) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
-    keys that need a text layer (select, box, details, dashboard, help) are left out."""
+    keys that need a text layer (select, box, details, dashboard, help, ack) are left out."""
     if graphics:
         return [h for h in hints_for(PAGE, mode, chooser=chooser) if h[0] not in _TEXT_ONLY_HINTS]
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]

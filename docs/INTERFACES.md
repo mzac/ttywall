@@ -921,7 +921,8 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   bright + bold, label `C_GREY`; `GlyphSet.arrows` (xterm and linux-blocks) turns the key texts `</>` and `^v` into
   `← →` and `↑ ↓` (`widgets.hint_key_text`), the stock linux console keeps ASCII.
 - **Hints on graphics pages**: `keyboard.hints_for(..., graphics=True)` is the page-context list without `^v`, `Tab`,
-  `Enter`, `d`, `?` (`TEXT_ONLY` actions answer "text pages only" while the viewer has a graphics pump);
+  `Enter`, `d`, `?`, `a` (`TEXT_ONLY` actions, `ack`/`ack_all` included, answer "text pages only" while the viewer has a
+  graphics pump, and `dispatch` drops an open overlay there, so no key acts on an invisible layer);
   `KeyboardSession.footer(v, now, graphics=True)` gives `(hints, message, hold)` by the same `hints` setting and idle
   rule as the text footer; `Viewers._gfx_feed` passes them each pass to `scene.set_hints(items, note, message)` (optional
   scene method; the pump renders every tick, so a hint change is a picture change). `RadarScene` draws them right-aligned

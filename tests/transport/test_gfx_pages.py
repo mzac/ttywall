@@ -300,8 +300,8 @@ def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
     r = _kb_rig(clock)
     items, note, msg = _shown(r)
     keys = [i[0] for i in items]
-    assert "</>" in keys and "a" in keys and "m" in keys and "Space" in keys
-    assert not {"?", "Tab", "Enter", "^v", "d"} & set(keys)  # keys that need a text layer are not offered
+    assert "</>" in keys and "m" in keys and "Space" in keys
+    assert not {"?", "Tab", "Enter", "^v", "d", "a"} & set(keys)  # keys that need a text layer are not offered
     assert (note, msg) == ("", "")
 
 
@@ -326,9 +326,23 @@ def test_auto_hints_appear_on_a_key_and_go_after_the_idle_time(clock):
 
 def test_text_only_keys_answer_on_a_graphics_page(clock):
     r = _kb_rig(clock)
-    for k in ("?", "enter", "tab", "d"):
+    for k in ("?", "enter", "tab", "d", "down", "a", "A"):
         r.reg.keyboard.on_key(r.v, k)
         clock.advance(0.3)
         r.reg.render_pass()
         assert _shown(r)[2] == "text pages only", k
         assert r.v.keys.overlay is None
+
+
+def test_an_open_overlay_is_dropped_on_a_graphics_page(clock):
+    """A picture draws no overlay, so a key never acts on one left over from a text page (e.g. an ack-all confirm)."""
+    from ttywall.transport.keysession import Overlay
+    from ttywall.core import keyboard as K
+
+    r = _kb_rig(clock)
+    r.v.keys.overlay = Overlay(K.CONFIRM, count=3)
+    r.reg.keyboard.on_key(r.v, "enter")
+    clock.advance(0.3)
+    r.reg.render_pass()
+    assert r.v.keys.overlay is None
+    assert not any(p.acked for p in r.reg.store.problems())

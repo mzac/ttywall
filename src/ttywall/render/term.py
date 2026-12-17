@@ -34,7 +34,10 @@ class GlyphSet:
     ellipsis: str = "…"
     bullet: str = "•"
     half_blocks: bool = False  # ▀ ▄ exist in the font (xterm, or the patched console font)
-    arrows: bool = False  # ← → ↑ ↓ exist (xterm, or the patched console font); else the hint bar uses < > ^ v
+    # ← → ↑ ↓ exist: xterm, and the patched console font (the patch adds no arrows, but blocks are only reported for a
+    # font with the CP437 leftover slots it reuses, a Uni* font that also has the CP437 arrows; not yet checked on a
+    # device). The stock profile may run a Lat* font, so it keeps < > ^ v.
+    arrows: bool = False
 
     def box(self, style: str) -> BoxChars:
         try:

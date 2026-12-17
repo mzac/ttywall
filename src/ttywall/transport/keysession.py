@@ -256,6 +256,8 @@ class Keyboard:
 
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
+        if ks.overlay is not None and getattr(v, "gfx_pump", None) is not None:
+            ks.overlay = None  # a picture draws no overlay: never act on one the viewer cannot see
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
         if ctx == K.CONFIRM:

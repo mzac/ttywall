@@ -128,9 +128,10 @@ The hint bar is at the bottom right of the footer: the key in bright bold, its l
 `glyphs: blocks`) and `< > ^ v` on the stock console font. On narrow screens footer fields yield first, then the least
 important hints; `? help` stays longest. On a graphics page (a radar picture) the same hints are drawn at the bottom
 right of the picture, in the panel and never over the scope circle, with the same `hints` setting and idle time, and
-a `PAUSED` / `HOLD m:ss` note. Only the keys that work on a picture are listed (pages, `1`-`9`, Space, and `a` / `m` in
-`operate`); selection, boxes, details, the dashboard chooser and help need the text layer, so those keys answer "text
-pages only" on a graphics page.
+a `PAUSED` / `HOLD m:ss` note. Only the keys that work on a picture are listed (pages, `1`-`9`, Space, and `m` in
+`operate`); selection, boxes, details, acknowledging (`a`, `A`), the dashboard chooser and help need the text layer, so
+those keys answer "text pages only" on a graphics page, and a details or help window left open from a text page is
+closed there.
 
 Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
