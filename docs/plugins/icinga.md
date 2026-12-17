@@ -23,6 +23,9 @@ object ApiUser "ttywall-ro" {
 }
 ```
 
+Without the `events/...` permissions the source still works: Icinga answers the event stream with 403 or 404, and ttywall
+logs that and reads everything every interval instead (changes then show up within one interval, not at once).
+
 No `objects/modify`, no `actions/*`, no `config/*`. Authentication is HTTP basic. Icinga's certificate authority
 is private: give its certificate as `ca_file` (the CA that signed the API certificate, usually
 `/var/lib/icinga2/certs/ca.crt` copied to ttywall) so that the connection is verified; do not set `verify: false`.

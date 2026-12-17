@@ -237,12 +237,25 @@ async def test_wrong_password_is_an_auth_error_without_the_secret(ic, caplog):
     assert "wrong-marker-pass-9999" not in str(e.value) + caplog.text and "401" in str(e.value)
 
 
-async def test_missing_permission_names_the_permission_problem(ic):
-    ic.stream_status = 403  # an ApiUser without events/StateChange
-    h = Harness(IcingaPlugin(), {"url": ic.url, "username": "ttywall-ro"}, {"password": PASSWORD}, interval=0.2)
-    with pytest.raises(AuthError, match="permissions"):
-        await asyncio.wait_for(h.plugin.run(h.ctx), 5)
-    await h.sessions.close()
+@pytest.mark.parametrize("status", [403, 404])
+async def test_without_the_events_permission_it_polls_instead(ic, status, caplog):
+    """An ApiUser without "events/*" gets 403 (or 404, as Icinga 2.16 answers) for /v1/events: the source keeps
+    working by polling every interval and says why, instead of going stale."""
+    ic.stream_status = status
+    ic.set_state(WEB, "http", 2, output="connection refused", event=False)
+    async with Run(ic) as r:
+        await r.sees(f"service/{WEB}!http", Severity.CRIT)
+        ic.set_state(WEB, "http", 0, event=False)  # no event: only a poll can see it
+        await r.sees(f"service/{WEB}!http", gone=True)
+    assert "events/*" in caplog.text and "polling" in caplog.text
+
+
+async def test_filters_never_contain_spaces(ic):
+    """A query string encodes spaces as "+", which Icinga 2 does not decode: "service.state != 0" would silently
+    match nothing (the fake behaves the same way), so problems must still be seen."""
+    ic.set_state(NAS, "disk /volume1", 2, output="free space: 3 GB", event=False)
+    async with Run(ic) as r:
+        await r.sees(f"service/{NAS}!disk /volume1", Severity.CRIT)
 
 
 async def test_scheduler_shows_auth_failed(ic, caplog):

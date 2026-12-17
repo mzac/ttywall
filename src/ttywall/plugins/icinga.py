@@ -57,6 +57,7 @@ class _Stream:
     down_since: float = 0.0
     events: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     error: Exception | None = None  # AuthError: the main loop raises it
+    no_stream: bool = False  # the API user may not subscribe: poll instead
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -140,8 +141,10 @@ class IcingaPlugin(Plugin):
 
     async def _resync(self, ctx: Context) -> None:
         attrs = [("attrs", a) for a in ATTRS]
-        hosts = await self._get(ctx, "/v1/objects/hosts", attrs + [("filter", "host.state != 0")])
-        services = await self._get(ctx, "/v1/objects/services", attrs + [("filter", "service.state != 0")])
+        # no spaces in filters: a query string encodes them as "+", which Icinga 2 does not decode, so a filter with
+        # spaces silently matches nothing ("No objects found." although services are critical)
+        hosts = await self._get(ctx, "/v1/objects/hosts", attrs + [("filter", "host.state!=0")])
+        services = await self._get(ctx, "/v1/objects/services", attrs + [("filter", "service.state!=0")])
         cib = await self._get(ctx, "/v1/status/CIB")
         try:
             objs: dict[str, Obj] = {}
@@ -178,6 +181,15 @@ class IcingaPlugin(Plugin):
                 # a read-only subscription: POST because Icinga defines it that way, it changes nothing
                 async with ctx.http().request("POST", f"{base}/v1/events", json=body, headers=self._headers(ctx),
                                               timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=None)) as r:
+                    if r.status in (403, 404):
+                        # the ApiUser lacks the "events/*" permission (Icinga answers 404 for a path it may not use):
+                        # keep working by polling every interval instead of going stale
+                        st.no_stream = True
+                        st.wake.set()
+                        ctx.logger.warning("icinga: the event stream is not allowed for this API user (HTTP %s); "
+                                           "polling every %ss instead (grant \"events/*\" for instant updates)",
+                                           r.status, int(ctx.interval))
+                        return
                     self._check(r, "subscribe to events")
                     st.connected, delay = True, RETRY_START
                     async for raw in r.content:
@@ -278,6 +290,8 @@ class IcingaPlugin(Plugin):
         try:
             while True:
                 mono = self._mono()
+                if use_stream and st.no_stream:  # not allowed to stream: from now on a full read every interval
+                    use_stream, resync_every, st.task = False, ctx.interval, None
                 if use_stream and (st.task is None or mono - last_sync >= resync_every):
                     # (re)open the stream before the resync, so that nothing between the two is lost; recycling it at
                     # every resync also ends a half-open connection that never delivers anything

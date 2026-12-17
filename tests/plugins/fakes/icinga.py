@@ -120,6 +120,8 @@ class FakeIcinga(FakeBase):
             return await self._events(request)
         if request.path in ("/v1/objects/hosts", "/v1/objects/services"):
             rows = self._rows("host" if request.path.endswith("hosts") else "service")
+            if "+" in request.query_string.split("filter=", 1)[-1] and "filter=" in request.query_string:
+                rows = []  # like Icinga 2: "+" in a query string is not a space, so such a filter matches nothing
             if not rows and "filter" in request.query:
                 # what Icinga 2 really answers when a filter matches nothing
                 return web.json_response({"error": 404, "status": "No objects found."}, status=404)
