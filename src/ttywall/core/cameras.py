@@ -271,11 +271,12 @@ class CameraHub:
                     raise
                 kind = _kind(ex)
                 msg = str(ex) or type(ex).__name__
-                st.error = redact(msg)[:120]
+                before, st.error = st.error, redact(msg)[:120]
                 st.last_try = self.wall()
                 if self._m is not None:
                     self._m[3].inc(source=e.source, kind=kind)
-                log.warning("camera of source %s: %s (%s)", e.source, kind, st.error)   # never the camera name or a URL
+                if st.error != before:    # once per distinct failure, not once per retry
+                    log.warning("camera of source %s: %s (%s)", e.source, kind, st.error)   # never the camera name or a URL
                 wait = AUTH_WAIT if kind == "auth" else backoff
                 backoff = min(backoff * 2, BACKOFF_MAX)
                 if self.on_frame is not None:

@@ -494,10 +494,9 @@ def _clean_gfx(g: Any) -> dict[str, Any] | None:
         PixelFormat.parse(fmt)
     except ValueError:
         return None
-    names = [e for e in enc if e in ("rgb565z", "xrgb8888z")]   # true colour: only the client's own format counts
-    from ttywall.render.gfx.truecolour import NAMES
+    from ttywall.render.gfx.palette import TRUECOLOUR_NAMES
 
-    names = [e for e in names if NAMES.get(e) == fmt]
+    names = [e for e in enc if isinstance(e, str) and TRUECOLOUR_NAMES.get(e) == fmt]   # true colour: only the client's own pixel format counts
     return {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps,
             "enc": ["idx8z", *names]}
 

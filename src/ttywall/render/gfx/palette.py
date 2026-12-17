@@ -8,6 +8,7 @@ from dataclasses import dataclass
 RAMP = 240           # palette 0..239 = phosphor ramp; 240..255 = accents
 AMBER, RED, CYAN, WHITE = 240, 244, 248, 252   # first of 4 levels each (dim..bright)
 KINDS = ("p7", "green", "amber")
+TRUECOLOUR_NAMES = {"rgb565z": "rgb565", "xrgb8888z": "xrgb8888"}   # wire name -> pixel format (no Pillow needed)
 
 _ENDS = {"p7": ((0.34, 1.0, 0.16), (0.80, 1.0, 0.92)),
          "green": ((0.10, 1.0, 0.25), (0.70, 1.0, 0.75)),
