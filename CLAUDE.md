@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Current state
 
 Repo: `github.com/mzac/ttywall` (branch `main`). The design is `docs/architecture.md`: read its section 0
-(decisions D1-D22) before any work, section 9 for milestones and acceptance tests, and **section 18 for what
+(decisions D1-D25) before any work, section 9 for milestones and acceptance tests, and **section 18 for what
 changes in the existing code, in order**. Decisions marked "O" there are the owner's and are not to be reopened.
 
 Built (milestones of docs/architecture.md section 9; acceptance on real hardware, a real Home Assistant OS and a
@@ -109,7 +109,7 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   proxy). Client treats 10 s without a frame as disconnected. SSH (`asyncssh`) is only an optional pty
   viewer (off unless `server.ssh.listen`; keys in the `viewer_keys` table). Built (M8).
 - **Web** (`web/`, aiohttp + Jinja2, no front-end build): web interface for all configuration and
-  control (it never draws the dashboard: D2; only a text mirror), REST `/api/v1`, login (local users with scrypt,
+  control (it never renders widgets itself: D2; it shows the server's cells as a text mirror and, D25, in a read-only browser view `/view`), REST `/api/v1`, login (local users with scrypt,
   setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC / proxy header: M13, not built).
   `/livez`, `/readyz`, `/metrics` stay unauthenticated.
 - **Control** (`control/`): MQTT discovery for Home Assistant (conventions in docs/architecture.md 5.1: stable
