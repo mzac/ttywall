@@ -1,7 +1,8 @@
 // ttywall web shell: the one modal component (issue #5). No framework, no build step.
 //
 //   TTYModal.openBox(box, opts)  show an existing <section> (heading + form) in a dialog; close(box) puts it back
-//   TTYModal.open(opts)          build a dialog: {title, body: Node, footer: Node, wide, dirty: fn, onClose: fn}
+//   TTYModal.open(opts)          build a dialog: {title, body: Node, footer: Node, wide, dirty: fn, onClose: fn,
+//                                onEscape: fn(ev) -> true when it handled Esc (the dialog then stays open)}
 //   TTYModal.confirm(opts)       Promise<boolean>: {title, message, confirmText, cancelText, danger}
 //   TTYModal.prompt(opts)        Promise<string|null>: {title, label, value, confirmText}
 //   TTYModal.close(modal, force) closes after the unsaved-changes question unless force
@@ -116,7 +117,7 @@
     var marker = document.createComment('modal:' + (box.id || ''));
     box.parentNode.insertBefore(marker, box);
     box.hidden = false;
-    var m = open({ title: opts.title || (h2 ? h2.textContent : ''), body: box, wide: opts.wide, cls: opts.cls, onClose: opts.onClose, focus: opts.focus, dirty: opts.dirty });
+    var m = open({ title: opts.title || (h2 ? h2.textContent : ''), body: box, wide: opts.wide, cls: opts.cls, onClose: opts.onClose, focus: opts.focus, dirty: opts.dirty, onEscape: opts.onEscape });
     m.box = box; m.marker = marker;
     if (h2) { h2.classList.add('modal-hide'); m.heading = h2; m.title.textContent = h2.textContent; }
     // the page's error line moves into the dialog while it is open, so a failed save is seen where the user is
@@ -172,7 +173,7 @@
 
   document.addEventListener('keydown', function (ev) {
     var m = top(); if (!m) return;
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (m.isConfirm) { var b = m.dlg.querySelector('.modal-actions button'); if (b) b.click(); } else close(m); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (m.opts.onEscape && m.opts.onEscape(ev) === true) return; if (m.isConfirm) { var b = m.dlg.querySelector('.modal-actions button'); if (b) b.click(); } else close(m); return; }
     if (ev.key !== 'Tab') return;
     var fs = focusables(m.dlg); if (!fs.length) { ev.preventDefault(); return; }
     var a = document.activeElement, first = fs[0], last = fs[fs.length - 1];

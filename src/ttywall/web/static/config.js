@@ -998,20 +998,23 @@
       psel = i;
       $('pe-pick').value = String(i);
       var has = i >= 0 && i < pbox.length;
-      $('pe-sel').hidden = !has;
+      $('pe-nosel').hidden = has || !pbox.length; $('pe-deselect').disabled = !has;
+      // the box tools stay in place (the preview does not jump) but only act on a selected box
+      $('pe-sel').classList.toggle('pe-off', !has);
+      $('pe-sel').querySelectorAll('button, input, select').forEach(function (n) { n.disabled = !has || pageLocked; });
+      if (!has) { $('pe-widget').value = ''; $('pe-title').value = ''; }
       if (has) { $('pe-widget').value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
       syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
       var sel = $('pe-pick'); sel.textContent = '';
+      sel.appendChild(el('option', { value: '-1', text: pbox.length ? '(none)' : '(no boxes)' }));
       pbox.forEach(function (b, i) { sel.appendChild(el('option', { value: String(i), text: boxName(i) })); });
-      if (!pbox.length) sel.appendChild(el('option', { value: '-1', text: '(no boxes)' }));
       sel.value = String(psel);
     }
     function renderBoxes() {
-      if (psel >= pbox.length) psel = pbox.length - 1;
-      if (psel < 0 && pbox.length) psel = 0;
+      if (psel >= pbox.length) psel = -1;
       renderTable(); fillPick(); selectBox(psel, true); infoLine();
     }
     // ---- the Advanced table: the same boxes as numbers and text ----
@@ -1106,7 +1109,7 @@
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
         return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
       });
-      pundo = []; psel = pbox.length ? 0 : -1; pdrag = null; $('pe-status').textContent = '';
+      pundo = []; psel = -1; pdrag = null; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67');
       fillSelect($('prev-theme'), themeOpts(true), '');
       fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
@@ -1116,12 +1119,22 @@
       $('pe-undo').disabled = true;
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no'; lockAll($('page-form'));
       M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; },
-        focus: function () { return $('pe-overlay').children[0] || $('page-id'); } });
+        focus: function () { return $('page-id'); }, onEscape: escDeselect });
       preview();
     }
     $('page-new').addEventListener('click', function () { editPage(null); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
+    $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });
+    // Esc in the editor first deselects the box (the dialog asks it through onEscape); then it closes the editor
+    function escDeselect(ev) {
+      if (psel < 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return false;
+      var d0 = $('pe-overlay').children[psel]; selectBox(-1, true);
+      if (d0 && document.activeElement === d0) d0.blur();
+      say('no box selected'); return true;
+    }
+    // a click on an empty part of the preview deselects
+    $('pe-overlay').addEventListener('pointerdown', function (ev) { if (ev.target === $('pe-overlay') && psel >= 0) selectBox(-1, true); });
     $('pe-widget').addEventListener('change', function () {
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value; renderBoxes(); schedulePreview();
     });

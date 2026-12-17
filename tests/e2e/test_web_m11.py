@@ -130,6 +130,7 @@ def _run(br, server) -> None:
     pg.click("#page-new")
     pg.wait_for_selector("#page-box:not([hidden])")
     pg.fill("#page-id", "second"); pg.fill("#page-title-in", "Second page")
+    pg.select_option("#pe-pick", "0")  # nothing is selected when the editor opens
     pg.fill("#pe-title", "EVERYTHING")
     pg.click("#prev-go")
     pg.wait_for_selector("#preview:has-text('EVERYTHING')")
