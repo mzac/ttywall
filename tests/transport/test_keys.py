@@ -524,3 +524,68 @@ def test_view_state_is_gone_with_the_session(clock):
     assert v2.keys is not None and not v2.keys.has_view() and v2.keys.last_key is None
     assert "keys" in r.control[-1] or any("keys" in c for c in r.control[-3:])
     assert r.reg.keyboard.on_key(r.v, "down") == "ignored"  # a key on the old session is dropped
+
+
+# ---- grouped problem rows (issue #160) -------------------------------------------------------------------------
+
+
+def _reboots(r, n=4):
+    r.store.publish("nas", Snapshot(items=tuple(
+        Item(f"service/node{i}!reboot", f"node{i} / Reboot Required", Severity.WARN, f"uptime {100 + i} days")
+        for i in range(1, n + 1))))
+    r.pass_()
+
+
+def test_group_row_selects_and_details_list_the_members(clock):
+    r = Rig(clock)
+    _reboots(r)
+    assert "node1-4 / Reboot Required (4)" in r.screen_text()
+    r.key("down")
+    sel = r.v.keys.sel[next(iter(r.v.keys.sel))]
+    assert sel.startswith("grp:")
+    r.key("enter")
+    ov = r.v.keys.overlay
+    assert ov and ov.kind == K.PROBLEM and ov.group is not None
+    txt = r.screen_text()
+    assert "PROBLEMS (GROUP)" in txt and "members" in txt
+    for i in range(1, 5):
+        assert f"node{i}" in txt and f"uptime {100 + i} days" in txt
+    r.key("esc")
+    assert r.v.keys.overlay is None
+
+
+def test_ack_on_a_group_confirms_with_the_count_then_acks_every_member(clock):
+    r = Rig(clock, {"mode": "operate"})
+    _reboots(r)
+    r.crit("disk", source="nas2")  # an unrelated problem stays open
+    r.key("down", "down")  # critical first, then the group
+    r.key("a")
+    ov = r.v.keys.overlay
+    assert ov and ov.kind == K.CONFIRM and ov.count == 4
+    assert "Acknowledge 4 problems (node1-4 / Reboot Required (4))?" in r.screen_text()
+    r.key("n")
+    assert all(not p.acked for p in r.store.problems())
+    r.key("a", "enter")
+    done = {p.key for p in r.store.problems() if p.acked}
+    assert done == {f"nas|service/node{i}!reboot" for i in range(1, 5)}
+    assert any(not p.acked for p in r.store.problems())  # the other problem is untouched
+    assert r.audit[-1][1] == "ack_group"
+
+
+def test_ack_from_the_group_details_overlay(clock):
+    r = Rig(clock, {"mode": "operate"})
+    _reboots(r, 3)
+    r.key("down", "enter", "a")
+    assert r.v.keys.overlay.kind == K.CONFIRM and r.v.keys.overlay.count == 3
+    r.key("enter")
+    assert all(p.acked for p in r.store.problems())
+
+
+def test_group_selection_survives_a_member_resolving(clock):
+    r = Rig(clock)
+    _reboots(r, 4)
+    r.key("down")
+    box = next(iter(r.v.keys.sel))
+    key = r.v.keys.sel[box]
+    _reboots(r, 3)  # node4 recovers
+    assert r.v.keys.sel[box] == key and "node1-3 / Reboot Required (3)" in r.screen_text()

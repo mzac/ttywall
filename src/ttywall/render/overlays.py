@@ -174,6 +174,28 @@ def problem_lines(store: Store, p: Problem, *, now: float, tz: str, resolved_at:
     return lines
 
 
+def group_lines(store: Store, g: Any, *, now: float, tz: str) -> list[Any]:
+    """A grouped row (problemgroups.py): what the members share, then one line per member."""
+    first = g.first
+    sev = W.SEV_WORD.get(first.severity, "?")
+    lines: list[Any] = [
+        _kv("problems", str(len(g.members)), W.C_WHITE, True),
+        _kv("severity", sev, W.SEV_COLOR.get(first.severity, W.C_TEXT), True),
+        _kv("source", first.source_id),
+        _kv("check", g.check, W.C_WHITE, True),
+        _kv("oldest", f"{W.format_clock(g.since, tz)[1]}  ({_dur(now - g.since)} ago)"),
+        _kv("acknowledged", "yes" if g.acked else "no"),
+        "",
+        first.detail or "(no further detail)",
+        "",
+        ("members", W.C_DIM, True),
+    ]
+    for p in sorted(g.members, key=lambda q: q.since):
+        obj = p.title.rpartition(" / ")[0] if " / " in p.title else p.title
+        lines.append(f"{obj:<24} {W.fmt_age(now - p.since):>5}  {p.detail}")
+    return lines
+
+
 def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[Any]:
     lines: list[Any] = []
     if not mark.source:

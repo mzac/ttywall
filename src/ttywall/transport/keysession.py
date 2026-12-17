@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from ttywall.config import KeyboardConfig
 from ttywall.core import dashboards as dash
 from ttywall.core import keyboard as K
+from ttywall.core.problemgroups import GROUP_PREFIX, ProblemGroup, find_group, group_problems
 from ttywall.core.state import Problem
 from ttywall.render import overlays as O
 from ttywall.render.cells import BoxMark, Grid
@@ -45,6 +46,9 @@ class Overlay:
     index: int = 0  # chooser
     choices: tuple[str, ...] = ()
     count: int = 0  # confirmation
+    ack_keys: tuple[str, ...] = ()  # confirmation of a group: the problems to acknowledge (empty: all unacked)
+    what: str = ""  # confirmation of a group: its label
+    group: ProblemGroup | None = None  # details of a grouped row: the last version seen
 
 
 @dataclass
@@ -398,13 +402,21 @@ class Keyboard:
     def _problem(self, key: str | None) -> Problem | None:
         return next((p for p in self.reg.store.problems() if p.key == key), None) if key else None
 
+    def _row(self, key: str | None) -> "Problem | ProblemGroup | None":
+        """What a list row with ``key`` stands for: a problem, or a group of alike ones (problemgroups.py)."""
+        if key and key.startswith(GROUP_PREFIX):
+            return find_group(self.reg.store.problems(), key)
+        return self._problem(key)
+
     def _do_details(self, v, ks, now, a) -> None:
         m = self._focused(v, ks)
         if m is None:
             self._say(ks, "Tab selects a box", now)
             return
-        p = self._problem(ks.sel.get(m.index))
-        if p is not None:
+        p = self._row(ks.sel.get(m.index))
+        if isinstance(p, ProblemGroup):
+            ks.overlay = Overlay(K.PROBLEM, problem_key=p.key, group=p)
+        elif p is not None:
             ks.overlay = Overlay(K.PROBLEM, problem_key=p.key, problem=p)
         else:
             ks.overlay = Overlay(K.BOX, box=m.index)
@@ -460,12 +472,15 @@ class Keyboard:
         ov = ks.overlay
         if ov is None or ov.kind != K.PROBLEM:
             return
-        keys = [p.key for p in self.reg.store.problems()]
+        keys = [r.key for r in group_problems(self.reg.store.problems())]
         if not keys:
             return
         i = keys.index(ov.problem_key) if ov.problem_key in keys else (-1 if d > 0 else 0)
         ov.problem_key = keys[(i + d) % len(keys)]
-        ov.problem, ov.resolved_at, ov.scroll = self._problem(ov.problem_key), None, 0
+        cur = self._row(ov.problem_key)
+        ov.group = cur if isinstance(cur, ProblemGroup) else None
+        ov.problem = None if isinstance(cur, ProblemGroup) else cur
+        ov.resolved_at, ov.scroll = None, 0
 
     def _do_step_prev(self, v, ks, now, a) -> None:
         self._step(ks, -1)
@@ -496,12 +511,19 @@ class Keyboard:
     # -- operate
     def _do_ack(self, v, ks, now, a) -> None:
         if ks.overlay is not None and ks.overlay.kind == K.PROBLEM:
-            p = ks.overlay.problem if self._problem(ks.overlay.problem_key) else None
+            p = self._row(ks.overlay.problem_key)
         else:
             m = self._focused(v, ks)
-            p = self._problem(ks.sel.get(m.index)) if m is not None else None
+            p = self._row(ks.sel.get(m.index)) if m is not None else None
         if p is None:
             self._say(ks, "select a problem first", now)
+            return
+        if isinstance(p, ProblemGroup):
+            todo = tuple(q.key for q in p.members if not q.acked)
+            if not todo:
+                self._say(ks, "already acknowledged", now)
+                return
+            ks.overlay = Overlay(K.CONFIRM, count=len(todo), ack_keys=todo, what=p.label())
             return
         self.reg.command_by_keyboard(lambda c: c.ack(p.key))
         self.reg.store.set_ack_by([p.key], self.origin(v))
@@ -516,7 +538,16 @@ class Keyboard:
         ks.overlay = Overlay(K.CONFIRM, count=n)
 
     def _do_yes(self, v, ks, now, a) -> None:
-        ks.overlay = None
+        ov, ks.overlay = ks.overlay, None
+        if ov is not None and ov.ack_keys:  # one grouped row: its members only
+            live = {p.key for p in self.reg.store.problems() if not p.acked}
+            todo = [k for k in ov.ack_keys if k in live]
+            for k in todo:
+                self.reg.command_by_keyboard(lambda c, k=k: c.ack(k))
+            self.reg.store.set_ack_by(todo, self.origin(v))
+            self._audit(v, "ack_group", f"{len(todo)} {ov.what}")
+            self._say(ks, f"acknowledged {len(todo)} problems ({ov.what})", now)
+            return
         todo = [p.key for p in self.reg.store.problems() if not p.acked]
         n = len(todo)
         self.reg.command_by_keyboard(lambda c: c.ack_all())
@@ -622,14 +653,20 @@ class Keyboard:
                                  pages=pages, client=v.client, rows_key=K.key_help(
                                      ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1))
         elif ov.kind == K.PROBLEM:
-            cur = self._problem(ov.problem_key)
-            if cur is not None:
+            cur = self._row(ov.problem_key)
+            if isinstance(cur, ProblemGroup):
+                ov.group, ov.resolved_at = cur, None
+            elif cur is not None:
                 ov.problem, ov.resolved_at = cur, None
             elif ov.resolved_at is None:
                 ov.resolved_at = now
-            title = "PROBLEM"
-            lines = O.problem_lines(store, ov.problem, now=now, tz=tz, resolved_at=ov.resolved_at) \
-                if ov.problem is not None else ["(gone)"]
+            if ov.group is not None and not isinstance(cur, Problem):
+                title = "PROBLEMS (GROUP)"
+                lines = O.group_lines(store, ov.group, now=now, tz=tz) if cur is not None else ["(gone)"]
+            else:
+                title = "PROBLEM"
+                lines = O.problem_lines(store, ov.problem, now=now, tz=tz, resolved_at=ov.resolved_at) \
+                    if ov.problem is not None else ["(gone)"]
         elif ov.kind == K.BOX:
             m = by_idx.get(ov.box)
             title = "BOX " + (m.title.upper() if m else "")
@@ -640,7 +677,8 @@ class Keyboard:
             selected = ov.index
         elif ov.kind == K.CONFIRM:
             title = "CONFIRM"
-            lines = [(f"Acknowledge {ov.count} problem{'s' if ov.count != 1 else ''}?", W_WHITE, True), "",
+            what = f" ({ov.what})" if ov.what else ""
+            lines = [(f"Acknowledge {ov.count} problem{'s' if ov.count != 1 else ''}{what}?", W_WHITE, True), "",
                      "Enter = yes, any other key = no"]
         ms = O.draw_overlay(out, prof, title, lines, ov.scroll, right, selected)
         ov.scroll = min(ov.scroll, ms)

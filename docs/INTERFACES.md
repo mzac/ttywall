@@ -942,3 +942,16 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
 - Tests: `tests/transport/test_keys.py`, `test_keys_golden.py` (goldens in `tests/golden/keys/`), `tests/client/test_keys.py`
   (parser fuzz, wire, VT lock, pty, `--view`), `tests/render/test_keys_widgets.py`, `tests/web/test_keyboard_settings.py`,
   `tests/installer/test_installer.py` (console keys).
+
+### 16.x Grouped rows in the problems list (issue #160)
+
+The core `problems` box takes two options in its page definition: `group: auto|off` (default `auto`) and `columns: 1|2`.
+`core/problemgroups.py` collapses problems with the same source, check, severity, ack state and detail (digits in the detail
+count as equal) into one row `node1-6 / Reboot Required (6)` (age = the oldest member). The check is the part of the title
+after the last ` / `, else the kind part of the item key; source problems (stale/failed) never group. Counts, flashing and
+acknowledgement stay per problem. `columns: 2` draws a second list when the first is full and the box is at least
+2 x 60 + 3 cells wide.
+
+On the keyboard a group row has the key `grp:<hash of what the members share>` (stable while members come and go). Enter opens
+its details (members with age and detail), `a` asks "Acknowledge N problems (label)?" and acknowledges exactly those members
+(audit action `ack_group`). `A` (all) is unchanged.
