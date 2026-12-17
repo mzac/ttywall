@@ -6,6 +6,7 @@
   if (!pre || !window.TTYDraw) return;
   var $ = function (id) { return document.getElementById(id); };
   var fit = $('view-fit'), meter = $('view-meter');
+  if (pre.dataset.display) { followDisplay(pre.dataset.display); return; }
   var SIZES = ['320x90', '240x67', '192x54', '160x45', '120x34', '80x24', '40x12'];
   var sel = $('view-size');
   SIZES.forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v.replace('x', ' x '); sel.appendChild(o); });
@@ -80,4 +81,37 @@
   window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(refresh, 250); });
   setInterval(tick, 2000);
   refresh();
+
+  // ?display=ID: exactly what that display shows right now (the server's last frame for it), every second
+  function followDisplay(id) {
+    var BASE_PX = 12, zs = $('view-zoom'), busyD = false;
+    function fitTo(cols, rows) {
+      var r = meter.getBoundingClientRect(), cw = r.width / 10, chh = r.height;
+      var w = fit.clientWidth, h = Math.max(120, window.innerHeight - fit.getBoundingClientRect().top - 40);
+      var k = Math.min(w / (cols * cw), h / (rows * chh)) * (+(zs && zs.value) || 1);
+      pre.style.fontSize = (BASE_PX * Math.min(k, 3)).toFixed(2) + 'px';
+    }
+    function poll() {
+      if (busyD || document.hidden) return;
+      busyD = true;
+      fetch('api/v1/displays/' + encodeURIComponent(id) + '/screen', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) throw new Error((d.error && d.error.message) || ('HTTP ' + r.status));
+          return d;
+        });
+      }).then(function (d) {
+        var info = !d.connected ? 'not connected' : (d.screen_on === false ? 'connected, screen off' : (d.cols ? d.cols + 'x' + d.rows + ', page ' + (d.page || '-') : 'connected, waiting for the first frame'));
+        $('view-info').textContent = info.replace(/[\u0000-\u001f]/g, ' ');
+        if (d.cols) { window.TTYDraw.drawRuns(pre, d.lines || [], d.palette); fitTo(d.cols, d.rows); }
+        else { pre.textContent = ''; }
+        $('form-error').textContent = '';
+      }).catch(function (e) {
+        $('form-error').textContent = String(e.message || e).replace(/[\u0000-\u001f]/g, ' ');
+      }).then(function () { busyD = false; });
+    }
+    if (zs) zs.addEventListener('change', poll);
+    window.addEventListener('resize', poll);
+    setInterval(poll, 1000);
+    poll();
+  }
 })();

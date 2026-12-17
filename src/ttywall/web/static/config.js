@@ -1562,20 +1562,11 @@
     renderSchedList();
   }
 
-  // ================= displays: assign, rename, text mirror =================
+  // ================= displays: assign, rename (Open = the browser view following the display) =================
   var dd = json('display-data');
   if (page === 'displays' && dd) {
-    var assignFor = null, mirrorFor = null, timer = null;
+    var assignFor = null;
     var PAL = 16;
-    function renderMirror(d) {
-      var pre = $('mirror');
-      $('mirror-info').textContent = d.connected ? (d.cols ? visible(d.cols + 'x' + d.rows + ', page ' + (d.page || '-') + (d.screen_on === false ? ', screen off' : '')) : (d.screen_on === false ? 'connected, screen off (nothing is drawn while it is dark)' : 'connected, waiting for the first frame')) : 'this display is not connected';
-      drawRuns(pre, d.lines || [], d.palette);
-    }
-    function pollMirror() {
-      if (!mirrorFor) return;
-      api('GET', 'displays/' + encodeURIComponent(mirrorFor) + '/screen').then(renderMirror, function (e) { $('mirror-info').textContent = visible(e.message); });
-    }
     // the "More" menu of a row: one open at a time, closed by a click elsewhere or on one of its buttons
     document.addEventListener('click', function (ev) {
       document.querySelectorAll('#displays details.menu[open]').forEach(function (m) {
@@ -1598,13 +1589,9 @@
     document.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button.act'); if (!b) return;
       var act = b.dataset.act, id = b.closest('tr').dataset.id, info = dd.displays[id] || {};
-      if (act !== 'mirror' && act !== 'rename' && act !== 'assign') return;
+      if (act !== 'rename' && act !== 'assign') return;
       ev.stopImmediatePropagation();  // app.js handles the other buttons
-      if (act === 'mirror') {
-        mirrorFor = id; $('mirror-title').textContent = visible('Live view - ' + (info.name || id));
-        pollMirror(); if (timer) clearInterval(timer); timer = setInterval(pollMirror, 2000);
-        M.openBox($('mirror-box'), { wide: true, noError: true, onClose: function () { mirrorFor = null; if (timer) clearInterval(timer); timer = null; } });
-      } else if (act === 'rename') {
+      if (act === 'rename') {
         M.prompt({ title: 'Rename display', label: 'New name for this display', value: info.name || id, confirmText: 'Rename', maxlength: 40 }).then(function (n) {
           if (n && n !== info.name) api('PATCH', 'displays/' + encodeURIComponent(id), { name: n }).then(reload, err);
         });

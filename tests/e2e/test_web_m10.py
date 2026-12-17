@@ -308,12 +308,16 @@ def _run(br, base: str, server) -> None:
                 break
             time.sleep(0.2)
         assert did, "the fake display did not connect"
-        row.locator("button[data-act=mirror]").click()
-        pg.wait_for_selector("#mirror-info:has-text('100x30')", timeout=10000)
-        mirror = pg.inner_text("#mirror")
+        # Open: the browser view follows the display live (its own size and page)
+        href = row.locator("a:has-text('Open')").get_attribute("href")
+        assert href == f"view?display={did}"
+        vp = pg.context.new_page()
+        vp.goto(base + href)
+        vp.wait_for_selector("#view-info:has-text('100x30')", timeout=10000)
+        mirror = vp.inner_text("#view-screen")
         assert "renamed" in mirror and "\x1b" not in mirror  # the rule saved above renamed the problem
-        shot(pg, "displays-mirror")
-        pg.keyboard.press("Escape")  # the live view is a dialog
+        shot(vp, "displays-open")
+        vp.close()
         row.locator("button[data-act=assign]").click()
         pg.check("#assign-pages input[value=spare]")
         pg.fill("#assign-rotate", "30")

@@ -263,14 +263,13 @@ def _run(br, server) -> None:
         assert (d["dashboard"], d["theme"], d["font"]) == ("ops", "mine", "Uni2-Terminus24x12")
         assert d["effective"]["dashboard"] == "ops"
         # the text mirror shows the display's real grid (a page of the dashboard is on, the one it was on stays)
-        pg.goto(base + "displays")
-        pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=mirror]").click()
+        pg.goto(base + f"view?display={did}")
         try:
-            pg.wait_for_selector("#mirror-info:has-text('240x67')", timeout=10000)
+            pg.wait_for_selector("#view-info:has-text('240x67')", timeout=10000)
         except Exception:
-            raise AssertionError(pg.inner_text("#mirror-info"))
-        assert "TTYWALL" in pg.inner_text("#mirror")
-        pg.keyboard.press("Escape")  # the live view is a dialog
+            raise AssertionError(pg.inner_text("#view-info"))
+        assert "TTYWALL" in pg.inner_text("#view-screen")
+        pg.goto(base + "displays")
         # "right now": a theme command that does not change the assignment
         pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=assign]").click()
         pg.select_option("#now-theme", "amber")

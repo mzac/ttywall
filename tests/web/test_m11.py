@@ -426,12 +426,15 @@ async def test_view_api_is_open_to_viewers_and_rotates_like_a_dashboard(wenv):
     assert "display browser (120x33)" in text[-1], text[-1]
     assert (await call(e, "get", "view?dashboard=two&index=-1&cols=80&rows=24"))[1]["index"] == 1
     assert (await call(e, "get", "view?page=main&cols=x"))[0] == 400
-    # Displays > Open: the display's dashboard; /view keeps a well-formed size and drops anything else
+    # Displays > Open: follows the display itself, live; /view keeps a well-formed size and drops anything else
     row, _ = e.ctx.displays.create("wall-a", actor="t")
     await e.ctx.reapply("t")
     await call(e, "put", f"displays/{row.id}/assignment", {"dashboard": "two"})
     html = await (await e.client.get("/displays")).text()
-    assert 'href="view?dashboard=two"' in html and 'target="_blank"' in html
+    assert f'href="view?display={row.id}"' in html and 'target="_blank"' in html
+    html = await (await e.client.get(f"/view?display={row.id}")).text()
+    assert f'data-display="{row.id}"' in html
+    assert (await e.client.get("/view?display=nope")).status == 404
     html = await (await e.client.get("/view?dashboard=two&size=160x45")).text()
     assert 'data-size="160x45"' in html
     html = await (await e.client.get('/view?dashboard=two&size=1"><script>')).text()

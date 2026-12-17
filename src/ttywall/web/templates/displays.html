@@ -31,10 +31,8 @@
 <td data-label="" class="acts-cell">{% if d.paired %}
 <div class="row-acts">
 <button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
-<button type="button" class="act" data-act="mirror" title="see what this display shows right now, as text">Live view</button>
-{% set vsize = ("&size=" ~ d.size[0] ~ "x" ~ d.size[1]) if d.size else "" %}{% if d.effective and d.effective.dashboard %}<a class="button" href="view?dashboard={{ d.effective.dashboard|urlencode }}{{ vsize }}" target="_blank" rel="noopener" title="open this display's dashboard in a new tab, at its size">Open</a>
-{% elif d.page %}<a class="button" href="view?page={{ d.page|urlencode }}{{ vsize }}" target="_blank" rel="noopener" title="open this display's page in a new tab, at its size">Open</a>
-{% endif %}<details class="menu"><summary>More</summary><div class="menu-list">
+<a class="button" href="view?display={{ d.id|urlencode }}" target="_blank" rel="noopener" title="open what this display shows right now in a new tab, live">Open</a>
+<details class="menu"><summary>More</summary><div class="menu-list">
 <button type="button" class="act" data-act="identify" title="show the display's name on its screen for a few seconds">Identify</button>
 <button type="button" class="act cfg" data-act="rename"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Rename</button>
 <button type="button" class="act" data-act="reconnect" title="ask the client to reconnect">Reconnect</button>
@@ -75,11 +73,6 @@
 <div class="now-row"><label>Theme <select id="now-theme" aria-label="theme now"></select></label><button type="button" id="now-theme-set">Use it</button></div>
 </div>
 </fieldset>
-</section>
-<section id="mirror-box" hidden>
-<h2 id="mirror-title">Live view</h2>
-<p class="dim" id="mirror-info"></p>
-<pre id="mirror" class="mirror" aria-label="what the display shows"></pre>
 </section>
 
 <section id="tab-add" data-tabpanel="add" role="tabpanel" aria-labelledby="tabl-add" hidden>

@@ -212,14 +212,21 @@ async def dashboards_page(request: web.Request) -> web.Response:
 @require("read")
 async def view_page(request: web.Request) -> web.Response:
     """Issue #10: a read-only, auto-refreshing view of a dashboard or page (the text mirror, in its own tab)."""
-    cfg = request.app[CTX].config_getter()
+    ctx = request.app[CTX]
+    cfg = ctx.config_getter()
+    disp = request.query.get("display", "")
+    if disp:  # follow a display live: exactly what it shows right now (its own size, page and theme)
+        if disp not in cfg.displays and ctx.displays.get(disp) is None:
+            raise web.HTTPNotFound(text="no such display")
+        return render(request, "view.html", title=disp, page="view", dash="", pg="", disp=disp, size="",
+                      themes=cfg.theme_names())
     dash, page = request.query.get("dashboard", ""), request.query.get("page", "")
     if dash and dash not in cfg.dashboards or page and page not in cfg.pages or not (dash or page):
         raise web.HTTPNotFound(text="no such dashboard or page")
     size = request.query.get("size", "")
     if not re.fullmatch(r"\d{2,3}x\d{1,3}", size):
         size = ""
-    return render(request, "view.html", title=dash or page, page="view", dash=dash, pg=page, size=size,
+    return render(request, "view.html", title=dash or page, page="view", dash=dash, pg=page, disp="", size=size,
                   themes=cfg.theme_names())
 
 

@@ -406,7 +406,7 @@ async def test_display_assign_rename_mirror(wenv):
     assert (await e.client.get("/api/v1/displays/ghost/screen")).status == 404
     # a viewer may look at the mirror (it is not configuration)
     page = await (await e.client.get("/displays")).text()
-    assert "Live view" in page and "Settings" in page and "Rename" in page
+    assert "Live view" not in page and "view?display=" in page and "Settings" in page and "Rename" in page
 
 
 # ---- history, export, import --------------------------------------------------------------------------
