@@ -20,7 +20,7 @@
   <nav>{% for href, label in nav %}<a href="{{ href }}"{% if page == (label|lower) %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if ingress %} <span class="muted">Home Assistant</span>{% else %}{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button>{% endif %}</div>
   {% endif %}
-  <button type="button" id="theme-toggle" class="theme-toggle">Light mode</button>
+  <button type="button" id="theme-toggle" class="theme-toggle">Theme: auto</button>
 </header>
 <main>
 {% if readonly and user %}<p class="warn">Configuration is read-only (TTYWALL_CONFIG_READONLY).</p>{% endif %}

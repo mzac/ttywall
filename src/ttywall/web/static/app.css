@@ -194,5 +194,8 @@ body.view main { max-width:none; padding:.4rem; }
 .view-bar label { margin:0; display:inline-flex; align-items:center; gap:.4rem; }
 .view-bar select { width:auto; margin:0; display:inline-block; }
 #view-fit { overflow:hidden; display:flex; justify-content:center; align-items:flex-start; }
-#view-screen { display:block; width:max-content; max-width:none; padding:0; border:0; overflow:hidden; line-height:1.2; font-size:12px; }
-#view-meter { position:absolute; padding:0; border:0; margin:0; width:max-content; visibility:hidden; font-size:12px; line-height:1.2; white-space:pre; }
+#view-screen { display:block; width:max-content; max-width:none; padding:0; border:0; overflow:hidden; line-height:1.15; font-size:12px; }
+#view-meter { position:absolute; padding:0; border:0; margin:0; width:max-content; visibility:hidden; font-size:12px; line-height:1.15; white-space:pre; }
+/* line-height 1.15: box-drawing glyphs touch, so borders are solid lines instead of dashes */
+/* the Open link sits in a row of button.act buttons: same size and spacing */
+td a.button { padding:.1rem .5rem; margin:.1rem; font-size:inherit; line-height:inherit; vertical-align:baseline; }

@@ -18,10 +18,11 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   shows its problem count with it when the box has spare rows. The stock `linux` profile uses only `█`; `linux-blocks`
   and `xterm` also use half blocks (`GlyphSet.half_blocks`). docs/architecture.md 17.4 notes that the console cannot
   mix font sizes.
-- Web interface: light and dark mode (#9), following the system by default with a toggle in the header that is remembered in
+- Web interface: light and dark mode (#9): a header button cycles Auto (follow the system) / Light / Dark, remembered in
   the browser (no flash of the wrong theme); the terminal text mirror stays dark; the light palette meets WCAG AA contrast.
-- Web interface: "Open" on every dashboard and page opens a read-only, auto-refreshing view in a new tab (#10): rendered by
-  the server like the text mirror, rotating the dashboard's pages, sized to the window (or a chosen size), for any signed-in
+- Web interface: "Open" on every dashboard and page (Dashboards) and on every display (its dashboard at its size) opens a
+  read-only, auto-refreshing view in a new tab (#10; design decision D25 amends D2): rendered by the server like the text
+  mirror, rotating the dashboard's pages, sized to the window with a text-size zoom (or a chosen size), for any signed-in
   user including viewers (`/view`, `GET /api/v1/view`).
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and

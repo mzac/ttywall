@@ -19,7 +19,9 @@
 <div class="row-acts">
 <button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
 <button type="button" class="act" data-act="mirror" title="see what this display shows right now, as text">Live view</button>
-<details class="menu"><summary>More</summary><div class="menu-list">
+{% set vsize = ("&size=" ~ d.size[0] ~ "x" ~ d.size[1]) if d.size else "" %}{% if d.effective and d.effective.dashboard %}<a class="button" href="view?dashboard={{ d.effective.dashboard|urlencode }}{{ vsize }}" target="_blank" rel="noopener" title="open this display's dashboard in a new tab, at its size">Open</a>
+{% elif d.page %}<a class="button" href="view?page={{ d.page|urlencode }}{{ vsize }}" target="_blank" rel="noopener" title="open this display's page in a new tab, at its size">Open</a>
+{% endif %}<details class="menu"><summary>More</summary><div class="menu-list">
 <button type="button" class="act" data-act="identify" title="show the display's name on its screen for a few seconds">Identify</button>
 <button type="button" class="act cfg" data-act="rename"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Rename</button>
 <button type="button" class="act" data-act="reconnect" title="ask the client to reconnect">Reconnect</button>

@@ -3,11 +3,12 @@
 <div class="view-bar">
 <strong>{{ dash or pg }}</strong>
 <label>Size <select id="view-size" aria-label="size of the view"><option value="auto">fit the window</option></select></label>
+<label>Text <select id="view-zoom" aria-label="text size when fitting the window"><option value="0.75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
 <label>Theme <select id="view-theme" aria-label="theme of the view"><option value="">(dashboard default)</option>{% for t in themes %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></label>
 <label class="inline"><input type="checkbox" id="view-rotate" checked> rotate pages</label>
 <span class="dim" id="view-info" role="status"></span>
 </div>
 <p class="error" id="form-error" role="alert"></p>
-<div id="view-fit"><pre id="view-screen" class="mirror" aria-label="the dashboard as a display shows it" data-dashboard="{{ dash }}" data-page="{{ pg }}"></pre></div>
+<div id="view-fit"><pre id="view-screen" class="mirror" aria-label="the dashboard as a display shows it" data-dashboard="{{ dash }}" data-page="{{ pg }}" data-size="{{ size }}"></pre></div>
 <pre id="view-meter" class="mirror" aria-hidden="true">MMMMMMMMMM</pre>
 {% endblock %}

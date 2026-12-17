@@ -104,12 +104,19 @@ def test_theme_follows_system_and_toggle_is_remembered(base, size):
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
-            # the system says light: light, and the toggle offers dark
+            # the system says light, nothing chosen (auto): light
             ctx, pg = login(br, base, size, "light")
             assert rgb(bg(pg)) == (255, 255, 255)
-            assert pg.inner_text("#theme-toggle") == "Dark mode"
+            assert pg.inner_text("#theme-toggle") == "Theme: auto"
+            assert pg.evaluate("document.documentElement.dataset.theme") is None
             shot(pg, f"theme-light-{size['width']}")
+            # auto -> light -> dark -> auto, each one remembered
             pg.click("#theme-toggle")
+            assert pg.inner_text("#theme-toggle") == "Theme: light"
+            assert pg.evaluate("localStorage.getItem('ttywall-theme')") == "light"
+            assert rgb(bg(pg)) == (255, 255, 255)
+            pg.click("#theme-toggle")
+            assert pg.inner_text("#theme-toggle") == "Theme: dark"
             assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
             assert rgb(bg(pg)) == (13, 17, 23)
             assert pg.evaluate("localStorage.getItem('ttywall-theme')") == "dark"
@@ -119,8 +126,13 @@ def test_theme_follows_system_and_toggle_is_remembered(base, size):
             assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
             shot(pg, f"theme-dark-{size['width']}")
             pg.click("#theme-toggle")
-            assert pg.evaluate("localStorage.getItem('ttywall-theme')") == "light"
-            assert rgb(bg(pg)) == (255, 255, 255)
+            assert pg.inner_text("#theme-toggle") == "Theme: auto"
+            assert pg.evaluate("localStorage.getItem('ttywall-theme')") is None
+            assert rgb(bg(pg)) == (255, 255, 255)  # back to following the (light) system
+            # the system changes while on auto: the page follows
+            pg.emulate_media(color_scheme="dark")
+            assert rgb(bg(pg)) == (13, 17, 23)
+            pg.emulate_media(color_scheme="light")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             assert not pg.errors, pg.errors
             ctx.close()
@@ -202,10 +214,22 @@ def test_open_dashboard_in_new_tab(base, size):
             v.wait_for_function("() => document.querySelector('#view-info').textContent.includes('page second (2/2)')", timeout=10000)
             # the page lines refresh: the header clock text exists
             assert v.inner_text("#view-screen").strip()
+            # the header names the page, not the editor's PREVIEW
+            assert "PREVIEW" not in v.inner_text("#view-screen")
+            # a bigger text size gives fewer cells when fitting the window, still without scrolling
+            cols = int(v.inner_text("#view-info").split("x")[0])
+            v.select_option("#view-zoom", "1.5")
+            v.wait_for_function(f"() => parseInt(document.querySelector('#view-info').textContent) < {cols}")
+            assert v.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             # a chosen size scales to fit
             v.select_option("#view-size", "80x24")
             v.wait_for_function("() => document.querySelector('#view-info').textContent.startsWith('80x24')")
             assert v.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert v.is_disabled("#view-zoom")
+            # a size in the address (Displays > Open) is picked
+            v.goto(base + "view?dashboard=wall&size=100x30")
+            v.wait_for_function("() => document.querySelector('#view-info').textContent.startsWith('100x30')")
+            assert v.input_value("#view-size") == "100x30"
             # a single page opens too, and the rotate box is off the table for one page
             v.goto(base + "view?page=first")
             v.wait_for_selector("#view-screen span")

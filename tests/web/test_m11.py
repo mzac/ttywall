@@ -403,6 +403,22 @@ async def test_view_api_is_open_to_viewers_and_rotates_like_a_dashboard(wenv):
     st, d = await call(e, "get", "view?dashboard=two&index=1&cols=120&rows=33")
     assert st == 200 and d["index"] == 1 and d["pages"] == ["main", "main"] and d["dwell"] == [5.0, 5.0]
     assert len(d["lines"]) == 33 and d["dashboard"] == "two"
+    text = ["".join(r[0] for r in line) for line in d["lines"]]
+    # the header names the page (not the editor's "PREVIEW"), the status line does not pretend to be a display
+    assert "page 2/2 MAIN" in text[0] and "PREVIEW" not in text[0], text[0]
+    assert "display browser (120x33)" in text[-1], text[-1]
+    assert (await call(e, "get", "view?dashboard=two&index=-1&cols=80&rows=24"))[1]["index"] == 1
+    assert (await call(e, "get", "view?page=main&cols=x"))[0] == 400
+    # Displays > Open: the display's dashboard; /view keeps a well-formed size and drops anything else
+    row, _ = e.ctx.displays.create("wall-a", actor="t")
+    await e.ctx.reapply("t")
+    await call(e, "put", f"displays/{row.id}/assignment", {"dashboard": "two"})
+    html = await (await e.client.get("/displays")).text()
+    assert 'href="view?dashboard=two"' in html and 'target="_blank"' in html
+    html = await (await e.client.get("/view?dashboard=two&size=160x45")).text()
+    assert 'data-size="160x45"' in html
+    html = await (await e.client.get('/view?dashboard=two&size=1"><script>')).text()
+    assert 'data-size=""' in html and "<script>" not in html.split("</head>")[1]
     assert (await call(e, "get", "view?page=main&cols=80&rows=24"))[0] == 200
     assert (await call(e, "get", "view?dashboard=zzz"))[0] == 404
     assert (await call(e, "get", "view"))[0] == 400

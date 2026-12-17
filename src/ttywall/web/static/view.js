@@ -9,6 +9,15 @@
   var SIZES = ['320x90', '240x67', '192x54', '160x45', '120x34', '80x24', '40x12'];
   var sel = $('view-size');
   SIZES.forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v.replace('x', ' x '); sel.appendChild(o); });
+  // a size asked for in the address (Displays > Open gives the display's own size), selected and listed first
+  var asked = /^\d{2,3}x\d{1,3}$/.test(pre.dataset.size || '') ? pre.dataset.size : '';
+  if (asked) {
+    var o = sel.querySelector('option[value="' + asked + '"]');
+    if (!o) { o = document.createElement('option'); o.value = asked; o.textContent = asked.replace('x', ' x ') + ' (display)'; sel.insertBefore(o, sel.options[1]); }
+    sel.value = asked;
+  }
+  var zoomSel = $('view-zoom');
+  function zoom() { return sel.value === 'auto' ? (+zoomSel.value || 1) : 1; }
   var dash = pre.dataset.dashboard, pageName = pre.dataset.page;
   var index = 0, meta = null, shownAt = Date.now(), busy = false, size = { cols: 0, rows: 0 };
   var BASE = 12; // px: the font size the cell measure is taken at
@@ -18,13 +27,14 @@
     var v = sel.value, c = cell();
     if (v !== 'auto') { var p = v.split('x'); return { cols: +p[0], rows: +p[1] }; }
     var w = fit.clientWidth, h = Math.max(120, window.innerHeight - fit.getBoundingClientRect().top - 70);
-    return { cols: Math.max(40, Math.min(500, Math.floor(w / c.w))), rows: Math.max(8, Math.min(200, Math.floor(h / c.h))) };
+    var z = zoom();  // fit the window: a bigger font gives fewer cells
+    return { cols: Math.max(40, Math.min(500, Math.floor(w / (c.w * z)))), rows: Math.max(8, Math.min(200, Math.floor(h / (c.h * z)))) };
   }
   // fixed sizes shrink (or grow) the font until the whole screen is inside the window
   function scale(cols, rows) {
     var c = cell(), w = fit.clientWidth, h = Math.max(120, window.innerHeight - fit.getBoundingClientRect().top - 70);
     var k = Math.min(w / (cols * c.w), h / (rows * c.h));
-    pre.style.fontSize = (BASE * (sel.value === 'auto' ? Math.min(1, k) : k)).toFixed(2) + 'px';
+    pre.style.fontSize = (sel.value === 'auto' ? BASE * Math.min(zoom(), k) : BASE * k).toFixed(2) + 'px';
   }
   function url() {
     var s = wanted(), q = [dash ? 'dashboard=' + encodeURIComponent(dash) : 'page=' + encodeURIComponent(pageName),
@@ -62,7 +72,9 @@
     }).then(function () { busy = false; });
   }
   function tick() { advance(); refresh(); }
-  sel.addEventListener('change', refresh);
+  sel.addEventListener('change', function () { zoomSel.disabled = sel.value !== 'auto'; refresh(); });
+  zoomSel.disabled = sel.value !== 'auto';
+  zoomSel.addEventListener('change', refresh);
   $('view-theme').addEventListener('change', refresh);
   var rt = null;
   window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(refresh, 250); });

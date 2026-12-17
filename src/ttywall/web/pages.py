@@ -7,6 +7,7 @@ shell works under a path prefix (reverse proxy sub-path, Home Assistant ingress)
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -215,7 +216,11 @@ async def view_page(request: web.Request) -> web.Response:
     dash, page = request.query.get("dashboard", ""), request.query.get("page", "")
     if dash and dash not in cfg.dashboards or page and page not in cfg.pages or not (dash or page):
         raise web.HTTPNotFound(text="no such dashboard or page")
-    return render(request, "view.html", title=dash or page, page="view", dash=dash, pg=page, themes=cfg.theme_names())
+    size = request.query.get("size", "")
+    if not re.fullmatch(r"\d{2,3}x\d{1,3}", size):
+        size = ""
+    return render(request, "view.html", title=dash or page, page="view", dash=dash, pg=page, size=size,
+                  themes=cfg.theme_names())
 
 
 @require("admin")

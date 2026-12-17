@@ -28,7 +28,7 @@ entities through MQTT discovery.
 | # | By | Decision |
 |---|---|---|
 | D1 | O | Public project, written from scratch, plugin-based. |
-| D2 | O | No browser or web rendering for the dashboard itself: it is always terminal cells. The web interface configures and controls; where it shows a display, it mirrors that display's text. |
+| D2 | O | No browser or web rendering for the dashboard itself: it is always terminal cells. The web interface configures and controls; where it shows a display, it mirrors that display's text. (Amended by D25: a dashboard or page can also be opened in a browser tab, still drawn as the server's cells.) |
 | D3 | O | All work happens in the server container; near-zero load on the display device. (Amended by D14: the server is no longer assumed to be in a Kubernetes cluster.) |
 | D4 | O | The display device is non-interactive: on boot its console shows the dashboard by itself. (Amended by D24: this stays true with no keyboard attached; a keyboard is optional and never required.) |
 | D5 | O | First sources: Kubernetes + Talos, Icinga + LibreNMS, UniFi + Tailscale, Home Assistant. Then the common home-lab services of 1.3. |
@@ -51,6 +51,7 @@ entities through MQTT discovery.
 | D22 | O+R | **Time schedules are built into ttywall** (O; this amends D13). They coexist with Home Assistant and the web interface by one rule: a schedule acts only at its start and end times, and between those the latest command wins, whoever sent it (R, section 17.5). |
 | D23 | O | **The server never connects to a display.** It cannot be assumed to reach one (NAT, Wi-Fi client isolation, another site), so every display opens the connection itself and pushes everything it has to say over it: its status, its health (CPU, memory, disk, temperature, uptime, link), its fonts. A display listens on no port; nothing is scraped from it. Prometheus and Home Assistant get display data from the server (`/metrics`, MQTT). |
 | D24 | O+R | **A keyboard on the display device controls that display** (O): left/right change page, a hint bar with the hotkeys at the bottom, and more. Designed in 17.8 (R): the client parses keys into names from a closed set and sends only the ones the server asked for, in a new `K` frame over the stream it already has (D23); the server stays authoritative and renders selection, overlays (help, problem details) and the hint bar as cells (D2); what a keyboard may do is a per-display setting, `off` / `navigate` (default) / `operate` (acknowledge, mute), because physical presence is not a login; keyboard commands follow the latest-command-wins rule of D22; no key reaches settings, a shell, or anything outside ttywall. Not built (M14). |
+| D25 | O | **A dashboard can be opened in a browser tab** (owner, issue #10; this amends D2). From Dashboards (each dashboard and page) and Displays (that display's dashboard at its size), "Open" shows a read-only view in a new tab for any signed-in user (viewer is enough, no display key): the server renders the page as cells exactly like the text mirror, the browser draws those cells (theme's 16 colours, monospace) and rotates the dashboard's pages. There is still no browser-side dashboard rendering: widgets, layout and colours come only from the server's cell grid. |
 
 **Answers to the open questions (owner, 2026-12-17).** These settle the "R" parts above:
 
@@ -1714,7 +1715,7 @@ the chosen name; this document uses `ttywall` throughout.
 ## 13. Web interface
 
 Purpose: configure and control ttywall. It is not a dashboard (D2): the only place it shows what a display
-shows is a text mirror of that display's cells.
+shows is a text mirror of that display's cells, or (D25) of a dashboard opened in its own tab.
 
 Built with what the server already has: `aiohttp` routes, Jinja2 templates rendered on the server, one small
 script file without a framework and without a build step, one stylesheet. Every page works under a path prefix

@@ -782,8 +782,11 @@ Design: architecture.md sections 9 (M11) and 17.
   `GET /schedules/status` (the "why" table), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
   user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
-  browser to rotate; the HTML page `/view` (`web/static/view.js`) polls it every 2 s and picks cols/rows that fit the window. Light/dark mode (issue #9):
-  CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']`, else `prefers-color-scheme`. `api_displays` adds the commands `dashboard`, `theme`,
+  browser to rotate; the header names the page, the status line says `display browser`. The HTML page `/view?dashboard=|page=&size=COLSxROWS` (`web/static/view.js`;
+  Open links on Dashboards (dashboards, pages) and Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
+  fit the window (a text-size zoom changes how many) or scales the font so a fixed size fits. Light/dark mode (issue #9):
+  CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']` (`light`/`dark`; absent = auto,
+  follow `prefers-color-scheme`); the header button cycles auto -> light -> dark -> auto. `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
 - **Page editor** (issues #6, #15): `Dashboards > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
