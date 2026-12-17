@@ -20,7 +20,7 @@ from typing import Any, Callable
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
-from ttywall.core.state import Store
+from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
 from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
@@ -68,6 +68,17 @@ class Viewer:
     next_rotate: float = 0.0
     next_full: float = 0.0
     attached: bool = False
+    # D26 graphics: what the client can draw (None = text only) and the session's way to start/stop the picture stream
+    gfx: dict | None = None
+    gfx_start: Callable[..., Any] | None = None
+    gfx_stop: Callable[..., None] | None = None
+    gfx_pump: Any = None
+    gfx_key: tuple | None = None  # (scene options, fps, bandwidth) the running pump was built for
+    gfx_fed: tuple | None = None  # (source state, last_ok) of the facts the scene has
+    mirror_grid: Grid | None = None  # the text version of a graphics page, kept for the text mirror (never sent)
+    mirror_at: float = 0.0
+    gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
+    gfx_seen: dict = field(default_factory=dict)  # pump counters already exported to the metrics
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -121,6 +132,14 @@ class ViewerRegistry:
         self._m_full = m.counter("ttywall_full_repaints_total", "Full repaints", ["display"])
         self._m_conn = m.gauge("ttywall_display_connected", "Display has a live session", ["display"])
         self._m_screen = m.gauge("ttywall_display_screen_on", "Display screen state", ["display"])
+        self._m_gfx_frames = m.counter("ttywall_gfx_frames_total", "Graphics pictures sent", ["display"])
+        self._m_gfx_skipped = m.counter("ttywall_gfx_skipped_total", "Graphics ticks skipped (window, queue or cap)",
+                                        ["display"])
+        self._m_gfx_bytes = m.counter("ttywall_gfx_bytes_total", "Graphics picture bytes sent", ["display"])
+        self._m_gfx_render = m.counter("ttywall_gfx_render_seconds_total", "Seconds spent rendering graphics",
+                                       ["display"])
+        self._m_gfx_on = m.gauge("ttywall_gfx_active", "The display shows a graphics page", ["display"])
+        self._gfx_ok: bool | None = None
         self.last_pass_at: float | None = None  # monotonic time of the last render pass
         self._init_display_metrics()
 
@@ -142,6 +161,9 @@ class ViewerRegistry:
             if v.display_id not in config.displays and not v.display_id.startswith("viewer:"):
                 self.remove(v)
                 self._m_conn.remove(display=v.display_id)
+                for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
+                           self._m_gfx_on):
+                    mm.remove(display=v.display_id)
                 touched.append(v.display_id)
                 if v.close:
                     try:
@@ -235,6 +257,10 @@ class ViewerRegistry:
         return True
 
     def remove(self, v: Viewer) -> None:
+        if v.gfx_pump is not None:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            self._m_gfx_on.set(0, display=v.display_id)
         if self._viewers.get(v.display_id) is v:
             del self._viewers[v.display_id]
             self._m_viewers.set(len(self._viewers))
@@ -517,6 +543,10 @@ class ViewerRegistry:
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
                 )
+                gfx_on = self._graphics(v, now)
+                if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
+                    v.last_grid = None
+                    continue
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key)
                 grid = cache.get(key)
                 if grid is None:
@@ -525,6 +555,9 @@ class ViewerRegistry:
                     if remap != themes.IDENTITY:
                         grid = themes.recolour(grid, remap)
                     cache[key] = grid
+                if gfx_on:  # the text layout is painted when the page leaves graphics (full); the mirror keeps it
+                    v.mirror_grid, v.mirror_at, v.last_grid = grid, now, None
+                    continue
                 if now >= v.next_full:
                     v.last_grid = None
                     v.next_full = now + FULL_REPAINT_EVERY
@@ -536,9 +569,130 @@ class ViewerRegistry:
                 v.last_grid = grid
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
+            if v.gfx_pump is not None and v.last_grid is not None:
+                # the text of the page that follows is queued (the console keeps it invisibly), now G off shows it
+                self._gfx_stop(v)
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    # ---- graphics pages (D26) ---------------------------------------------------------------------------------
+
+    def _gfx_available(self) -> bool:
+        if self._gfx_ok is None:
+            from ttywall.render import gfx
+
+            self._gfx_ok = gfx.available()
+        return self._gfx_ok
+
+    def graphics_spec(self, v: Viewer) -> tuple[str, dict[str, Any]] | None:
+        """(source id, scene options) when ``v`` should show its page as pixels now, else None (text). All of:
+        the display's mode is graphics (never the default), the page has a ``graphics`` option, the client reported
+        a framebuffer it can write, Pillow is installed here and the page's source exists."""
+        if v.gfx is None or v.gfx_start is None:
+            return None
+        if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
+            return None
+        g = dash.page_graphics(self.config, v.page)
+        if g is None or g.get("scene") != "radar" or not self._gfx_available():
+            return None
+        src = g.get("source") or next((p.id for p in self.config.plugins if p.type == "adsb"), None)
+        if not src or src not in self.store.source_ids():
+            return None
+        rng = g.get("range", "auto")
+        opts: dict[str, Any] = {"kind": g.get("phosphor", "p7"), "clutter": bool(g.get("clutter", False)),
+                                "labels": bool(g.get("labels", True)), "hide_ground": not g.get("ground", True),
+                                "period": float(g.get("period", 10.0)),
+                                "range_km": None if rng == "auto" else float(rng)}
+        return src, opts
+
+    def _graphics(self, v: Viewer, now: float) -> bool:
+        """Keep the picture stream of ``v`` in step with what it should show. True = the page is drawn as pixels
+        (no text paint); False = text (a running pump is stopped by the caller after the text paint)."""
+        spec = self.graphics_spec(v)
+        if spec is None:
+            return False
+        src, opts = spec
+        if v.gfx_pump is not None and not v.gfx_pump.running:  # a scene bug stopped it: text for a while
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            v.gfx_retry_at = now + 30.0
+            self._m_gfx_on.set(0, display=v.display_id)
+        if now < v.gfx_retry_at:
+            return False
+        c = self.config.displays.get(v.display_id)
+        fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        key = (src, tuple(sorted(opts.items(), key=lambda kv: kv[0])), fps, kbs)
+        if v.gfx_pump is not None and v.gfx_key != key:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None  # replaced below (the stream stays in graphics: no G off between)
+        if v.gfx_pump is None:
+            from ttywall.render import gfx
+
+            def make(w: int, h: int, fmt: str, _o: dict = opts) -> Any:
+                return gfx.make_scene("radar", w, h, fmt=fmt, **_o)
+
+            try:
+                assert v.gfx_start is not None
+                v.gfx_pump = v.gfx_start(make, fps=float(fps), max_kbs=float(kbs))
+            except Exception:
+                log.exception("graphics for %s could not start; showing text", v.display_id)
+                v.gfx_pump = None
+            if v.gfx_pump is None:
+                return False
+            v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
+            self._m_gfx_on.set(1, display=v.display_id)
+        self._gfx_feed(v, src, now)
+        self._gfx_export(v)
+        return True
+
+    def _gfx_feed(self, v: Viewer, src: str, now: float) -> None:
+        """Facts of the source, the alert counts and the source's freshness go to the scene (at most once per
+        change for the facts; the counts every pass: they are cheap)."""
+        view = self.store.view(src)
+        fresh = view.status.state is SourceState.FRESH and view.status.last_ok is not None
+        fed = (fresh, view.status.last_ok)
+        probs = self.store.problems()
+        crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
+        warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
+        muted = self.store.is_muted
+
+        def apply(scene: Any) -> None:
+            scene.set_alert(crit, warn, muted)
+            if fed != v.gfx_fed:
+                if fresh:
+                    scene.update(view.facts, float(view.status.last_ok or now))
+                else:
+                    scene.set_no_data(view.status.last_ok or view.status.since or now)
+                v.gfx_fed = fed
+
+        v.gfx_pump.with_scene(apply)
+
+    def _gfx_export(self, v: Viewer) -> None:
+        """Move the pump's counters into the metrics (deltas since the last export)."""
+        pump = v.gfx_pump
+        if pump is None:
+            return
+        st = pump.stats()
+        seen = v.gfx_seen
+        d = v.display_id
+        for name, metric in (("frames", self._m_gfx_frames), ("skipped", self._m_gfx_skipped),
+                             ("bytes", self._m_gfx_bytes), ("render_seconds", self._m_gfx_render)):
+            delta = st[name] - seen.get(name, 0)
+            if delta > 0:
+                metric.inc(delta, display=d)
+            seen[name] = st[name]
+
+    def _gfx_stop(self, v: Viewer) -> None:
+        self._gfx_export(v)
+        v.gfx_pump = v.gfx_key = None
+        v.gfx_fed = v.mirror_grid = None
+        self._m_gfx_on.set(0, display=v.display_id)
+        if v.gfx_stop is not None:
+            try:
+                v.gfx_stop()
+            except Exception:
+                log.exception("stopping graphics of %s failed", v.display_id)
 
     def _retheme(self, v: Viewer, theme: themes.Theme) -> None:
         """A theme change (17.3): new palette to the terminal, then one full repaint."""

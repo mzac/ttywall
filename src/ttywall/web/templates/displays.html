@@ -63,6 +63,14 @@
 <div class="now-row"><select id="assign-font" aria-label="console font"></select><button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button></div>
 <span class="field-help" id="assign-font-info"></span>
 </fieldset>
+<fieldset id="assign-gfx"><legend>Graphics (an option: text is the default)</legend>
+<div class="grid2">
+<label>Mode <select id="assign-mode" aria-label="display mode"><option value="text">text</option><option value="graphics">graphics (pages with a graphics option)</option></select></label>
+<label>Frames per second (at most) <input id="assign-fps" type="number" min="5" max="20" step="1" placeholder="15"></label>
+<label>Bandwidth cap (kB/s) <input id="assign-bw" type="number" min="50" step="50" placeholder="500"></label>
+</div>
+<span class="field-help" id="assign-gfx-info"></span>
+</fieldset>
 <fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
 <p class="field-help" id="assign-own-note" hidden>Not used while a dashboard is chosen above.</p>
 <div id="assign-pages" class="checks"></div>
@@ -76,6 +84,7 @@
 <div class="now-row"><label>Dashboard <select id="now-dashboard" aria-label="dashboard now"></select></label><button type="button" id="now-dashboard-set">Show it</button></div>
 <div class="now-row"><label>Theme <select id="now-theme" aria-label="theme now"></select></label><button type="button" id="now-theme-set">Use it</button></div>
 </div>
+<div class="now-row"><label>Mode <select id="now-mode" aria-label="mode now"><option value="">(as assigned)</option><option value="text">text</option><option value="graphics">graphics</option></select></label><button type="button" id="now-mode-set">Use it</button></div>
 </fieldset>
 </section>
 

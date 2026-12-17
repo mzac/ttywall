@@ -1,0 +1,250 @@
+"""D26 step 3: graphics as an option. Mode text|graphics per display (text is the default), the page option
+``graphics``, the order text paint -> G off when a page leaves graphics, the text mirror, metrics, the bandwidth cap."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from tests.transport.conftest import fake_diff, fake_render  # noqa: E402
+from ttywall.config import ConfigError, build_config  # noqa: E402
+from ttywall.control.controller import StoreController  # noqa: E402
+from ttywall.core import dashboards as dash  # noqa: E402
+from ttywall.core.severity import Severity  # noqa: E402
+from ttywall.core.state import Item, Snapshot, SourceState, Store  # noqa: E402
+from ttywall.render.term import XTERM  # noqa: E402
+from ttywall.transport.gfxpump import GfxPump  # noqa: E402
+from ttywall.transport.viewers import Viewer, ViewerRegistry  # noqa: E402
+
+RADAR = {"scene": "radar", "source": "sky"}
+
+
+def cfg(mode=None, **dis):
+    d = {"pages": ["text", "radar"], **dis}
+    if mode:
+        d["mode"] = mode
+    return build_config({
+        "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
+        "pages": {"text": {"boxes": []}, "radar": {"boxes": [], "graphics": RADAR}},
+        "displays": {"d1": d},
+    })
+
+
+class FakePump:
+    def __init__(self, log, make, fps, kbs):
+        self.log, self.fps, self.kbs = log, fps, kbs
+        self.scene = make(256, 160, "rgb565")
+        self.running = True
+        self.n = {"frames": 0, "skipped": 0, "bytes": 0, "render_seconds": 0.0}
+
+    def with_scene(self, fn):
+        return fn(self.scene)
+
+    def stats(self):
+        return {"fps": self.fps, **self.n}
+
+
+class Rig:
+    def __init__(self, clock, config, gfx=True):
+        self.log: list = []
+        self.store = Store(clock=clock)
+        self.clock = clock
+        self.reg = ViewerRegistry(self.store, config, clock=clock, render=fake_render, differ=fake_diff,
+                                  attach=lambda p: b"A")
+        self.pumps: list[FakePump] = []
+        self.v = Viewer("d1", 100, 40, XTERM, "", lambda b: self.log.append(("D", b)), lambda o: None)
+        if gfx:
+            self.v.gfx = {"w": 256, "h": 160, "bpp": 16, "fmt": "rgb565", "scale": [1], "fps": 20}
+            self.v.gfx_start = self.start
+            self.v.gfx_stop = lambda: self.log.append(("G off",))
+
+    def start(self, make, fps=15.0, max_kbs=0.0, scale=1):
+        p = FakePump(self.log, make, fps, max_kbs)
+        self.pumps.append(p)
+        self.log.append(("G start", fps, max_kbs))
+        return p
+
+    def sky(self):
+        facts = {"units": "aviation", "tracks": [], "names": [], "trails": []}
+        self.store.register_source("sky", 2.0)
+        self.store.publish("sky", Snapshot(items=[], facts=facts))
+
+    def go(self, page):
+        self.reg.command_page("d1", page)
+        self.reg.render_pass()
+
+
+@pytest.fixture
+def rig_factory(clock):
+    def make(config, **kw):
+        r = Rig(clock, config, **kw)
+        r.sky()
+        r.reg.add(r.v)
+        return r
+    return make
+
+
+def test_default_is_text_and_config_is_validated():
+    assert cfg().displays["d1"].mode == "text"
+    assert (cfg("graphics").displays["d1"].fps, cfg("graphics").displays["d1"].bandwidth) == (15, 500.0)
+    for bad in ({"mode": "pixels"}, {"fps": 1}, {"fps": 99}, {"bandwidth": 1}):
+        with pytest.raises(ConfigError):
+            cfg(**bad) if "mode" not in bad else cfg(bad["mode"])
+    with pytest.raises(ConfigError):
+        build_config({"pages": {"r": {"boxes": [], "graphics": {"scene": "plasma"}}}})
+
+
+def test_text_mode_never_starts_graphics(rig_factory):
+    r = rig_factory(cfg())  # mode text (the default) although the page has a graphics option and the client can
+    r.go("radar")
+    assert not r.pumps and r.v.gfx_pump is None
+    assert any(e[0] == "D" for e in r.log)
+
+
+def test_graphics_mode_streams_instead_of_text_and_mirror_keeps_text(rig_factory, clock):
+    r = rig_factory(cfg("graphics", fps=10, bandwidth=300))
+    r.go("text")
+    assert not r.pumps
+    r.log.clear()
+    r.go("radar")
+    assert r.log == [("G start", 10.0, 300.0)]  # no text paint, no G off
+    assert r.v.gfx_pump is r.pumps[0] and r.v.last_grid is None
+    assert r.v.mirror_grid is not None and "radar" in r.v.mirror_grid.row_text(0)  # the text version, never sent
+    # the facts and the alert counts go to the scene; nothing more is sent as text
+    scene = r.pumps[0].scene
+    assert scene.alert == (0, 0, False)
+    r.store.publish("other", Snapshot(items=[Item("x", "boom", Severity.CRIT)]))
+    clock.advance(2)
+    r.reg.render_pass()
+    assert scene.alert[0] == 1 and r.log == [("G start", 10.0, 300.0)]
+
+
+def test_leaving_graphics_paints_the_next_text_page_first_then_g_off(rig_factory):
+    r = rig_factory(cfg("graphics"))
+    r.go("radar")
+    r.log.clear()
+    r.go("text")
+    assert [e[0] for e in r.log] == ["D", "G off"]  # paint queued before G off: no black frame, no stale text
+    assert r.v.gfx_pump is None and r.v.mirror_grid is None
+    r.log.clear()
+    r.go("radar")
+    r.go("text")
+    assert [e[0] for e in r.log] == ["G start", "D", "G off"]
+
+
+def test_no_capability_no_pillow_or_missing_source_means_text(rig_factory, monkeypatch):
+    r = rig_factory(cfg("graphics"), gfx=False)
+    r.go("radar")
+    assert not r.pumps
+    r2 = rig_factory(build_config({"pages": {"text": {"boxes": []}, "radar": {"boxes": [], "graphics": {"scene": "radar", "source": "nope"}}},
+                                   "displays": {"d1": {"mode": "graphics"}}}))
+    r2.go("radar")
+    assert not r2.pumps
+    r3 = rig_factory(cfg("graphics"))
+    r3.reg._gfx_ok = False  # no Pillow with FreeType
+    r3.go("radar")
+    assert not r3.pumps and any(e[0] == "D" for e in r3.log)
+
+
+def test_mode_override_from_a_command_and_back(rig_factory, clock):
+    r = rig_factory(cfg())
+    c = StoreController(r.store, r.reg)
+    r.go("radar")
+    assert not r.pumps
+    c.set_mode("d1", "graphics", by="MQTT command")
+    assert dash.effective_mode(r.reg.config, r.store.display_state("d1"), "d1") == "graphics"
+    clock.advance(1)
+    r.reg.render_pass()
+    assert len(r.pumps) == 1
+    c.set_mode("d1", None)  # back to the setting (text)
+    clock.advance(1)
+    r.reg.render_pass()
+    assert r.log[-2:][0][0] == "D" and r.log[-1] == ("G off",) and r.v.gfx_pump is None
+
+
+def test_pump_died_falls_back_to_text_and_retries_later(rig_factory, clock):
+    r = rig_factory(cfg("graphics"))
+    r.go("radar")
+    r.pumps[0].running = False  # a scene bug stopped it
+    r.log.clear()
+    clock.advance(1)
+    r.reg.render_pass()
+    assert r.v.gfx_pump is None and any(e[0] == "D" for e in r.log) and len(r.pumps) == 1
+    clock.advance(40)
+    r.reg.render_pass()
+    assert len(r.pumps) == 2
+
+
+def test_metrics_follow_the_pump(rig_factory, clock):
+    r = rig_factory(cfg("graphics"))
+    r.go("radar")
+    p = r.pumps[0]
+    p.n.update(frames=30, skipped=2, bytes=9000, render_seconds=0.25)
+    clock.advance(1)
+    r.reg.render_pass()
+    m = r.reg.metrics.exposition()
+    assert 'ttywall_gfx_frames_total{display="d1"} 30' in m and 'ttywall_gfx_skipped_total{display="d1"} 2' in m
+    assert 'ttywall_gfx_bytes_total{display="d1"} 9000' in m and 'ttywall_gfx_active{display="d1"} 1' in m
+    p.n.update(frames=40)
+    r.reg.remove(r.v)  # the last numbers are not lost
+    assert 'ttywall_gfx_frames_total{display="d1"} 40' in r.reg.metrics.exposition()
+
+
+def test_source_stale_goes_to_the_scene_as_no_data(rig_factory, clock):
+    r = rig_factory(cfg("graphics"))
+    r.go("radar")
+    scene = r.pumps[0].scene
+    assert scene.no_data_since is None
+    r.store.set_source_status("sky", SourceState.FAILED, last_error="down")
+    clock.advance(1)
+    r.reg.render_pass()
+    assert scene.no_data_since is not None
+
+
+# ---- the bandwidth cap -------------------------------------------------------------------------------------
+
+
+class _S:
+    class V:
+        screen_on = True
+    gfx = {"w": 128, "h": 96, "bpp": 16, "fmt": "rgb565", "scale": [1], "fps": 30}
+    viewer = V()
+    dead = False
+    queued = 0
+
+    def __init__(self):
+        self.frames = []
+
+    def send_frame(self, t, payload, check=True):
+        self.frames.append((t, len(payload)))
+
+
+class _Noise:
+    def __init__(self, w, h, fmt):
+        self.size = (w, h)
+        self.n = 0
+
+    def palette(self):
+        return bytes(768)
+
+    def set_alert(self, *a):
+        pass
+
+    def render(self, t):
+        import os
+        from PIL import Image
+        return Image.frombytes("L", self.size, os.urandom(self.size[0] * self.size[1]))
+
+
+async def test_bandwidth_cap_skips_ticks():
+    now = [0.0]
+    s = _S()
+    p = GfxPump(s, lambda w, h, f: _Noise(w, h, f), fps=30, max_kbs=20, clock=lambda: now[0], wall=lambda: now[0])
+    sent = 0
+    for _ in range(60):             # 2 seconds at 30 fps, every picture is ~12 kB of noise against a 20 kB/s cap
+        now[0] += 1 / 30
+        if p.inflight is not None:
+            p.ack(p._enc.seq, 5)
+        sent += bool(await p.tick())
+    assert 1 <= sent <= 5 and p.capped > 40 and p.stats()["capped"] == p.capped
+    assert p.skipped >= p.capped

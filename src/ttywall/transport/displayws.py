@@ -192,17 +192,17 @@ class DisplaySession:
 
     # ---- graphics (D26, docs/wire.md section 5) -------------------------------------------------------------------
 
-    def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1) -> Any:
+    def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1, max_kbs: float = 0.0) -> Any:
         """Show a graphics page: ``make_scene(w, h, fmt)`` builds the scene for this display's framebuffer. Returns
         the pump, or None when the client cannot draw pixels (the text layout stays). The caller feeds the scene
         through ``pump.with_scene``."""
         if self.gfx is None or self.dead:
             return None
-        self.stop_graphics()
+        self.stop_graphics(send_off=False)  # replaced in graphics: the console must not show the text in between
         from ttywall.transport.gfxpump import GfxPump
 
         scale = scale if scale in self.gfx["scale"] else 1
-        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale)
+        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs)
         self.gfx_pump.start()
         return self.gfx_pump
 
@@ -334,7 +334,8 @@ class DisplaySession:
                                                                          hello.get("glyphs") if isinstance(hello.get("glyphs"), str) else None),
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
-                   font_requested=requested)
+                   font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
+                   gfx_stop=self.stop_graphics)
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
             self.close(CLOSE_OVERLOAD, "too many viewers")

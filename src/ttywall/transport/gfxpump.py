@@ -53,7 +53,7 @@ class GfxPump:
     ``queued`` and ``send_frame(type, payload, check=True)``. ``make_scene(w, h, fmt)`` returns a scene."""
 
     def __init__(self, session: Any, make_scene: Callable[[int, int, str], Any], *, fps: float = 15.0,
-                 scale: int = 1, level: int = 6, clock: Callable[[], float] = time.monotonic,
+                 scale: int = 1, max_kbs: float = 0.0, level: int = 6, clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time) -> None:
         from ttywall.render.gfx.encoder import PictureEncoder, g_on
 
@@ -63,6 +63,10 @@ class GfxPump:
         self.session, self._clock, self._wall = session, clock, wall
         self.scale = scale
         self.size = (caps["w"] // scale, caps["h"] // scale)
+        self.cap = max(0.0, float(max_kbs)) * 1000.0     # bytes per second the display may use (0 = no cap)
+        self._tokens = self.cap
+        self._refill_at = clock()
+        self.capped = 0                      # ticks skipped because the bandwidth cap was spent
         self.base_fps = max(MIN_FPS, min(MAX_FPS, float(fps), float(caps["fps"])))
         self.fps = self.base_fps
         self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
@@ -86,6 +90,10 @@ class GfxPump:
         self._calm_since = clock()
 
     # ---- control ---------------------------------------------------------------------------------------------
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     def start(self) -> None:
         if self._task is None:
@@ -157,6 +165,14 @@ class GfxPump:
         if self.session.queued > 0:
             self.skipped += 1
             return False
+        if self.cap:
+            now = self._clock()
+            self._tokens = min(self.cap, self._tokens + (now - self._refill_at) * self.cap)
+            self._refill_at = now
+            if self._tokens < 0:             # the last picture(s) used more than the cap allows: wait for the balance
+                self.skipped += 1
+                self.capped += 1
+                return False
         key, self.need_key = self.need_key, False
         loop = asyncio.get_running_loop()
         try:
@@ -184,6 +200,7 @@ class GfxPump:
         n = sum(len(m) for m in msgs)
         self.frames += 1
         self.bytes += n
+        self._tokens -= n
         self._account(render_s, n)
         self._adapt()
         return True
@@ -223,6 +240,6 @@ class GfxPump:
             self.fps = min(self.base_fps, self.fps * 1.25)
 
     def stats(self) -> dict[str, Any]:
-        return {"fps": round(self.fps, 1), "frames": self.frames, "skipped": self.skipped, "keys": self.keys,
+        return {"fps": round(self.fps, 1), "frames": self.frames, "skipped": self.skipped, "capped": self.capped, "keys": self.keys,
                 "bytes": self.bytes, "render_seconds": round(self.render_seconds, 3),
                 "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale}

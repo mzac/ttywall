@@ -746,10 +746,11 @@ async def display_assign(request: web.Request) -> web.Response:
     cur = ctx.settings.get_object("display_configs", did)
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
-    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules"}
+    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
-                                           '"font", "theme" and/or "schedules" (true|false)')
+                                           '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
+                                           '(5-20) and/or "bandwidth" (kB/s)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
         pages = body["pages"]
@@ -772,6 +773,22 @@ async def display_assign(request: web.Request) -> web.Response:
                 doc[key] = body[key]
             else:
                 raise ApiError(422, "invalid", f"{key} is a name")
+    if "mode" in body:
+        if body["mode"] in (None, "", "text"):
+            doc.pop("mode", None)
+        elif body["mode"] == "graphics":
+            doc["mode"] = "graphics"
+        else:
+            raise ApiError(422, "invalid", "mode is text or graphics")
+    for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
+        if key in body:
+            v = body[key]
+            if v in (None, ""):
+                doc.pop(key, None)
+            elif isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                raise ApiError(422, "invalid", f"{key} is a number from {lo} to {hi}")
+            else:
+                doc[key] = int(v) if key == "fps" else v
     if "schedules" in body:
         if not isinstance(body["schedules"], bool):
             raise ApiError(422, "invalid", "schedules is true or false")
@@ -786,7 +803,8 @@ async def display_assign(request: web.Request) -> web.Response:
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
-                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules") if k in doc}})
+                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth")
+                                 if k in doc}})
 
 
 def grid_runs(grid) -> list[list[list[Any]]]:
@@ -817,7 +835,9 @@ async def display_screen(request: web.Request) -> web.Response:
     if did not in cfg.displays and ctx.displays.get(did) is None:
         raise ApiError(404, "not_found", "no such display")
     v = ctx.registry.get(did) if ctx.registry is not None else None
-    grid = getattr(v, "last_grid", None) if v is not None else None
+    in_gfx = v is not None and getattr(v, "gfx_pump", None) is not None
+    # a display showing a graphics page (D26): the mirror shows the page's text version, which is not sent
+    grid = getattr(v, "mirror_grid" if in_gfx else "last_grid", None) if v is not None else None
     if v is None or grid is None:
         return web.json_response({"id": did, "connected": v is not None, "cols": None, "rows": None, "lines": [],
                                   "page": getattr(v, "page", None),
@@ -825,7 +845,7 @@ async def display_screen(request: web.Request) -> web.Response:
     theme = ctx.registry.theme_for(did) if hasattr(ctx.registry, "theme_for") else None
     return web.json_response({"id": did, "connected": True, "cols": grid.cols, "rows": grid.rows,
                               "page": getattr(v, "page", None), "screen_on": bool(getattr(v, "screen_on", True)),
-                              "lines": grid_runs(grid), "palette": list(theme.palette) if theme else None})
+                              "graphics": in_gfx, "lines": grid_runs(grid), "palette": list(theme.palette) if theme else None})
 
 
 # ---- YAML export, import, history ------------------------------------------------------------------

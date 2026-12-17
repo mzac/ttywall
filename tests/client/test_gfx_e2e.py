@@ -324,3 +324,41 @@ async def test_framebuffer_write_error_falls_back_to_text_for_good(srv, term, tt
         assert "framebuffer" in hubs[0].sessions[did].hello.get("gfx_error", "")
     finally:
         await stop(client, task)
+
+
+async def test_graphics_page_option_and_mode_through_the_real_server(tmp_path, monkeypatch, term, tt, hubs):
+    """D26 step 3, nothing faked on the server: a page with a ``graphics`` option, a display set to mode graphics, a page
+    change to it (pixels, the text version is never sent) and back (text first, then G off)."""
+    from tests.client.harness import CONFIG
+    cfg = dict(CONFIG)
+    cfg["plugins"] = [*CONFIG["plugins"], {"id": "sky", "type": "adsb", "url": "http://127.0.0.1:9/", "interval": "1h"}]
+    cfg["pages"] = {**CONFIG["pages"], "radar": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}],
+                                                 "graphics": {"scene": "radar", "source": "sky"}}}
+    srv = await start_server(tmp_path, monkeypatch, cfg)
+    screen, tty, state = term
+    gfx, vt, fbpath, _ = make_display(tt, tmp_path, W, H)
+    client, task = await connect(srv, term, tt, lambda: (gfx, ""))
+    hub = hubs[0]
+    try:
+        did = next(iter(hub.sessions))
+        await screen.wait("TTYWALL", 15)
+        st, _ = await srv.api("POST", f"displays/{did}/command", {"command": "page", "page": "radar"})
+        await asyncio.sleep(1.0)
+        assert vt.mode != "graphics"                               # mode text is the default: the text page
+        st, d = await srv.api("PUT", f"displays/{did}/assignment", {"mode": "graphics", "fps": 10})
+        assert st == 200
+        await until(lambda: vt.mode == "graphics", 15, "the radar page in pixels")
+        st, d = await srv.api("GET", f"displays/{did}")
+        assert d["graphics"]["capable"] and d["graphics"]["active"] and d["graphics"]["stats"]["frames"] >= 1
+        st, d = await srv.api("GET", f"displays/{did}/screen")
+        assert d["graphics"] is True and d["lines"]                # the text mirror still shows the page's text version
+        screen.mark()
+        st, _ = await srv.api("POST", f"displays/{did}/command", {"command": "page", "page": "overview"})
+        await until(lambda: vt.mode == "text" and not gfx.on, 10, "text page again")
+        await screen.wait("TTYWALL", 10)
+        st, d = await srv.api("GET", f"displays/{did}")
+        assert d["graphics"]["active"] is False
+    finally:
+        await stop(client, task)
+        client.close_graphics()
+        await stop_server(srv)

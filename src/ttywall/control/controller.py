@@ -120,6 +120,10 @@ class StoreController:
     def set_theme(self, display: str, theme: str | None, *, by: str | None = None, at: float | None = None) -> None:
         self._override(display, "theme", theme, by, at)
 
+    def set_mode(self, display: str, mode: str | None, *, by: str | None = None, at: float | None = None) -> None:
+        """D26: ``text`` or ``graphics`` for this display now; None goes back to its setting."""
+        self._override(display, "mode", mode, by, at)
+
     def set_flash(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
         self._override(display, "flash", on, by, at)
 

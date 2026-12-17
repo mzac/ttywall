@@ -127,3 +127,20 @@ async def test_a_reload_without_dashboards_removes_the_dashboard_select(world, m
     assert "homeassistant/select/ttywall_wall/ttywall_wall_dashboard/config" in cleared  # the display that is gone
     assert "homeassistant/switch/ttywall_wall/ttywall_wall_screen/config" in cleared
     assert not any("desk-1_theme" in t or "desk-1_screen" in t for t in cleared)  # still announced
+
+
+def test_display_mode_entity_text_is_the_default(world):
+    """D26: a select with text|graphics per display; its state is the effective mode, the command is an override."""
+    cfg, store, reg = world
+    e = by_uid(cfg)["ttywall_desk-1_mode"]
+    assert e["options"] == ["text", "graphics"]
+    m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/mode/state"] == "text"
+    assert parse_command(cfg, "ttywall/display/desk-1/mode/set", "graphics") is not None
+    assert parse_command(cfg, "ttywall/display/desk-1/mode/set", "3d") is None
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message("ttywall/display/desk-1/mode/set", b"graphics")
+    assert store.display_state("desk-1")["mode"] == "graphics"
+    assert store.display_prov("desk-1")["mode"]["by"] == "MQTT command"
+    m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/mode/state"] == "graphics"

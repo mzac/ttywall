@@ -22,7 +22,7 @@ from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "rotate", "dashboard", "theme", "schedules",
-            "font_test")
+            "font_test", "mode")
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -50,7 +50,9 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "effective": {"dashboard": None, "theme": cfg.theme, "schedules": True,
+                        "schedules": True, "mode": "text", "fps": 15, "bandwidth": 500.0,
+                        "graphics": _gfx_doc(dict(row.hello), None),
+                        "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
                                                          "rotating": None},
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], **row.public()})
@@ -84,11 +86,28 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
         names = list(eff.pages) if eff else cfg.page_names_for(did)
         small = [{"page": n, "needs": list(dash.page_min_size(cfg, n))} for n in names
                  if not dash.page_fits(cfg, n, cols, rows)]
+    gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "effective": {"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
+            "mode": d.mode, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
             "fonts": fonts, "too_small_pages": small}
+
+
+def _gfx_doc(hello: dict, v) -> dict[str, Any]:
+    """D26: what the display's client reported about its framebuffer, and the live numbers of the picture stream."""
+    cap = hello.get("gfx") if isinstance(hello.get("gfx"), dict) else None
+    from ttywall.render import gfx as gfxmod
+
+    out: dict[str, Any] = {"capable": cap is not None, "size": [cap["w"], cap["h"]] if cap else None,
+                           "format": cap.get("fmt") if cap else None, "error": hello.get("gfx_error") or None,
+                           "server_can": gfxmod.available(), "active": False, "stats": None}
+    pump = getattr(v, "gfx_pump", None) if v is not None else None
+    if pump is not None:
+        out["active"] = True
+        out["stats"] = pump.stats()
+    return out
 
 
 def _server_urls(ctx, request: web.Request) -> dict[str, Any]:
@@ -204,7 +223,7 @@ async def display_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
-    if cmd not in ("dashboard", "theme", "schedules") and not ctx.hub.connected(row.id):
+    if cmd not in ("dashboard", "theme", "schedules", "mode") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
     with command_source(f"web ({p.actor})"):
@@ -236,6 +255,11 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         if value is not None and value not in (cfg.dashboards if cmd == "dashboard" else cfg.theme_names()):
             raise ApiError(422, "invalid", f"unknown {cmd}")
         (c.set_dashboard if cmd == "dashboard" else c.set_theme)(row.id, value)
+    elif cmd == "mode":
+        value = body.get("mode")
+        if value not in ("text", "graphics", None):
+            raise ApiError(400, "bad_request", 'send {"command": "mode", "mode": "text"|"graphics"|null (as set)}')
+        c.set_mode(row.id, value)
     elif cmd == "font_test":
         f, secs = body.get("font"), body.get("seconds", 10)
         if not isinstance(f, str) or not FONT_NAME.match(f) or isinstance(secs, bool) \

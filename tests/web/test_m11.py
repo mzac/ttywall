@@ -492,3 +492,30 @@ async def test_renaming_a_page_updates_every_reference(wenv):
     assert (await call(e, "post", "pages/network/rename", {"to": "bad name"}))[0] == 422
     assert (await call(e, "post", "pages/nope/rename", {"to": "x"}))[0] == 404
     assert "network" in e.ctx.config_getter().pages
+
+
+async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
+    """D26: the Display settings carry the mode (text by default), fps and the bandwidth cap; the document says what
+    the client can draw; a command overrides the mode."""
+    e = wenv
+    await seed(e)
+    row, _ = e.ctx.displays.create("wall-g", actor="t")
+    await e.ctx.reapply("t")
+    st, d = await call(e, "get", f"displays/{row.id}")
+    assert d["mode"] == "text" and d["effective"]["mode"] == "text" and d["fps"] == 15 and d["bandwidth"] == 500.0
+    assert d["graphics"]["capable"] is False and d["graphics"]["active"] is False
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"mode": "graphics", "fps": 10, "bandwidth": 300})
+    assert st == 200 and (d["mode"], d["fps"], d["bandwidth"]) == ("graphics", 10, 300)
+    c = e.ctx.config_getter().displays[row.id]
+    assert (c.mode, c.fps, c.bandwidth) == ("graphics", 10, 300.0)
+    for bad in ({"mode": "3d"}, {"fps": 2}, {"fps": 40}, {"bandwidth": 5}, {"fps": True}, {"bandwidth": "x"}):
+        assert (await call(e, "put", f"displays/{row.id}/assignment", bad))[0] in (400, 422), bad
+    st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "text"})
+    assert st == 200 and e.store.display_state(row.id)["mode"] == "text"
+    st, d = await call(e, "get", f"displays/{row.id}")
+    assert d["mode"] == "graphics" and d["effective"]["mode"] == "text"
+    assert (await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "x"}))[0] == 400
+    st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": None})
+    assert st == 200 and "mode" not in e.store.display_state(row.id)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"mode": "text", "fps": None, "bandwidth": None})
+    assert st == 200 and "mode" not in d and "fps" not in d

@@ -185,6 +185,10 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "font": {"type": "string", "pattern": FONT_NAME.pattern},
                     "theme": {"type": "string", "minLength": 1},
                     "schedules": {"type": "boolean"},
+                    # D26: graphics is an option, never the default
+                    "mode": {"enum": ["text", "graphics"]},
+                    "fps": {"type": "integer", "minimum": 5, "maximum": 20},
+                    "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
                 },
             },
         },
@@ -352,6 +356,21 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "properties": {"cols": {"type": "integer", "minimum": 1},
                                        "rows": {"type": "integer", "minimum": 1}},
                     },
+                    "graphics": {  # D26: the page is drawn as pixels on displays in graphics mode (text elsewhere)
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "scene": {"enum": ["radar"]},
+                            "source": {"type": "string", "minLength": 1},
+                            "period": {"type": "number", "minimum": 5, "maximum": 12},
+                            "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
+                            "phosphor": {"enum": ["p7", "green", "amber"]},
+                            "clutter": {"type": "boolean"},
+                            "labels": {"type": "boolean"},
+                            "ground": {"type": "boolean"},
+                        },
+                        "required": ["scene"],
+                    },
                     "grid": {
                         "type": "object",
                         "additionalProperties": False,
@@ -420,6 +439,9 @@ class DisplayConfig:
     font: str | None = None  # console font file name (17.4); None = leave the device's font
     theme: str | None = None  # theme override for this display
     schedules: bool = True  # the "Schedules" switch of the display
+    mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
+    fps: int = 15  # graphics: picture rate ceiling
+    bandwidth: float = 500.0  # graphics: kB/s the display may use
 
 
 @dataclass(frozen=True)
@@ -542,6 +564,9 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             font=d.get("font"),
             theme=d.get("theme"),
             schedules=bool(d.get("schedules", True)),
+            mode=d.get("mode", "text"),
+            fps=int(d.get("fps", 15)),
+            bandwidth=float(d.get("bandwidth", 500)),
         )
 
     seen: set[str] = set()

@@ -631,7 +631,8 @@ class Store:
     def set_display_state(
         self, display_id: str, *, page: str | None = None, screen: bool | None = None,
         dashboard: str | None = None, theme: str | None = None, rotate: bool | None = None,
-        flash: bool | None = None, schedules: bool | None = None, by: str | None = None, at: float | None = None,
+        flash: bool | None = None, schedules: bool | None = None, mode: str | None = None,
+        by: str | None = None, at: float | None = None,
     ) -> None:
         """Set the desired state of a display (kept across restarts and applied when it attaches). With ``by``
         the change is a COMMAND or a schedule boundary: it is remembered (who, when) for the precedence rule of
@@ -639,7 +640,7 @@ class Store:
         d = self._display.setdefault(display_id, {})
         before = dict(d)
         for name, value in (("page", page), ("screen", screen), ("dashboard", dashboard), ("theme", theme),
-                            ("rotate", rotate), ("flash", flash), ("schedules", schedules)):
+                            ("rotate", rotate), ("flash", flash), ("schedules", schedules), ("mode", mode)):
             if value is not None:
                 d[name] = value if isinstance(value, str) else bool(value)
                 if by is not None and name != "schedules":
@@ -735,7 +736,7 @@ class Store:
             for did, d in data.get("displays", {}).items():
                 self._display[str(did)] = {
                     k: v for k, v in d.items()
-                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules")
+                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode")
                 }
             for did, props in (data.get("provenance") or {}).items():
                 self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}

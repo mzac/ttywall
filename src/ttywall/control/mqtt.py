@@ -27,7 +27,7 @@ from ttywall import __version__
 from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
-from ttywall.core.dashboards import effective_dashboard, effective_theme_name, schedules_enabled
+from ttywall.core.dashboards import effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 
@@ -191,6 +191,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
                 state_topic=n.d_entity_state(d, "dashboard"), options=list(config.dashboards), icon="mdi:view-dashboard")
         add("select", dev, dev_block, "theme", "Theme", both, command_topic=n.d_entity_set(d, "theme"),
             state_topic=n.d_entity_state(d, "theme"), options=config.theme_names(), icon="mdi:palette")
+        add("select", dev, dev_block, "mode", "Display mode", both, command_topic=n.d_entity_set(d, "mode"),
+            state_topic=n.d_entity_state(d, "mode"), options=["text", "graphics"], icon="mdi:monitor-shimmer",
+            entity_category="config")
         add("switch", dev, dev_block, "schedules", "Schedules", both, command_topic=n.d_entity_set(d, "schedules"),
             state_topic=n.d_entity_state(d, "schedules"), payload_on="ON", payload_off="OFF",
             icon="mdi:calendar-clock")
@@ -332,6 +335,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         theme = effective_theme_name(config, ds, d)
         if theme in config.theme_names():
             out.append((n.d_entity_state(d, "theme"), theme, True))
+        out.append((n.d_entity_state(d, "mode"), effective_mode(config, ds, d), True))
         out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
     return out
 
@@ -364,7 +368,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "rotate", "identify", "dashboard", "theme", "schedules"}
+        valid = {"screen", "page", "next_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode"}
     elif len(parts) == 1:
         entity = parts[0]
         valid = {"ack_all", "mute", "mute_minutes", "flashing"}
@@ -384,6 +388,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return Command(entity, display, p) if p in config.dashboards else None
     if entity == "theme":
         return Command(entity, display, p) if p in config.theme_names() else None
+    if entity == "mode":
+        return Command(entity, display, p) if p in ("text", "graphics") else None
     try:
         m = float(p)
     except ValueError:
@@ -567,6 +573,8 @@ class MqttBridge:
             c.set_dashboard(d, v)  # type: ignore[arg-type]
         elif cmd.name == "theme":
             c.set_theme(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "mode":
+            c.set_mode(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "schedules":
             c.set_schedules(d, v)  # type: ignore[arg-type]
         elif cmd.name == "ack_all":

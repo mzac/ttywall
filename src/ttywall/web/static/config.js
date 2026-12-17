@@ -1446,12 +1446,14 @@
       $('prev-info').dataset.layout = n ? 'bad' : 'ok';
       if (n) $('prev-info').textContent = visible(n + ' box' + (n > 1 ? 'es overlap or leave' : ' overlaps or leaves') + ' the grid (shown in red): the page cannot be saved like this');
     }
+    var pgfx = null;
     function collectPage() {
       var g = gridNow();
       var doc = { grid: { cols: Number($('page-cols').value) || g.c, rows: Number($('page-rows').value) || g.r }, boxes: [] };
       if ($('page-title-in').value.trim()) doc.title = $('page-title-in').value.trim();
       var mc = Number($('page-mincols').value) || 0, mr = Number($('page-minrows').value) || 0;
       if (mc || mr) doc.min_size = { cols: mc || 1, rows: mr || 1 };
+      if (pgfx) doc.graphics = pgfx;  // the page's graphics option (D26) is edited in the YAML/API, kept as it is here
       pbox.forEach(function (b) {
         var box = { widget: b.widget, at: b.at.slice() };
         if (b.title.trim()) box.title = b.title.trim();
@@ -1500,6 +1502,7 @@
     function editPage(o) {
       var d = o ? o.doc : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro;
+      pgfx = d.graphics || null;
       $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
       $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
       $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
@@ -1829,6 +1832,17 @@
         $('font-try').disabled = !fo.can_change || !info.connected;
         $('font-try').title = info.connected ? 'show this font on the display for 10 seconds, then go back' : 'the display is not connected';
         $('assign-font-info').textContent = visible(fo.options.length ? 'now ' + (fo.current || '?') + ' (the grid is for this display\'s resolution)' : 'the device has not reported fonts: connect it with the client of this version');
+        var gx = info.graphics || {};
+        $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
+        $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
+        $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
+        $('assign-gfx-info').textContent = visible(
+          (gx.capable ? 'This display can draw pixels (' + gx.size[0] + 'x' + gx.size[1] + ', ' + gx.format + ').'
+            : 'This display cannot draw pixels' + (gx.error ? ' (' + gx.error + ')' : ' (no framebuffer reported: connect it with the client of this version, group video)') + ': it keeps showing text.')
+          + (gx.server_can === false ? ' This server has no Pillow: graphics pages stay text.' : '')
+          + (gx.active && gx.stats ? ' Showing now: ' + gx.stats.fps + ' fps, ' + gx.stats.frames + ' pictures, ' + Math.round(gx.stats.bytes / 1000) + ' kB, ' + gx.stats.skipped + ' skipped.' : '')
+          + ' About 450 kB/s (38 GB a day) while a graphics page shows at 15 fps.');
+        $('now-mode').value = '';
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
         $('assign-title').textContent = visible('Settings - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
@@ -1846,6 +1860,7 @@
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); location.reload(); }, err);
     }
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
+    $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
@@ -1854,7 +1869,9 @@
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
-        schedules: $('assign-schedules').checked }).then(reload, err);
+        schedules: $('assign-schedules').checked, mode: $('assign-mode').value,
+        fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
+        bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value) }).then(reload, err);
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

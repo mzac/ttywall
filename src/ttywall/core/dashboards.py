@@ -98,6 +98,19 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     return out
 
 
+def effective_mode(config: Any, state: Mapping[str, Any], display_id: str) -> str:
+    """D26: ``text`` (the default) or ``graphics``: an override (command, MQTT) > the display's own setting."""
+    d = config.displays.get(display_id)
+    m = state.get("mode") or (d.mode if d else None)
+    return m if m in ("text", "graphics") else "text"
+
+
+def page_graphics(config: Any, page: str) -> Mapping[str, Any] | None:
+    """The ``graphics`` option of a page (D26), or None."""
+    g = (config.pages.get(page) or {}).get("graphics")
+    return g if isinstance(g, Mapping) else None
+
+
 def page_min_size(config: Any, page: str) -> tuple[int, int]:
     ms = (config.pages.get(page) or {}).get("min_size") or {}
     return int(ms.get("cols", 0)), int(ms.get("rows", 0))
