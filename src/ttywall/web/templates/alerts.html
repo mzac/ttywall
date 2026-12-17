@@ -4,7 +4,8 @@
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so alert behaviour is managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
-<nav class="subtabs" id="alerts-tabs" role="tablist" aria-label="Alerts sections" data-default="flashing">
+<div class="sidenav-layout">
+<nav class="subtabs" id="alerts-tabs" role="tablist" aria-orientation="vertical" aria-label="Alerts sections" data-default="flashing">
 <a href="#flashing" role="tab" id="tabl-flashing" aria-controls="tab-flashing" data-tab="flashing">Flashing</a>
 <a href="#ack-mute" role="tab" id="tabl-ack-mute" aria-controls="tab-ack-mute" data-tab="ack-mute">Acknowledge and mute</a>
 <a href="#overrides" role="tab" id="tabl-overrides" aria-controls="tab-overrides" data-tab="overrides">Overrides <span class="count" id="ov-count" hidden></span></a>
@@ -112,4 +113,5 @@
 <p class="modal-actions"><button type="button" id="rule-cancel">Cancel</button> <button type="submit" id="rule-save" class="primary">Save rule</button></p>
 </form>
 </section>
+</div>
 {% endblock %}

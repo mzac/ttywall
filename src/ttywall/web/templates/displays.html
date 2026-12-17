@@ -6,7 +6,8 @@
 <p id="save-result" class="note" role="status"></p>
 <script type="application/json" id="layout-data">{{ layout|tojson }}</script>
 <script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign, "dashboards": dashboard_names, "themes": theme_names}|tojson }}</script>
-<nav class="subtabs" id="displays-tabs" role="tablist" aria-label="Displays sections"{% if not displays %} data-default="add"{% endif %}>
+<div class="sidenav-layout">
+<nav class="subtabs" id="displays-tabs" role="tablist" aria-orientation="vertical" aria-label="Displays sections"{% if not displays %} data-default="add"{% endif %}>
 <a href="#displays" role="tab" id="tabl-displays" aria-controls="tab-displays" data-tab="displays">Displays{% if displays %} <span class="count">{{ displays|length }}</span>{% endif %}</a>
 <a href="#add" role="tab" id="tabl-add" aria-controls="tab-add" data-tab="add">Add display</a>
 <a href="#dashboards" role="tab" id="tabl-dashboards" aria-controls="tab-dashboards" data-tab="dashboards">Dashboards <span class="count">{{ layout.dashboards|length }}</span></a>
@@ -207,4 +208,5 @@
 </form>
 </section>
 </section>
+</div>
 {% endblock %}

@@ -360,7 +360,7 @@ async def test_mqtt_settings_with_write_only_password(wenv):
     assert r.status == 422
     html = await (await e.client.get("/settings")).text()
     assert '<optgroup label="Europe">' in html and '<option value="Europe/Berlin">' in html
-    for tab in ("backup", "general", "import-export", "mqtt"):
+    for tab in ("backup", "general", "import-export", "mqtt", "users", "tokens", "viewer-keys"):
         assert f'data-tab="{tab}"' in html
     assert html.index('data-tab="general"') < html.index('data-tab="backup"') < html.index('data-tab="import-export"') < html.index('data-tab="mqtt"')
     assert (await put(e, "settings/nosuch", {"settings": {}}))[0] == 404

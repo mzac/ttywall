@@ -783,7 +783,7 @@ Revisit if a write is ever seen to take long on slow storage.
   HMAC of the user id under a per-process key). `bootstrap()` creates no `admin`/`admin` in app mode unless
   `TTYWALL_ADMIN_PASSWORD[_FILE]` is set. `cross_site_reason()` skips the `Origin` comparison for ingress requests;
   responses to ingress requests omit `frame-ancestors` and `X-Frame-Options`.
-- `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users and access tab of Settings has a form for it.
+- `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users entry of the Settings side menu has a form for it (API tokens and SSH viewer keys have their own entries, `settings#tokens` and `settings#viewer-keys`).
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
   `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.
 - Packaging: `Dockerfile` has no `USER`; `compose.yml` (named volume, `user: 10001:10001`, ports on 127.0.0.1);
@@ -891,6 +891,8 @@ Design: architecture.md sections 9 (M11) and 17.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
+
+Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` holding `nav.subtabs[role=tablist]` and the `[data-tabpanel]` sections; a vertical sticky menu from 900 px, one scrolling row below. Hash-addressed (`settings#users|tokens|viewer-keys|general|backup|import-export|mqtt`); Up/Down/Left/Right/Home/End move. Code: `static/config.js` (sub-tabs), `static/app.css`.
 
 ## 16. Keyboard on the display (M14, D24; architecture.md 17.8 and 18.4)
 

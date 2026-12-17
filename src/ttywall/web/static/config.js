@@ -744,7 +744,7 @@
       [].forEach.call(st_links, function (a) {
         var on = a.getAttribute('data-tab') === cur;
         a.classList.toggle('on', on); a.setAttribute('aria-selected', on ? 'true' : 'false'); a.tabIndex = on ? 0 : -1;
-        if (on) {   // phones: scroll the tab row (never the page) so the chosen tab is in view
+        if (on && st_tabs.scrollWidth > st_tabs.clientWidth) {   // phones: scroll the tab row (never the page) so the chosen tab is in view
           var r = a.getBoundingClientRect(), b = st_tabs.getBoundingClientRect();
           if (r.right > b.right) st_tabs.scrollLeft += r.right - b.right + 8;
           else if (r.left < b.left) st_tabs.scrollLeft -= b.left - r.left + 8;
@@ -758,10 +758,16 @@
     window.addEventListener('load', function () { setTimeout(function () { if (!document.querySelector('tr.fresh')) st_toTabs(); }, 0); });  // a just-approved display stays in view
     st_tabs.addEventListener('keydown', function (ev) {
       var i = st_names.indexOf(document.activeElement && document.activeElement.getAttribute('data-tab'));
-      if (i < 0 || (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft')) return;
-      var n = (i + (ev.key === 'ArrowRight' ? 1 : st_names.length - 1)) % st_names.length;
+      if (i < 0 || ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(ev.key) < 0) return;
+      var n = ev.key === 'Home' ? 0 : ev.key === 'End' ? st_names.length - 1
+        : (i + (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : st_names.length - 1)) % st_names.length;
       ev.preventDefault(); location.hash = st_names[n]; st_links[n].focus();
     });
+    if (window.matchMedia) {   // vertical menu on wide screens, one row on phones (same breakpoint as app.css)
+      var st_mq = window.matchMedia('(min-width:900px)');
+      var st_orient = function () { st_tabs.setAttribute('aria-orientation', st_mq.matches ? 'vertical' : 'horizontal'); };
+      st_orient(); if (st_mq.addEventListener) st_mq.addEventListener('change', st_orient);
+    }
     st_showTab();
   }
 

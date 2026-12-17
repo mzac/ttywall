@@ -308,7 +308,7 @@ async def settings_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def users_page(request: web.Request) -> web.Response:
-    """Users moved into Settings (tab "Users and access"); old links still work."""
+    """Users moved into Settings (tab "Users"); old links still work."""
     raise web.HTTPFound("settings#users")
 
 
