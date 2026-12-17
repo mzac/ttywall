@@ -187,6 +187,7 @@ class _Ack:
     source_id: str
     severity: int
     at: float
+    by: str = ""  # who, when it was not the web interface or MQTT ("keyboard at desk-1")
 
 
 class Store:
@@ -529,6 +530,18 @@ class Store:
                 return True
         return False
 
+    def set_ack_by(self, keys: Any, by: str) -> None:
+        """Say who acknowledged (the keyboard of a display); only for acknowledgements of ttywall's own."""
+        for k in keys:
+            a = self._acks.get(k)
+            if a is not None:
+                a.by = by[:80]
+        self._dirty_save()
+
+    def ack_by(self, key: str) -> str:
+        a = self._acks.get(key)
+        return a.by if a else ""
+
     def ack_time(self, key: str) -> float | None:
         """When ttywall acknowledged this problem (None: not acknowledged by ttywall)."""
         a = self._acks.get(key)
@@ -705,7 +718,7 @@ class Store:
         data = {
             "version": 1,
             "acks": {
-                k: {"source": a.source_id, "severity": a.severity, "at": a.at}
+                k: {"source": a.source_id, "severity": a.severity, "at": a.at, **({"by": a.by} if a.by else {})}
                 for k, a in self._acks.items()
             },
             "mute": (
@@ -737,7 +750,7 @@ class Store:
                 with open(self.path, encoding="utf-8") as f:
                     data = json.load(f)
             for k, a in data.get("acks", {}).items():
-                self._acks[str(k)] = _Ack(str(a["source"]), int(a["severity"]), float(a["at"]))
+                self._acks[str(k)] = _Ack(str(a["source"]), int(a["severity"]), float(a["at"]), str(a.get("by", ""))[:80])
             m = data.get("mute")
             if m and float(m["until"]) > self.clock():
                 self._muted_until = float(m["until"])

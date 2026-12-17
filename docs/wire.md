@@ -121,7 +121,7 @@ optional `X-Ttywall-Protocol` request header is present and is not `2`.
 | `C` control | server -> client | JSON object with exactly one of the keys in 2.5 |
 | `S` status | client -> server, every 30 s and on change | JSON object, see 2.6 |
 | `R` repaint | client -> server | empty; asks for a full repaint |
-| `K` key | client -> server | **planned, not built** (section 4): JSON `{"k": "<name>"}` |
+| `K` key | client -> server | Only after the server asked for keys (section 4): JSON `{"k": "<name>"}`, at most 64 bytes, at most 20 a second |
 | `G` graphics | server -> client | Only to a client with the `gfx` capability (section 5): JSON, switches graphics on or off |
 | `P` pixels | server -> client | Binary: the changed rectangles of a picture (section 5) |
 | `A` ack | client -> server | Binary `<IH`: `seq` and milliseconds of the picture just drawn (section 5) |
@@ -152,7 +152,7 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
 | `hostname` | 2 | For the Displays page. |
 
-Planned, not built: the capability `keys` (section 4).
+`keys`: the client reads key presses from its terminal (section 4; built, M14).
 
 ### 2.5 `C` payloads
 
@@ -167,7 +167,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"font": {"file": "Uni2-Terminus24x12"}}` | 2 | If the name matches `^[A-Za-z0-9._-]{1,64}$` and exists in the system console font directory: loads it with `setfont`, re-reads the tty size, sends `S`. Otherwise sends `S` with `font_error`. |
 | `{"rekey": {"api_key": "ttw_..."}}` | 2 | Stores the new key in place of the old one (atomic replace), then sends `S` with `key_id` set to the new key's id. |
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. |
-| `{"keys": {"send": [...]}}` | 2, **planned, not built** | Section 4. |
+| `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
 
 ### 2.6 `S` payload
 
@@ -252,10 +252,10 @@ The server checks the key against the database every 2 s while a stream is open,
 - Planned with section 4: forward input as bytes, send a key the server did not ask for, act on a key itself
   (other than quitting in `--view`), or hand input to a shell or any other program.
 
-## 4. Keyboard input (planned, not built)
+## 4. Keyboard input (built, M14)
 
-Design: `docs/architecture.md` 17.8 (decision D24, milestone M14). Nothing in this section is implemented; a
-client today discards all input and a server today drops a connection that sends a `K` frame (2.2). The protocol
+Design: `docs/architecture.md` 17.8 (decision D24, milestone M14). A client without the capability discards all
+input, and a server answers a `K` frame from a client that did not offer `keys` by ignoring it. The protocol
 version stays 2: everything here is switched on by a capability and a control frame, so the four combinations
 of old and new client and server keep working.
 
@@ -322,8 +322,20 @@ Parsing rules for the client:
 | `K` whose payload is not `{"k": "<string of 1-8 characters>"}`, or is over 64 bytes | Protocol error, close 4400. |
 | `K` before `J` | Protocol error, close 4400 (as for any frame before the hello). |
 
-The server never logs or stores key names; it records the actions they cause. A key cannot name a command, a
+The server never logs or stores key names; it records the actions they cause (the audit actor is
+`display <name> keyboard`; the counter `ttywall_display_keys_total{display, result}` counts `accepted`, `ignored` and
+`rate_limited`). A key cannot name a command, a
 path, a setting or text: the set above is all there is, and what each name means is decided on the server.
+
+### 4.4 Console keys the kernel acts on (client and installer)
+
+Not part of the stream, but part of what the client does with a keyboard: with `lock_vt = yes` (the default in
+`client.conf`) the client takes its console in `VT_PROCESS` mode and answers every request to switch away with
+"refused" (`VT_RELDISP` 0), so Alt-F2, Ctrl-Alt-Fn and `chvt` leave the dashboard where it is; with graphics on, the
+same mode serves the picture's own switching rule (the lock refuses before it would go back to text). With every
+heartbeat (`H`) the client restarts console output (`tcflow(TCOON)`), so Scroll Lock cannot freeze the picture. The
+installer closes SysRq, Ctrl-Alt-Del (also the seven-press burst) and the power, suspend and reboot keys
+(`--keep-console-keys` leaves them). `lock_vt = no` gives VT switching back.
 
 ## 5. Graphics (D26, built)
 
@@ -391,7 +403,8 @@ reopens the window with a key picture. The rate follows the measured render time
 - **Font** (`C {"font"}`): the client leaves graphics first (the kernel refuses a font change outside text mode),
   applies the font, sends `S`, then `R`.
 - **Reconnect:** a new session starts in text; the attach paint, then `G on` if the page is a graphics page.
-- `K` frames (planned) are not affected: the keyboard stays in its text mode.
+- `K` frames are not affected: the keyboard stays in its text mode (the console's VT is in process mode, so that
+  neither a key nor `chvt` can take the picture away, section 4.4).
 
 ### 5.4 Client duties
 

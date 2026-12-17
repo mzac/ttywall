@@ -498,6 +498,7 @@ class Keyboard:
             self._say(ks, "select a problem first", now)
             return
         self.reg.command_by_keyboard(lambda c: c.ack(p.key))
+        self.reg.store.set_ack_by([p.key], self.origin(v))
         self._audit(v, "ack", p.key)
         self._say(ks, f"acknowledged {p.source_id} / {p.item_key}", now)
 
@@ -510,8 +511,10 @@ class Keyboard:
 
     def _do_yes(self, v, ks, now, a) -> None:
         ks.overlay = None
-        n = sum(1 for p in self.reg.store.problems() if not p.acked)
+        todo = [p.key for p in self.reg.store.problems() if not p.acked]
+        n = len(todo)
         self.reg.command_by_keyboard(lambda c: c.ack_all())
+        self.reg.store.set_ack_by(todo, self.origin(v))
         self._audit(v, "ack_all", str(n))
         self._say(ks, f"acknowledged {n} problems", now)
 

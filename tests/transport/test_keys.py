@@ -482,3 +482,12 @@ def test_server_never_sends_bytes_for_keys_and_keys_are_not_logged(clock, caplog
     r = Rig(clock)
     r.key("right", "left", "?")
     assert not any("right" in rec.getMessage() for rec in caplog.records)  # names are not logged
+
+
+def test_acknowledged_by_the_keyboard_is_shown_in_the_details(clock):
+    r = Rig(clock, {"mode": "operate"})
+    r.crit()
+    r.key("down", "a")
+    assert r.store.ack_by("nas|disk") == "keyboard at desk-1"
+    r.key("enter")
+    assert "by keyboard at desk-1" in r.screen_text()

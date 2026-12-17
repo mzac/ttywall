@@ -90,8 +90,9 @@ select "Display mode", or for now only in Displays > Settings > "Right now" (the
 The console is only in graphics while a graphics page is shown. On a page change the server first sends the next text
 page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
 returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted
-(even `kill -9`: a small guard process puts the console back in text mode and says the client stopped). Switching
-consoles (`chvt`, Ctrl+Alt+Fn) works while a picture shows; the picture comes back when you return.
+(even `kill -9`: a small guard process puts the console back in text mode and says the client stopped). With the keyboard lock on
+(`lock_vt`, the default, see Keyboard) switching consoles is refused; with `lock_vt = no`, switching (`chvt`,
+Ctrl+Alt+Fn) works while a picture shows and the picture comes back when you return.
 
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
@@ -109,6 +110,56 @@ The server also lowers the rate by itself when a picture takes too long to rende
 shows the live numbers. Rendering uses at most one core of the server (a worker thread shared by all displays), about
 10 to 15 ms per 1080p picture on a desktop CPU, and several times that on a Raspberry Pi: a server on a Pi 4 should
 use a lower `fps` or a smaller picture.
+
+## Keyboard
+
+A keyboard plugged into the device controls that display. What it may do is a per-display setting made by an
+administrator (Displays > Settings > Keyboard, or `displays.<id>.keyboard` in the bootstrap file); the default is
+`navigate`.
+
+| Mode | A person at the keyboard can |
+|---|---|
+| `off` | Nothing: the client discards input, no `K` frame ever leaves the device. |
+| `navigate` (default) | Change page (Left/Right, `p`/`n`, `1`-`9`, `0`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (`r`, F5), wake the screen. Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
+| `operate` | The above, plus `a` acknowledge the selected problem, `A` acknowledge all (Enter confirms), `m` mute / unmute, `b` screen off. |
+
+Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
+default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
+until pressed again, at most 60 min), `wake` and `wake_for` (a key wakes a dark screen; it goes off again 10 min after
+the last key, but not if Home Assistant, the web interface or a schedule said anything about the screen meanwhile),
+`dashboards` (which dashboards the chooser offers besides the display's own). A page command from anywhere else wins
+over a hold. While the keyboard is in use a new critical problem does not pull the page away; the header and footer
+signal still show it. The MQTT entity "Keyboard active" is on from a key until idle. Acknowledge, mute, screen and
+dashboard actions are audited as `display <name> keyboard`; navigation is not.
+
+The client sends only the keys the server asked for (the `navigate` list has no `a` or `m`), at most 20 a second, and
+never forwards bytes. `keys = no` in `client.conf` or `--no-keys` makes a client passive. `--view` uses the same keys
+in a terminal window (`q` and Ctrl-C quit and the terminal is restored).
+
+### Console keys
+
+Whatever the setting, a keyboard can press keys the kernel or systemd act on. The installer closes them (and
+`--status` reports each): `kernel.sysrq = 0` (`/etc/sysctl.d/ttywall-keys.conf`), `ctrl-alt-del.target` masked and
+`CtrlAltDelBurstAction=none` (`/etc/systemd/system.conf.d/ttywall-keys.conf`), `HandlePowerKey`, `HandleSuspendKey`,
+`HandleHibernateKey` and `HandleRebootKey` set to `ignore` (`/etc/systemd/logind.conf.d/ttywall-keys.conf`);
+`--keep-console-keys` skips all of it, `--uninstall` removes every file. The client itself refuses VT switching
+(`lock_vt = yes`) and restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
+access always gives: the power plug, the SD card, the network cable.
+
+**Checklist on the device** (these cannot be tested without hardware; tick them on the reference Pi with a real USB
+keyboard in each mode):
+
+- [ ] Alt-F2, Alt-F3, Alt-Left/Right and Ctrl-Alt-F2: the dashboard stays and keeps updating (also in graphics mode);
+      no login prompt appears on any VT; `sudo chvt 2` from ssh is refused.
+- [ ] Ctrl-Alt-Del once and seven times within two seconds: nothing happens.
+- [ ] Alt-SysRq-B (and -S, -O): nothing happens; `cat /proc/sys/kernel/sysrq` says 0.
+- [ ] Scroll Lock: the picture keeps updating (output restarts within 2 s).
+- [ ] A power key, sleep key and reboot key of a multimedia keyboard: nothing happens.
+- [ ] Hold an arrow key for 30 s: the display stays connected, heartbeats continue (`journalctl -u ttywall-display`).
+- [ ] Screen off by schedule: a key wakes it with no visible flash of the old picture, and it goes dark again 10 min
+      after the last key.
+- [ ] Typing a password blind in `navigate` mode: nothing leaves the device but the bound letters; nothing is acted on.
+- [ ] Shift-Tab: on the Linux console it depends on the keymap; if it sends a plain Tab, only Tab works.
 
 ## Screen power
 

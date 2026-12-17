@@ -707,7 +707,7 @@ frame: 1 byte type + payload. The types are those of the PoC:
 | `C` control | server -> client | JSON, one of a fixed set: `screen`, `identify`, `reconnect`, `font`, `name`, `rekey`, `pin`; planned (M14): `keys` |
 | `S` status | client -> server, every 30 s and on change | JSON: screen state, size, font, client uptime, temperature, throttled flags, link state |
 | `R` repaint | client -> server | Ask for a full repaint (after the client drew something itself) |
-| `K` key (planned, M14) | client -> server | JSON `{"k": "<name>"}`: one key from a closed set of names, sent only after the server asked for keys with `C {"keys": ...}` and only if the name is in the list it gave (17.8) |
+| `K` key (built, M14) | client -> server | JSON `{"k": "<name>"}`: one key from a closed set of names, sent only after the server asked for keys with `C {"keys": ...}` and only if the name is in the list it gave (17.8) |
 
 - The behaviours proven in the PoC are kept as they are: the client treats "no frame for 10 s" exactly like a
   closed connection (this catches a hung server that still holds the TCP session); it draws DISCONNECTED itself;
@@ -2127,7 +2127,7 @@ display is alive, complementing the client's own DISCONNECTED screen (which appe
 frames). Glyphs come from the profile's glyph set: `░▒▓█▓▒` on the Linux console, with `|/-\` as the ASCII
 fallback. It costs one or two cells per second (a few bytes).
 
-### 17.8 Keyboard on the display (D24; planned, milestone M14)
+### 17.8 Keyboard on the display (D24; built, milestone M14, except the SSH viewer)
 
 A keyboard plugged into a display device controls what that display shows, and, where the administrator allows
 it, acknowledges and mutes. Nothing needs a keyboard: a display without one behaves exactly as before (D4).
@@ -2444,7 +2444,7 @@ The display client and the installer add nothing: Python standard library and PO
 
 ### 18.4 Keyboard support (M14), by module
 
-Not built. What 17.8 changes in the code as it stands after M12:
+Built (all but the `transport/sshd.py` row, still open). What 17.8 changes in the code as it stands after M12:
 
 | Part | Change |
 |---|---|

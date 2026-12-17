@@ -145,7 +145,8 @@ def problem_lines(store: Store, p: Problem, *, now: float, tz: str, resolved_at:
     else:
         at = store.ack_time(p.key)
         if at is not None:
-            lines.append(_kv("acknowledged", f"by ttywall at {W.format_clock(at, tz)[1]}"))
+            by = store.ack_by(p.key)
+            lines.append(_kv("acknowledged", f"by {by or 'ttywall'} at {W.format_clock(at, tz)[1]}"))
         elif p.acked:
             lines.append(_kv("acknowledged", "upstream (the source reports its own)"))
         else:

@@ -315,6 +315,12 @@ list of all sources. Many plugins also offer their own `problems` widget for the
 | Comparing instances | A widget object with a `group` attribute (a string) and a `render_group(views, canvas, caps)` method is handed the views of **every** source whose plugin offers a widget with the same `group`, sorted by source id, instead of its own view (`render` is then not called). The box border and state come from the problems of all of them; an optional `group_label(views) -> (text, colour)` replaces the title-right state. Set `self.group = None` in `__init__` (for example from a box option) to fall back to `render`. The `adguard`/`pihole` `redundancy` widget uses `group = "dns"`. |
 
 `Canvas` offers `text`, `text_ellipsis`, `put`, `fill`, `hline`, `vline`, `box`, `sub` and the size `w`, `h`.
+
+**Keyboard selection (optional).** A display with a keyboard can select rows (docs/architecture.md 17.8). A widget that
+draws a list of items says which item each row shows with `canvas.row(y, item_key)` (`y` local to the canvas; a no-op
+when nothing is listening, so it is safe to call always). The shared `problems` and `table` widgets do it; a widget
+that marks nothing is simply skipped by the Tab key. `canvas.scroll` is the first row to draw when the keyboard has
+scrolled the box. This is an optional addition to API 1: no existing widget has to change.
 There are no `table`/`spark`/`bar` helpers in the public API yet: the built-in plugins share
 `ttywall/plugins/_common.py` (a copy of what you need is in the template widget; copy from there).
 

@@ -53,6 +53,11 @@ real cluster is still open everywhere):
   runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env` references) and is checked on every settings
   write and at start (`validate_options`).
 
+- M14 keyboard on the display (issue #86, D24): `core/keyboard.py` (key table, modes), `transport/keysession.py` (view state, dispatch, timers,
+  layer), `render/overlays.py`, `canvas.row` + scroll in the shared widgets, `K` frame and `C {"keys"}` (docs/wire.md section 4), client key
+  parser/VT lock/`tcflow`/`--view` keys, installer console-key hardening (`--keep-console-keys`), `displays.<id>.keyboard`, MQTT "Keyboard
+  active"; docs/INTERFACES.md section 16, checklist for the device in docs/display-device.md. Not built: the SSH pty viewer's mode per key.
+
 Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
 (device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.

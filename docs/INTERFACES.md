@@ -891,3 +891,42 @@ Design: architecture.md sections 9 (M11) and 17.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
+
+## 16. Keyboard on the display (M14, D24; architecture.md 17.8 and 18.4)
+
+- **Wire** (`docs/wire.md` section 4): `K` frame (`wire.parse_key`: JSON `{"k": name}`, 1-8 characters, 64 bytes; anything
+  else is `WireError` -> close 4400), `J.caps` `keys`, `C {"keys": {"send": [...]}}`. `displayws` hands the name to
+  `ViewerRegistry.keyboard.on_key(viewer, name)`.
+- **`core/keyboard.py`** (no I/O): `NAMES` (the closed set), the table `resolve(key, context)` -> action
+  (contexts `page`, `help`, `problem`, `box`, `chooser`, `confirm`), `needs(action)` / `allowed(mode, action)`
+  (`ack`, `ack_all`, `mute`, `screen_off`, `yes` need `operate`), `keys_for(mode, chooser=)` (the list sent to the client:
+  `navigate` has no `a`, `A`, `m`, `b`), `hints_for`, `key_help`.
+- **`transport/keysession.py`**: `KeyState` (the view state of one attached display: focus, selection by item key, scroll,
+  overlay, message, hold/pause deadlines, wake bookkeeping, a token bucket of 30/s with burst 60; memory only) and
+  `Keyboard` (`attach` at attach and on a settings change, `on_key` -> `accepted|ignored|rate_limited`, `tick` for idle,
+  message, pause end and the `wake_for` end, `footer`, `layer`). All clocks are the registry's (`ViewerRegistry(clock=)`).
+  Commands go through `registry.command_by_keyboard(fn)` -> `StoreController` with `by="keyboard at <display name>"`
+  (provenance 17.5: the latest command wins; `wake_for` ends the screen only if the keyboard's wake is still the latest
+  screen command). A page/rotate command from another origin clears the keyboard's hold (`ViewerRegistry._foreign_command`).
+  Audit through `ViewerRegistry.audit(actor, action, target)` (set in `app.py`): actor `display <name> keyboard`, actions
+  `ack`, `ack_all`, `mute`, `unmute`, `screen_on`, `screen_off`, `dashboard`. `Store.set_ack_by` / `ack_by` keep who
+  acknowledged (shown in the details overlay). Metric `ttywall_display_keys_total{display,result}`.
+- **Render**: `Canvas.row(y, item_key)` (optional addition to plugin API 1; a no-op when nothing listens), `Canvas.scroll`,
+  `BoxMark` and `Grid.marks`, `render_page(..., scroll={box: first_row})`, `HeaderInfo.hints/message/hold` for the footer
+  (`widgets.draw_footer`: footer fields yield from the right first, then hints least important first, `? help` last),
+  `render/overlays.py` (`draw_selection`, `draw_focus`, `draw_overlay`, the line builders). The layer is drawn on a copy
+  of the cached grid, only for a viewer with view state; the text mirror shows the same cells.
+- **Settings**: `displays.<id>.keyboard` = `mode` (off|navigate|operate), `hints` (auto|always|off), `idle`, `hold`, `wake`,
+  `wake_for`, `dashboards` (`config.KeyboardConfig`, `parse_keyboard`); `PUT /api/v1/displays/{id}/assignment` takes a
+  `keyboard` object (null/empty = defaults); `GET /api/v1/displays` has `keyboard` with `capable`, `client_known`,
+  `last_key`, `active`. There is deliberately no MQTT entity or command that sets the mode.
+- **MQTT**: binary sensor "Keyboard active" per display (`keyboard_active` in the display state topic).
+- **Client** (`client/ttywall-tty`): `KeyParser` (`feed`, `timeout`; table `KEY_SEQUENCES`), `KeyBucket` (20/s),
+  `Tty.in_fd/read_input/flow_on`, `Client.set_keys/on_input/on_key/start_keys/setup_vt_lock`, `Vt.refuse`;
+  settings `keys` / `--no-keys`, `lock_vt`.
+- **Installer**: `step_console_keys`, `--keep-console-keys`, `console_keys_status` lines in `--status`.
+- **Not built**: the SSH pty viewer with the same parser and a mode per viewer key (it still has its own small key
+  handling, `a` acknowledges all).
+- Tests: `tests/transport/test_keys.py`, `test_keys_golden.py` (goldens in `tests/golden/keys/`), `tests/client/test_keys.py`
+  (parser fuzz, wire, VT lock, pty, `--view`), `tests/render/test_keys_widgets.py`, `tests/web/test_keyboard_settings.py`,
+  `tests/installer/test_installer.py` (console keys).
