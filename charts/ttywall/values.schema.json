@@ -1,0 +1,156 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array"},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "existingConfigMap": {"type": "string"},
+    "config": {"type": "object"},
+    "sshHostKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}
+    },
+    "secrets": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["existingSecret"],
+        "properties": {"existingSecret": {"type": "string", "minLength": 1}}
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingClaim": {"type": "string"},
+        "storageClass": {"type": "string"},
+        "size": {"type": "string"},
+        "accessModes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"},
+        "annotations": {"type": "object"},
+        "automount": {"type": "boolean"}
+      }
+    },
+    "rbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "extraResources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["apiGroups", "resources"],
+            "properties": {
+              "apiGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "not": {"const": "*"}}},
+              "resources": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "not": {"enum": ["*", "secrets"]}, "pattern": "^[a-z0-9./-]+$"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "talos": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean"},
+            "name": {"type": "string"},
+            "roles": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ssh": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["LoadBalancer", "ClusterIP", "NodePort"]},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "annotations": {"type": "object"},
+            "loadBalancerIP": {"type": "string"},
+            "externalTrafficPolicy": {"enum": ["", "Cluster", "Local"]}
+          }
+        },
+        "http": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "annotations": {"type": "object"}
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "annotations": {"type": "object"},
+        "hosts": {"type": "array"},
+        "tls": {"type": "array"}
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "interval": {"type": "string"}, "labels": {"type": "object"}}
+    },
+    "vmServiceScrape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "interval": {"type": "string"}}
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "labels": {"type": "object"}}
+    },
+    "resources": {"type": "object"},
+    "podAnnotations": {"type": "object"},
+    "podLabels": {"type": "object"},
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array"},
+    "affinity": {"type": "object"},
+    "priorityClassName": {"type": "string"},
+    "extraEnv": {"type": "array"}
+  }
+}

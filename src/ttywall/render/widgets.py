@@ -1,0 +1,519 @@
+"""Shared palette and drawing primitives for layout and plugin widgets.
+
+Public helpers (all draw into a ``Canvas``, coordinates local, never raise on
+tiny canvases):
+
+- ``table(canvas, columns, rows, ...)`` -> number of lines drawn
+- ``kv(canvas, pairs, ...)`` -> number of lines drawn
+- ``bar(canvas, x, y, w, fraction, fg, bg)``
+- ``spark(canvas, x, y, w, values, fg)`` and ``SparkBuffer`` (ring buffer)
+- ``border_style(state, phase)`` / ``box_state(problems, store)``
+- ``draw_problems``, ``draw_header``, ``draw_footer``, ``fmt_age``
+"""
+
+from __future__ import annotations
+
+import enum
+from collections import deque
+from dataclasses import dataclass
+from typing import Iterable, Sequence
+from zoneinfo import ZoneInfo
+
+from ttywall.core.severity import Severity
+from ttywall.core.state import Problem, Store, SourceState, SourceView
+from ttywall.render.cells import Canvas
+from ttywall.render.info import HeaderInfo
+
+# ---- palette names (ANSI 0-15) -------------------------------------------------
+C_BLACK = 0
+C_DARKRED = 1
+C_GREEN = 2
+C_BROWN = 3
+C_BLUE = 4
+C_MAGENTA = 5
+C_CYAN = 6
+C_GREY = 7
+C_DIM = 8
+C_RED = 9
+C_LIGHTGREEN = 10
+C_AMBER = 11
+C_LIGHTBLUE = 12
+C_WHITE = 15
+C_TEXT = C_GREY
+
+SEV_WORD = {
+    Severity.CRIT: "CRIT",
+    Severity.UNKNOWN: "UNKN",
+    Severity.WARN: "WARN",
+    Severity.INFO: "INFO",
+    Severity.OK: "OK",
+}
+SEV_COLOR = {
+    Severity.CRIT: C_RED,
+    Severity.UNKNOWN: C_AMBER,
+    Severity.WARN: C_AMBER,
+    Severity.INFO: C_LIGHTBLUE,
+    Severity.OK: C_GREEN,
+}
+
+
+def fmt_age(seconds: float | None) -> str:
+    """Compact age: 5s, 12m, 3h, 2d."""
+    if seconds is None:
+        return "-"
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    if s < 86400:
+        return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+def fmt_long_age(seconds: float) -> str:
+    s = max(0, int(seconds))
+    d, rem = divmod(s, 86400)
+    h, rem = divmod(rem, 3600)
+    m, sec = divmod(rem, 60)
+    if d:
+        return f"{d}d {h:02d}:{m:02d}"
+    return f"{h:02d}:{m:02d}:{sec:02d}"
+
+
+# ---- box state and border style -----------------------------------------------
+
+
+class BoxState(enum.Enum):
+    CALM = "calm"
+    WARN = "warn"
+    CRIT_FLASH = "crit_flash"
+    ACKED = "acked"
+    STALE = "stale"
+
+
+@dataclass(frozen=True)
+class BorderStyle:
+    style: str  # single | double | dotted
+    fg: int
+    bg: int
+    bold: bool
+    # corners + title colours (fg, bg, bold); None = same as the border.
+    # Flashing alternates only the accent (bandwidth budget, section 2.4).
+    accent: tuple[int, int, bool] | None = None
+
+
+def flash_colors(phase: int) -> tuple[int, int, bool]:
+    """(fg, bg, bold) of flashing cells: phase A inverted red, phase B red."""
+    if phase % 2 == 0:
+        return C_WHITE, C_DARKRED, True
+    return C_RED, C_BLACK, True
+
+
+def box_state(problems: Sequence[Problem], store: Store) -> BoxState:
+    """State of one box from the open problems of its source."""
+    if not problems:
+        return BoxState.CALM
+    if any(store.is_flashing(p) for p in problems):
+        return BoxState.CRIT_FLASH
+    unacked = [p for p in problems if not p.acked]
+    if any(p.synthetic for p in unacked):
+        return BoxState.STALE  # stale / failed / auth-failed source
+    if any(p.severity >= Severity.WARN and p.severity is not Severity.UNKNOWN for p in unacked):
+        return BoxState.WARN
+    if unacked:
+        return BoxState.STALE  # unknown values
+    return BoxState.ACKED
+
+
+def border_style(state: BoxState, phase: int) -> BorderStyle:
+    if state is BoxState.CRIT_FLASH:
+        # steady bright red double border; corners and titles flash
+        return BorderStyle("double", C_RED, C_BLACK, True, flash_colors(phase))
+    if state is BoxState.WARN:
+        return BorderStyle("single", C_AMBER, C_BLACK, False)
+    if state is BoxState.ACKED:
+        return BorderStyle("single", C_RED, C_BLACK, False)
+    if state is BoxState.STALE:
+        return BorderStyle("dotted", C_DIM, C_BLACK, False)
+    return BorderStyle("single", C_DIM, C_BLACK, False)
+
+
+# ---- text cells ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Cell:
+    """A table/kv value with its own colour."""
+
+    text: str
+    fg: int | None = None
+    bold: bool = False
+
+
+def _txt(v: "str | Cell") -> str:
+    return v.text if isinstance(v, Cell) else str(v)
+
+
+@dataclass(frozen=True)
+class Column:
+    """Table column. Higher ``priority`` survives longer when narrow; ties drop
+    the rightmost first. ``min_width`` is the width below which the column is
+    dropped rather than truncated; ``max_width`` caps its natural width."""
+
+    title: str
+    min_width: int = 4
+    priority: int = 5
+    align: str = "l"  # l | r
+    max_width: int | None = None
+
+
+def _align(s: str, w: int, align: str) -> str:
+    return s.rjust(w) if align == "r" else s.ljust(w)
+
+
+def plan_columns(
+    columns: Sequence[Column], rows: Sequence[Sequence["str | Cell"]], width: int, gap: int = 2
+) -> list[tuple[int, int]]:
+    """Choose which columns fit and their widths: [(column index, width)]."""
+    keep = list(range(len(columns)))
+
+    def need(idx: Sequence[int]) -> int:
+        return sum(columns[i].min_width for i in idx) + gap * max(0, len(idx) - 1)
+
+    while len(keep) > 1 and need(keep) > width:
+        drop = min(keep, key=lambda i: (columns[i].priority, -i))
+        keep.remove(drop)
+    nat = {}
+    for i in keep:
+        c = columns[i]
+        n = max([len(c.title)] + [len(_txt(r[i])) for r in rows if i < len(r)])
+        if c.max_width:
+            n = min(n, c.max_width)
+        nat[i] = max(n, c.min_width)
+    widths = {i: min(columns[i].min_width, max(1, width)) for i in keep}
+    spare = width - sum(widths.values()) - gap * max(0, len(keep) - 1)
+    for i in sorted(keep, key=lambda i: (-columns[i].priority, i)):
+        grow = min(max(0, nat[i] - widths[i]), max(0, spare))
+        widths[i] += grow
+        spare -= grow
+    return [(i, widths[i]) for i in keep]
+
+
+def table(
+    canvas: Canvas,
+    columns: Sequence[Column],
+    rows: Sequence[Sequence["str | Cell"]],
+    *,
+    header: bool = True,
+    fg: int = C_TEXT,
+    header_fg: int = C_DIM,
+    gap: int = 2,
+    more_label: str = "+{n} more",
+) -> int:
+    """Draw a table; drops low-priority columns when narrow. Returns lines used."""
+    if canvas.w <= 0 or canvas.h <= 0 or not columns:
+        return 0
+    plan = plan_columns(columns, rows, canvas.w, gap)
+    y = 0
+    if header and canvas.h > 1:
+        x = 0
+        for i, w in plan:
+            canvas.text_ellipsis(x, 0, _align(columns[i].title, w, columns[i].align), w, header_fg, bold=True)
+            x += w + gap
+        y = 1
+    room = canvas.h - y
+    shown = rows
+    overflow = 0
+    if len(rows) > room:
+        keep_n = max(0, room - 1) if room >= 2 else room
+        overflow = len(rows) - keep_n if room >= 2 else 0
+        shown = rows[:keep_n]
+    for r in shown:
+        x = 0
+        for i, w in plan:
+            cell = r[i] if i < len(r) else ""
+            text = _txt(cell)
+            cfg = fg
+            bold = False
+            if isinstance(cell, Cell):
+                cfg = fg if cell.fg is None else cell.fg
+                bold = cell.bold
+            if len(text) > w:
+                text = text[: max(0, w - 1)] + canvas.glyphs.ellipsis
+            canvas.text(x, y, _align(text, w, columns[i].align), cfg, bold=bold, max_w=w)
+            x += w + gap
+        y += 1
+    if overflow and y < canvas.h:
+        canvas.text_ellipsis(0, y, more_label.format(n=overflow), canvas.w, C_DIM)
+        y += 1
+    return y
+
+
+def kv(
+    canvas: Canvas,
+    pairs: Sequence[tuple[str, "str | Cell"]],
+    *,
+    key_width: int | None = None,
+    key_fg: int = C_DIM,
+    fg: int = C_TEXT,
+    gap: int = 2,
+) -> int:
+    """Draw ``key  value`` lines. Returns lines used."""
+    if canvas.w <= 0 or canvas.h <= 0:
+        return 0
+    kw = key_width if key_width is not None else max((len(k) for k, _ in pairs), default=0)
+    kw = min(kw, max(1, canvas.w // 2))
+    n = 0
+    for k, v in pairs[: canvas.h]:
+        canvas.text_ellipsis(0, n, k, kw, key_fg)
+        vx = kw + gap
+        cfg, bold = fg, False
+        if isinstance(v, Cell):
+            cfg = fg if v.fg is None else v.fg
+            bold = v.bold
+        if vx < canvas.w:
+            canvas.text_ellipsis(vx, n, _txt(v), canvas.w - vx, cfg, bold=bold)
+        n += 1
+    return n
+
+
+def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GREEN, bg: int = C_BLACK) -> None:
+    """Horizontal bar ``w`` cells wide filled to ``fraction`` (0..1)."""
+    if w <= 0:
+        return
+    f = 0.0 if fraction != fraction else min(1.0, max(0.0, fraction))  # NaN-safe
+    filled = int(round(f * w))
+    full = canvas.glyphs.shades[-1]
+    empty = canvas.glyphs.shades[1] if len(canvas.glyphs.shades) > 1 else "."
+    for i in range(w):
+        if i < filled:
+            canvas.put(x + i, y, full, fg, bg)
+        else:
+            canvas.put(x + i, y, empty, C_DIM, bg)
+
+
+class SparkBuffer:
+    """Fixed-size ring buffer of samples for ``spark``."""
+
+    def __init__(self, maxlen: int = 30) -> None:
+        self._d: deque[float] = deque(maxlen=maxlen)
+
+    def append(self, v: float) -> None:
+        self._d.append(float(v))
+
+    def extend(self, vs: Iterable[float]) -> None:
+        for v in vs:
+            self.append(v)
+
+    def values(self) -> list[float]:
+        return list(self._d)
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+
+def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = C_CYAN) -> None:
+    """Sparkline of the last ``w`` values scaled to their own min..max, using the
+    canvas glyph set's ``spark`` levels (ASCII fallback comes from the profile)."""
+    if w <= 0 or not values:
+        return
+    vals = [v for v in values[-w:]]
+    levels = canvas.glyphs.spark
+    lo, hi = min(vals), max(vals)
+    n = len(levels)
+    for i, v in enumerate(vals):
+        idx = 0 if hi <= lo else int((v - lo) / (hi - lo) * (n - 1) + 0.5)
+        canvas.put(x + i, y, levels[min(n - 1, max(0, idx))], fg)
+
+
+# ---- problems box -------------------------------------------------------------
+
+_PROBLEM_COLUMNS = (
+    Column("SEV", 4, 10),
+    Column("SOURCE", 6, 5, max_width=14),
+    Column("OBJECT", 8, 9),
+    Column("AGE", 3, 7, "r"),
+    Column("DETAIL", 10, 3),
+)
+
+
+def draw_problems(
+    canvas: Canvas,
+    problems: Sequence[Problem],
+    now: float,
+    resolved: Sequence[tuple[str, str, float]] = (),
+) -> int:
+    """PROBLEMS list: unacked first, then acked (dim), then resolved
+    ``(source, title, resolved_at)`` entries. Returns lines used."""
+    unacked = [p for p in problems if not p.acked]
+    acked = [p for p in problems if p.acked]
+    rows: list[list["str | Cell"]] = []
+    for p in unacked:
+        col = SEV_COLOR.get(p.severity, C_TEXT)
+        rows.append(
+            [
+                Cell(SEV_WORD[p.severity], col, True),
+                p.source_id,
+                Cell(p.title, C_WHITE if p.severity is Severity.CRIT else None),
+                fmt_age(now - p.since),
+                p.detail,
+            ]
+        )
+    for p in acked:
+        rows.append(
+            [
+                Cell(SEV_WORD[p.severity].lower(), C_DIM),
+                Cell(p.source_id, C_DIM),
+                Cell(p.title, C_DIM),
+                Cell(fmt_age(now - p.since) + " ack", C_DIM),
+                Cell(p.detail, C_DIM),
+            ]
+        )
+    for src, title, at in resolved:
+        rows.append([Cell("ok", C_GREEN), Cell(src, C_DIM), Cell(title, C_DIM), Cell(fmt_age(now - at), C_DIM), Cell("resolved", C_DIM)])
+    if not rows:
+        canvas.text_ellipsis(0, 0, "all clear", canvas.w, C_GREEN, bold=True)
+        return 1
+    cols = list(_PROBLEM_COLUMNS)
+    # AGE column wide enough for the " ack" suffix when something is acked
+    if acked:
+        cols[3] = Column("AGE", 7, 7, "r")
+    return table(canvas, cols, rows)
+
+
+# ---- header / footer ----------------------------------------------------------
+
+
+def _tz(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return ZoneInfo("UTC")
+
+
+def format_clock(now: float, timezone: str) -> tuple[str, str]:
+    """(date, time) strings in ``timezone``: 'Wed 2026-12-16', '14:32:07'."""
+    from datetime import datetime
+
+    dt = datetime.fromtimestamp(now, _tz(timezone))
+    return dt.strftime("%a %Y-%m-%d"), dt.strftime("%H:%M:%S")
+
+
+def format_hhmm(epoch: float, timezone: str) -> str:
+    from datetime import datetime
+
+    return datetime.fromtimestamp(epoch, _tz(timezone)).strftime("%H:%M")
+
+
+def _ok_count(store: Store) -> int:
+    return sum(1 for sid in store.source_ids() for it in store.view(sid).items if it.severity <= Severity.INFO)
+
+
+FLASH_MARK = " ALERT "  # footer marker while the screen flashes
+
+
+def _strip(canvas: Canvas, flash_phase: int | None) -> tuple[int, int, bool]:
+    """(fg, bg, bold) for a header/footer strip. The strip itself stays steady
+    while flashing (only the counters and a footer marker flash: inverting
+    whole rows costs too many bytes per phase at 240 columns)."""
+    return C_GREY, C_BLACK, False
+
+
+def draw_header(
+    canvas: Canvas, store: Store, info: HeaderInfo, flash_phase: int | None = None
+) -> None:
+    """One-row header: name+page left, date/clock centre, counters right."""
+    w = canvas.w
+    fg, bg, bold = _strip(canvas, flash_phase)
+    canvas.fill(0, 0, w, 1, " ", fg, bg, bold)
+    c = store.counts()
+    left = f" TTYWALL  page {info.page_index + 1}/{info.page_count} {info.page_name.upper()}"
+    date, clock = format_clock(info.now, info.timezone)
+    mid = f"{date}   {clock}"
+    right_full = f"CRIT {c['crit']}   WARN {c['warn']}   UNKNOWN {c['unknown']}   ACKED {c['acked']}   OK {_ok_count(store)} "
+    right_mid = f"CRIT {c['crit']}  WARN {c['warn']}  UNK {c['unknown']}  ACK {c['acked']} "
+    right_min = f"C{c['crit']} W{c['warn']} U{c['unknown']} A{c['acked']} "
+    # pick the richest counters that still leave room for the clock; the
+    # clock (with date when there is room) is centred when it fits, else
+    # squeezed between page name and counters.
+    right, mid_text, mid_x = right_min, "", 0
+    for cand in (right_full, right_mid, right_min):
+        rx0 = w - len(cand)
+        for txt in (mid, clock):
+            x0 = (w - len(txt)) // 2
+            if x0 < len(left) + 2 or x0 + len(txt) + 2 > rx0:
+                x0 = len(left) + 2 + max(0, (rx0 - len(left) - 4 - len(txt)) // 2)
+            if x0 >= len(left) + 2 and x0 + len(txt) + 2 <= rx0:
+                right, mid_text, mid_x = cand, txt, x0
+                break
+        if mid_text:
+            break
+    rx = w - len(right)
+    canvas.text_ellipsis(0, 0, left, max(0, rx - 1), fg, bg, True)
+    if mid_text:
+        canvas.text(mid_x, 0, mid_text, fg, bg, bold)
+    if rx >= 0:
+        if flash_phase is None:
+            canvas.text(rx, 0, right, C_RED if c["crit"] else C_GREY, bg, bold or bool(c["crit"]))
+        else:
+            ff, fb, fbold = flash_colors(flash_phase)
+            canvas.text(rx, 0, right, ff, fb, fbold)
+
+
+def draw_footer(
+    canvas: Canvas, store: Store, info: HeaderInfo, cols: int, rows: int, flash_phase: int | None = None
+) -> None:
+    """One-row footer: display id/size, connection age, screen/flash/mute, freshness."""
+    w = canvas.w
+    fg, bg, bold = _strip(canvas, flash_phase)
+    canvas.fill(0, 0, w, 1, " ", fg, bg, bold)
+    parts = [f" display {info.display_id} ({cols}x{rows})"]
+    if info.connected_since is not None:
+        parts.append("connected " + fmt_long_age(info.now - info.connected_since))
+    parts.append("screen on" if info.screen_on else "screen OFF")
+    if info.rotating:
+        parts.append("rotating")
+    parts.append("flash on" if store.flashing_enabled else "flash off")
+    until = store.muted_until
+    if store.is_muted and until:
+        parts.append("MUTED until " + format_hhmm(until, info.timezone))
+    ids = store.source_ids()
+    fresh = sum(1 for s in ids if store.view(s).status.state is SourceState.FRESH)
+    parts.append(f"sources {fresh}/{len(ids)} fresh")
+    x0 = 0
+    if flash_phase is not None and w >= len(FLASH_MARK) + 10:
+        ff, fb, fbold = flash_colors(flash_phase)
+        x0 = canvas.text(0, 0, FLASH_MARK, ff, fb, fbold)
+    text = "   ".join(parts)
+    while len(text) > w - x0 - 1 and len(parts) > 2:
+        # drop the least important middle part first
+        parts.pop(1)
+        text = "   ".join(parts)
+    canvas.text_ellipsis(x0, 0, text, w - x0, fg, bg, bold)
+
+
+def state_label(problems: Sequence[Problem], view: SourceView) -> tuple[str, int]:
+    """(title-right text, colour) describing a source's state."""
+    st = view.status
+    if st.state is SourceState.AUTH_FAILED:
+        return "AUTH FAILED", C_RED
+    if st.state is SourceState.FAILED:
+        return "FAILED", C_RED
+    if st.state is SourceState.STALE:
+        if st.last_ok is None:
+            return "NO DATA", C_AMBER
+        return f"STALE {max(1, int((view.now - st.last_ok) // 60))} min", C_AMBER
+    unacked = [p for p in problems if not p.acked]
+    if unacked:
+        n_crit = sum(1 for p in unacked if p.severity is Severity.CRIT)
+        n_unk = sum(1 for p in unacked if p.severity is Severity.UNKNOWN)
+        n_warn = len(unacked) - n_crit - n_unk
+        if n_crit:
+            return f"{n_crit} crit", C_RED
+        if n_unk and not n_warn:
+            return f"{n_unk} unknown", C_AMBER
+        return f"{n_warn + n_unk} warn", C_AMBER
+    if problems:
+        return "ack", C_RED
+    return "ok", C_GREEN

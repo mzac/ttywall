@@ -1,0 +1,291 @@
+"""Runs one task per plugin instance with restart/back-off and stale sweeping."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Any, Callable, Mapping, Sequence
+
+import jsonschema
+
+from ttywall.config import ConfigError, PluginConfig, get_secret, parse_duration
+from ttywall.control.metrics import Metrics
+from ttywall.core.rules import RuleSet
+from ttywall.core.state import Snapshot, SourceState, Store
+from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry
+
+log = logging.getLogger(__name__)
+
+BACKOFF_START = 1.0
+BACKOFF_MAX = 300.0
+AUTH_RETRY = 900.0  # 15 min: no fast retry, avoids lock-outs
+HEALTHY_AFTER = 60.0  # a run that published this long resets the back-off
+SWEEP_EVERY = 5.0
+MAX_ERROR_LEN = 200
+
+_URL_CRED = re.compile(r"(://)[^/\s:@]+(:[^/\s@]*)?@")
+_HEADER = re.compile(
+    r"(?i)\b(authorization|x-api-key|api[-_]?key|token|password|passwd|secret)\b(\s*[:=]\s*)(?:bearer\s+|basic\s+)?\S+"
+)
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
+_QUERY = re.compile(r"(?i)([?&](?:token|key|apikey|api_key|password|secret|access_token)=)[^&\s]+")
+
+
+def redact(text: str, secrets: Sequence[str] = ()) -> str:
+    """Strip anything that looks like a credential from an error message."""
+    for s in secrets:
+        if s and len(s) >= 4:
+            text = text.replace(s, "***")
+    text = _URL_CRED.sub(r"\1***@", text)
+    text = _QUERY.sub(r"\1***", text)
+    text = _HEADER.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+    text = _BEARER.sub(r"\1 ***", text)
+    return text[:MAX_ERROR_LEN]
+
+
+def _secret_values(plugin: Plugin, raw: Mapping[str, Any]) -> list[str]:
+    out: list[str] = []
+    for name in plugin.secrets:
+        try:
+            v = get_secret(raw, name)
+        except ConfigError:
+            continue
+        if v:
+            out.append(v)
+    return out
+
+
+class _Instance:
+    def __init__(self, cfg: PluginConfig, task: asyncio.Task) -> None:
+        self.cfg = cfg
+        self.task = task
+
+
+class Scheduler:
+    def __init__(
+        self,
+        store: Store,
+        registry: PluginRegistry,
+        rules: RuleSet,
+        metrics: Metrics | None = None,
+        http_factory: Callable[..., Any] | None = None,
+        sleep: Callable[[float], Any] = asyncio.sleep,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.store = store
+        self.registry = registry
+        self.rules = rules
+        self.metrics = metrics
+        self.http_factory = http_factory
+        self._sleep = sleep
+        self._clock = clock
+        self._instances: dict[str, _Instance] = {}
+        self._sweeper: asyncio.Task | None = None
+        if metrics is not None:
+            self._m_up = metrics.gauge("ttywall_source_up", "1 if the source is fresh", ["source"])
+            self._m_ok = metrics.gauge(
+                "ttywall_source_last_success_timestamp_seconds", "Last successful poll", ("source",)
+            )
+            self._m_err = metrics.counter(
+                "ttywall_plugin_errors_total", "plugin errors", ["source", "kind"]
+            )
+
+    # ---- lifecycle ---------------------------------------------------------------
+
+    def start(self, plugins: Sequence[PluginConfig]) -> None:
+        for cfg in plugins:
+            self._start_one(cfg)
+        if self._sweeper is None:
+            self._sweeper = asyncio.get_running_loop().create_task(self._sweep_loop(), name="sweeper")
+
+    async def stop(self) -> None:
+        tasks = [i.task for i in self._instances.values()]
+        if self._sweeper is not None:
+            tasks.append(self._sweeper)
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._instances.clear()
+        self._sweeper = None
+
+    async def reconfigure(self, plugins: Sequence[PluginConfig]) -> dict[str, list[str]]:
+        """Apply a new plugin list. Removed or retyped instances are cancelled
+        (and awaited) and their source is dropped from the store; changed ones
+        restart (their source, items and acks stay). Returns what changed:
+        ``{"removed": [...], "restarted": [...], "started": [...]}`` (a retyped
+        id appears in both "removed" and "started")."""
+        wanted = {c.id: c for c in plugins}
+        removed: list[str] = []
+        restarted: list[str] = []
+        stopping: list[asyncio.Task] = []
+        for sid in list(self._instances):
+            inst = self._instances[sid]
+            new = wanted.get(sid)
+            if new is None or inst.cfg.type != new.type:
+                removed.append(sid)
+            elif inst.cfg.raw != new.raw:
+                restarted.append(sid)
+            else:
+                continue
+            inst.task.cancel()
+            stopping.append(inst.task)
+            del self._instances[sid]
+        await asyncio.gather(*stopping, return_exceptions=True)
+        for sid in removed:
+            self.store.remove_source(sid)
+            self.rules.forget(sid)
+            if self.metrics is not None:
+                for m in (self._m_up, self._m_ok):
+                    m.remove(source=sid)
+        # store-only sources (e.g. a plugin that never started) that are gone
+        for sid in self.store.source_ids():
+            if sid not in wanted and sid not in removed:
+                self.store.remove_source(sid)
+                removed.append(sid)
+        started: list[str] = []
+        for sid, cfg in wanted.items():
+            if sid not in self._instances:
+                self._start_one(cfg)
+                if sid not in restarted:
+                    started.append(sid)
+        return {"removed": removed, "restarted": restarted, "started": started}
+
+    def instance_ids(self) -> list[str]:
+        return list(self._instances)
+
+    def _start_one(self, cfg: PluginConfig) -> None:
+        if cfg.id in self._instances:
+            return
+        task = asyncio.get_running_loop().create_task(self._run_instance(cfg), name=f"plugin:{cfg.id}")
+        self._instances[cfg.id] = _Instance(cfg, task)
+
+    # ---- helpers -------------------------------------------------------------------
+
+    def _count_error(self, sid: str, kind: str) -> None:
+        if self.metrics is not None:
+            self._m_err.inc(source=sid, kind=kind)
+
+    def _set_up(self, sid: str, up: bool) -> None:
+        if self.metrics is not None:
+            self._m_up.set(1.0 if up else 0.0, source=sid)
+
+    def _fail(self, sid: str, state: SourceState, msg: str, kind: str) -> None:
+        self.store.set_source_status(sid, state, last_error=msg)
+        self._count_error(sid, kind)
+        self._set_up(sid, False)
+
+    def promote_holds(self) -> None:
+        """Re-apply rules to items whose ``for:`` hold ran out (see
+        ``RuleSet.matured``) without counting it as a source update."""
+        for sid, items in self.rules.matured().items():
+            if sid not in self._instances:
+                continue
+            try:
+                out = self.rules.apply(sid, Snapshot(items=tuple(items), partial=True))
+            except Exception as e:  # noqa: BLE001
+                log.error("rules failed for %s: %s", sid, type(e).__name__)
+                continue
+            self.store.publish(sid, out, refresh=False)
+
+    async def _sweep_loop(self) -> None:
+        while True:
+            await self._sleep(SWEEP_EVERY)
+            self.promote_holds()
+            self.store.sweep_stale()
+            if self.metrics is not None:
+                for sid in self.store.source_ids():
+                    self._set_up(sid, self.store.view(sid).status.state is SourceState.FRESH)
+
+    # ---- per-instance task ---------------------------------------------------------
+
+    async def _run_instance(self, cfg: PluginConfig) -> None:
+        try:
+            await self._run_instance_inner(cfg)
+        finally:
+            close = getattr(self.http_factory, "close", None)
+            if close is not None:
+                try:
+                    await close(cfg.id)
+                except Exception:  # noqa: BLE001
+                    log.debug("closing http session of %s failed", cfg.id)
+
+    async def _run_instance_inner(self, cfg: PluginConfig) -> None:
+        sid = cfg.id
+        raw = cfg.raw
+        try:
+            plugin = self.registry.get(cfg.type)()
+            interval = (
+                parse_duration(raw["interval"]) if "interval" in raw else float(plugin.default_interval)
+            )
+            self.store.register_source(sid, interval, widgets=plugin.widgets)
+            jsonschema.validate(dict(raw), plugin.config_schema)
+        except asyncio.CancelledError:
+            raise
+        except jsonschema.ValidationError as e:
+            path = ".".join(str(p) for p in e.absolute_path) or "(entry)"
+            # the message may quote values: report the location and rule only
+            self._fail(sid, SourceState.FAILED, f"invalid config at {path} ({e.validator})", "config")
+            log.error("plugin %s: invalid config at %s (%s)", sid, path, e.validator)
+            return
+        except Exception as e:  # noqa: BLE001 unknown type, bad interval, ...
+            msg = redact(f"{type(e).__name__}: {e}")
+            self.store.register_source(sid, 30.0)
+            self._fail(sid, SourceState.FAILED, msg, "config")
+            log.error("plugin %s: cannot start: %s", sid, msg)
+            return
+
+        secrets = _secret_values(plugin, raw)
+        first_publish: list[float] = []  # mutable cell: time of first publish of this run
+
+        def publish(snap: Snapshot) -> None:
+            try:
+                out = self.rules.apply(sid, snap)
+            except Exception as e:  # noqa: BLE001 never lose data to a rules bug
+                log.error("rules failed for %s: %s", sid, type(e).__name__)
+                out = snap
+            self.store.publish(sid, out)
+            if not first_publish:
+                first_publish.append(self._clock())
+            self._set_up(sid, True)
+            if self.metrics is not None:
+                self._m_ok.set(self._clock(), source=sid)
+
+        def set_status(state: SourceState, error: str | None = None) -> None:
+            self.store.set_source_status(sid, state, last_error=redact(error, secrets) if error else None)
+
+        ctx = Context(
+            sid,
+            raw,
+            publish=publish,
+            set_status=set_status,
+            interval=interval,
+            http_factory=self.http_factory,
+        )
+        backoff = BACKOFF_START
+        while True:
+            first_publish.clear()
+            try:
+                await plugin.run(ctx)
+            except asyncio.CancelledError:
+                raise
+            except AuthError as e:
+                msg = redact(str(e) or "authentication failed", secrets)
+                self._fail(sid, SourceState.AUTH_FAILED, msg, "auth")
+                log.error("plugin %s: auth failed: %s (retry in %ds)", sid, msg, AUTH_RETRY)
+                await self._sleep(AUTH_RETRY)
+                continue
+            except Exception as e:  # noqa: BLE001
+                msg = f"{type(e).__name__}: {redact(str(e), secrets)}".rstrip(": ")
+                self._fail(sid, SourceState.FAILED, msg, "error")
+                log.warning("plugin %s failed: %s (retry in %ds)", sid, msg, backoff)  # no traceback: may hold secrets
+                if first_publish and self._clock() - first_publish[0] >= HEALTHY_AFTER:
+                    backoff = BACKOFF_START
+                await self._sleep(backoff)
+                backoff = min(backoff * 2, BACKOFF_MAX)
+                continue
+            # run() returned normally: restart after one interval
+            if first_publish:
+                backoff = BACKOFF_START
+            await self._sleep(interval)

@@ -1,7 +1,5 @@
 # Private design doc with Appendix A (owner network). Public copy: docs/architecture.md.
 /ARCHITECTURE.private.md
-# temporary symlink for in-flight build agents
-/ARCHITECTURE.md
 .venv/
 .dev/
 __pycache__/

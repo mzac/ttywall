@@ -1,0 +1,11 @@
+sshHostKey: {existingSecret: ttywall-ssh}
+secrets:
+  icinga: {existingSecret: ttywall-icinga}
+  mqtt: {existingSecret: ttywall-mqtt}
+persistence: {enabled: true}
+rbac:
+  extraResources:
+    - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
+serviceMonitor: {enabled: true}
+vmServiceScrape: {enabled: true}
+prometheusRule: {enabled: true}

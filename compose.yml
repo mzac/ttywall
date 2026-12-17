@@ -1,0 +1,37 @@
+# Local development stack: ttywall + a throwaway MQTT broker.
+#
+# One-time setup (keys and configs under .dev/, which is gitignored):
+#   scripts/dev.sh keys     # .dev/{view_key,desk1_key,ssh_host_key} + .dev/ttywall.yaml
+#
+# Then:  docker compose up --build    (or scripts/dev.sh up)
+# Connect (pty mode):  scripts/dev.sh view
+#   = ssh -tt -p 2222 -i .dev/view_key -o IdentitiesOnly=yes view@127.0.0.1
+services:
+  ttywall:
+    build: .
+    image: ttywall:dev
+    depends_on: [mosquitto]
+    ports:
+      - "127.0.0.1:2222:2222"
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./.dev/ttywall.yaml:/config/ttywall.yaml:ro
+      - ./.dev/ssh_host_key:/secrets/ssh/host_key:ro
+      - ttywall-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./deploy/dev/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+volumes:
+  ttywall-data:

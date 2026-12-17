@@ -1,0 +1,63 @@
+# ttywall example configuration (all names, hosts and addresses are placeholders).
+# Secrets are never written here: use *_file (a path) or *_env (a variable name).
+
+server:
+  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
+  http: {listen: "0.0.0.0:8080"}
+  timezone: America/New_York
+  theme: dark16
+  max_viewers: 8
+  state_file: /data/state.json      # acks and mutes survive a restart (needs a writable /data)
+
+displays:                           # one entry per viewer key; the key name is the display id
+  desk-1:
+    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXA desk-1"
+    pages: [overview, kubernetes]
+    rotate: 0                       # seconds; 0 = only on command
+  laptop:
+    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXB me@laptop"
+
+mqtt:
+  host: mqtt.example.com
+  port: 1883
+  username_file: /secrets/mqtt/username
+  password_file: /secrets/mqtt/password
+  discovery_prefix: homeassistant
+  instance: ttywall                 # topic root and device id stem
+
+problems:
+  ack_ttl: 24h
+  mute_default: 30m
+  flash: {crit: until_ack, warn: none}
+
+plugins:
+  - {id: k8s, type: kubernetes}                        # in-cluster ServiceAccount
+  - id: icinga
+    type: icinga
+    url: https://icinga.example.com:5665
+    username: ttywall
+    password_file: /secrets/icinga/password
+    ca_file: /secrets/icinga/ca.crt
+  - id: ha
+    type: homeassistant
+    url: wss://ha.example.com/api/websocket
+    token_file: /secrets/ha/token
+    label: ttywall
+    thresholds: {sensor.freezer_temperature: {crit_above: -12}}
+
+rules:
+  - {match: {source: k8s, key: "pod/ci/*"}, action: ignore}
+  - {match: {source: icinga, labels: {group: lab}}, cap: warn}
+
+pages:
+  overview:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: problems, at: [0, 0, 8, 12]}
+      - {widget: k8s.nodes, at: [8, 0, 4, 6]}
+      - {widget: icinga.summary, at: [8, 6, 4, 6]}
+  kubernetes:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: k8s.nodes, at: [0, 0, 12, 6]}
+      - {widget: problems, at: [0, 6, 12, 6]}

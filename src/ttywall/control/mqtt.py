@@ -1,0 +1,605 @@
+"""MQTT bridge: Home Assistant discovery, state publishing, commands.
+
+Pure functions (``discovery_messages``, ``state_messages``, ``parse_command``)
+build topics and payloads so tests need no broker; ``MqttBridge`` wires them to
+aiomqtt with a reconnect loop. See docs/architecture.md 5.1 and 5.2.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import ssl
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import aiomqtt
+
+from ttywall import __version__
+from ttywall.config import Config, ConfigError, get_secret, get_value
+from ttywall.control.controller import Controller, StoreController
+from ttywall.control.metrics import Metrics
+from ttywall.core.severity import Severity
+from ttywall.core.state import SourceState, Store
+
+log = logging.getLogger("ttywall.mqtt")
+
+PROJECT_URL = "https://github.com/mzac/ttywall"
+DEBOUNCE = 0.5
+POLL = 1.0
+BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
+MUTE_MIN, MUTE_MAX = 5, 480
+OFFLINE_TIMEOUT = 3.0  # seconds allowed for the shutdown 'offline' publishes
+
+Message = tuple[str, str, bool]  # topic, payload, retain (QoS decided by caller)
+
+
+def ident(s: str) -> str:
+    """Make ``s`` safe for MQTT discovery node/object ids and unique_ids."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", s)
+
+
+@dataclass(frozen=True)
+class Names:
+    instance: str
+    prefix: str
+
+    @classmethod
+    def of(cls, config: Config) -> Names:
+        m = config.mqtt or {}
+        return cls(str(m.get("instance", "ttywall")), str(m.get("discovery_prefix", "homeassistant")))
+
+    @property
+    def server_device(self) -> str:
+        return ident(self.instance)
+
+    def display_device(self, display: str) -> str:
+        return f"{self.server_device}_{ident(display)}"
+
+    @property
+    def availability(self) -> str:
+        return f"{self.instance}/availability"
+
+    @property
+    def state(self) -> str:
+        return f"{self.instance}/state"
+
+    def entity_state(self, entity: str) -> str:
+        return f"{self.instance}/{entity}/state"
+
+    def entity_set(self, entity: str) -> str:
+        return f"{self.instance}/{entity}/set"
+
+    def d_availability(self, d: str) -> str:
+        return f"{self.instance}/display/{d}/availability"
+
+    def d_state(self, d: str) -> str:
+        return f"{self.instance}/display/{d}/state"
+
+    def d_entity_state(self, d: str, entity: str) -> str:
+        return f"{self.instance}/display/{d}/{entity}/state"
+
+    def d_entity_set(self, d: str, entity: str) -> str:
+        return f"{self.instance}/display/{d}/{entity}/set"
+
+    @property
+    def ha_status(self) -> str:
+        return f"{self.prefix}/status"
+
+    def config_topic(self, component: str, device: str, obj: str) -> str:
+        return f"{self.prefix}/{component}/{device}/{device}_{obj}/config"
+
+
+# ---- discovery -------------------------------------------------------------------
+
+
+def _origin() -> dict[str, str]:
+    return {"name": "ttywall", "sw_version": __version__, "support_url": PROJECT_URL}
+
+
+def discovery_messages(config: Config, displays: list[str] | None = None) -> list[Message]:
+    """Retained discovery configs for the server device and every display."""
+    n = Names.of(config)
+    if displays is None:
+        displays = list(config.displays)
+    out: list[Message] = []
+    sdev = n.server_device
+    server_device = {"identifiers": [sdev], "name": n.instance, "manufacturer": "ttywall",
+                     "model": "ttywall server", "sw_version": __version__}
+
+    def add(component: str, device: str, dev_block: dict[str, Any], obj: str, name: str,
+            avail: list[dict[str, str]], **fields: Any) -> None:
+        payload: dict[str, Any] = {
+            "name": name,
+            "unique_id": f"{device}_{obj}",
+            "availability": avail,
+            "device": dev_block,
+            "origin": _origin(),
+            **fields,
+        }
+        if len(avail) > 1:
+            payload["availability_mode"] = "all"
+        out.append((n.config_topic(component, device, obj), json.dumps(payload, sort_keys=True), True))
+
+    sa = [{"topic": n.availability}]
+
+    def sensor(obj: str, name: str, key: str, **kw: Any) -> None:
+        add("sensor", sdev, server_device, obj, name, sa, state_topic=n.state,
+            value_template=f"{{{{ value_json.{key} }}}}", **kw)
+
+    sensor("problems", "Problems", "problems", icon="mdi:alert-circle-outline",
+           state_class="measurement",
+           json_attributes_topic=n.state,
+           json_attributes_template="{{ {'top': value_json.top} | tojson }}")
+    sensor("critical", "Critical problems", "critical", state_class="measurement", icon="mdi:alert-octagon")
+    sensor("warnings", "Warnings", "warnings", state_class="measurement", icon="mdi:alert")
+    sensor("acknowledged", "Acknowledged", "acknowledged", state_class="measurement", icon="mdi:check-circle-outline")
+    sensor("top_problem", "Top problem", "top_problem", icon="mdi:alert-decagram-outline")
+    sensor("stale_sources", "Stale sources", "stale_sources", state_class="measurement",
+           icon="mdi:timer-sand",
+           json_attributes_topic=n.state,
+           json_attributes_template="{{ {'names': value_json.stale_names} | tojson }}")
+    add("binary_sensor", sdev, server_device, "problem", "Problem", sa, state_topic=n.state,
+        value_template="{{ value_json.problem }}", payload_on="ON", payload_off="OFF", device_class="problem")
+    add("button", sdev, server_device, "ack_all", "Acknowledge all", sa,
+        command_topic=n.entity_set("ack_all"), payload_press="PRESS", icon="mdi:check-all")
+    add("switch", sdev, server_device, "mute", "Mute", sa, command_topic=n.entity_set("mute"),
+        state_topic=n.entity_state("mute"), payload_on="ON", payload_off="OFF", state_on="ON",
+        state_off="OFF", json_attributes_topic=n.state,
+        json_attributes_template="{{ {'until': value_json.muted_until} | tojson }}",
+        icon="mdi:bell-off")
+    add("number", sdev, server_device, "mute_minutes", "Mute minutes", sa,
+        command_topic=n.entity_set("mute_minutes"), state_topic=n.entity_state("mute_minutes"),
+        min=MUTE_MIN, max=MUTE_MAX, step=5, mode="box", unit_of_measurement="min", icon="mdi:timer-outline")
+    add("switch", sdev, server_device, "flashing", "Flashing", sa, command_topic=n.entity_set("flashing"),
+        state_topic=n.entity_state("flashing"), payload_on="ON", payload_off="OFF", icon="mdi:flash-alert")
+
+    for d in displays:
+        dev = n.display_device(d)
+        dev_block = {"identifiers": [dev], "name": f"{n.instance} {d}", "manufacturer": "ttywall",
+                     "model": "ttywall display", "via_device": sdev}
+        both = [{"topic": n.availability}, {"topic": n.d_availability(d)}]
+        add("binary_sensor", dev, dev_block, "connected", "Connected", sa, state_topic=n.d_state(d),
+            value_template="{{ value_json.connected }}", payload_on="ON", payload_off="OFF",
+            device_class="connectivity")
+        add("switch", dev, dev_block, "screen", "Screen", both, command_topic=n.d_entity_set(d, "screen"),
+            state_topic=n.d_entity_state(d, "screen"), payload_on="ON", payload_off="OFF", icon="mdi:monitor")
+        add("select", dev, dev_block, "page", "Page", both, command_topic=n.d_entity_set(d, "page"),
+            state_topic=n.d_entity_state(d, "page"), options=config.page_names_for(d), icon="mdi:book-open-page-variant")
+        add("button", dev, dev_block, "next_page", "Next page", both,
+            command_topic=n.d_entity_set(d, "next_page"), payload_press="PRESS", icon="mdi:page-next")
+        add("switch", dev, dev_block, "rotate", "Rotate pages", both,
+            command_topic=n.d_entity_set(d, "rotate"), state_topic=n.d_entity_state(d, "rotate"),
+            payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
+        add("button", dev, dev_block, "identify", "Identify", both,
+            command_topic=n.d_entity_set(d, "identify"), payload_press="PRESS", icon="mdi:identifier")
+        add("sensor", dev, dev_block, "size", "Size", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.size }}", entity_category="diagnostic")
+        add("sensor", dev, dev_block, "pi_temperature", "Pi temperature", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.temperature }}", device_class="temperature",
+            unit_of_measurement="°C", state_class="measurement", entity_category="diagnostic")
+        add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
+            device_class="problem", entity_category="diagnostic")
+    return out
+
+
+# ---- state -----------------------------------------------------------------------
+
+
+def _iso(ts: float | None) -> str | None:
+    return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+
+def _onoff(b: bool) -> str:
+    return "ON" if b else "OFF"
+
+
+def _status_screen(v: Any, store: Store, display: str) -> bool:
+    s = getattr(v, "status", None) or {}
+    val = s.get("screen")
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str) and val.lower() in ("on", "off"):
+        return val.lower() == "on"
+    if v is not None:
+        return bool(getattr(v, "screen_on", True))
+    return bool(store.display_state(display).get("screen", True))
+
+
+def _throttled_bits(th: Any) -> int | None:
+    """``throttled`` from an S frame: int raw bits (docs/wire.md), a numeric
+    string, or the older ``{"raw": "0x50005", ...}`` dict form."""
+    if isinstance(th, Mapping):
+        if "raw" in th:
+            return _throttled_bits(th["raw"])
+        if isinstance(th.get("under_voltage"), bool):
+            return 0x1 if th["under_voltage"] else 0
+        return None
+    if isinstance(th, str):
+        try:
+            return int(th, 0)
+        except ValueError:
+            return None
+    if isinstance(th, int) and not isinstance(th, bool):
+        return th
+    return None
+
+
+def _undervoltage(status: Mapping[str, Any]) -> bool:
+    """Under-voltage *now* (bit 0 of ``vcgencmd get_throttled``)."""
+    bits = _throttled_bits(status.get("throttled"))
+    if bits is not None:
+        return bool(bits & 0x1)
+    return bool(status.get("undervoltage", False))
+
+
+def _temperature(status: Mapping[str, Any]) -> float | None:
+    for key in ("temp_c", "temp", "temperature"):  # temp_c is the documented key
+        t = status.get(key)
+        if isinstance(t, (int, float)) and not isinstance(t, bool) and t == t:
+            return float(t)
+    return None
+
+
+def state_messages(config: Config, store: Store, registry: Any, mute_minutes: float) -> list[Message]:
+    """Current state for every topic (availability excluded). Retained flag set
+    for command-backed entities only."""
+    n = Names.of(config)
+    out: list[Message] = []
+    counts = store.counts()
+    problems = store.problems()
+    open_ = [p for p in problems if not p.acked]
+    top = open_[0] if open_ else None
+    stale = []
+    for sid in store.source_ids():
+        st = store.view(sid).status
+        if st.state is SourceState.FRESH:
+            continue
+        if st.last_ok is not None or st.state is not SourceState.STALE:
+            stale.append(sid)  # never-reported sources in startup grace are not stale
+    state = {
+        "problems": counts["unacked"],
+        "critical": counts["crit"],
+        "warnings": counts["warn"],
+        "acknowledged": counts["acked"],
+        "top_problem": f"{top.source_id}: {top.title}" if top else "none",
+        "problem": _onoff(bool(open_)),
+        "stale_sources": len(stale),
+        "stale_names": stale,
+        "muted_until": _iso(store.muted_until),
+        "top": [
+            {"severity": p.severity.label, "source": p.source_id, "title": p.title, "since": _iso(p.since)}
+            for p in open_[:10]
+        ],
+    }
+    out.append((n.state, json.dumps(state), False))
+    out.append((n.entity_state("mute"), _onoff(store.is_muted), True))
+    out.append((n.entity_state("mute_minutes"), f"{mute_minutes:g}", True))
+    out.append((n.entity_state("flashing"), _onoff(store.flashing_enabled), True))
+
+    for d in config.displays:
+        v = registry.get(d) if registry is not None else None
+        status = (getattr(v, "status", None) or {}) if v is not None else {}
+        ds = store.display_state(d)
+        pages = config.page_names_for(d)
+        page = getattr(v, "page", None) if v is not None else ds.get("page")
+        if page not in pages:
+            page = pages[0] if pages else ""
+        size = f"{v.cols}x{v.rows}" if v is not None else "unknown"
+        dstate = {
+            "connected": _onoff(v is not None),
+            "size": size,
+            "temperature": _temperature(status),
+            "undervoltage": _onoff(_undervoltage(status)),
+        }
+        out.append((n.d_availability(d), "online" if v is not None else "offline", True))
+        out.append((n.d_state(d), json.dumps(dstate), False))
+        out.append((n.d_entity_state(d, "screen"), _onoff(_status_screen(v, store, d)), True))
+        out.append((n.d_entity_state(d, "page"), page, True))
+        out.append((n.d_entity_state(d, "rotate"), _onoff(bool(getattr(v, "rotating", False))), True))
+    return out
+
+
+# ---- commands --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Command:
+    name: str  # screen, page, next_page, rotate, identify, ack_all, mute, mute_minutes, flashing
+    display: str | None
+    value: Any = None
+
+
+def _bool(payload: str) -> bool | None:
+    p = payload.strip().upper()
+    return True if p == "ON" else False if p == "OFF" else None
+
+
+def parse_command(config: Config, topic: str, payload: str) -> Command | None:
+    """Map a command topic + payload to a Command, or None if unknown/invalid."""
+    n = Names.of(config)
+    base = f"{n.instance}/"
+    if not topic.startswith(base) or not topic.endswith("/set"):
+        return None
+    parts = topic[len(base):-len("/set")].split("/")
+    display: str | None = None
+    if len(parts) == 3 and parts[0] == "display":
+        display = parts[1]
+        if display not in config.displays:
+            return None
+        entity = parts[2]
+        valid = {"screen", "page", "next_page", "rotate", "identify"}
+    elif len(parts) == 1:
+        entity = parts[0]
+        valid = {"ack_all", "mute", "mute_minutes", "flashing"}
+    else:
+        return None
+    if entity not in valid:
+        return None
+    p = payload.strip()
+    if entity in ("screen", "rotate", "mute", "flashing"):
+        b = _bool(p)
+        return None if b is None else Command(entity, display, b)
+    if entity in ("next_page", "identify", "ack_all"):
+        return Command(entity, display) if p.upper() == "PRESS" else None
+    if entity == "page":
+        return Command(entity, display, p) if p in config.page_names_for(display or "") else None
+    try:
+        m = float(p)
+    except ValueError:
+        return None
+    if not (MUTE_MIN <= m <= MUTE_MAX) or m != m:
+        return None
+    return Command("mute_minutes", None, m)
+
+
+# ---- client id and credentials -----------------------------------------------------
+
+
+def load_client_id(instance: str, data_dir: str | os.PathLike[str] | None) -> str:
+    """``ttywall-<instance>-<hex>``; the hex suffix persisted in ``data_dir`` when writable."""
+    suffix = None
+    f = Path(data_dir) / "mqtt_client_id" if data_dir else None
+    if f is not None:
+        try:
+            s = f.read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[0-9a-f]{8}", s):
+                suffix = s
+        except OSError:
+            pass
+    if suffix is None:
+        suffix = secrets.token_hex(4)
+        if f is not None:
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(suffix + "\n", encoding="utf-8")
+            except OSError as e:
+                log.warning("cannot persist mqtt client id: %s", e.strerror)
+    return f"ttywall-{instance}-{suffix}"
+
+
+def resolve_credentials(mqtt_cfg: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    return get_value(mqtt_cfg, "username"), get_secret(mqtt_cfg, "password")
+
+
+# ---- bridge ----------------------------------------------------------------------
+
+
+class MqttBridge:
+    def __init__(self, config: Config, store: Store, registry: Any = None,
+                 controller: Controller | None = None, metrics: Metrics | None = None) -> None:
+        if config.mqtt is None:
+            raise ConfigError("mqtt is not configured")
+        self.config = config
+        self.store = store
+        self.registry = registry
+        self.controller: Controller = controller or StoreController(store, registry)
+        self.names = Names.of(config)
+        self._connected = metrics.gauge("ttywall_mqtt_connected", "1 while connected to the broker") if metrics else None
+        self.mute_minutes = float(min(MUTE_MAX, max(MUTE_MIN, store.policy.mute_default / 60)))
+        data_dir = os.path.dirname(config.state_file) if config.state_file else None
+        self.client_id = load_client_id(self.names.instance, data_dir or None)
+        self._last: dict[str, str] = {}
+        self._client: aiomqtt.Client | None = None
+
+    # -- config reload --
+
+    def restart_needed(self, new: Config) -> bool:
+        """Broker, credentials, instance or discovery prefix changed: these
+        only apply on a process restart."""
+        return dict(self.config.mqtt or {}) != dict(new.mqtt or {})
+
+    async def reconfigure(self, config: Config) -> None:
+        """Apply reloaded displays and pages: re-publish discovery (select
+        options, new displays), remove discovery of displays that are gone,
+        and push fresh state. Connection settings stay (see restart_needed)."""
+        if config.mqtt is None:
+            return
+        old_displays = set(self.config.displays)
+        self.config = config
+        client = self._client
+        if client is None:
+            return  # the next session announces with the new config
+        gone = sorted(old_displays - set(config.displays))
+        try:
+            if gone:
+                server_only = {t for t, _, _ in discovery_messages(config, [])}
+                old = {t for t, _, _ in discovery_messages(config, gone)} - server_only
+                for topic in sorted(old):
+                    await client.publish(topic, b"", qos=1, retain=True)
+                for d in gone:
+                    await client.publish(self.names.d_availability(d), "offline", qos=1, retain=True)
+            await self._announce(client)
+        except aiomqtt.MqttError as e:
+            log.warning("mqtt: re-announce after reload failed: %s", e)
+
+    # -- command handling (sync, testable without a broker) --
+
+    def handle_message(self, topic: str, payload: bytes | str) -> bool:
+        if topic == self.names.ha_status:
+            return False  # handled by the run loop
+        text = payload.decode("utf-8", "replace") if isinstance(payload, bytes) else payload
+        cmd = parse_command(self.config, topic, text)
+        if cmd is None:
+            log.warning("ignoring mqtt message on %s (unknown topic or payload)", topic)
+            return False
+        c, d, v = self.controller, cmd.display, cmd.value
+        try:
+            if cmd.name == "screen":
+                c.set_screen(d, v)  # type: ignore[arg-type]
+            elif cmd.name == "page":
+                c.set_page(d, v)  # type: ignore[arg-type]
+            elif cmd.name == "next_page":
+                c.next_page(d)  # type: ignore[arg-type]
+            elif cmd.name == "rotate":
+                c.rotate(d, v)  # type: ignore[arg-type]
+            elif cmd.name == "identify":
+                c.identify(d)  # type: ignore[arg-type]
+            elif cmd.name == "ack_all":
+                c.ack_all()
+            elif cmd.name == "mute":
+                c.mute(self.mute_minutes) if v else c.unmute()
+            elif cmd.name == "mute_minutes":
+                self.mute_minutes = v
+            elif cmd.name == "flashing":
+                c.set_flashing(v)
+        except Exception:
+            log.exception("mqtt command %s failed", cmd.name)
+            return False
+        return True
+
+    # -- publishing --
+
+    async def _publish_state(self, client: aiomqtt.Client, force: bool = False) -> None:
+        if force:
+            self._last.clear()
+        for topic, payload, retain in state_messages(self.config, self.store, self.registry, self.mute_minutes):
+            if self._last.get(topic) == payload:
+                continue
+            self._last[topic] = payload
+            await client.publish(topic, payload, qos=1 if retain else 0, retain=retain)
+
+    async def _publish_discovery(self, client: aiomqtt.Client) -> None:
+        for topic, payload, retain in discovery_messages(self.config):
+            await client.publish(topic, payload, qos=1, retain=retain)
+
+    async def _announce(self, client: aiomqtt.Client) -> None:
+        await self._publish_discovery(client)
+        await self._publish_state(client, force=True)
+
+    async def _state_loop(self, client: aiomqtt.Client) -> None:
+        v = self.store.version
+        while True:
+            nv = await self.store.wait_changed(v, POLL)
+            if nv != v:
+                await asyncio.sleep(DEBOUNCE)
+                v = self.store.version
+            await self._publish_state(client)
+
+    async def _message_loop(self, client: aiomqtt.Client) -> None:
+        async for msg in client.messages:
+            topic = str(msg.topic)
+            payload = msg.payload if isinstance(msg.payload, (bytes, bytearray)) else str(msg.payload or "").encode()
+            if topic == self.names.ha_status:
+                if bytes(payload).decode("utf-8", "replace").strip().lower() == "online":
+                    log.info("home assistant is online: re-publishing discovery and state")
+                    await self._announce(client)
+                continue
+            self.handle_message(topic, bytes(payload))
+            await self._publish_state(client)
+
+    def _client_kwargs(self) -> dict[str, Any]:
+        m = self.config.mqtt or {}
+        user, pw = resolve_credentials(m)
+        kw: dict[str, Any] = {
+            "hostname": str(m["host"]),
+            "port": int(m.get("port", 8883 if m.get("tls") else 1883)),
+            "username": user,
+            "password": pw,
+            "identifier": self.client_id,
+            "clean_session": True,
+            "keepalive": 30,
+            "will": aiomqtt.Will(self.names.availability, "offline", qos=1, retain=True),
+        }
+        if m.get("tls"):
+            ctx = ssl.create_default_context(cafile=m.get("ca_file"))
+            kw["tls_context"] = ctx
+        return kw
+
+    def offline_messages(self) -> list[Message]:
+        """Retained 'offline' for the server and every display (clean shutdown:
+        a clean DISCONNECT does not fire the broker's last will)."""
+        n = self.names
+        return [(n.availability, "offline", True)] + [
+            (n.d_availability(d), "offline", True) for d in self.config.displays
+        ]
+
+    async def _publish_offline(self, client: aiomqtt.Client) -> None:
+        async def go() -> None:
+            for topic, payload, retain in self.offline_messages():
+                await client.publish(topic, payload, qos=1, retain=retain)
+
+        try:
+            await asyncio.wait_for(go(), OFFLINE_TIMEOUT)
+            log.info("mqtt: published offline availability")
+        except (aiomqtt.MqttError, asyncio.TimeoutError, OSError) as e:
+            log.warning("mqtt: could not publish offline availability: %s", e)
+
+    async def _session(self) -> None:
+        async with aiomqtt.Client(**self._client_kwargs()) as client:
+            self._client = client
+            self._last.clear()
+            if self._connected:
+                self._connected.set(1)
+            log.info("mqtt connected as %s", self.client_id)
+            n = self.names
+            await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1)])
+            await client.publish(n.availability, "online", qos=1, retain=True)
+            await self._announce(client)
+            tasks = [asyncio.create_task(self._message_loop(client)), asyncio.create_task(self._state_loop(client))]
+            cancelled = False
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+                for t in done:
+                    t.result()
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            finally:
+                for t in tasks:
+                    t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                if cancelled:
+                    # shutting down: say so before the clean DISCONNECT
+                    await self._publish_offline(client)
+                if self._connected:
+                    self._connected.set(0)
+                self._client = None
+
+    async def run(self) -> None:
+        backoff = BACKOFF_MIN
+        while True:
+            started = time.monotonic()
+            try:
+                await self._session()
+            except asyncio.CancelledError:
+                raise
+            except aiomqtt.MqttError as e:
+                log.warning("mqtt connection lost: %s", e)
+            except ConfigError as e:
+                log.error("mqtt configuration problem: %s", e)
+            except Exception:
+                log.exception("mqtt bridge error")
+            if time.monotonic() - started > 30:
+                backoff = BACKOFF_MIN
+            await asyncio.sleep(backoff)
+            backoff = min(BACKOFF_MAX, backoff * 2)

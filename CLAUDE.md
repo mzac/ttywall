@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current state
 
-Repo: `github.com/mzac/ttywall` (branch `main`). The design is `docs/architecture.md` (public; sections 1-10 and 12 of the original). The full original,
+Repo: `github.com/mzac/ttywall` (branch `main`). PoC core (M1, M2 client side, container, MQTT) is built; source plugins beyond `clock`/`selftest` are not. The design is `docs/architecture.md` (public; sections 1-10 and 12 of the original). The full original,
 `ARCHITECTURE.private.md`, exists only on the owner's machine (git-ignored). If it's present, read its section 0
 ("Start here") before any work; it lists owner decisions D1-D13 that are **not to be reopened**,
 the PoC scope, the repo layout to create (0.6) and milestones M0-M5 with acceptance tests (0.7).
@@ -64,9 +64,17 @@ pipes received bytes to `/dev/tty1`.
   Pod Security `restricted`; ClusterRole read-only (CI must fail if any rule has `secrets`, `*` or a write verb);
   chart Secrets via `existingSecret` only (GitOps renderers can't `lookup`).
 
-## Planned commands (from the design; verify once they exist)
+## Commands
 
-- Run server locally: `python -m ttywall`, view with `ssh -p 2222 view@localhost` (M1).
-- Tests: unit tests + fake servers per plugin + golden frames in `tests/golden/` (a second test replays the
-  emitted ANSI through a terminal model to prove the differ).
-- Dependencies: pinned, hashed `requirements.txt` compiled from `requirements.in`.
+Dev environment: `.venv/` (create with `python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio`).
+`scripts/dev.sh` wraps the common tasks:
+
+- `scripts/dev.sh keys` once: throwaway SSH keys + gitignored configs under `.dev/` (tracked dev configs hold placeholder keys; never commit real ones).
+- `scripts/dev.sh test` = `.venv/bin/python -m pytest -q`. One test: `.venv/bin/python -m pytest -q tests/render/test_diff.py::test_name`.
+  MQTT integration test runs only with `TTYWALL_TEST_MQTT=host:port` set (e.g. the compose mosquitto). Helm test skips without `helm`.
+- `scripts/dev.sh run` (local server, 127.0.0.1:2222 SSH, :18080 HTTP), then `scripts/dev.sh view` to watch it (`q` quits, digits switch page, `a` acks).
+- `scripts/dev.sh docker-build` / `up` / `down` / `logs`: container + mosquitto via `compose.yml` (host HTTP port 18080; 8080 is taken on the dev host).
+- `scripts/ptycap.py` records an SSH session on a pty, reports bytes/s and replays the screen (`--replay linux --snap T`); `scripts/picheck.py` drives `pi/ttywall-tty` against compose (stop/pause recovery).
+- Golden frames live in `tests/golden/`; regenerate only on intended visual changes.
+
+Contracts between modules are in `docs/INTERFACES.md`; the SSH framed protocol in `docs/wire.md`.

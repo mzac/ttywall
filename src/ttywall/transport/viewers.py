@@ -1,0 +1,396 @@
+"""Viewer registry and the render loop.
+
+A ``Viewer`` is one attached terminal (an SSH pty session or a framed client).
+The registry owns the per-viewer page/screen state and one render task that
+re-renders every viewer when the store changes (coalesced to at most 10 passes
+per second) and at least once per second: the header clock shows seconds, so
+a 1 Hz pass is needed whatever flashes (the flash phase is ``int(now) % 2`` of
+the same pass; a separate flash clock would add nothing).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from ttywall.config import Config
+from ttywall.control.metrics import Metrics
+from ttywall.core.state import Store
+from ttywall.render.cells import Grid
+from ttywall.render.info import HeaderInfo
+from ttywall.render.term import TermProfile
+
+log = logging.getLogger(__name__)
+
+MIN_PASS_INTERVAL = 0.1  # at most 10 render passes per second
+FULL_REPAINT_EVERY = 300.0  # seconds
+IDENTIFY_SECONDS = 5.0
+
+
+@dataclass(eq=False)
+class Viewer:
+    display_id: str
+    cols: int
+    rows: int
+    profile: TermProfile
+    page: str
+    send: Callable[[bytes], None]
+    send_control: Callable[[dict], None] | None = None
+    last_grid: Grid | None = None
+    connected_since: float = 0.0
+    framed: bool = False
+    status: dict = field(default_factory=dict)
+    screen_on: bool = True
+    rotating: bool = False
+    close: Callable[[], None] | None = None
+    # private render bookkeeping
+    identify_until: float = 0.0
+    next_rotate: float = 0.0
+    next_full: float = 0.0
+    attached: bool = False
+
+
+def _default_render(*a: Any, **kw: Any) -> Grid:
+    from ttywall.render.layout import render_page
+
+    return render_page(*a, **kw)
+
+
+def _default_diff(prev: Grid | None, new: Grid, profile: TermProfile) -> bytes:
+    from ttywall.render.diff import diff
+
+    return diff(prev, new, profile)
+
+
+def _default_attach(profile: TermProfile) -> bytes:
+    from ttywall.render.diff import attach_sequence
+
+    return attach_sequence(profile)
+
+
+class ViewerRegistry:
+    """Implements ``control.controller.ViewerControl``."""
+
+    def __init__(
+        self,
+        store: Store,
+        config: Config,
+        metrics: Metrics | None = None,
+        clock: Callable[[], float] = time.time,
+        *,
+        render: Callable[..., Grid] | None = None,
+        differ: Callable[[Grid | None, Grid, TermProfile], bytes] | None = None,
+        attach: Callable[[TermProfile], bytes] | None = None,
+    ) -> None:
+        self.store = store
+        self.config = config
+        self.clock = clock
+        self.max_viewers = config.max_viewers
+        self.min_pass_interval = MIN_PASS_INTERVAL
+        self._render = render or _default_render
+        self._diff = differ or _default_diff
+        self._attach = attach or _default_attach
+        self._viewers: dict[str, Viewer] = {}
+        self._wake = asyncio.Event()
+        self.passes = 0  # number of completed render passes (for tests)
+        m = metrics or Metrics()
+        self.metrics = m
+        self._m_viewers = m.gauge("ttywall_viewers", "Attached viewers")
+        self._m_render = m.histogram("ttywall_render_seconds", "Render pass duration")
+        self._m_bytes = m.counter("ttywall_tx_bytes_total", "Bytes sent to viewers", ["display"])
+        self._m_full = m.counter("ttywall_full_repaints_total", "Full repaints", ["display"])
+        self._m_conn = m.gauge("ttywall_display_connected", "Display has a live session", ["display"])
+        self._m_screen = m.gauge("ttywall_display_screen_on", "Display screen state", ["display"])
+        self.last_pass_at: float | None = None  # monotonic time of the last render pass
+        self._init_display_metrics()
+
+    def _init_display_metrics(self) -> None:
+        """Every configured display gets a ``ttywall_display_connected`` series
+        (0 until it connects) so a display that never connects still alerts."""
+        for d in self.config.displays:
+            if d not in self._viewers:
+                self._m_conn.set(0, display=d)
+
+    def reconfigure(self, config: Config) -> list[str]:
+        """Swap in a reloaded config. Viewers whose display was removed are
+        closed; viewers whose page vanished move to the display's first page.
+        Returns the ids of displays that changed page or were closed."""
+        self.config = config
+        self.max_viewers = config.max_viewers
+        touched: list[str] = []
+        for v in list(self._viewers.values()):
+            if v.display_id not in config.displays:
+                self.remove(v)
+                self._m_conn.remove(display=v.display_id)
+                touched.append(v.display_id)
+                if v.close:
+                    try:
+                        v.close()
+                    except Exception:
+                        log.exception("closing viewer of removed display failed")
+                continue
+            if v.page not in self.pages_for(v.display_id):
+                self._set_page(v, self.initial_page(v.display_id))
+                touched.append(v.display_id)
+            v.last_grid = None  # page definitions may have changed: full repaint
+        self._init_display_metrics()
+        self._wake.set()
+        return touched
+
+    def render_stalled(self, max_age: float = 30.0) -> str | None:
+        """Liveness probe: a reason when the render loop has not run lately."""
+        if self.last_pass_at is None:
+            return None
+        age = time.monotonic() - self.last_pass_at
+        return f"render loop idle for {age:.0f} s" if age > max_age else None
+
+    # ---- registry ---------------------------------------------------------------------
+
+    def pages_for(self, display_id: str) -> list[str]:
+        return self.config.page_names_for(display_id)
+
+    def initial_page(self, display_id: str) -> str:
+        pages = self.pages_for(display_id)
+        want = self.store.display_state(display_id).get("page")
+        if want in pages:
+            return want
+        return pages[0] if pages else ""
+
+    def add(self, v: Viewer) -> bool:
+        old = self._viewers.get(v.display_id)
+        if old is None and len(self._viewers) >= self.max_viewers:
+            return False
+        now = self.clock()
+        if old is not None:
+            self._viewers.pop(v.display_id, None)
+            if old.close:
+                try:
+                    old.close()
+                except Exception:
+                    log.exception("closing replaced viewer failed")
+        self._viewers[v.display_id] = v
+        st = self.store.display_state(v.display_id)
+        pages = self.pages_for(v.display_id)
+        if v.page not in pages:
+            v.page = self.initial_page(v.display_id)
+        v.screen_on = bool(st.get("screen", True))
+        v.connected_since = v.connected_since or now
+        rot = self._rotate_interval(v.display_id)
+        v.rotating = rot > 0
+        v.next_rotate = now + rot
+        v.next_full = now + FULL_REPAINT_EVERY
+        v.last_grid = None
+        if v.send_control:
+            # screen state first: a client kept dark across a reconnect must not
+            # wake up for the attach bytes (docs/wire.md)
+            self._safe_control(v, {"screen": "on" if v.screen_on else "off"})
+        self._safe_send(v, self._attach(v.profile))
+        v.attached = True
+        self._m_viewers.set(len(self._viewers))
+        self._m_conn.set(1, display=v.display_id)
+        self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
+        self._wake.set()
+        return True
+
+    def remove(self, v: Viewer) -> None:
+        if self._viewers.get(v.display_id) is v:
+            del self._viewers[v.display_id]
+            self._m_viewers.set(len(self._viewers))
+            self._m_conn.set(0, display=v.display_id)
+
+    def get(self, display_id: str) -> Viewer | None:
+        return self._viewers.get(display_id)
+
+    def viewers(self) -> list[Viewer]:
+        return list(self._viewers.values())
+
+    def request_repaint(self, v: Viewer) -> None:
+        v.last_grid = None
+        self._m_full.inc(display=v.display_id)
+        self._wake.set()
+
+    def resize(self, v: Viewer, cols: int, rows: int) -> None:
+        if cols <= 0 or rows <= 0:
+            return
+        v.cols, v.rows = cols, rows
+        v.last_grid = None
+        self._wake.set()
+
+    def set_status(self, v: Viewer, status: dict) -> None:
+        v.status = dict(status)
+        self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
+
+    # ---- page control -------------------------------------------------------------------
+
+    def _rotate_interval(self, display_id: str) -> float:
+        d = self.config.displays.get(display_id)
+        return d.rotate if d else 0.0
+
+    def _set_page(self, v: Viewer, page: str) -> None:
+        if page != v.page:
+            v.page = page
+            v.last_grid = None
+            self.store.set_display_state(v.display_id, page=page)
+        v.next_rotate = self.clock() + self._rotate_interval(v.display_id)
+        self._wake.set()
+
+    def select_page_index(self, v: Viewer, index: int) -> bool:
+        """Select the ``index``-th (0-based) page of the display; False if out of range."""
+        pages = self.pages_for(v.display_id)
+        if 0 <= index < len(pages):
+            self._set_page(v, pages[index])
+            return True
+        return False
+
+    def next_page(self, v: Viewer) -> None:
+        pages = self.pages_for(v.display_id)
+        if not pages:
+            return
+        try:
+            i = pages.index(v.page)
+        except ValueError:
+            i = -1
+        self._set_page(v, pages[(i + 1) % len(pages)])
+
+    # ---- ViewerControl --------------------------------------------------------------------
+
+    def command_screen(self, display: str, on: bool) -> bool:
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        v.screen_on = on
+        self._m_screen.set(1 if on else 0, display=display)
+        if v.send_control:
+            self._safe_control(v, {"screen": "on" if on else "off"})
+        if on:
+            v.last_grid = None
+        self._wake.set()
+        return True
+
+    def command_page(self, display: str, page: str) -> bool:
+        v = self._viewers.get(display)
+        if v is None or page not in self.pages_for(display):
+            return False
+        self._set_page(v, page)
+        return True
+
+    def command_next_page(self, display: str) -> bool:
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        self.next_page(v)
+        return True
+
+    def command_rotate(self, display: str, on: bool) -> bool:
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        v.rotating = on
+        v.next_rotate = self.clock() + (self._rotate_interval(display) or 10.0)
+        self._wake.set()
+        return True
+
+    def command_identify(self, display: str) -> bool:
+        v = self._viewers.get(display)
+        if v is None:
+            return False
+        v.identify_until = self.clock() + IDENTIFY_SECONDS
+        if v.send_control:
+            self._safe_control(v, {"identify": True})
+        self._wake.set()
+        return True
+
+    # ---- rendering ------------------------------------------------------------------------
+
+    def _safe_send(self, v: Viewer, data: bytes) -> None:
+        if not data:
+            return
+        try:
+            v.send(data)
+            self._m_bytes.inc(len(data), display=v.display_id)
+        except Exception:
+            log.exception("send to viewer %s failed", v.display_id)
+
+    def _safe_control(self, v: Viewer, obj: dict) -> None:
+        try:
+            assert v.send_control is not None
+            v.send_control(obj)
+        except Exception:
+            log.exception("control send to viewer %s failed", v.display_id)
+
+    def _rotate_due(self, now: float) -> None:
+        for v in list(self._viewers.values()):
+            if v.rotating and now >= v.next_rotate:
+                self.next_page(v)
+
+    def render_pass(self) -> None:
+        """Render every viewer once (synchronous; ``run`` calls this)."""
+        t0 = time.perf_counter()
+        now = self.clock()
+        phase = int(now) % 2
+        self._rotate_due(now)
+        cache: dict[tuple, Grid] = {}
+        for v in list(self._viewers.values()):
+            if not v.screen_on and v.framed:
+                continue  # the client blanks its own screen; nothing to draw
+            try:
+                pages = self.pages_for(v.display_id)
+                try:
+                    idx = pages.index(v.page)
+                except ValueError:
+                    idx = 0
+                info = HeaderInfo(
+                    display_id=v.display_id,
+                    page_name=v.page,
+                    page_index=idx,
+                    page_count=len(pages),
+                    now=float(int(now)),
+                    timezone=self.config.timezone,
+                    connected_since=v.connected_since or None,
+                    screen_on=v.screen_on,
+                    rotating=v.rotating,
+                    identify=now < v.identify_until,
+                )
+                key = (v.page, v.cols, v.rows, v.profile.name, phase, info)
+                grid = cache.get(key)
+                if grid is None:
+                    grid = cache[key] = self._render(
+                        self.store, v.page, v.cols, v.rows, v.profile, phase, info
+                    )
+                if now >= v.next_full:
+                    v.last_grid = None
+                    v.next_full = now + FULL_REPAINT_EVERY
+                if v.last_grid is None:
+                    self._m_full.inc(display=v.display_id)
+                data = self._diff(v.last_grid, grid, v.profile)
+                if data:
+                    self._safe_send(v, data)
+                v.last_grid = grid
+            except Exception:
+                log.exception("render for viewer %s failed", v.display_id)
+        self._m_render.observe(time.perf_counter() - t0)
+        self.passes += 1
+        self.last_pass_at = time.monotonic()
+
+    async def run(self) -> None:
+        loop = asyncio.get_running_loop()
+        last = -1e9
+        while True:
+            gap = self.min_pass_interval - (loop.time() - last)
+            if gap > 0:
+                await asyncio.sleep(gap)
+            self._wake.clear()
+            version = self.store.version
+            last = loop.time()
+            self.render_pass()
+            wait_store = asyncio.ensure_future(self.store.wait_changed(version, None))
+            wait_wake = asyncio.ensure_future(self._wake.wait())
+            timeout = max(0.05, 1.0 - (self.clock() % 1.0) + 0.005)
+            try:
+                await asyncio.wait({wait_store, wait_wake}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in (wait_store, wait_wake):
+                    t.cancel()

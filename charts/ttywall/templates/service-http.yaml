@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ttywall.fullname" . }}-http
+  labels:
+    {{- include "ttywall.labels" . | nindent 4 }}
+  {{- with .Values.service.http.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.http.type }}
+  ports:
+    - {name: http, port: {{ .Values.service.http.port }}, targetPort: http, protocol: TCP}
+  selector:
+    {{- include "ttywall.selectorLabels" . | nindent 4 }}

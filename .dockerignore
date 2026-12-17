@@ -1,0 +1,16 @@
+.git
+.venv
+.dev
+.pytest_cache
+__pycache__
+*.egg-info
+ARCHITECTURE.md
+ARCHITECTURE.private.md
+CLAUDE.md
+tests
+charts
+pi
+deploy
+docs
+examples
+compose.yml

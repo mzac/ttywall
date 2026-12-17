@@ -1,0 +1,102 @@
+image:
+  repository: ghcr.io/example/ttywall   # set to wherever you publish the image
+  tag: ""                               # default: the chart appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The Deployment always has exactly one replica with strategy Recreate:
+# two copies would fight over the MQTT client id and the display session.
+
+# The ttywall configuration (becomes /config/ttywall.yaml). Never put secret
+# values here: use *_file paths under /secrets/<id>/ (see `secrets` below).
+# Set existingConfigMap to use your own ConfigMap (key: ttywall.yaml) instead.
+existingConfigMap: ""
+config:
+  server:
+    ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
+    http: {listen: "0.0.0.0:8080"}
+    state_file: /data/state.json
+  displays: {}
+  plugins: []
+  pages: {}
+
+# Secrets are created by hand (kubectl create secret generic ...), never by this chart.
+sshHostKey:
+  existingSecret: ""     # REQUIRED (rendering fails without it): Secret holding the SSH host key
+  key: host_key          # key name inside that Secret
+# Each entry mounts the Secret read-only (no subPath, so rotation works) at /secrets/<id>/.
+# Example: secrets: {icinga: {existingSecret: ttywall-icinga}, mqtt: {existingSecret: ttywall-mqtt}}
+secrets: {}
+
+persistence:
+  enabled: false         # off: /data is an emptyDir and acks/mutes are lost on pod restart
+  existingClaim: ""
+  storageClass: ""
+  size: 100Mi
+  accessModes: [ReadWriteOnce]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automount: true
+
+rbac:
+  create: true
+  # Extra read-only resources for enabled plugins, e.g. CRDs:
+  #   - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
+  # Only get/list/watch is ever granted; secrets and wildcards are rejected by the schema.
+  extraResources: []
+
+talos:
+  # Creates a talos.dev/v1alpha1 ServiceAccount (role os:reader). Talos then writes a Secret with the
+  # same name; reference it as secrets.talos.existingSecret to mount it.
+  serviceAccount:
+    create: false
+    name: ""
+    roles: ["os:reader"]
+
+service:
+  ssh:
+    type: LoadBalancer
+    port: 2222
+    annotations: {}
+    loadBalancerIP: ""
+    externalTrafficPolicy: ""
+  http:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []              # [{host: ttywall.example.com, path: /}]
+  tls: []
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+vmServiceScrape:
+  enabled: false
+  interval: 30s
+prometheusRule:
+  enabled: false
+  labels: {}
+
+resources:
+  requests: {cpu: 20m, memory: 128Mi}
+  limits: {memory: 256Mi}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+extraEnv: []

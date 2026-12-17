@@ -1,0 +1,222 @@
+"""Page layout: header, footer and boxes on a logical grid."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from ttywall.core.state import Problem, Store
+from ttywall.render import widgets as W
+from ttywall.render.cells import Canvas, Grid
+from ttywall.render.info import HeaderInfo
+from ttywall.render.term import TermProfile
+
+log = logging.getLogger(__name__)
+
+MIN_BOX_W = 12  # boxes mapped smaller than this (cells) are dropped on small screens
+MIN_BOX_H = 3
+
+
+@dataclass(frozen=True)
+class Box:
+    widget: str
+    x: int
+    y: int
+    w: int
+    h: int
+    title: str = ""
+    options: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Page:
+    name: str
+    grid_cols: int
+    grid_rows: int
+    boxes: tuple[Box, ...]
+    title: str = ""
+
+
+def parse_page(name: str, raw: Mapping[str, Any]) -> Page:
+    grid = raw.get("grid") or {}
+    gc = max(1, int(grid.get("cols", 12)))
+    gr = max(1, int(grid.get("rows", 12)))
+    boxes = []
+    for b in raw.get("boxes") or []:
+        at = list(b.get("at") or [0, 0, gc, gr])
+        at += [0] * (4 - len(at))
+        boxes.append(
+            Box(
+                widget=str(b.get("widget", "")),
+                x=int(at[0]),
+                y=int(at[1]),
+                w=int(at[2]),
+                h=int(at[3]),
+                title=str(b.get("title") or ""),
+                options=dict(b.get("options") or {}),
+            )
+        )
+    return Page(name, gc, gr, tuple(boxes), str(raw.get("title") or ""))
+
+
+def _edges(n: int, total: int) -> list[int]:
+    """n+1 integer edges splitting ``total`` cells; remainders spread evenly."""
+    return [i * total // n for i in range(n + 1)]
+
+
+def box_rects(page: Page, width: int, height: int) -> list[tuple[Box, int, int, int, int]]:
+    """Cell rectangles (x, y, w, h) per box; adjacent boxes tile exactly."""
+    ex = _edges(page.grid_cols, width)
+    ey = _edges(page.grid_rows, height)
+    out = []
+    for b in page.boxes:
+        x0 = min(max(b.x, 0), page.grid_cols)
+        y0 = min(max(b.y, 0), page.grid_rows)
+        x1 = min(max(b.x + b.w, x0), page.grid_cols)
+        y1 = min(max(b.y + b.h, y0), page.grid_rows)
+        out.append((b, ex[x0], ey[y0], ex[x1] - ex[x0], ey[y1] - ey[y0]))
+    return out
+
+
+def _draw_notice(canvas: Canvas, lines: list[str], fg: int = W.C_AMBER) -> None:
+    for i, ln in enumerate(lines[: canvas.h]):
+        canvas.text_ellipsis(0, i, ln, canvas.w, fg)
+
+
+def _draw_box(
+    store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int
+) -> None:
+    now = store.clock()
+    if box.widget == "problems":
+        probs = store.problems()
+        state = W.box_state(probs, store)
+        bs = W.border_style(state, phase)
+        n = len(probs)
+        crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
+        right = "all clear" if not n else (f"{n} open" if not crit else f"{crit} crit")
+        inner = canvas.box(
+            bs.style, box.title or "PROBLEMS", right, bs.fg, bs.bg, bs.bold, title_bold=True,
+            accent=bs.accent,
+        )
+        try:
+            W.draw_problems(inner, probs, now)
+        except Exception:
+            log.exception("problems widget failed")
+            _draw_notice(inner, ["problems: render error"], W.C_RED)
+        return
+
+    plugin_id, _, wname = box.widget.partition(".")
+    title = box.title or (box.widget.replace(".", " ") if wname else box.widget)
+    probs_src: list[Problem] = [p for p in store.problems() if p.source_id == plugin_id]
+    if plugin_id not in store.source_ids():
+        inner = canvas.box("dotted", title, "NO SOURCE", W.C_DIM, W.C_BLACK)
+        _draw_notice(inner, [f"unknown source '{plugin_id}'"])
+        return
+    view = store.view(plugin_id)
+    state = W.box_state(probs_src, store)
+    bs = W.border_style(state, phase)
+    label, label_fg = W.state_label(probs_src, view)
+    inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    factory = store.widget_factories(plugin_id).get(wname)
+    if factory is None:
+        _draw_notice(inner, [f"no widget '{wname}' in '{plugin_id}'"])
+        return
+    try:
+        factory(box.options).render(view, inner, profile)
+    except Exception as e:  # widgets are third-party code: never propagate
+        log.exception("widget %s failed", box.widget)
+        inner.fill()
+        _draw_notice(inner, ["widget error", f"{type(e).__name__}"], W.C_RED)
+
+
+# 3x5 block font for the identify screen.
+_FONT = {
+    "A": "010101111101101", "B": "110101110101110", "C": "011100100100011", "D": "110101101101110",
+    "E": "111100110100111", "F": "111100110100100", "G": "011100101101011", "H": "101101111101101",
+    "I": "111010010010111", "J": "001001001101010", "K": "101101110101101", "L": "100100100100111",
+    "M": "101111111101101", "N": "110101101101101", "O": "010101101101010", "P": "110101110100100",
+    "Q": "010101101110011", "R": "110101110101101", "S": "011100010001110", "T": "111010010010010",
+    "U": "101101101101111", "V": "101101101101010", "W": "101101111111101", "X": "101101010101101",
+    "Y": "101101010010010", "Z": "111001010100111",
+    "0": "111101101101111", "1": "010110010010111", "2": "110001010100111", "3": "110001010001110",
+    "4": "101101111001001", "5": "111100110001110", "6": "011100111101111", "7": "111001010010010",
+    "8": "111101111101111", "9": "111101111001110",
+    "-": "000000111000000", "_": "000000000000111", ".": "000000000000010", " ": "0" * 15,
+}  # fmt: skip
+
+
+def draw_big_text(canvas: Canvas, text: str, fg: int = W.C_WHITE) -> None:
+    """Centered block-letter text, scaled to fit; plain bold text if too small."""
+    text = text.upper()
+    n = len(text)
+    if n == 0:
+        return
+    full = canvas.glyphs.shades[-1]
+    best = 0
+    for sy in range(1, 8):
+        sx = sy * 2
+        if n * (3 * sx + sx) - sx <= canvas.w and 5 * sy <= canvas.h:
+            best = sy
+    if not best:
+        canvas.text_ellipsis(max(0, (canvas.w - n) // 2), canvas.h // 2, text, canvas.w, fg, bold=True)
+        return
+    sy, sx = best, best * 2
+    tw = n * 4 * sx - sx
+    x0, y0 = (canvas.w - tw) // 2, (canvas.h - 5 * sy) // 2
+    for ci, ch in enumerate(text):
+        bits = _FONT.get(ch, _FONT[" "])
+        for r in range(5):
+            for c in range(3):
+                if bits[r * 3 + c] == "1":
+                    canvas.fill(x0 + ci * 4 * sx + c * sx, y0 + r * sy, sx, sy, full, fg)
+
+
+def render_page(
+    store: Store,
+    page_name: str,
+    cols: int,
+    rows: int,
+    profile: TermProfile,
+    phase: int,
+    header_info: HeaderInfo,
+) -> Grid:
+    grid = Grid(cols, rows)
+    root = Canvas(grid, glyphs=profile.glyphs)
+    if cols <= 0 or rows <= 0:
+        return grid
+    flash = phase if store.screen_flash() else None
+    W.draw_header(root.sub(0, 0, cols, 1), store, header_info, flash)
+    if rows >= 2:
+        W.draw_footer(root.sub(0, rows - 1, cols, 1), store, header_info, cols, rows, flash)
+    area = root.sub(0, 1, cols, max(0, rows - 2))
+    if area.h <= 0:
+        return grid
+    if header_info.identify:
+        draw_big_text(area, header_info.display_id)
+        return grid
+    raw = store.pages.get(page_name)
+    if raw is None:
+        box = area.box("single", "UNKNOWN PAGE", "", W.C_AMBER)
+        _draw_notice(box, [f"page '{page_name}' is not configured"])
+        return grid
+    try:
+        page = parse_page(page_name, raw)
+    except Exception:
+        log.exception("bad page %s", page_name)
+        box = area.box("single", "BAD PAGE", "", W.C_RED)
+        _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
+        return grid
+    rects = box_rects(page, area.w, area.h)
+    fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= MIN_BOX_H]
+    has_problems = any(b.widget == "problems" for b in page.boxes)
+    if not fit or (has_problems and not any(r[0].widget == "problems" for r in fit)):
+        # terminal too small for this page: keep only the essential PROBLEMS box
+        prob = next((b for b in page.boxes if b.widget == "problems"), Box("problems", 0, 0, 1, 1))
+        fit = [(prob, 0, 0, area.w, area.h)]
+    for b, x, y, w, h in fit:
+        try:
+            _draw_box(store, area.sub(x, y, w, h), b, profile, phase)
+        except Exception:
+            log.exception("box %s failed", b.widget)
+    return grid

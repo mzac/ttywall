@@ -1,0 +1,52 @@
+# Development config for docker compose (template).
+# The public keys below are placeholders. `scripts/dev.sh keys` generates
+# throwaway keys under .dev/ (gitignored) and writes a copy of this file with
+# the real public keys to .dev/ttywall.yaml, which compose.yml mounts. This
+# tracked file is never rewritten. The container reads the host key from
+# /secrets/ssh/host_key (mounted from .dev/ssh_host_key).
+server:
+  ssh: {listen: "0.0.0.0:2222", host_key_file: /secrets/ssh/host_key}
+  http: {listen: "0.0.0.0:8080"}
+  timezone: UTC
+  state_file: /data/state.json
+
+displays:
+  view:
+    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME view"
+    pages: [overview, detail]
+  desk-1:
+    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACEMEREPLACEMEREPLACEMEREPLACEME desk-1"
+    pages: [overview, detail]
+
+mqtt:
+  host: mosquitto
+  port: 1883
+  instance: ttywall
+
+problems: {ack_ttl: 24h, mute_default: 30m, flash: {crit: until_ack, warn: none}}
+
+plugins:
+  - id: selftest
+    type: selftest
+    interval: 2s
+    loop: 3m
+    items:
+      - {key: demo/ok, title: Demo service, severity: ok, detail: all good}
+    events:
+      - {at: 8s, until: 150s, key: demo/disk, title: Demo disk, severity: crit, detail: volume 98% full}
+    flaps:
+      - {key: demo/flap, title: Demo flapper, severity: warn, period: 20s, detail: latency high}
+  - {id: clock, type: clock}
+
+pages:
+  overview:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: problems, at: [0, 0, 8, 12]}
+      - {widget: clock.clock, at: [8, 0, 4, 4]}
+      - {widget: selftest.summary, at: [8, 4, 4, 8]}
+  detail:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: selftest.items, at: [0, 0, 12, 8]}
+      - {widget: problems, at: [0, 8, 12, 4]}

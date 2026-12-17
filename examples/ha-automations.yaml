@@ -1,0 +1,77 @@
+# Home Assistant automations for ttywall (generic examples; adjust entity ids).
+# Entity ids follow the MQTT discovery names: switch.ttywall_<display>_screen etc.
+
+- alias: Desk display follows office presence
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.office_presence
+      to: "on"
+    - trigger: state
+      entity_id: binary_sensor.office_presence
+      to: "off"
+      for: "00:10:00"
+  actions:
+    - action: "switch.turn_{{ trigger.to_state.state }}"
+      target: {entity_id: switch.ttywall_desk_1_screen}
+
+- alias: Desk button, press acknowledges all problems
+  triggers:
+    - trigger: state
+      entity_id: event.desk_button_action     # replace with your button's entity
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.event_type == 'single' }}"
+  actions:
+    - action: button.press
+      target: {entity_id: button.ttywall_acknowledge_all}
+
+- alias: Desk button, double press shows the next page
+  triggers:
+    - trigger: state
+      entity_id: event.desk_button_action
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.event_type == 'double' }}"
+  actions:
+    - action: button.press
+      target: {entity_id: button.ttywall_desk_1_next_page}
+
+- alias: A critical problem wakes the screen even when nobody is in the office
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.ttywall_critical_problems
+      above: 0
+  actions:
+    - action: switch.turn_on
+      target: {entity_id: switch.ttywall_desk_1_screen}
+
+- alias: Desk light turns red while a problem is unacknowledged
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.ttywall_problem
+  actions:
+    - choose:
+        - conditions: "{{ trigger.to_state.state == 'on' }}"
+          sequence:
+            - action: light.turn_on
+              target: {entity_id: light.desk_lamp}
+              data: {rgb_color: [255, 0, 0], brightness: 255}
+      default:
+        - action: light.turn_off
+          target: {entity_id: light.desk_lamp}
+
+- alias: Quiet hours, screen off at night
+  triggers:
+    - trigger: time
+      at: "23:00:00"
+  actions:
+    - action: switch.turn_off
+      target: {entity_id: switch.ttywall_desk_1_screen}
+
+- alias: Quiet hours, screen on in the morning
+  triggers:
+    - trigger: time
+      at: "07:00:00"
+  actions:
+    - action: switch.turn_on
+      target: {entity_id: switch.ttywall_desk_1_screen}

@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import asyncio
+
+from tests.transport.conftest import fake_diff, fake_render, make_config
+from ttywall.core.state import Store
+from ttywall.render.term import XTERM
+from ttywall.transport.viewers import Viewer, ViewerRegistry
+
+
+def mk(keys, clock, **kw):
+    store = Store(clock=clock)
+    cfg = make_config(keys, **kw)
+    cfg.displays["d1"] = type(cfg.displays["d1"])("d1", cfg.displays["d1"].public_key, (), 10.0)
+    reg = ViewerRegistry(store, cfg, clock=clock, render=fake_render, differ=fake_diff, attach=lambda p: b"A")
+    return store, cfg, reg
+
+
+def viewer(did="d1", out=None, ctl=None):
+    out = out if out is not None else []
+    return Viewer(did, 40, 10, XTERM, "", out.append, ctl.append if ctl is not None else None), out
+
+
+def test_add_remove_max_replace(keys, clock):
+    store, cfg, reg = mk(keys, clock, max_viewers=1)
+    a, _ = viewer("d1")
+    closed = []
+    a.close = lambda: closed.append(1)
+    assert reg.add(a) and a.page == "p1"
+    b, _ = viewer("d2")
+    assert not reg.add(b)
+    a2, _ = viewer("d1")
+    assert reg.add(a2) and closed == [1] and reg.get("d1") is a2
+    reg.remove(a)  # stale: must not evict a2
+    assert reg.get("d1") is a2
+    reg.remove(a2)
+    reg.remove(a2)
+    assert reg.viewers() == []
+    assert reg.metrics.gauge("ttywall_viewers").value() == 0
+
+
+def test_pages_commands_and_persistence(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer()
+    assert out == [] and reg.add(v) and out == [b"A"]
+    assert reg.command_page("d1", "p3") and v.page == "p3"
+    assert store.display_state("d1")["page"] == "p3"
+    assert not reg.command_page("d1", "nope")
+    assert reg.command_next_page("d1") and v.page == "p1"
+    assert not reg.command_next_page("zzz") and not reg.command_screen("zzz", True)
+    v2, _ = viewer("d1")
+    reg.remove(v)
+    reg.add(v2)
+    assert v2.page == "p1"  # restored from the store
+    store.set_display_state("d1", page="p2")
+    v3, _ = viewer("d1")
+    reg.add(v3)
+    assert v3.page == "p2"
+
+
+def test_render_pass_diffs_and_repaints(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer()
+    reg.add(v)
+    reg.render_pass()
+    assert len(out) == 2 and out[1].startswith(b"[d1:p1")
+    reg.render_pass()
+    assert len(out) == 2  # unchanged, nothing sent
+    reg.resize(v, 50, 12)
+    reg.render_pass()
+    assert out[-1].endswith(b"50x12]")
+    n = len(out)
+    reg.request_repaint(v)
+    reg.render_pass()
+    assert len(out) == n + 1
+    clock.advance(301)
+    reg.render_pass()
+    assert len(out) == n + 2
+    assert reg.metrics.counter("ttywall_tx_bytes_total", labelnames=["display"]).value(display="d1") > 0
+
+
+def test_rotation_and_identify(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, _ = viewer()
+    reg.add(v)
+    assert v.rotating
+    clock.advance(11)
+    reg.render_pass()
+    assert v.page == "p2"
+    assert reg.command_rotate("d1", False) and not v.rotating
+    clock.advance(100)
+    reg.render_pass()
+    assert v.page == "p2"
+    ctl = []
+    v.send_control = ctl.append
+    assert reg.command_identify("d1") and ctl == [{"identify": True}]
+
+
+def test_screen_off_framed_skips_render(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    ctl = []
+    v, out = viewer(ctl=ctl)
+    v.framed = True
+    reg.add(v)
+    assert ctl == [{"screen": "on"}]  # sent on attach, before the attach bytes
+    reg.command_screen("d1", False)
+    assert ctl == [{"screen": "on"}, {"screen": "off"}]
+    reg.render_pass()
+    assert out == [b"A"]
+    reg.command_screen("d1", True)
+    reg.render_pass()
+    assert len(out) == 2
+
+
+def test_render_error_isolated(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    reg._render = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+    v, out = viewer()
+    reg.add(v)
+    reg.render_pass()
+    assert reg.passes == 1
+
+
+async def test_run_loop_wakes_on_store_change(keys, clock):
+    from ttywall.core.severity import Severity
+    from ttywall.core.state import Item, Snapshot
+
+    store, cfg, reg = mk(keys, clock)
+    reg.min_pass_interval = 0.01
+    v, out = viewer()
+    reg.add(v)
+    t = asyncio.ensure_future(reg.run())
+    await asyncio.sleep(0.1)
+    p = reg.passes
+    assert p >= 1
+    store.publish("s", Snapshot(items=[Item("k", "t", Severity.WARN)]))
+    await asyncio.sleep(0.1)
+    assert reg.passes > p
+    t.cancel()

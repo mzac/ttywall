@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ttywall"
+version = "0.1.0"
+description = "Text-mode wall/desk status dashboard served over SSH"
+requires-python = ">=3.13"
+license = { text = "MIT" }
+dependencies = [
+    "asyncssh",
+    "aiohttp",
+    "aiomqtt",
+    "PyYAML",
+    "jsonschema",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio"]
+
+[project.scripts]
+ttywall = "ttywall.app:main"
+
+[project.entry-points."ttywall.plugins"]
+clock = "ttywall.plugins.clock:ClockPlugin"
+selftest = "ttywall.plugins.selftest:SelfTestPlugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]

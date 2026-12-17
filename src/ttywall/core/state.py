@@ -1,0 +1,662 @@
+"""State store: items, facts, source freshness, problems, acknowledge, mute.
+
+The store is the single source of truth read by renderers, MQTT and HTTP.
+All methods are synchronous and cheap; call them from the event loop thread.
+Time comes from an injectable ``clock`` (epoch seconds, ``time.time`` by
+default) so tests can drive ack expiry, mute and flash decay.
+
+Problem keys: a problem is identified store-wide by ``Problem.key``, which is
+``"<source_id>|<item.key>"`` (synthetic source problems use the item key
+``"__source__"``). Pass ``Problem.key`` back to ``ack()``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+from typing import Any, Callable, Mapping
+
+from ttywall.core.severity import Severity, is_problem, worst
+
+log = logging.getLogger(__name__)
+
+SOURCE_ITEM_KEY = "__source__"
+
+
+def _freeze(m: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    return MappingProxyType(dict(m or {}))
+
+
+@dataclass(frozen=True)
+class Item:
+    key: str
+    title: str
+    severity: Severity = Severity.OK
+    detail: str = ""
+    since: float | None = None  # epoch; the store fills it when None
+    upstream_ack: bool = False
+    labels: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "labels", _freeze(self.labels))
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """What a plugin publishes.
+
+    ``partial=False`` replaces the plugin's whole item set and fact set.
+    ``partial=True`` merges: items by key, facts by key; keys in ``removed``
+    are deleted from the item set.
+    """
+
+    items: tuple[Item, ...] = ()
+    facts: Mapping[str, Any] = field(default_factory=dict)
+    partial: bool = False
+    removed: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "items", tuple(self.items))
+        object.__setattr__(self, "facts", _freeze(self.facts))
+        object.__setattr__(self, "removed", tuple(self.removed))
+
+
+class SourceState(str, enum.Enum):
+    FRESH = "fresh"
+    STALE = "stale"
+    FAILED = "failed"
+    AUTH_FAILED = "auth_failed"
+
+
+@dataclass(frozen=True)
+class SourceStatus:
+    state: SourceState = SourceState.STALE
+    last_ok: float | None = None
+    last_error: str | None = None
+    interval: float = 30.0
+    since: float = 0.0  # when `state` last changed (epoch)
+
+
+@dataclass(frozen=True)
+class SourceView:
+    """Read-only view of one source, handed to widgets."""
+
+    source_id: str
+    items: tuple[Item, ...]
+    facts: Mapping[str, Any]
+    status: SourceStatus
+    now: float
+
+    def item(self, key: str) -> Item | None:
+        for it in self.items:
+            if it.key == key:
+                return it
+        return None
+
+    @property
+    def problems(self) -> tuple[Item, ...]:
+        return tuple(i for i in self.items if is_problem(i.severity))
+
+    @property
+    def worst(self) -> Severity:
+        return worst(i.severity for i in self.items)
+
+    @property
+    def age(self) -> float | None:
+        """Seconds since the last successful update (None if never)."""
+        return None if self.status.last_ok is None else self.now - self.status.last_ok
+
+
+@dataclass(frozen=True)
+class Problem:
+    key: str  # store-wide unique id, see module docstring
+    source_id: str
+    item_key: str
+    title: str
+    severity: Severity
+    detail: str
+    since: float
+    acked: bool  # ttywall ack OR upstream_ack
+    synthetic: bool = False  # True for the stale/failed/auth_failed source problem
+
+
+@dataclass
+class FlashPolicy:
+    """Which severities flash. Modes: ``"until_ack"`` or ``"none"``."""
+
+    modes: dict[Severity, str] = field(
+        default_factory=lambda: {
+            Severity.CRIT: "until_ack",
+            Severity.WARN: "none",
+            Severity.UNKNOWN: "none",
+        }
+    )
+    flash_decay: float | None = None  # seconds; unacked flashing stops after this
+
+    def mode(self, severity: Severity) -> str:
+        return self.modes.get(severity, "none")
+
+
+@dataclass
+class ProblemsPolicy:
+    ack_ttl: float = 24 * 3600.0
+    mute_default: float = 30 * 60.0
+    mute_max: float | None = None  # a NEW crit breaks through a mute after this
+    flash: FlashPolicy = field(default_factory=FlashPolicy)
+    stale_factor: float = 3.0  # source is stale after stale_factor * interval
+    startup_grace: float = 30.0  # no synthetic problem for a never-seen source this long
+
+
+@dataclass
+class _Ack:
+    source_id: str
+    severity: int
+    at: float
+
+
+class Store:
+    def __init__(
+        self,
+        *,
+        path: str | os.PathLike[str] | None = None,
+        clock: Callable[[], float] = time.time,
+        policy: ProblemsPolicy | None = None,
+    ) -> None:
+        self.clock = clock
+        self.policy = policy or ProblemsPolicy()
+        self.path = os.fspath(path) if path else None
+        # Set by the app from config; read by render/layout.py.
+        self.pages: Mapping[str, Any] = {}
+        self._widgets: dict[str, Mapping[str, Callable[..., Any]]] = {}
+        self._items: dict[str, dict[str, Item]] = {}
+        self._facts: dict[str, dict[str, Any]] = {}
+        self._status: dict[str, SourceStatus] = {}
+        self._acks: dict[str, _Ack] = {}
+        self._muted_until: float | None = None
+        self._muted_at: float | None = None
+        self._flashing_enabled = True
+        self._display: dict[str, dict[str, Any]] = {}
+        self._version = 0
+        self._event = asyncio.Event()
+        if self.path:
+            self._load()
+
+    # ---- change notification -------------------------------------------------
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    def _bump(self) -> None:
+        self._version += 1
+        ev, self._event = self._event, asyncio.Event()
+        ev.set()
+
+    async def wait_changed(self, since_version: int, timeout: float | None = None) -> int:
+        """Return the current version once it differs from ``since_version``.
+
+        Returns immediately when the store already moved on; on ``timeout``
+        returns the (unchanged) current version.
+        """
+        if self._version == since_version:
+            try:
+                await asyncio.wait_for(self._event.wait(), timeout)
+            except asyncio.TimeoutError:
+                pass
+        return self._version
+
+    # ---- sources ---------------------------------------------------------------
+
+    def register_source(
+        self,
+        source_id: str,
+        interval: float = 30.0,
+        widgets: Mapping[str, Callable[..., Any]] | None = None,
+    ) -> None:
+        """Declare a source (scheduler does this at start). Idempotent; for an
+        existing source a new ``interval`` and ``widgets`` replace the old ones
+        (config reload)."""
+        if widgets is not None:
+            self._widgets[source_id] = dict(widgets)
+        st = self._status.get(source_id)
+        if st is None:
+            self._status[source_id] = SourceStatus(
+                state=SourceState.STALE, interval=interval, since=self.clock()
+            )
+            self._items.setdefault(source_id, {})
+            self._facts.setdefault(source_id, {})
+            self._bump()
+        elif st.interval != interval:
+            self._status[source_id] = replace(st, interval=interval)
+            self._bump()
+
+    def remove_source(self, source_id: str) -> bool:
+        """Forget a source entirely: items, facts, status, widgets and acks of
+        its problems (config reload removed or retyped the plugin)."""
+        known = source_id in self._status or source_id in self._items
+        self._items.pop(source_id, None)
+        self._facts.pop(source_id, None)
+        self._status.pop(source_id, None)
+        self._widgets.pop(source_id, None)
+        acks = [k for k, a in self._acks.items() if a.source_id == source_id]
+        for k in acks:
+            del self._acks[k]
+        if acks:
+            self._dirty_save()
+        if known or acks:
+            self._bump()
+        return known
+
+    def widget_factories(self, source_id: str) -> Mapping[str, Callable[..., Any]]:
+        return self._widgets.get(source_id, {})
+
+    def source_ids(self) -> list[str]:
+        return list(self._status)
+
+    def publish(self, source_id: str, snapshot: Snapshot, *, refresh: bool = True) -> None:
+        """Apply a snapshot. ``refresh=False`` changes items without counting as
+        a successful update (used to promote rule ``for:`` holds from the
+        scheduler; freshness must only come from the plugin)."""
+        now = self.clock()
+        if source_id not in self._status:
+            self.register_source(source_id)
+        old = self._items.get(source_id, {})
+        if snapshot.partial:
+            new = dict(old)
+            for k in snapshot.removed:
+                new.pop(k, None)
+            facts = dict(self._facts.get(source_id, {}))
+            facts.update(snapshot.facts)
+        else:
+            new = {}
+            facts = dict(snapshot.facts)
+        for it in snapshot.items:
+            prev = old.get(it.key)
+            if prev is not None and prev.severity == it.severity:
+                since = prev.since
+            else:
+                since = it.since if it.since is not None else now
+            new[it.key] = replace(it, since=since)
+        changed = new != old or facts != self._facts.get(source_id)
+        self._items[source_id] = new
+        self._facts[source_id] = facts
+        st = self._status[source_id]
+        was_state = st.state
+        if refresh:
+            self._status[source_id] = replace(
+                st,
+                state=SourceState.FRESH,
+                last_ok=now,
+                last_error=None,
+                since=now if was_state is not SourceState.FRESH else st.since,
+            )
+            if was_state is not SourceState.FRESH:
+                changed = True
+        self._expire(now)
+        if changed:
+            self._bump()
+
+    def set_source_status(
+        self,
+        source_id: str,
+        state: SourceState,
+        *,
+        last_error: str | None = None,
+        interval: float | None = None,
+    ) -> None:
+        """Record a source state change.
+
+        ``FRESH`` also refreshes ``last_ok``: a watch/stream plugin with nothing
+        new to publish calls ``ctx.set_status(FRESH)`` as a keepalive so the
+        stale sweep does not fire. Other states leave ``last_ok`` alone."""
+        now = self.clock()
+        if source_id not in self._status:
+            self.register_source(source_id, interval or 30.0)
+        st = self._status[source_id]
+        new = replace(
+            st,
+            state=state,
+            last_ok=now if state is SourceState.FRESH else st.last_ok,
+            last_error=last_error if state is not SourceState.FRESH else None,
+            interval=interval if interval is not None else st.interval,
+            since=now if state is not st.state else st.since,
+        )
+        if state is SourceState.FRESH and st.state is SourceState.FRESH and st.last_error == new.last_error \
+                and st.interval == new.interval:
+            self._status[source_id] = new  # keepalive only: no re-render needed
+            return
+        if new != st:
+            self._status[source_id] = new
+            self._bump()
+
+    def sweep_stale(self) -> None:
+        """Mark FRESH sources STALE when older than stale_factor * interval."""
+        now = self.clock()
+        for sid, st in list(self._status.items()):
+            if (
+                st.state is SourceState.FRESH
+                and st.last_ok is not None
+                and now - st.last_ok > self.policy.stale_factor * st.interval
+            ):
+                self.set_source_status(sid, SourceState.STALE, last_error=st.last_error)
+
+    def view(self, source_id: str) -> SourceView:
+        st = self._status.get(source_id) or SourceStatus(since=self.clock())
+        return SourceView(
+            source_id=source_id,
+            items=tuple(self._items.get(source_id, {}).values()),
+            facts=MappingProxyType(dict(self._facts.get(source_id, {}))),
+            status=st,
+            now=self.clock(),
+        )
+
+    # ---- problems ----------------------------------------------------------------
+
+    @staticmethod
+    def problem_key(source_id: str, item_key: str) -> str:
+        return f"{source_id}|{item_key}"
+
+    def _raw_problems(self) -> list[tuple[Problem, bool]]:
+        """(problem, ttywall-acked?) without expiring anything."""
+        now = self.clock()
+        out: list[Problem] = []
+        for sid, items in self._items.items():
+            for it in items.values():
+                if is_problem(it.severity):
+                    key = self.problem_key(sid, it.key)
+                    out.append(
+                        Problem(
+                            key=key,
+                            source_id=sid,
+                            item_key=it.key,
+                            title=it.title,
+                            severity=it.severity,
+                            detail=it.detail,
+                            since=it.since if it.since is not None else now,
+                            acked=False,
+                        )
+                    )
+        for sid, st in self._status.items():
+            if st.state is SourceState.FRESH:
+                continue
+            if (
+                st.last_ok is None
+                and st.last_error is None
+                and now - st.since < self.policy.startup_grace
+            ):
+                continue
+            label = {
+                SourceState.STALE: "STALE",
+                SourceState.FAILED: "FAILED",
+                SourceState.AUTH_FAILED: "AUTH FAILED",
+            }[st.state]
+            ref = st.last_ok if st.last_ok is not None else st.since
+            age = max(0, int(now - ref))
+            detail = f"{label} {_fmt_age(age)}"
+            if st.last_error:
+                detail += f": {st.last_error}"
+            out.append(
+                Problem(
+                    key=self.problem_key(sid, SOURCE_ITEM_KEY),
+                    source_id=sid,
+                    item_key=SOURCE_ITEM_KEY,
+                    title=sid,
+                    severity=Severity.UNKNOWN,
+                    detail=detail,
+                    since=st.since,
+                    acked=False,
+                    synthetic=True,
+                )
+            )
+        return [(p, False) for p in out]
+
+    def _expire(self, now: float) -> bool:
+        """Drop acks that resolved, were exceeded in severity or timed out."""
+        current = {p.key: p for p, _ in self._raw_problems()}
+        changed = False
+        for key, ack in list(self._acks.items()):
+            p = current.get(key)
+            drop = False
+            if now - ack.at >= self.policy.ack_ttl:
+                drop = True
+            elif p is not None:
+                drop = int(p.severity) > ack.severity
+            else:
+                # resolved, but only once the source has reported at least once
+                # (so acks loaded from disk survive until data arrives)
+                st = self._status.get(ack.source_id)
+                drop = st is not None and (st.last_ok is not None or st.last_error is not None)
+            if drop:
+                del self._acks[key]
+                changed = True
+        if self._muted_until is not None and now >= self._muted_until:
+            self._muted_until = self._muted_at = None
+            changed = True
+        if changed:
+            self._dirty_save()
+        return changed
+
+    def tick(self) -> bool:
+        """Expire time-based state (acks, mute) and stale sources.
+
+        Call about once a second. Bumps the version when something changed.
+        """
+        self.sweep_stale()
+        changed = self._expire(self.clock())
+        if changed:
+            self._bump()
+        return changed
+
+    def problems(self) -> list[Problem]:
+        """Open problems, worst first, unacked before acked, oldest first."""
+        now = self.clock()
+        self._expire(now)
+        out = []
+        for p, _ in self._raw_problems():
+            acked = p.key in self._acks
+            if not acked and p.severity >= Severity.WARN and not p.synthetic:
+                it = self._items[p.source_id].get(p.item_key)
+                acked = bool(it and it.upstream_ack)
+            out.append(replace(p, acked=acked))
+        out.sort(key=lambda p: (p.acked, -int(p.severity), p.since, p.key))
+        return out
+
+    def counts(self) -> dict[str, int]:
+        """Counters for headers/MQTT: crit, warn, unknown, acked, unacked, total."""
+        ps = self.problems()
+        c = {"crit": 0, "warn": 0, "unknown": 0}
+        for p in ps:
+            c[p.severity.label] += 1
+        acked = sum(1 for p in ps if p.acked)
+        return {**c, "acked": acked, "unacked": len(ps) - acked, "total": len(ps)}
+
+    # ---- acknowledge ---------------------------------------------------------------
+
+    def ack(self, key: str) -> bool:
+        """Acknowledge one open problem by ``Problem.key``. False if not open."""
+        for p in self.problems():
+            if p.key == key:
+                if not p.acked:
+                    self._acks[key] = _Ack(p.source_id, int(p.severity), self.clock())
+                    self._dirty_save()
+                    self._bump()
+                return True
+        return False
+
+    def ack_all(self) -> int:
+        """Acknowledge every open problem; returns how many were newly acked.
+
+        Problems already acknowledged (by ttywall or upstream, ``upstream_ack``)
+        are skipped: when an upstream ack or downtime ends the problem must
+        flash again instead of staying silenced by a ttywall ack."""
+        n = 0
+        now = self.clock()
+        for p in self.problems():
+            if not p.acked and p.key not in self._acks:
+                self._acks[p.key] = _Ack(p.source_id, int(p.severity), now)
+                n += 1
+        if n:
+            self._dirty_save()
+            self._bump()
+        return n
+
+    # ---- mute / flashing ---------------------------------------------------------
+
+    def mute(self, minutes: float | None = None) -> float:
+        """Mute flashing for ``minutes`` (policy default when None). Returns until."""
+        now = self.clock()
+        minutes = self.policy.mute_default / 60 if minutes is None else minutes
+        self._muted_at = now
+        self._muted_until = now + minutes * 60
+        self._dirty_save()
+        self._bump()
+        return self._muted_until
+
+    def unmute(self) -> None:
+        if self._muted_until is not None:
+            self._muted_until = self._muted_at = None
+            self._dirty_save()
+            self._bump()
+
+    @property
+    def muted_until(self) -> float | None:
+        if self._muted_until is not None and self.clock() >= self._muted_until:
+            return None
+        return self._muted_until
+
+    @property
+    def is_muted(self) -> bool:
+        return self.muted_until is not None
+
+    @property
+    def flashing_enabled(self) -> bool:
+        return self._flashing_enabled
+
+    def set_flashing_enabled(self, on: bool) -> None:
+        if on != self._flashing_enabled:
+            self._flashing_enabled = on
+            self._bump()
+
+    def is_flashing(self, problem: Problem) -> bool:
+        """Should this problem flash right now, per flash policy, ack and mute."""
+        if not self._flashing_enabled or problem.acked:
+            return False
+        pol = self.policy.flash
+        if pol.mode(problem.severity) != "until_ack":
+            return False
+        now = self.clock()
+        if pol.flash_decay is not None and now - problem.since >= pol.flash_decay:
+            return False
+        if self.is_muted:
+            mm = self.policy.mute_max
+            breaks = (
+                mm is not None
+                and problem.severity is Severity.CRIT
+                and self._muted_at is not None
+                and problem.since > self._muted_at
+                and now - problem.since >= mm
+            )
+            if not breaks:
+                return False
+        return True
+
+    def flashing_problems(self) -> list[Problem]:
+        return [p for p in self.problems() if self.is_flashing(p)]
+
+    def needs_flash_clock(self) -> bool:
+        return bool(self.flashing_problems())
+
+    def screen_flash(self) -> bool:
+        """True when the whole-screen border should flash (a flashing crit)."""
+        return any(p.severity is Severity.CRIT for p in self.flashing_problems())
+
+    # ---- per display state ---------------------------------------------------------
+
+    def set_display_state(
+        self, display_id: str, *, page: str | None = None, screen: bool | None = None
+    ) -> None:
+        d = self._display.setdefault(display_id, {})
+        before = dict(d)
+        if page is not None:
+            d["page"] = page
+        if screen is not None:
+            d["screen"] = bool(screen)
+        if d != before:
+            self._dirty_save()
+            self._bump()
+
+    def display_state(self, display_id: str) -> dict[str, Any]:
+        return dict(self._display.get(display_id, {}))
+
+    # ---- persistence -----------------------------------------------------------------
+
+    def _dirty_save(self) -> None:
+        if self.path:
+            try:
+                self.save()
+            except OSError as e:
+                log.warning("cannot save state to %s: %s", self.path, e)
+
+    def save(self) -> None:
+        """Atomically write acks, mute and display state to ``path``."""
+        if not self.path:
+            return
+        data = {
+            "version": 1,
+            "acks": {
+                k: {"source": a.source_id, "severity": a.severity, "at": a.at}
+                for k, a in self._acks.items()
+            },
+            "mute": (
+                {"until": self._muted_until, "at": self._muted_at}
+                if self._muted_until is not None
+                else None
+            ),
+            "displays": self._display,
+        }
+        tmp = f"{self.path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def _load(self) -> None:
+        assert self.path
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            for k, a in data.get("acks", {}).items():
+                self._acks[str(k)] = _Ack(str(a["source"]), int(a["severity"]), float(a["at"]))
+            m = data.get("mute")
+            if m and float(m["until"]) > self.clock():
+                self._muted_until = float(m["until"])
+                self._muted_at = float(m.get("at", self.clock()))
+            for did, d in data.get("displays", {}).items():
+                self._display[str(did)] = {
+                    k: v for k, v in d.items() if k in ("page", "screen")
+                }
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            # fail safe: a broken state file means everything flashes again
+            log.warning("ignoring unreadable state file %s: %s", self.path, e)
+            self._acks.clear()
+            self._muted_until = self._muted_at = None
+            self._display.clear()
+
+
+def _fmt_age(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    if seconds < 86400:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} d"

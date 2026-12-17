@@ -1,0 +1,32 @@
+[Unit]
+Description=ttywall display client on tty1
+After=systemd-user-sessions.service network-online.target console-setup.service
+Wants=network-online.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=notify
+User=ttywall
+Group=ttywall
+SupplementaryGroups=video tty
+ExecStart=/usr/local/bin/ttywall-tty --config /etc/ttywall/tty.conf
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=2
+WatchdogSec=30
+NotifyAccess=main
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/ttywall
+RuntimeDirectory=ttywall
+
+[Install]
+WantedBy=multi-user.target

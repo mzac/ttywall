@@ -1,0 +1,11 @@
+{{- if not .Values.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ttywall.fullname" . }}
+  labels:
+    {{- include "ttywall.labels" . | nindent 4 }}
+data:
+  ttywall.yaml: |
+    {{- toYaml .Values.config | nindent 4 }}
+{{- end }}
