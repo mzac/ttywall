@@ -69,7 +69,7 @@ def test_schema_is_valid_and_strict():
     jsonschema.Draft202012Validator.check_schema(AdsbPlugin.config_schema)
     validate_options(AdsbPlugin, {"id": "a", "type": "adsb", "url": "http://192.0.2.10/tar1090", "units": "metric",
                                   "location_env": "ADSB_LOC", "interval": 2, "severity": {"emergency": "crit"}})
-    for bad in ({"id": "a", "type": "adsb"}, {"id": "a", "type": "adsb", "url": "http://x", "location": "0,0"},
+    for bad in ({"id": "a", "type": "adsb", "url": "http://x", "location": "0,0"},
                 {"id": "a", "type": "adsb", "url": "http://x", "units": "furlongs"},
                 {"id": "a", "type": "adsb", "url": "http://x", "severity": {"emergency": "boom"}},
                 {"id": "a", "type": "adsb", "url": "http://x", "trail_points": 99}):

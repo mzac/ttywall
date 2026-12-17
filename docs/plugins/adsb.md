@@ -1,9 +1,11 @@
 # ADS-B plugin (`adsb`)
 
 Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see
-[the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds, or
-(`input: fr24_receiver`) a [Flightradar24 receiver box](#flightradar24-receiver-box). Read-only: only
-`GET`. Nothing is ever sent to the decoder or to any third party.
+[the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds, reads
+the live [SBS-1 stream](#sbs-1-stream-port-30003) (`input: sbs`), or talks to a
+[Flightradar24 receiver box](#flightradar24-receiver-box) (`input: fr24_receiver`, by default over the same stream).
+Read-only: only `GET` over HTTP, and the stream is only read (nothing is ever written to the socket). Nothing is ever
+sent to the decoder or to any third party.
 
 Aircraft are **facts**, not items: eighty aircraft changing every two seconds must not flood the problem list, the
 header's ok count or the Home Assistant sensors. The items are the receiver's health, the Flightradar24 feeder's
@@ -33,16 +35,61 @@ dump1090-fa, which fr24feed's own installer sets up) and point `url` at that. Se
 `http://192.0.2.10:8754`) to read the feeder's `monitor.json` too: only its health (`feed_status`, aircraft count) is
 shown, as the `feeder/fr24` item.
 
-## Flightradar24 receiver box
+## SBS-1 stream (port 30003)
 
-The FR24 Receiver (web interface "FR24 Receiver", firmware 2.x) has no `aircraft.json`. Set **Input** to
-`fr24_receiver`:
+Many receivers (dump1090, readsb, the Flightradar24 receiver box, PiAware) offer the SBS-1 / BaseStation feed on
+**TCP port 30003**: CSV lines `MSG,<type>,...` pushed as messages arrive, with no login. It gives positions within a
+second instead of every poll. Set **Input** to `sbs`:
 
 | Option | What to enter |
 |---|---|
-| `url` | `http://<box>` (port 80, no path) |
-| `username` | the user name of the box's web interface (from its sticker or setup sheet) |
-| `password` (secret) | its password: write-only in the web interface, `password_file:` / `password_env:` in a bootstrap file |
+| `host` | the receiver's host name or address, e.g. `192.0.2.10` |
+| `port` | default `30003` |
+| `location` (secret) | the receiver position, `lat,lon` (a plain SBS stream has none; without it the list shows no distances and the radar says "set a location or use a receiver with GPS") |
+
+How it behaves:
+
+- One TCP connection that **only reads**. It reconnects with back-off (1 s, doubling to 30 s). After **10 s without
+  data** the connection is dropped and the source is marked failed ("no data from the SBS stream"), so a frozen
+  receiver is noticed; the aircraft table is kept for the reconnect.
+- Message types read: 1 callsign; 2 surface position, speed, track; 3 altitude, position; 4 speed, track, vertical
+  rate; 5 altitude, callsign; 6 altitude, squawk, emergency flag; 7 altitude; 8 on-ground. The stream carries no type
+  or registration (the list shows `-`), no signal strength and no military/interesting flags.
+- Times in the lines are the receiver's local time and are ignored: aircraft are stamped when the line arrives.
+- An aircraft expires **60 s** after its last message, its position after **30 s** (it then shows without position).
+- Limits: a line over 512 bytes is dropped, the table holds 4000 aircraft (no more are added until some expire), the
+  display list at most 500; malformed lines are dropped and counted, never published.
+- The store gets a snapshot **at most once per second**. The message rate (`msg/s`) is counted from the stream itself.
+- **Test** connects, reads for 3 s and reports `SBS stream: N aircraft, M msg/s`.
+
+## Flightradar24 receiver box
+
+The FR24 Receiver (web interface "FR24 Receiver", firmware 2.x) has no `aircraft.json`. Set **Input** to
+`fr24_receiver`. The box offers two things, and what each setting gives you:
+
+| Port | What | Login | Used for |
+|---|---|---|---|
+| 30003 (TCP) | SBS-1 stream | none | **the aircraft**, live (the default) |
+| 80 (HTTP) | web interface: `flights.js`, `stats.json`, status page | HTTP Digest | status, GPS position (and the aircraft when the stream is off) |
+
+| Option | What to enter |
+|---|---|
+| `url` | `http://<box>` (port 80, no path); the stream is read from the same host |
+| `stream_port` | `30003` (the default): aircraft come from the SBS stream. `0`: do not use the stream, poll `flights.js` over HTTP as before (then the username and password are required) |
+| `username` | the user name of the box's web interface (from its sticker or setup sheet); optional with the stream on |
+| `password` (secret) | its password: write-only in the web interface, `password_file:` / `password_env:` in a bootstrap file; optional with the stream on |
+
+Modes:
+
+- **Stream, no password** (the shortest setup): aircraft only, from port 30003. No status items. The receiver position
+  comes from the `location` secret (the box's GPS needs the login).
+- **Stream, with username and password**: the aircraft come live from the stream, and the box's status page is read
+  over HTTP **every 60 s** for feeding, uptime, temperature, GPS status, satellites and the GPS position (used, in
+  memory only, to place aircraft unless `location` is set). `flights.js` and `stats.json` are not requested. A wrong
+  password makes the item `receiver/login` (warn) and the aircraft keep coming from the stream.
+- **`stream_port: 0`**: everything over HTTP as described below, with a login.
+
+The HTTP part below applies whenever the login is used.
 
 The box asks for HTTP Digest authentication (RFC 7616: SHA-256 with `userhash`, `qop=auth`; MD5 is understood too).
 Digest never sends the password, only a hash; the nonce is reused with a counting `nc` and renewed when the box says it
@@ -53,9 +100,9 @@ login. Wrong credentials make the source `auth_failed`; requests that carry a lo
 What is read, all with `GET` (the plugin never calls `systemctl.php`, `settings.php` or anything that changes the
 box; the box has a reboot button, ttywall cannot press it):
 
-- `/flights.js` every poll (the box's own page uses 1.5 s): the aircraft. It is JSONP with empty array slots, so it is
+- `/flights.js` every poll (the box's own page uses 1.5 s; only with `stream_port: 0`): the aircraft. It is JSONP with empty array slots, so it is
   read with a small tolerant parser (no `eval`); aircraft at latitude/longitude 0/0 have no position.
-- `/stats.json` every 10 s: messages per second (`f1090`), temperature, GPS satellites.
+- `/stats.json` every 10 s (only with `stream_port: 0`): messages per second (`f1090`), temperature, GPS satellites.
 - `/` (the overview page) every 60 s: `FR24 feeding`, uptime, temperature, GPS status, antenna status, satellites and
   the GPS position. Nothing else on the page is looked at.
 
@@ -98,9 +145,12 @@ longitude 0 and made-up callsigns, hexes and registrations.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `url` * | string (uri) |  | **Receiver URL.** aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the Flightradar24 receiver box, e.g. http://192.0.2.10 |
-| `input` | `aircraft_json` / `fr24_receiver` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder. fr24_receiver: a Flightradar24 receiver box (firmware 2.x, port 80, needs username and password) |
-| `username` | string |  | **Username.** For HTTP Digest authentication (Basic only over https) when the receiver asks for it (the FR24 box always does); the password is a write-only secret |
+| `url` | string (uri) |  | **Receiver URL.** Required except for the sbs input. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the Flightradar24 receiver box, e.g. http://192.0.2.10 (its host is also where the SBS stream is read) |
+| `input` | `aircraft_json` / `sbs` / `fr24_receiver` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream (TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a username and password, its status and GPS position from port 80 |
+| `host` | string |  | **Receiver host.** sbs input only: host name or address of the receiver, e.g. 192.0.2.10; the stream is read from the port below |
+| `port` | integer | `30003` | **SBS port.** sbs input only: TCP port of the SBS-1 / BaseStation stream (usually 30003) |
+| `stream_port` | integer | `30003` | **SBS stream port (FR24 box).** fr24_receiver only: the box's SBS stream, read live from the host of the URL; no login needed. Default 30003. 0 = do not use the stream: poll flights.js over HTTP instead (needs username and password). With the stream on, the username and password are optional and only add the box's status and GPS position |
+| `username` | string |  | **Username.** For HTTP Digest authentication (Basic only over https) when the receiver asks for it (the FR24 box always does; optional when the SBS stream is used); the password is a write-only secret |
 | `units` | `aviation` / `metric` | `"aviation"` | **Units.** aviation: feet, knots, nautical miles; metric: metres, km/h, km |
 | `fr24feed_url` | string (uri) |  | **Flightradar24 feeder URL.** Optional, e.g. http://192.0.2.10:8754: reads monitor.json for the feeder's health only |
 | `max_range` | number |  | **Ignore aircraft beyond.** Distance in nm (aviation) or km (metric); 0 keeps everything |
@@ -112,7 +162,7 @@ longitude 0 and made-up callsigns, hexes and registrations.
 | `quiet_after` | integer |  | **Warn when no aircraft for.** Seconds; 0 = off (s) *Advanced.* |
 | `range_hold` | integer | `60` | **Auto range changes after.** Seconds the radar's auto range must want another step before it changes (s) *Advanced.* |
 | `use_stats` | boolean | `false` | **Read stats.json too.** Adds the decoder's one-minute peak signal to the stats widget *Advanced.* |
-| `stale_after` | integer | `30` | **Feed stopped after.** Seconds the decoder's own clock (now) may stand still before the source counts as failed (s) *Advanced.* |
+| `stale_after` | integer | `30` | **Feed stopped after.** Seconds the decoder's own clock (now) may stand still before the source counts as failed (aircraft_json only; the SBS stream is stale after 10 s without data) (s) *Advanced.* |
 | `max_temp` | number | `70` | **Warn above temperature.** Degrees Celsius; FR24 receiver box only *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here (an emergency squawk is a warning by default: critical flashes the whole screen for something nobody in the house can act on) *Advanced.* |
 | `severity.emergency` | `ok` / `info` / `warn` / `crit` | `"warn"` | **emergency.** |

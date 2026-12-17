@@ -1,6 +1,7 @@
 """adsb plugin: aircraft from a local ADS-B decoder or a Flightradar24 receiver box (docs/plugins/adsb.md).
 
-Read-only: for the FR24 receiver box only ``GET /flights.js``, ``/stats.json`` and ``/`` (HTTP Digest). Otherwise only ``GET <url>/data/aircraft.json`` (and, beside it, ``receiver.json`` and optionally ``stats.json``;
+Read-only. Input ``sbs`` (and ``fr24_receiver`` with a stream port, the default): a TCP connection that only reads the
+SBS-1 / BaseStation lines (port 30003); nothing is ever written to the socket. For the FR24 receiver box over HTTP only ``GET /flights.js``, ``/stats.json`` and ``/`` (HTTP Digest). Otherwise only ``GET <url>/data/aircraft.json`` (and, beside it, ``receiver.json`` and optionally ``stats.json``;
 optionally ``GET <fr24feed_url>/monitor.json`` for the feeder's health). Aircraft are facts, not items; items are the
 receiver and feeder health and emergency squawks. No latitude or longitude is ever published, logged or put in an
 error (privacy rules of docs/plugins/adsb.md): positions become east/north kilometres relative to the receiver.
@@ -28,11 +29,19 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
+from ttywall.plugins._sbs import SbsTable
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 SEVERITY_DEFAULTS = {"emergency": "warn", "feeder_down": "warn", "low_rate": "warn", "receiver_fault": "warn"}
 STATUS_EVERY = 60.0  # the FR24 box's status page is polled slowly
 STATS_EVERY = 10.0
+SBS_PORT = 30003
+SILENCE_S = 10.0  # no data for this long: the stream is stale, the connection is dropped and opened again
+PUBLISH_EVERY = 1.0  # the store gets a snapshot at most this often
+CONNECT_S = 5.0
+RECONNECT_MAX = 30.0
+RATE_WINDOW_S = 10.0
+TEST_READ_S = 3.0
 MAX_BODY = 2 * 1024 * 1024
 KNOWN_PATHS = ("/data/aircraft.json", "/tar1090/data/aircraft.json", "/skyaware/data/aircraft.json",
                "/dump1090-fa/data/aircraft.json", "/dump1090/data/aircraft.json")
@@ -78,21 +87,38 @@ class AdsbPlugin(Plugin):
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["url"],
         "properties": {
             "url": {"type": "string", "format": "uri", "title": "Receiver URL",
-                    "description": "aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
+                    "description": "Required except for the sbs input. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
                                    "http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL "
                                    "already ends in .json). fr24_receiver: the Flightradar24 receiver box, "
-                                   "e.g. http://192.0.2.10",
+                                   "e.g. http://192.0.2.10 (its host is also where the SBS stream is read)",
                     "x-ttywall": {"order": 1}},
-            "input": {"enum": ["aircraft_json", "fr24_receiver"], "default": "aircraft_json", "title": "Input",
-                      "description": "aircraft_json: a dump1090/readsb decoder. fr24_receiver: a Flightradar24 "
-                                     "receiver box (firmware 2.x, port 80, needs username and password)",
+            "input": {"enum": ["aircraft_json", "sbs", "fr24_receiver"], "default": "aircraft_json", "title": "Input",
+                      "description": "aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream "
+                                     "(TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 "
+                                     "receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a "
+                                     "username and password, its status and GPS position from port 80",
                       "x-ttywall": {"order": 1.1}},
+            "host": {"type": "string", "title": "Receiver host",
+                     "description": "sbs input only: host name or address of the receiver, e.g. 192.0.2.10; "
+                                    "the stream is read from the port below",
+                     "x-ttywall": {"order": 1.15}},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": SBS_PORT, "title": "SBS port",
+                     "description": "sbs input only: TCP port of the SBS-1 / BaseStation stream (usually 30003)",
+                     "x-ttywall": {"order": 1.16}},
+            "stream_port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": SBS_PORT,
+                            "title": "SBS stream port (FR24 box)",
+                            "description": "fr24_receiver only: the box's SBS stream, read live from the host of the "
+                                           "URL; no login needed. Default 30003. 0 = do not use the stream: poll "
+                                           "flights.js over HTTP instead (needs username and password). With the "
+                                           "stream on, the username and password are optional and only add the "
+                                           "box's status and GPS position",
+                            "x-ttywall": {"order": 1.17}},
             "username": {"type": "string", "title": "Username",
                          "description": "For HTTP Digest authentication (Basic only over https) when the receiver asks for it "
-                                        "(the FR24 box always does); the password is a write-only secret",
+                                        "(the FR24 box always does; optional when the SBS stream is used); the "
+                                        "password is a write-only secret",
                          "x-ttywall": {"order": 1.2}},
             "units": {"enum": ["aviation", "metric"], "default": "aviation", "title": "Units",
                       "description": "aviation: feet, knots, nautical miles; metric: metres, km/h, km",
@@ -127,7 +153,8 @@ class AdsbPlugin(Plugin):
                           "x-ttywall": {"order": 12, "advanced": True}},
             "stale_after": {"type": "integer", "minimum": 5, "default": 30, "title": "Feed stopped after",
                             "description": "Seconds the decoder's own clock (now) may stand still before the source "
-                                           "counts as failed",
+                                           "counts as failed (aircraft_json only; the SBS stream is stale after 10 s "
+                                           "without data)",
                             "x-ttywall": {"order": 13, "advanced": True, "unit": "s"}},
             "max_temp": {"type": "number", "minimum": 0, "default": 70, "title": "Warn above temperature",
                          "description": "Degrees Celsius; FR24 receiver box only", "x-ttywall": {"order": 13.5, "advanced": True}},
@@ -164,13 +191,20 @@ class AdsbPlugin(Plugin):
         self._stats_at = -1e9
         self._temp: float | None = None
         self._sats: int | None = None
+        self._tbl = SbsTable()  # SBS stream: the aircraft table (memory only)
+        self._link_err: str | None = None
+        self._connected = False
+        self._samples: deque[tuple[float, int]] = deque()
+        self._status_err: str | None = None
 
     # ---- requests -------------------------------------------------------------------------------------------
 
     @staticmethod
     def _dirs(cfg: Mapping[str, Any]) -> tuple[str, str]:
         """(aircraft.json URL, the directory holding receiver.json and stats.json)."""
-        base = str(cfg["url"]).rstrip("/")
+        base = str(cfg.get("url") or "").rstrip("/")
+        if not base:
+            raise ValueError("the 'url' option is required for this input")
         if base.lower().endswith(".json"):
             return base, base.rsplit("/", 1)[0]
         return base + "/data/aircraft.json", base + "/data"
@@ -250,7 +284,10 @@ class AdsbPlugin(Plugin):
 
     @staticmethod
     def _fr24_base(cfg: Mapping[str, Any]) -> str:
-        return str(cfg["url"]).rstrip("/")
+        base = str(cfg.get("url") or "").rstrip("/")
+        if not base:
+            raise ValueError("the 'url' option is required for this input")
+        return base
 
     async def _fr24_status(self, ctx: Context, now: float) -> None:
         if now - self._status_at < STATUS_EVERY:
@@ -374,6 +411,186 @@ class AdsbPlugin(Plugin):
             out.append(Item("receiver/temp", "FR24 receiver temperature", fault if hot else Severity.OK,
                             f"{temp:.0f} C" + (f", above {limit:g} C" if hot else ""), labels={"kind": "adsb"}))
         return out
+
+    # ---- SBS-1 stream (input sbs, or fr24_receiver with a stream port) -----------------------------------------
+
+    @staticmethod
+    def _stream_target(cfg: Mapping[str, Any]) -> tuple[str, int] | None:
+        """(host, port) of the SBS stream, or None when this instance polls over HTTP."""
+        inp = cfg.get("input")
+        if inp == "sbs":
+            host, port = str(cfg.get("host") or "").strip(), int(cfg.get("port") or SBS_PORT)
+        elif inp == "fr24_receiver":
+            sp = cfg.get("stream_port")
+            port = SBS_PORT if sp is None else int(sp)
+            if port == 0:
+                return None
+            host = urlsplit(str(cfg.get("url") or "")).hostname or ""
+        else:
+            return None
+        if not host:
+            raise ValueError("the SBS stream needs a host (the 'host' option, or the URL of the FR24 box)")
+        return host, port
+
+    async def run(self, ctx: Context) -> None:
+        tgt = self._stream_target(ctx.config)
+        if tgt is None:
+            await super().run(ctx)
+        else:
+            await self._run_stream(ctx, *tgt)
+
+    async def _sbs_reader(self, ctx: Context, host: str, port: int) -> None:
+        """Connects, reads, reconnects with back-off. Only reads: nothing is ever written to the socket. The error
+        texts name the port, never the host."""
+        delay = 1.0
+        while True:
+            self._connected = False
+            writer = None
+            try:
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_S)
+                self._connected, self._link_err = True, None
+                while True:
+                    try:
+                        data = await asyncio.wait_for(reader.read(65536), SILENCE_S)
+                    except asyncio.TimeoutError:
+                        self._link_err = f"no data from the SBS stream (port {port}) for {SILENCE_S:g} s"
+                        break
+                    if not data:
+                        self._link_err = f"the receiver closed the SBS stream (port {port})"
+                        break
+                    delay = 1.0
+                    self._tbl.feed(data, self._now())
+            except (OSError, asyncio.TimeoutError):
+                self._link_err = f"cannot connect to the SBS stream (port {port})"
+            finally:
+                self._connected = False
+                if writer is not None:
+                    writer.close()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RECONNECT_MAX)
+
+    async def _status_loop(self, ctx: Context) -> None:
+        """FR24 box in stream mode: status page and GPS position, only when a password is set, every 60 s."""
+        while True:
+            try:
+                if ctx.secret("password"):
+                    self._status_at = -1e9
+                    self._status_err = None
+                    await self._fr24_status(ctx, self._now())
+            except AuthError as e:
+                self._status, self._status_err = {}, str(e)
+            await asyncio.sleep(STATUS_EVERY)
+
+    async def _run_stream(self, ctx: Context, host: str, port: int) -> None:
+        self._tbl = SbsTable()
+        tasks = [asyncio.create_task(self._sbs_reader(ctx, host, port))]
+        if ctx.config.get("input") == "fr24_receiver":
+            tasks.append(asyncio.create_task(self._status_loop(ctx)))
+        try:
+            while True:
+                await asyncio.sleep(PUBLISH_EVERY)
+                for t in tasks:
+                    if t.done():
+                        t.result()
+                if not self._connected:
+                    if self._link_err:
+                        ctx.set_status("failed", self._link_err)
+                    continue
+                ctx.publish(self._stream_snapshot(ctx))
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    def _sbs_rec(r: dict[str, Any], home: tuple[float, float] | None, now: float) -> dict[str, Any]:
+        placed = r["lat"] is not None
+        pos = offset_km(home[0], home[1], r["lat"], r["lon"]) if placed and home is not None else None
+        ground = bool(r["ground"])
+        return {
+            "hex": r["hex"], "flight": r["flight"], "type": "", "reg": "", "pos": pos, "has_latlon": placed,
+            "age": max(0.0, now - r["pos_t"]) if placed else 0.0, "ground": ground,
+            "alt": ALT_GROUND if ground else (ALT_UNKNOWN if r["alt"] is None else int(r["alt"])),
+            "gs": r["gs"], "trk": r["trk"], "vs": r["vs"] or 0.0, "sq": r["sq"],
+            "emerg": "general" if r["emerg"] else "", "mil": False, "int": False, "rssi": None}
+
+    def _stream_rate(self, now: float) -> None:
+        s = self._samples
+        s.append((now, self._tbl.msgs))
+        while len(s) > 2 and now - s[1][0] >= RATE_WINDOW_S:
+            s.popleft()
+        if len(s) >= 2 and now > s[0][0]:
+            self._rate = (s[-1][1] - s[0][1]) / (now - s[0][0])
+
+    def _stream_snapshot(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
+        now = self._now()
+        units = str(cfg.get("units") or "aviation")
+        fr24 = cfg.get("input") == "fr24_receiver"
+        st = self._status if fr24 else {}
+        home = self._secret_home(ctx) or st.get("gps")
+        self._stream_rate(now)
+        max_km = from_dist(float(cfg.get("max_range") or 0), units) or None
+        recs, no_home = [], False
+        for raw in self._tbl.records(now):
+            r = self._sbs_rec(raw, home, now)
+            no_home = no_home or (home is None and r["has_latlon"])
+            if cfg.get("hide_ground") and r["ground"]:
+                continue
+            if max_km and (r["pos"] is None or math.hypot(*r["pos"]) > max_km):
+                continue
+            recs.append(r)
+        recs.sort(key=lambda r: (r["pos"] is None, math.hypot(*r["pos"]) if r["pos"] else 0.0, r["hex"]))
+        recs = recs[:MAX_AIRCRAFT]
+        facts = self._facts(cfg, units, now, recs, None)
+        facts["input"] = "fr24_receiver" if fr24 else "sbs"
+        facts["stream"] = True
+        if no_home:
+            facts["no_home"] = True
+        items = [self._feed_item(cfg, sev, now, recs, units)]
+        items += self._emergencies(cfg, sev, recs, units)
+        if fr24:
+            if "feeding" in st:
+                facts["feeding"] = "YES" if st["feeding"] else "NO"
+            if st.get("uptime"):
+                facts["uptime"] = st["uptime"]
+            if st.get("temp_c") is not None:
+                facts["temperature_c"] = round(st["temp_c"], 1)
+            if st.get("sats") is not None:
+                facts["satellites"] = st["sats"]
+            items += self._fr24_items(cfg, sev, st, st.get("temp_c"))
+            if self._status_err:
+                items.append(Item("receiver/login", "FR24 receiver login", Severity.parse(sev["receiver_fault"]),
+                                  f"{self._status_err}; aircraft still come from the stream", labels={"kind": "adsb"}))
+        return Snapshot(items=tuple(items), facts=facts)
+
+    async def _test_sbs(self, ctx: Context, host: str, port: int) -> str:
+        """Connect, read for 3 s, report. Reads only."""
+        tbl = SbsTable()
+        loop = asyncio.get_running_loop()
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_S)
+        except (OSError, asyncio.TimeoutError):
+            raise ConnectionError(f"cannot connect to the SBS stream (port {port})") from None
+        t0 = loop.time()
+        got = 0
+        try:
+            while (left := TEST_READ_S - (loop.time() - t0)) > 0:
+                try:
+                    data = await asyncio.wait_for(reader.read(65536), left)
+                except asyncio.TimeoutError:
+                    break
+                if not data:
+                    break
+                got += len(data)
+                tbl.feed(data, loop.time())
+        finally:
+            writer.close()
+        if not got:
+            raise ConnectionError(f"connected to port {port}, but no data came within {TEST_READ_S:g} s")
+        el = max(loop.time() - t0, 0.001)
+        return f"SBS stream: {len(tbl.ac)} aircraft, {tbl.msgs / el:.0f} msg/s"
 
     # ---- poll -----------------------------------------------------------------------------------------------
 
@@ -620,9 +837,25 @@ class AdsbPlugin(Plugin):
         return f"FR24 receiver{ver}: {len(recs)} aircraft ({withpos} with position), feeding {feeding}"
 
     async def test(self, ctx: Context) -> str:
+        tgt = self._stream_target(ctx.config)
+        if tgt is not None:
+            out = await self._test_sbs(ctx, *tgt)
+            if ctx.config.get("input") == "fr24_receiver" and ctx.secret("password"):
+                try:
+                    st = parse_status((await self._fetch(ctx, self._fr24_base(ctx.config) + "/", "the status page",
+                                                         "text/html")).decode("utf-8", "replace"))
+                    feeding = {True: "YES", False: "NO"}.get(st.get("feeding"), "unknown")
+                    out += f"; status page OK, feeding {feeding}"
+                except AuthError as e:
+                    out += f"; status page login failed ({e})"
+                except (AttributeError, *NET_ERRORS):
+                    out += "; status page not reachable"
+            return out
         if ctx.config.get("input") == "fr24_receiver":
             return await self._test_fr24(ctx)
-        base = str(ctx.config["url"]).rstrip("/")
+        base = str(ctx.config.get("url") or "").rstrip("/")
+        if not base:
+            raise ValueError("the 'url' option is required for this input")
         if base.lower().endswith(".json"):
             cands = [("", base)]
         else:

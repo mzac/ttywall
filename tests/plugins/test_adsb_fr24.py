@@ -25,7 +25,7 @@ class Run:
         self.t = [NOW0]
         sec = {"password": PASSWORD, **(secrets or {})}
         self.h = Harness(AdsbPlugin(now=lambda: self.t[0]),
-                         {"url": fake.url, "input": "fr24_receiver", "username": USER, **config}, sec)
+                         {"url": fake.url, "input": "fr24_receiver", "username": USER, "stream_port": 0, **config}, sec)
 
     async def poll(self):
         return await self.h.plugin.poll(self.h.ctx)
