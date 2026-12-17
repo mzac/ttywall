@@ -1,0 +1,25 @@
+# OPT-IN, not in the default kustomization: `get` on nodes/proxy for the kubernetes plugin's node disk, network
+# and uptime (kubelet summary API, read through the API server; also set `kubelet_stats: true` on the source).
+# Warning: this permission reaches the whole kubelet API, which includes running commands in any pod on the
+# node (exec over a WebSocket is authorised as `get`). Enable it only if you accept that (docs/plugins/kubernetes.md).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ttywall-kubelet-stats
+rules:
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ttywall-kubelet-stats
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ttywall-kubelet-stats
+subjects:
+  - kind: ServiceAccount
+    name: ttywall
+    namespace: ttywall

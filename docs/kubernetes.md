@@ -34,7 +34,7 @@ Both `existingSecret` values are **required**: the chart refuses to render witho
 | `secrets.<id>.existingSecret` | none | Mounted at `/secrets/<id>/` (no subPath, so rotation works); reference it from the bootstrap file as `token_file: /secrets/<id>/token` |
 | `sshHostKey.existingSecret` | none | Turns on the optional SSH pty viewer Service (also set `ssh.listen` in `config.server`) |
 
-The `ttywall-reader` ClusterRole is read-only (get/list/watch), has no Secrets and no wildcards; CI renders the chart and fails otherwise. Two optional rules feed the usage widgets: `get`/`list` on `metrics.k8s.io` nodes and pods, and `get` on `nodes/proxy` (kubelet disk, network and uptime); see [the kubernetes plugin page](plugins/kubernetes.md#what-each-widget-needs).
+The `ttywall-reader` ClusterRole is read-only (get/list/watch), has no Secrets and no wildcards; CI renders the chart and fails otherwise. It includes `get`/`list` on `metrics.k8s.io` nodes and pods (CPU and memory of the usage widgets; harmless without metrics-server). `rbac.kubeletStats: true` (default `false`) adds `get` on `nodes/proxy` for node disk, network and uptime: that permission reaches the whole kubelet API, exec included, so it is opt-in (kustomize: add `rbac-kubelet-stats.yaml`); see [the kubernetes plugin page](plugins/kubernetes.md#what-each-widget-needs).
 
 ## Plain manifests (kustomize)
 

@@ -17,6 +17,7 @@ resources:
   - service-display.yaml
 # - ingress.yaml          # optional: a web interface host name (copy and edit it first)
 # - service-ssh.yaml      # optional: the SSH pty viewer (off by default; needs a host key Secret)
+# - rbac-kubelet-stats.yaml  # opt-in: node disk/network/uptime (nodes/proxy get; read its warning first)
 labels:
   - pairs:
       app.kubernetes.io/name: ttywall

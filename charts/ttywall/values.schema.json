@@ -71,6 +71,7 @@
       "additionalProperties": false,
       "properties": {
         "create": {"type": "boolean"},
+        "kubeletStats": {"type": "boolean"},
         "extraResources": {
           "type": "array",
           "items": {

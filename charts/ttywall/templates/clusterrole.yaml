@@ -21,10 +21,13 @@ rules:
   - apiGroups: [metrics.k8s.io]
     resources: [nodes, pods]
     verbs: [get, list, watch]
-  # optional: node disk, network and uptime from the kubelet summary API (GET only; delete this rule to hide them)
+  {{- if .Values.rbac.kubeletStats }}
+  # opt-in (rbac.kubeletStats): node disk, network and uptime from the kubelet summary API. Read the warning in
+  # docs/plugins/kubernetes.md first: get on nodes/proxy reaches the whole kubelet API, exec included.
   - apiGroups: [""]
     resources: [nodes/proxy]
     verbs: [get]
+  {{- end }}
   {{- range .Values.rbac.extraResources }}
   - apiGroups: {{ toJson .apiGroups }}
     resources: {{ toJson .resources }}

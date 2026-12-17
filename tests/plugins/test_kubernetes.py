@@ -45,7 +45,8 @@ async def k8s():
 
 
 def mk(k8s: FakeK8s, clock: Clock | None = None, config: dict | None = None, **kw) -> Harness:
-    return Harness(KubernetesPlugin(now=clock or Clock()), {"api_server": k8s.url, **(config or {})},
+    # kubelet_stats is opt-in (nodes/proxy); the tests turn it on unless they test the default
+    return Harness(KubernetesPlugin(now=clock or Clock()), {"api_server": k8s.url, "kubelet_stats": True, **(config or {})},
                    {"token": TOKEN}, **kw)
 
 
@@ -734,8 +735,37 @@ async def test_unhealthy_pods_reasons_grace_and_severity(k8s):
         assert h.item("pod/apps/waiting") is None and f["unh/apps/waiting/reason"] == "Pending"
         # a failed pod of a Job is the Job's business; healthy pods are not listed
         assert "unh/apps/job-fail/reason" not in f and "unh/apps/web-7d9f-abcde/reason" not in f
-        assert f["pods/unhealthy"] == 5 and f["pods/ns/apps"] >= 8
+        # problems only; the two inside their grace period are "starting"
+        assert f["pods/unhealthy"] == 3 and f["pods/starting"] == 2 and f["pods/ns/apps"] >= 8
         assert f["unh/apps/not-ready/ready"] == "0/1"
+        assert "past its grace period" in h.item("pod/apps/stuck").detail
+    finally:
+        await h.stop()
+
+
+async def test_pending_says_what_it_waits_for_and_terminating_grace(k8s):
+    init = pod("init-1", phase="Pending", created="2099-01-01T11:00:00Z")
+    init["status"]["conditions"] = [{"type": "PodScheduled", "status": "True", "lastTransitionTime": "2099-01-01T11:00:00Z"}]
+    init["status"]["initContainerStatuses"] = [
+        {"name": "a", "restartCount": 0, "state": {"terminated": {"reason": "Completed"}}},
+        {"name": "b", "restartCount": 0, "state": {"running": {}}}]
+    init["status"]["containerStatuses"] = [{"name": "app", "restartCount": 0, "state": {"waiting": {"reason": "PodInitializing"}}}]
+    k8s.add("pods", init)
+    cc = pod("create-1", phase="Pending", created="2099-01-01T11:00:00Z")
+    cc["status"]["conditions"] = [{"type": "PodScheduled", "status": "True", "lastTransitionTime": "2099-01-01T11:00:00Z"}]
+    cc["status"]["containerStatuses"] = [{"name": "app", "restartCount": 0, "state": {"waiting": {"reason": "ContainerCreating"}}}]
+    k8s.add("pods", cc)
+    k8s.add("pods", rpod("leaving", deleted="2099-01-01T12:00:20Z"))  # grace period still running
+    k8s.add("pods", rpod("lost", phase="Unknown", ready="False"))
+    h = mk(k8s, Clock(ts_of(NOW)))
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("pod/apps/create-1") and h.item("pod/apps/lost"))
+        f = h.last.facts
+        assert f["unh/apps/init-1/reason"] == "Init:1/2" and "Init:1/2" in h.item("pod/apps/init-1").detail
+        assert f["unh/apps/create-1/reason"] == "ContainerCreating"
+        assert h.item("pod/apps/leaving") is None and f["unh/apps/leaving/sev"] == "ok"
+        assert sev(h, "pod/apps/lost") is Severity.WARN and f["unh/apps/lost/reason"] == "Unknown"
     finally:
         await h.stop()
 
@@ -839,6 +869,23 @@ async def test_metrics_recover_and_can_be_switched_off(k8s):
         assert k8s.count("GET", "metrics.k8s.io") == before
     finally:
         await off.stop()
+
+
+async def test_kubelet_stats_are_opt_in(k8s):
+    h = mk(k8s, config={"kubelet_stats": False}, interval=0.3)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("metrics/nodes") == "ok" and "node/node1/cpu" in h.last.facts)
+        await asyncio.sleep(0.5)
+        assert h.last.facts["metrics/kubelet"] == "off" and k8s.summary_requests == []
+        assert not any("/proxy/" in p for _, p, _ in k8s.requests)
+        from tests.plugins.harness import render
+        from ttywall.render.term import LINUX
+        out = render(KubernetesPlugin.widgets["node_usage"]({}), view_of(h.last, now=T0), 120, 8, LINUX)
+        assert "CPU" in out and "DISK" not in out and "nodes/proxy" not in out and "kubelet" not in out
+    finally:
+        await h.stop()
+    assert KubernetesPlugin.config_schema["properties"]["kubelet_stats"]["default"] is False
 
 
 async def test_metrics_with_namespaces_use_namespaced_paths(k8s):

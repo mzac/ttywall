@@ -28,9 +28,13 @@ def helm_render(*values_files):
     return [d for d in yaml.safe_load_all(out) if d]
 
 
-def fallback_clusterrole(extra_resources):
-    """Expand the one `range` in clusterrole.yaml by hand and blank the remaining actions."""
+def fallback_clusterrole(extra_resources, kubelet_stats=False):
+    """Expand the one `range` in clusterrole.yaml by hand, apply the `rbac.kubeletStats` block and blank the
+    remaining actions."""
     text = (CHART / "templates" / "clusterrole.yaml").read_text()
+    k = re.search(r" *\{\{-? if \.Values\.rbac\.kubeletStats \}\}\n(.*?) *\{\{-? end \}\}\n", text, re.S)
+    assert k, "rbac.kubeletStats block not found"
+    text = text[: k.start()] + (k.group(1) if kubelet_stats else "") + text[k.end():]
     m = re.search(r"( *\{\{-? range \.Values\.rbac\.extraResources \}\}\n)(.*?)( *\{\{-? end \}\}\n)", text, re.S)
     assert m, "range over rbac.extraResources not found"
     body = "".join(
@@ -71,6 +75,20 @@ def test_clusterrole_default_values():
     assert {"nodes", "pods", "events", "deployments", "jobs", "persistentvolumeclaims"} <= kinds
     # optional metrics of the kubernetes plugin: metrics.k8s.io and the kubelet summary, GET only
     assert {"nodes", "pods"} <= {k for r in rules if "metrics.k8s.io" in r["apiGroups"] for k in r["resources"]}
+    # nodes/proxy reaches the whole kubelet API (exec over a WebSocket is a get): never granted by default
+    assert not [r for r in rules if "nodes/proxy" in r["resources"]]
+    assert load("values.yaml")["rbac"]["kubeletStats"] is False
+
+
+def test_clusterrole_kubelet_stats_opt_in(tmp_path):
+    if HELM:
+        f = tmp_path / "v.yaml"
+        f.write_text("rbac: {kubeletStats: true}\n")
+        cmd_docs = helm_render(str(f))
+    else:
+        cmd_docs = fallback_clusterrole(load("values.yaml")["rbac"]["extraResources"], kubelet_stats=True)
+    rules = clusterrole_rules(cmd_docs)
+    check_rules(rules)
     proxy = [r for r in rules if "nodes/proxy" in r["resources"]]
     assert len(proxy) == 1 and proxy[0]["verbs"] == ["get"] and proxy[0]["resources"] == ["nodes/proxy"]
 

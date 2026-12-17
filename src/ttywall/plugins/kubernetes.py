@@ -9,7 +9,8 @@ configurable) is never a problem: its problems are shown as ``info`` ("maintenan
 
 Optional metrics (never needed, never a failure): ``metrics.k8s.io`` (metrics-server) for node and pod CPU and
 memory, and the kubelet summary API through the API server (``nodes/proxy`` get) for node disk, network and
-uptime. They are polled every interval; a 403, 404 or 503 only hides the columns and the widgets say why.
+uptime (opt-in: ``kubelet_stats``). They are polled every interval; a 403, 404 or 503 only hides the columns and
+the widgets say why.
 """
 
 from __future__ import annotations
@@ -526,6 +527,10 @@ class _Informer:
 # ---- the plugin ------------------------------------------------------------------------------------
 
 
+def _node_ready(n: Mapping[str, Any]) -> bool:
+    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in (n.get("status") or {}).get("conditions") or [])
+
+
 def _sev(table: Mapping[str, str], name: str) -> Severity:
     return Severity.parse(table.get(name) or SEVERITY_DEFAULTS[name])
 
@@ -586,8 +591,9 @@ class KubernetesPlugin(Plugin):
             "metrics": {"type": "boolean", "default": True, "title": "Read node and pod metrics",
                         "description": "metrics.k8s.io (metrics-server): CPU and memory. Optional: without it the columns are hidden",
                         "x-ttywall": {"order": 10, "group": "Display"}},
-            "kubelet_stats": {"type": "boolean", "default": True, "title": "Read kubelet node statistics",
-                              "description": "Disk, network and uptime per node through the API server proxy (needs nodes/proxy get). Optional",
+            "kubelet_stats": {"type": "boolean", "default": False, "title": "Read kubelet node statistics",
+                              "description": "Disk, network and uptime per node through the API server proxy. Needs get on "
+                                             "nodes/proxy, which reaches the whole kubelet API (exec included): opt-in",
                               "x-ttywall": {"order": 10, "group": "Display"}},
             "events": {"type": "boolean", "default": True, "title": "Show Warning events",
                        "description": "Recent Warning events become info items",
@@ -755,11 +761,13 @@ class KubernetesPlugin(Plugin):
 
     async def _metrics_loop(self, ctx: Context, ep: Endpoint, inf: list[_Informer]) -> None:
         session = ctx.http(**ep.http_options())
-        want_kubelet = bool(ctx.config.get("kubelet_stats", True))
+        want_kubelet = bool(ctx.config.get("kubelet_stats", False))
         logged: dict[str, str] = {}
         await asyncio.gather(*(i.synced.wait() for i in inf if i.kind == "nodes"))
         while True:
-            names = sorted({n for i in inf if i.kind == "nodes" for (_, n) in i.cache})
+            names = sorted({n for i in inf if i.kind == "nodes" for (_, n), o in i.cache.items() if _node_ready(o)})
+            for gone in set(self._net) - set(names):
+                del self._net[gone]
             result: dict[str, Any] = {"status": {}, "nodes": {}, "pods": {}, "kubelet": {}}
             base = "/apis/metrics.k8s.io/v1beta1"
             nss = list(ctx.config.get("namespaces") or [])
@@ -984,17 +992,34 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         if found is None and phase == "Failed":
             owned_by_job = any(o.get("kind") == "Job" for o in meta(p).get("ownerReferences") or [])
             if not owned_by_job:  # a failed Job has its own item
-                reason = str(st.get("reason") or "Failed")
+                reason = str(st.get("reason") or "Failed")[:40]
                 found = (S("pod_failed"), f"Failed: {reason}", None, reason)
         if found is None and meta(p).get("deletionTimestamp"):
             t0 = ts(meta(p).get("deletionTimestamp")) or now
-            found = (S("terminating") if now - t0 > not_ready_after else Severity.OK,
-                     f"Terminating for {fmt_age(now - t0)}", t0, "Terminating")
+            over = now - t0  # deletionTimestamp is when the grace period ends: negative while it runs
+            found = (S("terminating") if over > not_ready_after else Severity.OK,
+                     f"Terminating, {fmt_age(over)} past its grace period" if over > 0 else "Terminating", t0,
+                     "Terminating")
         if found is None and phase == "Pending":
             sched = conds.get("PodScheduled", {})
             t0 = ts(sched.get("lastTransitionTime")) or created or now
+            why = sched.get("reason") or sched.get("message") if sched.get("status") != "True" else None
+            short = "Pending"
+            if not why:
+                inits = st.get("initContainerStatuses") or []
+                done = sum(1 for cs in inits if ((cs.get("state") or {}).get("terminated") or {}).get("reason") == "Completed")
+                waits = [((cs.get("state") or {}).get("waiting") or {}).get("reason") for cs in statuses]
+                waits = [w for w in waits if w]
+                if inits and done < len(inits):
+                    short = why = f"Init:{done}/{len(inits)}"
+                elif waits:
+                    short = why = str(waits[0])[:30]
             found = (S("pending") if now - t0 > pending_after else Severity.OK,
-                     f"Pending {fmt_age(now - t0)}: {sched.get('reason') or sched.get('message') or 'not started'}", t0, "Pending")
+                     f"Pending {fmt_age(now - t0)}: {why or 'not started'}", t0, short)
+        if found is None and phase == "Unknown":
+            t0 = ts(conds.get("Ready", {}).get("lastTransitionTime")) or created or now
+            found = (S("not_ready") if now - t0 > not_ready_after else Severity.OK,
+                     f"phase Unknown for {fmt_age(now - t0)} (node lost?)", t0, "Unknown")
         if found is None and phase == "Running" and conds.get("Ready", {}).get("status") == "False":
             t0 = ts(conds["Ready"].get("lastTransitionTime")) or created or now
             found = (S("not_ready") if now - t0 > not_ready_after else Severity.OK,
@@ -1006,9 +1031,9 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         sev = found[0]
         if sev > Severity.OK:
             add(key, title, sev, found[1], p, found[2], labels)
-        ready_n = sum(1 for cs in statuses if cs.get("ready"))
+        cstat = st.get("containerStatuses") or []  # READY counts app containers, as kubectl does
         unhealthy.append((-int(sev), created, ns, name, found[3], sev.label, total_restarts, labels["node"],
-                          f"{ready_n}/{len(statuses)}", found[1]))
+                          f"{sum(1 for cs in cstat if cs.get('ready'))}/{len(cstat)}", found[1]))
     unhealthy.sort()
     for _, created, ns, name, short, sev_l, restarts, node, ready, detail in unhealthy[:UNHEALTHY_CAP]:
         up = f"unh/{ns}/{name}/"
@@ -1018,7 +1043,8 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         del rhist[k]
     for ns, n in sorted(per_ns.items(), key=lambda kv: (-kv[1], kv[0]))[:NS_CAP]:
         facts[f"pods/ns/{ns}"] = n
-    facts["pods/unhealthy"] = len(unhealthy)
+    facts["pods/unhealthy"] = sum(1 for u in unhealthy if u[0] < 0)  # problems; the rest are in their grace period
+    facts["pods/starting"] = len(unhealthy) - facts["pods/unhealthy"]
     facts.update({f"pods/{k}": v for k, v in counts.items()})
 
     # top pods by metrics.k8s.io usage (the largest of each, nothing else is kept)
@@ -1178,10 +1204,10 @@ _METRIC_WORDS = {"denied": "denied by RBAC", "absent": "not available", "error":
 
 def _metric_hints(view: SourceView, cpu: bool = True, kubelet: bool = True) -> list[str]:
     f, out = view.facts, []
-    if cpu and f.get("metrics/nodes", "off") != "ok":
+    if cpu and f.get("metrics/nodes", "off") not in ("ok", "off"):
         out.append("CPU/MEM: metrics.k8s.io " + _METRIC_WORDS.get(str(f.get("metrics/nodes", "off")), "unavailable")
                    + (" (needs metrics-server and get/list on metrics.k8s.io)" if f.get("metrics/nodes") in ("denied", "absent") else ""))
-    if kubelet and f.get("metrics/kubelet", "off") != "ok":
+    if kubelet and f.get("metrics/kubelet", "off") not in ("ok", "off"):
         out.append("DISK/NET/UPTIME: kubelet stats " + _METRIC_WORDS.get(str(f.get("metrics/kubelet", "off")), "unavailable")
                    + (" (needs get on nodes/proxy)" if f.get("metrics/kubelet") in ("denied", "absent") else ""))
     return out
@@ -1196,8 +1222,9 @@ class Meter:
 
 
 def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, text_w: int) -> None:
-    """Bar plus right-aligned text; ``full`` and ``text_w`` are the same for every row of a column."""
-    text = (m.full if full else m.short).rjust(text_w)
+    """Bar plus text (percent right-aligned, values after it left-aligned, so the columns line up);
+    ``full`` and ``text_w`` are the same for every row of a column."""
+    text = m.full.ljust(text_w) if full else m.short.rjust(text_w)
     bw = w - len(text) - 1
     if bw >= 3:
         bar(canvas, x, y, bw, m.fraction, m.fg)
@@ -1240,21 +1267,21 @@ class NodeUsageWidget:
             if u is None or not a:
                 return "-"
             pct = u / a * 100
-            return Meter(u / a, f"{pct:.0f}% {_cores(u)}/{_cores(a)}c", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+            return Meter(u / a, f"{pct:3.0f}% {_cores(u)}/{_cores(a)}c", f"{pct:3.0f}%", _pct_fg(pct, w.warn, w.crit))
 
         def mem(n: str) -> Any:
             u, a = g(n, "mem"), g(n, "alloc_mem")
             if u is None or not a:
                 return "-"
             pct = u / a * 100
-            return Meter(u / a, f"{pct:.0f}% {_hb(u)}/{_hb(a)}", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+            return Meter(u / a, f"{pct:3.0f}% {_hb(u)}/{_hb(a)}", f"{pct:3.0f}%", _pct_fg(pct, w.warn, w.crit))
 
         def disk(n: str) -> Any:
             u, a = g(n, "disk_used"), g(n, "disk_size")
             if u is None or not a:
                 return "-"
             pct = u / a * 100
-            return Meter(u / a, f"{pct:.0f}% {_hb(u)}/{_hb(a)}", f"{pct:.0f}%", _pct_fg(pct, w.warn, w.crit))
+            return Meter(u / a, f"{pct:3.0f}% {_hb(u)}/{_hb(a)}", f"{pct:3.0f}%", _pct_fg(pct, w.warn, w.crit))
 
         def net(n: str) -> str:
             rx, tx = g(n, "net_rx"), g(n, "net_tx")
@@ -1408,7 +1435,7 @@ class PodsUnhealthyWidget:
             if k.startswith("unh/") and k.endswith("/reason"):
                 _, ns, name, _ = k.split("/")
                 if self.ns_ok(ns):
-                    g = lambda x: f.get(f"unh/{ns}/{name}/{x}")  # noqa: E731
+                    g = lambda x, p=f"unh/{ns}/{name}/": f.get(p + x)  # noqa: E731 (bound now, not late)
                     ents.append((_SEV_RANK.get(str(g("sev")), 2), float(g("created") or 0), ns, name, g))
         ents.sort(key=lambda e: e[:4])
         if not ents:
@@ -1422,8 +1449,10 @@ class PodsUnhealthyWidget:
         top = 0
         if canvas.h >= 6:
             worst = ents[0][4]("sev")
-            canvas.text_ellipsis(0, 0, f"{len(ents)} unhealthy of {f['pods/total']} pods", canvas.w,
-                                 _SEV_FG.get(str(worst), (C_GREY, False))[0], bold=True)
+            bad = sum(1 for e in ents if e[0] < 2)
+            head = f"{bad} unhealthy of {f['pods/total']} pods" + (f", {len(ents) - bad} starting" if len(ents) > bad else "")
+            canvas.text_ellipsis(0, 0, head, canvas.w, _SEV_FG.get(str(worst), (C_GREEN, False))[0] if bad else C_GREEN,
+                                 bold=True)
             top = 1
         cols = (Column("POD", 12, 10, max_width=48), Column("REASON", 8, 9, max_width=22), Column("READY", 5, 5),
                 Column("RESTARTS", 8, 4, "r"), Column("AGE", 3, 6, "r"), Column("NODE", 6, 2, max_width=20))
@@ -1594,7 +1623,7 @@ class SummaryWidget:
                 lines.append(("cpu", f"{cu / ca * 100:.0f}%  {_cores(cu)}/{_cores(ca)} cores", _pct_fg(cu / ca * 100, 75, 90), True))
             if ma:
                 lines.append(("memory", f"{mu / ma * 100:.0f}%  {_hb(mu)}/{_hb(ma)}", _pct_fg(mu / ma * 100, 75, 90), True))
-        else:
+        elif f.get("metrics/nodes", "off") != "off":
             lines.append(("metrics", "API " + _METRIC_WORDS.get(str(f.get("metrics/nodes", "off")), "unavailable"), C_DIM, True))
         lines.append(("problems", f"{len(view.problems)}" if view.problems else "none",
                       C_RED if any(i.severity is Severity.CRIT for i in view.items) else C_YELLOW if view.problems else C_GREEN,

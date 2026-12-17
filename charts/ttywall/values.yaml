@@ -65,6 +65,10 @@ rbac:
   #   - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
   # Only get/list/watch is ever granted; secrets and wildcards are rejected by the schema.
   extraResources: []
+  # Opt-in: `get` on nodes/proxy for the kubernetes plugin's node disk, network and uptime (kubelet summary).
+  # It reaches the whole kubelet API through the API server, which includes running commands in pods
+  # (exec over a WebSocket is authorised as `get`): leave it off unless you accept that.
+  kubeletStats: false
 
 talos:
   # Creates a talos.dev/v1alpha1 ServiceAccount (role os:reader). Talos then writes a Secret with the
