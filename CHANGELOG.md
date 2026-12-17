@@ -6,6 +6,20 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
+### Changed
+- Settings page: sub-tabs (Backup, General, Import and export, MQTT; alphabetical), the tab is kept in the URL hash
+  (`/settings#mqtt`), the tab row scrolls sideways on phones.
+- Settings > General: the time zone is a searchable drop-down of IANA zones grouped by region; the server rejects
+  unknown names (422, also in a YAML import). The chosen zone now wins over the file's `server.timezone`; without
+  one the server uses `server.timezone`, else the `TZ` environment variable (IANA names only), else UTC. Scheduled
+  backups use the same zone as the displays.
+- Home Assistant app: Settings > MQTT says when the Supervisor's broker is in use.
+- MQTT on Docker: the development bootstrap file no longer declares `mqtt` (it locked the section); MQTT is a normal
+  web setting. File-managed sections now say how to release them (delete the section from the file, restart).
+
+### Fixed
+- Pages and Themes on a phone: the preview size list no longer widens the page past the screen.
+
 ## [0.2.0] - 2026-12-17
 
 First tagged version. Tested against fake services, containers and a simulated Home Assistant; not yet on real

@@ -16,6 +16,7 @@ from markupsafe import Markup
 from aiohttp import web
 
 from ttywall import __version__
+from ttywall.config import fallback_timezone
 from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.render import themes as T
 from ttywall.web.api_displays import display_docs
@@ -227,6 +228,18 @@ async def alerts_page(request: web.Request) -> web.Response:
                   sources=[p.id for p in cfg.plugins], displays=sorted(cfg.displays))
 
 
+def timezone_groups() -> list[tuple[str, list[str]]]:
+    """IANA zones grouped by region (the part before the first slash), sorted; zones without one go to Other."""
+    from ttywall.config import known_timezones
+    groups: dict[str, list[str]] = {}
+    for z in sorted(known_timezones()):
+        region, _, rest = z.partition("/")
+        if not rest or region in ("Etc", "SystemV", "posix", "right"):
+            region = "Other"
+        groups.setdefault(region, []).append(z)
+    return sorted(groups.items(), key=lambda kv: (kv[0] == "Other", kv[0]))
+
+
 @require("admin")
 async def settings_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -240,6 +253,9 @@ async def settings_page(request: web.Request) -> web.Response:
         state = "not running" + (" (configured: restart ttywall to connect)" if mqtt else " (not configured)")
     return render(request, "settings.html", title="Settings", page="settings", general=redact(general),
                   general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
+                  timezone_groups=timezone_groups(), default_timezone=fallback_timezone(ctx.config_getter().raw),
+                  current_timezone=ctx.config_getter().timezone,
+                  mqtt_from_supervisor=bool(getattr(st, "mqtt_auto", None)) and not mqtt,
                   mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")],
                   ask_password=not ctx.auth.needs_no_reauth(request[PRINCIPAL]))
 

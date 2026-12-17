@@ -59,7 +59,7 @@ def test_backup_panel_download_check_restore(tmp_path):
                     page.fill("input[type=password]", PW)
                     page.keyboard.press("Enter")
                     page.wait_for_url(lambda u: not u.endswith("/login"))
-                    page.goto(base + "settings")
+                    page.goto(base + "settings#backup")
                     page.click("#backup-now")
                     page.wait_for_selector("#backup-list tbody tr td:first-child:has-text('ttywall-backup-')")
                     # a download without the password is refused with a message
@@ -101,7 +101,7 @@ def test_backup_panel_download_check_restore(tmp_path):
                 page.fill("input[name=username], #username", "admin")
                 page.keyboard.press("Enter")
                 page.wait_for_url(lambda u: not u.endswith("/login"))
-                page.goto(base + "settings")
+                page.goto(base + "settings#backup")
                 page.once("dialog", lambda d: d.accept())
                 page.set_input_files("#restore-file", str(tmp_path / "dl-1280.zip"))
                 page.fill("#restore-password", PW)

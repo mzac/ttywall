@@ -551,7 +551,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` |
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
-| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings`, `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`, chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
 **Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
@@ -591,7 +591,7 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 | `POST /plugins` `{id, type, config, secrets, enabled}`; `PUT /plugins/{id}` `{config, secrets, enabled}`; `PATCH /plugins/{id}` `{enabled}`; `DELETE /plugins/{id}` | sources; `config` holds the runtime options (`interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) and the type's own options; `<x>_file`/`<x>_env` references of the stored document survive an edit, but the web interface cannot add or change one (422: references belong in the bootstrap file, 3.9; `ca_file` and other declared options are not references); secrets and URL credentials in `config` are refused; `enabled` must be a boolean |
 | `PUT/DELETE /plugins/{id}/secrets/{name}` | set (`{"value"}`) / clear one secret |
 | `POST /plugins/{id}/test` | runs the plugin's `test()` once (20 s): the stored configuration, or the form's unsaved `{type, config, secrets}`; `{ok, message}` (redacted; `supported: false` when the type has no test). Stored secrets are used only when the id names a stored source of the same type; no stored source and no `config` is 400 |
-| `PUT/DELETE /settings/{general,problems,rules,mqtt}` `{settings, secrets}`; `DELETE /settings/mqtt/secrets/{name}` | sections (`mqtt` accepts the secrets `password`, `username`) |
+| `PUT/DELETE /settings/{general,problems,rules,mqtt}` `{settings, secrets}`; `DELETE /settings/mqtt/secrets/{name}` | sections (`mqtt` accepts the secrets `password`, `username`; `general.timezone` must be a name in `zoneinfo.available_timezones()`, else 422; `POST /config/import` checks it too. The zone in use: `general.timezone`, else the file's `server.timezone` / top-level `timezone`, else `TZ` when it is an IANA name, else UTC (`config.fallback_timezone`); displays, schedules and scheduled backups share it) |
 | `PUT /flashing` `{on}` | master flash switch now (scope `control`); stored default is `problems.flashing` |
 | `PUT /displays/{id}/assignment` `{pages, rotate}` | the `displays.<id>` settings object; `GET /displays/{id}/screen` (scope `read`) text mirror: `{connected, cols, rows, page, lines: [[[text, fg, bg, bold], ...], ...]}` from the viewer's last frame |
 | `GET /config/export` | YAML; secrets as `<name>_file: /secrets/<owner>/<name>` placeholders, other `_file`/`_env` references omitted (listed in a header comment) |
@@ -630,7 +630,7 @@ are kept in `backups/pre-restore-keys-<time>/`. `restore_inspected` / `restore_o
 so `key_note` can warn "needs re-entry" on a restore elsewhere, also into an empty directory. Files written by
 `ttywall backup` as root get the owner of their directory (the server runs as uid 10001). `Database._migrate` calls `backup.pre_migration` before any schema step on an
 existing file database (if it fails, the migration does not run). Schedule settings are `meta.backup_schedule`
-(`enabled` true, `time` "03:00" in the `general` time zone, `keep` 7; not part of the configuration export) and
+(`enabled` true, `time` "03:00" in the zone in use (section 12.1), `keep` 7; not part of the configuration export) and
 `meta.backup_last_scheduled`; `scheduler_loop` wakes each minute and makes the day's backup once the time has passed.
 
 **API** (all `admin`; sessions must send the password again where noted):

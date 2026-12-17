@@ -403,6 +403,12 @@ def _section_or_404(name: str) -> str:
     return name
 
 
+def _check_timezone(value: Any) -> None:
+    from ttywall.config import known_timezones
+    if not isinstance(value, str) or value not in known_timezones():
+        raise ApiError(422, "invalid", "general.timezone: unknown time zone, use an IANA name such as Europe/Berlin or UTC")
+
+
 @require("admin")
 async def section_put(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -417,6 +423,8 @@ async def section_put(request: web.Request) -> web.Response:
     if isinstance(doc, dict):
         doc = {k: v for k, v in doc.items() if v is not None and v != ""}
         _no_url_creds(name, doc)
+        if name == "general" and "timezone" in doc:
+            _check_timezone(doc["timezone"])
         if name == "mqtt":
             doc = _keep_refs(cur[0] if cur else None, doc)
         _no_new_refs(f"the {name!r} settings", doc, cur[0] if cur and isinstance(cur[0], dict) else None,
@@ -714,6 +722,9 @@ async def config_import(request: web.Request) -> web.Response:
     ignored = [k for k in ("server", "plugin_dirs", "timezone") if k in data]
     for k in ignored:
         del data[k]
+    gen = data.get("general")
+    if isinstance(gen, dict) and gen.get("timezone") not in (None, ""):
+        _check_timezone(gen["timezone"])
     reentry = _strip_placeholders(ctx, data)
     _import_refs_unchanged(ctx, data)
     p = request[PRINCIPAL]

@@ -5,21 +5,35 @@
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 
-<section>
+<nav class="subtabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
+<a href="#backup" role="tab" id="tabl-backup" aria-controls="tab-backup" data-tab="backup">Backup</a>
+<a href="#general" role="tab" id="tabl-general" aria-controls="tab-general" data-tab="general">General</a>
+<a href="#import-export" role="tab" id="tabl-import-export" aria-controls="tab-import-export" data-tab="import-export">Import and export</a>
+<a href="#mqtt" role="tab" id="tabl-mqtt" aria-controls="tab-mqtt" data-tab="mqtt">MQTT</a>
+</nav>
+
+<section id="tab-general" data-tabpanel="general" role="tabpanel" aria-labelledby="tabl-general">
 <h2>General</h2>
-{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> managed by the configuration file: change it there.</p>{% endif %}
+{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}
 <form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" novalidate>
 <label>Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
-<label>Time zone (IANA name) <input id="g-timezone" placeholder="UTC"></label>
+<label>Find a time zone <input id="g-tzfilter" type="search" placeholder="for example Europe or Toronto" autocomplete="off" aria-controls="g-timezone" aria-describedby="g-tzcount"></label>
+<label>Time zone (IANA name)
+<select id="g-timezone">
+<option value="">Server default ({{ default_timezone }})</option>
+{% for region, zones in timezone_groups %}<optgroup label="{{ region }}">{% for z in zones %}<option value="{{ z }}">{{ z }}</option>{% endfor %}</optgroup>{% endfor %}
+</select></label>
+<p class="note" id="g-tzcount" role="status"></p>
 <label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
 <p><button type="submit">Save general settings</button></p>
 </form>
 </section>
 
-<section>
+<section id="tab-mqtt" data-tabpanel="mqtt" role="tabpanel" aria-labelledby="tabl-mqtt">
 <h2>MQTT</h2>
 <p>Connection state: <strong id="mqtt-state">{{ mqtt_state }}</strong>. Changes to the broker are stored now and apply when ttywall restarts.</p>
-{% if mqtt_locked %}<p class="warn"><span class="lock">&#128274;</span> managed by the configuration file: change it there.</p>{% endif %}
+{% if mqtt_from_supervisor %}<p class="note">Home Assistant app: ttywall uses the MQTT broker registered with the Supervisor. Settings saved here replace it (after a restart); remove them to go back to the Supervisor's broker.</p>{% endif %}
+{% if mqtt_locked %}<p class="warn"><span class="lock">&#128274;</span> The MQTT settings are managed by the configuration file (its <code>mqtt:</code> section, for example the bootstrap file mounted at <code>/config/ttywall.yaml</code>). To manage MQTT here instead, delete the <code>mqtt:</code> section from that file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the broker again).</p>{% endif %}
 <form id="mqtt-form" data-doc="{{ mqtt|tojson|forceescape }}" data-locked="{{ 'yes' if mqtt_locked or readonly else 'no' }}" data-secrets="{{ mqtt_secrets|tojson|forceescape }}" novalidate>
 <label>Broker host <input id="m-host" placeholder="mqtt.example.net"></label>
 <label>Port <input id="m-port" type="number" min="1" max="65535" placeholder="1883"></label>
@@ -33,7 +47,7 @@
 </form>
 </section>
 
-<section>
+<section id="tab-import-export" data-tabpanel="import-export" role="tabpanel" aria-labelledby="tabl-import-export">
 <h2>YAML export and import</h2>
 <p>The export holds every setting, source and page (never a secret value: stored secrets are marked for re-entry). Import loads a document as web-managed objects; objects managed by the configuration file are left alone.</p>
 <p><a class="button" href="api/v1/config/export" download="ttywall-config.yaml">Download the export</a></p>
@@ -43,7 +57,7 @@
 <p><button type="button" id="import-preview">Preview (dry run)</button> <button type="button" id="import-apply"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Import</button></p>
 <pre class="doc" id="import-result" hidden></pre>
 </section>
-<section id="backup" data-ask-password="{{ '1' if ask_password else '0' }}">
+<section id="tab-backup" data-tabpanel="backup" role="tabpanel" aria-labelledby="tabl-backup" data-ask-password="{{ '1' if ask_password else '0' }}">
 <h2>Backup</h2>
 <p>A backup is one zip file: the settings, users, paired displays and stored (encrypted) secrets. It never holds the master key or the TLS and SSH private keys unless you wrap them with a passphrase. Scheduled backups stay on the same volume: download them too.</p>
 <p class="warn" id="backup-warning" hidden></p>
@@ -56,7 +70,7 @@
 <h3>Schedule</h3>
 <form id="backup-schedule" novalidate>
 <label class="inline"><input type="checkbox" id="bs-enabled"> make a backup every day</label>
-<label>At (HH:MM, in the time zone of the general settings) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
+<label>At (HH:MM, in the time zone of General: {{ current_timezone }}) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
 <label>Keep the last <input id="bs-keep" type="number" min="1" max="365"> scheduled backups</label>
 <p><button type="submit">Save schedule</button></p>
 </form>

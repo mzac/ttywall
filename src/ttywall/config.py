@@ -9,6 +9,7 @@ deliberately not accepted for secrets).
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -387,6 +388,26 @@ _VALIDATOR = jsonschema.Draft202012Validator(CONFIG_SCHEMA)
 # ---- typed config ----------------------------------------------------------------
 
 
+@functools.cache
+def known_timezones() -> frozenset[str]:
+    """IANA zone names of this machine's tz database (empty without one); read once."""
+    import zoneinfo
+    try:
+        return frozenset(zoneinfo.available_timezones())
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def fallback_timezone(data: Mapping[str, Any]) -> str:
+    """The zone used when ``general.timezone`` is not set: ``server.timezone`` or a top-level ``timezone`` of
+    the bootstrap file, else the process's ``TZ`` (when it is an IANA name), else UTC."""
+    named = ((data.get("server") or {}).get("timezone") or data.get("timezone")) if isinstance(data, Mapping) else None
+    if named:
+        return str(named)
+    tz = os.environ.get("TZ", "").lstrip(":")
+    return tz if tz in known_timezones() else "UTC"
+
+
 @dataclass(frozen=True)
 class DisplayConfig:
     id: str
@@ -548,7 +569,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         host_key_file=server.get("ssh", {}).get("host_key_file"),
         http_host=http_host,
         http_port=http_port,
-        timezone=server.get("timezone") or data.get("general", {}).get("timezone") or data.get("timezone") or "UTC",
+        timezone=(data.get("general") or {}).get("timezone") or fallback_timezone(data),
         theme=server.get("theme", "dark16"),
         max_viewers=server.get("max_viewers", 8),
         state_file=server.get("state_file"),

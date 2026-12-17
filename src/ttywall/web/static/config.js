@@ -427,11 +427,67 @@
     });
   }
 
+  // ================= settings: sub-tabs (kept in the URL hash) =================
+  var st_tabs = $('settings-tabs');
+  if (st_tabs) {
+    var st_links = st_tabs.querySelectorAll('a[data-tab]');
+    var st_panels = document.querySelectorAll('[data-tabpanel]');
+    var st_names = [].map.call(st_links, function (a) { return a.getAttribute('data-tab'); });
+    var st_showTab = function () {
+      var want = (location.hash || '').replace(/^#/, '');
+      var cur = st_names.indexOf(want) >= 0 ? want : st_names[0];
+      [].forEach.call(st_panels, function (p) { p.hidden = p.getAttribute('data-tabpanel') !== cur; });
+      [].forEach.call(st_links, function (a) {
+        var on = a.getAttribute('data-tab') === cur;
+        a.classList.toggle('on', on); a.setAttribute('aria-selected', on ? 'true' : 'false'); a.tabIndex = on ? 0 : -1;
+        if (on) {   // phones: scroll the tab row (never the page) so the chosen tab is in view
+          var r = a.getBoundingClientRect(), b = st_tabs.getBoundingClientRect();
+          if (r.right > b.right) st_tabs.scrollLeft += r.right - b.right + 8;
+          else if (r.left < b.left) st_tabs.scrollLeft -= b.left - r.left + 8;
+        }
+      });
+    };
+    window.addEventListener('hashchange', st_showTab);
+    st_tabs.addEventListener('keydown', function (ev) {
+      var i = st_names.indexOf(document.activeElement && document.activeElement.getAttribute('data-tab'));
+      if (i < 0 || (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft')) return;
+      var n = (i + (ev.key === 'ArrowRight' ? 1 : st_names.length - 1)) % st_names.length;
+      ev.preventDefault(); location.hash = st_names[n]; st_links[n].focus();
+    });
+    st_showTab();
+  }
+
   // ================= settings: general, MQTT, export/import =================
   var gf = $('general-form');
+  function setTimezone(v) {
+    var sel = $('g-timezone');
+    var known = [].some.call(sel.options, function (o) { return o.value === v; });
+    if (v && !known) {   // a stored name this server does not know: keep it visible
+      var o = document.createElement('option'); o.value = v; o.textContent = v + ' (unknown here)'; sel.insertBefore(o, sel.options[1] || null);
+    }
+    sel.value = v;
+  }
+  if ($('g-tzfilter')) {
+    var tzMatches = function () {   // options other than "server default" that match the filter
+      var q = $('g-tzfilter').value.trim().toLowerCase().replace(/\s+/g, '_');
+      return [].filter.call($('g-timezone').options, function (o) { return o.value && (!q || o.value.toLowerCase().indexOf(q) >= 0); });
+    };
+    $('g-tzfilter').addEventListener('input', function () {
+      var sel = $('g-timezone'), q = this.value.trim(), hits = tzMatches();
+      [].forEach.call(sel.options, function (o) { if (o.value) o.hidden = !!q && hits.indexOf(o) < 0 && o.value !== sel.value; });
+      [].forEach.call(sel.querySelectorAll('optgroup'), function (gp) { gp.hidden = !gp.querySelector('option:not([hidden])'); });
+      $('g-tzcount').textContent = q ? (hits.length ? hits.length + ' matching zone' + (hits.length === 1 ? '' : 's') + ' (Enter picks the first)' : 'no zone matches') : '';
+    });
+    $('g-tzfilter').addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();   // never submits the form
+      var hits = tzMatches();
+      if (hits.length) { $('g-timezone').value = hits[0].value; $('g-timezone').focus(); }
+    });
+  }
   if (gf) {
     var g = attrJson(gf, 'doc') || {};
-    $('g-instance').value = g.instance || ''; $('g-timezone').value = g.timezone || ''; $('g-plaintext').checked = !!g.allow_plaintext_displays;
+    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays;
     lockAll(gf);
     gf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
@@ -491,7 +547,7 @@
   var bl = $('backup-list');
   if (bl) {
     var bk = { min: 8 };
-    var askPw = $('backup').getAttribute('data-ask-password') !== '0';
+    var askPw = $('tab-backup').getAttribute('data-ask-password') !== '0';
     var pwOf = function (id) { var i = $(id); return i ? i.value : ''; };
     var pwClear = function (id) { var i = $(id); if (i) i.value = ''; };
     var fmtSize = function (n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.max(1, Math.round(n / 1024)) + ' KiB'; };

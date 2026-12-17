@@ -359,9 +359,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         if settings.process.data_dir:
             from ttywall.settings import backup as backup_mod
 
-            def tz_name() -> str | None:
-                got = settings.get_section("general")
-                return (got[0] or {}).get("timezone") if got else None
+            def tz_name() -> str | None:  # the zone the displays use (general.timezone, else the fallback)
+                return current["config"].timezone
 
             tasks.append(asyncio.create_task(
                 backup_mod.scheduler_loop(settings.db, settings.process.data_dir, tz_name, settings.box),

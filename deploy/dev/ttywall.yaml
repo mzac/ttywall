@@ -12,10 +12,8 @@ displays:
   desk-1:
     pages: [overview, detail]
 
-mqtt:
-  host: mosquitto
-  port: 1883
-  instance: ttywall
+# MQTT is deliberately not declared here: a section declared in this file is locked in the web interface.
+# Set it under Settings > MQTT (broker host `mosquitto`, port 1883).
 
 problems: {ack_ttl: 24h, mute_default: 30m, flash: {crit: until_ack, warn: none}}
 

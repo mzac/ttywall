@@ -72,12 +72,24 @@ def test_full_config(tmp_path):
     assert len(c.rules) == 2 and c.mqtt["host"] == "mqtt.example.com"
 
 
-def test_empty_and_defaults(tmp_path):
+def test_empty_and_defaults(tmp_path, monkeypatch):
+    monkeypatch.delenv("TZ", raising=False)
     p = tmp_path / "c.yaml"
     p.write_text("")
     c = load_config(p)
     assert c.ssh_port == 2222 and c.http_port == 8080 and c.timezone == "UTC"
     assert c.problems.ack_ttl == 86400
+
+
+def test_timezone_precedence(monkeypatch):
+    """general.timezone (the web setting) > server.timezone / top-level timezone > TZ (IANA only) > UTC."""
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    assert build_config({}).timezone == "Europe/Berlin"
+    assert build_config({"server": {"timezone": "Asia/Tokyo"}}).timezone == "Asia/Tokyo"
+    assert build_config({"server": {"timezone": "Asia/Tokyo"}, "general": {"timezone": "America/Toronto"}}).timezone \
+        == "America/Toronto"
+    monkeypatch.setenv("TZ", "CET-1CEST")   # a POSIX rule, not a zone name
+    assert build_config({}).timezone == "UTC"
 
 
 def test_secrets_lazy(tmp_path, monkeypatch):

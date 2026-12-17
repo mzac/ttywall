@@ -1,11 +1,13 @@
 # ttywall example configuration (all names, hosts and addresses are placeholders).
 # Secrets are never written here: use *_file (a path) or *_env (a variable name).
+# Every section declared here (general, mqtt, problems, ...) is file-managed: locked in the web interface. Leave a
+# section out to set it in the web interface instead (for example MQTT under Settings > MQTT).
 
 server:
   http: {listen: "0.0.0.0:8080"}     # the web interface; plain HTTP, for a proxy / ingress in front
   https: {listen: "0.0.0.0:8443"}    # displays (and browsers) directly, TLS with a self-signed certificate
   # ssh: {listen: "0.0.0.0:2222"}    # the optional pty viewer (off unless given); keys: ttywall config viewer-key add
-  timezone: America/New_York
+  timezone: America/New_York        # used when Settings > General has no time zone
   theme: dark16
   max_viewers: 8
   state_file: /data/state.json      # acks and mutes survive a restart (needs a writable /data)

@@ -351,7 +351,24 @@ async def test_mqtt_settings_with_write_only_password(wenv):
     r = await e.client.delete("/api/v1/settings/mqtt/secrets/password", headers=e.hdr())
     assert r.status == 200 and e.settings.secret_info("settings", "mqtt") == []
     assert (await put(e, "settings/general", {"settings": {"instance": "wall", "allow_plaintext_displays": False}}))[0] == 200
+    assert (await put(e, "settings/general", {"settings": {"timezone": "Europe/Berlin"}}))[0] == 200
+    for bad in ("Mars/Olympus", "../etc/passwd", "europe/berlin ", 5):
+        st, body = await put(e, "settings/general", {"settings": {"timezone": bad}})
+        assert st == 422 and str(bad) not in str(body)
+    r = await e.client.post("/api/v1/config/import", json={"yaml": "general: {timezone: Mars/Olympus}", "dry_run": True},
+                            headers=e.hdr())
+    assert r.status == 422
+    html = await (await e.client.get("/settings")).text()
+    assert '<optgroup label="Europe">' in html and '<option value="Europe/Berlin">' in html
+    for tab in ("backup", "general", "import-export", "mqtt"):
+        assert f'data-tab="{tab}"' in html
+    assert html.index('data-tab="backup"') < html.index('data-tab="general"') < html.index('data-tab="import-export"') < html.index('data-tab="mqtt"')
     assert (await put(e, "settings/nosuch", {"settings": {}}))[0] == 404
+    # Home Assistant app: no stored section, the Supervisor's broker is named on the MQTT tab (never its password)
+    await e.client.delete("/api/v1/settings/mqtt", headers=e.hdr())
+    e.settings.mqtt_auto = {"host": "broker.example.net", "port": 1883, "username": "addons", "password": "sup-pw-1"}
+    html = await (await e.client.get("/settings")).text()
+    assert "registered with the Supervisor" in html and "sup-pw-1" not in html
 
 
 # ---- displays ----------------------------------------------------------------------------------------

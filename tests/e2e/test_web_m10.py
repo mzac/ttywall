@@ -253,13 +253,16 @@ def _run(br, base: str, server) -> None:
     assert w.take() == []
 
     # ---- settings: MQTT write-only password, import dry run with a readable diff ------------------------------
-    pg.goto(base + "settings")
+    pg.goto(base + "settings#mqtt")
     pg.fill("#m-host", "192.0.2.50"); pg.fill("#m-password", MQTT_PW)
     pg.click("#mqtt-form button[type=submit]")
     pg.wait_for_selector("#save-result:has-text('MQTT saved')")
     pg.reload()
     assert pg.input_value("#m-host") == "192.0.2.50" and pg.input_value("#m-password") == ""
     assert "stored" in pg.inner_text("#m-password-state") and MQTT_PW not in pg.content()
+    pg.click("#settings-tabs a[data-tab=import-export]")
+    pg.wait_for_selector("#mqtt-form", state="hidden")
+    assert pg.url.endswith("settings#import-export")
     pg.fill("#import-text", "plugins:\n- {id: imp, type: clock}\n")
     pg.click("#import-preview")
     pg.wait_for_selector("#import-result:has-text('DRY RUN')")
