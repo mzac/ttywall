@@ -34,7 +34,7 @@
       });
     });
   }
-  function showError(e) { var el = $('form-error'); if (el) el.textContent = visible(e.message || e); }
+  function showError(e) { var el = $('form-error'); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } }
   function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = visible(text); if (cls) td.className = cls; tr.appendChild(td); return td; }
   function fill(tbody, rows, cols, build) {
     tbody.textContent = '';
@@ -63,6 +63,10 @@
     }, showError);
   });
   var uf = $('user-form');
+  if (uf) {
+    $('user-add').addEventListener('click', function () { window.TTYModal.openBox($('user-box'), { title: 'Add a local user' }); });
+    $('user-cancel').addEventListener('click', function () { window.TTYModal.close($('user-box')); });
+  }
   if (uf) uf.addEventListener('submit', function (ev) {
     ev.preventDefault();
     api('POST', 'users', { name: $('nu-name').value, password: $('nu-password').value, role: $('nu-role').value }).then(
@@ -144,8 +148,14 @@
       if (act === 'identify' || act === 'reconnect') p = api('POST', 'displays/' + id2 + '/command', { command: act });
       else if (act === 'rotate') p = api('POST', 'displays/' + id2 + '/key', {});
       else if (act === 'enable' || act === 'disable') p = api('PATCH', 'displays/' + id2, { enabled: act === 'enable' });
-      else if (!confirm(act === 'revoke' ? 'Revoke the key? The device returns to pairing.' : 'Delete this display?')) return;
-      else p = api('DELETE', act === 'revoke' ? 'displays/' + id2 + '/key' : 'displays/' + id2);
+      else {
+        window.TTYModal.confirm({ title: act === 'revoke' ? 'Revoke key' : 'Delete display',
+          message: act === 'revoke' ? 'Revoke the key? The device returns to pairing.' : 'Delete this display?',
+          confirmText: act === 'revoke' ? 'Revoke key' : 'Delete display', danger: true }).then(function (yes) {
+          if (yes) api('DELETE', act === 'revoke' ? 'displays/' + id2 + '/key' : 'displays/' + id2).then(reload, showError);
+        });
+        return;
+      }
       p.then(reload, showError);
     });
   }

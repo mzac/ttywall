@@ -239,17 +239,23 @@ def _run(br, base: str, server) -> None:
     pg.wait_for_selector("#form-error:has-text('mute')")
     pg.fill("#mute-default", "30")
     pg.click("#alerts-save"); pg.wait_for_selector("#save-result:has-text('Saved')")
-    pg.click("#rule-add")
-    pg.click("#rules-save")
-    pg.wait_for_selector("#form-error:has-text('effect')")
-    pg.fill("#rule-rows .r-source", "demo"); pg.fill("#rule-rows .r-rename", "renamed")
-    pg.click("#rules-save"); pg.wait_for_selector("#save-result:has-text('Rules saved')")
+    pg.click("#rule-add")  # rules are added and edited in a dialog (issue #5)
+    pg.wait_for_selector(".modal #rule-source")
+    pg.click("#rule-save")
+    pg.wait_for_selector(".modal #form-error:has-text('effect')")
+    pg.fill("#rule-source", "demo"); pg.fill("#rule-rename", "renamed")
+    assert pg.evaluate(UNLABELLED) == []
+    pg.click("#rule-save"); pg.wait_for_selector("#save-result:has-text('Rules saved')")
+    pg.wait_for_selector(".modal", state="detached")
     assert pg.evaluate(UNLABELLED) == []
     shot(pg, "alerts")
     pg.reload()
     assert pg.input_value("#flash-crit") == "calm_after" and pg.input_value("#calm-crit") == "5"
     assert pg.input_value("#screen-signal") == "header"
-    assert pg.input_value("#rule-rows .r-rename") == "renamed"
+    assert 'rename to "renamed"' in pg.inner_text("#rule-rows")
+    pg.click("#rule-rows button:has-text('Edit')")
+    assert pg.input_value(".modal #rule-rename") == "renamed" and pg.input_value("#rule-source") == "demo"
+    pg.click("#rule-cancel"); pg.wait_for_selector(".modal", state="detached")
     assert w.take() == []
 
     # ---- settings: MQTT write-only password, import dry run with a readable diff ------------------------------

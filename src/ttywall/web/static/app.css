@@ -99,3 +99,31 @@ input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-all
 .subtabs a.on { color:var(--green); background:var(--panel); border-color:var(--line); }
 textarea.secret-text { font-family:ui-monospace,monospace; font-size:.85rem; white-space:pre; }
 button.read-contexts { margin-top:.4rem; margin-right:.5rem; }
+/* issue #5: the shared modal (modal.js). A centred dialog on wide screens, a full-screen sheet on phones. */
+body.modal-open { overflow:hidden; }
+.modal-backdrop { position:fixed; inset:0; z-index:50; background:rgba(1,4,9,.78); display:flex; align-items:flex-start; justify-content:center; padding:4vh 1rem; overflow-y:auto; }
+.modal { background:var(--panel); border:1px solid var(--green); border-radius:6px; width:min(46rem,100%); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 0 0 1px #000, 0 12px 40px rgba(0,0,0,.6); }
+.modal-wide { width:min(72rem,100%); }
+.modal-small { width:min(30rem,100%); margin-top:12vh; }
+.modal-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.6rem 1rem; border-bottom:1px solid var(--line); }
+.modal-head h2 { margin:0; color:var(--green); font-size:1.05rem; overflow-wrap:anywhere; }
+.modal-head h2::before { content:"> "; }
+.modal-x { border:0; background:none; color:var(--dim); font-size:1.5rem; line-height:1; padding:.1rem .5rem; }
+.modal-x:hover { color:var(--red); }
+.modal-body { padding:.5rem 1rem 1rem; overflow-y:auto; flex:1; scroll-padding-bottom:4.5rem; }
+.modal-hide { display:none; }
+.modal-body > section { margin:0; }
+.modal-foot { padding:.6rem 1rem; border-top:1px solid var(--line); }
+.modal-actions { display:flex; justify-content:flex-end; gap:.6rem; margin:1rem 0 0; }
+button.danger { color:#fff; background:#7a1f1f; border-color:var(--red); }
+button.primary { color:#04210d; background:var(--green); }
+.modal :focus-visible, button:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+.modal pre.mirror { max-width:100%; }
+@media (max-width:640px) {
+  .modal-backdrop { padding:0; align-items:stretch; }
+  .modal, .modal-wide, .modal-small { width:100%; max-height:none; height:100%; margin:0; border:0; border-radius:0; }
+  .modal-small { height:auto; align-self:flex-end; border-top:1px solid var(--green); }
+  .modal-actions button { flex:1; padding:.6rem; }
+}
+/* the save/cancel row of a long form stays in reach at the bottom of the dialog */
+.modal-body p:has(> button[type=submit]) { position:sticky; bottom:-1rem; z-index:1; background:var(--panel); margin:1rem 0 -1rem; padding:.6rem 0 1rem; border-top:1px solid var(--line); }

@@ -18,6 +18,13 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   (Kubernetes `token` vs a pasted kubeconfig).
 
 ### Changed
+- Web interface: one shared modal component (`static/modal.js`, issue #5) for add, edit and confirm. Sources,
+  Displays (assign, rename), Dashboards, Themes, Schedules, Users and Alerts rules edit in a dialog (focus trap, Esc,
+  focus returns to the opener, `aria-modal`, full-screen sheet on phones, "Discard changes?" when a changed form is
+  closed, Save/Cancel stay in reach on long forms); every destructive action asks in a modal instead of the
+  browser's `confirm()`/`prompt()`. Alerts rules are now a readable list (match, effect) with Edit/Delete; each save
+  stores the rules at once (no separate "Save rules" button). The Pages editor and the page-level Alerts form
+  (severity, ack/mute, overrides) are still inline.
 - Settings page: sub-tabs (Backup, General, Import and export, MQTT; alphabetical), the tab is kept in the URL hash
   (`/settings#mqtt`), the tab row scrolls sideways on phones.
 - Settings > General: the time zone is a searchable drop-down of IANA zones grouped by region; the server rejects

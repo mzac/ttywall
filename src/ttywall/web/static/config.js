@@ -26,7 +26,12 @@
       });
     });
   }
-  function err(e) { var el = $('form-error'); if (el) el.textContent = visible(e.message || e); window.scrollTo(0, 0); }
+  var M = window.TTYModal;
+  // a destructive step asks in a modal (never the browser's confirm()); fn runs only on "yes"
+  function ask(title, message, confirmText, fn) {
+    return M.confirm({ title: title, message: message, confirmText: confirmText || 'Delete', danger: true }).then(function (yes) { if (yes) return fn(); });
+  }
+  function err(e) { var el = $('form-error'); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); }
   function clearErr() { var el = $('form-error'); if (el) el.textContent = ''; }
   function note(id, text) { var el = $(id); if (el) el.textContent = visible(text); }
   function el(tag, attrs, kids) {
@@ -42,8 +47,9 @@
   function json(id) { var n = $(id); return n ? JSON.parse(n.textContent) : null; }
   function attrJson(node, name) { try { return JSON.parse(node.dataset[name] || 'null'); } catch (e) { return null; } }
   function reload() { location.reload(); }
+  // a locked form keeps its Cancel button, so a dialog showing it can still be closed the usual way
   function lockAll(form) {
-    if (form.dataset.locked === 'yes') form.querySelectorAll('input,select,textarea,button').forEach(function (n) { n.disabled = true; });
+    if (form.dataset.locked === 'yes') form.querySelectorAll('input,select,textarea,button').forEach(function (n) { if (!/-cancel$/.test(n.id)) n.disabled = true; });
   }
   // durations: "5m", "30s", "2h", "1d", number = seconds; the forms use minutes
   function minutesOf(v) {
@@ -254,11 +260,14 @@
       current = { mode: mode, type: type, id: src && src.id, src: src };
       $('source-form-title').textContent = visible((mode === 'add' ? 'New ' : 'Edit ') + (t.title || type) + (src ? ' - ' + src.id : ''));
       build(t, src);
+      var reading = null;
       if (t.context_secret && src && src.secrets.filter(function (x) { return x.name === t.context_secret; })[0]) {
         var ta = form.querySelector('[data-secret="' + t.context_secret + '"]');
-        if (ta) readContexts(t, ta, true);
+        if (ta) reading = readContexts(t, ta, true);
       }
-      box.hidden = false; box.scrollIntoView();
+      M.openBox(box);
+      // the context list read on open fills a field: that is not a change by the user
+      if (reading) reading.then(function () { M.rebase(box); });
     }
     $('new-source').addEventListener('click', function () {
       var t = $('new-type').value; if (!t) { err(new Error('choose a type first')); return; }
@@ -277,14 +286,14 @@
     form.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button');
       if (!b) return;
-      if (b.id === 'src-cancel') { box.hidden = true; return; }
+      if (b.id === 'src-cancel') { M.close(box); return; }
       if (b.classList.contains('read-contexts')) {
         var ta2 = form.querySelector('[data-secret="' + b.dataset.secretName + '"]');
         readContexts(byType[current.type], ta2, !!(current.src && current.src.secrets.filter(function (x) { return x.name === b.dataset.secretName; })[0]));
         return;
       }
       if (b.classList.contains('clear-secret')) {
-        if (confirm('Delete the stored value of ' + b.dataset.name + '?')) api('DELETE', 'plugins/' + encodeURIComponent(current.id) + '/secrets/' + b.dataset.name).then(reload, err);
+        ask('Delete stored value', 'Delete the stored value of ' + b.dataset.name + '? It cannot be read back.', 'Delete', function () { return api('DELETE', 'plugins/' + encodeURIComponent(current.id) + '/secrets/' + b.dataset.name).then(reload, err); });
         return;
       }
       if (b.id === 'src-test') {
@@ -305,7 +314,7 @@
       if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
       else if (act === 'test') { note('test-result', 'testing ' + id + '...'); api('POST', 'plugins/' + eid + '/test', {}).then(function (d) { note('test-result', id + ': ' + (d.ok ? 'OK: ' : 'failed: ') + d.message); }, err); }
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
-      else if (act === 'delete' && confirm('Delete the source ' + id + ' and its stored secrets?')) api('DELETE', 'plugins/' + eid).then(reload, err);
+      else if (act === 'delete') ask('Delete source', 'Delete the source ' + id + ' and its stored secrets?', 'Delete source', function () { return api('DELETE', 'plugins/' + eid).then(reload, err); });
     });
   }
 
@@ -417,57 +426,78 @@
       api('PUT', 'flashing', { on: on }).then(reload, err);
     });
 
-    // rules
-    var rf = $('rules-form'), rules = attrJson(rf, 'doc') || [];
+    // rules: a list on the page; add and edit in the shared modal; each save or delete stores the whole list
+    var rf = $('rules-form'), rules = attrJson(rf, 'doc') || [], rulesRo = rf.dataset.locked === 'yes', ruleAt = -1;
     var SEVS = ['ok', 'info', 'warn', 'crit', 'unknown'];
-    function sevSelect(v, what) {
-      var s = el('select', { 'aria-label': what }, [el('option', { value: '', text: '-' })].concat(SEVS.map(function (x) { return el('option', { value: x, text: x }); }))); s.value = v || ''; return s;
+    var sevOpts = [{ value: '', label: '-' }].concat(SEVS.map(function (x) { return { value: x, label: x }; }));
+    fillSelect($('rule-cap'), sevOpts, ''); fillSelect($('rule-raise'), sevOpts, '');
+    rf.appendChild(el('datalist', { id: 'rule-sources' }, (attrJson(rf, 'sources') || []).map(function (s) { return el('option', { value: s }); })));
+    function ruleMatch(r) {
+      var m = r.match || {}, parts = [];
+      if (m.source) parts.push('source ' + m.source);
+      if (m.key) parts.push('key ' + m.key);
+      Object.keys(m.labels || {}).forEach(function (k) { parts.push(k + '=' + m.labels[k]); });
+      return parts.join(', ') || 'everything';
     }
-    function addRule(r) {
-      r = r || { match: {} }; var m = r.match || {};
-      var labels = Object.keys(m.labels || {}).map(function (k) { return k + '=' + m.labels[k]; }).join(', ');
-      var tr = el('tr', {}, [
-        el('td', {}, [el('input', { type: 'text', 'class': 'r-source', value: m.source || '', list: 'rule-sources', 'aria-label': 'rule: source' })]),
-        el('td', {}, [el('input', { type: 'text', 'class': 'r-key', value: m.key || '', 'aria-label': 'rule: key (glob)' })]),
-        el('td', {}, [el('input', { type: 'text', 'class': 'r-labels', value: labels, 'aria-label': 'rule: labels' })]),
-        el('td', {}, [el('input', { type: 'checkbox', 'class': 'r-ignore', 'aria-label': 'rule: ignore' })]),
-        el('td', {}, [sevSelect(r.cap, 'rule: cap at')]), el('td', {}, [sevSelect(r.raise, 'rule: raise to')]),
-        el('td', {}, [el('input', { type: 'text', 'class': 'r-rename', value: r.rename || '', 'aria-label': 'rule: rename to' })]),
-        el('td', {}, [el('input', { type: 'text', 'class': 'r-for', value: r['for'] == null ? '' : r['for'], placeholder: '5m', 'aria-label': 'rule: only after' })]),
-        el('td', {}, [])]);
-      tr.querySelector('.r-ignore').checked = r.action === 'ignore';
-      tr.lastChild.appendChild(removeBtn(tr)); $('rule-rows').querySelector('tbody').appendChild(tr);
+    function ruleEffect(r) {
+      var parts = [];
+      if (r.action === 'ignore') parts.push('ignore');
+      if (r.cap) parts.push('cap at ' + r.cap);
+      if (r.raise) parts.push('raise to ' + r.raise);
+      if (r.rename) parts.push('rename to "' + r.rename + '"');
+      if (r['for'] != null) parts.push('only after ' + r['for'] + (typeof r['for'] === 'number' ? 's' : ''));
+      return parts.join(', ');
     }
-    var dl = el('datalist', { id: 'rule-sources' }, (attrJson(rf, 'sources') || []).map(function (s) { return el('option', { value: s }); }));
-    rf.appendChild(dl);
-    rules.forEach(addRule);
-    $('rule-add').addEventListener('click', function () { addRule(null); });
-    lockAll(rf);
-    rf.addEventListener('submit', function (ev) {
+    function renderRules() {
+      var tb = $('rule-rows').querySelector('tbody'); tb.textContent = '';
+      rules.forEach(function (r, i) {
+        tb.appendChild(tr([visible(ruleMatch(r)), visible(ruleEffect(r)), el('span', {}, [btn(rulesRo ? 'View' : 'Edit', function () { editRule(i); }, 'act')]
+          .concat(rulesRo ? [] : [' ', btn('Delete', function () { ask('Delete rule', 'Delete the rule for ' + visible(ruleMatch(r)) + '?', 'Delete rule', function () { return storeRules(rules.filter(function (_, j) { return j !== i; }), 'Rule deleted.'); }); }, 'act')]))]));
+      });
+      if (!rules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 3, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
+      $('rule-add').disabled = rulesRo;
+    }
+    function storeRules(list, msg) {
+      var p = list.length ? api('PUT', 'settings/rules', { settings: list }) : api('DELETE', 'settings/rules').catch(function (e) { if (e.status !== 404) throw e; });
+      return p.then(function () { rules = list; renderRules(); M.close($('rule-box'), true); note('save-result', msg); }, err);
+    }
+    function editRule(i) {
+      clearErr(); ruleAt = i;
+      var r = i < 0 ? { match: {} } : rules[i], m = r.match || {};
+      $('rule-title').textContent = i < 0 ? 'New rule' : (rulesRo ? 'Rule ' : 'Edit rule ') + (i + 1);
+      $('rule-source').value = m.source || ''; $('rule-key').value = m.key || '';
+      $('rule-labels').value = Object.keys(m.labels || {}).map(function (k) { return k + '=' + m.labels[k]; }).join(', ');
+      $('rule-ignore').checked = r.action === 'ignore';
+      $('rule-cap').value = r.cap || ''; $('rule-raise').value = r.raise || '';
+      $('rule-rename').value = r.rename || ''; $('rule-for').value = r['for'] == null ? '' : r['for'];
+      $('rule-form').dataset.locked = rulesRo ? 'yes' : 'no'; lockAll($('rule-form'));
+      M.openBox($('rule-box'));
+    }
+    $('rule-add').addEventListener('click', function () { editRule(-1); });
+    $('rule-cancel').addEventListener('click', function () { M.close($('rule-box')); });
+    $('rule-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
+      if (rulesRo) return;
+      var r = { match: {} }, v;
       try {
-        var out = [];
-        $('rule-rows').querySelectorAll('tbody tr').forEach(function (tr) {
-          var r = { match: {} }, v;
-          if ((v = tr.querySelector('.r-source').value.trim())) r.match.source = v;
-          if ((v = tr.querySelector('.r-key').value.trim())) r.match.key = v;
-          if ((v = tr.querySelector('.r-labels').value.trim())) {
-            r.match.labels = {};
-            v.split(',').forEach(function (kv) { var i = kv.indexOf('='); if (i < 1) throw new Error('labels are k=v, k=v'); r.match.labels[kv.slice(0, i).trim()] = kv.slice(i + 1).trim(); });
-          }
-          if (tr.querySelector('.r-ignore').checked) r.action = 'ignore';
-          var sels = tr.querySelectorAll('select');
-          if (sels[0].value) r.cap = sels[0].value;
-          if (sels[1].value) r.raise = sels[1].value;
-          if ((v = tr.querySelector('.r-rename').value)) r.rename = v;
-          if ((v = tr.querySelector('.r-for').value.trim())) r['for'] = /^\d+$/.test(v) ? Number(v) : v;
-          if (!(r.action || r.cap || r.raise || r.rename || r['for'] !== undefined)) throw new Error('every rule needs an effect: ignore, cap, raise, rename or only-after');
-          out.push(r);
-        });
+        if ((v = $('rule-source').value.trim())) r.match.source = v;
+        if ((v = $('rule-key').value.trim())) r.match.key = v;
+        if ((v = $('rule-labels').value.trim())) {
+          r.match.labels = {};
+          v.split(',').forEach(function (kv) { var k = kv.indexOf('='); if (k < 1) throw new Error('labels are k=v, k=v'); r.match.labels[kv.slice(0, k).trim()] = kv.slice(k + 1).trim(); });
+        }
+        if ($('rule-ignore').checked) r.action = 'ignore';
+        if ($('rule-cap').value) r.cap = $('rule-cap').value;
+        if ($('rule-raise').value) r.raise = $('rule-raise').value;
+        if ((v = $('rule-rename').value)) r.rename = v;
+        if ((v = $('rule-for').value.trim())) r['for'] = /^\d+$/.test(v) ? Number(v) : v;
+        if (!(r.action || r.cap || r.raise || r.rename || r['for'] !== undefined)) throw new Error('every rule needs an effect: ignore, cap, raise, rename or only-after');
       } catch (e) { err(e); return; }
-      var p = out.length ? api('PUT', 'settings/rules', { settings: out }) : api('DELETE', 'settings/rules').catch(function (e) { if (e.status !== 404) throw e; });
-      p.then(function () { note('save-result', 'Rules saved.'); }, err);
+      var list = rules.slice();
+      if (ruleAt < 0) list.push(r); else list[ruleAt] = r;
+      storeRules(list, 'Rules saved.');
     });
+    renderRules();
   }
 
   // ================= settings: sub-tabs (kept in the URL hash) =================
@@ -559,9 +589,9 @@
       api('PUT', 'settings/mqtt', { settings: out, secrets: sec }).then(function () { note('save-result', 'MQTT saved: it applies when ttywall restarts.'); $('m-password').value = ''; }, err);
     });
     $('mqtt-clear-password').addEventListener('click', function () {
-      if (confirm('Delete the stored MQTT password?')) api('DELETE', 'settings/mqtt/secrets/password').then(reload, err);
+      ask('Delete the MQTT password', 'Delete the stored MQTT password?', 'Delete password', function () { return api('DELETE', 'settings/mqtt/secrets/password').then(reload, err); });
     });
-    $('mqtt-disable').addEventListener('click', function () { if (confirm('Remove the MQTT settings (and the stored password)?')) api('DELETE', 'settings/mqtt').then(reload, err); });
+    $('mqtt-disable').addEventListener('click', function () { ask('Remove MQTT settings', 'Remove the MQTT settings (and the stored password)?', 'Remove', function () { return api('DELETE', 'settings/mqtt').then(reload, err); }); });
   }
   var ip = $('import-preview');
   if (ip) {
@@ -583,7 +613,7 @@
       }, err);
     }
     ip.addEventListener('click', function () { runImport(true); });
-    $('import-apply').addEventListener('click', function () { if (confirm('Import this document now?')) runImport(false); });
+    $('import-apply').addEventListener('click', function () { M.confirm({ title: 'Import', message: 'Import this document now?', confirmText: 'Import' }).then(function (y) { if (y) runImport(false); }); });
   }
 
   // ================= settings: backup and restore =================
@@ -617,7 +647,7 @@
           var dl = el('button', { type: 'button', text: 'Download', 'aria-label': 'Download ' + b.name });
           dl.addEventListener('click', function () { download({ name: b.name, password: pwOf('backup-password') }); });
           var rm = el('button', { type: 'button', text: 'Delete', 'aria-label': 'Delete ' + b.name });
-          rm.addEventListener('click', function () { if (confirm('Delete ' + b.name + '?')) api('DELETE', 'system/backups/' + encodeURIComponent(b.name)).then(loadBackups, err); });
+          rm.addEventListener('click', function () { ask('Delete backup', 'Delete ' + b.name + '?', 'Delete backup', function () { return api('DELETE', 'system/backups/' + encodeURIComponent(b.name)).then(loadBackups, err); }); });
           tb.appendChild(el('tr', {}, [el('td', { text: b.name }), el('td', { text: b.kind }), el('td', { text: fmtSize(b.size) }),
             el('td', { text: new Date(b.mtime * 1000).toISOString().replace('T', ' ').slice(0, 16) }),
             el('td', { text: b.keys ? 'yes (wrapped)' : 'no' }), el('td', {}, [dl, ' ', rm])]));
@@ -683,7 +713,7 @@
     };
     $('restore-check').addEventListener('click', function () { restore(true); });
     $('restore-go').addEventListener('click', function () {
-      if (confirm('Replace ALL settings, users, displays and secrets with this backup, and restart ttywall?')) restore(false);
+      ask('Restore backup', 'Replace ALL settings, users, displays and secrets with this backup, and restart ttywall?', 'Restore and restart', function () { return restore(false); });
     });
   }
 
@@ -693,12 +723,12 @@
     var b = ev.target.closest && ev.target.closest('button.rev'); if (!b) return;
     clearErr();
     var rev = b.closest('tr').dataset.rev, dry = b.dataset.act === 'preview';
-    if (!dry && !confirm('Restore revision ' + rev + '?')) return;
-    api('POST', 'config/history/' + rev + '/revert', { dry_run: dry }).then(function (d) {
+    var go = function () { return api('POST', 'config/history/' + rev + '/revert', { dry_run: dry }).then(function (d) {
       if (!dry) { reload(); return; }
       var out = $('rev-result'); out.hidden = false;
       out.textContent = visibleLines('Restoring revision ' + rev + ' would change:\n' + ['added', 'updated', 'removed'].map(function (k) { return d[k].length ? k + ': ' + d[k].join(', ') : ''; }).filter(Boolean).join('\n') + (d.diff ? '\n\n' + d.diff : '\n(no differences)'));
-    }, err);
+    }, err); };
+    if (dry) go(); else ask('Restore revision', 'Restore revision ' + rev + '?', 'Restore', go);
   });
 
 
@@ -721,8 +751,7 @@
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
     }
     function delObj(kind, o) {
-      if (!confirm('Delete ' + o.id + '?')) return;
-      api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err);
+      ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
     }
     function renderDashPages() {
       var tb = $('dash-pages').querySelector('tbody'); tb.textContent = '';
@@ -739,7 +768,7 @@
     }
     function editDash(o) {
       var d = o ? o.doc : {}; dashLocked = !!(o && o.locked) || ro;
-      $('dash-box').hidden = false; $('dash-title').textContent = visible(o ? 'Dashboard ' + o.id + lockNote(o) : 'New dashboard');
+      $('dash-title').textContent = visible(o ? 'Dashboard ' + o.id + lockNote(o) : 'New dashboard');
       $('dash-id').value = o ? o.id : ''; $('dash-id').disabled = !!o || dashLocked;
       $('dash-title-in').value = d.title || ''; $('dash-every').value = d.every == null ? 0 : d.every;
       fillSelect($('dash-theme'), themeOpts(true), d.theme || '');
@@ -749,11 +778,11 @@
       fillSelect($('dash-addpage'), layout.page_names, '');
       renderDashPages();
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
-      $('dash-box').scrollIntoView();
+      M.openBox($('dash-box'));
     }
     function toSeconds(v) { return v === '' || v == null ? 0 : Number(v); }
     $('dash-new').addEventListener('click', function () { editDash(null); });
-    $('dash-cancel').addEventListener('click', function () { $('dash-box').hidden = true; });
+    $('dash-cancel').addEventListener('click', function () { M.close($('dash-box')); });
     $('dash-addbtn').addEventListener('click', function () {
       var n = $('dash-addpage').value; if (n) { dashPages.push({ name: n, rotates: true, dwell: null }); renderDashPages(); }
     });
@@ -864,7 +893,7 @@
           el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]));
       });
     }
-    function delTheme(o) { if (!confirm('Delete ' + o.id + '?')) return; api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }
+    function delTheme(o) { ask('Delete theme', 'Delete ' + o.id + '?', 'Delete theme', function () { return api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }); }
     function paletteInputs() { return Array.prototype.slice.call($('theme-palette').querySelectorAll('input[type=color]')); }
     function setPalette(pal) {
       var box = $('theme-palette'); box.textContent = '';
@@ -905,7 +934,6 @@
     function editTheme(o, viewOnly) {
       var own = o && !o.builtin && !o.locked;
       themeLocked = ro || (viewOnly && false);
-      $('theme-box').hidden = false;
       $('theme-title').textContent = visible(own ? 'Theme ' + o.id : (o ? 'New theme from ' + o.id : 'New theme'));
       $('theme-id').value = own ? o.id : ''; $('theme-id').disabled = !!own || themeLocked;
       var doc = o ? o.doc : layout.themes[0].doc;
@@ -916,7 +944,7 @@
       fillSelect($('prev-page'), [{ value: '', label: '(first page)' }].concat(layout.page_names.map(function (n) { return { value: n, label: n }; })), '');
       fillSelect($('prev-size'), sizeOptions(layout.displays), '160x45');
       $('theme-form').dataset.locked = themeLocked ? 'yes' : 'no'; lockAll($('theme-form'));
-      $('theme-box').scrollIntoView(); themePreview();
+      M.openBox($('theme-box'), { wide: true }); themePreview();
     }
     $('theme-base').addEventListener('change', function () {
       var t = layout.themes.filter(function (x) { return x.id === $('theme-base').value; })[0];
@@ -925,7 +953,7 @@
     ['theme-lines', 'prev-page', 'prev-size'].forEach(function (id) { $(id).addEventListener('change', scheduleThemePreview); });
     $('prev-go').addEventListener('click', themePreview);
     $('theme-new').addEventListener('click', function () { editTheme(null, false); });
-    $('theme-cancel').addEventListener('click', function () { $('theme-box').hidden = true; });
+    $('theme-cancel').addEventListener('click', function () { M.close($('theme-box')); });
     $('theme-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var id = $('theme-id').value.trim(); if (!id) return err(new Error('give the theme a name'));
@@ -944,7 +972,7 @@
       layout.schedules.forEach(function (o) {
         var d = o.doc;
         tb.appendChild(tr([o.id + lockNote(o), (d.displays || []).join(', ') || 'all', (d.days || DAYS).join(' '), d.start, d.end, setSummary(d.set),
-          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { if (confirm('Delete ' + o.id + '?')) api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }, 'act')]))]));
+          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]));
       });
       if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
     }
@@ -959,7 +987,7 @@
     function editSched(o) {
       var d = o ? o.doc : { start: '23:00', end: '07:00', set: { screen: 'off' } }, set = d.set || {};
       schedLocked = !!(o && o.locked) || ro2;
-      $('sched-box').hidden = false; $('sched-title').textContent = visible(o ? 'Schedule ' + o.id + lockNote(o) : 'New schedule');
+      $('sched-title').textContent = visible(o ? 'Schedule ' + o.id + lockNote(o) : 'New schedule');
       $('sched-id').value = o ? o.id : ''; $('sched-id').disabled = !!o || schedLocked;
       $('sched-title-in').value = d.title || ''; $('sched-start').value = d.start; $('sched-end').value = d.end;
       checks($('sched-displays'), layout.displays.map(function (x) { return x.id; }), function (n) { return n; }, d.displays || []);
@@ -970,10 +998,10 @@
       fillSelect($('set-theme'), [{ value: '', label: '(unchanged)' }].concat(layout.themes.map(function (n) { return { value: n, label: n }; })), set.theme || '');
       $('set-rotate').value = set.rotate == null ? '' : String(set.rotate); $('set-flash').value = set.flash == null ? '' : String(set.flash);
       $('sched-form').dataset.locked = schedLocked ? 'yes' : 'no'; lockAll($('sched-form'));
-      $('sched-box').scrollIntoView();
+      M.openBox($('sched-box'));
     }
     $('sched-new').addEventListener('click', function () { editSched(null); });
-    $('sched-cancel').addEventListener('click', function () { $('sched-box').hidden = true; });
+    $('sched-cancel').addEventListener('click', function () { M.close($('sched-box')); });
     $('sched-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var id = $('sched-id').value.trim(); if (!id) return err(new Error('give the schedule a name'));
@@ -1033,8 +1061,9 @@
         mirrorFor = id; $('mirror-box').hidden = false; $('mirror-title').textContent = visible('Text mirror - ' + (info.name || id));
         pollMirror(); if (timer) clearInterval(timer); timer = setInterval(pollMirror, 2000); $('mirror-box').scrollIntoView();
       } else if (act === 'rename') {
-        var n = prompt('New name for this display', info.name || id);
-        if (n && n !== info.name) api('PATCH', 'displays/' + encodeURIComponent(id), { name: n }).then(reload, err);
+        M.prompt({ title: 'Rename display', label: 'New name for this display', value: info.name || id, confirmText: 'Rename', maxlength: 40 }).then(function (n) {
+          if (n && n !== info.name) api('PATCH', 'displays/' + encodeURIComponent(id), { name: n }).then(reload, err);
+        });
       } else if (act === 'assign') {
         assignFor = id; var box = $('assign-pages'); box.textContent = '';
         dd.pages.forEach(function (p) {
@@ -1054,7 +1083,7 @@
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
         $('assign-title').textContent = visible('Assign - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
-        $('assign-box').hidden = false; $('assign-box').scrollIntoView();
+        M.openBox($('assign-box'), { wide: true });
       }
     }, true);
     function nowCmd(cmd, field, id) {
@@ -1072,6 +1101,6 @@
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
         schedules: $('assign-schedules').checked }).then(reload, err);
     });
-    $('assign-cancel').addEventListener('click', function () { $('assign-box').hidden = true; });
+    $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }
 })();

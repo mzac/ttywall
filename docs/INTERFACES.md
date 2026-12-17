@@ -606,6 +606,30 @@ optional or alternatives, e.g. Kubernetes `token` vs `kubeconfig_data`), `locked
 (`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
 `AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.
 
+### 12.2 The shared modal (`web/static/modal.js`, issue #5)
+
+One component for add/edit/confirm on the admin pages; `window.TTYModal`, loaded before `app.js` and `config.js` (no build, no dependency).
+
+| Call | Purpose |
+|---|---|
+| `TTYModal.openBox(box, {title?, wide?, dirty?, focus?, onClose?, noError?})` | shows an existing `<section hidden>` (its `<h2>` becomes the dialog title and is hidden inside) with its form in a dialog; the element keeps its ids, so the code that fills and reads the form is unchanged. `close` puts it back, hidden. The page's `#form-error` line moves into the dialog while it is open |
+| `TTYModal.close(boxOrModal, force?)` | closes; when a control changed since opening (fingerprint of every input/select/textarea, or the `dirty()` callback) it first asks "Discard changes?" (default answer: Keep editing); resolves `true` if it closed |
+| `TTYModal.open({title, body, footer, wide, small, dirty, onClose})` | a dialog around any node (the page editor of the next stage uses `openBox`/`open` with `wide: true`) |
+| `TTYModal.confirm({title, message, confirmText, cancelText, danger})` | `Promise<boolean>`; the safe button has the focus; `danger` gives `role=alertdialog` and the red button; used instead of `window.confirm()` |
+| `TTYModal.prompt({title, label, value, confirmText, maxlength})` | `Promise<string|null>`, instead of `window.prompt()` |
+| `TTYModal.rebase(boxOrModal)` | the form as it is now counts as unchanged (after the page filled a field in by itself, e.g. the Kubernetes/Talos context list read on open) |
+
+Behaviour: `role=dialog` (`alertdialog` for dangerous confirms), `aria-modal=true`, `aria-labelledby` the title; everything outside is `inert` (only
+the top dialog is live when stacked); Tab/Shift+Tab stay inside; Esc closes the top dialog (a confirm answers "no"); focus goes to the first
+control and returns to the opener; a click on the backdrop closes like Esc (asking first when changed); the page does not scroll behind it; the
+Save/Cancel row of a long form stays visible at the bottom of the dialog; an error shown in a dialog is scrolled into view. At 640 px and below a
+dialog is a full-screen sheet (a confirm is a bottom sheet). Text is set with `textContent` only. Pages using it: Sources (add/edit, Test, clear
+secret, delete), Displays (assign + "right now", rename prompt, revoke/delete), Alerts rules (a list on the page; add/edit in a dialog,
+every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Dashboards, Themes, Schedules, Users (add), every
+delete/restore/import confirmation (Settings > MQTT, Backup, Import; History revert). A locked form (file-managed or read-only) keeps its Cancel
+button. Still inline: the page-level Alerts form (severity behaviour, ack/mute, overrides per source/display, one Save), the General/MQTT/backup
+schedule settings, and the Pages editor (next stage). `tests/e2e/test_web_modal.py` covers desktop and phone.
+
 ## 13. Backup and restore (M12)
 
 `settings/backup.py` (no web imports), `web/api_backup.py`, `backup_cli.py`. Design: architecture.md 16.2 to 16.4.

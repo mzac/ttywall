@@ -102,10 +102,10 @@ def test_backup_panel_download_check_restore(tmp_path):
                 page.keyboard.press("Enter")
                 page.wait_for_url(lambda u: not u.endswith("/login"))
                 page.goto(base + "settings#backup")
-                page.once("dialog", lambda d: d.accept())
                 page.set_input_files("#restore-file", str(tmp_path / "dl-1280.zip"))
                 page.fill("#restore-password", PW)
                 page.click("#restore-go")
+                page.click(".modal button:has-text('Restore and restart')")  # the confirm modal
                 page.wait_for_selector("#restore-result:has-text('Restore staged')")
             finally:
                 br.close()

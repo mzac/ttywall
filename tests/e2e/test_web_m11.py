@@ -219,6 +219,9 @@ def _run(br, server) -> None:
     assert pg.evaluate("Array.from(document.querySelectorAll('[tabindex]')).filter(e => e.tabIndex > 0).length") == 0
     pg.focus("#sched-id"); pg.keyboard.press("Tab")
     assert pg.evaluate("document.activeElement.id") == "sched-title-in"
+    pg.keyboard.press("Escape")  # the form was changed: closing asks, and the answer is to discard
+    pg.click("button:has-text('Discard changes')")
+    pg.wait_for_selector("#sched-box", state="hidden")
     pg.click("#sched-new"); pg.fill("#sched-id", "broken"); pg.fill("#sched-start", "25:00")
     pg.click("#sched-form button[type=submit]")
     pg.wait_for_selector("#form-error:not(:empty)")

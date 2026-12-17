@@ -43,13 +43,29 @@
 <p><button type="submit" id="alerts-save">Save alert behaviour</button></p>
 </form>
 
-<form id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}" novalidate>
-<section>
+<section id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}">
 <h2>Rules</h2>
 {% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> The rules are managed by the configuration file: change them there.</p>{% endif %}
-<p class="dim">A rule applies after the source plugin decided. The first matching fields select problems; then: ignore them, cap or raise their severity, rename them, or only show them after they last for a time.</p>
-<table class="form" id="rule-rows"><thead><tr><th>Source</th><th>Key (glob)</th><th>Labels (k=v, ...)</th><th>Ignore</th><th>Cap at</th><th>Raise to</th><th>Rename</th><th>Only after</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="rule-add">Add a rule</button> <button type="submit" id="rules-save">Save rules</button></p>
+<p class="dim">A rule applies after the source plugin decided. The first matching fields select problems; then: ignore them, cap or raise their severity, rename them, or only show them after they last for a time. Rules are checked top to bottom.</p>
+<table id="rule-rows"><thead><tr><th>Match</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
+<p><button type="button" id="rule-add">Add a rule</button></p>
 </section>
+<section id="rule-box" hidden>
+<h2 id="rule-title">Rule</h2>
+<form id="rule-form" novalidate>
+<fieldset><legend>Match (empty fields match everything)</legend>
+<label>Source <input id="rule-source" type="text" list="rule-sources" autocomplete="off"></label>
+<label>Key (glob, e.g. <code>pod/ci/*</code>) <input id="rule-key" type="text" autocomplete="off"></label>
+<label>Labels (k=v, k=v) <input id="rule-labels" type="text" autocomplete="off"></label>
+</fieldset>
+<fieldset><legend>Effect (at least one)</legend>
+<label><input id="rule-ignore" type="checkbox"> ignore these problems</label>
+<label>Cap the severity at <select id="rule-cap"></select></label>
+<label>Raise the severity to <select id="rule-raise"></select></label>
+<label>Rename to (<code>{title}</code>, <code>{key}</code> allowed) <input id="rule-rename" type="text" autocomplete="off"></label>
+<label>Only show after it lasted (e.g. <code>5m</code>, seconds without a unit) <input id="rule-for" type="text" placeholder="5m" autocomplete="off"></label>
+</fieldset>
+<p class="modal-actions"><button type="button" id="rule-cancel">Cancel</button> <button type="submit" id="rule-save" class="primary">Save rule</button></p>
 </form>
+</section>
 {% endblock %}
