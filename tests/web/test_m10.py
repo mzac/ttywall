@@ -108,10 +108,14 @@ async def test_source_added_tested_shown_deleted_without_restart(wenv):
         assert "NO SOURCE" not in frame(e) and "HOME" in frame(e)
         # delete
         r = await e.client.delete("/api/v1/plugins/ha1", headers=e.hdr())
+        assert r.status == 409  # the page above still shows it (#140)
+        assert (await r.json())["error"]["code"] == "in_use"
+        e.settings.delete_object("pages", "main", actor="t")
+        await e.ctx.reapply("t")
+        r = await e.client.delete("/api/v1/plugins/ha1", headers=e.hdr())
         assert r.status == 200
         assert "ha1" not in e.store.source_ids()
         assert e.settings.secret_info("plugins", "ha1") == []
-        assert "NO SOURCE" in frame(e)
         assert ha.violations == []
     finally:
         await ha.stop()
@@ -468,10 +472,10 @@ async def test_export_wipe_import_gives_the_same_frames(wenv):
     assert "settings/mqtt/password" in text or "mqtt/password" in text
 
     # wipe everything web-managed
+    for o in e.settings.list_objects("pages"):  # pages first: a source that a page uses is not deleted (#140)
+        e.settings.delete_object("pages", o.id, actor="t")
     for o in e.settings.list_objects("plugins"):
         e.settings.delete_object("plugins", o.id, actor="t")
-    for o in e.settings.list_objects("pages"):
-        e.settings.delete_object("pages", o.id, actor="t")
     for s in ("problems", "mqtt"):
         e.settings.delete_section(s, actor="t")
     await e.ctx.reapply("t")

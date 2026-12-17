@@ -420,6 +420,43 @@
         }, function (e) { note('src-test-result', ''); err(e); });
       }
     });
+    // issue #142: sort by clicking (or Enter on) a header, filter by text; both are remembered
+    (function () {
+      var tbl = $('sources-admin'), body = $('sources-body'), inp = $('src-filter'), KEY = 'ttywall.sources.view';
+      if (!tbl || !body || !inp) return;
+      var NUM = { age: 1, items: 1 };
+      var view = { sort: 'id', dir: 'ascending', filter: '' };
+      try { var sv = JSON.parse(localStorage.getItem(KEY) || 'null'); if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; if (sv.dir === 'descending') view.dir = sv.dir; if (typeof sv.filter === 'string') view.filter = sv.filter; } } catch (e) { /* private mode */ }
+      var rows = Array.prototype.slice.call(body.querySelectorAll('tr[data-id]'));
+      var ths = Array.prototype.slice.call(tbl.querySelectorAll('th[data-sort]'));
+      if (!ths.some(function (t) { return t.dataset.sort === view.sort; })) view.sort = 'id';
+      function val(tr, k) { return k === 'id' ? tr.dataset.id : (tr.dataset[k] || ''); }
+      function apply() {
+        var k = view.sort, sgn = view.dir === 'ascending' ? 1 : -1;
+        rows.slice().sort(function (a, b) {
+          var x = val(a, k), y = val(b, k), c = NUM[k] ? Number(x) - Number(y) : x.toLowerCase().localeCompare(y.toLowerCase());
+          return (c || a.dataset.id.localeCompare(b.dataset.id)) * (c ? sgn : 1);
+        }).forEach(function (tr) { body.appendChild(tr); });
+        var q = view.filter.trim().toLowerCase(), n = 0;
+        rows.forEach(function (tr) {
+          var hit = !q || [tr.dataset.id, tr.dataset.type, tr.dataset.state].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; });
+          tr.hidden = !hit; if (hit) n++;
+        });
+        ths.forEach(function (t) { t.setAttribute('aria-sort', t.dataset.sort === k ? view.dir : 'none'); });
+        $('src-count').textContent = rows.length ? (q ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
+        $('src-none').hidden = !(rows.length && !n);
+        try { localStorage.setItem(KEY, JSON.stringify(view)); } catch (e) { /* private mode */ }
+      }
+      ths.forEach(function (t) {
+        t.querySelector('button').addEventListener('click', function () {
+          if (view.sort === t.dataset.sort) view.dir = view.dir === 'ascending' ? 'descending' : 'ascending'; else { view.sort = t.dataset.sort; view.dir = 'ascending'; }
+          apply();
+        });
+      });
+      inp.value = view.filter;
+      inp.addEventListener('input', function () { view.filter = inp.value; apply(); });
+      apply();
+    })();
     // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where
     function inUse(id, refs) {
       var ul = el('ul', { 'class': 'refs', id: 'in-use-list' }, refs.map(function (r) {

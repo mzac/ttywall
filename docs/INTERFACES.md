@@ -574,7 +574,7 @@ process_settings(bootstrap_data, config_path, env=None, data_dir_flag=None) -> P
 
 Operator commands (M10, `admin_cli.py`): `ttywall users add|list|reset-password` and `ttywall secrets rekey` (see CLAUDE.md "Commands").
 
-`ttywall config [--data-dir D] get [path] | set path value|@file|- | delete path | import FILE [--replace] |
+`ttywall config [--data-dir D] get [path] | set path value|@file|- | delete path [--force] | import FILE [--replace] |
 export [--no-placeholders] | history | secret set|delete path name | secret list`. Paths: a section name or
 `plugins/<id>`, `pages/<id>`, `displays/<id>`. Secret values come from stdin, `--from-env VAR` or `--from-file F`,
 never argv, and are never printed (a note says when a `*_file`/`*_env` key shadows the stored value). Exit codes:
@@ -651,7 +651,7 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 
 | Route | Purpose |
 |---|---|
-| `POST /plugins` `{id, type, config, secrets, enabled}`; `PUT /plugins/{id}` `{config, secrets, enabled}`; `PATCH /plugins/{id}` `{enabled}`; `DELETE /plugins/{id}` | sources; `config` holds the runtime options (`interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) and the type's own options; `<x>_file`/`<x>_env` references of the stored document survive an edit, but the web interface cannot add or change one (422: references belong in the bootstrap file, 3.9; `ca_file` and other declared options are not references); secrets and URL credentials in `config` are refused; `enabled` must be a boolean |
+| `POST /plugins` `{id, type, config, secrets, enabled}`; `PUT /plugins/{id}` `{config, secrets, enabled}`; `PATCH /plugins/{id}` `{enabled}`; `DELETE /plugins/{id}` (409 `in_use` with `error.references` when pages, dashboards, rules or alert overrides still use the source); `GET /plugins/{id}/references` | sources; `config` holds the runtime options (`interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) and the type's own options; `<x>_file`/`<x>_env` references of the stored document survive an edit, but the web interface cannot add or change one (422: references belong in the bootstrap file, 3.9; `ca_file` and other declared options are not references); secrets and URL credentials in `config` are refused; `enabled` must be a boolean |
 | `PUT/DELETE /plugins/{id}/secrets/{name}` | set (`{"value"}`) / clear one secret |
 | `POST /plugin-types/{type}/contexts` `{text}` or `{id}` | admin; for types with `context_secret` (kubernetes, talos): `{contexts: [names], current}` of the pasted file (or of the stored secret of source `id`); names only, 422 with a message that never quotes the file; 404 for a type without contexts. Multi-line secrets (`secrets_multiline` in `/plugin-types`) may be 64 KiB, others 8 KiB; saving one runs the plugin's `check_secret` (422 `<name>: <reason>`), and so does a `PUT` that changes the options of a source whose multi-line secret is stored (another context must still work with the stored file) |
 | `POST /plugins/{id}/test` | runs the plugin's `test()` once (20 s): the stored configuration, or the form's unsaved `{type, config, secrets}`; `{ok, message}` (redacted; `supported: false` when the type has no test). Stored secrets are used only when the id names a stored source of the same type; no stored source and no `config` is 400 |

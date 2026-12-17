@@ -11,8 +11,10 @@
 </section>
 <section>
 <h2>Configured sources</h2>
-<table id="sources-admin"><thead><tr><th>Source</th><th>Type</th><th>State</th><th>Age</th><th>Items</th><th>Secrets</th><th>Origin</th><th>Last error</th><th></th></tr></thead>
-<tbody>{% for d in sources %}<tr data-id="{{ d.id|ident }}" data-locked="{{ 'yes' if d.locked else 'no' }}"{% if not d.enabled %} class="row-off" title="disabled: not collecting"{% endif %}>
+<p class="actions"><label>Filter <input id="src-filter" type="search" placeholder="name, type or state" autocomplete="off" aria-controls="sources-admin" aria-describedby="src-count"></label>
+<span id="src-count" class="note" role="status"></span></p>
+<table id="sources-admin"><thead><tr>{% for key, label in [("id","Source"),("type","Type"),("state","State"),("age","Age"),("items","Items")] %}<th data-sort="{{ key }}" aria-sort="none"><button type="button" class="sortbtn">{{ label }}</button></th>{% endfor %}<th>Secrets</th><th data-sort="origin" aria-sort="none"><button type="button" class="sortbtn">Origin</button></th><th data-sort="error" aria-sort="none"><button type="button" class="sortbtn">Last error</button></th><th></th></tr></thead>
+<tbody id="sources-body">{% for d in sources|sort(attribute="id", case_sensitive=false) %}<tr data-id="{{ d.id|ident }}" data-type="{{ d.type }}" data-state="{{ 'disabled' if not d.enabled else (d.state or 'not running') }}" data-age="{{ d.age if d.age is not none else -1 }}" data-items="{{ d['items'] if d['items'] is not none else -1 }}" data-origin="{{ d.origin }}" data-error="{{ d.last_error or '' }}" data-locked="{{ 'yes' if d.locked else 'no' }}"{% if not d.enabled %} class="row-off" title="disabled: not collecting"{% endif %}>
 <td>{{ d.id }}</td><td>{{ d.type }}</td>
 <td class="{{ 'st-disabled' if not d.enabled else 'st-' ~ (d.state or 'none') }}">{% if not d.enabled %}disabled{% else %}{{ d.state or "not running" }}{% endif %}</td>
 <td>{{ d.age|age }}</td><td>{{ d["items"] if d["items"] is not none else "-" }}</td>
@@ -25,6 +27,7 @@
 <button type="button" class="src" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
 <button type="button" class="src" data-act="delete">Delete</button>{% endif %}</td></tr>
 {% else %}<tr><td colspan="9" class="empty">no sources yet: add one above</td></tr>{% endfor %}</tbody></table>
+<p id="src-none" class="empty" hidden>no source matches the filter</p>
 <p id="test-result" class="note" role="status"></p>
 </section>
 <section id="source-form-box" hidden>

@@ -1,0 +1,140 @@
+"""Issues #142 and #140 in a real browser at 1280x800 and 390x844: the Sources page is sorted by name, sortable by
+clicking or keyboard (aria-sort), filterable and remembers both; deleting a used source shows where it is used."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+import yaml
+
+from tests.e2e.test_web_m10 import CHROMIUM, ROOT, free_port
+from tests.e2e.test_web_theme_view import IDS, SIZES, login, shot
+
+pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+from tests.e2e.test_web_theme_view import PW  # noqa: E402
+NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo"]
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("e2esrc")
+    port = free_port()
+    data = tmp / "data"
+    imp = tmp / "import.yaml"
+    plugins = [{"id": n, "type": "clock"} for n in NAMES]
+    plugins[1]["type"] = "selftest"
+    plugins[1]["interval"] = "2s"
+    plugins[3]["enabled"] = False
+    imp.write_text(yaml.safe_dump({
+        "plugins": plugins,
+        "pages": {"home": {"title": "Home", "grid": {"cols": 12, "rows": 12},
+                           "boxes": [{"widget": "zulu.clock", "title": "Time", "at": [0, 0, 6, 6]}]}},
+    }))
+    cfg = tmp / "cfg.yaml"
+    cfg.write_text("{}\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
+    env.update(TTYWALL_ADMIN_PASSWORD=PW, TTYWALL_HTTP_LISTEN=f"127.0.0.1:{port}", TTYWALL_HTTPS_LISTEN="",
+               TTYWALL_NO_DROP="1", PYTHONPATH=str(ROOT / "src"))
+    r = subprocess.run([sys.executable, "-m", "ttywall", "config", "--data-dir", str(data), "import", str(imp)],
+                       cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    log = open(tmp / "server.log", "wb")
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; from ttywall import app; sys.exit(app.main())",
+                             "--config", str(cfg), "--data-dir", str(data)], cwd=ROOT, env=env, stdout=log,
+                            stderr=subprocess.STDOUT)
+    url = f"http://127.0.0.1:{port}/"
+    for _ in range(200):
+        try:
+            urllib.request.urlopen(url + "livez", timeout=1).read()
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        proc.kill()
+        pytest.fail("server did not start")
+    yield url
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def order(pg):
+    return pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden])", "e => e.map(x => x.dataset.id)")
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_sources_sorted_filtered_remembered(base, size, request):
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "sources")
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "zulu"]
+            assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "ascending"
+            shot(pg, f"sources-default-{tag}")
+            # click reverses, keyboard (Enter on the focused header button) sorts by another column
+            pg.click("th[data-sort=id] button")
+            assert order(pg)[0] == "zulu" and pg.get_attribute("th[data-sort=id]", "aria-sort") == "descending"
+            pg.focus("th[data-sort=state] button")
+            pg.keyboard.press("Enter")
+            assert pg.get_attribute("th[data-sort=state]", "aria-sort") == "ascending"
+            assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "none"
+            assert order(pg)[0] == "node-clock"  # "disabled" sorts before the running states
+            # filter by name, type and state
+            pg.fill("#src-filter", "selftest")
+            assert order(pg) == ["alpha"]
+            pg.fill("#src-filter", "DISABLED")
+            assert order(pg) == ["node-clock"]
+            pg.fill("#src-filter", "nothing like this")
+            assert order(pg) == [] and pg.is_visible("#src-none")
+            pg.fill("#src-filter", "o")
+            shot(pg, f"sources-filter-{tag}")
+            # remembered after a reload
+            pg.fill("#src-filter", "clock")
+            pg.reload()
+            assert pg.get_attribute("th[data-sort=state]", "aria-sort") == "ascending"
+            assert pg.input_value("#src-filter") == "clock"
+            pg.fill("#src-filter", "")
+            pg.click("th[data-sort=id] button")
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "zulu"]
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_delete_of_used_source_lists_pages(base, size, request):
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "sources")
+            pg.click("#sources-body tr[data-id=zulu] button[data-act=delete]")
+            pg.wait_for_selector("#in-use-list")
+            txt = pg.inner_text("#in-use-list")
+            assert 'page "Home"' in txt and 'box "Time"' in txt and "zulu.clock" in txt
+            assert pg.get_attribute("#in-use-list a", "href") == "/displays#pages"
+            shot(pg, f"sources-in-use-{tag}")
+            pg.click(".modal button.primary")
+            pg.wait_for_selector(".modal", state="detached")
+            # an unused source gets the ordinary confirmation and is deleted
+            gone = "bravo" if size["width"] > 800 else "Mike"  # the server is shared by both sizes
+            pg.click(f"#sources-body tr[data-id={gone}] button[data-act=delete]")
+            pg.click(".modal button.danger")
+            pg.wait_for_selector(f"#sources-body tr[data-id={gone}]", state="detached")
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()

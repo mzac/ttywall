@@ -348,3 +348,11 @@ fieldset > p.field-help { margin:.2rem 0 .5rem; }
   #flash-table select { padding-left:.3rem; padding-right:0; }
 }
 input[hidden], select[hidden], label[hidden], .now-row label[hidden] { display:none; }
+
+/* issue #142: sortable columns on the Sources page */
+button.sortbtn { background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; cursor:pointer; }
+button.sortbtn:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+th[aria-sort=ascending] button.sortbtn::after { content:" \25B2"; }
+th[aria-sort=descending] button.sortbtn::after { content:" \25BC"; }
+th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--dim); }
+#src-filter { width:16rem; max-width:100%; }
