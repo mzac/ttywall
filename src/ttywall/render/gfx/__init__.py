@@ -1,0 +1,25 @@
+"""Graphics pages (D26): pictures drawn on the server with Pillow and streamed as changed rectangles. Pillow is
+imported lazily: without it the server runs text-only (``available()`` is False and nothing here is imported)."""
+from __future__ import annotations
+
+from typing import Any
+
+
+def available() -> bool:
+    try:
+        import PIL.Image  # noqa: F401
+        import PIL.ImageFont  # noqa: F401
+        from PIL import features
+        return bool(features.check("freetype2"))
+    except Exception:
+        return False
+
+
+def make_scene(name: str, w: int, h: int, **options: Any):
+    """The built-in scene ``name`` ("radar") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
+    if not available():
+        raise RuntimeError("graphics pages need Pillow")
+    if name == "radar":
+        from ttywall.render.gfx.radar import RadarScene
+        return RadarScene(w, h, **options)
+    raise ValueError(f"unknown graphics scene {name!r}")

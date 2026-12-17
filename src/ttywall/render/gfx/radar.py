@@ -1,0 +1,591 @@
+"""The ADS-B radar scope as a graphics scene (D26, docs/architecture.md): a PPI display with a rotating beam,
+phosphor afterglow, blips that jump once per sweep, steady data blocks, a panel with the flight list.
+
+Input is the ``adsb`` plugin's facts only (``tracks``/``names``/``trails``, east/north km from the receiver): no
+no position on the globe exists in this module, so none can be drawn or leaked.
+
+The picture is a closed form of time (frames can be dropped freely, any picture can be a key picture):
+
+    picture = lighter(static, multiply(D[(beam - theta) mod 1], E)) + steady overlay + flares
+
+* ``theta``: per-pixel bearing, 16 bit (mode I), built once per size.
+* ``D``: decay against the angle behind the beam, a 65536-entry table rotated per frame and applied with ``point``.
+* ``E``: what reflects (background, rings, radials, optional clutter), gamma-encoded like ``D``.
+* each track's last NHITS beam crossings are solved from the track alone (``tau = P * (m + bearing(tau))``), the
+  position at ``tau`` dead-reckoned from the latest fix; so a fresh scene and one that rendered other frames give
+  the same bytes at the same ``t`` (the one piece of history left is the label slot memory, which only moves labels).
+"""
+from __future__ import annotations
+
+import math
+import random
+import time
+from array import array
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Mapping
+
+from PIL import Image, ImageChops, ImageDraw
+
+from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
+                                   fmt_dist, fmt_speed, label_data, to_dist)
+from ttywall.render.cells import sanitize
+from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
+from ttywall.render.gfx.scene import font
+
+GAMMA = 1.9            # E and D are stored gamma-encoded: multiply() of the two is the encoded product
+FLOOR = 90             # a blip never fades below this ramp index (about 38 %): targets are never invisible
+NHITS = 5              # blip + 4 older hits
+COAST_SWEEPS = 3       # a track without a fresh position coasts this many sweeps, then it is dropped
+COAST_CEIL = 0.6       # ... drawn at most this bright, without a flash
+SLOW_SWEEP = 3.0       # sweep period factor while the source has no data
+DEFAULT_RANGE_KM = 80 * NM_KM
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+DIRS = ((1, -1), (1, 0), (1, 1), (-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1))
+LEADS = (20, 38)
+PANEL_MIN_W, PANEL_MIN_H, LIST_MIN_H = 420, 300, 720
+
+
+@lru_cache(maxsize=4)
+def _theta(S: int) -> Image.Image:
+    """Bearing of every pixel of an S x S scope, 16 bit."""
+    cx = cy = S // 2
+    k = 65536 / (2 * math.pi)
+    at = math.atan2
+    buf = array("i", bytes(4 * S * S))
+    i = 0
+    for y in range(S):
+        dy = cy - y
+        for x in range(S):
+            buf[i] = int(at(x - cx, dy) * k) & 65535
+            i += 1
+    return Image.frombytes("I", (S, S), buf.tobytes())
+
+
+@lru_cache(maxsize=8)
+def decay_table(tail: float = 2.4, flash: float = 0.42, fast: float = 26.0, lead_deg: float = 0.35) -> bytes:
+    """D(p), p = fraction of a revolution behind the beam, as 65536 bytes: a bright flash that drops within about
+    10 degrees and a long tail, with a soft leading edge (anti-aliasing in front of the beam)."""
+    out = bytearray(65536)
+    lead = lead_deg / 360.0
+    for i in range(65536):
+        p = i / 65536.0
+        if p > 1 - lead:
+            d = (p - (1 - lead)) / lead
+        else:
+            d = flash * math.exp(-p * 360 / fast * 4.0) + (1 - flash) * math.exp(-p * tail)
+        out[i] = min(255, round(255 * d ** (1 / GAMMA)))
+    return bytes(out)
+
+
+@dataclass(frozen=True)
+class Layout:
+    S: int                  # scope square
+    m: int                  # safe margin
+    panel: str              # "right" | "below" | "none"
+    ox: int                 # x of the scope in the picture
+    box: tuple[int, int, int, int] | None   # panel x, y, w, h
+    show_list: bool
+
+
+def plan_layout(w: int, h: int) -> Layout:
+    """Panel to the right if the width left of the scope square is at least 420 px, else below the scope if the
+    height left is at least 300 px, else no panel and the scope centred (4:3 at 1024x768). Under 720 px of height
+    the scope is the page and the track list is dropped."""
+    S = min(w, h)
+    m = int(0.03 * S)
+    if w - S >= PANEL_MIN_W:
+        return Layout(S, m, "right", 0, (S, m, w - S - m, h - 2 * m), h >= LIST_MIN_H)
+    if h - S >= PANEL_MIN_H:
+        return Layout(S, m, "below", (w - S) // 2, (m, S, w - 2 * m, h - S - m), True)
+    return Layout(S, m, "none", (w - S) // 2, None, False)
+
+
+class Track:
+    """One aircraft as of its latest fix; positions at other times are dead-reckoned from it."""
+    __slots__ = ("ac", "t_fix", "key", "slot")
+
+    def __init__(self, ac: Aircraft, t_fix: float, key: str, slot: tuple[int, int, int] | None = None) -> None:
+        self.ac, self.t_fix, self.key, self.slot = ac, t_fix, key, slot
+
+    def pos(self, tau: float) -> tuple[float, float]:
+        a = self.ac
+        if a.gs < 0 or a.track < 0 or a.ground:
+            return a.e, a.n
+        d = a.gs * NM_KM / 3600.0 * (tau - self.t_fix)
+        b = math.radians(a.track)
+        return a.e + d * math.sin(b), a.n + d * math.cos(b)
+
+    def coasting(self, t: float) -> bool:
+        return self.ac.stale or t - self.t_fix > STALE_POSITION_S
+
+
+def _hit(a: tuple, b: tuple, gx: float = 0, gy: float = 0) -> bool:
+    return a[0] < b[2] + gx and b[0] < a[2] + gx and a[1] < b[3] + gy and b[1] < a[3] + gy
+
+
+class RadarScene:
+    def __init__(self, w: int = 1920, h: int = 1080, *, period: float = 10.0, range_km: float | None = None,
+                 kind: str = "p7", fmt: str | None = "rgb565", clutter: bool = False, seed: int = 7, tail: float = 2.4,
+                 bg: int = 40, dither: bool = True, label_scale: float = 1.0, fast_deg: float = 20.0,
+                 labels: bool = True, max_labels: int = 30, hide_ground: bool = False) -> None:
+        if w < 64 or h < 64:
+            raise ValueError("picture too small")
+        self.size = (w, h)
+        self.w, self.h = w, h
+        self.period = float(period)
+        self.range_opt = range_km
+        self.kind = kind
+        self.pal = palette(kind)
+        self.fast_deg = fast_deg
+        self.bg = bg
+        self.labels_on, self.max_labels, self.hide_ground = labels, max_labels, hide_ground
+        self.layout = lay = plan_layout(w, h)
+        S, self.m, self.ox = lay.S, lay.m, lay.ox
+        self.S = S
+        k = self.k = max(0.85, S / 1080) * label_scale
+        sz = lambda v: max(11, round(v * k))                         # noqa: E731
+        self.f_ring, self.f_cs, self.f_l2 = font(sz(14)), font(sz(17), True), font(sz(15))
+        self.f_hdr, self.f_list, self.f_small, self.f_cmp = font(sz(26), True), font(sz(20)), font(sz(15)), font(sz(24), True)
+        self.D = decay_table(tail)
+        self.canon = canon_lut(self.pal, fmt)
+        self.emc = RED if kind != "amber" else CYAN            # emergency accent: must differ from the theme colour
+        self.cx = self.cy = S // 2
+        self.R = max(20, S // 2 - self.m - round(46 * k))      # margins for overscan and the compass rose
+        c = self.canon
+        self.cv = (lambda v: c[int(v)]) if c else (lambda v: int(v))   # noqa: E731
+        self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
+        self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
+        self.dither_img = None
+        if dither:
+            row = [bytes((BAYER[y][x % 4] * 4) // 16 for x in range(S)) for y in range(4)]
+            self.dither_img = Image.frombytes("L", (S, S), b"".join(row[y % 4] for y in range(S)))
+        self.theta = _theta(S)
+        self.rng = random.Random(seed)
+        self.clutter = clutter
+        # data
+        self.units = "aviation"
+        self.tracks: list[Track] = []
+        self.facts: Mapping[str, Any] = {}
+        self.no_data_since: float | None = None
+        self._gen = 0
+        self.alert: tuple[int, int, bool] = (0, 0, False)
+        # caches
+        self._static_key: tuple | None = None
+        self._sig: tuple | None = None
+        self.fixed: Image.Image | None = None
+        self.labels: list[tuple[str, int, tuple[float, float, float, float]]] = []   # key, lines, box (for tests)
+        self._shown: list[tuple[Track, list[tuple[float, float, float]]]] = []
+        self._panel_key: tuple | None = None
+        self._panel: Image.Image | None = None
+        self._slow: tuple[float, float] | None = None       # (stale since, beam fraction then)
+
+    # ---- inputs --------------------------------------------------------------------------------------------------
+    def palette(self) -> bytes:
+        return self.pal
+
+    def set_alert(self, crit: int, warn: int, muted: bool = False) -> None:
+        self.alert = (int(crit), int(warn), bool(muted))
+
+    def update(self, facts: Mapping[str, Any], at: float) -> None:
+        """New ``adsb`` facts received at ``at`` (epoch s). Aircraft are keyed by hex; a fix is dated ``at - age``."""
+        self.facts = facts
+        self.units = "metric" if facts.get("units") == "metric" else "aviation"
+        old = {tr.key: tr.slot for tr in self.tracks}
+        out = []
+        for ac in decode(facts):
+            if not ac.has_pos or (self.hide_ground and ac.ground):
+                continue
+            key = ac.hex or f"#{ac.index}"
+            out.append(Track(ac, at - max(0.0, ac.age), key, old.get(key)))
+        self.tracks = out
+        self.no_data_since = None
+        self._slow = None
+        self._gen += 1
+
+    def set_no_data(self, since: float | None) -> None:
+        """The source is stale or failed: dimmed scope, no blips, "NO DATA since", slow sweep. None = data again."""
+        if since is None:
+            self.no_data_since = None
+            self._slow = None
+        elif self.no_data_since is None:
+            self.no_data_since = since
+            self._slow = (since, (since / self.period) % 1.0)
+        self._gen += 1
+
+    @property
+    def range_km(self) -> float:
+        if self.range_opt:
+            return float(self.range_opt)
+        r = self.facts.get("range_auto_km")
+        return float(r) if isinstance(r, (int, float)) and not isinstance(r, bool) and r > 0 else DEFAULT_RANGE_KM
+
+    def _phase(self, t: float) -> float:
+        if self._slow:
+            ts, a0 = self._slow
+            return (a0 + max(0.0, t - ts) / (self.period * SLOW_SWEEP)) % 1.0
+        return (t / self.period) % 1.0
+
+    # ---- geometry ------------------------------------------------------------------------------------------------
+    def _xy(self, brg_deg: float, r_px: float) -> tuple[float, float]:
+        a = math.radians(brg_deg)
+        return self.cx + r_px * math.sin(a), self.cy - r_px * math.cos(a)
+
+    def _px(self, e: float, n: float) -> tuple[float, float]:
+        k = self.R / self.range_km
+        return self.cx + e * k, self.cy - n * k
+
+    def _visible(self, e: float, n: float) -> bool:
+        return math.hypot(e, n) < self.range_km * 0.97
+
+    # ---- static layers: once per size and range ---------------------------------------------------------------------
+    def _ensure_static(self) -> None:
+        key = (round(self.range_km, 3), self.units)
+        if key == self._static_key:
+            return
+        self._static_key = key
+        self._sig = None
+        S, cx, cy, R = self.S, self.cx, self.cy, self.R
+        st = Image.new("L", (S, S), 0)          # always visible (ramp index)
+        ex = Image.new("L", (S, S), 0)          # reflectivity (encoded, 0..255)
+        ds, de = ImageDraw.Draw(st), ImageDraw.Draw(ex)
+        rng = random.Random(7)
+        self.obst_static: list[tuple] = [(cx - 9, cy - 9, cx + 9, cy + 9)]
+        de.ellipse((cx - R, cy - R, cx + R, cy + R), fill=self.bg)
+        if self.clutter:                         # ground clutter near the centre + a few weather cells
+            for _ in range(2600):
+                r = abs(rng.gauss(0, R * 0.11)) + 4
+                x, y = self._xy(rng.random() * 360, r)
+                de.point((x, y), fill=rng.randrange(80, 170))
+            for _ in range(5):
+                bx, by = self._xy(rng.random() * 360, R * (0.35 + 0.5 * rng.random()))
+                for _ in range(500):
+                    x, y = bx + rng.gauss(0, R * 0.035), by + rng.gauss(0, R * 0.02)
+                    if (x - cx) ** 2 + (y - cy) ** 2 < R * R:
+                        de.point((x, y), fill=rng.randrange(70, 110))
+        rings = 4
+        disp = to_dist(self.range_km, self.units)
+        for i in range(1, rings + 1):
+            r = R * i / rings
+            ds.ellipse((cx - r, cy - r, cx + r, cy + r), outline=58 if i < rings else 96, width=1 if i < rings else 2)
+            de.ellipse((cx - r, cy - r, cx + r, cy + r), outline=110, width=1)
+            if i < rings:
+                v = disp * i / rings
+                txt = f"{v:.0f}" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f}"
+                xy = (cx + 5, cy - r + 3)
+                ds.text(xy, txt, font=self.f_ring, fill=96)
+                bb = ds.textbbox(xy, txt, font=self.f_ring)
+                self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
+        for b in range(0, 360, 30):              # faint radials
+            ds.line((*self._xy(b, R * 0.06), *self._xy(b, R)), fill=30)
+            de.line((*self._xy(b, R * 0.06), *self._xy(b, R)), fill=80)
+        for b in range(0, 360, 5):               # bearing ticks outside the rim
+            ln = 14 if b % 30 == 0 else 9 if b % 10 == 0 else 5
+            ds.line((*self._xy(b, R + 2), *self._xy(b, R + 2 + ln)), fill=120 if b % 10 == 0 else 78)
+        for b in range(0, 360, 30):
+            txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
+            f = self.f_cmp if b % 90 == 0 else self.f_ring
+            x, y = self._xy(b, R + 30 * self.k)
+            ds.text((x, y), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
+        ds.line((cx - 7, cy, cx + 7, cy), fill=120)
+        ds.line((cx, cy - 7, cx, cy + 7), fill=120)
+        self.static = st.point(self.canon) if self.canon else st
+        self.ex_static = ex
+        self.fixed = self.static
+
+    # ---- blips: a closed form of t ---------------------------------------------------------------------------------
+    def _hits(self, tr: Track, t: float, period: float) -> tuple[int, list[tuple[float, float, float]]]:
+        """Last NHITS beam crossings of the track as of t, newest first: (m, [(tau, e, n), ...]). Crossing m solves
+        ``tau = P*(m + bearing(tau))`` (3 fixed-point iterations); the position is the track's at ``tau``."""
+        P = period
+
+        def brg(tau: float) -> float:
+            e, n = tr.pos(tau)
+            return (math.atan2(e, n) / (2 * math.pi)) % 1.0
+
+        def cross(m: int) -> float:
+            tau = P * (m + brg(t))
+            for _ in range(3):
+                tau = P * (m + brg(tau))
+            return tau
+
+        m0 = math.floor(t / P - brg(t))
+        if cross(m0) > t:
+            m0 -= 1
+        out = []
+        for m in range(m0, m0 - NHITS, -1):
+            tau = cross(m)
+            e, n = tr.pos(tau)
+            out.append((tau, e, n))
+        return m0, out
+
+    def _layout(self, t: float, shown: list) -> None:
+        """Steady overlay for the current hits: older hits, position marks, leaders, emergency rings, data blocks.
+        Rebuilt only when a beam crossing changed a position, a track appeared or went, or new facts came."""
+        R, cx, cy = self.R, self.cx, self.cy
+        im = self.static.copy()
+        d = ImageDraw.Draw(im)
+        cv = self.cv
+        blips = []                              # (track, x, y, hits px, dim)
+        for tr, hits in shown:
+            pts = [self._px(e, n) for _, e, n in hits]
+            blips.append((tr, pts[0][0], pts[0][1], pts, COAST_CEIL if tr.coasting(t) else 1.0))
+        obst = list(self.obst_static)
+        for tr, x, y, pts, dm in blips:
+            obst.append((x - 9, y - 9, x + 9, y + 9))
+            for k, (px, py) in enumerate(pts[1:], 1):
+                d.ellipse((px - 1.5, py - 1.5, px + 1.5, py + 1.5), fill=cv(62 * 0.78 ** (k - 1) * dm))
+                obst.append((px - 4, py - 4, px + 4, py + 4))
+            d.ellipse((x - 1.6, y - 1.6, x + 1.6, y + 1.6), fill=cv(FLOOR * dm))
+        for tr, x, y, pts, dm in blips:          # heading leaders and emergency rings
+            a = tr.ac
+            if a.track >= 0 and a.gs >= 5 and not a.ground:
+                vx, vy = math.sin(math.radians(a.track)), -math.cos(math.radians(a.track))
+                ln = 12 + a.gs / 18
+                d.line((x + vx * 6, y + vy * 6, x + vx * ln, y + vy * ln), fill=cv(150 * dm))
+                for s in range(1, int(ln // 9) + 1):
+                    obst.append((x + vx * 9 * s - 4, y + vy * 9 * s - 4, x + vx * 9 * s + 4, y + vy * 9 * s + 4))
+            if a.emergency:
+                d.ellipse((x - 12, y - 12, x + 12, y + 12), outline=self.emc + 3, width=2)
+        self.labels = []
+        if self.labels_on:
+            self._blocks(im, d, blips, obst)
+        self.fixed = im
+
+    def _blocks(self, im: Image.Image, d: ImageDraw.ImageDraw, blips: list, obst: list) -> None:
+        """Data blocks: emergencies first, then nearest first; a block keeps its slot until it really collides; line
+        2 goes before a block is dropped, and a block that fits nowhere gets none (text is never shrunk)."""
+        R, cx, cy = self.R, self.cx, self.cy
+        cv = self.cv
+        f1, f2 = self.f_cs, self.f_l2
+        gx, gy = f2.size * 0.9, 4
+        lh1, lh2 = f1.size + 3, f2.size + 3
+        order = sorted(blips, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1] - cx, b[2] - cy)))
+        placed: list[tuple] = []
+        for tr, x, y, pts, dm in order:
+            if len(placed) >= self.max_labels and not tr.ac.emergency:
+                tr.slot = None
+                continue
+            a = tr.ac
+            l1 = sanitize(a.callsign)
+            l2 = sanitize(f"{label_data(a, self.units)} {a.type}".strip())
+            w1, w2 = d.textlength(l1, font=f1), d.textlength(l2, font=f2)
+
+            def box(lead: int, di: int, lines: int):
+                dx, dy = DIRS[di]
+                n = math.hypot(dx, dy)
+                px, py = x + dx / n * LEADS[lead], y + dy / n * LEADS[lead]
+                bw = max(w1, w2) if lines == 2 else w1
+                bh = lh1 + (lh2 if lines == 2 else 0)
+                x0 = px if dx > 0 else px - bw if dx < 0 else px - bw / 2
+                y0 = py if dy > 0 else py - bh if dy < 0 else py - bh / 2
+                return (x0, y0, x0 + bw, y0 + bh), (px, py)
+
+            def free(b) -> bool:
+                for q in (b[0], b[2]):
+                    for r in (b[1], b[3]):
+                        if math.hypot(q - cx, r - cy) > R - 6:
+                            return False          # a corner outside the scope circle
+                for o in obst:
+                    if o[0] <= x + 9 and o[2] >= x - 9 and o[1] <= y + 9 and o[3] >= y - 9:
+                        continue                   # own blip / own marks
+                    if _hit(b, o, 2, 2):
+                        return False
+                return not any(_hit(b, p, gx, gy) for p in placed)
+
+            choice = None
+            cands = [tr.slot] if tr.slot else []
+            for lines in (2, 1):
+                cands += [(le, di, lines) for le in range(2) for di in range(8)]
+            for le, di, lines in cands:
+                b, anchor = box(le, di, lines)
+                if free(b):
+                    choice = (le, di, lines, b, anchor)
+                    break
+            if not choice:
+                tr.slot = None
+                continue
+            le, di, lines, b, (axp, ayp) = choice
+            tr.slot = (le, di, lines)
+            placed.append(b)
+            self.labels.append((tr.key, lines, b))
+            ux, uy = DIRS[di]
+            nn = math.hypot(ux, uy)
+            d.line((x + ux / nn * 6, y + uy / nn * 6, axp, ayp), fill=cv(74 * dm))
+            if a.emergency:
+                self._accent(im, (b[0], b[1]), l1, f1, self.emc)
+                if lines == 2:
+                    self._accent(im, (b[0], b[1] + lh1), l2, f2, self.emc)
+            else:
+                d.text((b[0], b[1]), l1, font=f1, fill=cv((150 if a.ground else 220) * dm))
+                if lines == 2:
+                    d.text((b[0], b[1] + lh1), l2, font=f2, fill=cv(175 * dm))
+
+    # ---- per frame -----------------------------------------------------------------------------------------------
+    def render(self, t: float) -> Image.Image:
+        self._ensure_static()
+        S, R, cx, cy = self.S, self.R, self.cx, self.cy
+        a = self._phase(t)
+        P = self.period
+        shown = []
+        if self.no_data_since is None:
+            for tr in self.tracks:
+                if t - tr.t_fix > COAST_SWEEPS * P:
+                    continue                                 # coasted long enough: dropped with its block
+                m0, hits = self._hits(tr, t, P)
+                if self._visible(hits[0][1], hits[0][2]):
+                    shown.append((tr, [h for h in hits if self._visible(h[1], h[2])], m0))
+        sig = (self._gen, tuple((tr.key, m0, tr.coasting(t)) for tr, _, m0 in shown))
+        if sig != self._sig:
+            self._sig = sig
+            self._layout(t, [(tr, hits) for tr, hits, _ in shown])
+            self._shown = [(tr, hits) for tr, hits, _ in shown]
+        shown = self._shown
+        a16 = int(a * 65536) & 65535
+        # lut[theta] = D((a16 - theta) mod 65536)
+        lut = list(bytes(reversed(self.D[:a16 + 1])) + bytes(reversed(self.D[a16 + 1:])))
+        lit = ImageChops.multiply(self.theta.point(lut, "L"), self.ex_static)
+        if self.dither_img is not None:
+            lit = ImageChops.add(lit, self.dither_img)       # 0..3 ramp steps: a panel step is about 4
+        lit = lit.point(self.clamp_lut)                      # clamp to the ramp and fold equal panel colours
+        scope = ImageChops.lighter(lit, self.fixed)
+        d = ImageDraw.Draw(scope)
+        cv = self.cv
+        for tr, hits in shown:                               # the flare: a closed form of the age since the hit
+            if tr.coasting(t):
+                continue
+            q = (t - hits[0][0]) / P
+            fr = 0.55 * math.exp(-q * 360 / self.fast_deg) + 0.45 * math.exp(-q * 2.4)
+            if fr < 0.04:
+                continue
+            v = FLOOR + (RAMP - 1 - FLOOR) * fr
+            x, y = self._px(hits[0][1], hits[0][2])
+            if fr > 0.5:
+                rh = 3.4 + 2.2 * fr
+                d.ellipse((x - rh, y - rh, x + rh, y + rh), fill=cv(v * 0.45))
+            rr = 2.0 + 1.5 * fr
+            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=cv(v))
+        bx, by = self._xy(a * 360, R)                        # the trace: three lines, centre brightest
+        ux, uy = (by - cy) / R, -(bx - cx) / R               # unit normal to the beam
+        for off, v in ((-1.0, 120), (0.0, 200), (1.0, 120)):
+            d.line((cx + ux * off, cy + uy * off, bx + ux * off, by + uy * off), fill=cv(v))
+        if self.no_data_since is not None:
+            scope = scope.point(self.dim_lut)
+            self._accent(scope, (cx, cy + R * 0.55), f"NO DATA since {time.strftime('%H:%MZ', time.gmtime(self.no_data_since))}",
+                         self.f_hdr, AMBER, "mm")
+        out = Image.new("L", (self.w, self.h), 0)
+        out.paste(scope, (self.ox, 0))
+        lay = self.layout
+        if lay.box:
+            self._draw_panel(t, shown)
+            out.paste(self._panel, lay.box[:2])
+        else:
+            hud = self._hud(t)
+            out.paste(hud, (self.m, self.m))
+        crit, warn, _ = self.alert
+        if crit or warn:
+            ph = int(t) % 2                                  # two phases at 1 Hz, border cells only
+            col = (self.emc if crit else AMBER) + (3 if ph else 1)
+            ImageDraw.Draw(out).rectangle((0, 0, self.w - 1, self.h - 1), outline=col, width=max(4, self.m // 6))
+        return out
+
+    # ---- text and accents ------------------------------------------------------------------------------------------
+    def _accent(self, im: Image.Image, xy, text: str, font_, base: int, anchor: str = "la") -> None:
+        """Text in an accent colour: the anti-aliasing mask is cut to the accent's 4 levels."""
+        d = ImageDraw.Draw(im)
+        box = d.textbbox(xy, text, font=font_, anchor=anchor)
+        box = (int(box[0]) - 1, int(box[1]) - 1, int(box[2]) + 2, int(box[3]) + 2)
+        m = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+        ImageDraw.Draw(m).text((xy[0] - box[0], xy[1] - box[1]), text, font=font_, fill=255, anchor=anchor)
+        im.paste(m.point([base + min(3, v // 64) for v in range(256)]), box[:2], m.point([255 if v >= 48 else 0 for v in range(256)]))
+
+    def _counts(self, p: Image.Image, x0: int, y: int, font_) -> int:
+        """Header counts of every page (CRIT n, WARN n, MUTED); returns the x after them."""
+        crit, warn, muted = self.alert
+        d = ImageDraw.Draw(p)
+        x = x0
+        step = round(font_.size * 6.5)
+        for nm, cnt, base in (("CRIT", crit, self.emc), ("WARN", warn, AMBER)):
+            if cnt:
+                self._accent(p, (x, y), f"{nm} {cnt}", font_, base)
+            else:
+                d.text((x, y), f"{nm} 0", font=font_, fill=self.cv(110))
+            x += step
+        if muted:
+            self._accent(p, (x, y), "MUTED", font_, AMBER)
+            x += round(font_.size * 5.5)
+        return x
+
+    def _hud(self, t: float) -> Image.Image:
+        """Counts for the layout without a panel (the scope fills the picture)."""
+        key = ("hud", self.alert, self.no_data_since is not None)
+        if key == self._panel_key and self._panel:
+            return self._panel
+        self._panel_key = key
+        fl = self.f_list
+        p = Image.new("L", (round(fl.size * 14), fl.size + 8), 0)
+        self._counts(p, 0, 2, fl)
+        self._panel = p.point(self.canon) if self.canon else p
+        return self._panel
+
+    def _draw_panel(self, t: float, shown: list) -> None:
+        lay = self.layout
+        key = (int(t), self.alert, self._gen, self.no_data_since, self._static_key)
+        if key == self._panel_key and self._panel:
+            return
+        self._panel_key = key
+        W, H = lay.box[2:]
+        p = Image.new("L", (W, H), 0)
+        d = ImageDraw.Draw(p)
+        cv = self.cv
+        fs, fl_, fh = self.f_small, self.f_list, self.f_hdr
+        x0, right = 24, W - 24
+        d.text((x0, 10), "ADS-B  PPI", font=fh, fill=cv(210))
+        self._accent(p, (right, 10), time.strftime("%H:%M:%SZ", time.gmtime(t)), fh, AMBER, "ra")
+        hy = 10 + fh.size + 8
+        self._counts(p, x0, hy, fl_)
+        d.line((x0, hy + fl_.size + 10, right, hy + fl_.size + 10), fill=cv(70))
+        y = hy + fl_.size + 20
+        if self.no_data_since is not None:
+            self._accent(p, (x0, y), f"NO DATA since {time.strftime('%H:%MZ', time.gmtime(self.no_data_since))}", fl_, AMBER)
+            y += fl_.size + 12
+        far = max((math.hypot(h[0][1], h[0][2]) for _, h in shown), default=0.0)
+        u = dist_unit(self.units).upper()
+        rng_v = to_dist(self.range_km, self.units)
+        mps = self.facts.get("messages_per_s")
+        rows = [("RANGE", f"{rng_v:.0f} {u}"), ("RINGS", f"{rng_v / 4:.0f} {u}"),
+                ("SWEEP", f"{self.period:.0f} s {60 / self.period:.0f} RPM"), ("TRACKS", f"{len(shown)}"),
+                ("FARTHEST", f"{to_dist(far, self.units):.0f} {u}"),
+                ("MSG/S", f"{mps:.0f}" if isinstance(mps, (int, float)) and not isinstance(mps, bool) else "-")]
+        cw = (right - x0) // 3
+        for i, (k_, v) in enumerate(rows):
+            cxp = x0 + (i % 3) * cw
+            cyp = y + (i // 3) * (fs.size + fl_.size + 14)
+            d.text((cxp, cyp), k_, font=fs, fill=cv(100))
+            self._accent(p, (cxp, cyp + fs.size + 3), v, fl_, AMBER)
+        y += 2 * (fs.size + fl_.size + 14) + 6
+        if lay.show_list:
+            d.line((x0, y - 4, right, y - 4), fill=cv(70))
+            fr = (0, .20, .33, .46, .58, .70)
+            wd = right - x0
+            for f_, hname in zip(fr, ("FLIGHT", "TYPE", "ALT", "GS", "BRG", f"DIST {u}")):
+                d.text((x0 + f_ * wd, y), hname, font=fs, fill=cv(115))
+            y += fs.size + 8
+            lst = sorted(shown, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1][0][1], b[1][0][2])))
+            for tr, hits in lst:
+                if y > H - fs.size - 12:
+                    break
+                ac = tr.ac
+                _, e, n = hits[0]
+                brg = math.degrees(math.atan2(e, n)) % 360
+                vals = (sanitize(ac.callsign), sanitize(ac.type) or "-", fmt_alt(ac.alt, self.units), fmt_speed(ac.gs, self.units),
+                        f"{brg:03.0f}", fmt_dist(math.hypot(e, n), self.units))
+                extra = ((f"SQK {ac.squawk}" if ac.squawk in EMERGENCY_SQUAWKS else "EMRG"),) if ac.emergency else ()
+                dm = COAST_CEIL if tr.coasting(t) else 1.0
+                for f_, v in zip(fr, vals + extra):
+                    if ac.emergency:
+                        self._accent(p, (x0 + f_ * wd, y), v, fl_, self.emc)
+                    else:
+                        d.text((x0 + f_ * wd, y), v, font=fl_, fill=cv(185 * dm))
+                y += fl_.size + 6
+        self._panel = p.point(self.canon) if self.canon else p
