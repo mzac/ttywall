@@ -105,6 +105,10 @@ Built and tested:
   [Home Assistant](docs/plugins/homeassistant.md), [Kubernetes](docs/plugins/kubernetes.md),
   [Icinga 2](docs/plugins/icinga.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md), [Alerts (Prometheus / Alertmanager)](docs/plugins/alerts.md),
   [PromQL](docs/plugins/promql.md), [HTTP JSON](docs/plugins/http_json.md),
+  [AdGuard Home](docs/plugins/adguard.md), [Pi-hole](docs/plugins/pihole.md), [NUT (UPS)](docs/plugins/nut.md),
+  [Uptime Kuma](docs/plugins/kuma.md), [Gatus](docs/plugins/gatus.md), [Healthchecks](docs/plugins/healthchecks.md),
+  [Netdata](docs/plugins/netdata.md), [Glances](docs/plugins/glances.md), [Speedtest Tracker](docs/plugins/speedtest.md),
+  [DNS probes](docs/plugins/dns.md), [display health](docs/plugins/displays.md), [Clock](docs/plugins/clock.md),
   [Tailscale](docs/plugins/tailscale.md) and [Talos](docs/plugins/talos.md) (`talosctl` with a fixed read-only
   allow-list), plus a plugin template, `scripts/plugin-check` and an author guide ([docs/plugins.md](docs/plugins.md),
   [AGENTS.md](AGENTS.md)).
@@ -120,11 +124,11 @@ Built and tested:
 
 Not built yet (see the [architecture](docs/architecture.md), section 9):
 
-- **Sign-in options**: OIDC, a trusted reverse-proxy header, API tokens with scopes (M13).
+- **Sign-in options**: OIDC and a trusted reverse-proxy header (M13).
 - **Release work**: published and signed images, signed installer, chart in an OCI registry, `SECURITY.md` (M13).
-- **More source plugins** (S3): Prometheus alerts, PromQL, generic HTTP JSON, Proxmox, Longhorn, Argo CD,
-  certificates, UPS, then common home-lab services such as AdGuard Home, Pi-hole, Docker, TrueNAS, Netdata and
-  Frigate; external plugin types `exec` and `http_snapshot`.
+- **More source plugins**: Proxmox, Longhorn, Argo CD, certificates, Docker, TrueNAS, Frigate, ADS-B, SNMP,
+  ticketing (GitHub, GitLab, Jira, ServiceNow) and [many more in the issues](https://github.com/mzac/ttywall/issues?q=is%3Aissue+is%3Aopen+label%3Aplugins);
+  external plugin types `exec` and `http_snapshot`.
 
 ## Quick start
 
