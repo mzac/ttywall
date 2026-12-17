@@ -101,18 +101,22 @@ class KumaPlugin(Plugin):
         warn_days = int(ctx.config.get("cert_warn_days", 14))
         mons: list[dict[str, Any]] = []
         extra: list[Item] = []
+        seen: dict[str, int] = {}
         for n, lb, v in samples:
             if n != "monitor_status":
                 continue
             ident = (lb.get("monitor_name", ""), lb.get("monitor_type", ""))
-            name = ident[0] or "?"
-            state = STATE_OF.get(int(v)) if v == int(v) else None
+            state = STATE_OF.get(v)  # type: ignore[call-overload]  # 1.0 == 1; NaN and others: None
             if state is None:
                 raise ValueError("unexpected monitor_status value")
+            name = ident[0][:80] or "?"
+            seen[name] = seen.get(name, 0) + 1  # the same suffixes U.monitor_items gives the monitor items
+            key = name if seen[name] == 1 else f"{name} #{seen[name]}"
             detail = (f"{resp[ident]:g} ms" if ident in resp else "") if state == "up" else state
             days = certs.get(ident)
-            if warn_days and days is not None and days <= warn_days and state in ("up", "pending", "maintenance"):
-                extra.append(Item(f"{name}: certificate", f"{name}: certificate", Severity.parse(sev["cert"]),
+            if (warn_days and days is not None and days == days and days <= warn_days
+                    and state in ("up", "pending", "maintenance")):
+                extra.append(Item(f"{key}: certificate", f"{key}: certificate", Severity.parse(sev["cert"]),
                                   f"expires in {int(days)} d" if days >= 0 else "expired", labels={"kind": "kuma"}))
             mons.append({"name": name, "state": state, "detail": detail})
         items, facts = U.monitor_items("kuma", mons, sev, 0)

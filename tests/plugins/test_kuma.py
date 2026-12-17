@@ -96,6 +96,12 @@ async def test_kuma_duplicate_names_stay_distinct(kuma):
                 'monitor_status{monitor_name="dup",monitor_type="ping"} 0\n')
     snap = await poll(KumaPlugin(), kuma, SEC)
     assert set(by_key(snap)) == {"dup", "dup #2"}
+    kuma.raw = ('monitor_status{monitor_name="dup",monitor_type="http"} 1\n'
+                'monitor_status{monitor_name="dup",monitor_type="keyword"} 1\n'
+                'monitor_cert_days_remaining{monitor_name="dup",monitor_type="http"} 3\n'
+                'monitor_cert_days_remaining{monitor_name="dup",monitor_type="keyword"} 5\n')
+    k = by_key(await poll(KumaPlugin(), kuma, SEC))  # one certificate item per monitor, keys as unique as theirs
+    assert "3 d" in k["dup: certificate"].detail and "5 d" in k["dup #2: certificate"].detail
 
 
 async def test_kuma_wrong_key_is_an_auth_error_without_the_secret(kuma, caplog):
