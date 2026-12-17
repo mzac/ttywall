@@ -34,6 +34,7 @@ unifi = "ttywall.plugins.unifi:UnifiPlugin"
 librenms = "ttywall.plugins.librenms:LibreNMSPlugin"
 adguard = "ttywall.plugins.adguard:AdGuardPlugin"
 pihole = "ttywall.plugins.pihole:PiholePlugin"
+nut = "ttywall.plugins.nut:NutPlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 
