@@ -58,7 +58,7 @@ if a.replay:
     from termmodel import TermModel
     for t, ch in sorted(shots.items()):
         m = TermModel(a.cols, a.rows, a.replay == "linux")
-        for _, d in ch: m.feed(d)
+        m.feed(b"".join(d for _, d in ch))  # join first: a read can split a UTF-8 sequence
         print(f"--- screen at t={t}s ---")
         if a.cell:
             x, y = map(int, a.cell.split(","))
