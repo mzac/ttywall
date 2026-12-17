@@ -1,0 +1,228 @@
+"""The graphics pump (D26, docs/wire.md section 5): one task per display that shows a graphics page. Each tick it
+renders the scene "now", diffs against the last picture SENT, and writes the changed rectangles as ``P`` frames.
+
+* At most ONE picture is unacknowledged (the client acks each picture with ``A``). A tick that finds the window
+  full, or the session's write queue not empty, is skipped and counted: nothing is ever queued, and because a scene
+  is a closed form of time nothing goes stale.
+* ``G on`` is sent before every key picture (first picture, ``R`` from the client, a screen that was switched
+  off and on again, a palette change); a key picture covers everything.
+* Rendering, diffing and zlib run in ONE shared worker thread (graphics cannot take more than one core; Pillow and
+  zlib release the GIL). The scene may be fed from the event loop through ``with_scene`` (same lock).
+* The rate follows the measured render time and ack latency (halves down to 5 fps, recovers slowly).
+
+Pillow is imported lazily (``ttywall.render.gfx``): without it nothing here runs and the server stays text-only.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import struct
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable
+
+from ttywall.transport import wire
+
+log = logging.getLogger("ttywall.gfx")
+
+ACK = struct.Struct("<IH")        # seq, milliseconds the client needed (u16, clipped)
+MIN_FPS, MAX_FPS, FPS_FLOOR = 1.0, 30.0, 5.0
+ACK_TIMEOUT = 10.0                # an ack that never comes (with an empty write queue) reopens the window with a key picture
+ADAPT_EVERY = 2.0                 # seconds between rate decisions
+BUDGET = 0.5                      # share of one core the pump may use (render + diff + encode)
+
+_pool: ThreadPoolExecutor | None = None
+
+
+def pool() -> ThreadPoolExecutor:
+    global _pool
+    if _pool is None:
+        _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ttywall-gfx")
+    return _pool
+
+
+def parse_ack(payload: bytes) -> tuple[int, int]:
+    if len(payload) != ACK.size:
+        raise wire.WireError("bad A frame")
+    return ACK.unpack(payload)
+
+
+class GfxPump:
+    """``session`` needs: ``gfx`` (the client's validated capability dict), ``viewer`` (``screen_on``), ``dead``,
+    ``queued`` and ``send_frame(type, payload, check=True)``. ``make_scene(w, h, fmt)`` returns a scene."""
+
+    def __init__(self, session: Any, make_scene: Callable[[int, int, str], Any], *, fps: float = 15.0,
+                 scale: int = 1, level: int = 6, clock: Callable[[], float] = time.monotonic,
+                 wall: Callable[[], float] = time.time) -> None:
+        from ttywall.render.gfx.encoder import PictureEncoder, g_on
+
+        caps = session.gfx
+        if scale not in caps["scale"]:
+            raise ValueError(f"the display cannot scale by {scale}")
+        self.session, self._clock, self._wall = session, clock, wall
+        self.scale = scale
+        self.size = (caps["w"] // scale, caps["h"] // scale)
+        self.base_fps = max(MIN_FPS, min(MAX_FPS, float(fps), float(caps["fps"])))
+        self.fps = self.base_fps
+        self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
+        self.lock = threading.Lock()
+        self._enc = PictureEncoder(level)
+        self._g_on = g_on
+        self.need_key = True
+        self.inflight: int | None = None
+        self.sent_at = 0.0
+        self._idle = False
+        self._task: asyncio.Future | None = None
+        self.on = False                      # G on sent and no G off since
+        # counters (docs/wire.md, metrics in the web layer)
+        self.frames = self.skipped = self.keys = self.bytes = 0
+        self.render_seconds = 0.0
+        self.last_render_ms = 0.0
+        self.last_ack_ms = 0.0               # client side time reported in the ack
+        self.last_rtt_ms = 0.0               # send -> ack
+        self._load = self._rtt = 0.0         # smoothed: render seconds per second, ack round trip
+        self._adapt_at = clock()
+        self._calm_since = clock()
+
+    # ---- control ---------------------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._run())
+
+    def stop(self, *, send_off: bool = True) -> None:
+        """End the pump. ``G off`` is sent when graphics was on; the caller has already sent the text paint of the
+        page that follows (the console keeps it in the VT's text buffer, KD_TEXT then shows it at once)."""
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+        if self.on and send_off and not self.session.dead:
+            self.session.send_frame("G", self._g_off())
+        self.on = False
+
+    @staticmethod
+    def _g_off() -> bytes:
+        from ttywall.render.gfx.encoder import g_off
+        return g_off()
+
+    def request_key(self) -> None:
+        """``R`` from the client (it left graphics by itself): G on + a key picture at the next free tick."""
+        self.need_key = True
+
+    def ack(self, seq: int, ms: int) -> None:
+        if seq != self.inflight:
+            return                           # late or unknown: ignore
+        self.inflight = None
+        self.last_ack_ms = float(ms)
+        self.last_rtt_ms = (self._clock() - self.sent_at) * 1000.0
+        self._rtt = self.last_rtt_ms if not self._rtt else 0.7 * self._rtt + 0.3 * self.last_rtt_ms
+
+    def with_scene(self, fn: Callable[[Any], Any]) -> Any:
+        """Run ``fn(scene)`` while no render is going on (alerts, facts)."""
+        with self.lock:
+            return fn(self.scene)
+
+    # ---- the loop --------------------------------------------------------------------------------------------
+
+    async def _run(self) -> None:
+        try:
+            nxt = self._clock()
+            while not self.session.dead:
+                now = self._clock()
+                if now < nxt:
+                    await asyncio.sleep(nxt - now)
+                await self.tick()
+                nxt = max(nxt + 1.0 / self.fps, self._clock())  # never catch up: a late tick is just a later picture
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a scene bug must not take the session down
+            log.exception("graphics pump of display %s stopped", getattr(getattr(self.session, "row", None), "id", "?"))
+            self.stop()
+
+    async def tick(self) -> bool:
+        """One tick; True when a picture was sent."""
+        v = self.session.viewer
+        if v is None or not v.screen_on:
+            self._idle = True                # screen off: nothing is rendered; the client left graphics itself
+            return False
+        if self._idle:
+            self._idle, self.need_key = False, True
+        if self.inflight is not None:
+            if self._clock() - self.sent_at > ACK_TIMEOUT and self.session.queued == 0:
+                self.inflight, self.need_key = None, True
+            else:
+                self.skipped += 1
+                return False
+        if self.session.queued > 0:
+            self.skipped += 1
+            return False
+        key, self.need_key = self.need_key, False
+        loop = asyncio.get_running_loop()
+        try:
+            msgs, pal, render_s = await loop.run_in_executor(pool(), self._work, self._wall(), key)
+        except BaseException:
+            if key:
+                self.need_key = True
+            raise
+        if self.session.dead:
+            return False
+        if key:
+            if not msgs:                     # cannot happen (a key picture is never empty), but never send a bare G on
+                self.need_key = True
+                return False
+            w, h = self.size
+            self.session.send_frame("G", self._g_on(w, h, self.scale, pal))
+            self.on = True
+            self.keys += 1
+        if not msgs:
+            self._account(render_s, 0)
+            return False
+        for m in msgs:
+            self.session.send_frame("P", m, check=False)
+        self.inflight, self.sent_at = self._enc.seq, self._clock()
+        n = sum(len(m) for m in msgs)
+        self.frames += 1
+        self.bytes += n
+        self._account(render_s, n)
+        self._adapt()
+        return True
+
+    def _work(self, t: float, key: bool) -> tuple[list[bytes], bytes, float]:
+        t0 = time.perf_counter()
+        with self.lock:
+            img = self.scene.render(t)
+            pal = self.scene.palette() if key else b""
+            if key:
+                self._enc.reset()
+            msgs = self._enc.key(img) if key else self._enc.delta(img)
+        return msgs, pal, time.perf_counter() - t0
+
+    # ---- rate ------------------------------------------------------------------------------------------------
+
+    def _account(self, render_s: float, nbytes: int) -> None:
+        self.render_seconds += render_s
+        self.last_render_ms = render_s * 1000.0
+        # smoothed cost of one tick, as a share of a core at the current rate
+        self._load = (0.7 * self._load + 0.3 * render_s * self.fps) if self._load else render_s * self.fps
+
+    def _adapt(self) -> None:
+        now = self._clock()
+        if now - self._adapt_at < ADAPT_EVERY:
+            return
+        self._adapt_at = now
+        period_ms = 1000.0 / self.fps
+        overloaded = self._load > BUDGET or self._rtt > 2 * period_ms
+        floor = min(FPS_FLOOR, self.base_fps)
+        if overloaded:
+            self._calm_since = now
+            self.fps = max(floor, self.fps / 2)
+        elif now - self._calm_since > 10.0 and self.fps < self.base_fps and self._load < BUDGET / 2 \
+                and self._rtt < period_ms:
+            self._calm_since = now
+            self.fps = min(self.base_fps, self.fps * 1.25)
+
+    def stats(self) -> dict[str, Any]:
+        return {"fps": round(self.fps, 1), "frames": self.frames, "skipped": self.skipped, "keys": self.keys,
+                "bytes": self.bytes, "render_seconds": round(self.render_seconds, 3),
+                "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale}

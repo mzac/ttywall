@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-FRAME_TYPES = b"JDHCSR"
+FRAME_TYPES = b"JDHCSRGPA"
 MAX_PAYLOAD = 1 << 20
 PROTO = 2
 

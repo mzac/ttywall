@@ -128,6 +128,15 @@ class DisplayHub:
         s.send_control({"rekey": {"api_key": key}})
         return True
 
+    def start_graphics(self, display_id: str, make_scene: Any, **kw: Any) -> Any:
+        s = self.sessions.get(display_id)
+        return s.start_graphics(make_scene, **kw) if s else None
+
+    def stop_graphics(self, display_id: str) -> None:
+        s = self.sessions.get(display_id)
+        if s is not None:
+            s.stop_graphics()
+
     def caps(self, display_id: str) -> list[str]:
         s = self.sessions.get(display_id)
         return list(s.caps) if s else []
@@ -150,6 +159,8 @@ class DisplaySession:
         self.caps: list[str] = []
         self.fonts: tuple[str, ...] = ()
         self.hello: dict[str, Any] = {}
+        self.gfx: dict[str, Any] | None = None  # the client's framebuffer (validated), None = text only
+        self.gfx_pump: Any = None
         self.close_code: int | None = None
         self.pending_key: tuple[str, str] | None = None  # (key id, hash) sent in a rekey, not yet confirmed
         self._last_record = 0.0
@@ -157,11 +168,11 @@ class DisplaySession:
 
     # ---- output (sync callbacks of the registry -> a queue drained by the writer task) ---------------------------
 
-    def _enqueue(self, data: bytes) -> None:
+    def _enqueue(self, data: bytes, check: bool = True) -> None:
         if self.dead:
             return
         self.queued += len(data)
-        if self.queued > WRITE_BUFFER_LIMIT:
+        if check and self.queued > WRITE_BUFFER_LIMIT:
             log.warning("display %s: write buffer over limit, closing", self.row.id)
             self.close(CLOSE_OVERLOAD, "too slow")
             return
@@ -173,6 +184,34 @@ class DisplaySession:
 
     def send_control(self, obj: dict) -> None:
         self._enqueue(wire.encode_json("C", obj))
+
+    def send_frame(self, ftype: str, payload: bytes, check: bool = True) -> None:
+        """One frame of any type. ``P`` frames pass ``check=False``: the graphics pump keeps at most one picture
+        in flight itself, so they are never queued behind each other and the 256 KiB limit (for ``D``) is not theirs."""
+        self._enqueue(wire.encode_frame(ftype, payload), check)
+
+    # ---- graphics (D26, docs/wire.md section 5) -------------------------------------------------------------------
+
+    def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1) -> Any:
+        """Show a graphics page: ``make_scene(w, h, fmt)`` builds the scene for this display's framebuffer. Returns
+        the pump, or None when the client cannot draw pixels (the text layout stays). The caller feeds the scene
+        through ``pump.with_scene``."""
+        if self.gfx is None or self.dead:
+            return None
+        self.stop_graphics()
+        from ttywall.transport.gfxpump import GfxPump
+
+        scale = scale if scale in self.gfx["scale"] else 1
+        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale)
+        self.gfx_pump.start()
+        return self.gfx_pump
+
+    def stop_graphics(self, *, send_off: bool = True) -> None:
+        """Leave graphics: the caller has already queued the text paint of the next page as ``D`` (the console
+        keeps it invisibly), then ``G off`` makes the kernel show it."""
+        pump, self.gfx_pump = self.gfx_pump, None
+        if pump is not None:
+            pump.stop(send_off=send_off)
 
     async def _writer(self) -> None:
         try:
@@ -215,6 +254,7 @@ class DisplaySession:
             await self._receive_loop()
         finally:
             self.dead = True
+            self.stop_graphics(send_off=False)
             for t in (ticker, writer):
                 if t is not None:
                     t.cancel()
@@ -265,6 +305,14 @@ class DisplaySession:
             if isinstance(fonts, list) else ()
         if self.fonts:
             self.hello["fonts"] = [f for f in self.fonts if len(f) <= 40][:60]
+        self.gfx = _clean_gfx(hello.get("gfx")) if "gfx" in self.caps else None
+        if self.gfx is None:
+            self.caps = [c for c in self.caps if c != "gfx"]
+            why = hello.get("gfx_error")
+            if isinstance(why, str) and why:
+                self.hello["gfx_error"] = "".join(ch for ch in why if ch.isprintable())[:100]
+        else:
+            self.hello["gfx"] = {k: self.gfx[k] for k in ("w", "h", "bpp", "fmt")}
         if self.caps:
             self.hello["caps"] = list(self.caps)
         ctx = self.ctx
@@ -380,6 +428,14 @@ class DisplaySession:
                     self._status(v, wire.parse_json(payload))
                 elif ftype == b"R":
                     reg.request_repaint(v)
+                    if self.gfx_pump is not None:
+                        self.gfx_pump.request_key()
+                elif ftype == b"A":
+                    from ttywall.transport.gfxpump import parse_ack
+
+                    seq, ms = parse_ack(payload)
+                    if self.gfx_pump is not None:
+                        self.gfx_pump.ack(seq, ms)
                 # D, H, C from the client are ignored
             except wire.WireError as e:
                 await self._protocol_error(str(e))
@@ -402,8 +458,38 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
+
+
+GFX_FORMATS = re.compile(r"^(rgb565|xrgb8888|(16|24|32):\d{1,2}/[1-8],\d{1,2}/[1-8],\d{1,2}/[1-8])$")
+MAX_GFX_DIM = 8192
+
+
+def _clean_gfx(g: Any) -> dict[str, Any] | None:
+    """The ``gfx`` object of a hello, or None when it is not usable (then the display is text-only; never an error:
+    a client with a framebuffer we cannot drive just stays in text)."""
+    if not isinstance(g, dict):
+        return None
+    w, h, bpp, fmt = g.get("w"), g.get("h"), g.get("bpp"), g.get("fmt")
+    ints = all(isinstance(x, int) and not isinstance(x, bool) for x in (w, h, bpp))
+    if not (ints and 16 <= w <= MAX_GFX_DIM and 16 <= h <= MAX_GFX_DIM and bpp in (16, 24, 32)
+            and isinstance(fmt, str) and GFX_FORMATS.match(fmt)):
+        return None
+    enc = g.get("enc")
+    if not (isinstance(enc, list) and "idx8z" in enc):
+        return None
+    scale = g.get("scale", [1])
+    scales = sorted({x for x in scale if x in (1, 2)}) if isinstance(scale, list) else [1]
+    fps = g.get("fps", 20)
+    fps = float(fps) if isinstance(fps, (int, float)) and not isinstance(fps, bool) and 1 <= fps <= 60 else 20.0
+    try:
+        from ttywall.render.gfx.palette import PixelFormat
+
+        PixelFormat.parse(fmt)
+    except ValueError:
+        return None
+    return {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps}
 
 
 # health fields of an S frame: key -> (upper bound, integer?). Anything else (wrong type, NaN, out of range) is dropped.
@@ -441,6 +527,8 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):
         del st["glyphs"]
+    if "gfx" in st and not isinstance(st["gfx"], bool):
+        del st["gfx"]
     if "font_error" in st:
         fe = st["font_error"]
         st["font_error"] = "".join(ch for ch in fe if ch.isprintable())[:100] if isinstance(fe, str) else "error"
