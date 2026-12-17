@@ -454,13 +454,14 @@ class Scheduler:
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
 `tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
 
-### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 3))
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 4))
 
 ```python
 # The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
 #   API_VERSION, Plugin, Context, Snapshot, Item, Severity, AuthError, SourceView, Canvas, TermProfile, Column,
 #   big_number, big_size, fit_scale (1.1: big block digits, render/bignum.py),
 #   PixelCanvas (1.3: vector drawing flushed to cells, render/raster.py)
+#   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
                                 # so a future major bump refuses old plugins instead of running them under a new contract.
@@ -991,3 +992,33 @@ acknowledgement stay per problem. `columns: 2` draws a second list when the firs
 On the keyboard a group row has the key `grp:<hash of what the members share>` (stable while members come and go). Enter opens
 its details (members with age and detail), `a` asks "Acknowledge N problems (label)?" and acknowledges exactly those members
 (audit action `ack_group`). `A` (all) is unchanged.
+
+## 17. Camera pictures (issue #150; design in `docs/design/cameras.md`)
+
+Built (step 1): camera inputs, true-colour pictures, camera pages. Step 2 (pixel boxes on text pages, `PixelBox`) is
+not built.
+
+- **Plugin API 1.4** (`plugins/base.py`): `Plugin.frames(ctx, camera, *, interval)` (optional async generator of
+  encoded JPEG/PNG/PPM bytes; `has_frames()`), `Plugin.check_config(options) -> (path, rule) | None` (an extra
+  option check run by `validate_options` after the schema; its result is reported by path and rule only).
+- **`core/scheduler.py`**: `Scheduler.frame_source(sid) -> FrameSource(plugin, ctx, redact())` for a running instance
+  with `frames`.
+- **`core/cameras.py`**: `CameraHub(provider, metrics, ...)`: `want(source, camera, interval) -> CameraState` (starts the
+  task on demand, renewed by every render pass), `peek`, `reap` (stops what nobody wanted for 30 s and drops its
+  frame), `close`. `CameraState.frame` (`CameraFrame`: PIL image, arrival time, size, seq) is read live by the scene.
+  `decode()` accepts JPEG/PNG/PPM up to 16 MiB and 40 megapixels and shrinks to 1920x1080. Back-off 1 to 60 s, 15 min
+  after `AuthError`; at most 8 cameras at once. Metrics `ttywall_camera_{fetch_seconds,frames_total,bytes_total,
+  errors_total,active}` (label `source` only). Wired in `app.py` (`registry.cameras`, `store.cameras`).
+- **Sources**: `plugins/_camera.py` (`snapshot_loop`, `read_limited`, `check_url`, `fill`, `describe`),
+  `plugins/_ffmpeg.py` (`pictures`: one ffmpeg per camera, PPM on a pipe, watchdog, always killed, redacted stderr),
+  `plugins/camera.py` (`camera`), `plugins/protect.py` (`protect`, GET allow-list), `homeassistant.frames`.
+- **Render** (`render/gfx/`): `truecolour.py` (`to_native`, `dirty_rects_tol`, `TrueColourEncoder`, `ENCODINGS`),
+  `camview.py` (`fit_image`, `tile`, `tile_key`), `cameras.py` (`CameraScene`, `tile_rects`); `make_scene("cameras")`.
+  `GfxPump(..., tolerance=)` picks `TrueColourEncoder` for a scene with `truecolour = True` and sends `G` with `enc`.
+- **Viewers**: `ViewerRegistry.camera_spec(v)` / `_graphics_cameras` (own branch next to the radar's; `graphics_spec`
+  is untouched), `poke()`. The text version of a camera page without boxes is `layout._draw_camera_text`.
+- **Client**: `Fb.blit_raw`, `Graphics.hello()` offers the native true-colour name, `on_g`/`on_p` handle `enc`.
+- Tests: `tests/client/test_truecolour.py` (client decoder against the server encoder), `tests/core/test_cameras.py`,
+  `tests/plugins/test_camera.py` / `test_protect.py` / `test_homeassistant.py` (camera part) with the fakes
+  `fakes/camera_http.py`, `fakes/ffmpeg`, `fakes/protect.py`, `tests/transport/test_camera_pages.py`,
+  `tests/client/test_camera_e2e.py`, `tests/test_camera_secrets.py`; synthetic pictures from `tests/camfakes.py`.

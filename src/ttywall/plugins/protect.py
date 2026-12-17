@@ -13,7 +13,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
-from ttywall.plugins import _ffmpeg
+import ttywall.plugins._ffmpeg as _ffmpeg
 from ttywall.plugins._camera import describe, read_limited, snapshot_loop
 
 BASE = "/proxy/protect/integration"

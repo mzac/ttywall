@@ -94,6 +94,18 @@ returns the console to text and draws `DISCONNECTED` as always; it also restores
 (`lock_vt`, the default, see Keyboard) switching consoles is refused; with `lock_vt = no`, switching (`chvt`,
 Ctrl+Alt+Fn) works while a picture shows and the picture comes back when you return.
 
+**Camera pictures (#150).** A page with `graphics: {scene: cameras}` shows pictures of cameras (Home Assistant
+`camera.*` entities, snapshot URLs, RTSP, UniFi Protect; see `docs/plugins/camera.md`) in true colour. This needs a
+client whose framebuffer is **RGB565 or XRGB8888 (16 or 32 bpp, little endian)**: it offers the encoding `rgb565z` or
+`xrgb8888z`, and any other framebuffer shows the page as text. The picture is sent in the framebuffer's own format, so
+the device only inflates (zlib) and copies rows: about 65 ms per full 1080p frame on a Raspberry Pi 4 (measured by the
+owner: 64 ms), a quarter of that with `resolution: half`. Only the part of the picture that changed is sent (noise
+below `tolerance` is ignored). A camera picture is much bigger than a radar frame: **a full 1080p picture of a busy
+scene is 1 to 3.6 MB**, so for one camera at full resolution every 2 seconds set the display's bandwidth to 2000 kB/s or
+more; with the default 500 kB/s the page picks half resolution by itself (`resolution: auto`) and pictures arrive later
+rather than queueing. Pictures are never stored on the device or the server (memory only) and anyone who can see the
+display sees them.
+
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
 page costs next to nothing). Limits per display (Displays > Settings, or `fps` and `bandwidth` in `displays.<id>`):

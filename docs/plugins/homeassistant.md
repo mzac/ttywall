@@ -117,6 +117,17 @@ sets the floor), and one with fewer than 5 samples is not drawn.
 Numbers use the display precision from the entity registry when set. Binary sensors show the word that fits their
 device class (`door` on = `open`, `moisture` on = `wet`), never just `on`.
 
+## Camera pictures
+
+`camera.*` entities can be shown on **camera pages** of displays in graphics mode (`graphics: {scene: cameras,
+cameras: [{source: ha, camera: camera.driveway}]}`, see [camera.md](camera.md#a-camera-page)). The plugin reads
+`GET /api/camera_proxy/<entity_id>` (read-only) with the same token (or the Supervisor's proxy in the app), one
+picture every interval of the page (at least 1 s: a 4K camera needs about half a second per snapshot). Only the
+entity ids `camera.<name>` are accepted. Pictures follow the rules of [camera.md](camera.md#privacy-in-one-place): in
+memory only, fetched only while a display shows them, never in the web interface. The camera's friendly name is the
+caption when the entity is selected by the label or `entities` (otherwise the id is used; the page's `label` overrides
+both). No new option.
+
 ## Privacy and rate
 
 Only state, unit, name, area, device class and the attributes you list in `attributes` are kept; location,

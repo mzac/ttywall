@@ -57,6 +57,7 @@ real cluster is still open everywhere):
   layer), `render/overlays.py`, `canvas.row` + scroll in the shared widgets, `K` frame and `C {"keys"}` (docs/wire.md section 4), client key
   parser/VT lock/`tcflow`/`--view` keys, installer console-key hardening (`--keep-console-keys`), `displays.<id>.keyboard`, MQTT "Keyboard
   active"; docs/INTERFACES.md section 16, checklist for the device in docs/display-device.md. Not built: the SSH pty viewer's mode per key.
+- Camera pictures, step 1 (issue #150, `docs/design/cameras.md`, docs/plugins/camera.md): true-colour encodings `rgb565z`/`xrgb8888z` (`render/gfx/truecolour.py`, client `Fb.blit_raw`), `core/cameras.py` `CameraHub` (on demand, memory only), plugin API 1.4 `Plugin.frames`/`check_config`, sources `camera` (snapshot + RTSP via ffmpeg, in the image), `protect`, `homeassistant` camera_proxy, camera pages `graphics: {scene: cameras}` (`render/gfx/cameras.py`). Not built: step 2, the pixel box layer and the camera box widget (#149). Not run on real hardware.
 
 Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
 (device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.

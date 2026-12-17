@@ -1,0 +1,117 @@
+# Camera plugin (`camera`)
+
+Pictures from any camera that gives a **snapshot URL** (JPEG or PNG over HTTP or HTTPS) or an **RTSP stream** (read
+by `ffmpeg`). The pictures are shown on **camera pages** of displays in graphics mode (`graphics: {scene: cameras}`,
+see below). Read-only: only `GET` requests and RTSP reads, never PTZ, never a setting.
+
+Other camera inputs: the `homeassistant` source (`camera.*` entities, [homeassistant.md](homeassistant.md)) and the
+`protect` source (UniFi Protect directly, [protect.md](protect.md)).
+
+## Privacy, in one place
+
+- A picture is **visible to everyone who can see the display**. The web interface, the API, MQTT, exports and backups
+  never contain a picture; the web interface has no image endpoint at all. `/view` and the text mirror show a text
+  placeholder (`[camera Driveway] 12:03:04 640x360`).
+- The last picture of a camera lives **in memory only** and is forgotten 30 seconds after the last display stopped
+  showing it. Cameras are fetched **only while a display shows them** (start on demand), not otherwise (unless you
+  turn on `monitor`).
+- Camera URLs never hold a credential: `user:password@` and credential query parameters (`password`, `token`, `key`,
+  ...) are refused when the source is saved. Put the login in the secrets and write `{username}`, `{password}` or
+  `{token}` in the URL; they are filled in (percent-encoded) when the camera is fetched.
+- While `ffmpeg` runs, its command line holds the RTSP URL **with the password**: other processes of the same user
+  inside the container can read it. Use a camera account that can only view the stream.
+- Errors shown anywhere are redacted (secret values, URLs, `Authorization` headers). The metrics
+  `ttywall_camera_*` are labelled by source only, never by camera name or URL.
+
+## The account to create
+
+Use a camera account that can **only view** the picture or stream (most cameras and NVRs can make one); ttywall only ever
+reads. Give its username in `username` and its password in the `password` secret (a bearer token in `token`).
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `cameras` * | list of text |  | **Cameras.** One per line: Name = url [transport=tcp/udp] [mode=stream/grab]. http(s) URLs are snapshots (JPEG/PNG), rtsp(s) URLs are streams read by ffmpeg. No password in the URL: write {password} |
+| `username` | string |  | **Username.** Used for basic/digest authentication and for {username} in URLs |
+| `auth` | `none` / `basic` / `digest` / `bearer` | `"none"` | **Snapshot authentication.** How snapshot cameras are asked for the picture (RTSP puts the login into the stream address) |
+| `monitor` | boolean | `false` | **Report cameras without a picture.** Fetch one picture of every camera each interval, even when no display shows it (uses bandwidth; off by default) |
+| `severity` | group |  | **Severity overrides.** *Advanced.* |
+| `severity.no_picture` | `ok` / `info` / `warn` / `crit` | `"warn"` | **No picture for 3 minutes.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `password` | Camera password (used for {password} and for basic/digest authentication) | `password_file: /path` or `password_env: VARIABLE` |
+| `token` | Bearer token (auth: bearer; also {token} in a URL) | `token_file: /path` or `token_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+Cameras, one per line: `Name = url [transport=tcp|udp] [mode=stream|grab]`.
+
+```yaml
+plugins:
+  - id: cams
+    type: camera
+    username: viewer
+    auth: digest                       # none | basic | digest | bearer, for snapshot cameras
+    password_env: CAM_PASSWORD         # or stored encrypted by the web interface
+    cameras:
+      - Driveway = https://cam1.example.net/snap.jpg
+      - Rack = rtsp://cam2.example.net:554/stream2 transport=tcp mode=stream
+      - Door = https://cam3.example.net/snap?user={username}&pwd={password}
+```
+
+- **Snapshot cameras** (`http`/`https`): one `GET` per picture. Redirects are not followed (a camera that redirects is
+  refused: use its final address). Pictures larger than 16 MiB are refused. With `auth: digest` or `basic` the login
+  is sent as the standard header; a rejected login is `auth failed` and is **not retried for 15 minutes** (so a wrong
+  password cannot lock the camera's account).
+- **RTSP cameras** (`rtsp`/`rtsps`): `ffmpeg` reads the stream. `mode: stream` keeps one ffmpeg running and takes one
+  picture every interval (`fps=1/interval`, scaled to at most 1920 pixels wide); `mode: grab` starts ffmpeg once per
+  picture (used automatically for intervals of 30 s and more). ffmpeg is killed when no display shows the camera, a
+  stream that delivers nothing for `max(15 s, 3 x interval)` is killed and restarted with back-off. The username and
+  password are put into the stream address in memory only. The container image ships `ffmpeg`; without it RTSP
+  cameras say "ffmpeg is not installed" and snapshot cameras still work (`TTYWALL_FFMPEG` points at another binary).
+- `monitor: true` fetches one picture of every camera each `interval` (default 60 s) even when no display shows it and
+  makes an item `camera/<name>`: warn (`severity.no_picture`) after 3 minutes without a picture. Off by default.
+- **Test** (web interface, admin) fetches one picture of up to four cameras and reports **sizes only**
+  (`Driveway: 1920x1080 JPEG 412 kB in 0.3 s`). The picture itself is never sent to the browser: this is deliberate (no
+  session, token or proxy can leak a picture that is never served).
+
+## A camera page
+
+```yaml
+pages:
+  cams:
+    graphics:
+      scene: cameras
+      cameras: [{source: cams, camera: Driveway}, {source: ha, camera: camera.front_door, label: Front door}]
+      layout: auto        # auto | 1 | 2x2 | 3x3 | 1+3
+      fit: fit            # fit = whole picture on black bars, fill = centre crop
+      interval: 2         # seconds between pictures, 0.5 to 3600
+      captions: true      # name and time of the picture; STALE when it is old
+      sharpen: false
+      resolution: auto    # auto | full | half (half = a quarter of the bytes)
+      tolerance: 8        # 0..32: brightness change (4x4 block means) the display ignores as sensor noise
+displays:
+  wall:
+    pages: [overview, cams]
+    mode: graphics        # camera pages need graphics mode and a display that offers true colour
+    bandwidth: 2000       # kB/s; a 1080p picture every 2 s needs about this much when the whole scene moves
+```
+
+Up to nine cameras. `source` is the id of a `camera`, `homeassistant` or `protect` source; `camera` is the camera
+name (`camera` source), the entity id (`camera.driveway`, `homeassistant`) or the camera id or name (`protect`).
+Only the picture area that changed is sent (tolerance above); a still scene sends only the header clock. On a text
+display, in the text mirror and in `/view` the page shows one placeholder line per camera; a text display never causes
+a fetch. A display whose framebuffer is not RGB565 or XRGB8888 (24 bit, odd channel orders, big endian) shows camera
+pages as text.
+
+## What counts as a problem
+
+With `monitor: false` (the default) the source makes no problems of its own. A camera shows `STALE m:ss` (picture dimmed) when its last good picture is older than `max(10 s, 5 x interval)`, and
+the tile says "no picture" with the redacted reason when there never was one. Errors back off from 1 s to 60 s; the last
+good picture stays until it is forgotten.

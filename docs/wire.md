@@ -352,7 +352,7 @@ the pty viewer).
 its VT:
 
 ```json
-{"gfx": {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1, 2], "fps": 20}}
+{"gfx": {"w": 1920, "h": 1080, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z", "rgb565z"], "scale": [1, 2], "fps": 20}}
 ```
 
 `fmt` is `rgb565`, `xrgb8888` or `<bpp>:<r_off>/<r_len>,<g_off>/<g_len>,<b_off>/<b_len>` (bpp 16, 24 or 32, true
@@ -387,6 +387,36 @@ finds the window full, or the session's write queue not empty, is skipped (and c
 queued behind each other); the limit stays for `D`. If no ack arrives for 10 s and the queue is empty, the server
 reopens the window with a key picture. The rate follows the measured render time and ack latency: halved down to
 5 fps when a tick costs more than half a core or acks take longer than two frame periods, raised slowly again.
+
+### 5.2.1 True-colour encodings (cameras, #150)
+
+Camera pictures are not palette pictures. They go **in the client's own framebuffer format**, so the client only
+inflates and copies (no conversion, no Pillow on the device):
+
+| `enc` byte | name | pixel on the wire | offered by a client whose `fmt` is |
+|---|---|---|---|
+| 1 | `idx8z` | 1 byte palette index (above, unchanged: the radar) | any |
+| 2 | `rgb565z` | 2 bytes, little-endian RGB565 | `rgb565` |
+| 3 | `xrgb8888z` | 4 bytes B, G, R, X (the memory order of little-endian XRGB8888) | `xrgb8888` |
+
+A client lists a true-colour name in `J.gfx.enc` only for its own format and only on a little-endian machine
+(`["idx8z", "rgb565z"]`); `fmt`s with other layouts (24 bpp, odd channel orders) offer only `idx8z`, and such a display
+shows camera pages as text. `G on` gets an optional `enc`: `{"on": true, "w": .., "h": .., "scale": 1, "enc": "rgb565z"}`
+has **no `pal`**; without `enc` the frame means `idx8z` and needs `pal` as before. The server sends a true-colour `G`
+only to a client that listed the name. `P` is unchanged but for the `enc` byte (2 or 3) and the pixel data: after the
+rectangle table ONE zlib stream (level 1) with the rectangles' pixels concatenated, `Bpp` bytes per pixel. `scale` 2 works
+as for `idx8z` (the client doubles every pixel). A message holds at most 900 000 raw bytes, so a 1080p key picture is
+split over several messages.
+
+Extra client checks (protocol errors like the others): `G.enc` not a name the client offered; `P.enc` different from the
+`enc` of the last `G on`; inflated data not equal to the sum of the rectangles times `Bpp`.
+
+The server's differ compares **4x4 block means** with a tolerance (display setting of the page: `tolerance`, default 8 of
+255 per channel): sensor noise sends nothing, a small object or a brightness step does. What the client holds is tracked
+exactly (a delta only updates the rectangles it sent), so slow drift adds up until it passes the tolerance. Costs (a
+synthetic noisy 1080p picture, worst case): 3.6 MB per key picture at 1080p, 0.9 MB at 960x540, 0.4 MB at 640x360; the
+client needs about 13 ms per full 1080p frame on a desktop CPU (about 65 ms estimated on a Raspberry Pi 4, owner
+measurement 64 ms).
 
 ### 5.3 Sequences
 

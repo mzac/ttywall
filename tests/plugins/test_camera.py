@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 import types
@@ -288,3 +289,29 @@ async def test_real_ffmpeg_through_read_ppm():
     # and the argv the plugin builds is accepted by the real ffmpeg (a lavfi input instead of the camera)
     a = _ffmpeg.argv(ff, "x", interval=0.5, grab=True)
     assert a[0] == ff and "pipe:1" in a and a[a.index("-vf") + 1].startswith("scale=")
+
+
+# ---- malformed answers, leaks, problem appears and clears ---------------------------------------------------------
+
+async def test_malformed_answer_is_passed_on_and_the_hub_refuses_it(cam):
+    """A bad answer (HTML instead of a picture) is not the plugin's business: the hub's decoder refuses it."""
+    from ttywall.core.cameras import DecodeError
+    h = harness({"cameras": [f"Gate = {cam.url}/text"]})
+    body = await first(h, "Gate")
+    with pytest.raises(DecodeError):
+        decode(body)
+
+
+async def test_leak_marker_password_never_reaches_logs_or_errors(cam, caplog):
+    marker = "MARKER-pw-leak-check-0001"
+    caplog.set_level(logging.DEBUG)
+    cam.mode = "basic"
+    cfg = {"cameras": [f"Gate = {cam.url}/snap.jpg"], "auth": "basic", "username": USER}
+    with pytest.raises(AuthError) as ei:
+        await first(harness(cfg, {"password": marker}), "Gate")
+    h = harness(cfg, {"password": marker})
+    with pytest.raises(AuthError) as ei2:
+        await h.plugin.test(h.ctx)
+    await h.sessions.close()
+    for text in (str(ei.value), str(ei2.value), caplog.text):
+        assert marker not in text

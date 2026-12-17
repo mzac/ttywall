@@ -1,0 +1,67 @@
+# UniFi Protect plugin (`protect`)
+
+Cameras of a UniFi Protect console through its **Integration API**: the list of cameras (with an offline problem each),
+and snapshots (or, optionally, the RTSPS live stream through ffmpeg) for camera pages
+([camera.md](camera.md#a-camera-page)). Read-only: the plugin has one request function that can only issue `GET`, and
+only for four paths. The same API has `PATCH`, PTZ and a `POST` that creates streams: none of them is reachable.
+
+Checked against Ubiquiti's published OpenAPI document for UniFi Protect 7.2.105 (`developer.ui.com/protect`):
+
+| Use | Request |
+|---|---|
+| Test | `GET /proxy/protect/integration/v1/meta/info` |
+| Camera list | `GET .../v1/cameras` (`id`, `name`, `state`: `CONNECTED`, `CONNECTING`, `DISCONNECTED`) |
+| Picture | `GET .../v1/cameras/{id}/snapshot?highQuality=true|false` (`image/jpeg`, 503 when the camera is offline) |
+| Live stream (optional) | `GET .../v1/cameras/{id}/rtsps-stream` (`high`/`medium`/`low`/`package`: a URL or null) |
+
+## The account to create (the API key)
+
+Create an API key in Protect (Integrations) and give it as the `api_key` secret; it is sent in the `X-API-KEY` header.
+
+**VERIFY on your console** (not in the published document, so unconfirmed):
+
+1. The header is `X-API-KEY`.
+2. Whether a key can be limited to reading. The document has no scopes, so **the key can probably also change
+   things**: make it with a dedicated, restricted Protect user if your version allows it. ttywall only ever sends the
+   four `GET`s above.
+3. A bad key answers 401 or 403 (both are "auth failed", not retried for 15 minutes) and what rate limit applies
+   (429 backs off).
+4. The size and speed of a snapshot without `high_quality` (reports say 640x360).
+5. The RTSPS address looks like `rtsps://<console>:7441/<token>?enableSrtp` and ffmpeg plays it. The address carries a
+   token, so ttywall treats it as a secret: never stored, logged or shown.
+6. The oldest Protect version that has the snapshot endpoint.
+
+The console has a self-signed certificate: pin it with `fingerprint` (SHA-256) or give `ca_file`; do not turn
+verification off.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `url` * | string (uri) |  | **Console URL.** https://console.example.net (the self-signed certificate: pin it with `fingerprint`) |
+| `high_quality` | boolean | `false` | **High quality snapshots.** Ask for the full resolution snapshot (larger, slower) |
+| `stream` | `off` / `low` / `medium` / `high` | `"off"` | **Live stream.** off: snapshots. Otherwise ffmpeg reads this RTSPS stream (VERIFY on a console) *Advanced.* |
+| `cameras` | list of text |  | **Only these cameras.** Camera names or ids, one per line (empty: all) |
+| `severity` | group |  | **Severity overrides.** *Advanced.* |
+| `severity.camera_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Camera offline.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `api_key` | Protect API key (X-API-KEY). VERIFY: the key may not be limitable to read-only; ttywall only sends GETs | `api_key_file: /path` or `api_key_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+Camera pages use the camera's id (as listed in the facts) or its name. Pictures follow the same privacy rules as every
+camera input: in memory only, shown on displays only, never in the web interface (see [camera.md](camera.md)). With
+`stream` set and an address from the console, ffmpeg reads the RTSPS stream (picture every interval); otherwise snapshots
+are used.
+
+## What counts as a problem
+
+A camera whose state is `DISCONNECTED` is an item `camera/<id>` with the severity `severity.camera_offline` (default
+warn); `CONNECTING` is not a problem. A source that cannot reach the console or is refused is the usual `failed` /
+`auth failed` source problem. A camera that is offline simply has no picture on a camera page (the tile says why).

@@ -127,3 +127,33 @@ async def test_stream_null_url_falls_back_to_snapshots(pr, fake_ffmpeg):
     h = mk(pr, stream="high")
     assert decode(await pic(h, "cam0001")).size == (320, 180)
     assert not fake_ffmpeg.exists()
+
+
+async def test_leak_marker_key_is_not_in_logs_or_errors(pr, caplog):
+    caplog.set_level(logging.DEBUG)
+    marker = "MARKER-key-leak-check-0001"
+    with pytest.raises(AuthError) as ei:
+        await pic(mk(pr, key=marker), "cam0001")
+    assert marker not in str(ei.value) and marker not in caplog.text
+
+
+async def test_unreachable_console_and_malformed_answer(pr):
+    h = mk(pr)
+    pr.cameras = {"not": "a list"}                      # a malformed camera list
+    with pytest.raises(ConnectionError, match="unexpected"):
+        await h.plugin._cameras(h.ctx)
+    await h.sessions.close()
+
+
+async def test_offline_problem_appears_and_clears(pr):
+    h = mk(pr)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert h.item("camera/cam0002").severity.label == "warn"
+        pr.cameras[1]["state"] = "CONNECTED"
+        n = len(h.snaps)
+        await h.until(lambda: len(h.snaps) > n + 1)
+        assert h.item("camera/cam0002").severity.label == "ok"
+    finally:
+        await h.stop()

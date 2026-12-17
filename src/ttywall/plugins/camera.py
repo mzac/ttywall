@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
-from ttywall.plugins import _ffmpeg
+import ttywall.plugins._ffmpeg as _ffmpeg
 from ttywall.plugins._camera import (camera_label, check_url, describe, fill, read_limited, snapshot_loop)
 
 NAME = re.compile(r"[^\s=][^=\x00-\x1f]{0,39}")
