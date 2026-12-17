@@ -518,7 +518,7 @@ class KubernetesPlugin(Plugin):
         "additionalProperties": False,
         "properties": {
             "kubeconfig": {"type": "string", "title": "Kubeconfig file",
-                           "description": "Path of a kubeconfig file on the server (token or client certificate); or paste one below",
+                           "description": "Path of a kubeconfig file on the server (token or client certificate); or paste one above",
                            "x-ttywall": {"order": 1, "group": "Connection"}},
             "context": {"type": "string", "title": "Kubeconfig context",
                         "description": "Of the pasted kubeconfig or the file; empty: its current-context",

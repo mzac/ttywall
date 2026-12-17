@@ -162,6 +162,7 @@ def _lock(d: dict) -> str:
 async def sources_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     return render(request, "sources.html", title="Sources", page="sources", sources=source_docs(ctx),
+                  timezone_groups=timezone_groups(),
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 

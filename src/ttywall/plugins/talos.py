@@ -158,7 +158,7 @@ class TalosPlugin(Plugin):
         "properties": {
             "talosconfig_path": {"type": "string", "title": "talosconfig file",
                                  "description": "Path of a mounted talosconfig (a Kubernetes Secret volume, without subPath "
-                                                "so that renewals arrive); only talosctl reads it. Or paste one below",
+                                                "so that renewals arrive); only talosctl reads it. Or paste one above",
                                  "x-ttywall": {"order": 1, "group": "Connection"}},
             "context": {"type": "string", "title": "talosconfig context",
                         "description": "Of the pasted talosconfig; empty: its own default context",

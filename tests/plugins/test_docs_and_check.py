@@ -87,3 +87,17 @@ def test_check_and_runtime_agree_on_the_common_options():
 
     ns = runpy.run_path(str(CHECK), run_name="plugin_check_module")
     assert tuple(ns["RUNTIME_KEYS"]) == tuple(RUNTIME_OPTIONS)
+
+
+def test_timezone_format_is_checked_and_offered_as_a_list():
+    """`"format": "timezone"` (the clock's option): an unknown zone is refused on save; the web form draws the zone list."""
+    import jsonschema
+    import pytest as _pytest
+    from ttywall.plugins.base import validate_options
+    from ttywall.plugins.clock import ClockPlugin
+
+    assert ClockPlugin.config_schema["properties"]["timezone"]["format"] == "timezone"
+    validate_options(ClockPlugin, {"timezone": "Europe/Berlin"})
+    with _pytest.raises(jsonschema.ValidationError) as e:
+        validate_options(ClockPlugin, {"timezone": "Mars/Olympus_Mons"})
+    assert e.value.validator == "format"

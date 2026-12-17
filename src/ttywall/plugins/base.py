@@ -77,7 +77,27 @@ def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
     import jsonschema
 
     jsonschema.validate(dict(raw), _RUNTIME_SCHEMA)
-    jsonschema.validate(plugin_options(cls, raw), cls.config_schema)
+    jsonschema.validate(plugin_options(cls, raw), cls.config_schema, format_checker=_FORMATS)
+
+
+def _check_timezone(value: object) -> bool:
+    """``"format": "timezone"``: an IANA zone name this server knows (the web form offers the same list)."""
+    if not isinstance(value, str):
+        return True  # the type rule reports it
+    from ttywall.config import known_timezones
+
+    return value in known_timezones()
+
+
+def _format_checker() -> Any:
+    import jsonschema
+
+    fc = jsonschema.FormatChecker(formats=())  # only the formats ttywall defines: no surprises from the defaults
+    fc.checks("timezone")(_check_timezone)
+    return fc
+
+
+_FORMATS = _format_checker()
 
 
 def describe_invalid(e: Any) -> str:

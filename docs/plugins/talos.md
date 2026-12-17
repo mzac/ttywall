@@ -40,7 +40,7 @@ cluster's machine config must allow the namespace and role (`KubeTalosAPIAccessC
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `talosconfig_path` | string |  | **talosconfig file.** Path of a mounted talosconfig (a Kubernetes Secret volume, without subPath so that renewals arrive); only talosctl reads it. Or paste one below |
+| `talosconfig_path` | string |  | **talosconfig file.** Path of a mounted talosconfig (a Kubernetes Secret volume, without subPath so that renewals arrive); only talosctl reads it. Or paste one above |
 | `context` | string |  | **talosconfig context.** Of the pasted talosconfig; empty: its own default context |
 | `nodes` | list of text |  | **Nodes.** One per line: node IP addresses or host names, as talosctl --nodes takes them. Empty: the pasted talosconfig's nodes (else its endpoints) |
 | `endpoints` | list of text |  | **Endpoint.** Optional single endpoint to talk through (default: the talosconfig's; overrides the file) *Advanced.* |

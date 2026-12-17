@@ -257,6 +257,10 @@ on it. Give **every** option a `title` or `description`: they are the field labe
 choices, `default` for the value used when the option is absent, `x-ttywall.group` to make sections and
 `x-ttywall.advanced` for rarely used options.
 
+A string option with `"format": "timezone"` is shown as the grouped, searchable list of IANA time zones (the
+same as Settings > General), and a name the server does not know is refused when the source is saved. It is the
+only `format` ttywall checks.
+
 ```python test
 import jsonschema
 

@@ -1,4 +1,8 @@
 # syntax=docker/dockerfile:1
+# talosctl for the `talos` source (it only runs read commands from a fixed allow-list): the official multi-arch image.
+ARG TALOSCTL_VERSION=v1.14.8
+FROM ghcr.io/siderolabs/talosctl:${TALOSCTL_VERSION} AS talosctl
+
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
@@ -16,6 +20,7 @@ ENV PATH=/opt/ttywall/bin:$PATH \
     HOME=/tmp \
     TTYWALL_CLIENT_DIR=/app/client
 COPY --from=build /opt/ttywall /opt/ttywall
+COPY --from=talosctl /talosctl /usr/local/bin/talosctl
 # The display client and its installer are served by the server at /client/*.
 COPY client /app/client
 # No USER line on purpose (docs/architecture.md 3.8): `python -m ttywall` looks at its uid. Started as root (Home

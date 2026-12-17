@@ -135,7 +135,28 @@
     function field(name, s, value, required) {
       var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
       var label = s.title || name;
-      if (en) {
+      var tzt = s.format === 'timezone' && document.getElementById('tz-template');
+      if (tzt) {
+        // an IANA time zone: the same grouped, filterable list as Settings > General
+        input = tzt.content.firstElementChild.cloneNode(true);
+        input.id = id; input.dataset.name = name; input.dataset.kind = 'str';
+        input.insertBefore(el('option', { value: '', text: required ? '' : '(default' + (s.default ? ': ' + s.default : '') + ')' }), input.firstChild);
+        var cur = value == null ? '' : String(value);
+        if (cur && ![].some.call(input.options, function (o) { return o.value === cur; })) input.appendChild(el('option', { value: cur, text: cur + ' (unknown zone)' }));
+        input.value = cur;
+        var filt = el('input', { type: 'search', placeholder: 'find a zone, e.g. Toronto', autocomplete: 'off', 'aria-label': label + ': find', 'aria-controls': id });
+        filt.addEventListener('input', function () {
+          var q = filt.value.trim().toLowerCase(), first = null;
+          [].forEach.call(input.querySelectorAll('option'), function (o) {
+            var hit = !q || !o.value || o.value.toLowerCase().indexOf(q) >= 0; o.hidden = !hit;
+            if (hit && o.value && !first) first = o;
+          });
+          [].forEach.call(input.querySelectorAll('optgroup'), function (g) { g.hidden = ![].some.call(g.children, function (o) { return !o.hidden; }); });
+          if (q && first) input.value = first.value;
+        });
+        filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
+        return el('label', {}, [label + (required ? ' *' : ''), filt, input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+      } else if (en) {
         input = el('select', { id: id, 'data-name': name, 'data-kind': 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
         input.value = value == null ? '' : String(value);
       } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
@@ -191,27 +212,33 @@
       common.appendChild(field('timeout', { type: 'number', description: 'request timeout in seconds' }, opts.timeout, false));
       det.appendChild(common); form.appendChild(det);
       var names = Object.keys(t.secrets || {});
-      if (names.length) {
+      var multiNames = names.filter(function (n) { return (t.secrets_multiline || []).indexOf(n) >= 0; });
+      var plainNames = names.filter(function (n) { return multiNames.indexOf(n) < 0; });
+      function secretField(n) {
+        var stored = src && src.secrets.filter(function (s) { return s.name === n; })[0];
+        var ref = src && src.secret_refs && src.secret_refs[n];
+        var state = stored ? (stored.needs_reentry ? 'stored, but cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : ref ? 'read from a ' + ref + ' named in the configuration' : 'not set';
+        var multi = multiNames.indexOf(n) >= 0;
+        var inp = multi
+          ? el('textarea', { 'data-secret': n, rows: 8, autocomplete: 'off', spellcheck: 'false', wrap: 'off', 'class': 'secret-text', placeholder: stored ? '******** (stored)' : 'paste the file here' })
+          : el('input', { type: 'password', 'data-secret': n, autocomplete: 'new-password', placeholder: stored ? '********' : '' });
+        var lab = el('label', {}, [t.secrets[n] + ' (' + n + ')', inp, el('span', { 'class': 'field-help', text: state })]);
+        if (multi && t.context_secret === n) {
+          lab.appendChild(el('button', { type: 'button', 'class': 'read-contexts', 'data-secret-name': n, text: 'Read contexts from the file' }));
+          inp.addEventListener('change', function () { if (inp.value) readContexts(t, inp, !!stored); });
+        }
+        if (stored) lab.appendChild(el('button', { type: 'button', 'class': 'clear-secret', 'data-name': n, text: 'Clear stored value' }));
+        return lab;
+      }
+      if (multiNames.length) {
+        // a pasted configuration file (kubeconfig, talosconfig) comes first: it decides most of what follows
+        var top = el('fieldset', { id: 'src-files' }, [el('legend', { text: 'Configuration file (write-only)' })]);
+        multiNames.forEach(function (n) { top.appendChild(secretField(n)); });
+        form.insertBefore(top, main);
+      }
+      if (plainNames.length) {
         var fs = el('fieldset', {}, [el('legend', { text: 'Secrets (write-only)' })]);
-        names.forEach(function (n) {
-          var stored = src && src.secrets.filter(function (s) { return s.name === n; })[0];
-          var ref = src && src.secret_refs && src.secret_refs[n];
-          var state = stored ? (stored.needs_reentry ? 'stored, but cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : ref ? 'read from a ' + ref + ' named in the configuration' : 'not set';
-          var multi = (t.secrets_multiline || []).indexOf(n) >= 0;
-          var inp = multi
-            ? el('textarea', { 'data-secret': n, rows: 8, autocomplete: 'off', spellcheck: 'false', wrap: 'off', 'class': 'secret-text', placeholder: stored ? '******** (stored)' : 'paste the file here' })
-            : el('input', { type: 'password', 'data-secret': n, autocomplete: 'new-password', placeholder: stored ? '********' : '' });
-          var lab = el('label', {}, [t.secrets[n] + ' (' + n + ')', inp, el('span', { 'class': 'field-help', text: state })]);
-          if (multi && t.context_secret === n) {
-            lab.appendChild(el('button', { type: 'button', 'class': 'read-contexts', 'data-secret-name': n, text: 'Read contexts from the file' }));
-            inp.addEventListener('change', function () { if (inp.value) readContexts(t, inp, !!stored); });
-          }
-          if (stored) {
-            var clr = el('button', { type: 'button', 'class': 'clear-secret', 'data-name': n, text: 'Clear stored value' });
-            lab.appendChild(clr);
-          }
-          fs.appendChild(lab);
-        });
+        plainNames.forEach(function (n) { fs.appendChild(secretField(n)); });
         form.appendChild(fs);
       }
       form.appendChild(el('p', {}, [

@@ -67,7 +67,7 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `kubeconfig` | string |  | **Kubeconfig file.** Path of a kubeconfig file on the server (token or client certificate); or paste one below |
+| `kubeconfig` | string |  | **Kubeconfig file.** Path of a kubeconfig file on the server (token or client certificate); or paste one above |
 | `context` | string |  | **Kubeconfig context.** Of the pasted kubeconfig or the file; empty: its current-context |
 | `api_server` | string (uri) |  | **API server URL.** https://host:6443; needs the token secret. Empty: in-cluster |
 | `namespaces` | list of text |  | **Only these namespaces.** Empty = all namespaces (needs a ClusterRole) |
