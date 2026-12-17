@@ -171,10 +171,10 @@ async def users(request: web.Request) -> web.Response:
 async def sessions(request: web.Request) -> web.Response:
     ctx, me = request.app[CTX], request[PRINCIPAL]
     rows = ctx.settings.db.query(
-        "SELECT s.id_hash, s.created, s.expires, s.address, u.name FROM sessions s JOIN users u ON u.id=s.user_id "
+        "SELECT s.id_hash, s.created, s.expires, s.address, u.name, u.id AS uid FROM sessions s JOIN users u ON u.id=s.user_id "
         "WHERE s.expires > ? ORDER BY s.created DESC", (ctx.auth.clock(),))
     return web.json_response({"sessions": [
-        {"id": r["id_hash"][:12], "user": r["name"], "created": r["created"], "expires": r["expires"],
+        {"id": r["id_hash"][:12], "user": r["name"], "user_id": r["uid"], "created": r["created"], "expires": r["expires"],
          "address": r["address"], "current": r["id_hash"] == me.session_hash} for r in rows]})
 
 

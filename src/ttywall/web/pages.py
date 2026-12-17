@@ -303,19 +303,7 @@ async def settings_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def users_page(request: web.Request) -> web.Response:
-    ctx, me = request.app[CTX], request[PRINCIPAL]
-    db = ctx.settings.db
-    users = [[r["name"], r["role"], "yes" if r["disabled"] else "no", r["last_login"] and
-              time.strftime("%Y-%m-%d %H:%M", time.gmtime(r["last_login"])) + " UTC" or "never"]
-             for r in db.query("SELECT name, role, disabled, last_login FROM users ORDER BY name")]
-    sess = [[r["name"], r["address"] or "-", time.strftime("%Y-%m-%d %H:%M", time.gmtime(r["created"])) + " UTC",
-             "this session" if r["id_hash"] == me.session_hash else ""]
-            for r in db.query("SELECT s.id_hash, s.created, s.address, u.name FROM sessions s JOIN users u "
-                              "ON u.id=s.user_id WHERE s.expires > ? ORDER BY s.created DESC", (ctx.auth.clock(),))]
-    return _doc_page(request, "Users", [
-        {"title": "Users", "table": table(["Name", "Role", "Disabled", "Last sign-in"], users)},
-        {"title": "Add a local user", "user_form": True},
-        {"title": "Active sessions", "table": table(["User", "Address", "Started", ""], sess)}])
+    return render(request, "users.html", title="Users", page="users")
 
 
 @require("admin")

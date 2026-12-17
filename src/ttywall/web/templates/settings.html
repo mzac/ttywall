@@ -25,6 +25,8 @@
 </select></label>
 <p class="note" id="g-tzcount" role="status"></p>
 <label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
+<label>Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
+<label>Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
 <p><button type="submit">Save general settings</button></p>
 </form>
 </section>

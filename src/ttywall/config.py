@@ -166,6 +166,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "instance": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$"},
                 # displays may use plain http/ws (off by default: the API key would travel in clear)
                 "allow_plaintext_displays": {"type": "boolean"},
+                # web sign-in sessions (14.2): end after this many days without use / after this many days at most
+                "session_idle_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365},
+                "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
             },
         },
         "plugin_dirs": {"type": "array", "items": {"type": "string"}},
@@ -441,6 +444,8 @@ class Config:
     https_host: str = "0.0.0.0"
     https_port: int | None = 8443  # None: no TLS listener (server.https.listen: "")
     allow_plaintext_displays: bool = False
+    session_idle_timeout: float = 7 * 86400.0  # general.session_idle_days (seconds here)
+    session_absolute_timeout: float = 30 * 86400.0  # general.session_absolute_days
     timezone: str = "UTC"
     theme: str = "dark16"
     max_viewers: int = 8
@@ -566,6 +571,8 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         https_host=https_host,
         https_port=https_port,
         allow_plaintext_displays=bool(data.get("general", {}).get("allow_plaintext_displays", False)),
+        session_idle_timeout=float((data.get("general") or {}).get("session_idle_days", 7)) * 86400.0,
+        session_absolute_timeout=float((data.get("general") or {}).get("session_absolute_days", 30)) * 86400.0,
         host_key_file=server.get("ssh", {}).get("host_key_file"),
         http_host=http_host,
         http_port=http_port,

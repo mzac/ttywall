@@ -33,6 +33,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   server; `report_health = no` in `client.conf` turns it off). New built-in source `displays` turns them into one
   item per display with configurable thresholds (temperature, disk, memory, load per core, under-voltage; optional
   `unknown` for a display offline too long, off by default) and a `table` widget; the Displays page shows the values.
+- Users page (#70): edit role, disable/enable, reset password (forces a change), delete (not yourself, not the last active
+  administrator), list and revoke sessions, manage SSH viewer keys. API tokens (#64): create (shown once), list, revoke in
+  Users or `/api/v1/tokens`, scopes read/control/admin enforced on every route, `ttywall tokens create|list|revoke`; a token follows its owner (a disabled owner ends it, a demoted one caps it).
+  Session idle and absolute time-outs are settings (`general.session_idle_days`, `session_absolute_days`).
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
   on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page

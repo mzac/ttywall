@@ -362,6 +362,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         auth = AuthService(settings, trusted_proxies=proc.trusted_proxies, allowed_hosts=proc.allowed_hosts,
                            ha=hamode.load())
         auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
+        auth.timeouts_getter = lambda: (current["config"].session_idle_timeout,
+                                        current["config"].session_absolute_timeout)
         tls = None
         if config.https_port:
             try:
@@ -472,7 +474,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
 
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("config", "backup", "users", "secrets"):
+    if argv and argv[0] in ("config", "backup", "users", "secrets", "tokens"):
         # Import the command first: after the switch to the data directory's owner the source tree may no
         # longer be readable (a checkout under /root), and imports would fail half-way.
         if argv[0] == "config":

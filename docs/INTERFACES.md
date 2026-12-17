@@ -563,6 +563,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_status.py` | `/state`, `/problems`, `/problems/ack`, `/mute` (POST, DELETE), `/events` (SSE) |
 | `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` |
 | `api_write.py` | M10 writes, admin (section 12.1) |
+| `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` (section 12.2) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
 | `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays`, `/pages`, `/alerts`, `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`, chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
@@ -571,7 +572,7 @@ Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal
 the first-run default password is unchanged: use it for `/pair/start`, `/pair/poll`, `/display/ws`, which then do
 their own authentication) or `@public_open` (sign-in itself). `request[PRINCIPAL]` is the `Principal` (`name`, `role`,
 `scopes`, `kind` session|token, `actor` for audit). Roles: admin = read+control+admin, viewer = read+control. API tokens
-(`ttwa_...`, SHA-256 in `api_tokens`, scope read|control|admin) work as `Authorization: Bearer`; their creation API is M13.
+(`ttwa_...`, SHA-256 in `api_tokens`, scope read|control|admin, hierarchical: control includes read, admin includes both) work as `Authorization: Bearer`; created in Users > API tokens, `POST /tokens` or `ttywall tokens create` (section 12.2).
 The middleware enforces, before the handler: sign-in (401), forced password change (403 `password_change_required`),
 scope (403 `forbidden`), and for POST/PUT/PATCH/DELETE: cross-site check (`Sec-Fetch-Site`, else `Origin` vs host; 403
 `cross_site`) and, for cookie sessions, the `X-CSRF-Token` header (403 `csrf`). Bearer-token requests carry no cookie and
@@ -580,12 +581,29 @@ skip only the CSRF token. Errors are `{"error": {"code", "message"}}`. Write JSO
 ctx.auth.client_ip(request))`. Pages are one level below the root and use only relative URLs (path prefix, ingress).
 `ctx.readonly` is `TTYWALL_CONFIG_READONLY`; write routes (M10) answer 409 `managed_by_file` for it and for `locked` objects.
 
+**12.2 Users, tokens, viewer keys (`api_users.py`).** All admin scope, audited (`user_role_changed`, `user_disabled`, `user_enabled`,
+`user_deleted`, `password_reset`, `session_revoked`, `sessions_revoked`, `token_created`, `token_revoked`, `viewer_key_added`,
+`viewer_key_removed`; actor `token:<name>` for a token). Rules: `PATCH /users/{id}` `{role?, disabled?}` and `DELETE` refuse your own
+account (409 `self`) and the last active administrator (409 `last_admin`; a disabled admin does not count); a role change or disable
+ends the user's sessions; `PUT /users/{id}/password` `{password}` sets `must_change` and ends the sessions (for your own account it
+does not force a change); deleting a user deletes its sessions and tokens. `GET /sessions` entries carry `user_id`; `DELETE
+/sessions/{id}` takes the 12-character id shown there. Tokens: `POST /tokens` `{name, scope, expires_days?}` answers 201 with `token`
+(`ttwa_<id>_<random>`) once and `Cache-Control: no-store`; only its SHA-256 is stored; `GET /tokens` lists id, name, prefix
+(`ttwa_<id>_`), scope, created, last_used, expires, owner. A token with scope `read` can change nothing (middleware, 403
+`forbidden`); managing tokens, users and keys needs `admin`. A token created by a user never has more than that user's
+role allows now (a viewer's caps it at read+control) and stops working while the user is disabled; tokens from the CLI
+have no owner. CLI: `ttywall tokens create <name> [--scope S] [--expires-days N]` (prints
+the token once), `list`, `revoke <id|name>`. Viewer keys: `POST /viewer-keys` `{name, public_key}` (validated with asyncssh, answers the
+fingerprint), `GET` never returns the key text. The Users page (`templates/users.html`, `static/users.js`) uses these routes.
+
 **First run (14.2).** `AuthService.bootstrap()`: no user -> `admin` (password from `TTYWALL_ADMIN_PASSWORD[_FILE]`, else
 `admin` with `must_change` and the `meta.default_admin_pending` row). While pending (`auth.setup_pending`): the login page
 and `/auth/methods` show the default, the session can only change its password, tokens are refused, `@public` routes answer
 403, and every start logs a warning. A password change deletes all sessions of the user and issues a fresh one.
-Sessions: `sessions.id_hash` = SHA-256 of the cookie value, idle 7 d, absolute 30 d (`AuthService.idle_timeout`,
-`absolute_timeout`; not yet a stored setting); the CSRF token is derived from the session id (never stored).
+Sessions: `sessions.id_hash` = SHA-256 of the cookie value, idle 7 d, absolute 30 d by default, set
+with `general.session_idle_days` / `general.session_absolute_days` (Settings > General; `Config.session_idle_timeout` /
+`session_absolute_timeout` in seconds, read by `AuthService.idle_timeout` / `absolute_timeout` through `timeouts_getter`;
+a lower value also shortens existing sessions at their next use); the CSRF token is derived from the session id (never stored).
 Throttle: per user name and per address, delay 2^(n-3) s up to 30 s, answered 429 `throttled` + `Retry-After`; an attempt is counted before its (off-loop) scrypt check so parallel guesses are throttled too, and at most `HASH_CONCURRENCY` (2) scrypt calls run at once.
 Long-lived handlers (`/events`, M8's display WebSocket) must end when `ctx.closing` (an `asyncio.Event`, set by `app.on_shutdown`) is set, else a server stop waits `shutdown_timeout` (5 s in `start_http`) for each; `/events` also re-checks the principal each round and ends on logout, password change, revoke or expiry.
 Trusted proxies (`ProcessSettings.trusted_proxies`) decide whether `X-Forwarded-For/-Proto/-Host/-Prefix` and
