@@ -28,7 +28,7 @@ from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
-from ttywall.transport.keysession import Keyboard
+from ttywall.transport.keysession import GfxView, Keyboard
 
 log = logging.getLogger(__name__)
 
@@ -673,11 +673,17 @@ class ViewerRegistry:
         if not src or src not in self.store.source_ids():
             return None
         rng = g.get("range", "auto")
+        kc = self.keyboard.config_for(v.display_id)
+        # the key bar takes a strip at the bottom of the picture whenever the display has a keyboard (a strip that
+        # came and went with the idle timeout would resize the scope at every key)
+        keybar = v.keys is not None and kc.mode != "off" and kc.hints != "off"
         opts: dict[str, Any] = {"kind": g.get("phosphor", "p7"), "clutter": bool(g.get("clutter", False)),
                                 "labels": bool(g.get("labels", True)), "hide_ground": not g.get("ground", True),
                                 "period": float(g.get("period", 10.0)),
                                 "data": g.get("data", "plain"), "icon": g.get("icon", "plane"),
-                                "range_km": None if rng == "auto" else float(rng)}
+                                "range_km": None if rng == "auto" else float(rng),
+                                "sweep": bool(g.get("sweep", True)), "list_size": g.get("list_size", "small"),
+                                "keybar": keybar}
         if g.get("map", "none") != "none":     # #153; the receiver position is never an option (see _gfx_feed)
             opts.update(map=g["map"], map_style=g.get("map_style", "phosphor"), map_airports=bool(g.get("map_airports", True)),
                         map_brightness=float(g.get("map_brightness", 0.7)))
@@ -749,12 +755,17 @@ class ViewerRegistry:
 
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
 
+        help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
+        gv = self.keyboard.gfx_view(v, now) if v.keys is not None else GfxView()
+
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             if getattr(scene, "map_mode", "none") != "none":
                 scene.set_home(home_of(src))
             if hasattr(scene, "set_hints"):  # a hint change is a picture change: the pump draws every tick
                 scene.set_hints(hints[0], hints[2], hints[1])
+                scene.set_help(help_rows)
+                scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep)
             if fed != v.gfx_fed:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))

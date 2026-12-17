@@ -300,15 +300,15 @@ def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
     r = _kb_rig(clock)
     items, note, msg = _shown(r)
     keys = [i[0] for i in items]
-    assert "</>" in keys and "m" in keys and "Space" in keys
-    assert not {"?", "Tab", "Enter", "^v", "d", "a"} & set(keys)  # keys that need a text layer are not offered
+    assert {"+/-", "<^v>", "0", "s", "< >", "m", "Space", "?"} <= set(keys)
+    assert not {"Tab", "Enter", "^v", "</>", "d", "a"} & set(keys)  # keys that need a text layer are not offered
     assert (note, msg) == ("", "")
 
 
 def test_hints_off_and_navigate_mode(clock):
     assert _shown(_kb_rig(clock, hints="off"))[0] == ()
     keys = [i[0] for i in _shown(_kb_rig(clock, mode="navigate"))[0]]
-    assert "a" not in keys and "m" not in keys and "</>" in keys
+    assert "a" not in keys and "m" not in keys and "+/-" in keys
 
 
 def test_auto_hints_appear_on_a_key_and_go_after_the_idle_time(clock):
@@ -326,7 +326,7 @@ def test_auto_hints_appear_on_a_key_and_go_after_the_idle_time(clock):
 
 def test_text_only_keys_answer_on_a_graphics_page(clock):
     r = _kb_rig(clock)
-    for k in ("?", "enter", "tab", "d", "down", "a", "A"):
+    for k in ("enter", "tab", "d", "a", "A"):
         r.reg.keyboard.on_key(r.v, k)
         clock.advance(0.3)
         r.reg.render_pass()
@@ -346,3 +346,123 @@ def test_an_open_overlay_is_dropped_on_a_graphics_page(clock):
     r.reg.render_pass()
     assert r.v.keys.overlay is None
     assert not any(p.acked for p in r.reg.store.problems())
+
+
+# ---- zoom, pan, sweep on a radar picture (docs/INTERFACES.md 16) --------------------------------------------------
+
+
+def _press(r, clock, *names):
+    for n in names:
+        r.reg.keyboard.on_key(r.v, n)
+        clock.advance(0.3)
+    r.reg.render_pass()
+
+
+def _scene(r):
+    return r.pumps[0].scene
+
+
+def test_zoom_pan_and_centre_reach_the_scene(clock):
+    r = _kb_rig(clock)
+    sc = _scene(r)
+    base = sc.base_range_km                      # 80 NM, the automatic range of the empty source
+    _press(r, clock, "+")
+    assert sc.view_range == pytest.approx(50 * 1.852) and sc.view_range < base
+    _press(r, clock, "=")
+    assert sc.view_range == pytest.approx(25 * 1.852)
+    _press(r, clock, "-")
+    assert sc.view_range == pytest.approx(50 * 1.852)
+    _press(r, clock, "right", "up")
+    assert (sc.view_de, sc.view_dn) == pytest.approx((50 * 1.852 / 4,) * 2)
+    _press(r, clock, "left", "left", "down")
+    assert (sc.view_de, sc.view_dn) == pytest.approx((-50 * 1.852 / 4, 0.0))
+    _press(r, clock, "0")
+    assert sc.view_range is None and sc.range_km == base and (sc.view_de, sc.view_dn) == (0.0, 0.0)
+    assert r.v.keys.gfx.is_default()
+
+
+def test_zoom_stops_at_the_ends_of_the_table(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, *["+"] * 12)
+    assert _scene(r).view_range == pytest.approx(5 * 1.852)
+    assert _shown(r)[2] == "closest range"
+    _press(r, clock, *["-"] * 14)
+    assert _scene(r).view_range == pytest.approx(250 * 1.852)
+
+
+def test_arrows_pan_not_page_on_a_picture_but_page_on_text(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "right", "left", "up", "down")
+    assert r.v.page == "radar"
+    _press(r, clock, ">")                         # next page: the text page (wraps)
+    assert r.v.page == "text"
+    _press(r, clock, "right")                     # text page: the arrow changes the page again
+    assert r.v.page == "radar"
+    _press(r, clock, "<")
+    assert r.v.page == "text"
+    assert r.v.keys.gfx.is_default()
+
+
+def test_the_view_resets_after_two_minutes_and_on_page_change(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "+", "right")
+    assert not r.v.keys.gfx.is_default() and _scene(r).view_range
+    clock.advance(119)
+    r.reg.render_pass()
+    assert _scene(r).view_range
+    _press(r, clock, "up")                        # a key renews the time
+    clock.advance(119)
+    r.reg.render_pass()
+    assert _scene(r).view_range
+    clock.advance(2)
+    r.reg.render_pass()
+    assert r.v.keys.gfx.is_default() and _scene(r).view_range is None
+    _press(r, clock, "+")
+    r.go("text")
+    r.go("radar")
+    assert r.v.keys.gfx.is_default()
+
+
+def test_sweep_key_toggles_per_display_and_resets(clock):
+    r = _kb_rig(clock)
+    sc = _scene(r)
+    assert sc.sweeping
+    _press(r, clock, "s")
+    assert not sc.sweeping and r.v.keys.gfx.sweep is False
+    _press(r, clock, "s")
+    assert sc.sweeping and r.v.keys.gfx.sweep is None
+    _press(r, clock, "s")
+    clock.advance(130)
+    r.reg.render_pass()
+    assert sc.sweeping
+
+
+def test_help_opens_in_the_picture_and_closes(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "?")
+    assert r.v.keys.overlay is not None and _scene(r)._help
+    _press(r, clock, "esc")
+    assert r.v.keys.overlay is None and not _scene(r)._help
+
+
+def test_a_page_with_sweep_off_and_the_list_size_reach_the_scene(clock):
+    config = build_config({
+        "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
+        "pages": {"text": {"boxes": []}, "radar": {"boxes": [], "graphics": {**RADAR, "sweep": False, "list_size": "normal"}}},
+        "displays": {"d1": {"pages": ["text", "radar"], "mode": "graphics", "keyboard": {"mode": "navigate"}}},
+    })
+    r = Rig(clock, config)
+    r.v.caps = ("keys",)
+    r.sky()
+    r.reg.add(r.v)
+    r.go("radar")
+    sc = _scene(r)
+    assert not sc.sweeping and not sc.list_small and sc.bar_h > 0
+    _press(r, clock, "s")
+    assert sc.sweeping                            # the key overrides the page for this display
+
+
+def test_no_bar_strip_when_the_keyboard_is_off_or_hints_are_off(clock):
+    assert _scene(_kb_rig(clock, hints="off")).bar_h == 0
+    assert _scene(_kb_rig(clock, mode="off")).bar_h == 0
+    assert _scene(_kb_rig(clock, hints="auto")).bar_h > 0

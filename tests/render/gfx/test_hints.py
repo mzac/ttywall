@@ -1,4 +1,5 @@
-"""Key hints on a graphics page (docs/INTERFACES.md 16): drawn at the bottom right outside the scope circle."""
+"""The key bar of a graphics radar page (docs/INTERFACES.md 16): a full-width strip at the bottom of the picture, in
+a band the scope never uses."""
 from __future__ import annotations
 
 import pytest
@@ -13,47 +14,53 @@ from ttywall.render.gfx.radar import RadarScene  # noqa: E402
 
 T = 1_800_000_000.0
 HINTS = K.hints_for(K.PAGE, "operate", graphics=True)
+SIZES = [(1920, 1080), (1280, 720), (1024, 768), (800, 480)]
 
 
-def scene(w, h):
-    sc = RadarScene(w, h, fmt=None, dither=False)
+def scene(w, h, **kw):
+    kw.setdefault("keybar", True)
+    sc = RadarScene(w, h, fmt=None, dither=False, **kw)
     sc.update(facts(12), T)
     return sc
 
 
-def scope_box(sc):
-    return (sc.ox, 0, sc.ox + sc.S, sc.S)
-
-
-@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1024, 768), (800, 480)])
-def test_hints_change_the_picture_and_never_touch_the_scope_circle(size):
+@pytest.mark.parametrize("size", SIZES)
+def test_the_bar_changes_only_its_strip_below_the_scope_and_panel(size):
     sc = scene(*size)
+    assert sc.bar_h > 0
     before = sc.render(T + 1.0)
     sc.set_hints(HINTS, "PAUSED")
     after = sc.render(T + 1.0)
-    diff = ImageChops.difference(before, after)
-    bbox = diff.getbbox()
+    bbox = ImageChops.difference(before, after).getbbox()
     assert bbox is not None, "a hint change is a picture change"
-    # nothing inside the scope circle (and its compass margin) differs
-    cx, cy, rad = sc.ox + sc.cx, sc.cy, sc.S // 2 - sc.m
-    px = diff.load()
-    for y in range(bbox[1], bbox[3]):
-        for x in range(bbox[0], bbox[2]):
-            if px[x, y]:
-                assert (x - cx) ** 2 + (y - cy) ** 2 > rad * rad, (x, y)
+    assert bbox[1] >= sc.h - sc.bar_h, bbox          # nothing above the strip
+    assert bbox[0] >= sc.m - 2
     sc.set_hints((), "", "")
     assert ImageChops.difference(before, sc.render(T + 1.0)).getbbox() is None
 
 
-def test_hints_sit_at_the_bottom_right():
+@pytest.mark.parametrize("size", SIZES)
+def test_the_scope_is_clear_of_the_strip(size):
+    sc = scene(*size)
+    assert sc.S + sc.bar_h <= sc.h
+    assert sc.layout.S == sc.S
+
+
+def test_no_bar_without_a_keyboard():
+    sc = scene(1920, 1080, keybar=False)
+    assert sc.bar_h == 0 and sc.S == 1080
+    a = sc.render(T)
+    sc.set_hints(HINTS)
+    assert ImageChops.difference(a, sc.render(T)).getbbox() is None
+
+
+def test_the_bar_is_wide_and_lists_the_keys_of_the_owner():
     sc = scene(1920, 1080)
     sc.set_hints(HINTS)
-    bbox = ImageChops.difference(scene(1920, 1080).render(T), _r(sc)).getbbox()
-    assert bbox[0] > sc.w // 2 and bbox[3] >= sc.h - sc.m - 16
-
-
-def _r(sc):
-    return sc.render(T)
+    sc.render(T)
+    strip = sc._hint_img[1]
+    assert strip is not None and strip.size[0] > 900
+    assert [h[1] for h in HINTS][:5] == ["zoom", "pan", "centre", "sweep", "page"]
 
 
 def test_least_important_hints_yield_on_a_narrow_picture():
@@ -65,6 +72,7 @@ def test_least_important_hints_yield_on_a_narrow_picture():
     wide.set_hints(HINTS)
     wide.render(T)
     assert wide._hint_img[1].size[0] >= sc._hint_img[1].size[0]
+    assert sc._hint_img[1].size[0] <= 800
 
 
 def test_message_replaces_the_hints_and_note_stays():

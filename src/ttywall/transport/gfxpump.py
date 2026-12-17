@@ -74,6 +74,7 @@ class GfxPump:
         self._enc = PictureEncoder(level)
         self._g_on = g_on
         self.need_key = True
+        self._last_img: Any = None           # the picture of the last render, to spot a scene that returned it again
         self.inflight: int | None = None
         self.sent_at = 0.0
         self._idle = False
@@ -209,6 +210,9 @@ class GfxPump:
         t0 = time.perf_counter()
         with self.lock:
             img = self.scene.render(t)
+            if img is self._last_img and not key:
+                return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
+            self._last_img = img
             pal = self.scene.palette() if key else b""
             if key:
                 self._enc.reset()

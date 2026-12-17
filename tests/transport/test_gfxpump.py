@@ -282,3 +282,34 @@ def test_clean_gfx_accepts_the_capability_and_rejects_the_rest():
 def test_status_gfx_flag_must_be_a_boolean():
     assert _clean_status({"screen": "on", "gfx": True})["gfx"] is True
     assert "gfx" not in _clean_status({"screen": "on", "gfx": "yes"})
+
+
+async def test_radar_with_the_sweep_off_sends_nothing_between_updates():
+    from tests.render.gfx.synth import facts
+    from ttywall.render.gfx.radar import RadarScene
+
+    t0 = 1_800_000_000.0
+    now = [t0]
+    s = Session(w=320, h=200, scale=(1,))
+    p = GfxPump(s, lambda w, h, f: RadarScene(w, h, fmt=f, sweep=False), clock=lambda: now[0], wall=lambda: now[0])
+    p.with_scene(lambda sc: sc.update(facts(20), t0))
+    assert await p.tick() is True and s.kinds() == "GP"
+    sent = []
+    for i in range(1, 20):                      # 20 ticks at 0.1 s: nothing changes, so nothing is sent
+        now[0] = t0 + 0.1 * i
+        p.ack(p.inflight, 3) if p.inflight is not None else None
+        sent.append(await p.tick())
+    assert not any(sent) and s.kinds() == "GP" and p.frames == 1
+    p.ack(p.inflight, 3)
+    p.with_scene(lambda sc: sc.update(facts(20, seed=3), now[0]))
+    now[0] += 0.2
+    assert await p.tick() is True               # new data: a delta
+    assert s.kinds() == "GPP"
+    p.ack(p.inflight, 3)
+    p.with_scene(lambda sc: sc.set_view(None, 0, 0, True))     # the key turns the beam on: pictures follow time again
+    got = 0
+    for i in range(5):
+        now[0] += 0.5
+        p.ack(p.inflight, 3) if p.inflight is not None else None
+        got += bool(await p.tick())
+    assert got >= 4

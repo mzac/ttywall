@@ -86,3 +86,33 @@ def test_backups_never_contain_the_tile_cache(tmp_path):
         assert not any("cache" in n or "tiles" in n or n.endswith(".img") for n in names)
     st.close()
     assert backup.collect_key_files(tmp_path, None) is not None
+
+
+def test_schema_accepts_sweep_and_list_size():
+    cfg({"sweep": False, "list_size": "normal"})
+    cfg({"sweep": True, "list_size": "small"})
+    for bad in ({"sweep": "off"}, {"list_size": "huge"}):
+        with pytest.raises(ConfigError):
+            cfg(bad)
+
+
+def test_sweep_and_list_size_reach_the_scene(rig_factory):  # noqa: F811
+    r = rig_factory(cfg({"sweep": False, "list_size": "normal"}))
+    r.go("radar")
+    sc = r.pumps[0].scene
+    assert (sc.sweep_opt, sc.list_small) == (False, False)
+    r2 = rig_factory(cfg({}))
+    r2.go("radar")
+    assert (r2.pumps[0].scene.sweep_opt, r2.pumps[0].scene.list_small) == (True, True)
+
+
+def test_a_panned_view_asks_for_other_tiles_and_a_vector_map_follows(tmp_path):
+    from ttywall.render.gfx.radar import RadarScene
+
+    sc = RadarScene(640, 400, fmt=None, map="vector", map_airports=False)
+    sc.update({"units": "metric", "tracks": [], "names": "", "range_auto_km": 100.0}, 1_800_000_000.0)
+    sc.set_home(EGLL)
+    a = sc.render(1_800_000_001.0).tobytes()
+    sc.set_view(None, 60.0, 0.0, None)
+    assert sc.render(1_800_000_001.0).tobytes() != a
+    assert sc._map_img[0][-2:] == (60.0, 0.0)

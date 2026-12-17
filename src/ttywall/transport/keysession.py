@@ -51,6 +51,39 @@ class Overlay:
     group: ProblemGroup | None = None  # details of a grouped row: the last version seen
 
 
+GFX_VIEW_IDLE = 120.0  # a zoomed, panned or sweep-toggled radar view is gone after this long without a key
+PAN_LIMIT_KM = 1500.0
+ZOOM_KM = (10.0, 25.0, 50.0, 100.0, 150.0, 200.0, 300.0, 400.0)  # steps of the radar zoom in km ...
+ZOOM_NM = (5.0, 10.0, 25.0, 50.0, 80.0, 100.0, 150.0, 200.0, 250.0)  # ... and in nautical miles (aviation units)
+NM_KM = 1.852
+
+
+def zoom_step(cur_km: float, direction: int, units: str = "metric") -> float:
+    """The next range step (km) in or out (+1 = in) from ``cur_km``: the nearest step that is really smaller (in) or
+    larger (out); at the end of the table the end stays."""
+    unit = NM_KM if units == "aviation" else 1.0
+    steps = [v * unit for v in (ZOOM_NM if units == "aviation" else ZOOM_KM)]
+    if direction > 0:
+        lower = [v for v in steps if v < cur_km * 0.99]
+        return lower[-1] if lower else steps[0]
+    higher = [v for v in steps if v > cur_km * 1.01]
+    return higher[0] if higher else steps[-1]
+
+
+@dataclass
+class GfxView:
+    """View state of a radar picture on one display: never saved, gone on page change and after GFX_VIEW_IDLE."""
+
+    range_km: float | None = None  # None = the page's range
+    de: float = 0.0  # centre of the view, km east / north of the receiver
+    dn: float = 0.0
+    sweep: bool | None = None  # None = the page's option
+    at: float = 0.0  # time of the last key that changed it
+
+    def is_default(self) -> bool:
+        return self.range_km is None and not self.de and not self.dn and self.sweep is None
+
+
 @dataclass
 class KeyState:
     cfg: KeyboardConfig
@@ -75,6 +108,7 @@ class KeyState:
     dashboard_seen: str = ""
     active_seen: bool = False
     counts: dict[str, int] = field(default_factory=lambda: {r: 0 for r in WAKE_RESULTS})
+    gfx: GfxView = field(default_factory=GfxView)
 
     def active(self, now: float) -> bool:
         return self.last_key is not None and now - self.last_key < self.cfg.idle
@@ -210,6 +244,7 @@ class Keyboard:
         if ks is None:
             return
         self._sync_view(v, ks)
+        self.gfx_view(v, now)
         if ks.last_key is not None and now - ks.last_key >= ks.cfg.idle and (ks.has_view() or ks.message):
             ks.clear_view()
             ks.message = ""
@@ -237,6 +272,7 @@ class Keyboard:
         if ks.page_seen != v.page or ks.dashboard_seen != did:
             if ks.page_seen or ks.dashboard_seen:
                 ks.clear_view()
+                ks.gfx = GfxView()
             ks.page_seen, ks.dashboard_seen = v.page, did
 
     def keyboard_active(self, v: "Viewer | None") -> bool:
@@ -260,18 +296,19 @@ class Keyboard:
 
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
-        if ks.overlay is not None and getattr(v, "gfx_pump", None) is not None:
-            ks.overlay = None  # a picture draws no overlay: never act on one the viewer cannot see
+        gfx = getattr(v, "gfx_pump", None) is not None
+        if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
+            ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx)
+            action = K.resolve(name, ctx, graphics=gfx)
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
-        if ctx == K.PAGE and action in K.TEXT_ONLY and getattr(v, "gfx_pump", None) is not None:
-            self._say(ks, "text pages only", now)  # a picture has no selection, boxes, details or help layer
+        if ctx == K.PAGE and action in K.TEXT_ONLY and gfx:
+            self._say(ks, "text pages only", now)  # a picture has no selection, boxes or details layer
             return
         getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
                                 else "page_n"))(v, ks, now, action)
@@ -306,6 +343,82 @@ class Keyboard:
                 self._go(v, pages[n - 1])
         else:
             self._say(ks, f"no page {n}", now)
+
+    # -- graphics radar view
+    def _gfx_touch(self, v, ks, now):
+        """The view the next change starts from: the current one, or a fresh one when it has timed out."""
+        self.gfx_view(v, now)
+        ks.gfx.at = now
+        return ks.gfx
+
+    def _scene_info(self, v) -> tuple[str, float]:
+        """(units, the range the page shows) of the running scene."""
+        pump = getattr(v, "gfx_pump", None)
+        info = pump.with_scene(lambda sc: (sc.units, sc.base_range_km)) if pump is not None else ("metric", 100.0)
+        return info
+
+    def _do_zoom_in(self, v, ks, now, a) -> None:
+        self._zoom(v, ks, now, 1)
+
+    def _do_zoom_out(self, v, ks, now, a) -> None:
+        self._zoom(v, ks, now, -1)
+
+    def _zoom(self, v, ks, now, d: int) -> None:
+        units, base = self._scene_info(v)
+        g = self._gfx_touch(v, ks, now)
+        cur = g.range_km if g.range_km is not None else base
+        new = zoom_step(cur, d, units)
+        if abs(new - cur) < 1e-6 * cur:
+            self._say(ks, "closest range" if d > 0 else "widest range", now)
+            return
+        g.range_km = None if abs(new - base) < 1e-6 * base else new
+        # keep the view's centre inside the new range's reach
+        self._clamp_pan(g, g.range_km or base)
+
+    @staticmethod
+    def _clamp_pan(g: GfxView, rng: float) -> None:
+        g.de, g.dn = (max(-PAN_LIMIT_KM, min(PAN_LIMIT_KM, g.de)), max(-PAN_LIMIT_KM, min(PAN_LIMIT_KM, g.dn)))
+
+    def _pan(self, v, ks, now, de: int, dn: int) -> None:
+        _, base = self._scene_info(v)
+        g = self._gfx_touch(v, ks, now)
+        step = (g.range_km if g.range_km is not None else base) / 4.0
+        g.de += de * step
+        g.dn += dn * step
+        self._clamp_pan(g, g.range_km or base)
+
+    def _do_pan_left(self, v, ks, now, a) -> None:
+        self._pan(v, ks, now, -1, 0)
+
+    def _do_pan_right(self, v, ks, now, a) -> None:
+        self._pan(v, ks, now, 1, 0)
+
+    def _do_pan_up(self, v, ks, now, a) -> None:
+        self._pan(v, ks, now, 0, 1)
+
+    def _do_pan_down(self, v, ks, now, a) -> None:
+        self._pan(v, ks, now, 0, -1)
+
+    def _do_gfx_centre(self, v, ks, now, a) -> None:
+        g = self._gfx_touch(v, ks, now)
+        g.range_km, g.de, g.dn = None, 0.0, 0.0  # the sweep choice is not part of "centre"
+
+    def _do_sweep(self, v, ks, now, a) -> None:
+        pump = getattr(v, "gfx_pump", None)
+        page_on = pump.with_scene(lambda sc: sc.sweep_opt) if pump is not None else True
+        g = self._gfx_touch(v, ks, now)
+        cur = g.sweep if g.sweep is not None else page_on
+        g.sweep = None if (not cur) == page_on else (not cur)
+        self._say(ks, "sweep on" if not cur else "sweep off", now)
+
+    def gfx_view(self, v: "Viewer", now: float) -> GfxView:
+        """The radar view of ``v`` (a default view when there is none or it timed out)."""
+        ks = v.keys
+        if ks is None:
+            return GfxView()
+        if not ks.gfx.is_default() and now - ks.gfx.at >= GFX_VIEW_IDLE:
+            ks.gfx = GfxView()
+        return ks.gfx
 
     def _do_chooser(self, v, ks, now, action) -> None:
         names = self.reachable(v, ks.cfg)
@@ -601,6 +714,13 @@ class Keyboard:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
         return hints, msg, hold
+
+    def gfx_help(self, v: "Viewer") -> list[tuple[str, str]] | None:
+        """The key list to draw into a radar picture while the help is open, else None."""
+        ks = v.keys
+        if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
+            return None
+        return K.gfx_key_help(ks.cfg.mode)
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys

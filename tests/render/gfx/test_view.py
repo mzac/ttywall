@@ -1,0 +1,168 @@
+"""Zoom, pan, sweep off and the flight list of the graphics radar (docs/INTERFACES.md 16)."""
+from __future__ import annotations
+
+import dataclasses
+import math
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from PIL import ImageChops  # noqa: E402
+
+from tests.render.gfx.synth import facts  # noqa: E402
+from ttywall.render.gfx.radar import RadarScene  # noqa: E402
+from ttywall.transport.keysession import ZOOM_KM, ZOOM_NM, zoom_step  # noqa: E402
+
+T = 1_800_000_000.0
+
+
+def scene(w=1280, h=720, n=30, **kw):
+    sc = RadarScene(w, h, fmt=None, dither=False, **kw)
+    sc.update(facts(n), T)
+    return sc
+
+
+def test_zoom_steps_walk_the_table_both_ways():
+    assert zoom_step(80 * 1.852, 1, "aviation") == pytest.approx(50 * 1.852)
+    assert zoom_step(50 * 1.852, -1, "aviation") == pytest.approx(80 * 1.852)
+    assert zoom_step(120, 1) == 100 and zoom_step(120, -1) == 150
+    assert zoom_step(100, 1) == 50 and zoom_step(100, -1) == 150      # on a step: the neighbour, not itself
+    assert zoom_step(ZOOM_KM[0], 1) == ZOOM_KM[0] and zoom_step(ZOOM_KM[-1], -1) == ZOOM_KM[-1]
+    assert zoom_step(5 * 1.852, 1, "aviation") == pytest.approx(ZOOM_NM[0] * 1.852)
+
+
+def test_projection_follows_the_centre_and_range():
+    sc = scene()
+    e, n = 40.0, 30.0
+    x0, y0 = sc._px(e, n)
+    sc.set_view(None, 20.0, 10.0, None)       # the centre moves 20 east, 10 north: the point moves left and down
+    k = sc.R / sc.range_km
+    x1, y1 = sc._px(e, n)
+    assert (x1 - x0, y1 - y0) == pytest.approx((-20 * k, 10 * k))
+    assert sc._px(20.0, 10.0) == (sc.cx, sc.cy)
+    sc.set_view(sc.range_km / 2, 20.0, 10.0, None)
+    assert sc._px(e, n)[0] - sc.cx == pytest.approx(20 * 2 * k)
+
+
+def test_visibility_and_beam_bearing_are_relative_to_the_view_centre():
+    sc = scene()
+    r = sc.range_km
+    assert sc._visible(0.5 * r, 0) and not sc._visible(1.5 * r, 0)
+    sc.set_view(None, 1.5 * r, 0.0, None)
+    assert sc._visible(1.5 * r, 0.1 * r) and not sc._visible(0, 0)
+    # a track due north of the view centre is hit by the beam at bearing 0
+    tr = sc.tracks[0]
+    tr.ac = dataclasses.replace(tr.ac, e=1.5 * r, n=0.3 * r, gs=-1)
+    _, hits = sc._hits(tr, T + 50, sc.period)
+    tau = hits[0][0]
+    assert (tau / sc.period) % 1.0 == pytest.approx(0.0, abs=0.01) or (tau / sc.period) % 1.0 == pytest.approx(1.0, abs=0.01)
+
+
+def test_view_changes_the_static_layer_and_text():
+    sc = scene()
+    a = sc.render(T + 1)
+    assert sc.view_text() == "centred"
+    sc.set_view(sc.range_km / 2, 0.0, 0.0, None)
+    assert ImageChops.difference(a, sc.render(T + 1)).getbbox() is not None
+    sc.set_view(None, 0.0, sc.range_km / 4, None)
+    assert sc.view_text().startswith("offset ") and sc.view_text().endswith(" N")
+    sc.set_view(None, 0.0, 0.0, None)
+    assert ImageChops.difference(a, sc.render(T + 1)).getbbox() is None
+
+
+def test_panned_view_draws_the_receiver_mark_off_centre_and_the_blips_move():
+    sc = scene(n=10)
+    sc.set_view(sc.range_km / 2, 30.0, 0.0, None)
+    sc.render(T)
+    rx, ry = sc._px(0, 0)
+    assert rx < sc.cx and ry == sc.cy
+    assert any(math.hypot(x - sc.cx, y - sc.cy) < sc.R for x, y in [sc._px(t.ac.e, t.ac.n) for t in sc.tracks])
+
+
+# ---- sweep off ------------------------------------------------------------------------------------------------
+
+
+def test_sweep_off_gives_the_same_picture_object_between_updates():
+    sc = scene(sweep=False)
+    a = sc.render(T + 1.0)
+    assert sc.render(T + 2.0) is a and sc.render(T + 7.3) is a
+    assert not sc.sweeping
+    sc.update(facts(30, seed=9), T + 8)           # new data: a new picture
+    b = sc.render(T + 8.5)
+    assert b is not a and sc.render(T + 9.0) is b
+
+
+def test_sweep_off_has_no_beam_no_afterglow_and_blips_at_their_latest_position():
+    on, off = scene(sweep=True), scene(sweep=False)
+    a, b = on.render(T + 3), off.render(T + 3)
+    assert ImageChops.difference(a, b).getbbox() is not None
+    # nothing depends on time: the picture a minute later within the same minute is the same bytes
+    assert off.render(T + 3).tobytes() == b.tobytes()
+    for tr, hits in off._shown:
+        assert hits == [(tr.t_fix, tr.ac.e, tr.ac.n)]
+
+
+def test_sweep_off_changes_with_alert_clock_and_view():
+    sc = scene(sweep=False)
+    a = sc.render(T)
+    sc.set_alert(1, 0)
+    b = sc.render(T)
+    assert b is not a
+    sc.set_alert(0, 0)
+    sc.render(T)
+    sc.set_view(None, 0, 0, True)                  # the key turns the sweep on for this display
+    assert sc.sweeping
+    sc.set_view(None, 0, 0, None)
+    assert not sc.sweeping
+    sc.set_view(sc.range_km / 2, 0, 0, None)
+    assert sc.render(T) is not a
+
+
+def test_sweep_off_hides_tracks_of_a_source_without_data():
+    sc = scene(sweep=False)
+    sc.set_no_data(T)
+    img = sc.render(T + 5)
+    assert sc._shown == []
+    assert img is not None
+
+
+# ---- flight list ------------------------------------------------------------------------------------------------
+
+
+def _rows(sc):
+    sc.render(T)
+    return sc._panel
+
+
+def test_small_list_fits_more_rows_than_normal():
+    small, normal = scene(1920, 1080, n=70, list_size="small"), scene(1920, 1080, n=70, list_size="normal")
+    assert small.f_row.size < normal.f_row.size and small.row_pad <= normal.row_pad
+    assert small.list_small and not normal.list_small
+
+    def listed(sc):
+        sc.render(T)
+        # rows end where the panel's image is empty: count text lines in the list column
+        p = sc._panel.point(lambda v: 255 if v else 0).crop((0, 330, 200, sc._panel.height))
+        rows, inrow = 0, False
+        for y in range(p.height):
+            has = p.crop((0, y, 200, y + 1)).getbbox() is not None
+            rows += has and not inrow
+            inrow = has
+        return rows
+
+    assert listed(small) > listed(normal) * 1.25
+
+
+def test_list_header_says_n_of_m():
+    sc = scene(1920, 1080, n=70)
+    a = sc.render(T)
+    few = scene(1920, 1080, n=70)
+    few.update(facts(5), T)
+    assert ImageChops.difference(a, few.render(T)).getbbox() is not None
+    assert sc.layout.show_list
+
+
+def test_default_options():
+    sc = scene()
+    assert sc.sweeping and sc.list_small and sc.bar_h == 0
