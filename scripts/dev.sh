@@ -16,7 +16,10 @@ case "$cmd" in
   run)          export TTYWALL_NO_DROP=1  # a dev checkout as root must not drop to uid 10001
                 exec $PY -m ttywall --config deploy/dev/ttywall.local.yaml --data-dir "${DATA:-.dev/data}" ;;
   docker-build) docker build -t ttywall:dev . ;;
-  up)           "${DC[@]}" up -d --build ;;
+  up)           "${DC[@]}" up -d --build
+                # demo content (deploy/dev/demo.yaml) goes into the settings database once, as editable objects
+                for _ in $(seq 1 30); do "${DC[@]}" exec -T ttywall test -e /data/ttywall.db 2>/dev/null && break; sleep 1; done
+                "${DC[@]}" exec -T -u ttywall ttywall sh -c 'test -e /data/.demo-imported || { python -m ttywall config import /config/demo.yaml && touch /data/.demo-imported; }' ;;
   down)         "${DC[@]}" down ;;
   logs)         "${DC[@]}" logs -f ttywall ;;
   view)         # the display stream on this terminal (client --view); q or Ctrl-C quits.

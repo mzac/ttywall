@@ -1,0 +1,36 @@
+# Demo content for the development stack, imported once by `scripts/dev.sh up` (marker /data/.demo-imported)
+# as ordinary settings: edit, disable or delete it in the web interface. Import again by hand with
+#   docker compose exec -u ttywall ttywall python -m ttywall config import /config/demo.yaml
+displays:
+  view:
+    pages: [overview, detail]
+  desk-1:
+    pages: [overview, detail]
+
+problems: {ack_ttl: 24h, mute_default: 30m, flash: {crit: until_ack, warn: none}}
+
+plugins:
+  - id: selftest
+    type: selftest
+    interval: 2s
+    loop: 3m
+    items:
+      - {key: demo/ok, title: Demo service, severity: ok, detail: all good}
+    events:
+      - {at: 8s, until: 150s, key: demo/disk, title: Demo disk, severity: crit, detail: volume 98% full}
+    flaps:
+      - {key: demo/flap, title: Demo flapper, severity: warn, period: 20s, detail: latency high}
+  - {id: clock, type: clock}
+
+pages:
+  overview:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: problems, at: [0, 0, 8, 12]}
+      - {widget: clock.clock, at: [8, 0, 4, 4]}
+      - {widget: selftest.summary, at: [8, 4, 4, 8]}
+  detail:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: selftest.items, at: [0, 0, 12, 8]}
+      - {widget: problems, at: [0, 8, 12, 4]}

@@ -7,6 +7,7 @@ services:
       TTYWALL_ADMIN_PASSWORD: ""    # the dev stack keeps the first-run admin/admin
     volumes:
       - ./deploy/dev/ttywall.yaml:/config/ttywall.yaml:ro
+      - ./deploy/dev/demo.yaml:/config/demo.yaml:ro
     depends_on: [mosquitto]
   mosquitto:
     image: eclipse-mosquitto:2
