@@ -120,18 +120,24 @@ administrator (Displays > Settings > Keyboard, or `displays.<id>.keyboard` in th
 | Mode | A person at the keyboard can |
 |---|---|
 | `off` | Nothing: the client discards input, no `K` frame ever leaves the device. |
-| `navigate` (default) | Change page (Left/Right, `p`/`n`, `1`-`9`, `0`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (`r`, F5), wake the screen. Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
+| `navigate` (default) | Change page (Left/Right, `<`/`>`, `p`/`n`, `1`-`9`, `0`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (`r`, F5), wake the screen. Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
 | `operate` | The above, plus `a` acknowledge the selected problem, `A` acknowledge all (Enter confirms), `m` mute / unmute, `b` screen off. |
 
 The hint bar is at the bottom right of the footer: the key in bright bold, its label in normal grey, with real arrows
 (`← → ↑ ↓`) where the glyph set has them (a terminal with Unicode, or the console with the client's patched font:
 `glyphs: blocks`) and `< > ^ v` on the stock console font. On narrow screens footer fields yield first, then the least
-important hints; `? help` stays longest. On a graphics page (a radar picture) the same hints are drawn at the bottom
-right of the picture, in the panel and never over the scope circle, with the same `hints` setting and idle time, and
-a `PAUSED` / `HOLD m:ss` note. Only the keys that work on a picture are listed (pages, `1`-`9`, Space, and `m` in
-`operate`); selection, boxes, details, acknowledging (`a`, `A`), the dashboard chooser and help need the text layer, so
-those keys answer "text pages only" on a graphics page, and a details or help window left open from a text page is
-closed there.
+important hints; `? help` stays longest. On a graphics page (a radar picture) the hints are a key bar at the bottom of the picture
+(below), with a `PAUSED` / `HOLD m:ss` note. Selection, boxes, details, acknowledging (`a`, `A`) and the dashboard
+chooser need the text layer, so those keys answer "text pages only" on a graphics page, and a details window left
+open from a text page is closed there.
+
+On a radar picture the keys work on the picture itself (the view belongs to this display, is never saved, and is gone
+after 2 minutes without one of these keys and on page change): `+` or `=` zoom in, `-` zoom out (steps of 10, 25, 50,
+100, 150, 200, 300, 400 km, or 5 to 250 NM with aviation units), the arrows pan by a quarter of the range (they do not
+change the page there), `0` recentres on the receiver at the page's range, `s` switches the sweep off and on, `<` and `>`
+(or `p`, `n`) change page on every page, `?` opens the key list in the picture. A strip at the bottom of the picture
+(full width, outside the scope) shows `+/- zoom  arrows pan  0 centre  s sweep  < > page  Space pause  ? help`
+under the same `hints` setting and idle time; with `hints: off` or `mode: off` the scope uses the strip.
 
 Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses

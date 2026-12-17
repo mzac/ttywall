@@ -920,14 +920,32 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   of the cached grid, only for a viewer with view state; the text mirror shows the same cells. Hint bar style: key
   bright + bold, label `C_GREY`; `GlyphSet.arrows` (xterm and linux-blocks) turns the key texts `</>` and `^v` into
   `← →` and `↑ ↓` (`widgets.hint_key_text`), the stock linux console keeps ASCII.
-- **Hints on graphics pages**: `keyboard.hints_for(..., graphics=True)` is the page-context list without `^v`, `Tab`,
-  `Enter`, `d`, `?`, `a` (`TEXT_ONLY` actions, `ack`/`ack_all` included, answer "text pages only" while the viewer has a
-  graphics pump, and `dispatch` drops an open overlay there, so no key acts on an invisible layer);
-  `KeyboardSession.footer(v, now, graphics=True)` gives `(hints, message, hold)` by the same `hints` setting and idle
-  rule as the text footer; `Viewers._gfx_feed` passes them each pass to `scene.set_hints(items, note, message)` (optional
-  scene method; the pump renders every tick, so a hint change is a picture change). `RadarScene` draws them right-aligned
-  at the bottom of the panel (picture corner when there is no panel), dropping hints least important first until they
-  fit and stay clear of the scope circle; overlays are not drawn on pictures.
+- **Graphics radar keys**: the names `+ - = < >` joined the closed set (`CHARS`; client `KEY_NAMES`); `<` `>` are
+  `page_prev`/`page_next` in the `page` context everywhere. Context `gfx` (`core.keyboard.GFX`, tried first by
+  `resolve(key, "page", graphics=True)` while the viewer has a graphics pump): `+`/`=` `zoom_in`, `-` `zoom_out`, `0`
+  `gfx_centre`, `s` `sweep`, arrows `pan_*` (so the arrows do not change page on a picture; digits `1`-`9` still do).
+  `keysession.GfxView` (in `KeyState.gfx`: `range_km` or None = the page's, `de`/`dn` km east/north of the receiver,
+  `sweep` or None, `at`) is the view state: memory only, reset by `Keyboard.gfx_view`/`tick` after `GFX_VIEW_IDLE` = 120 s
+  without a view key and by `_sync_view` on page or dashboard change. Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`
+  by the scene's units: the nearest step really smaller/larger than the current range), a pan step is a quarter of the
+  current range (limit 1500 km). `_gfx_feed` passes `scene.set_view(range_km, de, dn, sweep)`, `scene.set_help(rows)`
+  and the hints on every pass (all optional scene methods). The help overlay is the one overlay a picture may keep:
+  `RadarScene._paste_help` draws `keyboard.gfx_key_help(mode)` as a framed box over the scope.
+- **Key bar on graphics pages**: `keyboard.hints_for(..., graphics=True)` = `+/- zoom`, `<^v> pan`, `0 centre`, `s sweep`,
+  `< > page`, (`m mute` in operate), `Space pause`, `? help`; `KeyboardSession.footer(v, now, graphics=True)` gives
+  `(hints, message, hold)` by the same `hints` setting and idle rule as the text footer. The scene option `keybar`
+  (set by `graphics_spec` when the display has a keyboard and `hints` is not `off`) reserves a strip of `bar_h` pixels at
+  the bottom (`plan_layout(w, h, bar_h)`: scope and panel are planned above it, so the scope does not resize with the
+  idle timeout); `RadarScene._hint_strip` draws the bar in it, keys bright, labels grey, least important hints dropped
+  until it fits the width. `TEXT_ONLY` actions (details, select, ack) answer "text pages only" there; the `gfx` actions
+  need `navigate`.
+- **Radar view in the scene** (`render/gfx/radar.py`): `set_view` changes `range_km` (view range or `base_range_km`) and
+  the centre; the static layer, the map (its projection is centred on the view's centre; tiles are fetched by a new
+  background job under the 2-download limit, the scope draws without them until they arrive), the beam angle of each
+  blip (bearing from the view centre) and `_px`/`_visible` follow; the panel shows `VIEW centred` or `offset 12 nm NE`.
+  Page options `sweep` (default true) and `list_size` (`small` default | `normal`); with the sweep off (option or key)
+  `render` returns the same image object until the data, the alert state, the hints or the minute change, and
+  `GfxPump._work` sends nothing for an identical image object.
 - **Settings**: `displays.<id>.keyboard` = `mode` (off|navigate|operate), `hints` (auto|always|off), `idle`, `hold`, `wake`,
   `wake_for`, `dashboards` (`config.KeyboardConfig`, `parse_keyboard`); `PUT /api/v1/displays/{id}/assignment` takes a
   `keyboard` object (null/empty = defaults); `GET /api/v1/displays` has `keyboard` with `capable`, `client_known`,

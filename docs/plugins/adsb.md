@@ -272,6 +272,31 @@ history as a line fading towards its oldest point; its length is the source's `t
 sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
 (docs/display-device.md, "Graphics mode").
 
+More options of `graphics` for the radar:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state or the minute change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
+| `list_size` | `small` | `small`: smaller type and tighter rows in the flight list on the right, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope) |
+
+Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): `+` / `=` zoom in, `-` zoom out,
+the arrows pan by a quarter of the range, `0` centres on the receiver at the page's range, `s` toggles the sweep, `<`
+`>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
+key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 nm NE`. The ring labels, the map
+(`vector` is redrawn at once, `tiles` are fetched in the background, so the scope has no tiles for a moment) and the
+blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
+grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
+bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
+
+Cost of the sweep, server side at 1920x1080 with 60 synthetic aircraft, 15 ticks a second, rgb565 with dither
+(render, diff and encode on one core; measured on the development machine, `time.process_time`):
+
+| Scene | CPU per tick | Bytes sent |
+| --- | --- | --- |
+| sweep on | 11.3 ms (about 17 % of a core) | 440 kB/s, 15 pictures/s |
+| sweep off, data changing every second | 1.2 ms on average (one full render and encode per second) | 48 kB/s, 1 picture/s |
+| sweep off, data unchanged | 0.1 ms (the same image object comes back; no diff, no frame) | about 1 kB/s (a picture only when an aircraft goes stale or the minute changes) |
+
 #### Map under the scope (`map`)
 
 `graphics.map` draws a real map under the scope, centred on the receiver, in the same azimuthal projection as the
