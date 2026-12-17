@@ -164,7 +164,9 @@ class AuthService:
         self.settings = settings
         self.db = settings.db
         self.clock = clock
-        self.idle_timeout, self.absolute_timeout = idle_timeout, absolute_timeout
+        self._timeouts = (idle_timeout, absolute_timeout)
+        # set by the app to follow general.session_idle_days / session_absolute_days (#70); else the fixed values
+        self.timeouts_getter: Callable[[], tuple[float, float]] | None = None
         self.throttle = Throttle(clock)
         self.allowed_hosts = frozenset(h.lower().rstrip(".") for h in allowed_hosts)
         self._hash_sem: asyncio.Semaphore | None = None
@@ -198,6 +200,14 @@ class AuthService:
     def _read_pending(self) -> int | None:
         v = self.settings.meta(PENDING_KEY)
         return int(v) if v else None
+
+    @property
+    def idle_timeout(self) -> float:
+        return (self.timeouts_getter or (lambda: self._timeouts))()[0]
+
+    @property
+    def absolute_timeout(self) -> float:
+        return (self.timeouts_getter or (lambda: self._timeouts))()[1]
 
     def bootstrap(self, *, admin_password: str | None = None, admin_password_file: str | None = None) -> None:
         """Create the administrator when the store has no user (14.2). Logs a warning at every start while
@@ -429,21 +439,26 @@ class AuthService:
             self.db.execute("DELETE FROM sessions WHERE id_hash=?", (h,))
             return None
         new_exp = min(now + self.idle_timeout, r["created"] + self.absolute_timeout)
-        if new_exp - r["expires"] > 60:
+        if abs(new_exp - r["expires"]) > 60:  # extends on use; also shortens it after a lower time-out setting
             self.db.execute("UPDATE sessions SET expires=? WHERE id_hash=?", (new_exp, h))
         scopes = ROLE_SCOPES.get(r["role"], frozenset({"read"}))
         return Principal("session", r["name"], r["role"], scopes, r["id"], bool(r["must_change"]), h, csrf_for(raw))
 
     def token_principal(self, token: str) -> Principal | None:
-        r = self.db.one("SELECT id, name, scope, expires, last_used FROM api_tokens WHERE token_hash=?", (_sha(token),))
+        r = self.db.one("SELECT t.id, t.name, t.scope, t.expires, t.last_used, t.user_id, u.role, u.disabled "
+                        "FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.token_hash=?", (_sha(token),))
         if r is None:
             return None
         now = self.clock()
         if r["expires"] is not None and r["expires"] < now:
             return None
+        if r["user_id"] is not None and (r["role"] is None or r["disabled"]):
+            return None  # the owner was disabled (or is gone): its tokens stop working with it
         if r["last_used"] is None or now - r["last_used"] > 60:
             self.db.execute("UPDATE api_tokens SET last_used=? WHERE id=?", (now, r["id"]))
         scopes = TOKEN_SCOPES.get(r["scope"], frozenset())
+        if r["user_id"] is not None:  # never more than the owner's role allows now (a demoted admin's tokens)
+            scopes = scopes & ROLE_SCOPES.get(r["role"], frozenset({"read"}))
         if not scopes:
             return None
         return Principal("token", r["name"], "admin" if "admin" in scopes else "viewer", scopes)

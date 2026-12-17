@@ -46,6 +46,54 @@ The same objects without Helm: namespace (with the `restricted` label), ServiceA
 Deployment, the two Services. `ingress.yaml` and `service-ssh.yaml` are optional (uncomment them in `kustomization.yaml`
 after editing). Change the image tag in `kustomization.yaml`.
 
+## Pulling backups with a CronJob
+
+Besides volume snapshots, a job can copy the newest backup (manual or scheduled, made in Settings > Backup) out of the
+pod with an API token. The endpoint needs a token with scope `admin` (a backup holds the whole configuration), and it
+answers only tokens, never a browser session. Create the token in Users > API tokens, or in the pod:
+
+```sh
+kubectl -n ttywall exec deploy/ttywall -- ttywall tokens create backup-job --scope admin --expires-days 365
+kubectl -n ttywall create secret generic ttywall-backup-token --from-literal=token='ttwa_...'
+```
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: ttywall-backup-pull, namespace: ttywall}
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: pull
+              image: curlimages/curl:8.11.1
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              env:
+                - name: TOKEN
+                  valueFrom: {secretKeyRef: {name: ttywall-backup-token, key: token}}
+              command: [sh, -c]
+              args:
+                - >-
+                  curl -fsS -H "Authorization: Bearer $TOKEN"
+                  -o "/backups/ttywall-$(date +%Y%m%d).zip"
+                  http://ttywall-http.ttywall.svc:8080/api/v1/system/backups/latest
+              volumeMounts: [{name: backups, mountPath: /backups}]
+          volumes:
+            - name: backups
+              persistentVolumeClaim: {claimName: ttywall-backups}  # your own claim, or another destination
+```
+
+The service name is `<release>-http` with Helm (`ttywall-http` for the release `ttywall`). Without a key inside the
+archive (the default), restoring needs the same master key (`ttywall-key`). Revoke the token in Users > API tokens or
+with `ttywall tokens revoke backup-job`.
+
 ## Notes
 
 - Probes: `/livez` (event loop and render loop), `/readyz`.

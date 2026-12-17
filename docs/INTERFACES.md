@@ -584,7 +584,9 @@ does not force a change); deleting a user deletes its sessions and tokens. `GET 
 /sessions/{id}` takes the 12-character id shown there. Tokens: `POST /tokens` `{name, scope, expires_days?}` answers 201 with `token`
 (`ttwa_<id>_<random>`) once and `Cache-Control: no-store`; only its SHA-256 is stored; `GET /tokens` lists id, name, prefix
 (`ttwa_<id>_`), scope, created, last_used, expires, owner. A token with scope `read` can change nothing (middleware, 403
-`forbidden`); managing tokens, users and keys needs `admin`. CLI: `ttywall tokens create <name> [--scope S] [--expires-days N]` (prints
+`forbidden`); managing tokens, users and keys needs `admin`. A token created by a user never has more than that user's
+role allows now (a viewer's caps it at read+control) and stops working while the user is disabled; tokens from the CLI
+have no owner. CLI: `ttywall tokens create <name> [--scope S] [--expires-days N]` (prints
 the token once), `list`, `revoke <id|name>`. Viewer keys: `POST /viewer-keys` `{name, public_key}` (validated with asyncssh, answers the
 fingerprint), `GET` never returns the key text. The Users page (`templates/users.html`, `static/users.js`) uses these routes.
 
@@ -592,8 +594,10 @@ fingerprint), `GET` never returns the key text. The Users page (`templates/users
 `admin` with `must_change` and the `meta.default_admin_pending` row). While pending (`auth.setup_pending`): the login page
 and `/auth/methods` show the default, the session can only change its password, tokens are refused, `@public` routes answer
 403, and every start logs a warning. A password change deletes all sessions of the user and issues a fresh one.
-Sessions: `sessions.id_hash` = SHA-256 of the cookie value, idle 7 d, absolute 30 d (`AuthService.idle_timeout`,
-`absolute_timeout`; not yet a stored setting); the CSRF token is derived from the session id (never stored).
+Sessions: `sessions.id_hash` = SHA-256 of the cookie value, idle 7 d, absolute 30 d by default, set
+with `general.session_idle_days` / `general.session_absolute_days` (Settings > General; `Config.session_idle_timeout` /
+`session_absolute_timeout` in seconds, read by `AuthService.idle_timeout` / `absolute_timeout` through `timeouts_getter`;
+a lower value also shortens existing sessions at their next use); the CSRF token is derived from the session id (never stored).
 Throttle: per user name and per address, delay 2^(n-3) s up to 30 s, answered 429 `throttled` + `Retry-After`; an attempt is counted before its (off-loop) scrypt check so parallel guesses are throttled too, and at most `HASH_CONCURRENCY` (2) scrypt calls run at once.
 Long-lived handlers (`/events`, M8's display WebSocket) must end when `ctx.closing` (an `asyncio.Event`, set by `app.on_shutdown`) is set, else a server stop waits `shutdown_timeout` (5 s in `start_http`) for each; `/events` also re-checks the principal each round and ends on logout, password change, revoke or expiry.
 Trusted proxies (`ProcessSettings.trusted_proxies`) decide whether `X-Forwarded-For/-Proto/-Host/-Prefix` and

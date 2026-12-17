@@ -311,6 +311,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         auth = AuthService(settings, trusted_proxies=proc.trusted_proxies, allowed_hosts=proc.allowed_hosts,
                            ha=hamode.load())
         auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
+        auth.timeouts_getter = lambda: (current["config"].session_idle_timeout,
+                                        current["config"].session_absolute_timeout)
         tls = None
         if config.https_port:
             try:

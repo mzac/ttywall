@@ -175,6 +175,32 @@ async def test_tokens_lifecycle_and_scopes(env):
     assert row["last_used"] is not None
 
 
+async def test_token_follows_its_owner(env):
+    """A token never outlives its owner's rights: a demoted owner caps it at read+control, a disabled one ends it."""
+    await env.login()
+    env.add_user("a2", "admin", "admin2-password-1")
+    a2 = uid(env, "a2")
+    c = TestClient(TestServer(env.app))
+    await c.start_server()
+    try:
+        d = await env.login("a2", "admin2-password-1", client=c)
+        r = await c.post("/api/v1/tokens", json={"name": "a2-job", "scope": "admin"},
+                         headers={"X-CSRF-Token": d["csrf_token"]})
+        assert r.status == 201
+        h = {"Authorization": "Bearer " + (await r.json())["token"]}
+        c.session.cookie_jar.clear()
+        assert (await c.get("/api/v1/tokens", headers=h)).status == 200
+        assert (await call(env, "patch", f"users/{a2}", json={"role": "viewer"})).status == 200
+        assert (await c.get("/api/v1/tokens", headers=h)).status == 403
+        assert (await c.post("/api/v1/mute", json={"minutes": 5}, headers=h)).status == 200
+        assert (await call(env, "patch", f"users/{a2}", json={"disabled": True})).status == 200
+        assert (await c.get("/api/v1/state", headers=h)).status == 401
+        assert (await call(env, "patch", f"users/{a2}", json={"disabled": False, "role": "admin"})).status == 200
+        assert (await c.get("/api/v1/tokens", headers=h)).status == 200
+    finally:
+        await c.close()
+
+
 async def test_tokens_need_admin_session(env):
     env.add_user("v1", "viewer", "viewer-password-1")
     c = TestClient(TestServer(env.app))
@@ -243,3 +269,28 @@ def test_cli_tokens(tmp_path, monkeypatch, capsys):
     assert AuthService(st).token_principal(tok) is None
     assert st.db.one("SELECT 1 FROM audit WHERE actor='cli' AND action='token_revoked'")
     st.close()
+
+
+async def test_session_timeouts_are_settings(env):
+    """#70: general.session_idle_days / session_absolute_days replace the fixed 7 d / 30 d."""
+    from ttywall.config import build_config
+
+    cfg = build_config({"general": {"session_idle_days": 0.5, "session_absolute_days": 2}})
+    assert (cfg.session_idle_timeout, cfg.session_absolute_timeout) == (43200.0, 172800.0)
+    dflt = build_config({})
+    assert (dflt.session_idle_timeout, dflt.session_absolute_timeout) == (7 * 86400.0, 30 * 86400.0)
+    await env.login()
+    r = await call(env, "put", "settings/general", json={"settings": {"session_idle_days": 0}})
+    assert r.status == 422
+    r = await call(env, "put", "settings/general", json={"settings": {"session_idle_days": 1, "session_absolute_days": 3}})
+    assert r.status == 200
+    env.auth.timeouts_getter = lambda: (cfg.session_idle_timeout, cfg.session_absolute_timeout)
+    assert (await call(env, "get", "auth/me")).status == 200
+    env.clock.advance(43200 + 60)  # idle longer than half a day
+    assert (await call(env, "get", "auth/me")).status == 401
+    await env.login()
+    for _ in range(4):  # in use every 12 h, still ends after 2 days
+        env.clock.advance(40000)
+        assert (await call(env, "get", "auth/me")).status == 200
+    env.clock.advance(40000)
+    assert (await call(env, "get", "auth/me")).status == 401
