@@ -251,6 +251,10 @@ def set_boxes(pg, boxes):
     for i, at in enumerate(boxes):
         for k, name in enumerate(["x", "y", "width", "height"]):
             pg.fill(f"#page-boxes tbody tr >> nth={i} >> input[aria-label={name}]", str(at[k]))
+    # the overlay and the preview (font fit, stage size) follow the typed values asynchronously: let them settle before
+    # a test reads box positions or presses on a box
+    pg.wait_for_function("(want) => JSON.stringify(" + BOXES + ") === JSON.stringify(want)", arg=boxes)
+    pg.wait_for_timeout(400)
 
 
 def overlap_free(boxes):
