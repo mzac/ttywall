@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} - ttywall</title>
 <link rel="icon" type="image/svg+xml" href="static/logo.svg">
-<link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/app.css?v={{ asset }}">
 {% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
-<script src="static/modal.js" defer></script>
-<script src="static/app.js" defer></script>
-<script src="static/config.js" defer></script>
+<script src="static/modal.js?v={{ asset }}" defer></script>
+<script src="static/app.js?v={{ asset }}" defer></script>
+<script src="static/config.js?v={{ asset }}" defer></script>
 </head>
 <body data-page="{{ page }}">
 <header>

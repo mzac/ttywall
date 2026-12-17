@@ -67,12 +67,27 @@ def make_env() -> jinja2.Environment:
     return env
 
 
+def _asset_version() -> str:
+    """A short hash of the static files: appended to their URLs so a browser never runs the scripts of an older
+    version against a newer page after an upgrade."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for f in sorted(Path(STATIC).rglob("*")):
+        if f.is_file():
+            h.update(f.name.encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_VERSION = _asset_version()
+
+
 def render(request: web.Request, template: str, status: int = 200, **kw: Any) -> web.Response:
     ctx = request.app[CTX]
     p = request.get(PRINCIPAL)
     nav = [(h, label) for h, label, lvl in NAV if p is not None and p.allows(lvl)] if p else []
     body = request.app[JINJA].get_template(template).render(
-        user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, setup_pending=ctx.auth.setup_pending,
+        user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending,
         readonly=ctx.readonly, ingress=ctx.auth.is_ingress(request) and p is not None and p.session_hash is None, **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 

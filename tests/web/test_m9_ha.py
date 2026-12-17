@@ -65,7 +65,7 @@ async def test_ingress_path_prefix_and_framing():
         r = await e.client.get("/", headers={**HDR, "X-Ingress-Path": "/api/hassio_ingress/tok"})
         assert r.status == 200
         page = await r.text()
-        assert 'href="static/app.css"' in page and "/api/hassio_ingress" not in page  # relative URLs only
+        assert 'href="static/app.css?v=' in page and "/api/hassio_ingress" not in page  # relative URLs only
         assert 'id="logout"' not in page and 'href="password"' not in page  # Home Assistant did the sign-in
         assert "frame-ancestors" not in r.headers["Content-Security-Policy"]
         assert "X-Frame-Options" not in r.headers
