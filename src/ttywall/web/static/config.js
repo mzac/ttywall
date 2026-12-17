@@ -622,7 +622,7 @@
     });
     mf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
-      api('PUT', 'settings/mqtt', mqttForm()).then(function () { note('save-result', 'MQTT saved: it applies when ttywall restarts.'); $('m-password').value = ''; }, err);
+      api('PUT', 'settings/mqtt', mqttForm()).then(function () { note('save-result', 'MQTT saved: ttywall reconnects with the new settings.'); $('m-password').value = ''; }, err);
     });
     $('mqtt-clear-password').addEventListener('click', function () {
       ask('Delete the MQTT password', 'Delete the stored MQTT password?', 'Delete password', function () { return api('DELETE', 'settings/mqtt/secrets/password').then(reload, err); });

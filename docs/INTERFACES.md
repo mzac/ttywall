@@ -482,7 +482,7 @@ app.run(config, config_path, settings)
 # (build_snapshot) -> revision + history -> commit -> on_change. Errors: ConfigError (invalid; nothing written),
 # LockedError (origin "file": the web UI shows it greyed out, "managed by the configuration file"), KeyError (missing).
 
-# Origins: "file" objects come only from import_bootstrap (start + SIGHUP); they win over "ui" objects of the same id
+# Origins: "file" objects come only from import_bootstrap (start, SIGHUP and a change of the file on disk); they win over "ui" objects of the same id
 # (ImportReport.overridden, logged) and disappear when the file stops declaring them. "ui" objects are never
 # touched by the file. A missing/unreadable bootstrap file at start is an error (never wipes file objects).
 .import_bootstrap(data, *, actor="file") -> ImportReport(added, updated, removed, overridden, skipped)
@@ -762,6 +762,15 @@ Design: architecture.md sections 9 (M11) and 17.
   100 printable characters. The client keeps the font in `<state dir>/font` and loads it at start (`Client.load_saved_font`).
 - **MQTT reload**: `MqttBridge.reconfigure` clears (empty retained config) every discovery topic of the old configuration that the new
   one no longer announces (a deleted display, the Dashboard select after the last dashboard is deleted).
+- **MQTT connection changes apply live (#87)**: `MqttBridge.connection_signature(config)` covers host, port, TLS, CA file, resolved
+  credentials (so a changed stored password counts), instance and discovery prefix. When it changes, `reconfigure` publishes retained
+  `offline` (server and displays) on the old connection, clears the old discovery topics if instance/prefix changed, sets the new
+  client id and ends the session; `run()` reconnects at once with the new settings (no back-off). `MqttBridge` is always created and
+  idles while `config.mqtt` is None (removing the MQTT section disconnects; adding one connects). `restart_needed` is always False.
+  unique_ids derive from the instance name only, so they stay stable across broker/credential changes.
+- **Bootstrap file watch (#73)**: `app.watch_file` polls (mtime_ns, size) every `FILE_WATCH_INTERVAL` (3 s, no inotify), waits for one
+  more identical look (debounce) and then runs the same path as SIGHUP (`do_reload`, serialised with it). An invalid file keeps the old
+  configuration and is logged once per file version; a missing file is ignored.
 - **Web**: objects managed by the file (or everything under `TTYWALL_CONFIG_READONLY`) list a View button and no Delete; schedule times on
   the Schedules page are shown in the server's time zone; the text mirror answers `screen_on` also before the first frame.
 - **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the

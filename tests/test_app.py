@@ -133,3 +133,52 @@ async def test_core_task_death_stops_the_process():
     t = asyncio.create_task(boom(), name="viewers")
     app._supervise(t, stop)
     await asyncio.wait_for(stop.wait(), 1)
+
+
+async def test_watch_file_reloads_once_after_a_stable_change_and_not_an_invalid_one_twice(tmp_path):
+    from ttywall.app import watch_file
+
+    f = tmp_path / "ttywall.yaml"
+    f.write_text("a: 1\n")
+    calls = []
+
+    async def cb():
+        calls.append(f.read_text())
+        return False  # pretend invalid: must not be retried until the file changes again
+
+    t = asyncio.create_task(watch_file(str(f), cb, interval=0.02))
+    await asyncio.sleep(0.15)
+    assert calls == []  # unchanged since the start
+    f.write_text("a: 22\n")
+    await asyncio.sleep(0.3)
+    assert calls == ["a: 22\n"]  # one reload, no retry of the same version
+    f.write_text("a: 333\n")
+    await asyncio.sleep(0.3)
+    assert calls == ["a: 22\n", "a: 333\n"]
+    f.unlink()  # a missing file keeps the old configuration
+    await asyncio.sleep(0.15)
+    assert len(calls) == 2
+    t.cancel()
+    await asyncio.gather(t, return_exceptions=True)
+
+
+async def test_watch_file_debounces_a_file_that_is_still_changing(tmp_path):
+    from ttywall.app import watch_file
+
+    f = tmp_path / "c.yaml"
+    f.write_text("x\n")
+    calls = []
+
+    async def cb():
+        calls.append(1)
+        return True
+
+    t = asyncio.create_task(watch_file(str(f), cb, interval=0.05))
+    for i in range(6):  # a change at every look: never stable
+        f.write_text("x" * (i + 5))
+        await asyncio.sleep(0.04)
+    assert calls == []
+    await asyncio.sleep(0.3)
+    assert calls == [1]
+    t.cancel()
+    await asyncio.gather(t, return_exceptions=True)

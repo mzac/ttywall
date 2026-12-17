@@ -309,3 +309,86 @@ async def test_cancel_publishes_offline(world, monkeypatch):
     assert last["ttywall/availability"] == ("offline", 1, True)
     assert last["ttywall/display/desk-1/availability"] == ("offline", 1, True)
     assert last["ttywall/display/wall.2/availability"] == ("offline", 1, True)
+
+
+# -- applying MQTT setting changes without a restart (issue 87) --
+
+async def test_connection_change_says_offline_then_reconnects_with_new_settings():
+    old = make_config()
+    new = make_config(host="192.0.2.20", port=1884)
+    b = MqttBridge(old, Store(), FakeRegistry(), FakeController())
+    sent = []
+
+    class Client:
+        async def publish(self, topic, payload, qos=0, retain=False):
+            sent.append((topic, payload, retain))
+
+    b._client = Client()
+    await b.reconfigure(new)
+    # offline for the server and every display, published on the old connection
+    assert ("ttywall/availability", "offline", True) in sent
+    assert ("ttywall/display/desk-1/availability", "offline", True) in sent
+    assert b._reconnect.is_set()
+    assert b.config is new
+    assert b._client_kwargs()["hostname"] == "192.0.2.20" and b._client_kwargs()["port"] == 1884
+    # same instance and prefix: discovery (unique_ids) is not removed
+    assert not any(p == b"" for _, p, _ in sent)
+
+
+async def test_instance_change_removes_old_discovery_and_uses_new_client_id():
+    b = MqttBridge(make_config(), Store(), FakeRegistry(), FakeController())
+    sent = []
+
+    class Client:
+        async def publish(self, topic, payload, qos=0, retain=False):
+            sent.append((topic, payload))
+
+    b._client = Client()
+    await b.reconfigure(make_config(instance="wall"))
+    assert ("homeassistant/sensor/ttywall/ttywall_problems/config", b"") in sent
+    assert ("ttywall/availability", "offline") in sent
+    assert b.names.instance == "wall"
+
+
+async def test_unrelated_change_does_not_reconnect():
+    b = MqttBridge(make_config(), Store(), FakeRegistry(), FakeController())
+    await b.reconfigure(make_config())
+    assert not b._reconnect.is_set()
+
+
+async def test_run_connects_again_after_a_connection_change(monkeypatch):
+    b = MqttBridge(make_config(), Store(), FakeRegistry(), FakeController())
+    hosts = []
+
+    async def session():
+        hosts.append(b.config.mqtt["host"])
+        b._reconnect.clear()
+        if len(hosts) == 1:
+            await b._switch_connection(b.config, make_config(host="192.0.2.30"), None)
+            return
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(b, "_session", session)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(b.run(), 5)
+    assert hosts == ["192.0.2.10", "192.0.2.30"]
+
+
+async def test_bridge_idles_without_mqtt_and_starts_when_configured(monkeypatch):
+    from ttywall.config import build_config
+    cfg = build_config({"pages": {"main": {"boxes": []}}})
+    b = MqttBridge(cfg, Store(), FakeRegistry(), FakeController())
+    hosts = []
+
+    async def session():
+        hosts.append(b.config.mqtt["host"])
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(b, "_session", session)
+    t = asyncio.create_task(b.run())
+    await asyncio.sleep(0.05)
+    assert hosts == [] and not b.connected
+    await b.reconfigure(make_config())
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(t, 5)
+    assert hosts == ["192.0.2.10"]

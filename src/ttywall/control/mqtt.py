@@ -443,9 +443,7 @@ def resolve_credentials(mqtt_cfg: Mapping[str, Any], lookup: Any = None) -> tupl
 class MqttBridge:
     def __init__(self, config: Config, store: Store, registry: Any = None,
                  controller: Controller | None = None, metrics: Metrics | None = None) -> None:
-        if config.mqtt is None:
-            raise ConfigError("mqtt is not configured")
-        self.config = config
+        self.config = config  # config.mqtt may be None: the bridge then idles until MQTT is configured
         self.store = store
         self.registry = registry
         self.controller: Controller = controller or StoreController(store, registry)
@@ -457,24 +455,43 @@ class MqttBridge:
         self._last: dict[str, str] = {}
         self._client: aiomqtt.Client | None = None
         self.connected = False  # shown by the web interface (Settings > MQTT)
+        self._reconnect = asyncio.Event()  # set: end the running session (connection settings changed)
+        self._wake = asyncio.Event()  # set: MQTT was configured while the bridge idled
 
     # -- config reload --
 
+    @staticmethod
+    def connection_signature(config: Config) -> Any:
+        """Everything that needs a new connection: broker, port, TLS, credentials (resolved, so a changed stored
+        password counts), instance and discovery prefix. None when MQTT is not configured."""
+        m = config.mqtt
+        if m is None:
+            return None
+        try:
+            user, pw = resolve_credentials(m, config.secret_lookup("settings", "mqtt"))
+        except Exception:  # noqa: BLE001  # unreadable now: the session reports it
+            user, pw = None, None
+        n = Names.of(config)
+        return (m.get("host"), m.get("port"), bool(m.get("tls")), m.get("ca_file"), user, pw, n.instance, n.prefix)
+
     def restart_needed(self, new: Config) -> bool:
-        """Broker, credentials, instance or discovery prefix changed: these
-        only apply on a process restart."""
-        return dict(self.config.mqtt or {}) != dict(new.mqtt or {})
+        """Connection changes apply live (see reconfigure): never a restart."""
+        return False
 
     async def reconfigure(self, config: Config) -> None:
         """Apply reloaded displays and pages: re-publish discovery (select
         options, new displays), remove discovery of displays that are gone,
         and push fresh state. Connection settings stay (see restart_needed)."""
-        if config.mqtt is None:
-            return
         old_config = self.config
         old_displays = set(old_config.displays)
-        self.config = config
         client = self._client
+        if self.connection_signature(config) != self.connection_signature(old_config):
+            await self._switch_connection(old_config, config, client)
+            return
+        if config.mqtt is None:
+            self.config = config
+            return
+        self.config = config
         if client is None:
             return  # the next session announces with the new config
         gone = sorted(old_displays - set(config.displays))
@@ -492,6 +509,28 @@ class MqttBridge:
             await self._announce(client)
         except aiomqtt.MqttError as e:
             log.warning("mqtt: re-announce after reload failed: %s", e)
+
+    async def _switch_connection(self, old: Config, new: Config, client: aiomqtt.Client | None) -> None:
+        """Connection settings changed: say offline on the old connection (and drop discovery that the old
+        instance/prefix announced), then end the session so run() connects with the new settings. unique_ids
+        derive from the instance name and stay the same unless that name changes."""
+        if client is not None:
+            if Names.of(old) != Names.of(new) or new.mqtt is None:
+                try:
+                    for topic in sorted({t for t, _, _ in discovery_messages(old)} - {t for t, _, _ in
+                                                                                     (discovery_messages(new) if new.mqtt else [])}):
+                        await asyncio.wait_for(client.publish(topic, b"", qos=1, retain=True), OFFLINE_TIMEOUT)
+                except (aiomqtt.MqttError, asyncio.TimeoutError, OSError) as e:
+                    log.warning("mqtt: could not remove the old discovery: %s", e)
+            await self._publish_offline(client, self.offline_messages(old))
+        log.info("mqtt: connection settings changed: %s", "reconnecting" if new.mqtt else "disabled")
+        self.config = new
+        self.names = Names.of(new)
+        if new.mqtt is not None:
+            data_dir = new.data_dir or (os.path.dirname(new.state_file) if new.state_file else None)
+            self.client_id = load_client_id(self.names.instance, data_dir or None)
+        self._reconnect.set()
+        self._wake.set()
 
     # -- command handling (sync, testable without a broker) --
 
@@ -596,17 +635,18 @@ class MqttBridge:
             kw["tls_context"] = ctx
         return kw
 
-    def offline_messages(self) -> list[Message]:
+    def offline_messages(self, config: Config | None = None) -> list[Message]:
         """Retained 'offline' for the server and every display (clean shutdown:
         a clean DISCONNECT does not fire the broker's last will)."""
-        n = self.names
+        config = config or self.config
+        n = Names.of(config)
         return [(n.availability, "offline", True)] + [
-            (n.d_availability(d), "offline", True) for d in self.config.displays
+            (n.d_availability(d), "offline", True) for d in config.displays
         ]
 
-    async def _publish_offline(self, client: aiomqtt.Client) -> None:
+    async def _publish_offline(self, client: aiomqtt.Client, messages: list[Message] | None = None) -> None:
         async def go() -> None:
-            for topic, payload, retain in self.offline_messages():
+            for topic, payload, retain in (messages if messages is not None else self.offline_messages()):
                 await client.publish(topic, payload, qos=1, retain=retain)
 
         try:
@@ -615,7 +655,11 @@ class MqttBridge:
         except (aiomqtt.MqttError, asyncio.TimeoutError, OSError) as e:
             log.warning("mqtt: could not publish offline availability: %s", e)
 
+    async def _watch_reconnect(self) -> None:
+        await self._reconnect.wait()
+
     async def _session(self) -> None:
+        self._reconnect.clear()
         async with aiomqtt.Client(**self._client_kwargs()) as client:
             self._client = client
             self._last.clear()
@@ -627,10 +671,11 @@ class MqttBridge:
             await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1)])
             await client.publish(n.availability, "online", qos=1, retain=True)
             await self._announce(client)
-            tasks = [asyncio.create_task(self._message_loop(client)), asyncio.create_task(self._state_loop(client))]
+            tasks = [asyncio.create_task(self._message_loop(client)), asyncio.create_task(self._state_loop(client)),
+                     asyncio.create_task(self._watch_reconnect())]
             cancelled = False
             try:
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for t in done:
                     t.result()
             except asyncio.CancelledError:
@@ -651,9 +696,17 @@ class MqttBridge:
     async def run(self) -> None:
         backoff = BACKOFF_MIN
         while True:
+            if self.config.mqtt is None:  # not configured (yet, or any more): idle until settings change
+                self._wake.clear()
+                if self.config.mqtt is None:
+                    await self._wake.wait()
+                continue
             started = time.monotonic()
             try:
                 await self._session()
+                if self._reconnect.is_set():
+                    backoff = BACKOFF_MIN
+                    continue  # connection settings changed: connect again now
             except asyncio.CancelledError:
                 raise
             except aiomqtt.MqttError as e:

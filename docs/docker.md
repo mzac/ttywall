@@ -22,7 +22,7 @@ Open `http://127.0.0.1:8080`, sign in as `admin` with that password, and add sou
   and must be changed at once; pairing and the API stay off until then. Only an IP address or `localhost` may sign in
   with the default password (DNS rebinding guard); `TTYWALL_ALLOWED_HOSTS` lists host names to allow.
 - `user: "10001:10001"`, read-only root file system, `tmpfs` on `/tmp`, all capabilities dropped, `no-new-privileges`.
-- Optional bootstrap file: uncomment the `/config/ttywall.yaml` bind mount. Objects it declares are locked in the web interface.
+- Optional bootstrap file: uncomment the `/config/ttywall.yaml` bind mount. Objects it declares are locked in the web interface. ttywall notices when the file changes (checked every few seconds; same as sending SIGHUP) and applies it without a restart; an invalid file is logged once and the old configuration stays.
 - `TZ` (default UTC): the time zone used until one is chosen under Settings > General (an IANA name such as
   `Europe/Berlin`).
 
@@ -52,5 +52,5 @@ stopped (`docker run --rm -v ttywall-data:/data -v $PWD:/b alpine tar czf /b/tty
 
 On a standard install (`compose.yml`, no bootstrap file) MQTT is an ordinary web setting: Settings > MQTT. A section
 declared in the optional bootstrap file (`/config/ttywall.yaml`) is file-managed: the web interface shows it locked
-and writes answer 409 `managed_by_file`. To release it, delete the `mqtt:` section from the file and restart ttywall;
+and writes answer 409 `managed_by_file`. To release it, delete the `mqtt:` section from the file (it is picked up within seconds);
 the file-managed copy is removed and the form unlocks (enter the broker again). The same holds for `general`.

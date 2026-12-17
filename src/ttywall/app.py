@@ -56,11 +56,47 @@ async def _tick_loop(store: Store) -> None:
 
 
 RESTORE_EXIT = 75  # exit status after a restore: a restart is wanted (the platform's restart policy applies)
+FILE_WATCH_INTERVAL = 3.0  # seconds between looks at the bootstrap file's mtime and size (no inotify)
 WATCH_INTERVAL = 2.0  # seconds between looks at the settings revision (changes by ``ttywall config``)
 
 # Settings that only apply at start; a reload that changes them logs a warning.
 RESTART_FIELDS = ("ssh_enabled", "ssh_host", "ssh_port", "host_key_file", "http_host", "http_port",
                   "https_host", "https_port", "state_file", "plugin_dirs", "theme")
+
+
+def _file_signature(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+async def watch_file(path: str, reload_cb: Any, interval: float = FILE_WATCH_INTERVAL,
+                     initial: tuple[int, int] | None = ...) -> None:  # type: ignore[assignment]
+    """Call ``await reload_cb()`` when the file's (mtime, size) changed and has stayed the same for one more
+    look (debounce: an editor or a ConfigMap swap writes in several steps). ``reload_cb`` returns False for an
+    invalid file: that version is not tried again until the file changes (so the error is logged once). A missing
+    file is ignored (the old configuration stays)."""
+    seen = _file_signature(path) if initial is ... else initial
+    pending: tuple[int, int] | None = None
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            sig = _file_signature(path)
+            if sig is None or sig == seen:
+                pending = None
+                continue
+            if sig != pending:
+                pending = sig  # changed: wait until it is stable
+                continue
+            pending = None
+            seen = sig
+            await reload_cb()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("watching %s failed", path)
 
 
 async def apply_config(new: Config, old: Config, *, store: Store, registry: Any, scheduler: Any,
@@ -71,8 +107,8 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
 
     applied: list[str] = []
     restart = [f for f in RESTART_FIELDS if getattr(old, f) != getattr(new, f)]
-    if (old.mqtt is None) != (new.mqtt is None) or (bridge is not None and bridge.restart_needed(new)):
-        restart.append("mqtt connection")
+    if bridge is None and new.mqtt is not None:
+        restart.append("mqtt connection")  # only when the app was built without a bridge (tests)
     if new.pages != old.pages:
         applied.append("pages")
     store.pages = new.pages
@@ -225,7 +261,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                           secret_factory=config.secret_lookup_factory)
     ssh_ctx = SshContext(config, registry, store, keys=(lambda: viewer_keys(settings.db)) if settings else None) \
         if config.ssh_enabled else None
-    bridge = MqttBridge(config, store, registry, controller, metrics=metrics) if config.mqtt else None
+    bridge = MqttBridge(config, store, registry, controller, metrics=metrics)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -236,6 +272,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     failed_rev: dict[str, Any] = {"rev": None}  # last revision whose snapshot was invalid (log once)
     reloading: dict[str, asyncio.Task | None] = {"task": None}
     apply_lock = asyncio.Lock()
+    reload_lock = asyncio.Lock()
 
     async def reapply(origin: str) -> None:
         """Build a snapshot from the store and hand it to the apply path."""
@@ -259,7 +296,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             if restart:
                 log.warning("%s: changed but needs a restart: %s", origin, ", ".join(restart))
 
-    async def do_reload() -> None:
+    async def do_reload(origin: str = "SIGHUP") -> bool:
         from ttywall.settings.process import process_settings, read_bootstrap
 
         assert config_path and settings is not None
@@ -267,13 +304,19 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             data = read_bootstrap(config_path)
             settings.import_bootstrap(data or {})
         except ConfigError as e:
-            log.error("SIGHUP: new configuration is invalid, keeping the old one: %s", e)
-            return
+            log.error("%s: new configuration is invalid, keeping the old one: %s", origin, e)
+            return False
         # process settings from the file's server: block (changes need a restart)
         proc = process_settings(data, config_path, data_dir_flag=settings.process.data_dir)
         settings.process.server = proc.server
         settings.process.plugin_dirs = proc.plugin_dirs
-        await reapply("SIGHUP")
+        await reapply(origin)
+        return True
+
+    async def file_changed() -> bool:
+        async with reload_lock:
+            log.info("the configuration file %s changed: reloading", config_path)
+            return await do_reload("file change")
 
     async def watch_revision() -> None:
         """Another process (``ttywall config``) changed the database: apply it."""
@@ -294,7 +337,11 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         if t is not None and not t.done():
             log.warning("SIGHUP: a reload is already running")
             return
-        reloading["task"] = asyncio.create_task(do_reload(), name="reload")
+        async def locked() -> None:
+            async with reload_lock:
+                await do_reload()
+
+        reloading["task"] = asyncio.create_task(locked(), name="reload")
 
     loop.add_signal_handler(signal.SIGHUP, reload)
 
@@ -356,6 +403,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     ]
     if settings is not None:
         tasks.append(asyncio.create_task(watch_revision(), name="settings-watch"))
+        if config_path:
+            tasks.append(asyncio.create_task(watch_file(config_path, file_changed), name="config-file-watch"))
         if settings.process.data_dir:
             from ttywall.settings import backup as backup_mod
 

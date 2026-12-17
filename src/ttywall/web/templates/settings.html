@@ -31,7 +31,7 @@
 
 <section id="tab-mqtt" data-tabpanel="mqtt" role="tabpanel" aria-labelledby="tabl-mqtt">
 <h2>MQTT</h2>
-<p>Connection state: <strong id="mqtt-state">{{ mqtt_state }}</strong>. Changes to the broker are stored now and apply when ttywall restarts.</p>
+<p>Connection state: <strong id="mqtt-state">{{ mqtt_state }}</strong>. Changes are applied at once: ttywall disconnects and reconnects with the new settings.</p>
 {% if mqtt_from_supervisor %}<p class="note">Home Assistant app: ttywall uses the MQTT broker registered with the Supervisor. Settings saved here replace it (after a restart); remove them to go back to the Supervisor's broker.</p>{% endif %}
 {% if mqtt_locked %}<p class="warn"><span class="lock">&#128274;</span> The MQTT settings are managed by the configuration file (its <code>mqtt:</code> section, for example the bootstrap file mounted at <code>/config/ttywall.yaml</code>). To manage MQTT here instead, delete the <code>mqtt:</code> section from that file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the broker again).</p>{% endif %}
 <form id="mqtt-form" data-doc="{{ mqtt|tojson|forceescape }}" data-locked="{{ 'yes' if mqtt_locked or readonly else 'no' }}" data-secrets="{{ mqtt_secrets|tojson|forceescape }}" novalidate>
