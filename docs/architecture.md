@@ -48,6 +48,7 @@ entities through MQTT discovery.
 | D20 | O | **Backup and restore** of the server's settings: download/upload, scheduled copies on the data volume, and Home Assistant backups. |
 | D21 | O | **Several dashboards**, one assigned per display; page rotation; colour themes; console font and size chosen on the server and applied by the client; schedules. |
 | D22 | O+R | **Time schedules are built into ttywall** (O; this amends D13). They coexist with Home Assistant and the web interface by one rule: a schedule acts only at its start and end times, and between those the latest command wins, whoever sent it (R, section 17.5). |
+| D23 | O | **The server never connects to a display.** It cannot be assumed to reach one (NAT, Wi-Fi client isolation, another site), so every display opens the connection itself and pushes everything it has to say over it: its status, its health (CPU, memory, disk, temperature, uptime, link), its fonts. A display listens on no port; nothing is scraped from it. Prometheus and Home Assistant get display data from the server (`/metrics`, MQTT). |
 
 **Answers to the open questions (owner, 2026-12-17).** These settle the "R" parts above:
 
