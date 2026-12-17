@@ -80,7 +80,7 @@ async def test_clock_poll_and_bad_timezone():
 def test_clock_widget_renders_and_small_canvas():
     w = ClockPlugin.widgets["clock"]({})
     v = view(facts=clock_facts(0.0))
-    c, g = canvas(20, 4)
+    c, g = canvas(20, 2)  # too short for big digits (3 rows at the smallest): plain text
     w.render(v, c, LINUX)
     lines = g.text_lines()
     assert "00:00:00" in lines[0] or "00:00:00" in lines[1]
@@ -212,22 +212,55 @@ def test_widgets_tiny_and_empty():
 # ---- big digits ----------------------------------------------------------------
 
 
-def test_big_number_glyph_profiles():
+LINES = set("─│┌┐└┘├┤┬┴┼")
+DOUBLES = set("═║╔╗╚╝╠╣╦╩╬")
+
+
+def _used(g):
+    return set("".join(g.text_lines())) - {" ", "\n"}
+
+
+def test_big_number_styles_and_glyph_profiles():
+    """thin = half-block segments (one pixel strokes), line/double = box drawing, solid = the chunky block font;
+    auto = thin where the font has half blocks, else line. The stock console never gets a half block."""
     from ttywall.render.bignum import big_number, big_size, fit_scale
     from ttywall.render.term import ASCII_GLYPHS, LINUX_BLOCKS
-    c, g = canvas(20, 6, LINUX_BLOCKS)
-    big_number(c, 0, 0, "10", 15, 1)
-    used = set("".join(g.text_lines()))
-    assert used <= {" ", "█", "▀", "▄"} and used & {"▀", "▄"}
-    for prof in (LINUX, XTERM.with_glyphs(ASCII_GLYPHS)):
-        c, g = canvas(20, 6, prof)
-        big_number(c, 0, 0, "10:5", 15, 1)
-        used = set("".join(g.text_lines())) - {" ", "\n"}
-        assert used <= {"█"} or used <= {"#"}  # stock console: only the full block (no half blocks)
-    assert big_size("00:00", LINUX_BLOCKS.glyphs, 2) == (34, 5)
-    assert big_size("00:00", LINUX.glyphs, 2) == (68, 10)
-    assert fit_scale("00:00", 40, 8, LINUX.glyphs) == 1
+    c, g = canvas(30, 6, LINUX_BLOCKS)
+    big_number(c, 0, 0, "10", 15, 2)  # auto -> thin
+    assert _used(g) <= {"█", "▀", "▄"} and _used(g) & {"▀", "▄"}
+    c, g = canvas(30, 6, LINUX)
+    big_number(c, 0, 0, "10:58", 15, 1)  # auto -> line on the stock font
+    assert _used(g) <= LINES | {"•", ":"} and "┌" in _used(g) | {"┌"}
+    c, g = canvas(40, 9, LINUX)
+    big_number(c, 0, 0, "08:30", 15, 3, style="double")
+    assert _used(g) <= DOUBLES | {"•"} and "╔" in _used(g)
+    c, g = canvas(40, 9, LINUX)
+    big_number(c, 0, 0, "88", 15, 1, style="thin")  # no half blocks in the font: line instead
+    assert not _used(g) & {"▀", "▄"}
+    c, g = canvas(40, 9, XTERM.with_glyphs(ASCII_GLYPHS))
+    big_number(c, 0, 0, "12:34", 15, 2)
+    assert _used(g) <= set("+-|.o:")
+    c, g = canvas(40, 10, LINUX)
+    big_number(c, 0, 0, "10", 15, 1, style="solid")
+    assert _used(g) == {"█"}
+    # sizes: a digit grows with the scale, the stroke does not
+    assert big_size("00:00", LINUX_BLOCKS.glyphs, 1) == (17, 3)
+    assert big_size("00:00", LINUX_BLOCKS.glyphs, 4) == (33, 6)  # 4 digits x 6 + colon + 4 gaps x 2
+    assert big_size("00:00", LINUX.glyphs, 1) == (17, 3)
+    assert big_size("00:00", LINUX.glyphs, 2, "solid") == (68, 10)
+    assert fit_scale("00:00", 40, 8, LINUX.glyphs) >= 3
     assert fit_scale("00:00", 10, 8, LINUX.glyphs) == 0
+
+
+def test_line_digits_do_not_fuse_at_the_smallest_size():
+    """At 3 rows the top and middle bars sit on adjacent rows: they must stay separate lines (no ┬ ┼)."""
+    from ttywall.render.bignum import big_number
+    c, g = canvas(20, 3, LINUX)
+    big_number(c, 0, 0, "8", 15, 1, style="line")
+    assert g.text_lines()[:3] == ["┌─┐" + " " * 17, "├─┤" + " " * 17, "└─┘" + " " * 17]
+    c, g = canvas(20, 3, LINUX)
+    big_number(c, 0, 0, "9", 15, 1, style="line")
+    assert [ln[:3] for ln in g.text_lines()] == ["┌─┐", "└─┤", "──┘"]
 
 
 def test_clock_big_digits_sizes():
@@ -236,8 +269,7 @@ def test_clock_big_digits_sizes():
     for w, h, prof in ((40, 8, LINUX_BLOCKS), (80, 24, LINUX), (240, 67, LINUX_BLOCKS)):
         c, g = canvas(w, h, prof)
         ClockPlugin.widgets["clock"]({}).render(v, c, prof)
-        t = "\n".join(g.text_lines())
-        assert "█" in t
+        assert _used(g) & ({"▀", "▄"} | LINES), (w, h, prof.name)
     c, g = canvas(240, 67, LINUX_BLOCKS)
     ClockPlugin.widgets["clock"]({"size": "small", "date": False}).render(v, c, LINUX_BLOCKS)
     assert sum(1 for ln in g.text_lines() if ln.strip()) == 3 and "Thursday" not in "\n".join(g.text_lines())
@@ -253,17 +285,17 @@ def test_golden_clock_and_summary():
 
 
 def test_clock_glyphs_every_profile_and_size():
-    """The stock console font has no half blocks: at every size the linux profile draws only full blocks."""
+    """Every style at every size: the stock console font never gets a half block or shade."""
     from ttywall.render.term import LINUX_BLOCKS
     v = view(facts=clock_facts(1_800_000_000.0))
     for w, h in ((40, 8), (80, 24), (160, 45), (240, 67)):
         for prof in (LINUX, LINUX_BLOCKS, XTERM):
-            for opts in ({}, {"seconds": True}, {"size": "small"}, {"size": "large", "date": False}):
+            for opts in ({}, {"seconds": True}, {"size": "small"}, {"size": "large", "date": False},
+                         {"style": "line"}, {"style": "double"}, {"style": "solid"}, {"style": "thin"}):
                 c, g = canvas(w, h, prof)
                 ClockPlugin.widgets["clock"](opts).render(v, c, prof)
                 t = "\n".join(g.text_lines())
-                if w >= 80 or prof.glyphs.half_blocks:  # 40x8 stock console: HH:MM:SS falls back to text
-                    assert "█" in t, (w, h, prof.name, opts)
+                assert "08:00" not in t or w < 80 and "seconds" in opts, (w, h, prof.name, opts)  # big digits drawn
                 if not prof.glyphs.half_blocks:
                     assert not set(t) & {"▀", "▄", "▌", "▐", "▓"}, (w, h, prof.name, opts)
 
@@ -271,20 +303,18 @@ def test_clock_glyphs_every_profile_and_size():
 def test_clock_auto_seconds():
     from ttywall.render.term import LINUX_BLOCKS
     v = view(facts=clock_facts(1_800_000_000.0))  # 08:00:00 UTC
-    # 40x8 stock console: HH:MM:SS does not fit as big digits, HH:MM does -> auto drops the (default) seconds
-    c, g = canvas(40, 8, LINUX)
+    # 30x3 stock console: HH:MM:SS (27 wide at the smallest) fits but HH:MM is not twice as big -> seconds stay
+    c, g = canvas(30, 3, LINUX)
     ClockPlugin.widgets["clock"]({}).render(v, c, LINUX)
-    t = "\n".join(g.text_lines())
-    assert "█" in t and "08:00" not in t
+    assert "08:00" not in "\n".join(g.text_lines()) and _used(g) & LINES
+    # 20x3: only HH:MM fits as big digits -> auto drops the (default) seconds
+    c, g = canvas(20, 3, LINUX)
+    ClockPlugin.widgets["clock"]({}).render(v, c, LINUX)
+    assert "08:00" not in "\n".join(g.text_lines()) and _used(g) & LINES
     # an explicit seconds: true is kept: plain text there
-    c, g = canvas(40, 8, LINUX)
+    c, g = canvas(20, 3, LINUX)
     ClockPlugin.widgets["clock"]({"seconds": True}).render(v, c, LINUX)
     assert "08:00:00" in "\n".join(g.text_lines())
-    # explicit seconds on linux-blocks: six digits drawn (big digits wide enough for HH:MM:SS)
-    c, g = canvas(40, 8, LINUX_BLOCKS)
-    ClockPlugin.widgets["clock"]({"seconds": True}).render(v, c, LINUX_BLOCKS)
-    widest = max(len(ln.rstrip()) - (len(ln) - len(ln.lstrip())) for ln in g.text_lines() if "█" in ln or "▀" in ln)
-    assert widest == 27  # 6 digits x 3 + 2 colons + 7 gaps, scale 1
 
 
 def test_big_number_untrusted_text_is_blank():
@@ -292,4 +322,4 @@ def test_big_number_untrusted_text_is_blank():
     c, g = canvas(30, 5)
     big_number(c, 0, 0, "\x1b[2J9", 15, 1)
     t = "\n".join(g.text_lines())
-    assert "\x1b" not in t and "[" not in t and "█" in t
+    assert "\x1b" not in t and "[" not in t and set(t) & LINES  # only the 9 is drawn

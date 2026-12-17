@@ -254,6 +254,14 @@ def render_page(
         box = area.box("single", "BAD PAGE", "", W.C_RED)
         _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
         return grid
+    if not page.boxes:
+        # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
+        msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]
+        top = max(0, area.h // 2 - 1)
+        for i, ln in enumerate(msg):
+            if top + i < area.h:
+                area.text_ellipsis(max(0, (area.w - len(ln)) // 2), top + i, ln, area.w, W.C_GREY)
+        return grid
     rects = box_rects(page, area.w, area.h)
     fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= MIN_BOX_H]
     has_problems = any(b.widget == "problems" for b in page.boxes)
