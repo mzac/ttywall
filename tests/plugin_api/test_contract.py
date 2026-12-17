@@ -17,7 +17,7 @@ PUBLIC_NAMES = ["API_VERSION", "AuthError", "Canvas", "Column", "Context", "Item
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 1)
+    assert api.API_VERSION == (1, 2)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)

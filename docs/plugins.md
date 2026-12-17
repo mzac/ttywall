@@ -29,11 +29,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 1)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 2)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 1)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 2)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
 | `Column` | class | Table column. |
@@ -45,9 +45,9 @@ internal and changes without notice.
 | `Snapshot` | class | What a plugin publishes. |
 | `SourceView` | class | Read-only view of one source, handed to widgets. |
 | `TermProfile` | class | The terminal profile a widget draws for: `name` (`linux` or `xterm`), `colors`, `glyphs` (spark, shades, ellipsis, bullet, box characters with ASCII fallbacks). |
-| `big_number` | function | `big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 1, bg: int = 0) -> tuple[int, int]`: Draw `text` as big block digits with its top-left cell at (x, y), returning its (width, height) in cells. |
-| `big_size` | function | `big_size(text: str, glyphs: GlyphSet, scale: int = 1) -> tuple[int, int]`: (width, height) in cells of `text` drawn at `scale`. |
-| `fit_scale` | function | `fit_scale(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = 32) -> int`: The largest scale at which `text` fits in `w` x `h` cells; 0 when even scale 1 does not fit. |
+| `big_number` | function | `big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 1, bg: int = 0, style: str = auto) -> tuple[int, int]`: Draw `text` as big digits with its top-left cell at (x, y), returning its (width, height) in cells. |
+| `big_size` | function | `big_size(text: str, glyphs: GlyphSet, scale: int = 1, style: str = auto) -> tuple[int, int]`: (width, height) in cells of `text` drawn at `scale` in `style`. |
+| `fit_scale` | function | `fit_scale(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = 32, style: str = auto) -> int`: The largest scale at which `text` fits in `w` x `h` cells; 0 when even scale 1 does not fit. |
 <!-- END GENERATED:public-names -->
 
 <!-- BEGIN GENERATED:signatures -->

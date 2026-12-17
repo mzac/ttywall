@@ -325,3 +325,14 @@ def test_widget_canvas_is_inner_only():
     g = render_page(s, "p", 30, 10, XTERM, 0, info(page_name="p", now=c()))
     assert chr(g.get(0, 1)[0]) in "┌┄" or g.get(0, 1)[0] != ord("X")
     assert g.get(0, 1)[0] != ord("X") and g.get(29, 8)[0] != ord("X")
+
+
+def test_an_empty_page_says_so_instead_of_a_problems_box():
+    """A page without boxes is not "too small": it shows a note, not a full-screen PROBLEMS box; the header still
+    counts the problems."""
+    s = mk_store(FakeClock(T0))
+    s.pages = {**PAGES, "empty": {"boxes": []}}
+    g = render_page(s, "empty", 80, 24, LINUX, 0, info(now=s.clock()))
+    text = "\n".join(g.text_lines())
+    assert "page 'empty' has no boxes" in text and "PROBLEMS" not in text
+    assert "CRIT 1" in g.text_lines()[0]
