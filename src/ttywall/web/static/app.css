@@ -60,6 +60,7 @@ table.form input, table.form select { margin:0; width:100%; min-width:5rem; }
 table.form input[type=checkbox] { width:auto; min-width:0; }
 .dim, p.note { color:var(--dim); }
 .warn-text { color:var(--amber); }
+td.health span { white-space:nowrap; }
 .lock { color:var(--amber); }
 .field-help { color:var(--dim); font-size:.85rem; display:block; }
 fieldset { border:1px solid var(--line); margin:.8rem 0; padding:.4rem .8rem; }

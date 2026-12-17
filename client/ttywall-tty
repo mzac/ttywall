@@ -474,6 +474,7 @@ class Settings:
     allow_plaintext: bool = False
     name: str = ""  # shown on the local screens until the server has told us the display's name
     view: bool = False
+    report_health: bool = True  # temperature, under-voltage, CPU, memory, disk, load, uptime in S frames
 
 
 def parse_conf(text: str) -> dict[str, str]:
@@ -506,6 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--state-dir", help=f"where credentials.json lives (default {STATE_DEFAULT})")
     ap.add_argument("--allow-plaintext", action="store_true", default=None, help="accept http:// (key in clear)")
     ap.add_argument("--name", help="display name for local screens")
+    ap.add_argument("--report-health", choices=["yes", "no"], help="send the device's health in status frames")
     ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
     ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
     ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
@@ -535,6 +537,8 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
         s.dim_after = float(conf["dim_after"])
     if "allow_plaintext" in conf:
         s.allow_plaintext = _bool(conf["allow_plaintext"])
+    if "report_health" in conf:
+        s.report_health = _bool(conf["report_health"])
     for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name"):
         v = getattr(a, name)
         if v is not None:
@@ -543,6 +547,8 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
         s.dim_after = a.dim_after
     if a.allow_plaintext:
         s.allow_plaintext = True
+    if a.report_health is not None:
+        s.report_health = a.report_health == "yes"
     s.view = a.view
     if s.view and a.state_dir is None and "state_dir" not in conf:
         s.state_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ttywall-tty")
@@ -811,6 +817,66 @@ def read_temp(path: str = "/sys/class/thermal/thermal_zone0/temp") -> float | No
             return round(int(fh.read().strip()) / 1000.0, 1)
     except (OSError, ValueError):
         return None
+
+
+def _read_first(path: str) -> str | None:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def read_cpu_times(path: str = "/proc/stat") -> tuple[int, int] | None:
+    """(busy, total) jiffies from the first line of /proc/stat."""
+    text = _read_first(path)
+    try:
+        parts = [int(x) for x in (text or "").splitlines()[0].split()[1:9]]
+    except (ValueError, IndexError):
+        return None
+    if len(parts) < 4:
+        return None
+    total = sum(parts)
+    idle = parts[3] + (parts[4] if len(parts) > 4 else 0)
+    return total - idle, total
+
+
+def read_health(prev_cpu: tuple[int, int] | None, proc: str = "/proc",
+                disk_path: str = "/") -> tuple[dict[str, Any], tuple[int, int] | None]:
+    """Health of the device for the S frame, read from /proc only: cpu_pct (since the previous call), load1,
+    mem_pct, disk_pct, host_uptime, cores. Keys that cannot be read are left out. Returns (fields, cpu times for next call)."""
+    out: dict[str, Any] = {}
+    cpu = read_cpu_times(f"{proc}/stat")
+    if cpu is not None and prev_cpu is not None and cpu[1] > prev_cpu[1]:
+        out["cpu_pct"] = round(100.0 * (cpu[0] - prev_cpu[0]) / (cpu[1] - prev_cpu[1]), 1)
+    try:
+        out["load1"] = round(float((_read_first(f"{proc}/loadavg") or "").split()[0]), 2)
+    except (ValueError, IndexError):
+        pass
+    try:
+        mem: dict[str, int] = {}
+        for line in (_read_first(f"{proc}/meminfo") or "").splitlines():
+            k, _, v = line.partition(":")
+            if k in ("MemTotal", "MemAvailable"):
+                mem[k] = int(v.split()[0])
+        if mem.get("MemTotal"):
+            out["mem_pct"] = round(100.0 * (1 - mem["MemAvailable"] / mem["MemTotal"]), 1)
+    except (ValueError, IndexError, KeyError):
+        pass
+    n = os.cpu_count()
+    if n:
+        out["cores"] = n
+    try:
+        out["host_uptime"] = int(float((_read_first(f"{proc}/uptime") or "").split()[0]))
+    except (ValueError, IndexError):
+        pass
+    try:
+        st = os.statvfs(disk_path)
+        if st.f_blocks:
+            out["disk_pct"] = round(100.0 * (1 - st.f_bavail / st.f_blocks), 1)
+    except OSError:
+        pass
+    return out, cpu
 
 
 def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str, Any] | None:
@@ -1243,6 +1309,7 @@ class Client:
         self.frame_timeout = frame_timeout
         self._backoff = backoff
         self._probes = probes
+        self._cpu_prev: tuple[int, int] | None = None
         self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
         self.started = clock()
         self.cols, self.rows = tty.size()
@@ -1310,13 +1377,15 @@ class Client:
             st["key_id"] = self.creds.key_id
         if self.blank_method_used:
             st["blank_method"] = self.blank_method_used
-        if self._probes:
+        if self._probes and getattr(self.s, "report_health", True):
             t = read_temp()
             if t is not None:
                 st["temp_c"] = t
             th = read_throttled()
             if th is not None:
                 st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
+            health, self._cpu_prev = read_health(self._cpu_prev)
+            st.update(health)
         return st
 
     # -- control frames

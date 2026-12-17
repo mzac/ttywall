@@ -74,6 +74,8 @@ class DisplayRow:
                 "client": self.hello.get("client"), "hostname": self.hello.get("hostname"),
                 "size": [self.hello["cols"], self.hello["rows"]] if "cols" in self.hello else None,
                 "temp_c": self.status.get("temp_c"), "throttled": self.status.get("throttled"),
+                "health": {k: self.status[k] for k in ("cpu_pct", "mem_pct", "disk_pct", "load1", "cores", "host_uptime")
+                           if k in self.status},
                 "rekey_pending": self.pending_rekey}
 
 

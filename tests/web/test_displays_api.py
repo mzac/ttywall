@@ -137,3 +137,23 @@ async def test_client_download_is_public_and_matches_checksums(denv):
     assert f"{hashlib.sha256(tty).hexdigest()}  ttywall-tty" in sums
     assert sh == build_installer(Path(__file__).resolve().parents[2] / "client")
     assert sh.startswith(b"#!/bin/sh")
+
+
+async def test_health_reaches_the_api_and_the_displays_page(denv):
+    r = await denv.client.post("/api/v1/displays", json={"name": "hall"}, headers=denv.hdr())
+    assert r.status in (200, 201)
+    from ttywall.transport.displayws import HEALTH_KEYS, _clean_status
+    st = _clean_status({"screen": "on", "temp_c": 83.4, "throttled": 0x50005, "cpu_pct": 91.2, "mem_pct": 93.0,
+                        "disk_pct": 97.5, "load1": 9.9, "cores": 4, "host_uptime": 7200, "evil": "<b>x</b>"})
+    safe = {k: st[k] for k in ("screen", "temp_c", "throttled", *HEALTH_KEYS) if k in st}
+    denv.ctx.displays.record_seen("hall", "192.0.2.7", status=safe)
+    listing = await (await denv.client.get("/api/v1/displays")).json()
+    hall = next(d for d in listing["displays"] if d["name"] == "hall")
+    assert hall["health"] == {"cpu_pct": 91.2, "mem_pct": 93.0, "disk_pct": 97.5, "load1": 9.9, "cores": 4,
+                              "host_uptime": 7200}
+    page = await (await denv.client.get("/displays")).text()
+    row = page.split('data-id="hall"', 1)[1]
+    cell = row.split('<td class="health">', 1)[1].split("</td>", 1)[0]
+    for text in ("83&deg;C", "cpu 91%", "mem 93%", "disk 98%", "load 9.9/4", "under-voltage"):
+        assert text in cell
+    assert "<b>x" not in page

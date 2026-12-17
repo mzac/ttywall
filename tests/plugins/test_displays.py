@@ -1,0 +1,132 @@
+"""displays plugin: health items and table from the status frames the display clients push."""
+
+from __future__ import annotations
+
+import jsonschema
+import pytest
+
+from tests.plugins.harness import check_golden, view_of
+from ttywall.plugin_api import Severity
+from ttywall.plugins import displays as D
+from ttywall.plugins.base import validate_options
+from ttywall.transport.displayws import _clean_status
+
+NOW = 1_800_000_000.0
+
+
+def rows():
+    return [
+        {"id": "desk-1", "name": "desk-1", "enabled": True, "last_seen": NOW - 3,
+         "status": {"cpu_pct": 12.5, "mem_pct": 41.0, "disk_pct": 33.0, "temp_c": 48.2, "load1": 0.31,
+                    "host_uptime": 3 * 86400 + 5, "throttled": 0}},
+        {"id": "hall", "name": "hall-pi", "enabled": True, "last_seen": NOW - 20,
+         "status": {"cpu_pct": 91.0, "mem_pct": 93.0, "disk_pct": 97.0, "temp_c": 83.0, "load1": 9.9, "cores": 4,
+                    "host_uptime": 7200, "throttled": 0x50005}},
+        {"id": "garage", "name": "garage", "enabled": True, "last_seen": NOW - 4000, "status": {"temp_c": 90}},
+        {"id": "off", "name": "disabled-one", "enabled": False, "last_seen": NOW, "status": {"temp_c": 95}},
+        {"id": "new", "name": "new-one", "enabled": True, "last_seen": NOW - 1, "status": {}},
+    ]
+
+
+def snap():
+    return D.build_snapshot(rows(), {}, NOW)
+
+
+def test_schema_and_registry():
+    jsonschema.Draft202012Validator.check_schema(D.DisplaysPlugin.config_schema)
+    validate_options(D.DisplaysPlugin, {"id": "d", "type": "displays", "temp_warn": 60})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(D.DisplaysPlugin, {"id": "d", "type": "displays", "bogus": 1})
+    assert D.DisplaysPlugin.api == 1
+
+
+def test_items_follow_thresholds():
+    items = {i.key: i for i in snap().items}
+    assert set(items) == {"desk-1", "hall", "new"}  # disabled and offline displays make no health items
+    assert items["desk-1"].severity is Severity.OK and items["desk-1"].detail == "healthy"
+    hall = items["hall"]
+    assert hall.severity is Severity.CRIT
+    assert "temp 83C" in hall.detail and "disk 97%" in hall.detail and "memory 93%" in hall.detail
+    assert "under-voltage" in hall.detail and "load 9.9" in hall.detail
+    assert items["new"].detail == "no health data yet"
+
+
+def test_thresholds_and_throttled_severity_are_configurable():
+    s = D.build_snapshot(rows(), {"temp_warn": 40, "temp_crit": 50, "throttled": "crit"}, NOW)
+    assert {i.key: i.severity for i in s.items}["desk-1"] is Severity.WARN
+    s = D.build_snapshot(rows()[1:2], {"temp_warn": 99, "temp_crit": 99, "disk_warn": 99, "disk_crit": 99,
+                                       "mem_warn": 99, "mem_crit": 99, "throttled": "ok", "load_factor": 3}, NOW)
+    assert s.items[0].severity is Severity.OK  # 9.9 < 4 cores x 3
+    s = D.build_snapshot(rows()[1:2], {"temp_warn": 99, "temp_crit": 99, "disk_warn": 99, "disk_crit": 99,
+                                       "mem_warn": 99, "mem_crit": 99, "throttled": "ok", "load_factor": 2}, NOW)
+    assert s.items[0].severity is Severity.WARN and s.items[0].detail == "load 9.9"
+    s = D.build_snapshot(rows()[1:2], {"temp_warn": 99, "temp_crit": 99, "disk_warn": 99, "disk_crit": 99,
+                                       "mem_warn": 99, "mem_crit": 99, "throttled": "info", "load_factor": 0}, NOW)
+    assert s.items[0].severity is Severity.INFO
+
+
+def test_facts_list_every_enabled_display():
+    f = snap().facts
+    assert [d["name"] for d in f["displays"]] == ["disabled-one"][:0] + ["desk-1", "garage", "hall-pi", "new-one"]
+    assert [d["online"] for d in f["displays"]] == [True, False, True, True]
+
+
+async def test_poll_without_provider_is_empty():
+    D.set_provider(None)
+    from tests.plugins.harness import Harness
+    h = Harness(D.DisplaysPlugin(now=lambda: NOW), {})
+    try:
+        assert (await h.plugin.poll(h.ctx)).items == ()
+        D.set_provider(rows)
+        assert len((await h.plugin.poll(h.ctx)).items) == 3
+    finally:
+        D.set_provider(None)
+        await h.sessions.close()
+
+
+def test_golden_table_and_problems():
+    s = snap()
+    check_golden("displays_table", D.TableWidget(), view_of(s, NOW))
+    check_golden("displays_problems", D.ProblemsWidget(), view_of(s, NOW))
+    check_golden("displays_empty", D.TableWidget(), view_of(D.build_snapshot([], {}, NOW), NOW))
+
+
+def test_status_health_fields_are_whitelisted_strictly():
+    st = _clean_status({"screen": "on", "cpu_pct": 55.55555, "mem_pct": 101, "disk_pct": "x", "load1": float("nan"),
+                        "host_uptime": 99.9, "temp_c": True, "throttled": -1, "extra": "kept-out-later"})
+    assert st["cpu_pct"] == 55.56 and st["host_uptime"] == 99
+    for k in ("mem_pct", "disk_pct", "load1", "temp_c", "throttled"):
+        assert k not in st
+    assert _clean_status({"temp_c": 51.5, "throttled": 0x50005})["throttled"] == 0x50005
+
+
+def test_issue_defaults_and_code_defaults_agree():
+    props = D.DisplaysPlugin.config_schema["properties"]
+    assert {k: props[k]["default"] for k in ("temp_warn", "temp_crit", "disk_warn", "disk_crit", "mem_warn",
+                                              "mem_crit", "load_factor", "offline_unknown")} == {
+        "temp_warn": 80, "temp_crit": 85, "disk_warn": 90, "disk_crit": 97, "mem_warn": 90, "mem_crit": 97,
+        "load_factor": 2, "offline_unknown": 0}
+    w = D.TableWidget()
+    assert (w.t, w.d, w.m) == ((80, 85), (90, 97), (90, 97))
+    # just below / at the defaults
+    def sev(st):
+        return D.build_snapshot([{"id": "x", "name": "x", "last_seen": NOW, "status": st}], {}, NOW).items[0].severity
+    assert sev({"temp_c": 79.9}) is Severity.OK and sev({"temp_c": 80}) is Severity.WARN
+    assert sev({"temp_c": 85}) is Severity.CRIT and sev({"disk_pct": 96.9}) is Severity.WARN
+    assert sev({"disk_pct": 97}) is Severity.CRIT and sev({"mem_pct": 90}) is Severity.WARN
+    assert sev({"load1": 8.0, "cores": 4}) is Severity.OK and sev({"load1": 8.1, "cores": 4}) is Severity.WARN
+
+
+def test_offline_unknown_is_off_by_default_and_configurable():
+    assert "garage" not in {i.key for i in snap().items}
+    s = D.build_snapshot(rows(), {"offline_unknown": 600}, NOW)
+    g = {i.key: i for i in s.items}["garage"]
+    assert g.severity is Severity.UNKNOWN and g.detail == "offline (no status for over 10m)"
+    s = D.build_snapshot(rows(), {"offline_unknown": 5000}, NOW)  # garage silent 4000 s: not yet
+    assert "garage" not in {i.key for i in s.items}
+
+
+def test_cores_is_validated():
+    assert _clean_status({"cores": 4})["cores"] == 4
+    for bad in (-1, 5000, "4", True):
+        assert "cores" not in _clean_status({"cores": bad})

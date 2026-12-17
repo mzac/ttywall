@@ -388,6 +388,11 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             web_ctx.mqtt_status = lambda: {"configured": current["config"].mqtt is not None, "connected": bridge.connected,
                                            "host": (current["config"].mqtt or {}).get("host"),
                                            "last_error": bridge.last_error}
+        from ttywall.plugins import displays as displays_plugin
+
+        displays_plugin.set_provider(lambda: [
+            {"id": r.id, "name": r.name, "enabled": r.enabled, "last_seen": r.last_seen, "status": r.status}
+            for r in web_ctx.displays.list()])
         loop_ref = asyncio.get_running_loop()
         # a display paired, revoked or deleted changes the configuration snapshot (it lists the displays)
         web_ctx.displays.on_change(lambda _id: loop_ref.call_soon_threadsafe(

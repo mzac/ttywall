@@ -53,6 +53,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "glances": "ttywall.plugins.glances:GlancesPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
     "dns": "ttywall.plugins.dns:DnsPlugin",
+    "displays": "ttywall.plugins.displays:DisplaysPlugin",
 }
 
 log = logging.getLogger(__name__)
