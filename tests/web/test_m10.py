@@ -187,7 +187,7 @@ async def test_admin_only_and_csrf(env):
     try:
         d = await env.login("viewer1", "viewer-password-1", client=vc)
         for method, path in (("post", "plugins"), ("put", "settings/problems"), ("post", "config/import"),
-                             ("post", "config/history/1/revert")):
+                             ("post", "config/history/1/revert"), ("get", "settings/mqtt/status")):
             r = await getattr(vc, method)("/api/v1/" + path, json={}, headers={"X-CSRF-Token": d["csrf_token"]})
             assert r.status == 403, path
     finally:
@@ -786,3 +786,18 @@ async def test_mqtt_test_button_connects_once_and_never_sends_the_password_to_an
     assert not d["ok"] and "refused" in d["message"]
     r = await e.client.post("/api/v1/settings/mqtt/test", json={"settings": {"port": 1883}}, headers=e.hdr())
     assert not (await r.json())["ok"]
+
+
+async def test_mqtt_status_shows_the_state_and_last_error(wenv):
+    e = wenv
+    e.ctx.mqtt_status = lambda: {"configured": True, "connected": False, "host": "192.0.2.20",
+                                 "last_error": "[code:134] Bad user name or password"}
+    r = await e.client.get("/api/v1/settings/mqtt/status", headers=e.hdr())
+    d = await r.json()
+    assert r.status == 200 and d == {"state": "not connected to 192.0.2.20 (last error: [code:134] Bad user name or "
+                                              "password)", "connected": False,
+                                     "last_error": "[code:134] Bad user name or password"}
+    html = await (await e.client.get("/settings")).text()
+    assert "last error: [code:134] Bad user name or password" in html
+    e.ctx.mqtt_status = lambda: {"configured": False, "connected": False, "host": None, "last_error": None}
+    assert (await (await e.client.get("/api/v1/settings/mqtt/status")).json())["state"] == "not configured"

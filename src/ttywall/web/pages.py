@@ -257,17 +257,26 @@ def timezone_groups() -> list[tuple[str, list[str]]]:
     return sorted(groups.items(), key=lambda kv: (kv[0] == "Other", kv[0]))
 
 
+def mqtt_state_text(status: dict[str, Any] | None) -> str:
+    """Settings > MQTT: connection state and the last error (the error text is printable only, made so by the bridge)."""
+    if status is None:
+        return "not running"
+    if not status.get("configured", True):
+        return "not configured"
+    host = str(status.get("host") or "the broker")
+    if status.get("connected"):
+        return "connected to " + host
+    err = status.get("last_error")
+    return "not connected to " + host + (f" (last error: {err})" if err else "")
+
+
 @require("admin")
 async def settings_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     st = ctx.settings
     general, g_locked = _section(st, "general", {})
     mqtt, m_locked = _section(st, "mqtt", {})
-    status = ctx.mqtt_status() if ctx.mqtt_status else None
-    if status is not None:
-        state = ("connected to " if status["connected"] else "not connected to ") + str(status.get("host") or "the broker")
-    else:
-        state = "not running" + (" (configured: restart ttywall to connect)" if mqtt else " (not configured)")
+    state = mqtt_state_text(ctx.mqtt_status() if ctx.mqtt_status else None)
     return render(request, "settings.html", title="Settings", page="settings", general=redact(general),
                   general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
                   timezone_groups=timezone_groups(), default_timezone=fallback_timezone(ctx.config_getter().raw),

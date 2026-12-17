@@ -455,6 +455,7 @@ class MqttBridge:
         self._last: dict[str, str] = {}
         self._client: aiomqtt.Client | None = None
         self.connected = False  # shown by the web interface (Settings > MQTT)
+        self.last_error: str | None = None  # why the last connection attempt failed (shown on Settings > MQTT)
         self._reconnect = asyncio.Event()  # set: end the running session (connection settings changed)
         self._wake = asyncio.Event()  # set: MQTT was configured while the bridge idled
 
@@ -664,6 +665,7 @@ class MqttBridge:
             self._client = client
             self._last.clear()
             self.connected = True
+            self.last_error = None
             if self._connected:
                 self._connected.set(1)
             log.info("mqtt connected as %s", self.client_id)
@@ -693,10 +695,15 @@ class MqttBridge:
                     self._connected.set(0)
                 self._client = None
 
+    def _fail(self, text: str) -> None:
+        # broker error texts are untrusted: printable only, short (they reach the web page)
+        self.last_error = "".join(c if c.isprintable() else " " for c in text)[:200] or "error"
+
     async def run(self) -> None:
         backoff = BACKOFF_MIN
         while True:
             if self.config.mqtt is None:  # not configured (yet, or any more): idle until settings change
+                self.last_error = None
                 self._wake.clear()
                 if self.config.mqtt is None:
                     await self._wake.wait()
@@ -711,11 +718,19 @@ class MqttBridge:
                 raise
             except aiomqtt.MqttError as e:
                 log.warning("mqtt connection lost: %s", e)
+                self._fail(str(e))
             except ConfigError as e:
                 log.error("mqtt configuration problem: %s", e)
-            except Exception:
+                self._fail(str(e))
+            except Exception as e:
                 log.exception("mqtt bridge error")
+                self._fail(type(e).__name__)
             if time.monotonic() - started > 30:
                 backoff = BACKOFF_MIN
-            await asyncio.sleep(backoff)
+            try:  # back off, but new connection settings end the wait at once
+                await asyncio.wait_for(self._reconnect.wait(), backoff)
+                backoff = BACKOFF_MIN
+                continue
+            except asyncio.TimeoutError:
+                pass
             backoff = min(BACKOFF_MAX, backoff * 2)

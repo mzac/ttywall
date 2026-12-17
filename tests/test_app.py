@@ -182,3 +182,38 @@ async def test_watch_file_debounces_a_file_that_is_still_changing(tmp_path):
     assert calls == [1]
     t.cancel()
     await asyncio.gather(t, return_exceptions=True)
+
+
+async def test_watch_file_follows_a_configmap_data_symlink_swap(tmp_path):
+    """Kubernetes mounts a ConfigMap as ttywall.yaml -> ..data/ttywall.yaml, ..data -> ..<timestamp>; an update
+    writes a new timestamped directory and swaps ..data atomically."""
+    import os
+
+    from ttywall.app import watch_file
+
+    mnt = tmp_path / "config"
+    mnt.mkdir()
+    v1 = mnt / "..2026_01_01_v1"
+    v1.mkdir()
+    (v1 / "ttywall.yaml").write_text("a: 1\n")
+    os.symlink(v1.name, mnt / "..data")
+    os.symlink("..data/ttywall.yaml", mnt / "ttywall.yaml")
+    st = os.stat(v1 / "ttywall.yaml")
+    calls = []
+
+    async def cb():
+        calls.append((mnt / "ttywall.yaml").read_text())
+        return True
+
+    t = asyncio.create_task(watch_file(str(mnt / "ttywall.yaml"), cb, interval=0.02))
+    await asyncio.sleep(0.1)
+    v2 = mnt / "..2026_01_01_v2"
+    v2.mkdir()
+    (v2 / "ttywall.yaml").write_text("a: 2\n")  # same size; force the same mtime: only the inode differs
+    os.utime(v2 / "ttywall.yaml", ns=(st.st_atime_ns, st.st_mtime_ns))
+    os.symlink(v2.name, mnt / "..data_tmp")
+    os.replace(mnt / "..data_tmp", mnt / "..data")
+    await asyncio.sleep(0.3)
+    assert calls == ["a: 2\n"]
+    t.cancel()
+    await asyncio.gather(t, return_exceptions=True)

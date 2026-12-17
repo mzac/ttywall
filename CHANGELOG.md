@@ -9,7 +9,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ### Added
 - MQTT settings apply without a restart (#87): changing broker, port, TLS, credentials, instance or prefix in Settings > MQTT
   publishes offline on the old connection and reconnects; the bridge idles when MQTT is removed and connects when it is added.
-- The bootstrap file is reloaded when it changes on disk (#73), like SIGHUP: polled every few seconds, debounced; an invalid
+  The MQTT tab shows the last connection error and refreshes the state after a save.
+- The bootstrap file is reloaded when it changes on disk (#73), like SIGHUP: polled every few seconds (inode, mtime, size: a Kubernetes ConfigMap swap counts), debounced; an invalid
   file keeps the old configuration and is logged once.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and

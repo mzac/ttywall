@@ -968,6 +968,17 @@ async def user_create(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "name": name, "role": role}, status=201)
 
 
+@require("admin")
+async def mqtt_status(request: web.Request) -> web.Response:
+    """The MQTT bridge's connection state for Settings > MQTT (refreshed after a save)."""
+    from ttywall.web.pages import mqtt_state_text
+
+    ctx = request.app[CTX]
+    st = ctx.mqtt_status() if ctx.mqtt_status else None
+    return web.json_response({"state": mqtt_state_text(st), "connected": bool(st and st.get("connected")),
+                              "last_error": st.get("last_error") if st else None})
+
+
 def add_routes(app: web.Application, prefix: str) -> None:
     r = app.router
     r.add_post(prefix + "/users", user_create)
@@ -977,6 +988,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_delete(prefix + "/plugins/{id}", plugin_delete)
     r.add_post(prefix + "/plugins/{id}/test", plugin_test)
     r.add_post(prefix + "/settings/mqtt/test", mqtt_test)
+    r.add_get(prefix + "/settings/mqtt/status", mqtt_status)
     r.add_post(prefix + "/plugin-types/{type}/contexts", plugin_contexts)
     r.add_put(prefix + "/plugins/{id}/secrets/{name}", secret_put)
     r.add_delete(prefix + "/plugins/{id}/secrets/{name}", secret_delete)

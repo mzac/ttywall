@@ -64,22 +64,22 @@ RESTART_FIELDS = ("ssh_enabled", "ssh_host", "ssh_port", "host_key_file", "http_
                   "https_host", "https_port", "state_file", "plugin_dirs", "theme")
 
 
-def _file_signature(path: str) -> tuple[int, int] | None:
+def _file_signature(path: str) -> tuple[int, int, int] | None:
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_ino, st.st_mtime_ns, st.st_size)  # follows symlinks: a ConfigMap ``..data`` swap changes all three
 
 
 async def watch_file(path: str, reload_cb: Any, interval: float = FILE_WATCH_INTERVAL,
-                     initial: tuple[int, int] | None = ...) -> None:  # type: ignore[assignment]
-    """Call ``await reload_cb()`` when the file's (mtime, size) changed and has stayed the same for one more
+                     initial: tuple[int, int, int] | None = ...) -> None:  # type: ignore[assignment]
+    """Call ``await reload_cb()`` when the file's (inode, mtime, size) changed and has stayed the same for one more
     look (debounce: an editor or a ConfigMap swap writes in several steps). ``reload_cb`` returns False for an
     invalid file: that version is not tried again until the file changes (so the error is logged once). A missing
     file is ignored (the old configuration stays)."""
     seen = _file_signature(path) if initial is ... else initial
-    pending: tuple[int, int] | None = None
+    pending: tuple[int, int, int] | None = None
     while True:
         await asyncio.sleep(interval)
         try:
@@ -139,6 +139,10 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
         if ids:
             applied.append(f"plugins {k}: {', '.join(ids)}")
     if bridge is not None:
+        from ttywall.control.mqtt import MqttBridge
+
+        if MqttBridge.connection_signature(new) != MqttBridge.connection_signature(old):
+            applied.append("mqtt connection")
         await bridge.reconfigure(new)
     return applied, restart
 
@@ -381,7 +385,9 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         web_ctx.restart = restart_for_restore
         run_state["restoring"] = restoring
         if bridge is not None:
-            web_ctx.mqtt_status = lambda: {"connected": bridge.connected, "host": (current["config"].mqtt or {}).get("host")}
+            web_ctx.mqtt_status = lambda: {"configured": current["config"].mqtt is not None, "connected": bridge.connected,
+                                           "host": (current["config"].mqtt or {}).get("host"),
+                                           "last_error": bridge.last_error}
         loop_ref = asyncio.get_running_loop()
         # a display paired, revoked or deleted changes the configuration snapshot (it lists the displays)
         web_ctx.displays.on_change(lambda _id: loop_ref.call_soon_threadsafe(

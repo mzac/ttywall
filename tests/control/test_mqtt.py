@@ -392,3 +392,40 @@ async def test_bridge_idles_without_mqtt_and_starts_when_configured(monkeypatch)
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(t, 5)
     assert hosts == ["192.0.2.10"]
+
+
+async def test_failed_connect_records_error_and_new_settings_end_the_back_off(monkeypatch):
+    import aiomqtt
+
+    import ttywall.control.mqtt as M
+
+    monkeypatch.setattr(M, "BACKOFF_MIN", 30.0)  # a long back-off: only the settings change may end it
+    b = MqttBridge(make_config(), Store(), FakeRegistry(), FakeController())
+    hosts = []
+
+    async def session():
+        b._reconnect.clear()
+        hosts.append(b.config.mqtt["host"])
+        if len(hosts) == 1:
+            raise aiomqtt.MqttError("Connection refused\x1b[2J")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(b, "_session", session)
+    t = asyncio.create_task(b.run())
+    await asyncio.sleep(0.05)
+    assert b.last_error == "Connection refused [2J"  # printable only
+    await b.reconfigure(make_config(host="192.0.2.40"))
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(t, 2)
+    assert hosts == ["192.0.2.10", "192.0.2.40"]
+
+
+def test_mqtt_state_text():
+    from ttywall.web.pages import mqtt_state_text
+
+    assert mqtt_state_text(None) == "not running"
+    assert mqtt_state_text({"configured": False, "connected": False}) == "not configured"
+    assert mqtt_state_text({"configured": True, "connected": True, "host": "mqtt.example.net"}) == \
+        "connected to mqtt.example.net"
+    assert mqtt_state_text({"configured": True, "connected": False, "host": "mqtt.example.net",
+                            "last_error": "refused"}) == "not connected to mqtt.example.net (last error: refused)"
