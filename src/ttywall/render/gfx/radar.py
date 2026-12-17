@@ -30,7 +30,7 @@ from typing import Any, Mapping
 from PIL import Image, ImageChops, ImageDraw
 
 from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
-                                   fmt_dist, fmt_speed, label_data, plain_data, to_dist)
+                                   fmt_dist, fmt_speed, label_data, plain_data, to_dist, trails_of)
 from ttywall.render.cells import sanitize
 from ttywall.render.gfx.geo import Proj
 from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, render_tiles,
@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 GAMMA = 1.9            # E and D are stored gamma-encoded: multiply() of the two is the encoded product
 FLOOR = 90             # a blip never fades below this ramp index (about 38 %): targets are never invisible
 NHITS = 5              # blip + 4 older hits
+TRAIL_MIN, TRAIL_MAX = 40, 88   # ramp levels of a track's history line: oldest segment .. newest (under the blips)
 COAST_SWEEPS = 3       # a track without a fresh position coasts this many sweeps, then it is dropped
 COAST_CEIL = 0.6       # ... drawn at most this bright, without a flash
 SLOW_SWEEP = 3.0       # sweep period factor while the source has no data
@@ -111,10 +112,12 @@ def plan_layout(w: int, h: int) -> Layout:
 
 class Track:
     """One aircraft as of its latest fix; positions at other times are dead-reckoned from it."""
-    __slots__ = ("ac", "t_fix", "key", "slot")
+    __slots__ = ("ac", "t_fix", "key", "slot", "trail")
 
-    def __init__(self, ac: Aircraft, t_fix: float, key: str, slot: tuple[int, int, int] | None = None) -> None:
+    def __init__(self, ac: Aircraft, t_fix: float, key: str, slot: tuple[int, int, int] | None = None,
+                 trail: list[tuple[float, float]] | None = None) -> None:
         self.ac, self.t_fix, self.key, self.slot = ac, t_fix, key, slot
+        self.trail = trail or []  # the source's past positions (east, north km), oldest first
 
     def pos(self, tau: float) -> tuple[float, float]:
         a = self.ac
@@ -232,12 +235,13 @@ class RadarScene:
         self.facts = facts
         self.units = "metric" if facts.get("units") == "metric" else "aviation"
         old = {tr.key: tr.slot for tr in self.tracks}
+        trails = trails_of(facts)
         out = []
         for ac in decode(facts):
             if not ac.has_pos or (self.hide_ground and ac.ground):
                 continue
             key = ac.hex or f"#{ac.index}"
-            out.append(Track(ac, at - max(0.0, ac.age), key, old.get(key)))
+            out.append(Track(ac, at - max(0.0, ac.age), key, old.get(key), trails.get(ac.index)))
         self.tracks = out
         self.no_data_since = None
         self._slow = None
@@ -454,6 +458,15 @@ class RadarScene:
             pts = [self._px(e, n) for _, e, n in hits]
             blips.append((tr, pts[0][0], pts[0][1], pts, COAST_CEIL if tr.coasting(t) else 1.0))
         obst = list(self.obst_static)
+        for tr, x, y, pts, dm in blips:          # track history: the source's trail, fading towards its oldest point
+            path = [self._px(e, n) for e, n in tr.trail] + [(x, y)]
+            nseg = len(path) - 1
+            for k in range(nseg):
+                (ax, ay), (bx, by) = path[k], path[k + 1]
+                if (ax - bx) ** 2 + (ay - by) ** 2 < 0.25:
+                    continue
+                f = (k + 1) / nseg                   # 0 = oldest segment .. 1 = the one ending at the aircraft
+                d.line((ax, ay, bx, by), fill=cv((TRAIL_MIN + (TRAIL_MAX - TRAIL_MIN) * f) * dm), width=2)
         for tr, x, y, pts, dm in blips:
             obst.append((x - 9, y - 9, x + 9, y + 9))
             for k, (px, py) in enumerate(pts[1:], 1):

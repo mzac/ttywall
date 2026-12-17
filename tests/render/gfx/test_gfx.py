@@ -351,3 +351,24 @@ def test_split_bounds_the_rectangle_table():
     groups = split_rects(rects)
     assert sum(len(g) for g in groups) == len(rects) and max(len(g) for g in groups) <= MAX_RECTS
     assert MAX_RAW * 1.001 + 64 + 8 * MAX_RECTS + 8 < MAX_MESSAGE
+
+
+def test_track_history_is_drawn_behind_each_aircraft():
+    """The source's trail points (east/north km, oldest first) draw a fading line up to the aircraft."""
+    base = facts(1, emergency=None)
+    tracks = base["tracks"]
+    with_trail = dict(base)
+    sc0 = RadarScene(*SMALL)
+    sc0.update(base, T)
+    e, n = sc0.tracks[0].ac.e, sc0.tracks[0].ac.n
+    # a straight history 4 steps back towards the receiver
+    with_trail["trails"] = [v for k in (4, 3, 2, 1) for v in (0, round(e * (1 - 0.06 * k), 2), round(n * (1 - 0.06 * k), 2))]
+    assert with_trail["tracks"] is tracks
+    sc1 = RadarScene(*SMALL)
+    sc1.update(with_trail, T)
+    assert len(sc1.tracks[0].trail) == 4
+    a, b = sc0.render(T), sc1.render(T)
+    px, py = sc1._px(e * (1 - 0.06 * 3), n * (1 - 0.06 * 3))   # on the history line, away from the plane
+    px += sc1.ox                                              # the scope is pasted at x = ox in the picture
+    box = (int(px) - 3, int(py) - 3, int(px) + 4, int(py) + 4)
+    assert max(b.crop(box).getdata()) > max(a.crop(box).getdata())
