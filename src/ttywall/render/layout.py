@@ -104,6 +104,36 @@ def problems_options(options: Mapping[str, Any]) -> dict[str, Any]:
     return {"group": group if group in ("auto", "off") else "auto", "columns": 2 if columns == 2 else 1}
 
 
+def _shown_problems(widget: Any, view: Any, problems: list[Problem]) -> list[Problem]:
+    """A box's tag and border tell about what the box shows. A widget with ``shown_items(view)`` returns the item
+    keys it renders (or None when it cannot say: then the whole source counts); only the problems of those items
+    stay, plus the source's own synthetic one (stale, failed), which concerns every box."""
+    try:
+        keys = widget.shown_items(view)
+    except Exception:
+        log.exception("widget shown_items failed")
+        return problems
+    if keys is None:
+        return problems
+    keys = set(keys)
+    return [p for p in problems if p.synthetic or p.item_key in keys]
+
+
+def _shown_problems(widget: Any, view: Any, problems: list[Problem]) -> list[Problem]:
+    """A box's tag and border tell about what the box shows. A widget with ``shown_items(view)`` returns the item
+    keys it renders (or None when it cannot say: then the whole source counts); only the problems of those items
+    stay, plus the source's own synthetic one (stale, failed), which concerns every box."""
+    try:
+        keys = widget.shown_items(view)
+    except Exception:
+        log.exception("widget shown_items failed")
+        return problems
+    if keys is None:
+        return problems
+    keys = set(keys)
+    return [p for p in problems if p.synthetic or p.item_key in keys]
+
+
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
@@ -149,6 +179,10 @@ def _draw_box(
     if group:
         members = group_members(store, group) or [plugin_id]
         probs_src = [p for p in store.problems() if p.source_id in members]
+    if widget is not None and not group and hasattr(widget, "shown_items"):
+        probs_src = _shown_problems(widget, view, probs_src)
+    if widget is not None and not group and hasattr(widget, "shown_items"):
+        probs_src = _shown_problems(widget, view, probs_src)
     state = W.box_state(probs_src, store)
     bs = W.border_style(state, phase)
     label, label_fg = W.state_label(probs_src, view)
