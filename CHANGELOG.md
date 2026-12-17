@@ -7,6 +7,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Source plugin `netdata` (#23): active alarms of a Netdata agent or parent (critical, warning, silenced = acknowledged), optional child hosts and bearer token; widgets `summary`, `alarms`, `problems`; read-only.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
   on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page
