@@ -38,17 +38,17 @@ All screenshots come from a throwaway instance with synthetic data (`scripts/scr
   <img src="docs/images/dashboard-alerts-amber.png" width="49%" alt="Alerts page in the amber monochrome theme">
 </p>
 
+<p align="center"><img src="docs/images/page-editor.png" width="90%" alt="Page editor with server-rendered preview"></p>
+
 <p align="center">
-  <img src="docs/images/page-editor.png" width="49%" alt="Page editor with server-rendered preview">
-  <img src="docs/images/source-add.png" width="49%" alt="Adding a PromQL source">
+  <img src="docs/images/sources.png" width="43%" alt="Sources list with a stale source">
+  <img src="docs/images/displays.png" width="55%" alt="A connected display with its health">
 </p>
 
 <p align="center">
-  <img src="docs/images/sources.png" width="49%" alt="Sources list with a stale source">
-  <img src="docs/images/displays.png" width="49%" alt="A connected display">
+  <img src="docs/images/source-add.png" width="25.5%" alt="Adding a PromQL source">
+  <img src="docs/images/settings.png" width="72%" alt="Settings, MQTT tab">
 </p>
-
-<p align="center"><img src="docs/images/settings.png" width="70%" alt="Settings, MQTT tab"></p>
 
 ---
 
