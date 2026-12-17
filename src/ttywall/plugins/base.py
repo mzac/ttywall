@@ -47,6 +47,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
+    "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
 }
 
 log = logging.getLogger(__name__)

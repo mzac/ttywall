@@ -36,6 +36,7 @@ adguard = "ttywall.plugins.adguard:AdGuardPlugin"
 pihole = "ttywall.plugins.pihole:PiholePlugin"
 netdata = "ttywall.plugins.netdata:NetdataPlugin"
 glances = "ttywall.plugins.glances:GlancesPlugin"
+speedtest = "ttywall.plugins.speedtest:SpeedtestPlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 
