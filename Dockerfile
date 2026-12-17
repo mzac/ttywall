@@ -8,7 +8,9 @@ ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
 COPY pyproject.toml ./
 COPY src ./src
-RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install .
+RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install . \
+ # Pillow (graphics pages, D26) must come as a wheel with FreeType; the server runs text-only without it.
+ && /opt/ttywall/bin/python -c "from PIL import features; assert features.check('freetype2')"
 
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 LABEL org.opencontainers.image.title="ttywall" \

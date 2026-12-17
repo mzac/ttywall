@@ -16,6 +16,7 @@ dependencies = [
     "jsonschema",
     "cryptography",
     "Jinja2",
+    "Pillow",  # graphics pages (D26); imported lazily, the server runs text-only without it
 ]
 
 [project.optional-dependencies]
@@ -50,7 +51,7 @@ adsb = "ttywall.plugins.adsb:AdsbPlugin"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ttywall = ["web/templates/*.html", "web/static/*"]
+ttywall = ["web/templates/*.html", "web/static/*", "render/fonts/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
