@@ -277,12 +277,12 @@ def _used(g):
 
 def test_big_number_styles_and_glyph_profiles():
     """thin = half-block segments (one pixel strokes), line/double = box drawing, solid = the chunky block font;
-    auto = thin where the font has half blocks, else solid (filled full blocks), else line (ASCII). The stock
+    auto = bold (thin shapes, strokes growing with the size) where the font has half blocks, else solid (filled full blocks), else line (ASCII). The stock
     console never gets a half block."""
     from ttywall.render.bignum import big_number, big_size, fit_scale
     from ttywall.render.term import ASCII_GLYPHS, LINUX_BLOCKS
     c, g = canvas(30, 6, LINUX_BLOCKS)
-    big_number(c, 0, 0, "10", 15, 2)  # auto -> thin
+    big_number(c, 0, 0, "10", 15, 2)  # auto -> bold
     assert _used(g) <= {"█", "▀", "▄"} and _used(g) & {"▀", "▄"}
     c, g = canvas(40, 6, LINUX)
     big_number(c, 0, 0, "10:58", 15, 1)  # auto -> solid filled blocks on the stock font (it has the full block)
@@ -425,3 +425,16 @@ def test_fit_best_falls_back_to_lines_when_solid_digits_do_not_fit():
     c, g = canvas(30, 3)
     big_number(c, 0, 0, "12:34", 15, k, style=st)
     assert _used(g) & LINES
+
+
+def test_big_digits_on_block_fonts_are_filled_not_outlines():
+    """linux-blocks / xterm: at a big size the strokes are several cells wide (a "1" is a thick bar, not one
+    stroke), while ``thin`` keeps one-pixel strokes."""
+    from ttywall.render.bignum import big_number, fit_scale
+    from ttywall.render.term import LINUX_BLOCKS
+    for style, widest in (("auto", 3), ("thin", 1)):
+        c, g = canvas(60, 12, LINUX_BLOCKS)
+        k = fit_scale("1", 60, 12, LINUX_BLOCKS.glyphs, style=style)
+        big_number(c, 0, 0, "1", 15, k, style=style)
+        mid = g.text_lines()[5]
+        assert mid.strip() == "█" * widest, (style, mid)

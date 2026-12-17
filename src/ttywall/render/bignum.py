@@ -1,17 +1,20 @@
 """Big numbers (``big_number``), reusable by any widget.
 
 The console cannot mix font sizes (docs/architecture.md 17.4), so a widget gets a bigger number by drawing it
-with characters. Digits are seven-segment shapes whose SIZE follows ``scale`` while the stroke stays thin, so a
-big clock looks drawn, not blocky. Styles:
+with characters. Digits are seven-segment shapes whose SIZE follows ``scale``; the stroke stays thin (``thin``,
+``line``) or grows with the size (``bold``, the default on fonts with half blocks, so a digit seen from across the
+room is a filled shape, not an outline). Styles:
 
 - ``thin`` (needs ``glyphs.half_blocks``: xterm, ``linux-blocks``): strokes one "pixel" thick, a pixel being one
   cell wide and half a row high (square on an 8x16 font), drawn with ▀ ▄ █; at ``scale`` k a digit is k+2 pixels
   wide and 2k+3 high.
+- ``bold`` (also needs half blocks): the ``thin`` shapes with strokes that grow with the size (about a quarter of
+  the digit width), so a big digit reads as a filled shape, not an outline, from across the room.
 - ``line``: box-drawing lines (``┌─┐ ├─┤ └─┘``; ``+-|`` in the ASCII set), one cell thick, a digit k+2 cells
   wide and k+2 rows high. Every console font has these glyphs.
 - ``double``: the same with double lines (``╔═╗ ╠═╣ ╚═╝``).
 - ``solid``: the original 3x5 pixel font scaled up as whole blocks (chunky).
-- ``auto`` (default): ``thin`` where half blocks exist, else ``solid`` where the font has the full block (the stock
+- ``auto`` (default): ``bold`` where half blocks exist, else ``solid`` where the font has the full block (the stock
   Linux console font), else ``line`` (7-bit ASCII).
 
 Only ``0-9 : . -`` and space are drawn; anything else is blank, so untrusted text never reaches the grid.
@@ -22,7 +25,7 @@ from __future__ import annotations
 from ttywall.render.cells import Canvas
 from ttywall.render.term import GlyphSet
 
-STYLES = ("auto", "thin", "line", "double", "solid")
+STYLES = ("auto", "bold", "thin", "line", "double", "solid")
 MAX_SCALE = 32
 
 # ---- segment shapes ----------------------------------------------------------------------------------------------
@@ -102,11 +105,11 @@ def _bitmap(text: str, pw: int, ph: int, t: int, gap: int) -> list[list[bool]]:
 def _style(style: str, glyphs: GlyphSet) -> str:
     if style == "auto" or style not in STYLES:
         if glyphs.half_blocks:
-            return "thin"
+            return "bold"
         # a stock console font has the full block (U+2588, measured on a Pi with Terminus Uni2) but no half blocks:
         # solid filled digits there; only the ASCII set, with no full block, keeps the line drawing
         return "solid" if glyphs.shades[-1] == "█" else "line"
-    if style == "thin" and not glyphs.half_blocks:
+    if style in ("thin", "bold") and not glyphs.half_blocks:
         return "line"  # no half blocks in this font: the nearest thin look
     return style
 
@@ -116,6 +119,9 @@ def _geometry(style: str, scale: int) -> tuple[int, int, int, int]:
     k = max(1, scale)
     if style == "thin":
         return k + 2, 2 * k + 3, 1 if k < 16 else 2, 1 if k < 3 else 2
+    if style == "bold":
+        t = max(1, (k + 3) // 4)
+        return k + 2, 2 * k + 3, t, 1 if k < 3 else max(2, t)
     return k + 2, k + 2, 1, 1
 
 
@@ -157,8 +163,9 @@ def big_size(text: str, glyphs: GlyphSet, scale: int = 1, style: str = "auto") -
         pw = len(_solid_pixels(text)[0])
         return (pw * k, (ROWS * k + 1) // 2) if glyphs.half_blocks else (pw * k * 2, ROWS * k)
     pw, ph, t, gap = _geometry(st, k)
-    w = len(_bitmap(text, pw, ph, t, gap)[0])
-    return (w, (ph + 1) // 2) if st == "thin" else (w, ph)
+    # the width of ``_bitmap`` without drawing it (fit_scale asks for every scale on every render)
+    w = sum(t if ch in ":." else max(1, pw // 2) if ch == " " else pw for ch in text) + gap * (len(text) - 1)
+    return (w, (ph + 1) // 2) if st in ("thin", "bold") else (w, ph)
 
 
 def fit_scale(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = MAX_SCALE, style: str = "auto") -> int:
@@ -241,7 +248,7 @@ def big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 
         return w, h
     pw, ph, t, gap = _geometry(st, k)
     px = _bitmap(text, pw, ph, t, gap)
-    if st == "thin":
+    if st in ("thin", "bold"):
         for cy in range(h):
             top_row, bot_row = px[2 * cy], (px[2 * cy + 1] if 2 * cy + 1 < ph else None)
             for cx in range(w):

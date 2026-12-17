@@ -58,14 +58,16 @@ def clock_facts(now: float, tz: str = "UTC", hour_format: str = "24h") -> dict[s
     }
 
 
-BIG_STYLES = ("auto", "thin", "line", "double", "solid")  # render.bignum.STYLES
+BIG_STYLES = ("auto", "bold", "thin", "line", "double", "solid")  # render.bignum.STYLES
 
 
 class ClockWidget:
     """Time, date and zone, centred. Options: ``seconds`` (bool, default true), ``date`` (bool, default true: date
     and zone lines when there is room), ``size`` (``auto`` | ``small`` | ``large``, default auto) and ``style``
-    (``auto`` | ``thin`` | ``line`` | ``double`` | ``solid``, default auto: thin segment digits where the font has
-    half blocks, box-drawing lines on a stock console font; ``solid`` is the chunky block font).
+    (``auto`` | ``bold`` | ``thin`` | ``line`` | ``double`` | ``solid``, default auto: filled segment digits whose
+    strokes grow with the size where the font has half blocks, the filled block font on a stock console font (it has
+    the full block), box-drawing lines when even that does not fit or in 7-bit ASCII; ``thin`` keeps one-pixel
+    strokes).
 
     ``auto`` draws big digits (``render.bignum``) at the largest size that fits the box, dropping the seconds
     (unless ``seconds`` is set explicitly) when that makes them at least twice as big or makes big digits fit at all,
