@@ -28,7 +28,7 @@ from typing import Any, Mapping
 from PIL import Image, ImageChops, ImageDraw
 
 from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
-                                   fmt_dist, fmt_speed, label_data, to_dist)
+                                   fmt_dist, fmt_speed, label_data, plain_data, to_dist)
 from ttywall.render.cells import sanitize
 from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
 from ttywall.render.gfx.scene import font
@@ -128,7 +128,8 @@ class RadarScene:
     def __init__(self, w: int = 1920, h: int = 1080, *, period: float = 10.0, range_km: float | None = None,
                  kind: str = "p7", fmt: str | None = "rgb565", clutter: bool = False, seed: int = 7, tail: float = 2.4,
                  bg: int = 40, dither: bool = True, label_scale: float = 1.0, fast_deg: float = 20.0,
-                 labels: bool = True, max_labels: int = 30, hide_ground: bool = False) -> None:
+                 labels: bool = True, max_labels: int = 30, hide_ground: bool = False,
+                 data: str = "plain", icon: str = "plane") -> None:
         if w < 64 or h < 64:
             raise ValueError("picture too small")
         self.size = (w, h)
@@ -140,6 +141,8 @@ class RadarScene:
         self.fast_deg = fast_deg
         self.bg = bg
         self.labels_on, self.max_labels, self.hide_ground = labels, max_labels, hide_ground
+        self.data_style = "atc" if data == "atc" else "plain"   # line 2: "4,475 ft ↑ 243 kt" or the ATC "044^24"
+        self.icon = "dot" if icon == "dot" else "plane"
         self.layout = lay = plan_layout(w, h)
         S, self.m, self.ox = lay.S, lay.m, lay.ox
         self.S = S
@@ -155,6 +158,7 @@ class RadarScene:
         c = self.canon
         self.cv = (lambda v: c[int(v)]) if c else (lambda v: int(v))   # noqa: E731
         self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
+        self.fold_lut = [self.cv(v) if v < RAMP else v for v in range(256)]
         self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
         self.dither_img = None
         if dither:
@@ -340,10 +344,13 @@ class RadarScene:
             for k, (px, py) in enumerate(pts[1:], 1):
                 d.ellipse((px - 1.5, py - 1.5, px + 1.5, py + 1.5), fill=cv(62 * 0.78 ** (k - 1) * dm))
                 obst.append((px - 4, py - 4, px + 4, py + 4))
-            d.ellipse((x - 1.6, y - 1.6, x + 1.6, y + 1.6), fill=cv(FLOOR * dm))
+            if self._plane_ok(tr.ac):
+                self._plane(d, x, y, tr.ac.track, cv(FLOOR * dm))
+            else:
+                d.ellipse((x - 1.6, y - 1.6, x + 1.6, y + 1.6), fill=cv(FLOOR * dm))
         for tr, x, y, pts, dm in blips:          # heading leaders and emergency rings
             a = tr.ac
-            if a.track >= 0 and a.gs >= 5 and not a.ground:
+            if a.track >= 0 and a.gs >= 5 and not a.ground and not self._plane_ok(a):
                 vx, vy = math.sin(math.radians(a.track)), -math.cos(math.radians(a.track))
                 ln = 12 + a.gs / 18
                 d.line((x + vx * 6, y + vy * 6, x + vx * ln, y + vy * ln), fill=cv(150 * dm))
@@ -354,7 +361,22 @@ class RadarScene:
         self.labels = []
         if self.labels_on:
             self._blocks(im, d, blips, obst)
-        self.fixed = im
+        # anti-aliased text lands between palette steps: fold the overlay onto the panel's colours (accents stay)
+        self.fixed = im.point(self.fold_lut)
+
+    # a small aircraft seen from above, nose up, in units of its half-length (right half; mirrored)
+    _PLANE_R = ((0.0, -1.0), (0.13, -0.78), (0.13, -0.28), (1.0, 0.16), (1.0, 0.32), (0.13, 0.12), (0.1, 0.62),
+                (0.42, 0.84), (0.42, 0.98), (0.0, 0.88))
+
+    def _plane_ok(self, a: Aircraft) -> bool:
+        return self.icon == "plane" and a.track >= 0 and not a.ground
+
+    def _plane(self, d: ImageDraw.ImageDraw, x: float, y: float, track: float, fill: int, grow: float = 1.0) -> None:
+        """The aircraft icon at (x, y), nose along the track (degrees from north, clockwise)."""
+        s = max(6.0, self.R / 52) * grow
+        c, sn = math.cos(math.radians(track)), math.sin(math.radians(track))
+        pts = list(self._PLANE_R) + [(-px, py) for px, py in reversed(self._PLANE_R[1:-1])]
+        d.polygon([(x + (px * c - py * sn) * s, y + (px * sn + py * c) * s) for px, py in pts], fill=fill)
 
     def _blocks(self, im: Image.Image, d: ImageDraw.ImageDraw, blips: list, obst: list) -> None:
         """Data blocks: emergencies first, then nearest first; a block keeps its slot until it really collides; line
@@ -372,7 +394,7 @@ class RadarScene:
                 continue
             a = tr.ac
             l1 = sanitize(a.callsign)
-            l2 = sanitize(f"{label_data(a, self.units)} {a.type}".strip())
+            l2 = sanitize(f"{label_data(a, self.units) if self.data_style == 'atc' else plain_data(a, self.units)} {a.type}".strip())
             w1, w2 = d.textlength(l1, font=f1), d.textlength(l2, font=f2)
 
             def box(lead: int, di: int, lines: int):
@@ -467,6 +489,11 @@ class RadarScene:
             if fr > 0.5:
                 rh = 3.4 + 2.2 * fr
                 d.ellipse((x - rh, y - rh, x + rh, y + rh), fill=cv(v * 0.45))
+            if self._plane_ok(tr.ac):
+                if fr > 0.5:
+                    self._plane(d, x, y, tr.ac.track, cv(v * 0.45), grow=1.0 + 0.5 * fr)
+                self._plane(d, x, y, tr.ac.track, cv(v))
+                continue
             rr = 2.0 + 1.5 * fr
             d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=cv(v))
         bx, by = self._xy(a * 360, R)                        # the trace: three lines, centre brightest

@@ -245,6 +245,17 @@ def label_data(a: Aircraft, units: str) -> str:
     return f"{alt}{climb_mark(a.vs)}{spd}"
 
 
+def plain_data(a: Aircraft, units: str) -> str:
+    """The second line of a data block for people who do not read ATC blocks: "4,475 ft ↑ 243 kt", "FL380 452 kt",
+    "GND 12 kt" (metric: "1,364 m ↓ 450 km/h"). The arrow shows a climb or descent over 250 ft/min."""
+    alt = fmt_alt(a.alt, units)
+    if alt.isdigit():
+        alt = f"{int(alt):,} {'ft' if aviation(units) else 'm'}"
+    arrow = "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else ""
+    spd = "" if a.gs < 0 else f"{fmt_speed(a.gs, units)} {'kt' if aviation(units) else 'km/h'}"
+    return " ".join(x for x in (alt if alt != "-" else "", arrow, spd) if x)
+
+
 def aircraft_fg(a: Aircraft) -> int:
     if a.emergency:
         return C_RED

@@ -603,6 +603,7 @@ class ViewerRegistry:
         opts: dict[str, Any] = {"kind": g.get("phosphor", "p7"), "clutter": bool(g.get("clutter", False)),
                                 "labels": bool(g.get("labels", True)), "hide_ground": not g.get("ground", True),
                                 "period": float(g.get("period", 10.0)),
+                                "data": g.get("data", "plain"), "icon": g.get("icon", "plane"),
                                 "range_km": None if rng == "auto" else float(rng)}
         return src, opts
 

@@ -264,7 +264,9 @@ pages:
 Options of `graphics`: `scene` (`radar`), `source` (the adsb source id; default the first `adsb` source), `period`
 (seconds per sweep, 5 to 12; default 10), `range` (`auto` or kilometres), `phosphor` (`p7`, `green`, `amber`),
 `clutter` (faint ground clutter, default off), `labels` (default on), `ground` (show aircraft on the ground, default
-on). Emergency squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
+on), `icon` (`plane`: a small aircraft pointing along its track, the default; `dot`: a dot with a heading line) and
+`data` (second line of a label: `plain`, e.g. `11,000 ft ↑ 320 kt A320` or `FL350 ↓ 450 kt`, the default; `atc`: the
+compact controller's block `110^32`, altitude in hundreds, climb mark, speed in tens). Emergency squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
 sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
 (docs/display-device.md, "Graphics mode").
 

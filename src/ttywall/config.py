@@ -368,6 +368,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "clutter": {"type": "boolean"},
                             "labels": {"type": "boolean"},
                             "ground": {"type": "boolean"},
+                            "data": {"enum": ["plain", "atc"]},
+                            "icon": {"enum": ["plane", "dot"]},
                         },
                         "required": ["scene"],
                     },
