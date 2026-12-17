@@ -37,18 +37,27 @@
     return at;
   }
 
-  function steal(at, mins, i, d) {
+  function shrunk(a, b, d, mn) {
+    b = b.slice();
+    if (d === 'right' && b[0] >= a[0]) { var nx = a[0] + a[2]; b[2] = b[0] + b[2] - nx; b[0] = nx; }
+    else if (d === 'left' && b[0] + b[2] <= a[0] + a[2]) b[2] = a[0] - b[0];
+    else if (d === 'down' && b[1] >= a[1]) { var ny = a[1] + a[3]; b[3] = b[1] + b[3] - ny; b[1] = ny; }
+    else if (d === 'up' && b[1] + b[3] <= a[1] + a[3]) b[3] = a[1] - b[1];
+    else return null;
+    if (b[2] < Math.max(1, mn[0]) || b[3] < Math.max(1, mn[1])) return null;
+    return b;
+  }
+
+  // each box in the way gives up space in the first direction of dirs that works for it (a corner drag has two)
+  function steal(at, mins, i, dirs) {
     at = copy(at);
     var a = at[i];
     for (var j = 0; j < at.length; j++) {
-      var b = at[j];
-      if (j === i || !overlaps(a, b)) continue;
-      if (d === 'right' && b[0] >= a[0]) { var nx = a[0] + a[2]; b[2] = b[0] + b[2] - nx; b[0] = nx; }
-      else if (d === 'left' && b[0] + b[2] <= a[0] + a[2]) b[2] = a[0] - b[0];
-      else if (d === 'down' && b[1] >= a[1]) { var ny = a[1] + a[3]; b[3] = b[1] + b[3] - ny; b[1] = ny; }
-      else if (d === 'up' && b[1] + b[3] <= a[1] + a[3]) b[3] = a[1] - b[1];
-      else return null;
-      if (b[2] < Math.max(1, mins[j][0]) || b[3] < Math.max(1, mins[j][1])) return null;
+      if (j === i || !overlaps(a, at[j])) continue;
+      var got = null;
+      for (var k = 0; k < dirs.length && !got; k++) got = shrunk(a, at[j], dirs[k], mins[j]);
+      if (!got) return null;
+      at[j] = got;
     }
     return at;
   }
@@ -109,7 +118,8 @@
     function fin(got) { return gravity ? compact(got) : got; }
     var got, k;
     for (k = 0; k < pre.length; k++) if ((got = resolve(base, i, pre[k], gc, gr, move))) return fin(got);
-    for (k = 0; k < steals.length; k++) if ((got = steal(base, mins, i, steals[k]))) return fin(got);
+    for (k = 0; k < steals.length; k++) if ((got = steal(base, mins, i, [steals[k]]))) return fin(got);
+    if (steals.length > 1 && (got = steal(base, mins, i, steals))) return fin(got);
     for (k = 0; k < rest.length; k++) if ((got = resolve(base, i, rest[k], gc, gr, move))) return fin(got);
     if (move && !forced && (got = swapBoxes(at, i, a, gc, gr))) return fin(got);
     return null;

@@ -436,27 +436,42 @@ def _resolve(at: list[list[int]], i: int, d: str, gc: int, gr: int, swap: bool =
     return at
 
 
-def _steal(at: list[list[int]], mins: list[list[int]], i: int, d: str) -> list[list[int]] | None:
+def _shrunk(a: list[int], b: list[int], d: str, mn: list[int]) -> list[int] | None:
+    """Box ``b`` with the side facing the grown box ``a`` moved out of its way (its far edge stays); None when ``b`` is
+    not on that side of ``a`` or would get smaller than ``mn``."""
+    b = list(b)
+    if d == "right" and b[0] >= a[0]:
+        nx = a[0] + a[2]
+        b[2], b[0] = b[0] + b[2] - nx, nx
+    elif d == "left" and b[0] + b[2] <= a[0] + a[2]:
+        b[2] = a[0] - b[0]
+    elif d == "down" and b[1] >= a[1]:
+        ny = a[1] + a[3]
+        b[3], b[1] = b[1] + b[3] - ny, ny
+    elif d == "up" and b[1] + b[3] <= a[1] + a[3]:
+        b[3] = a[1] - b[1]
+    else:
+        return None
+    if b[2] < max(1, mn[0]) or b[3] < max(1, mn[1]):
+        return None
+    return b
+
+
+def _steal(at: list[list[int]], mins: list[list[int]], i: int, dirs: list[str]) -> list[list[int]] | None:
     """A resize on a full page: the boxes the grown box ``i`` runs into give up space on the side facing it (their far
-    edge stays) down to their minimum size, instead of being pushed. None when one would get smaller than that."""
+    edge stays) down to their minimum size, instead of being pushed. Each box gives way in the first direction of
+    ``dirs`` that works for it (a corner drag has two). None when one would get smaller than its minimum."""
     at = [list(a) for a in at]
     a = at[i]
     for j, b in enumerate(at):
         if j == i or not _overlap(a, b):
             continue
-        if d == "right" and b[0] >= a[0]:
-            nx = a[0] + a[2]
-            b[2], b[0] = b[0] + b[2] - nx, nx
-        elif d == "left" and b[0] + b[2] <= a[0] + a[2]:
-            b[2] = a[0] - b[0]
-        elif d == "down" and b[1] >= a[1]:
-            ny = a[1] + a[3]
-            b[3], b[1] = b[1] + b[3] - ny, ny
-        elif d == "up" and b[1] + b[3] <= a[1] + a[3]:
-            b[3] = a[1] - b[1]
+        for d in dirs:
+            got = _shrunk(a, b, d, mins[j])
+            if got is not None:
+                at[j] = got
+                break
         else:
-            return None
-        if b[2] < max(1, mins[j][0]) or b[3] < max(1, mins[j][1]):
             return None
     return at
 
@@ -524,8 +539,8 @@ def solve(at: list[list[int]], mins: list[list[int]], i: int, a: list[int], gc: 
         got = _resolve(base, i, d, gc, gr, swap=move)
         if got is not None:
             return compact(got) if gravity else got
-    for d in steals:
-        got = _steal(base, mins, i, d)
+    for ds in [[d] for d in steals] + ([steals] if len(steals) > 1 else []):
+        got = _steal(base, mins, i, ds)
         if got is not None:
             return compact(got) if gravity else got
     for d in rest:

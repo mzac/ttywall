@@ -342,11 +342,13 @@ def test_push_buttons_undo_and_arrange_choices_phone(base):
             assert got[0] == [0, 2, 6, 4] and got[1][1] >= 6 and overlap_free(got), got
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES)[0] == [0, 1, 6, 4]
-            # a push that would leave the grid is refused as a whole
+            # a move that would leave the grid is refused as a whole; on a full page one step down trades places
             set_boxes(pg, [[0, 0, 12, 4], [0, 4, 12, 8]])
             pg.locator("#pe-overlay .pe-b").nth(0).focus()
-            pg.keyboard.press("ArrowDown")
+            pg.keyboard.press("ArrowLeft")
             assert pg.evaluate(BOXES) == [[0, 0, 12, 4], [0, 4, 12, 8]] and "cannot" in pg.inner_text("#pe-status")
+            pg.keyboard.press("ArrowDown")
+            assert pg.evaluate(BOXES) == [[0, 8, 12, 4], [0, 0, 12, 8]] and "moved" in pg.inner_text("#pe-status")
             # the three Auto-arrange choices
             for mode, word in (("keep", "fill the page"), ("natural", "prefers"), ("fill", "grown")):
                 pg.select_option("#pe-sizes", mode)

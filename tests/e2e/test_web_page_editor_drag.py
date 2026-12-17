@@ -116,6 +116,25 @@ def test_a_full_page_resizes_by_taking_space_from_the_neighbour(desk):
     assert all(overlap_free(t) for t in tr)
 
 
+def test_a_full_page_corner_resize_and_an_arrow_key_trade(desk):
+    pg = desk
+    cw, ch = cell_px(pg)
+    pg.locator("#pe-overlay .pe-b").nth(4).click()
+    hb = pg.locator("#pe-overlay .pe-b.sel .pe-h[data-z=se]").bounding_box()
+    drag(pg, hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2, cw * 1.1, ch * 1.1)
+    settle(pg)
+    got = pg.evaluate(BOXES)  # the corner takes a column from the east box and a row from the south box
+    assert got[4] == [4, 4, 5, 5] and got[5] == [9, 4, 3, 4] and got[7] == [4, 9, 4, 3] and overlap_free(got), got
+    pg.keyboard.press("Control+z")
+    assert pg.evaluate(BOXES) == TILED
+    # one cell to the right has no room on a full page: the arrow key trades places with the neighbour instead
+    pg.locator("#pe-overlay .pe-b").nth(4).focus()
+    pg.keyboard.press("ArrowRight")
+    settle(pg)
+    got = pg.evaluate(BOXES)
+    assert got[4] == [8, 4, 4, 4] and got[5] == [4, 4, 4, 4] and overlap_free(got), got
+
+
 def test_esc_cancels_a_drag_and_a_drag_that_changes_nothing_leaves_no_undo_step(desk):
     pg = desk
     cw, ch = cell_px(pg)

@@ -1129,17 +1129,24 @@
       var a = candOf(P.zone, P.start, t[0], t[1]), got = sameAt(a, P.start) ? P.base.map(function (x) { return x.slice(); }) : solveAt(P.base, P.i, a, P.edge);
       return (P.cache[key] = got ? { res: got, cand: a } : null);
     }
-    // the nearest feasible layout to the pointer: the clamped target, else one cell at a time back towards the last one that worked
-    function nearest(P, dx, dy) {
-      var t = clampD(P.zone, P.start, P.mc, dx, dy), want = t.slice(), got = tryD(P, t);
-      while (!got) {
-        var ex = P.last[0] - t[0], ey = P.last[1] - t[1];
-        if (!ex && !ey) { got = tryD(P, t); break; }
-        if (Math.abs(ex) >= Math.abs(ey)) t[0] += ex > 0 ? 1 : -1; else t[1] += ey > 0 ? 1 : -1;
-        got = tryD(P, t);
+    // the nearest feasible layout to the pointer: the clamped target, else the closest one (in pixels) between the start
+    // and the target; the start itself always works, so there is always an answer and it does not depend on the path
+    function nearest(P, dx, dy, cp) {
+      var want = clampD(P.zone, P.start, P.mc, dx, dy), key = want.join(','), got = tryD(P, want);
+      if (got) { got.blocked = false; return got; }
+      if (key in P.near) got = P.near[key];
+      else {
+        var list = [], sx = want[0] < 0 ? -1 : 1, sy = want[1] < 0 ? -1 : 1, x, y;
+        for (x = 0; x <= Math.abs(want[0]); x++) for (y = 0; y <= Math.abs(want[1]); y++) {
+          var ex = (Math.abs(want[0]) - x) * cp.w, ey = (Math.abs(want[1]) - y) * cp.h;
+          list.push([ex * ex + ey * ey, x * sx, y * sy]);
+        }
+        list.sort(function (p, q) { return p[0] - q[0]; });
+        for (x = 1; x < list.length && !got; x++) got = tryD(P, [list[x][1], list[x][2]]);
+        P.near[key] = got;
       }
-      if (!got) return null;
-      P.last = t; got.blocked = t[0] !== want[0] || t[1] !== want[1]; return got;
+      if (got) got.blocked = true;
+      return got;
     }
     function phEl() {
       var ph = $('pe-ph');
@@ -1155,7 +1162,7 @@
       var rc = d.getBoundingClientRect(), z = ev.target.dataset && ev.target.dataset.z ? ev.target.dataset.z : (touch ? 'move' : zoneOf(ev, rc));
       var g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r), base = allAt(), ov = $('pe-overlay');
       pdrag = { i: i, id: ev.pointerId, zone: z, edge: z === 'move' ? '' : z, x: ev.clientX, y: ev.clientY, start: pbox[i].at.slice(), base: base, mc: mc,
-        cache: {}, last: [0, 0], cand: pbox[i].at.slice(), blocked: false, d: d,
+        cache: {}, near: {}, hint: false, cand: pbox[i].at.slice(), blocked: false, d: d,
         px: { l: d.offsetLeft, t: d.offsetTop, w: d.offsetWidth, h: d.offsetHeight, W: ov.clientWidth, H: ov.clientHeight } };
       try { d.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events */ }
       $('pe-stage').classList.add('dragging');
@@ -1182,13 +1189,17 @@
       if (ev.pointerType === 'mouse' && ev.buttons === 0) return endDrag(true);  // the button went up where we could not see it
       var cp = cellPx(), dxp = ev.clientX - P.x, dyp = ev.clientY - P.y;
       liftTo(P, dxp, dyp);
-      var got = nearest(P, Math.round(dxp / cp.w), Math.round(dyp / cp.h));
+      var got = nearest(P, Math.round(dxp / cp.w), Math.round(dyp / cp.h), cp);
       if (!got) return;
       P.cand = got.cand;
       if (got.blocked !== P.blocked) {
         P.blocked = got.blocked; phEl().classList.toggle('blocked', got.blocked); $('pe-stage').classList.toggle('blocked', got.blocked);
         if (got.blocked) say('no room there: the box stays where it fits');
       }
+      // gravity takes the box straight back: say so once, or the drag looks dead
+      var back = !got.blocked && !keepPlace() && !sameAt(got.cand, P.start) && got.res.join('|') === P.base.join('|');
+      if (back && !P.hint) say('box ' + boxName(i) + ' floats back up: gravity is on (tick "Keep boxes where they are" to place it freely)');
+      P.hint = back;
       if (got.res.join('|') !== allAt().join('|')) setAll(got.res, true);
       place(phEl(), pbox[i].at);
     }
@@ -1214,8 +1225,16 @@
     function nudge(i, d, resize, step) {
       if (pageLocked || i < 0 || !pbox[i]) return false;
       var base = allAt(), g = gridNow(), mc = minCells(pbox[i].widget, g.c, g.r), edge = resize ? (d[0] ? 'e' : 's') : '', floated = false;
-      for (var s = step; s >= 1; s--) {   // the biggest step that fits: a Shift move stops at the wall instead of failing
+      // the biggest step that fits (a Shift move stops at the wall instead of failing); a move that finds no room then
+      // tries further out, which on a full page is the trade with the neighbour
+      var steps = [], s, seen = {};
+      for (s = step; s >= 1; s--) steps.push(s);
+      if (!resize) for (s = step + 1; s <= Math.max(g.c, g.r); s++) steps.push(s);
+      for (var n = 0; n < steps.length; n++) {
+        s = steps[n];
         var t = clampD(resize ? edge : 'move', base[i], mc, d[0] * s, d[1] * s);
+        if (seen[t.join(',')]) continue;
+        seen[t.join(',')] = true;
         if (!t[0] && !t[1]) continue;
         var a = candOf(resize ? edge : 'move', base[i], t[0], t[1]), got = solveAt(base, i, a, edge);
         if (got && got.join('|') === base.join('|')) { floated = true; continue; }  // gravity floats it straight back

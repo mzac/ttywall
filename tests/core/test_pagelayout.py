@@ -250,6 +250,15 @@ def test_full_page_resize_takes_space_from_the_neighbour_on_that_edge():
     assert got[1] == [4, 0, 4, 3] and no_overlap(d, got)
 
 
+def test_full_page_corner_resize_takes_space_on_both_edges():
+    d = grid3()
+    got = PL.push(d, 4, [4, 4, 5, 5], gravity=False, edge="se")  # centre grows by its south-east corner
+    assert got[4] == [4, 4, 5, 5] and got[5] == [9, 4, 3, 4] and got[7] == [4, 9, 4, 3] and no_overlap(d, got)
+    assert got[8][2] * got[8][3] == 12  # the corner box gave up one column or one row
+    got = PL.push(d, 4, [3, 3, 5, 5], gravity=False, edge="nw")
+    assert got[4] == [3, 3, 5, 5] and got[1] == [4, 0, 4, 3] and got[3] == [0, 4, 3, 4] and no_overlap(d, got)
+
+
 def test_full_page_resize_stops_at_the_neighbours_minimum():
     d = grid3("problems")
     mw = PL.min_size("problems", 12, 12)[0]
