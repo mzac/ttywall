@@ -96,6 +96,16 @@ async def test_failed_last_run_is_info_and_not_counted_as_slow(st):
     assert by_key(await poll(st, **SUB))["last_run"].severity is Severity.OK  # cleared
 
 
+async def test_a_run_still_going_is_not_judged(st):
+    st.results = [result(n) for n in range(1, 4)] + [result(4, status="failed", down_mbps=0, up_mbps=0)]
+    st.results.append({**result(5), "status": "running", "download": None, "upload": None, "download_bits": None,
+                       "upload_bits": None, "ping": None})
+    snap = await poll(st, **SUB)
+    k = by_key(snap)
+    assert k["last_run"].severity is Severity.INFO  # the latest finished run failed; the running one does not hide it
+    assert snap.facts["down"] == 940.0 and snap.facts["last_failed"] is True and snap.facts["runs"] == 5
+
+
 async def test_legacy_bytes_only_fields_and_no_results(st):
     r = result(1)
     del r["download_bits"], r["upload_bits"]

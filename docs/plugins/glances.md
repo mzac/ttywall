@@ -8,8 +8,8 @@ careful, warning or critical). One source per host. It polls `GET /api/4/quicklo
 
 None: start Glances in web server mode (`glances -w`, port 61208) on the host. If you protect it with `--password`,
 Glances has a single user (`glances` by default) and no read-only role: enter that name as `username` and the
-password as the `password` secret (sent as HTTP Basic authentication). Leave `username` empty for an open server. Use
-`ca_file` or `fingerprint` for an internal certificate authority. For Glances 3.x choose API version 3.
+password as the `password` secret (sent as HTTP Basic authentication). Leave `username` empty for an open server (with a password set and no `username`, the plugin uses `glances`). Use
+`ca_file` or `fingerprint` for an internal certificate authority. For Glances 3.x choose API version 3 (its alerts come as lists; the plugin reads both forms).
 
 ## Options
 
@@ -17,7 +17,7 @@ password as the `password` secret (sent as HTTP Basic authentication). Leave `us
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `url` * | string (uri) |  | **Glances URL.** Base URL of the Glances web server, e.g. http://node1.example.net:61208 (the plugin adds /api/4) |
-| `username` | string |  | **User name.** Leave empty when Glances runs without a password (its default user is 'glances') |
+| `username` | string |  | **User name.** Only when Glances was started with --password; empty with a password set means its default user 'glances' |
 | `api_version` | `4` / `3` | `"4"` | **API version.** 4 for Glances 4.x (/api/4), 3 for Glances 3.x (/api/3) *Advanced.* |
 | `ignore` | list of text |  | **Ignored alert types.** One per line, Glances alert types (CPU_USER, MEM, LOAD...) that are never a problem *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What Glances' alert level means here *Advanced.* |

@@ -104,7 +104,8 @@ class SpeedtestPlugin(Plugin):
         for r in data:
             if not isinstance(r, dict):
                 raise ValueError("result object expected")
-            failed = str(r.get("status", "completed")).lower() in ("failed", "error")
+            status = str(r.get("status") or "completed").lower()
+            failed = status in ("failed", "error")
             down = _mbps(r.get("download_bits") if r.get("download_bits") is not None else
                          (r["download"] * 8 if isinstance(r.get("download"), (int, float)) else r.get("download")))
             up = _mbps(r.get("upload_bits") if r.get("upload_bits") is not None else
@@ -112,9 +113,10 @@ class SpeedtestPlugin(Plugin):
             ping = r.get("ping")
             if ping is not None and (isinstance(ping, bool) or not isinstance(ping, (int, float))):
                 raise ValueError("number expected")
-            rows.append({"at": _when(r.get("created_at")), "failed": failed, "down": down, "up": up, "ping": ping})
+            rows.append({"at": _when(r.get("created_at")), "failed": failed, "done": failed or status == "completed", "down": down, "up": up, "ping": ping})
         rows.sort(key=lambda x: -x["at"])  # newest first
-        good = [x for x in rows if not x["failed"] and x["down"] is not None]
+        good = [x for x in rows if x["done"] and not x["failed"] and x["down"] is not None]
+        done = [x for x in rows if x["done"]]  # a run still going (started, running...) or skipped is not judged
         want = int(ctx.config.get("runs", 3))
         share = float(ctx.config.get("min_share", 70)) / 100.0
         items: list[Item] = []
@@ -123,8 +125,9 @@ class SpeedtestPlugin(Plugin):
                                  "history_ping": [round(float(x["ping"] or 0), 1) for x in reversed(good)]}
         sub = {"download": ctx.config.get("subscribed_download"), "upload": ctx.config.get("subscribed_upload")}
         facts["subscribed_down"], facts["subscribed_up"] = sub["download"], sub["upload"]
-        if rows:
-            last = rows[0]
+        facts["min_share"] = share
+        if done:
+            last = done[0]
             facts.update(last_at=last["at"], last_failed=last["failed"])
         if good:
             cur = good[0]
@@ -142,10 +145,10 @@ class SpeedtestPlugin(Plugin):
                 v = good[0][key] if good else None
                 items.append(Item(label, label, Severity.OK, "-" if v is None else f"{v:.0f} Mbit/s",
                                   labels={"kind": "speed", "direction": label}))
-        if rows and rows[0]["failed"]:
+        if done and done[0]["failed"]:
             items.append(Item("last_run", "last run", Severity.parse(sev["failed"]), "the last speed test failed",
-                              since=rows[0]["at"], labels={"kind": "run"}))
-        elif rows:
+                              since=done[0]["at"], labels={"kind": "run"}))
+        elif done:
             items.append(Item("last_run", "last run", Severity.OK, "completed", labels={"kind": "run"}))
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -178,10 +181,11 @@ class SummaryWidget:
             notice(canvas, view, "no results" if view.items else "no data")
             return
         age = fmt_age(view.now - f["good_at"]) + " ago"
-        tiles = [Tile("download", f"{f['down']:g} Mbit/s", _fg(f["down"], f.get("subscribed_down")),
+        share = float(f.get("min_share") or 0.7)
+        tiles = [Tile("download", f"{f['down']:g} Mbit/s", _fg(f["down"], f.get("subscribed_down"), share),
                       f"of {f['subscribed_down']:g}" if f.get("subscribed_down") else age)]
         if f.get("up") is not None:
-            tiles.append(Tile("upload", f"{f['up']:g} Mbit/s", _fg(f["up"], f.get("subscribed_up")),
+            tiles.append(Tile("upload", f"{f['up']:g} Mbit/s", _fg(f["up"], f.get("subscribed_up"), share),
                               f"of {f['subscribed_up']:g}" if f.get("subscribed_up") else age))
         if f.get("ping") is not None:
             tiles.append(Tile("ping", f"{f['ping']:g} ms", C_WHITE, age))

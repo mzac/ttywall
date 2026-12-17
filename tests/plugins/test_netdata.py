@@ -77,6 +77,25 @@ async def test_silenced_is_acknowledged_and_ignore_list_and_severity_map(nd):
     assert "alarm/node1/c.d" not in k and snap.facts["silenced"] == 1
 
 
+async def test_flags_given_as_strings(nd):
+    nd.hosts["node1"]["a.b"] = {**alarm("ram", "a.b", "CRITICAL"), "silenced": "true"}
+    nd.hosts["node1"]["c.d"] = {**alarm("disk", "c.d", "WARNING"), "silenced": "false", "disabled": "false"}
+    nd.hosts["node1"]["e.f"] = {**alarm("off", "e.f", "WARNING"), "disabled": "true"}
+    nd.hosts["node1"]["g.h"] = {**alarm("gone", "g.h", "WARNING"), "active": "false"}
+    k = by_key(await poll(nd))
+    assert k["alarm/node1/a.b"].upstream_ack and not k["alarm/node1/c.d"].upstream_ack
+    assert "alarm/node1/e.f" not in k and "alarm/node1/g.h" not in k
+
+
+async def test_test_method_without_mirrored_hosts(nd):
+    nd.hosts = {}
+    h = Harness(NetdataPlugin(), {"url": nd.url})
+    try:
+        assert await h.plugin.test(h.ctx) == "connected; Netdata v1.99.0-synthetic on ?"
+    finally:
+        await h.sessions.close()
+
+
 async def test_parent_with_child_hosts(nd):
     nd.hosts["node2"] = {"a.b": alarm("ram", "a.b", "WARNING")}
     snap = await poll(nd, hosts=["node1", "node2"])

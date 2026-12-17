@@ -19,6 +19,13 @@ SEV_CHOICES = ["ok", "info", "warn", "crit"]
 _HOST_OK = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
+def _flag(v: Any) -> bool:
+    """Netdata's ``active``/``disabled``/``silenced``: JSON booleans, in some versions the strings "true"/"false"."""
+    if isinstance(v, str):
+        return v.strip().lower() == "true"
+    return bool(v)
+
+
 class NetdataPlugin(Plugin):
     api = 1
     name = "netdata"
@@ -96,13 +103,14 @@ class NetdataPlugin(Plugin):
             crit = warn = silenced = 0
             for key, a in alarms.items():
                 status = str(a.get("status", "")).upper()
-                if status not in ("CRITICAL", "WARNING") or a.get("disabled") or a.get("active") is False:
+                if status not in ("CRITICAL", "WARNING") or _flag(a.get("disabled")) or (
+                        "active" in a and not _flag(a.get("active"))):
                     continue
                 name = str(a.get("name") or key)
                 if name.lower() in ignore:
                     continue
                 is_crit = status == "CRITICAL"
-                quiet = bool(a.get("silenced"))  # muted in Netdata itself: counts as acknowledged
+                quiet = _flag(a.get("silenced"))  # muted in Netdata itself: counts as acknowledged
                 crit += is_crit
                 warn += not is_crit
                 silenced += quiet
@@ -125,7 +133,9 @@ class NetdataPlugin(Plugin):
 
     async def test(self, ctx: Context) -> str:
         body = await self._get(ctx, "/api/v1/info")
-        return f"connected; Netdata {body.get('version', '?')} on {str(body.get('mirrored_hosts', ['?'])[0])[:40]}"
+        hosts = body.get("mirrored_hosts")
+        host = str(hosts[0]) if isinstance(hosts, list) and hosts else "?"
+        return f"connected; Netdata {str(body.get('version', '?'))[:20]} on {host[:40]}"
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------

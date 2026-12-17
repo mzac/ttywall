@@ -126,7 +126,23 @@ async def test_malformed_answer_raises_nothing_invented(gl):
 
 async def test_api_version_3_option(gl):
     with pytest.raises(ConnectionError, match="404"):
-        await poll(gl, api_version="3")  # the fake only serves /api/4
+        await poll(gl, api_version="3")  # a Glances 4 server has no /api/3
+    gl.version = "3"  # Glances 3.x: /api/3, alerts are lists
+    gl.alerts = [alert("MEM", "CRITICAL"), alert("LOAD", "WARNING", end=1_799_999_000)]
+    snap = await poll(gl, api_version="3")
+    k = by_key(snap)
+    assert k["alert/MEM"].severity is Severity.CRIT and k["alert/MEM"].detail == "critical, avg 88, max 95"
+    assert "alert/LOAD" not in k and snap.facts["alerts"] == 1  # ended
+
+
+async def test_password_without_user_name_uses_the_default_user(gl):
+    gl.user = "glances"
+    h = Harness(GlancesPlugin(), {"url": gl.url}, {"password": PW})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert snap.facts["host"] == "node1"
 
 
 async def test_only_reads_and_secret_never_leaks(gl, caplog):

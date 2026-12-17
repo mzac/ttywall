@@ -28,6 +28,18 @@ def _num(v: Any) -> float | None:
     return float(v)
 
 
+# Glances 3.x answers /api/3/alert with a list of lists in this order (glances/events.py); 4.x with objects.
+_V3_FIELDS = ("begin", "end", "state", "type", "max", "avg", "min", "sum", "count")
+
+
+def _alert(a: Any) -> dict[str, Any]:
+    if isinstance(a, dict):
+        return a
+    if isinstance(a, list) and len(a) >= 4:
+        return dict(zip(_V3_FIELDS, a))
+    raise ValueError("alert object expected")
+
+
 class GlancesPlugin(Plugin):
     api = 1
     name = "glances"
@@ -44,7 +56,7 @@ class GlancesPlugin(Plugin):
                                    "(the plugin adds /api/4)",
                     "x-ttywall": {"order": 1}},
             "username": {"type": "string", "title": "User name",
-                         "description": "Leave empty when Glances runs without a password (its default user is 'glances')",
+                         "description": "Only when Glances was started with --password; empty with a password set means its default user 'glances'",
                          "x-ttywall": {"order": 2}},
             "api_version": {"enum": ["4", "3"], "default": "4", "title": "API version",
                             "description": "4 for Glances 4.x (/api/4), 3 for Glances 3.x (/api/3)",
@@ -63,6 +75,9 @@ class GlancesPlugin(Plugin):
     async def _get(self, ctx: Context, path: str) -> Any:
         headers = {"Accept": "application/json"}
         user = str(ctx.config.get("username") or "")
+        pw = ctx.secret("password")
+        if pw and not user:
+            user = "glances"  # Glances' default user name
         if user:
             pw = ctx.secret("password", required=True) or ""
             headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
@@ -101,9 +116,8 @@ class GlancesPlugin(Plugin):
                                  "cores": len(quick["percpu"]) if isinstance(quick.get("percpu"), list) else None,
                                  "os": str(system.get("hr_name") or system.get("os_name") or "")[:40]}
         active: dict[str, dict[str, Any]] = {}
-        for a in alerts:
-            if not isinstance(a, dict):
-                raise ValueError("alert object expected")
+        for raw in alerts:
+            a = _alert(raw)
             end = a.get("end")
             if isinstance(end, (int, float)) and end > 0:
                 continue  # ended

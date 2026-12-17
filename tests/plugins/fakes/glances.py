@@ -25,6 +25,7 @@ class FakeGlances(FakeBase):
         self.system: dict[str, Any] = {"hostname": "node1", "os_name": "Linux", "hr_name": "Debian 13"}
         self.raw: str | None = None
         self.status_override: int | None = None
+        self.version = "4"  # "3": serves /api/3 and alerts as Glances 3.x lists
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if self.user is not None:
@@ -35,7 +36,12 @@ class FakeGlances(FakeBase):
             return web.Response(status=self.status_override)
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
-        table = {"/api/4/quicklook": self.quicklook, "/api/4/alert": self.alerts, "/api/4/system": self.system}
+        alerts: list[Any] = self.alerts
+        if self.version == "3":
+            alerts = [[a["begin"], a["end"], a["state"], a["type"], a["max"], a["avg"], a["min"], a["sum"], a["count"],
+                       a["top"], a["desc"], "cpu_percent"] for a in self.alerts]
+        v = self.version
+        table = {f"/api/{v}/quicklook": self.quicklook, f"/api/{v}/alert": alerts, f"/api/{v}/system": self.system}
         if request.path in table:
             return web.json_response(table[request.path])
         return web.json_response({"error": "not found"}, status=404)
