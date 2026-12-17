@@ -1,4 +1,5 @@
 {{- $secrets := .Values.secrets }}
+{{- $hasConfig := or .Values.existingConfigMap .Values.config }}
 {{- /* the SSH pty viewer is optional: its host key Secret is mounted only when given */}}
 {{- $hostKeySecret := .Values.sshHostKey.existingSecret }}
 apiVersion: apps/v1
@@ -16,13 +17,15 @@ spec:
       {{- include "ttywall.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      {{- if or (and (not .Values.existingConfigMap) .Values.config) .Values.podAnnotations }}
       annotations:
-        {{- if not .Values.existingConfigMap }}
+        {{- if and (not .Values.existingConfigMap) .Values.config }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+      {{- end }}
       labels:
         {{- include "ttywall.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
@@ -49,7 +52,6 @@ spec:
         - name: ttywall
           image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["python", "-m", "ttywall", "--config", "/config/ttywall.yaml"]
           ports:
             - {name: http, containerPort: 8080, protocol: TCP}
             - {name: https, containerPort: 8443, protocol: TCP}
@@ -66,10 +68,26 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
-          {{- with .Values.extraEnv }}
           env:
+            - name: TTYWALL_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "secretKey.existingSecret is required: kubectl create secret generic ttywall-key --from-literal=key=\"$(openssl rand -base64 32)\"" .Values.secretKey.existingSecret }}
+                  key: {{ .Values.secretKey.key }}
+            - name: TTYWALL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "adminPasswordSecret.existingSecret is required: kubectl create secret generic ttywall-admin --from-literal=password=..." .Values.adminPasswordSecret.existingSecret }}
+                  key: {{ .Values.adminPasswordSecret.key }}
+            {{- with .Values.trustedProxies }}
+            - {name: TTYWALL_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.allowedHosts }}
+            - {name: TTYWALL_ALLOWED_HOSTS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -78,7 +96,9 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if $hasConfig }}
             - {name: config, mountPath: /config, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
             - {name: data, mountPath: /data}
             {{- if $hostKeySecret }}
@@ -88,9 +108,11 @@ spec:
             - {name: {{ printf "secret-%s" $id }}, mountPath: {{ printf "/secrets/%s" $id }}, readOnly: true}
             {{- end }}
       volumes:
+        {{- if $hasConfig }}
         - name: config
           configMap:
             name: {{ default (include "ttywall.fullname" .) .Values.existingConfigMap }}
+        {{- end }}
         - name: tmp
           emptyDir: {}
         - name: data

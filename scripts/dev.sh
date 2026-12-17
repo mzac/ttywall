@@ -4,22 +4,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=.venv/bin/python
 cmd=${1:-help}
+# the dev stack = compose.yml + deploy/dev/compose.dev.yml (mosquitto, dev bootstrap file) + your compose.override.yml
+DC=(docker compose -f compose.yml)
+[ -f compose.override.yml ] && DC+=(-f compose.override.yml)
+DC+=(-f deploy/dev/compose.dev.yml)
 
 case "$cmd" in
   keys)   # nothing to prepare for displays any more (the server makes its own certificate); viewer keys: ttywall config viewer-key add
     echo "no keys needed: displays pair with the server (Displays page); 'scripts/dev.sh view' makes its own key" ;;
   test)         $PY -m pytest -q ;;
-  run)          exec $PY -m ttywall --config deploy/dev/ttywall.local.yaml --data-dir "${DATA:-.dev/data}" ;;
+  run)          export TTYWALL_NO_DROP=1  # a dev checkout as root must not drop to uid 10001
+                exec $PY -m ttywall --config deploy/dev/ttywall.local.yaml --data-dir "${DATA:-.dev/data}" ;;
   docker-build) docker build -t ttywall:dev . ;;
-  up)           docker compose up -d ;;
-  down)         docker compose down ;;
-  logs)         docker compose logs -f ttywall ;;
+  up)           "${DC[@]}" up -d --build ;;
+  down)         "${DC[@]}" down ;;
+  logs)         "${DC[@]}" logs -f ttywall ;;
   view)         # the display stream on this terminal (client --view); q or Ctrl-C quits.
     # Local server (scripts/dev.sh run): scripts/dev.sh view. Compose stack: COMPOSE=1 scripts/dev.sh view
     # (URL defaults to the compose display port; set URL=https://127.0.0.1:PORT if you publish another one).
     if [ -n "${COMPOSE:-}" ]; then
       VIEW=.dev/view-compose; URL=${URL:-https://127.0.0.1:18443}
-      cfg() { docker compose exec -T -u ttywall ttywall python -m ttywall config "$@" 2>/dev/null; }
+      cfg() { "${DC[@]}" exec -T -u ttywall ttywall python -m ttywall config "$@" 2>/dev/null; }
     else
       DATA=${DATA:-.dev/data}; VIEW=.dev/view; URL=${URL:-https://127.0.0.1:18443}
       cfg() { $PY -m ttywall config --data-dir "$DATA" "$@"; }

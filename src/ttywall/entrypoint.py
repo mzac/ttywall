@@ -46,8 +46,10 @@ def prepare_as_root(env: Mapping[str, str] | None = None, uid: int = UID, gid: i
     d = data_dir(env)
     os.makedirs(d, mode=0o750, exist_ok=True)
     n = _chown_tree(d, uid, gid)
-    if os.path.isdir(d):
+    try:
         os.chmod(d, 0o750)
+    except OSError:  # not the owner and no CAP_FOWNER (capabilities dropped): the mode is not essential
+        pass
     if n:
         log.info("data directory %s: ownership of %d entries set to %d:%d", d, n, uid, gid)
 
@@ -69,9 +71,38 @@ def check_data_dir(env: Mapping[str, str] | None = None) -> None:
               file=sys.stderr)
 
 
+def _cli_data_dir(argv: list[str], env: Mapping[str, str]) -> str:
+    for i, a in enumerate(argv):
+        if a == "--data-dir" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--data-dir="):
+            return a.split("=", 1)[1]
+    return data_dir(env)
+
+
+def cli_as_data_owner(argv: list[str], env: Mapping[str, str] | None = None) -> None:
+    """``ttywall config|users|secrets|backup`` started as root (``docker exec`` into a container that started as
+    root) run as the owner of the data directory, so that nothing they write (database pages, WAL, backups, keys)
+    ends up owned by root and unusable by the server. A data directory owned by root (a development checkout)
+    changes nothing."""
+    env = os.environ if env is None else env
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    if env.get("TTYWALL_NO_DROP", "").lower() in ("1", "true", "yes"):
+        return
+    try:
+        st = os.stat(_cli_data_dir(argv, env))
+    except OSError:
+        return
+    if st.st_uid != 0:
+        drop_privileges(st.st_uid, st.st_gid)
+
+
 def run_entrypoint() -> None:
     """Called first thing by ``python -m ttywall`` when it is the server."""
     mode = hamode.load()  # options are read while still root
+    if mode.supervisor_proxy and os.environ.get("SUPERVISOR_TOKEN"):
+        os.environ["TTYWALL_HA_SUPERVISOR_PROXY"] = "1"  # read by the homeassistant plugin (it may import only plugin_api)
     if os.geteuid() == 0 and hasattr(os, "setuid"):
         if os.environ.get("TTYWALL_NO_DROP", "").lower() in ("1", "true", "yes"):
             return  # tests and development only

@@ -1,0 +1,8 @@
+# Pod Security "restricted": the pod below meets it (non-root, read-only root file system, no capabilities).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ttywall
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

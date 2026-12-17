@@ -1815,6 +1815,8 @@ reader connections for queries; `synchronous=NORMAL`; runtime writes are debounc
 today. Migrations are numbered steps keyed by `PRAGMA user_version`, each in a transaction, after an automatic
 backup. A database newer than the code refuses to start.
 
+Built state (M12): the store uses one shared connection behind a lock, not the writer thread; see docs/INTERFACES.md 13.1 for why.
+
 ### 16.2 Backups
 
 A backup is one zip file, `ttywall-backup-<UTC time>.zip`, mode 0600:

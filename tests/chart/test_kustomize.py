@@ -1,0 +1,41 @@
+"""The plain Kubernetes manifests in deploy/kubernetes (kustomize) follow the same rules as the chart."""
+from pathlib import Path
+
+import yaml
+
+from tests.chart.test_chart import check_rules
+
+K = Path(__file__).resolve().parents[2] / "deploy" / "kubernetes"
+
+
+def docs(name):
+    return [d for d in yaml.safe_load_all((K / name).read_text()) if d]
+
+
+def test_kustomization_lists_existing_files_and_no_secret():
+    k = yaml.safe_load((K / "kustomization.yaml").read_text())
+    assert k["resources"] and all((K / r).is_file() for r in k["resources"])
+    for p in K.glob("*.yaml"):
+        for d in docs(p.name):
+            assert d.get("kind") != "Secret", f"{p.name} contains a Secret"
+
+
+def test_rbac_is_read_only_without_secrets():
+    role = next(d for d in docs("rbac.yaml") if d["kind"] == "ClusterRole")
+    check_rules(role["rules"])
+
+
+def test_deployment_meets_pod_security_restricted():
+    dep = docs("deployment.yaml")[0]
+    spec = dep["spec"]
+    assert spec["replicas"] == 1 and spec["strategy"]["type"] == "Recreate"
+    pod = spec["template"]["spec"]
+    assert pod["securityContext"]["runAsNonRoot"] is True and pod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+    c = pod["containers"][0]
+    assert c["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                    "capabilities": {"drop": ["ALL"]}}
+    env = {e["name"]: e for e in c["env"]}
+    assert "secretKeyRef" in env["TTYWALL_SECRET_KEY"]["valueFrom"] and "secretKeyRef" in env["TTYWALL_ADMIN_PASSWORD"]["valueFrom"]
+    assert {m["mountPath"] for m in c["volumeMounts"]} == {"/tmp", "/data"}
+    assert {p["containerPort"] for p in c["ports"]} == {8080, 8443}
+    assert any("persistentVolumeClaim" in v for v in pod["volumes"])

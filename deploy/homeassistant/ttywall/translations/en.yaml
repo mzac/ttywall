@@ -1,0 +1,13 @@
+configuration:
+  log_level:
+    name: Log level
+    description: DEBUG logs more detail about sources and displays. Secrets are never logged.
+  ha_admins:
+    name: ttywall admins
+    description: Home Assistant user names that are ttywall administrators; everyone else who opens the panel is a viewer. Empty makes every Home Assistant administrator a ttywall administrator.
+  homeassistant_via_supervisor:
+    name: Let a Home Assistant source use the Supervisor
+    description: Off by default. When on, a Home Assistant source can use the Supervisor's proxy instead of a token of its own. Broad access (ttywall only reads); a dedicated user's token is safer.
+network:
+  8443/tcp: Displays (Raspberry Pi or other Linux consoles) connect here with TLS, and the ttywall web interface is reachable here with ttywall accounts. Needed for displays.
+  2222/tcp: Optional SSH viewer. Leave disabled unless you know you need it.

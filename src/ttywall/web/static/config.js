@@ -437,6 +437,107 @@
     $('import-apply').addEventListener('click', function () { if (confirm('Import this document now?')) runImport(false); });
   }
 
+  // ================= settings: backup and restore =================
+  var bl = $('backup-list');
+  if (bl) {
+    var bk = { min: 8 };
+    var askPw = $('backup').getAttribute('data-ask-password') !== '0';
+    var pwOf = function (id) { var i = $(id); return i ? i.value : ''; };
+    var pwClear = function (id) { var i = $(id); if (i) i.value = ''; };
+    var fmtSize = function (n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.max(1, Math.round(n / 1024)) + ' KiB'; };
+    var saveBlob = function (r, fallback) {
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (d) { throw new Error((d.error && d.error.message) || ('HTTP ' + r.status)); });
+      var m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+      return r.blob().then(function (b) {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = m ? m[1] : fallback;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      });
+    };
+    var download = function (body) {
+      clearErr();
+      if (askPw && !body.password) { err(new Error('Enter your password to download a backup.')); return; }
+      fetch('api/v1/system/backups/download', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(body) })
+        .then(function (r) { return saveBlob(r, 'ttywall-backup.zip'); }).then(function () { pwClear('backup-password'); $('backup-passphrase').value = ''; note('save-result', 'Backup downloaded.'); }, err);
+    };
+    var loadBackups = function () {
+      return api('GET', 'system/backups').then(function (d) {
+        bk.min = d.min_passphrase || 8;
+        var tb = bl.tBodies[0]; tb.textContent = '';
+        d.backups.forEach(function (b) {
+          var dl = el('button', { type: 'button', text: 'Download', 'aria-label': 'Download ' + b.name });
+          dl.addEventListener('click', function () { download({ name: b.name, password: pwOf('backup-password') }); });
+          var rm = el('button', { type: 'button', text: 'Delete', 'aria-label': 'Delete ' + b.name });
+          rm.addEventListener('click', function () { if (confirm('Delete ' + b.name + '?')) api('DELETE', 'system/backups/' + encodeURIComponent(b.name)).then(loadBackups, err); });
+          tb.appendChild(el('tr', {}, [el('td', { text: b.name }), el('td', { text: b.kind }), el('td', { text: fmtSize(b.size) }),
+            el('td', { text: new Date(b.mtime * 1000).toISOString().replace('T', ' ').slice(0, 16) }),
+            el('td', { text: b.keys ? 'yes (wrapped)' : 'no' }), el('td', {}, [dl, ' ', rm])]));
+        });
+        if (!d.backups.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, class: 'empty', text: 'no backups yet' })]));
+        var w = $('backup-warning'); w.hidden = !d.warning; w.textContent = d.warning ? visible(d.warning) : '';
+        var s = d.schedule; $('bs-enabled').checked = !!s.enabled; $('bs-time').value = s.time; $('bs-keep').value = s.keep;
+      }, err);
+    };
+    loadBackups();
+    $('backup-now').addEventListener('click', function () {
+      clearErr(); var pp = $('backup-passphrase').value;
+      api('POST', 'system/backups', pp ? { passphrase: pp } : {}).then(function () { note('save-result', 'Backup made.'); return loadBackups(); }, err);
+    });
+    $('backup-download').addEventListener('click', function () {
+      var body = { password: pwOf('backup-password') }; var pp = $('backup-passphrase').value; if (pp) body.passphrase = pp;
+      download(body);
+    });
+    $('backup-schedule').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      api('PUT', 'system/backups/schedule', { enabled: $('bs-enabled').checked, time: $('bs-time').value.trim(), keep: Number($('bs-keep').value) })
+        .then(function () { note('save-result', 'Backup schedule saved.'); return loadBackups(); }, err);
+    });
+    var waitForRestart = function (out) {
+      // the server stops (about 1 s after the answer), swaps the files and is started again: then the sign-in page
+      // (sessions ended), or for a Home Assistant user the Status page of the new process
+      var before = null, tries = 0;
+      var poll = function () {
+        tries++;
+        fetch('api/v1/system/info', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+          if (r.status === 401) { window.location.href = 'login'; return null; }
+          return r.ok ? r.json() : null;
+        }).then(function (d) {
+          if (d && before === null) before = d.started;
+          else if (d && d.started !== before) { window.location.href = './'; return; }
+          setTimeout(poll, 1500);
+        }, function () { setTimeout(poll, 1500); });
+        if (tries === 40) out.textContent += '\nttywall has not come back yet: if it does not restart by itself, start it again.';
+      };
+      poll();
+    };
+    var restore = function (dry) {
+      clearErr(); $('restore-result').hidden = true; $('restore-result').textContent = '';
+      var f = $('restore-file').files[0];
+      if (!f) { err(new Error('Choose a backup file first.')); return; }
+      var fd = new FormData();
+      fd.append('password', pwOf('restore-password'));
+      if ($('restore-passphrase').value) fd.append('passphrase', $('restore-passphrase').value);
+      if (dry) fd.append('dry_run', '1');
+      fd.append('file', f, f.name);
+      return fetch('api/v1/system/restore', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }, body: fd })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) throw new Error((d.error && d.error.message) || ('HTTP ' + r.status));
+          var lines = [dry ? 'The file is intact. Nothing was changed.' : 'Restore staged: ttywall is restarting. Sign in again in a moment.',
+            'made: ' + d.created + ' by ttywall ' + d.app_version + ' (schema ' + d.schema + ', ' + d.kind + ')',
+            'includes keys: ' + (d.includes_keys.length ? d.includes_keys.join(', ') : 'no')];
+          if (d.key_note) lines.push('note: ' + d.key_note);
+          if (d.safety_backup) lines.push('your previous state was saved as ' + d.safety_backup);
+          var out = $('restore-result'); out.hidden = false; out.textContent = visibleLines(lines.join('\n'));
+          pwClear('restore-password'); $('restore-passphrase').value = '';
+          if (!dry) waitForRestart(out);
+        }); }).catch(err);
+    };
+    $('restore-check').addEventListener('click', function () { restore(true); });
+    $('restore-go').addEventListener('click', function () {
+      if (confirm('Replace ALL settings, users, displays and secrets with this backup, and restart ttywall?')) restore(false);
+    });
+  }
+
   // ================= history: preview and revert =================
   var revs = $('revisions');
   if (revs) revs.addEventListener('click', function (ev) {

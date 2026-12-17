@@ -1,0 +1,24 @@
+# The web interface behind an ingress controller (TLS terminated there). Displays use the ttywall-display Service.
+# Live updates (server-sent events) need long timeouts: the nginx annotations below; other controllers pass them as is.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ttywall
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [ttywall.example.com]
+      secretName: ttywall-tls
+  rules:
+    - host: ttywall.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ttywall-http
+                port: {name: http}

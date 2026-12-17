@@ -41,6 +41,7 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `url` * | string (uri) |  | **Home Assistant URL.** http(s)://host:8123 (the WebSocket address is derived from it) |
+| `supervisor` | boolean | `false` | **Use the Supervisor's proxy.** Home Assistant app only, and only when the app option 'homeassistant_via_supervisor' is on: connect through the Supervisor with no token of your own (broad access; the plugin stays read-only). The URL is then ignored *Advanced.* |
 | `display_label` | string | `"ttywall"` | **Display label.** Entities with this label are shown by the widgets |
 | `alert_label` | string | `"ttywall-alert"` | **Alert label.** Entities with this label count as problems when they fail |
 | `entities` | list of text |  | **Extra entities.** Entity ids or globs (sensor.*_temperature) to show, besides the label |

@@ -464,6 +464,37 @@ class AuthService:
             return self.token_principal(auth[7:].strip())
         return None
 
+    def needs_no_reauth(self, p: Principal) -> bool:
+        """True for a Home Assistant ingress principal whose user has no local password (14.3)."""
+        if p.kind != "session" or p.session_hash is not None or p.user_id is None:
+            return False
+        row = self.db.one("SELECT u.password_hash FROM users u JOIN identities i ON i.user_id=u.id "
+                          "WHERE u.id=? AND i.provider='home-assistant'", (p.user_id,))
+        return row is not None and row["password_hash"] is None
+
+    async def reauthenticate(self, p: Principal, password: Any, address: str) -> None:
+        """Ask a signed-in user for the password again before a sensitive action (backup download, restore).
+        Throttled like sign-in; an API token (no password) is refused. A Home Assistant ingress user has no
+        password of its own (Home Assistant signed it in, for every request): nothing to ask, the action is audited."""
+        if p.user_id is None:
+            raise ApiError(403, "forbidden", "this needs a signed-in user: it asks for the password")
+        if self.needs_no_reauth(p):
+            self.settings.audit(p.name, "reauth_ingress", None, address)
+            return
+        if not isinstance(password, str) or not password:
+            raise ApiError(403, "password_required", "enter your password to confirm")
+        key = p.name[:128]
+        wait = self.throttle.retry_after(key, address)
+        if wait > 0:
+            raise ApiError(429, "throttled", "too many failed attempts; try again later",
+                           headers={"Retry-After": str(math.ceil(wait))})
+        row = self.db.one("SELECT password_hash FROM users WHERE id=?", (p.user_id,))
+        self.throttle.fail(key, address)
+        if row is None or not await self._verify(password, row["password_hash"]):
+            self.settings.audit(p.name, "reauth_failed", None, address)
+            raise ApiError(403, "wrong_password", "the password is wrong")
+        self.throttle.ok(key, address)
+
     async def change_password(self, p: Principal, current: str, new: str, address: str) -> str:
         """Returns the raw id of a fresh session (all earlier sessions of the user are gone)."""
         if p.user_id is None:

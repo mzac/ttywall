@@ -1,0 +1,12 @@
+# Optional SSH pty viewer. Also needs: a Secret with the host key mounted at /secrets/ssh, TTYWALL_SSH_LISTEN=0.0.0.0:2222
+# in the Deployment, and a containerPort named ssh (docs/kubernetes.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: ttywall-ssh
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: ttywall
+  ports:
+    - {name: ssh, port: 2222, targetPort: ssh, protocol: TCP}

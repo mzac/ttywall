@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import logging
 import os
+import shutil
 import signal
 import sys
 from typing import Any, Sequence
@@ -43,6 +44,7 @@ async def _tick_loop(store: Store) -> None:
         await asyncio.sleep(1.0)
 
 
+RESTORE_EXIT = 75  # exit status after a restore: a restart is wanted (the platform's restart policy applies)
 WATCH_INTERVAL = 2.0  # seconds between looks at the settings revision (changes by ``ttywall config``)
 
 # Settings that only apply at start; a reload that changes them logs a warning.
@@ -124,6 +126,31 @@ def _ssh_host_key(config: Config, settings: Any) -> str | None:
     return path
 
 
+def _restart_in_place() -> None:
+    """After a web restore in the Home Assistant app: the Supervisor starts an app that exited again only when its
+    watchdog is on, so the process replaces itself instead (same arguments and environment; the swap is done)."""
+    argv = [sys.executable, *(getattr(sys, "orig_argv", None) or [sys.executable, "-m", "ttywall"])[1:]]
+    log.warning("restore applied: starting again in place (Home Assistant app)")
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, argv)
+
+
+def _apply_staged_restore(data_dir: str) -> None:
+    """A restore the web interface staged is swapped in before the database is opened (16.4)."""
+    from ttywall.settings import backup
+
+    try:
+        done = backup.apply_staged(data_dir)
+    except Exception as e:  # noqa: BLE001  roll-back already happened: start with the previous state
+        log.error("a staged restore could not be applied, the previous state is kept (%s)", type(e).__name__)
+        shutil.rmtree(os.path.join(data_dir, backup.STAGED), ignore_errors=True)
+        return
+    if done:
+        log.warning("restore applied: database%s replaced from the backup", " and keys" if done["keys"] else "")
+
+
 def open_settings(config_path: str | None, data_dir: str | None = None):
     """Process settings -> open store -> import bootstrap file -> snapshot.
     Returns (settings store, Config). Raises ConfigError / SchemaTooNew / MasterKeyError."""
@@ -132,8 +159,17 @@ def open_settings(config_path: str | None, data_dir: str | None = None):
 
     data = read_bootstrap(config_path)
     proc = process_settings(data, config_path, data_dir_flag=data_dir)
+    if proc.data_dir:
+        _apply_staged_restore(proc.data_dir)
     st = SettingsStore.open(proc)
     try:
+        from ttywall import hamode
+
+        ha = hamode.load()
+        if ha.enabled:  # Home Assistant app: MQTT from the Supervisor unless set by hand; used in memory only
+            st.mqtt_auto = hamode.fetch_mqtt(ha)
+            if st.mqtt_auto:
+                log.info("MQTT broker from the Supervisor: %s:%s", st.mqtt_auto["host"], st.mqtt_auto["port"])
         if proc.data_dir:
             legacy = proc.legacy_state_file or os.path.join(proc.data_dir, "state.json")
             st.import_state_json(legacy)
@@ -148,7 +184,7 @@ def open_settings(config_path: str | None, data_dir: str | None = None):
         raise
 
 
-async def run(config: Config, config_path: str | None = None, settings: Any = None) -> None:
+async def run(config: Config, config_path: str | None = None, settings: Any = None) -> int:
     from ttywall.control.http import start_http
     from ttywall.control.mqtt import MqttBridge
     from ttywall.core.httpclient import HttpSessions
@@ -246,13 +282,17 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     loop.add_signal_handler(signal.SIGHUP, reload)
 
     web_ctx = None
+    run_state: dict[str, Any] = {}
     if settings is not None:
         from ttywall.web.auth import AuthService
         from ttywall.web.context import WebContext
         from ttywall.web.tls import ensure_certificate
 
         proc = settings.process
-        auth = AuthService(settings, trusted_proxies=proc.trusted_proxies, allowed_hosts=proc.allowed_hosts)
+        from ttywall import hamode
+
+        auth = AuthService(settings, trusted_proxies=proc.trusted_proxies, allowed_hosts=proc.allowed_hosts,
+                           ha=hamode.load())
         auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
         tls = None
         if config.https_port:
@@ -267,6 +307,15 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                              config_getter=lambda: current["config"], registry=registry,
                              plugin_registry=plugin_registry, readonly=proc.readonly, tls=tls)
         web_ctx.reapply = reapply
+        restoring = {"on": False}
+
+        def restart_for_restore() -> None:
+            restoring["on"] = True
+            log.warning("a restore is staged: stopping so that it can be applied (the platform restarts ttywall)")
+            stop.set()
+
+        web_ctx.restart = restart_for_restore
+        run_state["restoring"] = restoring
         if bridge is not None:
             web_ctx.mqtt_status = lambda: {"connected": bridge.connected, "host": (current["config"].mqtt or {}).get("host")}
         loop_ref = asyncio.get_running_loop()
@@ -280,6 +329,16 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     ]
     if settings is not None:
         tasks.append(asyncio.create_task(watch_revision(), name="settings-watch"))
+        if settings.process.data_dir:
+            from ttywall.settings import backup as backup_mod
+
+            def tz_name() -> str | None:
+                got = settings.get_section("general")
+                return (got[0] or {}).get("timezone") if got else None
+
+            tasks.append(asyncio.create_task(
+                backup_mod.scheduler_loop(settings.db, settings.process.data_dir, tz_name, settings.box),
+                name="backups"))
     scheduler.start(config.plugins)
     ssh = None
     if ssh_ctx is not None:
@@ -319,14 +378,26 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             log.exception("final state save failed")
         if settings is not None:
             settings.close()
+            dd = settings.process.data_dir
+            if dd and web_ctx is not None and web_ctx.restore_staged:
+                _apply_staged_restore(dd)  # after the last write to the database
+    return RESTORE_EXIT if run_state.get("restoring", {}).get("on") else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("config", "backup", "users", "secrets"):
+        from ttywall.entrypoint import cli_as_data_owner
+
+        cli_as_data_owner(argv[1:])  # as root: act as the data directory's owner (docs/architecture.md 3.8)
     if argv and argv[0] == "config":
         from ttywall.settings.cli import main as config_main
 
         return config_main(argv[1:])
+    if argv and argv[0] == "backup":
+        from ttywall.backup_cli import main as backup_main
+
+        return backup_main(argv[1:])
     if argv and argv[0] in ("users", "secrets"):
         from ttywall.admin_cli import main as admin_main
 
@@ -351,7 +422,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"ttywall: {e}", file=sys.stderr)
         return 2
     try:
-        asyncio.run(run(config, config_path, settings))
+        rc = asyncio.run(run(config, config_path, settings)) or 0
+        if rc == RESTORE_EXIT and hamode.load().enabled:
+            _restart_in_place()
+        return rc
     except KeyboardInterrupt:
         pass
     except ConfigError as e:  # e.g. an unreadable TTYWALL_ADMIN_PASSWORD_FILE

@@ -1,0 +1,47 @@
+# ttywall as a Home Assistant app
+
+Home Assistant calls add-ons "apps". The app is an entry in an app repository (`deploy/homeassistant/ttywall/` here
+is the copy to put into the owner's `mzac/ha-apps` repository). It builds nothing: it names the image
+`ghcr.io/mzac/ttywall`, and its `version` is the image tag.
+
+## Install
+
+1. Add the repository to Home Assistant (Settings > Apps > App store > menu > Repositories): `https://github.com/mzac/ha-apps`.
+2. Install **ttywall**, start it, open **ttywall** in the sidebar. You are signed in with your Home Assistant account.
+3. Displays connect to port **8443** of the Home Assistant host (published by default). The address and the
+   certificate pin are on the About page.
+
+## What differs from Docker
+
+| | App mode |
+|---|---|
+| Detected by | `SUPERVISOR_TOKEN` in the environment and `/data/options.json` (`TTYWALL_HA_MODE=true|false` overrides; for tests) |
+| Starts as | root, which fixes the ownership of `/data`, reads the options, then drops to uid/gid 10001 before opening a socket or file |
+| Sign-in | Through the panel there is no login page. `X-Remote-User-Id`, `-Name` are believed **only** when the TCP peer is the Supervisor's ingress proxy `172.30.32.2`; on the direct port 8443 they are ignored (a forged header signs nobody in). A user is created on the first visit, linked by the Home Assistant user id (a same-named local account is never taken over; the new one gets `@ha`). The role is re-evaluated at each visit: administrator when the user name is in the `ha_admins` option, or when that list is empty (the panel is `panel_admin`, so only Home Assistant administrators reach it); else viewer. The last active administrator is never demoted |
+| Direct port | Local ttywall accounts only. There is **no first-run `admin`/`admin`** in app mode, so the first person to find the port cannot claim it; an administrator adds users under **Users** in the panel |
+| Ingress | All URLs are relative, so the panel works under `/api/hassio_ingress/<token>/`. Responses to ingress requests carry no `frame-ancestors`/`X-Frame-Options` (Home Assistant frames the panel); the direct port keeps both. The CSRF token still applies; the `Origin` comparison is skipped for ingress requests |
+| MQTT | Asked from the Supervisor at start (`GET /services/mqtt` with the Supervisor token) when the broker app registers itself and you have not entered a broker under Settings > MQTT. The password is kept in memory only: not stored, not logged, not exported. Brokers that do not register with the Supervisor are entered by hand |
+| `homeassistant` source | A long-lived token of a dedicated user, stored encrypted, is the default (least privilege). Option `homeassistant_via_supervisor` (off) lets a source tick **Use the Supervisor's proxy** and connect through `ws://supervisor/core/websocket` with no token of its own; that access is broad, the plugin stays read-only |
+| Data | `/data` only (included in Home Assistant backups; the app is `backup: cold`, stopped while the copy is taken). The master key is generated in `/data/secret.key`, so a Home Assistant backup restores the stored secrets too |
+| Local files | `addon_config` is mapped read-only at `/config`: an optional bootstrap file `/config/ttywall.yaml` and local plugins in `/config/plugins` |
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `ha_admins` | `[]` | Home Assistant user names that are ttywall administrators |
+| `homeassistant_via_supervisor` | `false` | Allow the Supervisor proxy for a Home Assistant source |
+
+## Releases
+
+A tag `vX.Y.Z` in this repository publishes the image for `linux/amd64` and `linux/arm64` (Home Assistant:
+`aarch64`). The app repository's "follow upstream release" workflow opens a pull request that bumps `version` in
+`config.yaml` and adds a CHANGELOG entry. `deploy/homeassistant/README.md` lists what to copy.
+
+## Trying app mode without Home Assistant
+
+Run the image with `SUPERVISOR_TOKEN`, an options file at `/data/options.json`, and a stand-in for the Supervisor
+(`TTYWALL_HA_SUPERVISOR_URL=http://host:port` serving `GET /services/mqtt`). `TTYWALL_HA_INGRESS_PEERS` replaces
+the ingress peer address (default `172.30.32.2`), for tests. The tests in `tests/web/test_m9_ha.py` do the same
+in process.

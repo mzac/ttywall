@@ -1,0 +1,16 @@
+# Development stack = compose.yml + this file (+ compose.override.yml when you have one): scripts/dev.sh up.
+# Adds a throwaway MQTT broker and the development bootstrap file.
+services:
+  ttywall:
+    image: ttywall:dev
+    environment:
+      TTYWALL_ADMIN_PASSWORD: ""    # the dev stack keeps the first-run admin/admin
+    volumes:
+      - ./deploy/dev/ttywall.yaml:/config/ttywall.yaml:ro
+    depends_on: [mosquitto]
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./deploy/dev/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro

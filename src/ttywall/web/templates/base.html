@@ -15,7 +15,7 @@
   <a class="brand" href="./"><img src="static/logo.svg" alt="" width="28" height="28"><span>ttywall</span></a>
   {% if user %}
   <nav>{% for href, label in nav %}<a href="{{ href }}"{% if page == (label|lower) %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-  <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button></div>
+  <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if ingress %} <span class="muted">Home Assistant</span>{% else %}{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button>{% endif %}</div>
   {% endif %}
 </header>
 <main>

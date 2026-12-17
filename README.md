@@ -113,10 +113,10 @@ On the way (see the [architecture](docs/architecture.md)):
 | Web interface: sign-in, users and roles, Status, Problems, Displays, read-only configuration views | ✅ built |
 | Source plugins: Home Assistant, Kubernetes (plus template and author guide) | ✅ built, tested against fake servers; not yet tried against a real instance |
 | Home Assistant MQTT discovery and control | ✅ built, tested against Mosquitto |
-| Docker image, compose, Helm chart | ✅ built; Kubernetes deployment not yet tried |
+| Docker image, compose, Helm chart, kustomize manifests, Home Assistant app entry, multi-arch publish in CI | ✅ built (docs: `docs/docker.md`, `docs/kubernetes.md`, `docs/home-assistant.md`); not yet run on a real cluster or Home Assistant OS |
 | Configuration forms, text mirror, dashboards per display, schedules | 🚧 next |
 | Other source plugins (Icinga, UniFi, Talos, …) | 🚧 next |
-| Home Assistant app, backups, OIDC / proxy sign-in | 🚧 later |
+| OIDC / proxy sign-in | 🚧 later |
 
 ## Quick start
 

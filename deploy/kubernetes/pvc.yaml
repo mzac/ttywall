@@ -1,0 +1,10 @@
+# The database lives here. A ReadWriteOnce block volume or local path; NOT NFS/SMB (SQLite needs real file locking).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ttywall-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Mi

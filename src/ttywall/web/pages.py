@@ -67,7 +67,7 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     nav = [(h, label) for h, label, lvl in NAV if p is not None and p.allows(lvl)] if p else []
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, setup_pending=ctx.auth.setup_pending,
-        readonly=ctx.readonly, **kw)
+        readonly=ctx.readonly, ingress=ctx.auth.is_ingress(request) and p is not None and p.session_hash is None, **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 
 
@@ -80,6 +80,17 @@ def warnings(ctx) -> list[str]:
     for s in ctx.settings.secret_info():
         if s["needs_reentry"]:
             out.append(f"A stored secret ({s['kind']}/{s['owner']}/{s['name']}) cannot be decrypted and needs re-entry.")
+    if ctx.data_dir:
+        from ttywall.settings import backup
+
+        try:
+            w = backup.staleness(ctx.settings.db, ctx.data_dir)
+        except OSError:
+            w = None
+        if w:
+            out.append(w + " See Settings > Backup.")
+    if ctx.restore_staged:
+        out.append("A restore is staged: ttywall is restarting to apply it.")
     for t, why in (getattr(ctx.plugin_registry, "refused", {}) or {}).items():
         out.append(f"Plugin type {t!r} was refused: {why}")
     return out
@@ -186,7 +197,8 @@ async def settings_page(request: web.Request) -> web.Response:
         state = "not running" + (" (configured: restart ttywall to connect)" if mqtt else " (not configured)")
     return render(request, "settings.html", title="Settings", page="settings", general=redact(general),
                   general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
-                  mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")])
+                  mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")],
+                  ask_password=not ctx.auth.needs_no_reauth(request[PRINCIPAL]))
 
 
 @require("admin")

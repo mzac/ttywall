@@ -18,6 +18,7 @@ import fnmatch
 import itertools
 import json
 import math
+import os
 import re
 import time
 from collections import deque
@@ -234,6 +235,12 @@ class HomeAssistantPlugin(Plugin):
             "url": {"type": "string", "format": "uri", "title": "Home Assistant URL",
                     "description": "http(s)://host:8123 (the WebSocket address is derived from it)",
                     "x-ttywall": {"order": 1}},
+            "supervisor": {"type": "boolean", "default": False, "title": "Use the Supervisor's proxy",
+                           "description": "Home Assistant app only, and only when the app option "
+                                          "'homeassistant_via_supervisor' is on: connect through the Supervisor "
+                                          "with no token of your own (broad access; the plugin stays read-only). "
+                                          "The URL is then ignored",
+                           "x-ttywall": {"order": 1.5, "group": "Connection", "advanced": True}},
             "display_label": {"type": "string", "default": "ttywall", "title": "Display label",
                               "description": "Entities with this label are shown by the widgets",
                               "x-ttywall": {"order": 2, "group": "Selection"}},
@@ -313,8 +320,17 @@ class HomeAssistantPlugin(Plugin):
     # -- connection --
 
     async def _connect(self, ctx: Context) -> tuple[aiohttp.ClientWebSocketResponse, _Conn]:
-        url = ws_url(str(ctx.config["url"]))
-        token = ctx.secret("token", required=True)
+        if ctx.config.get("supervisor") is True:
+            # the server sets TTYWALL_HA_SUPERVISOR_PROXY=1 only in Home Assistant app mode with the app option on
+            token = os.environ.get("SUPERVISOR_TOKEN") if os.environ.get("TTYWALL_HA_SUPERVISOR_PROXY") == "1" else None
+            if not token:
+                raise AuthError("the Supervisor proxy is not enabled: turn on the app option "
+                                "'homeassistant_via_supervisor' (Home Assistant app only)")
+            base = (os.environ.get("TTYWALL_HA_SUPERVISOR_URL") or "http://supervisor").rstrip("/")
+            url = ws_url(base + "/core/websocket")
+        else:
+            url = ws_url(str(ctx.config["url"]))
+            token = ctx.secret("token", required=True)
         assert token is not None
         session = ctx.http()
         ws = await session.ws_connect(url, max_msg_size=32 * 1024 * 1024, heartbeat=None)

@@ -1,0 +1,34 @@
+name: ttywall
+version: "0.2.0"
+slug: ttywall
+description: Text-mode status wall for your home lab, shown on a console by a Raspberry Pi or any Linux box
+url: https://github.com/mzac/ttywall
+image: ghcr.io/mzac/ttywall
+arch:
+  - amd64
+  - aarch64
+init: false
+backup: cold
+tmpfs: true
+ingress: true
+ingress_port: 8080
+ingress_stream: true
+panel_icon: mdi:monitor-dashboard
+panel_title: ttywall
+homeassistant_api: true
+services:
+  - mqtt:want
+map:
+  - addon_config:ro
+ports:
+  8443/tcp: 8443
+  2222/tcp: null
+options:
+  log_level: INFO
+  ha_admins: []
+  homeassistant_via_supervisor: false
+schema:
+  log_level: list(DEBUG|INFO|WARNING|ERROR)
+  ha_admins:
+    - str
+  homeassistant_via_supervisor: bool

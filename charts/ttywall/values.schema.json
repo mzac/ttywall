@@ -17,6 +17,18 @@
     "nameOverride": {"type": "string"},
     "fullnameOverride": {"type": "string"},
     "existingConfigMap": {"type": "string"},
+    "secretKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}
+    },
+    "adminPasswordSecret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}
+    },
+    "trustedProxies": {"type": "array", "items": {"type": "string"}},
+    "allowedHosts": {"type": "array", "items": {"type": "string"}},
     "config": {"type": "object"},
     "sshHostKey": {
       "type": "object",
@@ -135,6 +147,7 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "className": {"type": "string"},
+        "websocket": {"type": "boolean"},
         "annotations": {"type": "object"},
         "hosts": {"type": "array"},
         "tls": {"type": "array"}

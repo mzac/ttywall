@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ttywall
+spec:
+  replicas: 1                 # never more: two copies would fight over the database, the MQTT client id and the displays
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ttywall
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ttywall
+    spec:
+      serviceAccountName: ttywall
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ttywall
+          image: ghcr.io/mzac/ttywall:0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+            - {name: https, containerPort: 8443, protocol: TCP}
+          env:
+            - name: TTYWALL_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: ttywall-key, key: key}
+            - name: TTYWALL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: ttywall-admin, key: password}
+            # behind an ingress controller, list its pod network so X-Forwarded-* headers are believed:
+            # - {name: TTYWALL_TRUSTED_PROXIES, value: "198.51.100.0/24"}
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 20m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          persistentVolumeClaim:
+            claimName: ttywall-data

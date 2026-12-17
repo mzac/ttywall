@@ -1,0 +1,47 @@
+# ttywall under Docker
+
+```sh
+export TTYWALL_SECRET_KEY=$(openssl rand -base64 32)     # keep it OUT of the data volume (a password manager, a .env file with mode 0600)
+export TTYWALL_ADMIN_PASSWORD='choose at least 10 characters'
+docker compose up -d                                      # uses ghcr.io/mzac/ttywall:latest, or `docker compose up -d --build`
+```
+
+Open `http://127.0.0.1:8080`, sign in as `admin` with that password, and add sources and displays. Displays connect to
+`https://<this host>:8443` (self-signed certificate made at first start; its pin is on the About page).
+
+## What `compose.yml` does
+
+- One service, one **named volume** `ttywall-data` on `/data` (database, certificate, backups). Never an NFS/SMB bind mount (SQLite needs real locking).
+- Ports 8080 (web) and 8443 (displays) are bound to **127.0.0.1** by default. Let displays on the LAN in with
+  `TTYWALL_DISPLAY_BIND=0.0.0.0`; put a reverse proxy with TLS in front of the web interface instead of publishing 8080
+  (then set `TTYWALL_TRUSTED_PROXIES` to the proxy's address). `TTYWALL_WEB_PORT` / `TTYWALL_DISPLAY_PORT` change the host ports.
+- `TTYWALL_SECRET_KEY` is the master key for stored secrets (AES-256-GCM). Without it a key is generated in the
+  volume next to the database, which only protects against a leak of the database file alone.
+  `TTYWALL_SECRET_KEY_FILE` (a Docker secret) works too. `ttywall secrets rekey` changes it.
+- `TTYWALL_ADMIN_PASSWORD[_FILE]` presets the first administrator. Without it the first sign-in is `admin` / `admin`
+  and must be changed at once; pairing and the API stay off until then. Only an IP address or `localhost` may sign in
+  with the default password (DNS rebinding guard); `TTYWALL_ALLOWED_HOSTS` lists host names to allow.
+- `user: "10001:10001"`, read-only root file system, `tmpfs` on `/tmp`, all capabilities dropped, `no-new-privileges`.
+- Optional bootstrap file: uncomment the `/config/ttywall.yaml` bind mount. Objects it declares are locked in the web interface.
+
+## The entrypoint
+
+The image has no `USER` line. `python -m ttywall` checks its uid:
+
+- **root** (plain `docker run`, Home Assistant): creates `/data`, chowns what is not owned by 10001, then drops
+  (`setgroups`, `setgid`, `setuid`) to 10001 before opening any socket. It needs `CHOWN`, `SETUID`, `SETGID` (plus
+  `DAC_OVERRIDE`, `FOWNER` for directories that are not already 10001's) if you drop capabilities.
+- **non-root** (`user:`, `--user`, Kubernetes `runAsNonRoot`, rootless Docker): just runs. Any uid works as long as it
+  can write `/data` (`chown 12345 /path` for a bind mount). If `/data` is not writable the server says so and keeps
+  its settings in memory only.
+
+## Development stack
+
+`scripts/dev.sh up` = `compose.yml` + `deploy/dev/compose.dev.yml` (a throwaway MQTT broker and the development bootstrap
+file) + your git-ignored `compose.override.yml` if any. Never expose that broker.
+
+## Upgrading, backup
+
+Pull the new tag and `docker compose up -d`. A schema migration runs at start. Back up the volume while the container is
+stopped (`docker run --rm -v ttywall-data:/data -v $PWD:/b alpine tar czf /b/ttywall-data.tgz -C /data .`) and keep
+`TTYWALL_SECRET_KEY` separately.

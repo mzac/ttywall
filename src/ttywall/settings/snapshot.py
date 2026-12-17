@@ -23,6 +23,9 @@ def snapshot_data(store: Any) -> dict[str, Any]:
         data["plugin_dirs"] = list(proc.plugin_dirs)
     for name, (doc, _origin) in store.sections().items():
         data[name] = doc
+    auto = getattr(store, "mqtt_auto", None)
+    if auto and "mqtt" not in data:  # Home Assistant app: the broker registered with the Supervisor (5.4)
+        data["mqtt"] = {k: v for k, v in auto.items() if k != "password"}
     plugins = [o.doc for o in store.list_objects("plugins", only_enabled=True)]
     if plugins:
         data["plugins"] = plugins
@@ -55,6 +58,19 @@ def build_snapshot(store: Any) -> Config:
     cfg.revision = rev
     cfg.displays_revision = drev
     cfg.secret_lookup_factory = store.secret_lookup
+    auto = getattr(store, "mqtt_auto", None)
+    if auto and auto.get("password") and cfg.mqtt is not None and auto.get("host") == cfg.mqtt.get("host") \
+            and "mqtt" not in dict(store.sections()):
+        base = store.secret_lookup
+        pw = auto["password"]
+
+        def factory(kind: str, owner: str):
+            lookup = base(kind, owner)
+            if (kind, owner) != ("settings", "mqtt"):
+                return lookup
+            return lambda c, name: pw if name == "password" else lookup(c, name)
+
+        cfg.secret_lookup_factory = factory  # the Supervisor's password lives in memory only
     cfg.plugins = [dataclasses.replace(p, secret_rev=secret_revs.get(p.id, ())) for p in cfg.plugins]
     return cfg
 

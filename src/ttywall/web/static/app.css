@@ -82,3 +82,4 @@ input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-all
   table.form select, table.form input:not([type=checkbox]) { min-width:7rem; }
   .actions input:not([type=checkbox]) { width:6rem; }
 }
+#restore-result { white-space:pre-wrap; overflow-wrap:anywhere; }

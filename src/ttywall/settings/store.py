@@ -126,6 +126,8 @@ class SettingsStore:
         r = self.db.one("SELECT value FROM meta WHERE key=?", (key,))
         return r["value"] if r else None
 
+    mqtt_auto: dict[str, Any] | None = None  # broker from the Home Assistant Supervisor; memory only (5.4)
+
     def _set_meta(self, key: str, value: str) -> None:
         self.db.execute("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (key, value))

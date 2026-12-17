@@ -20,7 +20,8 @@ def load(p):
 
 
 def helm_render(*values_files):
-    cmd = [HELM, "template", "ttywall", str(CHART), "--namespace", "ttywall"]
+    cmd = [HELM, "template", "ttywall", str(CHART), "--namespace", "ttywall",
+           "--set", "secretKey.existingSecret=ttywall-key", "--set", "adminPasswordSecret.existingSecret=ttywall-admin"]
     for v in values_files:
         cmd += ["-f", str(CHART / v)]
     out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
@@ -141,10 +142,24 @@ def test_services_static():
     v = load("values.yaml")
     assert v["service"]["display"]["type"] == "LoadBalancer" and v["service"]["display"]["port"] == 8443
     assert v["service"]["http"]["type"] == "ClusterIP"
-    assert v["config"]["server"]["https"]["listen"] == "0.0.0.0:8443" and "ssh" not in v["config"]["server"]
+    assert v["config"] == {}  # the bootstrap file is optional
     assert v["sshHostKey"]["existingSecret"] == ""
-    for k in ("serviceMonitor", "vmServiceScrape", "prometheusRule", "ingress", "persistence"):
+    for k in ("serviceMonitor", "vmServiceScrape", "prometheusRule", "ingress"):
         assert v[k]["enabled"] is False
+    assert v["persistence"]["enabled"] is True  # the database lives in /data (M9)
+    assert v["image"]["repository"] == "ghcr.io/mzac/ttywall"
+    assert v["ingress"]["websocket"] is True
+
+
+def test_secret_key_and_admin_password_are_required():
+    text = (CHART / "templates" / "deployment.yaml").read_text()
+    assert 'required "secretKey.existingSecret is required' in text
+    assert 'required "adminPasswordSecret.existingSecret is required' in text
+    assert "secretKeyRef" in text and "TTYWALL_SECRET_KEY" in text and "TTYWALL_ADMIN_PASSWORD" in text
+    v = load("values.yaml")
+    assert v["secretKey"]["existingSecret"] == "" and v["adminPasswordSecret"]["existingSecret"] == ""
+    ci = load("ci/ci-values.yaml")
+    assert ci["secretKey"]["existingSecret"] and ci["adminPasswordSecret"]["existingSecret"]
 
 
 @pytest.mark.skipif(not HELM, reason="helm not installed")
@@ -157,4 +172,30 @@ def test_helm_render_deployment():
     assert c["securityContext"]["readOnlyRootFilesystem"] is True
     mounts = {m["mountPath"] for m in c["volumeMounts"]}
     assert {"/tmp", "/data", "/secrets/icinga", "/secrets/mqtt"} <= mounts
-    assert {d["kind"] for d in docs} >= {"ServiceMonitor", "VMServiceScrape", "PersistentVolumeClaim"}
+    assert {d["kind"] for d in docs} >= {"ServiceMonitor", "VMServiceScrape", "PersistentVolumeClaim", "Ingress"}
+    env = {e["name"]: e for e in c["env"]}
+    assert env["TTYWALL_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "ttywall-key"
+    assert env["TTYWALL_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "ttywall-admin"
+    ing = next(d for d in docs if d["kind"] == "Ingress")
+    assert ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-read-timeout"] == "3600"
+    assert not any(d["kind"] == "Secret" for d in docs)
+    psc = spec["template"]["spec"]["securityContext"]
+    assert psc["runAsNonRoot"] is True and psc["seccompProfile"]["type"] == "RuntimeDefault"
+    assert c["securityContext"]["allowPrivilegeEscalation"] is False and c["securityContext"]["capabilities"]["drop"] == ["ALL"]
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_refuses_to_render_without_its_secrets_and_defaults_to_a_pvc():
+    base = [HELM, "template", "ttywall", str(CHART)]
+    r = subprocess.run(base, capture_output=True, text=True)
+    assert r.returncode != 0 and "secretKey.existingSecret is required" in r.stderr
+    r = subprocess.run(base + ["--set", "secretKey.existingSecret=k"], capture_output=True, text=True)
+    assert r.returncode != 0 and "adminPasswordSecret.existingSecret is required" in r.stderr
+    docs = helm_render()  # values.yaml defaults plus the two Secrets
+    kinds = [d["kind"] for d in docs]
+    assert "PersistentVolumeClaim" in kinds and "ConfigMap" not in kinds and "Secret" not in kinds
+    dep = next(d for d in docs if d["kind"] == "Deployment")
+    vols = {v["name"]: v for v in dep["spec"]["template"]["spec"]["volumes"]}
+    assert "persistentVolumeClaim" in vols["data"]
+    assert dep["spec"]["template"]["metadata"].get("annotations", {}) is not None
+    check_rules(clusterrole_rules(docs))

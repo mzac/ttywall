@@ -603,3 +603,98 @@ referenced: "needs entry"), `locked_reason`; `/plugin-types` adds `has_test`. Al
 `ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `sources`
 (`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
 `AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.
+
+## 13. Backup and restore (M12)
+
+`settings/backup.py` (no web imports), `web/api_backup.py`, `backup_cli.py`. Design: architecture.md 16.2 to 16.4.
+
+**Archive** `ttywall-backup-<UTC>[-scheduled|-premigration|-prerestore][-N].zip`, mode 0600, members `manifest.json`,
+`ttywall.db`, optional `keys.enc` (any other member: refused). Manifest: `format` (1), `app_version`, `schema`, `kind`,
+`created`, `instance_id`, `db_sha256`, `key_id` (hash prefix of the master key, never the key), `keys` (false, or the file
+names inside `keys.enc`), `keys_wrap` (scrypt N=2^15 r=8 p=1, AES-256-GCM; the web restore accepts N up to 2^16).
+`ttywall.db` is `SQLite online backup` minus `sessions`, `pairing`, `audit`. `keys.enc` holds `secret.key`,
+`tls/server.crt`, `tls/server.key`, `ssh_host_key` (those that exist) and is only written when a passphrase (min. 8
+characters) is given; the design's separate `secret.key.enc` and `tls/` members are one authenticated blob here.
+Without a passphrase no key material is in the file (tests search for the key in raw, hex, base64 form).
+
+**Functions**: `build_archive(source, kind=, data_dir=, passphrase=, box=) -> bytes`; `create_backup(...)` writes into
+`<data dir>/backups` and prunes (`premigration` 3, `prerestore` 5, `scheduled` = the `keep` setting, `manual` never);
+`inspect(bytes, passphrase) -> Inspected` checks everything (zip + CRC, members, manifest, schema not newer than
+`SCHEMA_VERSION`, SHA-256, `PRAGMA integrity_check`, passphrase) and touches nothing; `stage_restore` + `apply_staged`
+swap by renames with roll back (`.restore-undo` is rolled back at the next attempt if the process died); old key files
+are kept in `backups/pre-restore-keys-<time>/`. `restore_inspected` / `restore_offline` do safety backup, stage and swap.
+`BackupError(code, message)` codes: `bad_archive`, `corrupt`, `too_new`, `needs_passphrase`, `wrong_passphrase`,
+`weak_passphrase`, `not_found`, `invalid`, `in_use` (offline restore while another process has the database open:
+`database_in_use(path)` tries an exclusive SQLite lock and writes nothing). Every backup names the master key in
+`key_id` when one is known (manual, scheduled via `scheduler_loop(..., box)`, CLI when a key exists; never generated),
+so `key_note` can warn "needs re-entry" on a restore elsewhere, also into an empty directory. Files written by
+`ttywall backup` as root get the owner of their directory (the server runs as uid 10001). `Database._migrate` calls `backup.pre_migration` before any schema step on an
+existing file database (if it fails, the migration does not run). Schedule settings are `meta.backup_schedule`
+(`enabled` true, `time` "03:00" in the `general` time zone, `keep` 7; not part of the configuration export) and
+`meta.backup_last_scheduled`; `scheduler_loop` wakes each minute and makes the day's backup once the time has passed.
+
+**API** (all `admin`; sessions must send the password again where noted):
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /system/backups` | `{backups: [{name, kind, size, mtime, created, schema, keys, readable}], schedule, warning, min_passphrase}`; `warning` when scheduled backups are on and the newest is older than 2 days (also shown on Status) |
+| `POST /system/backups` `{passphrase?}` | manual backup into the data directory, 201 |
+| `PUT /system/backups/schedule` `{enabled, time, keep}` | 422 on invalid; 409 read-only |
+| `POST /system/backups/download` `{password, name?, passphrase?}` | the stored file, or (no `name`) a fresh archive that is not kept; `password` = the signed-in user's password (403 `password_required` / `wrong_password`, throttled like sign-in) |
+| `GET /system/backups/latest` | newest manual/scheduled file; API tokens of scope `admin` only (403 for a session) |
+| `DELETE /system/backups/{name}` | |
+| `POST /system/restore` | multipart: `file`, `password`, `passphrase?`, `dry_run?`. Refused 422 with the code of `BackupError` before anything changes. Otherwise safety backup, staging, 202 `{..., safety_backup, restart}`; the server then stops itself (exit status 75) and swaps the files after its last database write (also at the next start if that did not happen). 409 read-only, no data directory, or a restore already pending |
+
+`ttywall backup [--data-dir D] create [--with-keys] [--passphrase-env V|--passphrase-file F] [-o FILE] | list | restore [--check] FILE [--passphrase-env V|--passphrase-file F]`
+(restore with the server stopped; the passphrase is prompted on a tty). Exit 0 ok, 1 archive refused / not found / database in use, 2 usage or IO.
+
+Password asked again: `AuthService.reauthenticate`; a Home Assistant ingress user (no local password, signed in by Home
+Assistant on every request: `AuthService.needs_no_reauth`) is not asked, the action is audited as `reauth_ingress`, and the
+Settings page hides the password fields (`data-ask-password="0"`). A web restore claims `WebContext.restore_staged`
+before its first await (a parallel upload gets 409) and releases it, discarding the staging, if staging fails. After the
+exit status 75 the Home Assistant app re-executes itself (`app._restart_in_place`); Docker and Kubernetes restart it. The
+page then waits for the new process (`started` of `/system/info` changes, or 401) and goes to the sign-in page.
+`web/context.py`: `WebContext.restart` (set by `app.py`), `restore_staged`, `data_dir`. `AuthService.reauthenticate`.
+
+### 13.1 Writer thread (16.1): not built
+
+The design asks for one writer connection on a dedicated thread behind a queue. The store keeps one connection shared behind
+an `RLock` (see `settings/db.py`). Writes are tiny (WAL, `synchronous=NORMAL`, no fsync per commit) and reads are single
+indexed lookups, so the event loop is blocked for microseconds; moving to a queue would turn every store call (about 200 call sites,
+the CLI, the plugin runtime and the tests all call it synchronously) into an awaitable for no measured gain. The online backup
+takes the same lock for the length of the copy (tens of milliseconds for a database of a few MiB); it runs in a worker thread.
+Revisit if a write is ever seen to take long on slow storage.
+
+
+## 14. Three deployments (M9): entrypoint, Home Assistant app mode
+
+- `ttywall.entrypoint.run_entrypoint()` is called by `python -m ttywall` (not by the `config|users|secrets` CLIs and
+  not by `app.main()`, so tests never drop privileges). As root: `hamode.load()` reads the options file first, then
+  `prepare_as_root()` (create `$TTYWALL_DATA_DIR` or `/data`, `lchown` what is not 10001, mode 0750) and
+  `drop_privileges()` (`setgroups([])`, `setgid`, `setuid`). As non-root: only warns when the data directory is not
+  writable. `TTYWALL_NO_DROP=1` skips the drop (development).
+- `entrypoint.cli_as_data_owner(argv)` is called by `app.main()` for `config|backup|users|secrets`: started as root
+  (`docker exec` into a root-started container) they switch to the uid/gid owning the data directory (`--data-dir`,
+  `$TTYWALL_DATA_DIR`, else `/data`), so nothing they write is left owned by root. A root-owned data directory
+  (development checkout) or `TTYWALL_NO_DROP=1` changes nothing. `POST /api/v1/users` answers 409 also when a
+  concurrent request took the name while the password was being hashed.
+- `ttywall.hamode`: `HaMode(enabled, options, ingress_peers, supervisor_url)`; `load()` caches the first detection;
+  `detect(env)` is pure. Env: `SUPERVISOR_TOKEN`, `TTYWALL_HA_MODE` (`true|false|auto`), `TTYWALL_HA_OPTIONS_FILE`
+  (default `/data/options.json`), `TTYWALL_HA_INGRESS_PEERS` (default `172.30.32.2`), `TTYWALL_HA_SUPERVISOR_URL`
+  (default `http://supervisor`). `fetch_mqtt(mode)` returns `{host, port, tls, username?, password?}` or None.
+  Options: `log_level`, `ha_admins`, `homeassistant_via_supervisor`.
+- `SettingsStore.mqtt_auto` (memory only) is set by `app.open_settings` from `fetch_mqtt`. `snapshot` then yields an
+  `mqtt` section (without the password) when none is stored; the password reaches `resolve_credentials` through a
+  wrapped `secret_lookup_factory`. A stored section (entered by hand) wins.
+- `AuthService(..., ha=HaMode)`: the ingress peers are added to the trusted proxies; `is_ingress(request)`;
+  `principal()` tries `ingress_principal()` first (user linked in `identities`, provider `home-assistant`, subject = the
+  `X-Remote-User-Id`; password hash NULL; role from `ha_admins`; the last active admin is never demoted; CSRF token is an
+  HMAC of the user id under a per-process key). `bootstrap()` creates no `admin`/`admin` in app mode unless
+  `TTYWALL_ADMIN_PASSWORD[_FILE]` is set. `cross_site_reason()` skips the `Origin` comparison for ingress requests;
+  responses to ingress requests omit `frame-ancestors` and `X-Frame-Options`.
+- `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users page has a form for it.
+- `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
+  `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.
+- Packaging: `Dockerfile` has no `USER`; `compose.yml` (named volume, `user: 10001:10001`, ports on 127.0.0.1);
+  `deploy/dev/compose.dev.yml`; `charts/ttywall` (`secretKey.existingSecret` and `adminPasswordSecret.existingSecret`
+  required, PVC default on); `deploy/kubernetes` (kustomize); `deploy/homeassistant/ttywall/` (app entry).

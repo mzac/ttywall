@@ -38,6 +38,14 @@ class WebContext:
     reapply: Callable[[str], Any] | None = None
     mqtt_status: Callable[[], dict[str, Any]] | None = None  # connection state of the MQTT bridge, or None
 
+    # M12: backups. ``restart()`` makes the server stop (the platform starts it again) after a restore was staged
+    restart: Callable[[], Any] | None = None
+    restore_staged: bool = False
+
+    @property
+    def data_dir(self) -> str | None:
+        return getattr(getattr(self.settings, "process", None), "data_dir", None)
+
     def __post_init__(self) -> None:
         from ttywall.transport.displayws import DisplayHub
         from ttywall.transport.pairing import DisplayService, Pairing

@@ -395,3 +395,23 @@ async def test_source_text_with_escape_sequences_is_shown_literally(ha):
         for prof in (LINUX, XTERM):
             out = render(factory({}), view_of(snap), 80, 24, prof)
             assert not any(ord(c) < 32 and c != "\n" or 0x7f <= ord(c) < 0xa0 for c in out), name
+
+
+async def test_supervisor_proxy_needs_the_app_option(ha, monkeypatch):
+    from ttywall.plugins import homeassistant as mod
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", TOKEN)
+    monkeypatch.delenv("TTYWALL_HA_SUPERVISOR_PROXY", raising=False)
+    h = Harness(HomeAssistantPlugin(now=ha.clock), {"url": ha.url, "supervisor": True}, {})
+    with pytest.raises(AuthError, match="homeassistant_via_supervisor"):
+        await h.plugin.run(h.ctx)
+    await h.sessions.close()
+    # option on (the entrypoint sets the flag): the Supervisor token authenticates, no token of the source's own
+    monkeypatch.setenv("TTYWALL_HA_SUPERVISOR_PROXY", "1")
+    monkeypatch.setenv("TTYWALL_HA_SUPERVISOR_URL", "http://supervisor")
+    seen = []
+    monkeypatch.setattr(mod, "ws_url", lambda u: seen.append(u) or ws_url(ha.url))
+    h = Harness(HomeAssistantPlugin(now=ha.clock), {"url": "http://ignored.example.com", "supervisor": True}, {})
+    assert "authenticated" in await h.plugin.test(h.ctx)
+    await h.sessions.close()
+    assert seen == ["http://supervisor/core/websocket"]

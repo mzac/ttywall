@@ -65,13 +65,13 @@ class Env:
 
 
 async def build_env(*, data_dir: str | None = None, preset: str | None = PRESET, trusted: tuple[str, ...] = (),
-                    settings: SettingsStore | None = None, extra_routes=None, config=None) -> Env:
+                    settings: SettingsStore | None = None, extra_routes=None, config=None, ha=None) -> Env:
     clock = FakeClock()
     st = settings or SettingsStore.open(ProcessSettings(data_dir=data_dir))
     store = Store(clock=clock)
     store.pages = {}
     reg = FakeRegistry()
-    auth = AuthService(st, clock=clock, trusted_proxies=trusted)
+    auth = AuthService(st, clock=clock, trusted_proxies=trusted, **({"ha": ha} if ha is not None else {}))
     auth.bootstrap(admin_password=preset)
     plugins = load_registry(())
     st.use_plugin_registry(plugins)

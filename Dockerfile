@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-slim AS build
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
 COPY pyproject.toml ./
 COPY src ./src
 RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install .
 
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 LABEL org.opencontainers.image.title="ttywall" \
       org.opencontainers.image.description="Text-mode wall/desk status dashboard for text terminals, served to display clients over TLS" \
       org.opencontainers.image.licenses="MIT"
@@ -18,15 +18,17 @@ ENV PATH=/opt/ttywall/bin:$PATH \
 COPY --from=build /opt/ttywall /opt/ttywall
 # The display client and its installer are served by the server at /client/*.
 COPY client /app/client
-# Fixed non-root uid; nothing is written outside /tmp and /data, so the root
-# filesystem can be read-only (mount an emptyDir/tmpfs on /tmp, a volume on /data).
+# No USER line on purpose (docs/architecture.md 3.8): `python -m ttywall` looks at its uid. Started as root (Home
+# Assistant Supervisor, plain `docker run`) it fixes the ownership of /data and drops to uid/gid 10001 before it opens
+# any socket or file; started as a non-root user (Kubernetes runAsNonRoot, `--user 10001`, rootless Docker) it just
+# runs. Nothing is written outside /tmp and /data, so the root filesystem can be read-only (tmpfs on /tmp, volume on /data).
 RUN groupadd --system --gid 10001 ttywall \
  && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ttywall \
  && install -d -o 10001 -g 10001 -m 0750 /data
-USER 10001:10001
 WORKDIR /data
 EXPOSE 8080 8443
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/livez', timeout=2).status == 200 else 1)"]
-CMD ["python", "-m", "ttywall", "--config", "/config/ttywall.yaml"]
+# The bootstrap file is optional: /config/ttywall.yaml is used when it exists (or TTYWALL_CONFIG / --config).
+CMD ["python", "-m", "ttywall"]

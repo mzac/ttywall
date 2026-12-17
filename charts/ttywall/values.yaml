@@ -1,5 +1,5 @@
 image:
-  repository: ghcr.io/example/ttywall   # set to wherever you publish the image
+  repository: ghcr.io/mzac/ttywall
   tag: ""                               # default: the chart appVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []
@@ -10,18 +10,28 @@ fullnameOverride: ""
 # The Deployment always has exactly one replica with strategy Recreate:
 # two copies would fight over the MQTT client id and the display session.
 
-# The ttywall configuration (becomes /config/ttywall.yaml). Never put secret
-# values here: use *_file paths under /secrets/<id>/ (see `secrets` below).
+# REQUIRED. Two Secrets that you create yourself (this chart never creates a Secret):
+#   kubectl create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
+#   kubectl create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
+# secretKey: the master key that encrypts the secrets stored in the database (kept OUT of the data volume, so that a
+# copy of the volume or of a backup reveals no credential). adminPasswordSecret: the first administrator's password
+# (used only while the database has no user; there is no admin/admin first-run login in a cluster).
+secretKey:
+  existingSecret: ""
+  key: key
+adminPasswordSecret:
+  existingSecret: ""
+  key: password
+
+# The ttywall configuration is OPTIONAL: set it and it becomes the bootstrap file /config/ttywall.yaml (objects in it
+# are managed by the file and locked in the web interface). Everything else is configured in the web interface.
+# Never put secret values here: use *_file paths under /secrets/<id>/ (see `secrets` below).
 # Set existingConfigMap to use your own ConfigMap (key: ttywall.yaml) instead.
 existingConfigMap: ""
-config:
-  server:
-    http: {listen: "0.0.0.0:8080"}
-    https: {listen: "0.0.0.0:8443"}   # displays: TLS, self-signed certificate kept in /data/tls
-    state_file: /data/state.json
-  displays: {}
-  plugins: []
-  pages: {}
+config: {}
+# Process settings, as environment variables (docs/architecture.md 3.5)
+trustedProxies: []       # CIDRs of an ingress controller / proxy whose X-Forwarded-* headers are believed
+allowedHosts: []         # host names that may sign in while the default password is unchanged (not needed here)
 
 # Secrets are created by hand (kubectl create secret generic ...), never by this chart.
 # Optional SSH pty viewer (off by default). To enable it set sshHostKey.existingSecret (a Secret holding the SSH host key),
@@ -34,8 +44,10 @@ sshHostKey:
 # Example: secrets: {icinga: {existingSecret: ttywall-icinga}, mqtt: {existingSecret: ttywall-mqtt}}
 secrets: {}
 
+# The database (users, displays, settings, secrets) lives in /data: a ReadWriteOnce block volume or local path,
+# NOT NFS/SMB (SQLite needs real file locking). enabled: false gives an emptyDir, for trying it out only.
 persistence:
-  enabled: false         # off: /data is an emptyDir and acks/mutes are lost on pod restart
+  enabled: true
   existingClaim: ""
   storageClass: ""
   size: 100Mi
@@ -83,6 +95,10 @@ service:
 ingress:
   enabled: false
   className: ""
+  # The web interface streams live updates (server-sent events) and, for displays, a WebSocket: the proxy must not
+  # cut them off. true adds the ingress-nginx timeouts (ignored by other controllers; Traefik, Envoy and HAProxy
+  # pass WebSockets without annotations).
+  websocket: true
   annotations: {}
   hosts: []              # [{host: ttywall.example.com, path: /}]
   tls: []

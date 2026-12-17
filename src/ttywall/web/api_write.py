@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 from typing import Any, Mapping
 
 import yaml
@@ -769,8 +770,11 @@ async def user_create(request: web.Request) -> web.Response:
     if ctx.auth.user_by_name(name) is not None:
         raise ApiError(409, "exists", "a user with this name exists")
     h = await ctx.auth._hash(pw)
-    ctx.settings.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) VALUES (?,?,?,0,?)",
-                            (name, h, role, ctx.auth.clock()))
+    try:  # a concurrent request may have taken the name while the password was hashed
+        ctx.settings.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) "
+                                "VALUES (?,?,?,0,?)", (name, h, role, ctx.auth.clock()))
+    except sqlite3.IntegrityError:
+        raise ApiError(409, "exists", "a user with this name exists") from None
     _audit(ctx, request, "user_created", name)
     return web.json_response({"ok": True, "name": name, "role": role}, status=201)
 

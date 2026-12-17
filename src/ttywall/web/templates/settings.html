@@ -43,4 +43,30 @@
 <p><button type="button" id="import-preview">Preview (dry run)</button> <button type="button" id="import-apply"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Import</button></p>
 <pre class="doc" id="import-result" hidden></pre>
 </section>
+<section id="backup" data-ask-password="{{ '1' if ask_password else '0' }}">
+<h2>Backup</h2>
+<p>A backup is one zip file: the settings, users, paired displays and stored (encrypted) secrets. It never holds the master key or the TLS and SSH private keys unless you wrap them with a passphrase. Scheduled backups stay on the same volume: download them too.</p>
+<p class="warn" id="backup-warning" hidden></p>
+<p><button type="button" id="backup-now">Backup now</button></p>
+<table id="backup-list"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Made (UTC)</th><th>Keys</th><th></th></tr></thead><tbody></tbody></table>
+<h3>Download</h3>
+{% if ask_password %}<label>Your password (asked again) <input id="backup-password" type="password" autocomplete="current-password"></label>{% else %}<p class="dim">Signed in through Home Assistant: no password is asked again (the download is recorded in the audit log).</p>{% endif %}
+<label>Passphrase (optional: also include the master key and private keys, encrypted with it) <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="8"></label>
+<p><button type="button" id="backup-download">Download a new backup</button> <span class="dim">or use Download on a row above (the stored file, without keys unless it was made with a passphrase)</span></p>
+<h3>Schedule</h3>
+<form id="backup-schedule" novalidate>
+<label class="inline"><input type="checkbox" id="bs-enabled"> make a backup every day</label>
+<label>At (HH:MM, in the time zone of the general settings) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
+<label>Keep the last <input id="bs-keep" type="number" min="1" max="365"> scheduled backups</label>
+<p><button type="submit">Save schedule</button></p>
+</form>
+<h3>Restore</h3>
+<p>Restoring replaces ALL settings, users, displays and secrets with the backup's. The file is checked first; a safety backup of the current state is made; ttywall then restarts. Sessions end: sign in again.</p>
+<label>Backup file <input type="file" id="restore-file" accept=".zip,application/zip"></label>
+<label>Its passphrase (only if it was made with one) <input id="restore-passphrase" type="password" autocomplete="off"></label>
+{% if ask_password %}<label>Your password <input id="restore-password" type="password" autocomplete="current-password"></label>{% endif %}
+<p><button type="button" id="restore-check">Check the file</button> <button type="button" id="restore-go"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Restore</button></p>
+<pre class="doc" id="restore-result" hidden></pre>
+</section>
+
 {% endblock %}

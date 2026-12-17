@@ -1,0 +1,109 @@
+name: CI
+# Tests on every push and pull request: the Python suite, the image build (amd64 only, not pushed), the Helm chart,
+# the plain Kubernetes manifests and the Home Assistant app entry.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[dev]" pyyaml jsonschema
+      - run: python -m pytest -q
+
+  image:
+    name: Image builds and starts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ttywall:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Runs as root-then-drop, as a fixed uid, and with a read-only root file system
+        run: |
+          set -eu
+          docker run -d --name t1 -v t1data:/data --tmpfs /tmp -p 18080:8080 ttywall:ci
+          docker run -d --name t2 --user 10001:10001 --read-only --tmpfs /tmp -v t2data:/data -p 18081:8080 ttywall:ci
+          for p in 18080 18081; do
+            for i in $(seq 1 40); do curl -fs "http://127.0.0.1:$p/livez" >/dev/null && break; sleep 1; done
+            curl -fs "http://127.0.0.1:$p/livez"
+          done
+          docker exec t1 sh -c 'for p in /proc/[0-9]*; do grep -q "^Uid:.10001" $p/status && echo ok-uid && exit 0; done; exit 1'
+          docker rm -f t1 t2
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.16.4
+      - name: Lint and render (the two Secrets are required)
+        run: |
+          set -eu
+          helm lint charts/ttywall -f charts/ttywall/ci/ci-values.yaml
+          helm lint charts/ttywall --set secretKey.existingSecret=k --set adminPasswordSecret.existingSecret=a
+          helm template ttywall charts/ttywall -f charts/ttywall/ci/ci-values.yaml > /dev/null
+          if helm template ttywall charts/ttywall > /dev/null 2>&1; then echo "chart must refuse to render without its Secrets" >&2; exit 1; fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pytest pytest-asyncio pyyaml jsonschema
+      - run: python -m pytest -q tests/chart
+
+  kubernetes:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: kubectl kustomize deploy/kubernetes > /dev/null
+
+  homeassistant:
+    name: Home Assistant app entry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: ./deploy/homeassistant/ttywall
+      - name: yamllint with the app repository's rules
+        run: >-
+          pipx run yamllint==1.38.0 -d '{extends: default, rules: {document-start: disable,
+          line-length: {max: 200, allow-non-breakable-inline-mappings: true}, truthy: {check-keys: false},
+          comments: {min-spaces-from-content: 1}}}' deploy/homeassistant
+      - name: version = image version = newest CHANGELOG entry
+        run: |
+          set -eu
+          d=deploy/homeassistant/ttywall
+          ver=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' $d/config.yaml)
+          top=$(sed -n 's/^## \[\{0,1\}\([0-9][^] ]*\).*/\1/p' $d/CHANGELOG.md | head -1)
+          proj=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
+          [ "$ver" = "$top" ] && [ "$ver" = "$proj" ] || { echo "version $ver / CHANGELOG $top / pyproject $proj differ" >&2; exit 1; }

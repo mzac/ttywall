@@ -1,0 +1,12 @@
+# Displays connect here (TLS, WebSocket, pairing, /client/install.sh). Give it an address on your LAN
+# (a LoadBalancer such as MetalLB, or change the type to NodePort / ClusterIP behind your own TCP route).
+apiVersion: v1
+kind: Service
+metadata:
+  name: ttywall-display
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: ttywall
+  ports:
+    - {name: https, port: 8443, targetPort: https, protocol: TCP}

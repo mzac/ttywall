@@ -55,6 +55,7 @@ def server(tmp_path_factory):
                                 "detail": "volume full \x1b[31m<b>x</b>"}]}],
     }))
     env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
+    env["TTYWALL_NO_DROP"] = "1"  # the tests run as root from a source tree the image user could not read
     log = open(tmp / "server.log", "wb")
     proc = subprocess.Popen([sys.executable, "-m", "ttywall", "--config", str(cfg), "--data-dir", str(tmp / "data")],
                             cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)

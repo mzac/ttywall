@@ -1,3 +1,5 @@
+secretKey: {existingSecret: ttywall-key}
+adminPasswordSecret: {existingSecret: ttywall-admin}
 secrets:
   icinga: {existingSecret: ttywall-icinga}
   mqtt: {existingSecret: ttywall-mqtt}
@@ -8,3 +10,12 @@ rbac:
 serviceMonitor: {enabled: true}
 vmServiceScrape: {enabled: true}
 prometheusRule: {enabled: true}
+ingress:
+  enabled: true
+  className: nginx
+  hosts: [{host: ttywall.example.com, path: /}]
+  tls: [{secretName: ttywall-tls, hosts: [ttywall.example.com]}]
+trustedProxies: ["198.51.100.0/24"]
+config:
+  displays: {desk: {pages: [overview]}}
+sshHostKey: {existingSecret: ttywall-ssh}
