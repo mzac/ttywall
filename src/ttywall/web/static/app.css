@@ -321,9 +321,20 @@ fieldset > p.field-help { margin:.2rem 0 .5rem; }
 #alerts-savebar[hidden], #alerts-dirty[hidden] { display:none; }
 #flash-state { margin:.4rem 0 1rem; }
 #tab-overrides h3 { margin:1.2rem 0 .4rem; }
+#ov-sources td.acts-cell, #ov-displays td.acts-cell, #rule-rows td.acts-cell { width:1%; }
+#ov-sources td:first-child, #ov-displays td:first-child { width:30%; }
+#rule-rows td:first-child { width:1%; }
+#rule-box .now-row, #ov-source-box .now-row { margin:.45rem 0; }
+#flash-table { margin-bottom:.9rem; }
 @media (max-width:700px) {
-  .now-row { flex-direction:column; align-items:stretch; }
-  table.cards tr .row-acts { display:flex; flex-direction:row; flex-wrap:nowrap; }
-  table.cards td.acts-cell { display:block; }
+  /* the paired fields of the alert dialogs stack; a column needs no flex-basis (it would become a height) */
+  #rule-box .now-row, #ov-source-box .now-row { flex-direction:column; align-items:stretch; gap:.35rem; }
+  #rule-box .now-row label, #ov-source-box .now-row label { flex:0 0 auto; }
+  #ov-sources tr .row-acts, #ov-displays tr .row-acts, #rule-rows tr .row-acts { display:flex; flex-direction:row; flex-wrap:nowrap; }
+  #ov-sources td, #ov-displays td, #rule-rows td { width:auto !important; }
+  #rule-rows td:first-child::before { content:'Rule '; display:inline; font-size:inherit; text-transform:none; }
+  #flash-table th, #flash-table td { padding-left:.35rem; padding-right:.35rem; }
+  #flash-table input { width:3.6rem; }
+  #flash-table select { padding-left:.3rem; padding-right:0; }
 }
 input[hidden], select[hidden], label[hidden], .now-row label[hidden] { display:none; }

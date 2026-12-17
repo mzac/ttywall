@@ -533,6 +533,12 @@
       return parts.join(', ') || 'no effect';
     }
     function cell(label, kids) { return el('td', { 'data-label': label }, kids); }
+    // a count badge widens its tab: on a phone keep the chosen tab whole inside the tab row (the row scrolls, never the page)
+    function tabInView() {
+      var row = $('alerts-tabs'), a = row.querySelector('a.on'); if (!a) return;
+      var r = a.getBoundingClientRect(), o = row.getBoundingClientRect();
+      if (r.right > o.right) row.scrollLeft += r.right - o.right + 8;
+    }
     function renderOverrides() {
       var spec = [['ov-sources', 'sources', 'Source', sourceEffect, srcs, 'source', 'Add a source first', 'no source overrides: every source follows the Flashing tab', 'ov-source-add'],
         ['ov-displays', 'displays', 'Display', displayEffect, dsps, 'display', 'Pair a display first', 'no display overrides: every display follows the Flashing tab', 'ov-display-add']];
@@ -552,7 +558,7 @@
         if (!s[4].length) add.title = s[6]; else if (!free.length) add.title = 'Every ' + s[5] + ' already has an override'; else add.removeAttribute('title');
       });
       var n = Object.keys(doc.sources || {}).length + Object.keys(doc.displays || {}).length;
-      $('ov-count').textContent = n; $('ov-count').hidden = !n;
+      $('ov-count').textContent = n; $('ov-count').hidden = !n; tabInView();
     }
     function storeOverride(kind, id, o, msg) {
       var out = JSON.parse(JSON.stringify(doc));
@@ -671,7 +677,7 @@
       });
       if (!rules.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 4, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
       $('rule-add').disabled = rulesRo;
-      $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length;
+      $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length; tabInView();
     }
     function storeRules(list, msg) {
       var p = list.length ? api('PUT', 'settings/rules', { settings: list }) : api('DELETE', 'settings/rules').catch(function (e) { if (e.status !== 404) throw e; });
@@ -693,7 +699,7 @@
       $('rule-cap').value = r.cap || ''; $('rule-raise').value = r.raise || '';
       $('rule-rename').value = r.rename || ''; $('rule-for').value = r['for'] == null ? '' : r['for'];
       syncIgnore();
-      $('rule-form').dataset.locked = rulesRo ? 'yes' : 'no'; lockAll($('rule-form'));
+      $('rule-form').dataset.locked = rulesRo ? 'yes' : 'no'; lockAll($('rule-form')); $('rule-save').hidden = rulesRo;
       M.openBox($('rule-box'));
     }
     $('rule-add').addEventListener('click', function () { editRule(-1); });

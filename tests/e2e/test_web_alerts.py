@@ -194,7 +194,13 @@ def test_alerts_tabs(srv, size):
             pg.wait_for_selector(".modal #ovs-source")
             pg.click("#ovs-save")
             pg.wait_for_selector(".modal #form-error:has-text('at least one')")
+            pg.select_option("#ovs-warn", "calm_after")
+            assert pg.is_visible("#ovs-warn-min") and pg.is_hidden("#ovs-crit-min")
+            # three severities stay compact, on a phone too (stacked pairs must not grow to their flex-basis)
+            assert pg.evaluate("document.getElementById('ovs-modes').getBoundingClientRect().height") < 330
+            pg.select_option("#ovs-warn", "")
             pg.check("#ovs-never")
+            assert pg.is_disabled("#ovs-warn")
             assert pg.evaluate(UNLABELLED) == []
             shot(pg, f"alerts-overrides-dialog-{sfx}")
             pg.click("#ovs-save")
@@ -234,8 +240,9 @@ def test_alerts_tabs(srv, size):
             pg.click("#rule-add")
             pg.wait_for_selector(".modal #rule-source")
             assert pg.is_visible("#rule-for")
-            if not phone:   # the fifth field is in view without scrolling the dialog
-                assert pg.evaluate("document.getElementById('rule-for').getBoundingClientRect().bottom <= innerHeight")
+            # the fifth field is in view without scrolling the dialog (not merely inside the window: nothing covers it)
+            assert pg.evaluate("""(() => { const e = document.getElementById('rule-for'), r = e.getBoundingClientRect();
+              return r.bottom <= innerHeight && document.elementFromPoint(r.left + r.width / 2, r.bottom - 3) === e; })()""")
             txt = pg.inner_text(".modal")
             assert "(glob" not in txt and "k=v, k=v" not in txt
             shot(pg, f"alerts-rule-dialog-{sfx}")
@@ -291,6 +298,10 @@ def test_alerts_locked(locked_srv):
             assert pg.is_disabled("#rule-add")
             assert pg.locator("#rule-rows button:has-text('View')").count() == 1
             assert pg.locator("#rule-rows button:has-text('Edit')").count() == 0
+            pg.click("#rule-rows button:has-text('View')")
+            pg.wait_for_selector(".modal #rule-source")
+            assert pg.is_hidden("#rule-save") and pg.is_enabled("#rule-cancel") and pg.is_disabled("#rule-source")
+            pg.click("#rule-cancel"); pg.wait_for_selector(".modal", state="detached")
             pg.goto(base + "alerts")
             assert pg.is_enabled("#flash-now") and pg.is_disabled("#flash-crit")
             ctx.close()
