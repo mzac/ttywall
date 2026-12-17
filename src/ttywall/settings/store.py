@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ttywall.config import Config, ConfigError, get_secret, validate_dict
 from ttywall.settings.refs import SourceInUse, source_refs
@@ -279,6 +279,17 @@ class SettingsStore:
                 except ThemeError as e:
                     raise ConfigError(f"themes/{oid}: {e}") from None
 
+    def check_page_options(self, pages: Mapping[str, Any], plugins: Sequence[Mapping[str, Any]] = ()) -> None:
+        """Raise ``ConfigError`` naming page, box, option and allowed values when a box option is wrong for its
+        widget. Source instances come from the store, then ``plugins`` (what an import declares)."""
+        from ttywall.core.pageoptions import check_pages, plugin_types_of
+
+        types = plugin_types_of([o.doc for o in self.list_objects("plugins")])
+        types.update(plugin_types_of(plugins))
+        bad = check_pages(pages, types, self.process.plugin_dirs or ())
+        if bad:
+            raise ConfigError("; ".join(bad)[:600])
+
     def list_objects(self, kind: str, *, only_enabled: bool = False) -> list[ObjectRow]:
         t = self._table(kind)
         rows = self.db.query(f"SELECT id, json, origin, enabled, position FROM {t} "
@@ -299,6 +310,8 @@ class SettingsStore:
         """Create or replace a ``ui`` object. ``LockedError`` if the file manages it."""
         t = self._table(kind)
         self.validate_object(kind, oid, doc)
+        if kind == "pages":
+            self.check_page_options({oid: doc})
         doc = _norm(doc)
         with self.db.transaction():
             cur = self.get_object(kind, oid)
@@ -609,6 +622,7 @@ class SettingsStore:
         also deletes ``ui`` objects the document does not declare. ``dry_run`` applies the document inside a
         transaction that is rolled back and reports what would change (``ImportReport.diff``)."""
         validate_dict(data)
+        self.check_page_options(data.get("pages") or {}, data.get("plugins") or ())
         sections, objects = self._declared(data)
         rep = ImportReport()
         try:

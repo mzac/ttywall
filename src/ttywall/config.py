@@ -654,6 +654,9 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
                 raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty")
 
+    from ttywall.core.pageoptions import clean_pages, plugin_types_of
+
+    pages = clean_pages(pages, plugin_types_of(data.get("plugins", [])), data.get("plugin_dirs", ()))
     dashboards, themes, schedules = _layout_objects(data, pages, displays)
 
     return Config(
