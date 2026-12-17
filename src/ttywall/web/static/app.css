@@ -240,11 +240,13 @@ tr.row-off td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .sidenav-layout { display:block; }
 @media (min-width:900px) {
-  .sidenav-layout { display:grid; grid-template-columns:13rem minmax(0,1fr); gap:0 1.5rem; align-items:start; }
+  .sidenav-layout { display:grid; grid-template-columns:14.5rem minmax(0,1fr); gap:0 1.5rem; align-items:start; }
   .sidenav-layout > nav.subtabs { grid-column:1; grid-row:1 / span 99; position:sticky; top:1rem; flex-direction:column; overflow:visible; border-bottom:0; margin:0; gap:.1rem; }
   .sidenav-layout > :not(nav.subtabs) { grid-column:2; min-width:0; }
   .sidenav-layout > nav.subtabs a { border:0; border-left:3px solid transparent; border-radius:0 4px 4px 0; padding:.5rem .8rem; white-space:normal; display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
   .sidenav-layout > nav.subtabs a.on { border-left-color:var(--green); background:var(--panel); }
+  /* the first heading of a panel starts level with the first menu entry */
+  .sidenav-layout [data-tabpanel] > :first-child, .sidenav-layout [data-tabpanel] > h2:first-of-type, .sidenav-layout [data-tabpanel] > div:first-child > :first-child { margin-top:0; }
 }
 .subtabs .count { color:var(--dim); font-size:.8rem; border:1px solid var(--line); border-radius:9px; padding:0 .4rem; margin-left:.2rem; }
 table.cards { table-layout:auto; }

@@ -752,9 +752,16 @@
       });
     };
     // a tab name is also the id of the table in it (#displays, #dashboards, #pages): the browser would scroll to that
-    // table and hide the heading and the tab bar, so after a hash change the page goes back to where the tabs show
-    var st_toTabs = function () { if (st_tabs.getBoundingClientRect().top < 0) window.scrollTo(0, 0); };
-    window.addEventListener('hashchange', function () { st_showTab(); st_toTabs(); });
+    // table and hide the heading and the tab bar, so after a hash change the page goes back to where the tabs show.
+    // The side menu is sticky on wide screens and never leaves the view, so the check uses the layout around it, and
+    // there a panel chosen while the page is scrolled down starts at its top (a shorter panel has already clamped the
+    // scroll position by the time the hash changes, so "scrolled at all" is the test).
+    var st_box = st_tabs.parentNode.classList.contains('sidenav-layout') ? st_tabs.parentNode : st_tabs;
+    var st_mq = window.matchMedia ? window.matchMedia('(min-width:900px)') : null;   // same breakpoint as app.css
+    var st_toTabs = function (switched) {
+      if (st_box.getBoundingClientRect().top < 0 || (switched && st_mq && st_mq.matches && window.scrollY > 0)) window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', function () { st_showTab(); st_toTabs(true); });
     window.addEventListener('load', function () { setTimeout(function () { if (!document.querySelector('tr.fresh')) st_toTabs(); }, 0); });  // a just-approved display stays in view
     st_tabs.addEventListener('keydown', function (ev) {
       var i = st_names.indexOf(document.activeElement && document.activeElement.getAttribute('data-tab'));
@@ -763,8 +770,7 @@
         : (i + (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : st_names.length - 1)) % st_names.length;
       ev.preventDefault(); location.hash = st_names[n]; st_links[n].focus();
     });
-    if (window.matchMedia) {   // vertical menu on wide screens, one row on phones (same breakpoint as app.css)
-      var st_mq = window.matchMedia('(min-width:900px)');
+    if (st_mq) {   // vertical menu on wide screens, one row on phones
       var st_orient = function () { st_tabs.setAttribute('aria-orientation', st_mq.matches ? 'vertical' : 'horizontal'); };
       st_orient(); if (st_mq.addEventListener) st_mq.addEventListener('change', st_orient);
     }

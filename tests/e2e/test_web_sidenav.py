@@ -53,6 +53,19 @@ def test_side_menu(base, size, request):  # noqa: F811
                 assert n["x"] + n["width"] <= panel["x"] + 1 and abs(n["y"] - panel["y"]) < 80
                 ys = [a.bounding_box()["y"] for a in pg.locator("#settings-tabs a").all()]
                 assert ys == sorted(ys) and len(set(ys)) == len(ys)
+                # the long labels fit on one line, and each panel's heading starts level with the first entry
+                for a in pg.locator("#settings-tabs a").all():
+                    assert a.bounding_box()["height"] < 45
+                for t in SETTINGS:
+                    pg.goto(base + "settings#" + t); pg.reload(); shown(pg)
+                    top = pg.evaluate(f"document.querySelector('#tab-{t} h2').getBoundingClientRect().top")
+                    assert abs(top - nav.bounding_box()["y"]) < 2, t
+                # the sticky menu stays in view while the panel scrolls: choosing an entry while scrolled down shows the panel's top
+                pg.goto(base + "settings#users"); shown(pg)
+                pg.evaluate("document.body.style.paddingBottom = '2000px'; window.scrollTo(0, 120)")
+                assert pg.evaluate("scrollY") == 120 and nav.bounding_box()["y"] >= 0
+                pg.click("#tabl-tokens"); shown(pg)
+                assert pg.evaluate("scrollY") == 0
             else:   # one row, scrolls sideways, the page itself does not
                 assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
             # keyboard
@@ -70,6 +83,8 @@ def test_side_menu(base, size, request):  # noqa: F811
             for path, tabs in (("alerts", ALERTS),):
                 pg.goto(base + path)
                 assert pg.locator("#alerts-tabs").get_attribute("aria-orientation") == ("vertical" if vertical else "horizontal")
+                if vertical:   # "Acknowledge and mute" is the longest label: still one line
+                    assert pg.locator("#tabl-ack-mute").bounding_box()["height"] < 45
                 for t in tabs:
                     pg.goto(base + f"{path}#{t}"); pg.reload()
                     assert shown(pg) == [t]

@@ -892,7 +892,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
 
-Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` holding `nav.subtabs[role=tablist]` and the `[data-tabpanel]` sections; a vertical sticky menu from 900 px, one scrolling row below. Hash-addressed (`settings#users|tokens|viewer-keys|general|backup|import-export|mqtt`); Up/Down/Left/Right/Home/End move. Code: `static/config.js` (sub-tabs), `static/app.css`.
+Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` holding `nav.subtabs[role=tablist]` and the `[data-tabpanel]` sections; a vertical sticky menu (14.5rem) from 900 px, one scrolling row below; switching entries while scrolled down returns to the top of the page. Hash-addressed (`settings#users|tokens|viewer-keys|general|backup|import-export|mqtt`); Up/Down/Left/Right/Home/End move. Code: `static/config.js` (sub-tabs), `static/app.css`.
 
 ## 16. Keyboard on the display (M14, D24; architecture.md 17.8 and 18.4)
 
