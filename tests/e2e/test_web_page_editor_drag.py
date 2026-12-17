@@ -25,7 +25,7 @@ def tiled_page(pg, boxes, page_id):
         body: JSON.stringify(page)});
       return r.ok ? '' : await r.text(); }""", [page_id, page])
     assert err == "", err
-    pg.goto(pg.url)
+    pg.reload()
     pg.locator("#pages tbody tr", has_text=page_id).locator("button:has-text('Edit')").click()
     pg.wait_for_selector("#pe-overlay .pe-b >> nth=1")
     pg.wait_for_function("() => document.querySelector('#pe-stage').style.width")
@@ -226,7 +226,7 @@ def test_touch_a_swipe_on_an_unselected_box_does_not_drag_and_handles_are_finger
             pg.fill("#username", "admin"); pg.fill("#password", "e2e-editor-password-91")
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "dashboards")
+            pg.goto(base + "displays#pages")
             pg.click("#page-new")
             pg.wait_for_selector(".modal.modal-editor #page-form")
             pg.wait_for_selector("#preview span")
