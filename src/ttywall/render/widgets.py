@@ -566,23 +566,25 @@ def _draw_footer_keys(canvas: Canvas, info: HeaderInfo, parts: list[str], x0: in
         while not fits(parts, _runs_len(right_runs)) and len(parts) > 1:
             parts.pop()
     else:
-        order = list(hints)
-        chosen = list(order)
-        while chosen and not fits(parts, _runs_len(_hint_runs(sorted(chosen, key=lambda h: info.hints.index(h))))):
+        chosen = list(hints)
+
+        def runs() -> list[tuple[str, int, bool]]:
+            return _hint_runs(sorted(chosen, key=lambda h: info.hints.index(h)))
+
+        while not fits(parts, _runs_len(runs())):
+            # footer fields yield first, from the right (the name and the hold marker last); then hints, the
+            # least important first, ``? help`` the very last
+            idx = len(parts) - 1
+            if keep_hold and parts[idx] == keep_hold and idx > 1:
+                idx -= 1
+            if idx >= 1:
+                parts.pop(idx)
+                continue
             droppable = [h for h in chosen if h[2] > 0]
             if not droppable:
                 break
             chosen.remove(max(droppable, key=lambda h: h[2]))
-        shown = sorted(chosen, key=lambda h: info.hints.index(h))
-        right_runs = _hint_runs(shown)
-        while not fits(parts, _runs_len(right_runs)) and len(parts) > 1:
-            # footer fields yield from the right, the name and the hold marker last
-            idx = len(parts) - 1
-            if keep_hold and parts[idx] == keep_hold and idx > 1:
-                idx -= 1
-            if idx < 1:
-                break
-            parts.pop(idx)
+        right_runs = runs()
     canvas.text_ellipsis(x0, 0, left_text(parts), max(0, w - x0), fg, bg, bold)
     x = w - 1 - _runs_len(right_runs)
     if x < x0 + len(left_text(parts)) + 1:

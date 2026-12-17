@@ -71,6 +71,18 @@
 </div>
 <span class="field-help" id="assign-gfx-info"></span>
 </fieldset>
+<fieldset id="assign-kb"><legend>Keyboard on the device</legend>
+<div class="grid2">
+<label>What a keyboard may do <select id="kb-mode" aria-label="keyboard mode"><option value="navigate">navigate (pages, select, details, help)</option><option value="operate">operate (also acknowledge, mute, screen off)</option><option value="off">off (keys are ignored)</option></select></label>
+<label>Hint bar <select id="kb-hints" aria-label="hint bar"><option value="auto">auto (after the first key)</option><option value="always">always</option><option value="off">never</option></select></label>
+<label>Back to the plain dashboard after (seconds idle) <input id="kb-idle" type="number" min="10" max="600" step="1" placeholder="60"></label>
+<label>Hold the page after a key (seconds, 0 = no hold) <input id="kb-hold" type="number" min="0" max="3600" step="1" placeholder="300"></label>
+<label>Screen on after a key (seconds, 0 = stays on) <input id="kb-wake-for" type="number" min="0" max="7200" step="1" placeholder="600"></label>
+<label>Dashboards the keyboard may choose <select id="kb-dashboards" multiple size="3" aria-label="dashboards the keyboard may choose"></select></label>
+</div>
+<label class="inline"><input type="checkbox" id="kb-wake"> a key wakes a screen that is off</label>
+<span class="field-help" id="kb-info"></span>
+</fieldset>
 <fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
 <p class="field-help" id="assign-own-note" hidden>Not used while a dashboard is chosen above.</p>
 <div id="assign-pages" class="checks"></div>

@@ -746,11 +746,13 @@ async def display_assign(request: web.Request) -> web.Response:
     cur = ctx.settings.get_object("display_configs", did)
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
-    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth"}
+    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
+                            "keyboard"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20) and/or "bandwidth" (kB/s)')
+                                           '(5-20), "bandwidth" (kB/s) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           'wake_for, dashboards)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
         pages = body["pages"]
@@ -789,6 +791,17 @@ async def display_assign(request: web.Request) -> web.Response:
                 raise ApiError(422, "invalid", f"{key} is a number from {lo} to {hi}")
             else:
                 doc[key] = int(v) if key == "fps" else v
+    if "keyboard" in body:
+        kb = body["keyboard"]
+        if kb in (None, "", {}):
+            doc.pop("keyboard", None)
+        elif not isinstance(kb, dict) or set(kb) - {"mode", "hints", "idle", "hold", "wake", "wake_for", "dashboards"}:
+            raise ApiError(422, "invalid", "keyboard is an object with mode, hints, idle, hold, wake, wake_for, "
+                                           "dashboards")
+        else:
+            doc["keyboard"] = {k: v for k, v in kb.items() if v not in (None, "")}
+            if not doc["keyboard"]:
+                doc.pop("keyboard")
     if "schedules" in body:
         if not isinstance(body["schedules"], bool):
             raise ApiError(422, "invalid", "schedules is true or false")
@@ -803,7 +816,8 @@ async def display_assign(request: web.Request) -> web.Response:
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
-                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth")
+                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
+                                           "keyboard")
                                  if k in doc}})
 
 

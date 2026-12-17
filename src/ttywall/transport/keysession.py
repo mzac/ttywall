@@ -10,6 +10,7 @@ registry's (injectable), so the timers are testable.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -51,6 +52,7 @@ class KeyState:
     cfg: KeyboardConfig
     sent: frozenset[str] = frozenset()  # the names the client was asked for
     last_key: float | None = None
+    last_key_wall: float | None = None  # wall-clock time of the last key, for the Displays page
     focus: int | None = None  # BoxMark.index
     sel: dict[int, str] = field(default_factory=dict)  # box -> item key
     sel_idx: dict[int, int] = field(default_factory=dict)  # box -> where it was, to follow a vanished item
@@ -162,6 +164,7 @@ class Keyboard:
         self._count(v, "accepted")
         was_active = ks.active(now)
         ks.last_key = now
+        ks.last_key_wall = time.time()
         if not v.screen_on:
             self._wake(v, ks, now)
             self._poke(v, was_active)

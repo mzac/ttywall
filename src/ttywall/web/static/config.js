@@ -1842,6 +1842,16 @@
           + (gx.server_can === false ? ' This server has no Pillow: graphics pages stay text.' : '')
           + (gx.active && gx.stats ? ' Showing now: ' + gx.stats.fps + ' fps, ' + gx.stats.frames + ' pictures, ' + Math.round(gx.stats.bytes / 1000) + ' kB, ' + gx.stats.skipped + ' skipped.' : '')
           + ' About 450 kB/s (38 GB a day) while a graphics page shows at 15 fps.');
+        var kb = info.keyboard || {};
+        $('kb-mode').value = kb.mode || 'navigate'; $('kb-hints').value = kb.hints || 'auto';
+        $('kb-idle').value = kb.idle && kb.idle !== 60 ? kb.idle : ''; $('kb-hold').value = kb.hold !== undefined && kb.hold !== 300 ? kb.hold : '';
+        $('kb-wake-for').value = kb.wake_for !== undefined && kb.wake_for !== 600 ? kb.wake_for : '';
+        $('kb-wake').checked = kb.wake !== false;
+        fillSelect($('kb-dashboards'), dd.dashboards.map(function (n) { return { value: n, label: n }; }), '');
+        Array.prototype.forEach.call($('kb-dashboards').options, function (o) { o.selected = (kb.dashboards || []).indexOf(o.value) >= 0; });
+        $('kb-info').textContent = visible(
+          (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
+          + (kb.last_key ? ' Last key received ' + new Date(kb.last_key * 1000).toLocaleString() + '.' : ' No key received in this session.'));
         $('now-mode').value = '';
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
@@ -1862,6 +1872,14 @@
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
+    function kbDoc() {
+      function num(id) { var v = $(id).value.trim(); return v === '' ? null : Number(v); }
+      var kb = { mode: $('kb-mode').value === 'navigate' ? null : $('kb-mode').value, hints: $('kb-hints').value === 'auto' ? null : $('kb-hints').value,
+        idle: num('kb-idle'), hold: num('kb-hold'), wake_for: num('kb-wake-for'), wake: $('kb-wake').checked ? null : false,
+        dashboards: Array.prototype.filter.call($('kb-dashboards').options, function (o) { return o.selected; }).map(function (o) { return o.value; }) };
+      if (!kb.dashboards.length) kb.dashboards = null;
+      return kb;
+    }
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
@@ -1871,7 +1889,8 @@
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
         schedules: $('assign-schedules').checked, mode: $('assign-mode').value,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
-        bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value) }).then(reload, err);
+        bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
+        keyboard: kbDoc() }).then(reload, err);
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

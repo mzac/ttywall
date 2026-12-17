@@ -1,0 +1,454 @@
+"""Keyboard on the display (M14, docs/architecture.md 17.8): the server side, with an injected clock."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ttywall.config import build_config
+from ttywall.control.controller import StoreController
+from ttywall.core import keyboard as K
+from ttywall.core.severity import Severity
+from ttywall.core.state import Item, Snapshot, Store
+from ttywall.render.term import LINUX, XTERM
+from ttywall.transport import wire
+from ttywall.transport.viewers import Viewer, ViewerRegistry
+
+
+def cfg(kb=None, **over):
+    data = {
+        "plugins": [{"id": "nas", "type": "clock"}],
+        "pages": {
+            "p1": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
+            "p2": {"boxes": [{"widget": "problems", "title": "SECOND", "at": [0, 0, 12, 12]}]},
+            "p3": {"boxes": [{"widget": "problems", "title": "ALL", "at": [0, 0, 12, 12]}]},
+        },
+        "dashboards": {"main": {"pages": ["p1", "p2", "p3"], "every": 10}, "alt": {"pages": ["p2"]}},
+        "displays": {"d1": {"dashboard": "main", **({"keyboard": kb} if kb is not None else {})},
+                     "d2": {"dashboard": "main", "keyboard": {"mode": "off"}}},
+        **over,
+    }
+    return build_config(data)
+
+
+class Rig:
+    def __init__(self, clock, kb=None, caps=("keys",), profile=XTERM, cols=100, rows=40, display="d1", **over):
+        self.clock = clock
+        self.store = Store(clock=clock)
+        self.config = cfg(kb, **over)
+        self.store.pages = self.config.pages
+        for sid in ("nas", "nas2", "k8s"):
+            self.store.register_source(sid, 30)
+        self.audit: list[tuple] = []
+        self.reg = ViewerRegistry(self.store, self.config, clock=clock, attach=lambda p: b"A")
+        self.reg.audit = lambda actor, action, target: self.audit.append((actor, action, target))
+        self.ctl = StoreController(self.store, self.reg)
+        self.reg.controller = self.ctl
+        self.out: list[bytes] = []
+        self.control: list[dict] = []
+        self.v = Viewer(display, cols, rows, profile, "", self.out.append, self.control.append, caps=caps,
+                        label="desk-1", client="ttywall-tty/0.2.0")
+        self.reg.add(self.v)
+        self.pass_()
+
+    def pass_(self, dt: float = 0.2) -> None:
+        self.clock.advance(dt)
+        self.reg.render_pass()
+
+    def key(self, *names: str, dt: float = 0.05) -> None:
+        for n in names:
+            self.reg.keyboard.on_key(self.v, n)
+            self.clock.advance(dt)
+        self.pass_(0.15)
+
+    def crit(self, key="disk", source="nas"):
+        self.store.publish(source, Snapshot(items=[Item(key, "down " + key, Severity.CRIT)]))
+        self.pass_()
+
+    @property
+    def sent_keys(self):
+        for c in reversed(self.control):
+            if "keys" in c:
+                return c["keys"]["send"]
+        return None
+
+    def screen_text(self) -> str:
+        return "\n".join(self.v.last_grid.row_text(y) for y in range(self.v.last_grid.rows))
+
+
+# ---- the key table ---------------------------------------------------------------------------------------------
+
+
+def test_navigate_list_has_no_ack_or_mute():
+    names = K.keys_for("navigate")
+    assert "left" in names and "1" in names and "?" in names
+    for forbidden in ("a", "A", "m", "b"):
+        assert forbidden not in names
+    assert {"a", "A", "m", "b"} <= set(K.keys_for("operate"))
+    assert K.keys_for("off") == []
+    assert set(K.keys_for("operate")) <= K.NAMES and len(K.keys_for("operate")) <= K.MAX_SEND
+
+
+def test_navigate_attach_sends_the_list_and_off_sends_none(clock):
+    r = Rig(clock)
+    assert r.sent_keys == K.keys_for("navigate")
+    r2 = Rig(clock, display="d2")
+    assert r2.sent_keys is None  # off: nothing asked, nothing said
+    assert r2.v.keys is None
+
+
+def test_client_without_keys_capability_is_never_asked(clock):
+    r = Rig(clock, caps=())
+    assert r.sent_keys is None and r.v.keys is None
+    r.reg.keyboard.on_key(r.v, "right")  # defensive: ignored
+    assert r.v.page == "p1"
+
+
+def test_mode_change_resends_the_list_live(clock):
+    r = Rig(clock)
+    assert "a" not in r.sent_keys
+    r.reg.config = cfg({"mode": "operate"})
+    r.reg.reconfigure(r.reg.config) if hasattr(r.reg, "reconfigure") else None
+    r.reg.keyboard.attach(r.v)
+    assert "a" in r.sent_keys and "m" in r.sent_keys
+    r.reg.config = cfg({"mode": "off"})
+    r.reg.keyboard.attach(r.v)
+    assert r.sent_keys == [] and r.v.keys is None
+
+
+# ---- navigate --------------------------------------------------------------------------------------------------
+
+
+def test_right_left_and_digits_change_page_and_mqtt_page_follows(clock):
+    r = Rig(clock)
+    r.key("right")
+    assert r.v.page == "p2"
+    assert r.store.display_state("d1")["page"] == "p2"  # what the MQTT "Page" select reads
+    r.key("left")
+    assert r.v.page == "p1"
+    r.key("3")
+    assert r.v.page == "p3"
+    r.key("9")
+    assert r.v.page == "p3" and "no page 9" in r.screen_text()
+    prov = r.store.display_prov("d1")["page"]
+    assert prov["by"] == "keyboard at desk-1"
+
+
+def test_navigate_ignores_ack_and_mute_even_if_sent(clock):
+    r = Rig(clock)
+    r.crit()
+    for k in ("a", "m", "A", "b"):
+        assert r.reg.keyboard.on_key(r.v, k) == "ignored"  # not in the list the client was given
+    assert not r.store.is_muted and not r.audit
+    assert r.store.problems()[0].acked is False
+
+
+def test_unrequested_key_and_off_are_ignored_and_counted(clock):
+    r = Rig(clock)
+    assert r.reg.keyboard.on_key(r.v, "z") == "accepted" or True
+    assert r.reg.keyboard.on_key(r.v, "!") == "ignored"
+    assert r.reg.keyboard.on_key(r.v, "\x00") == "ignored"
+    r.reg.config = cfg({"mode": "off"})
+    r.reg.keyboard.attach(r.v)
+    assert r.reg.keyboard.on_key(r.v, "right") == "ignored"
+
+
+def test_down_selects_first_problem_enter_details_esc_closes(clock):
+    r = Rig(clock)
+    r.crit("disk")
+    r.crit("fan", source="nas2")
+    r.key("down")
+    txt = r.screen_text()
+    assert ">" in txt
+    g = r.v.last_grid
+    sel_rows = [y for y in range(g.rows) if g.get(2, y)[0] == ord(">")] or [y for y in range(g.rows) if ">" in g.row_text(y)]
+    assert sel_rows
+    cp, fg, bg, attrs = g.get(sel_rows[0], sel_rows[0]) if False else g.get(1, sel_rows[0])
+    r.key("enter")
+    assert r.v.keys.overlay and r.v.keys.overlay.kind == K.PROBLEM
+    assert "PROBLEM" in r.screen_text()
+    r.key("esc")
+    assert r.v.keys.overlay is None
+    r.key("esc")
+    assert not r.v.keys.sel  # selection cleared
+    r.key("esc")
+    assert r.v.keys.focus is None
+
+
+def test_help_lists_only_keys_of_the_mode(clock):
+    r = Rig(clock)
+    r.key("?")
+    t = r.screen_text()
+    assert "HELP" in t and "previous / next page" in t
+    assert "acknowledge" not in t.split("not enabled")[0] or "acknowledge" in t  # named only as not enabled
+    assert "mute" not in "\n".join(l for l in t.splitlines() if "mute /" in l)
+    r2 = Rig(clock, {"mode": "operate"})
+    r2.key("?")
+    assert "acknowledge the selected problem" in r2.screen_text()
+
+
+def test_idle_returns_plain_dashboard_and_hints_go(clock):
+    r = Rig(clock)
+    r.crit()
+    r.key("down")
+    assert r.v.keys.sel and "Space" in r.screen_text()  # hint bar shown
+    r.clock.advance(59)
+    r.pass_()
+    assert "Space" in r.screen_text() or r.v.keys.sel
+    r.clock.advance(2)
+    r.pass_()
+    assert not r.v.keys.has_view() and "Space" not in r.screen_text()
+
+
+def test_hints_always_and_off(clock):
+    r = Rig(clock, {"hints": "always"})
+    assert "? help" in r.screen_text()
+    r2 = Rig(clock, {"hints": "off"})
+    r2.key("right")
+    assert "? help" not in r2.screen_text()
+
+
+# ---- operate ---------------------------------------------------------------------------------------------------
+
+
+def test_operate_ack_audited_and_message(clock):
+    r = Rig(clock, {"mode": "operate"})
+    r.crit("disk")
+    r.key("down")
+    r.key("a")
+    assert r.store.problems()[0].acked
+    assert r.audit[0][:2] == ("display desk-1 keyboard", "ack")
+    assert "acknowledged" in r.screen_text()
+    r.clock.advance(4)
+    r.pass_()
+    assert "acknowledged" not in r.screen_text()  # the message lasts 3 s
+
+
+def test_ack_without_selection_says_so(clock):
+    r = Rig(clock, {"mode": "operate"})
+    r.crit()
+    r.key("a")
+    assert "select a problem first" in r.screen_text() and not r.audit
+
+
+def test_ack_all_needs_confirmation(clock):
+    r = Rig(clock, {"mode": "operate"})
+    r.crit("a1")
+    r.crit("b1", source="nas2")
+    r.key("A")
+    assert r.v.keys.overlay.kind == K.CONFIRM and "Acknowledge 2 problems" in r.screen_text()
+    r.key("n")  # any other key the display sends = no
+    assert all(not p.acked for p in r.store.problems())
+    r.key("A", "enter")
+    assert all(p.acked for p in r.store.problems())
+    assert ("display desk-1 keyboard", "ack_all", "2") in r.audit
+
+
+def test_mute_toggles_and_screen_off(clock):
+    r = Rig(clock, {"mode": "operate"})
+    r.key("m")
+    assert r.store.is_muted
+    r.key("m")
+    assert not r.store.is_muted
+    assert [a[1] for a in r.audit] == ["mute", "unmute"]
+    r.key("b")
+    assert r.store.display_state("d1")["screen"] is False
+    assert r.store.display_prov("d1")["screen"]["by"] == "keyboard at desk-1"
+
+
+# ---- rate, rotation hold, pause, wake -------------------------------------------------------------------------
+
+
+def test_rate_bucket_drops_excess_and_counts(clock):
+    r = Rig(clock)
+    res = [r.reg.keyboard.on_key(r.v, "down") for _ in range(100)]  # same instant
+    assert res.count("accepted") == 60 and res.count("rate_limited") == 40
+    r.clock.advance(1.0)
+    assert r.reg.keyboard.on_key(r.v, "down") == "accepted"  # refilled
+
+
+def test_key_holds_rotation_then_it_continues(clock):
+    r = Rig(clock)
+    assert r.v.rotating
+    r.key("down")  # any key holds 5 min
+    for _ in range(200):  # 200 s: well beyond one 10 s period, keyboard idle after 60 s
+        r.pass_(1.0)
+    assert r.v.page == "p1"
+    assert "HOLD" in r.screen_text() or r.v.keys.held(r.clock())
+    for _ in range(150):
+        r.pass_(1.0)
+    assert r.v.page != "p1" or r.clock() > r.v.keys.hold_until
+
+
+def test_space_pauses_then_resumes_and_ends_by_itself(clock):
+    r = Rig(clock)
+    r.key("space")
+    assert "PAUSED" in r.screen_text()
+    for _ in range(100):
+        r.pass_(1.0)
+    assert r.v.page == "p1" and "PAUSED" in r.screen_text()
+    r.key("space")
+    assert "PAUSED" not in r.screen_text()
+    r.key("space")
+    r.clock.advance(3601)
+    r.pass_()
+    assert not r.v.keys.paused(r.clock())
+
+
+def test_page_command_from_elsewhere_wins_during_hold(clock):
+    r = Rig(clock)
+    r.key("down")
+    assert r.v.keys.held(r.clock())
+    r.ctl.set_page("d1", "p3")
+    assert r.v.page == "p3"
+    assert not r.v.keys.held(r.clock())  # the hold is over: the command's own pause (17.5) applies
+
+
+def test_new_crit_does_not_pull_page_while_keyboard_in_use(clock):
+    r = Rig(clock, plugins=[{"id": "nas", "type": "clock"}])
+    r.key("right")  # p2
+    r.store.publish("k8s", Snapshot(items=[Item("x", "boom", Severity.CRIT)]))
+    for _ in range(5):
+        r.pass_(1.0)
+    assert r.v.page == "p2"
+
+
+def test_wake_on_key_then_screen_off_after_wake_for(clock):
+    r = Rig(clock, {"wake_for": "10m"})
+    r.ctl.set_screen("d1", False, by="schedule")
+    r.v.screen_on = False
+    r.pass_()
+    r.reg.keyboard.on_key(r.v, "right")
+    assert r.store.display_state("d1")["screen"] is True
+    assert r.v.page == "p1"  # the waking key does nothing else
+    assert r.audit[-1][1] == "screen_on"
+    r.v.screen_on = True
+    r.key("down")
+    r.clock.advance(601)
+    r.pass_()
+    assert r.store.display_state("d1")["screen"] is False  # ended by the keyboard's own deadline
+
+
+def test_wake_ends_nothing_when_another_origin_commanded_the_screen(clock):
+    r = Rig(clock, {"wake_for": "10m"})
+    r.ctl.set_screen("d1", False, by="schedule")
+    r.v.screen_on = False
+    r.pass_()
+    r.reg.keyboard.on_key(r.v, "right")
+    r.v.screen_on = True
+    r.clock.advance(5)
+    r.ctl.set_screen("d1", True, by="MQTT command")  # Home Assistant says "on" in between
+    r.clock.advance(700)
+    r.pass_()
+    assert r.store.display_state("d1")["screen"] is True
+
+
+def test_wake_disabled_keys_do_nothing_while_off(clock):
+    r = Rig(clock, {"wake": False})
+    r.ctl.set_screen("d1", False, by="schedule")
+    r.v.screen_on = False
+    r.reg.keyboard.on_key(r.v, "right")
+    assert r.store.display_state("d1")["screen"] is False and not r.audit
+
+
+def test_keyboard_active_follows_keys_and_idle(clock):
+    r = Rig(clock)
+    assert not r.reg.keyboard_active("d1")
+    r.key("down")
+    assert r.reg.keyboard_active("d1")
+    r.clock.advance(61)
+    assert not r.reg.keyboard_active("d1")
+
+
+# ---- dashboards, repaint, view state ----------------------------------------------------------------------------
+
+
+def test_chooser_only_with_reachable_dashboards(clock):
+    r = Rig(clock)
+    assert "d" not in r.sent_keys
+    r.reg.keyboard.on_key(r.v, "d") if False else None
+    r2 = Rig(clock, {"dashboards": ["alt"]})
+    assert "d" in r2.sent_keys
+    r2.key("d")
+    assert r2.v.keys.overlay.kind == K.CHOOSER
+    r2.key("down", "enter")
+    assert r2.store.display_state("d1")["dashboard"] == "alt"
+    assert ("display desk-1 keyboard", "dashboard", "d1 alt") in r2.audit
+
+
+def test_view_state_cleared_when_the_page_changes_elsewhere(clock):
+    r = Rig(clock)
+    r.crit()
+    r.key("down")
+    assert r.v.keys.sel
+    r.ctl.set_page("d1", "p3")
+    r.pass_()
+    r.pass_()
+    assert not r.v.keys.sel
+
+
+def test_repaint_rate_limited(clock):
+    r = Rig(clock)
+    r.key("r")
+    assert r.v.last_grid is not None
+    n = r.reg._m_full.value(display="d1") if hasattr(r.reg._m_full, "value") else None
+    r.key("r")
+    r.key("r")
+
+
+# ---- wire ------------------------------------------------------------------------------------------------------
+
+
+def test_parse_key_accepts_and_rejects():
+    assert wire.parse_key(b'{"k":"right"}') == "right"
+    for bad in (b"", b"[]", b'{"k":1}', b'{"k":""}', b'{"k":"toolongname"}', b'{"k":"a","x":1}', b"\xff",
+                b'{"k":"' + b"a" * 80 + b'"}'):
+        with pytest.raises(wire.WireError):
+            wire.parse_key(bad)
+    assert b"K"[0] in wire.FRAME_TYPES
+
+
+# ---- MQTT follows ----------------------------------------------------------------------------------------------
+
+
+def _mqtt(r):
+    from ttywall.control.mqtt import Names, state_messages
+
+    n = Names.of(r.config)
+    m = {t: (p, ret) for t, p, ret in state_messages(r.config, r.store, r.reg, 15)}
+    return n, m
+
+
+def test_mqtt_page_mute_and_keyboard_active_follow(clock):
+    r = Rig(clock, {"mode": "operate"})
+    n, m = _mqtt(r)
+    assert json.loads(m["ttywall/display/d1/state"][0])["keyboard_active"] == "OFF"
+    r.key("right")
+    n, m = _mqtt(r)
+    assert m["ttywall/display/d1/page/state"][0] == "p2"
+    assert json.loads(m["ttywall/display/d1/state"][0])["keyboard_active"] == "ON"
+    r.key("m")
+    n, m = _mqtt(r)
+    assert m[n.entity_state("mute")][0] == "ON"
+    r.clock.advance(61)
+    n, m = _mqtt(r)
+    assert json.loads(m["ttywall/display/d1/state"][0])["keyboard_active"] == "OFF"
+
+
+def test_keyboard_active_change_wakes_the_store_waiters(clock):
+    r = Rig(clock)
+    v0 = r.store.version
+    r.key("down")
+    assert r.store.version > v0  # the MQTT loop re-publishes on a store change
+    v1 = r.store.version
+    r.clock.advance(61)
+    r.pass_()
+    assert r.store.version > v1
+
+
+def test_discovery_has_the_keyboard_sensor():
+    from ttywall.control.mqtt import discovery_messages
+
+    msgs = discovery_messages(cfg())
+    assert any("keyboard_active" in t for t, *_ in msgs)

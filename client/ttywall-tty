@@ -46,9 +46,11 @@ from urllib.parse import urlsplit
 VERSION = "0.2.0"
 PROTO = 2
 MAX_MESSAGE = 1 << 20
-FRAME_TYPES = b"JDHCSRGPA"
+FRAME_TYPES = b"JDHCSRGPAK"
 FRAME_TIMEOUT = 10.0
 GFX_DEFAULT_FPS = 20.0
+KEYS_PER_SECOND = 20.0  # the most K frames a second (wire.md 4.3)
+ESC_WAIT = 0.05  # a lone Esc is told from the start of a sequence after this long
 BACKOFF = (1, 2, 5, 10)
 STATUS_INTERVAL = 30.0
 CONNECT_TIMEOUT = 10.0
@@ -482,6 +484,8 @@ class Settings:
     graphics: str = "auto"  # auto|off: draw graphics pages into the framebuffer when there is one (D26)
     graphics_fps: float = GFX_DEFAULT_FPS  # the ceiling sent in the hello; the server may ask for less
     framebuffer: str = "/dev/fb0"
+    keys: bool = True  # read the keyboard and send the keys the server asks for (17.8); --no-keys = passive
+    lock_vt: bool = True  # refuse switching away from the console (Alt-F2, Ctrl-Alt-Fn)
 
 
 def parse_conf(text: str) -> dict[str, str]:
@@ -516,6 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--name", help="display name for local screens")
     ap.add_argument("--report-health", choices=["yes", "no"], help="send the device's health in status frames")
     ap.add_argument("--graphics", choices=["auto", "off"], help="draw graphics pages into the framebuffer (default auto)")
+    ap.add_argument("--no-keys", action="store_true", help="ignore the keyboard (the default in a window is to use it)")
     ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
     ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
     ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
@@ -552,6 +557,12 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
         s.dim_after = float(conf["dim_after"])
     if "allow_plaintext" in conf:
         s.allow_plaintext = _bool(conf["allow_plaintext"])
+    if "keys" in conf:
+        s.keys = _bool(conf["keys"])
+    if "lock_vt" in conf:
+        s.lock_vt = _bool(conf["lock_vt"])
+    if a.no_keys:
+        s.keys = False
     if "report_health" in conf:
         s.report_health = _bool(conf["report_health"])
     for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name", "graphics"):
@@ -1163,15 +1174,123 @@ def system_font(conf: str = "/etc/default/console-setup") -> str:
 # ---------------------------------------------------------------- tty
 
 
+# ---------------------------------------------------------------- keys (M14, docs/wire.md section 4)
+# The closed set of key names. The client sends only names the server asked for; nothing else leaves the device.
+KEY_SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
+               "f1", "f5")
+KEY_NAMES = frozenset(KEY_SPECIAL) | frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?")
+# Complete sequences of the Linux console and of xterm (after the ESC), as the whole text up to the final byte.
+KEY_SEQUENCES = {
+    "[A": "up", "[B": "down", "[C": "right", "[D": "left", "OA": "up", "OB": "down", "OC": "right", "OD": "left",
+    "[H": "home", "[F": "end", "OH": "home", "OF": "end", "[1~": "home", "[4~": "end", "[7~": "home", "[8~": "end",
+    "[5~": "pgup", "[6~": "pgdn", "[Z": "btab",
+    "[[A": "f1", "OP": "f1", "[11~": "f1", "[[E": "f5", "[15~": "f5",
+}
+KEY_SEQ_MAX = 16  # a longer unfinished sequence is garbage: dropped
+
+
+class KeyParser:
+    """Bytes in, key names out. A fixed table: arrows, PgUp/PgDn, Home/End, Shift-Tab, F1, F5, Enter, Tab, Space and
+    the printable names; everything else (control bytes, bytes above 0x7E, unknown sequences, Alt-chords) is dropped,
+    an unknown escape sequence swallowed up to its final byte. ``feed`` returns the names found; ``timeout`` is called
+    ESC_WAIT after the last byte: a lone Esc becomes ``esc``, an unfinished sequence is dropped. With ``ctrl_c`` a
+    0x03 byte is reported as ``\\x03`` (a terminal window quits on it); never in the table, never sent."""
+
+    def __init__(self, ctrl_c: bool = False) -> None:
+        self.ctrl_c = ctrl_c
+        self._seq: bytearray | None = None  # bytes after the ESC of a sequence in progress
+
+    @property
+    def pending(self) -> bool:
+        return self._seq is not None
+
+    def feed(self, data: bytes) -> list[str]:
+        out: list[str] = []
+        for b in data:
+            if self._seq is not None:
+                self._seq.append(b)
+                r = self._step()
+                if r is not None:
+                    self._seq = None
+                    if r:
+                        out.append(r)
+                continue
+            if b == 0x1B:
+                self._seq = bytearray()
+            elif b in (0x0D, 0x0A):
+                out.append("enter")
+            elif b == 0x09:
+                out.append("tab")
+            elif b == 0x20:
+                out.append("space")
+            elif b == 0x03 and self.ctrl_c:
+                out.append("\x03")
+            elif 0x21 <= b <= 0x7E and chr(b) in KEY_NAMES:
+                out.append(chr(b))
+        return out
+
+    def _step(self) -> str | None:
+        """None: need more bytes; "" : finished, nothing to report; a name: finished."""
+        q = bytes(self._seq)
+        t = q.decode("latin-1")
+        if t in KEY_SEQUENCES:
+            # "[1" could still become "[15~": the table has no sequence that is another's prefix except none, so done
+            return KEY_SEQUENCES[t]
+        c = q[0]
+        if c == 0x1B:  # ESC ESC: the second starts afresh
+            self._seq = bytearray()
+            return None
+        if c == 0x5B:  # CSI: parameters 0x30-0x3F, intermediates 0x20-0x2F, one final byte 0x40-0x7E
+            if len(q) >= 2 and q[1] == 0x5B:  # the Linux console's ESC [ [ X
+                return "" if len(q) >= 3 else None
+            last = q[-1]
+            if len(q) > 1 and 0x40 <= last <= 0x7E:
+                return ""
+            if len(q) > KEY_SEQ_MAX or (len(q) > 1 and not 0x20 <= last <= 0x3F):
+                return ""
+            return None
+        if c == 0x4F:  # SS3: one more byte
+            return "" if len(q) >= 2 else None
+        return ""  # ESC + anything else: an Alt chord, dropped
+
+    def timeout(self) -> list[str]:
+        if self._seq is None:
+            return []
+        lone = not self._seq
+        self._seq = None
+        return ["esc"] if lone else []
+
+
+class KeyBucket:
+    """At most ``rate`` keys a second, a burst of ``rate``; the rest are dropped (a held key repeats faster)."""
+
+    def __init__(self, rate: float = KEYS_PER_SECOND, clock: Callable[[], float] = time.monotonic) -> None:
+        self.rate, self._clock = rate, clock
+        self.tokens, self.at = rate, clock()
+
+    def take(self) -> bool:
+        now = self._clock()
+        self.tokens = min(self.rate, self.tokens + (now - self.at) * self.rate)
+        self.at = now
+        if self.tokens < 1.0:
+            return False
+        self.tokens -= 1.0
+        return True
+
+
+
 class Tty:
     """The console: raw, non-blocking output, input discarded, screen power. With ``fd`` it is a terminal the
     client does not own (``--view``): blocking writes, no raw mode, no blanking."""
 
-    def __init__(self, path: str | None, blank_method: str = "auto", fd: int | None = None) -> None:
+    def __init__(self, path: str | None, blank_method: str = "auto", fd: int | None = None,
+                 keys: bool = False) -> None:
         self.path = path or ""
         self.blank_method = blank_method
         self.owned = fd is None
         self._saved: Any = None
+        self._in_saved: Any = None
+        self.in_fd: int | None = None  # where keys come from: the console itself, or stdin of a terminal window
         if fd is None:
             self.fd = os.open(self.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
             if os.isatty(self.fd):
@@ -1180,9 +1299,45 @@ class Tty:
                     _tty.setraw(self.fd)
                 except termios.error:
                     self._saved = None
+            if self._saved is not None:
+                self.in_fd = self.fd
         else:
             self.fd = os.dup(fd)
+            if keys and os.isatty(0):
+                # a terminal window: no echo, one character at a time, Ctrl-C still works; restored on exit
+                try:
+                    self._in_saved = termios.tcgetattr(0)
+                    _tty.setcbreak(0)
+                    self.in_fd = 0
+                    atexit.register(self.restore_input)
+                except termios.error:
+                    self._in_saved = None
         self._lock = asyncio.Lock()
+
+    def restore_input(self) -> None:
+        saved, self._in_saved = self._in_saved, None
+        if saved is not None:
+            try:
+                termios.tcsetattr(0, termios.TCSAFLUSH, saved)
+            except termios.error:
+                pass
+
+    def read_input(self) -> bytes:
+        """What the keyboard has typed (non-blocking); b"" when there is none."""
+        if self.in_fd is None:
+            return b""
+        try:
+            return os.read(self.in_fd, 4096)
+        except (BlockingIOError, OSError):
+            return b""
+
+    def flow_on(self) -> None:
+        """Scroll Lock stops console output; restart it (called with every heartbeat)."""
+        if self.owned and self.in_fd is not None:
+            try:
+                termios.tcflow(self.fd, termios.TCOON)
+            except (termios.error, OSError):
+                pass
 
     def size(self) -> tuple[int, int]:
         try:
@@ -1277,6 +1432,7 @@ class Tty:
         return ""
 
     def close(self) -> None:
+        self.restore_input()
         try:
             if self._saved is not None:
                 termios.tcsetattr(self.fd, termios.TCSANOW, self._saved)
@@ -1290,6 +1446,13 @@ class NullTty:
 
     owned = False
     path = ""
+    in_fd = None
+
+    def read_input(self) -> bytes:
+        return b""
+
+    def flow_on(self) -> None:
+        return None
 
     def size(self) -> tuple[int, int]:
         return 80, 25
@@ -1456,10 +1619,17 @@ class Vt:
     # SIGUSR1 before it switches away (we go back to text and allow it) and says SIGUSR2 when we are on screen again.
     # If this process dies, the kernel resets the VT (VT_AUTO, KD_TEXT) at the next switch.
     watching = False
+    refuse = False  # the keyboard lock (17.8): every request to switch away is refused, the VT stays on screen
 
     def watch(self, loop: asyncio.AbstractEventLoop, on_release: Callable[[], None],
               on_acquire: Callable[[], None]) -> None:
         def release() -> None:
+            if self.refuse:
+                try:
+                    self._ioctl(self.fd, VT_RELDISP, 0)
+                except OSError as e:
+                    sys.stderr.write(f"VT_RELDISP failed: {e.strerror or e}\n")
+                return
             try:
                 on_release()
             finally:
@@ -1767,6 +1937,13 @@ class Client:
         self._identify_task: asyncio.Task[None] | None = None
         self._session_ctrl = False  # a C or D frame has arrived in this session
         self._reconnect = False
+        self.keys_send: frozenset[str] = frozenset()  # the names the server asked for in this session
+        self.keys_sent = 0
+        self.keys_dropped = 0
+        self._key_bucket = KeyBucket(KEYS_PER_SECOND, clock)
+        self._keyparser = KeyParser(ctrl_c=not getattr(tty, "owned", True))
+        self._esc_timer: asyncio.TimerHandle | None = None
+        self.vt_lock: Vt | None = None
 
     # -- trust
     def trust(self) -> Trust:
@@ -1793,6 +1970,8 @@ class Client:
                              "rows": self.rows, "term": term, "caps": [], "hostname": socket.gethostname()}
         if self.tty.owned:
             h["caps"] = ["blank", "font", "rekey"]
+            if self.keys_capable:
+                h["caps"].append("keys")
             fonts = list_fonts()
             if fonts:
                 h["fonts"] = fonts
@@ -1806,7 +1985,13 @@ class Client:
                 h["gfx_error"] = self.gfx_error
         elif self.creds.api_key:
             h["caps"] = ["rekey"]
+            if self.keys_capable:
+                h["caps"].append("keys")
         return encode_json("J", h)
+
+    @property
+    def keys_capable(self) -> bool:
+        return bool(self.s.keys and getattr(self.tty, "in_fd", None) is not None)
 
     def status(self) -> dict[str, Any]:
         st: dict[str, Any] = {"screen": "on" if self.screen_on else "off", "cols": self.cols, "rows": self.rows,
@@ -1840,7 +2025,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -1866,6 +2051,8 @@ class Client:
             await self.apply_font(msg["font"].get("file"))
             if was:
                 await self._send(encode_frame("R"))
+        if isinstance(msg.get("keys"), dict):
+            self.set_keys(msg["keys"].get("send"))
         if isinstance(msg.get("rekey"), dict):
             self.rekey(msg["rekey"].get("api_key"))
         if isinstance(msg.get("pin"), str) and self.trust().mode == "pin":
@@ -1935,6 +2122,55 @@ class Client:
 
     _font_error = ""
     blocks = False  # the loaded console font has the block elements (patch_font)
+
+    # -- keys (17.8)
+    def set_keys(self, names: Any) -> None:
+        """``C {"keys": {"send": [...]}}``: which names to send from now on (an empty list: none). Only names of
+        the closed table count; a client that was not asked sends nothing."""
+        if not isinstance(names, list) or not self.keys_capable:
+            self.keys_send = frozenset()
+            return
+        self.keys_send = frozenset(n for n in names[:64] if isinstance(n, str) and n in KEY_NAMES)
+
+    def on_input(self, data: bytes) -> None:
+        """Bytes typed on the keyboard: parsed, then each key goes through ``on_key``."""
+        if not self.screen_on:
+            # the console unblanks on a key: put the commanded state back before anything else
+            try:
+                self.tty.set_screen(False)
+            except Exception:  # noqa: BLE001
+                pass
+        for name in self._keyparser.feed(data):
+            self.on_key(name)
+        self._arm_esc()
+
+    def _arm_esc(self) -> None:
+        if self._esc_timer is not None:
+            self._esc_timer.cancel()
+            self._esc_timer = None
+        if self._keyparser.pending:
+            try:
+                self._esc_timer = asyncio.get_running_loop().call_later(ESC_WAIT, self._esc_due)
+            except RuntimeError:
+                self._esc_due()
+
+    def _esc_due(self) -> None:
+        self._esc_timer = None
+        for name in self._keyparser.timeout():
+            self.on_key(name)
+
+    def on_key(self, name: str) -> None:
+        if name == "\x03" or (name == "q" and not getattr(self.tty, "owned", True)):
+            # a terminal window: q and Ctrl-C leave; never sent
+            asyncio.ensure_future(self.shutdown())
+            return
+        if name not in self.keys_send or name not in KEY_NAMES or self._ws is None or not self.connected:
+            return
+        if not self._key_bucket.take():
+            self.keys_dropped += 1
+            return
+        self.keys_sent += 1
+        asyncio.ensure_future(self._send(encode_json("K", {"k": name})))
 
     async def set_screen(self, on: bool) -> None:
         if on == self.screen_on:
@@ -2057,6 +2293,7 @@ class Client:
             return False
         self._ws = ws
         self.connections += 1
+        self.keys_send = frozenset()  # a new stream starts with keys off until the server asks
         if self.gfx is not None:
             self.gfx.on = self.gfx.r_pending = False  # a new stream starts in text; the server sends G on
         wd = FrameWatchdog(self.frame_timeout, self._clock)
@@ -2114,6 +2351,7 @@ class Client:
             await asyncio.gather(reader, status_task, return_exceptions=True)
             self._ws = None
             self.connected = False
+            self.keys_send = frozenset()
         return wd.frames > 0
 
     async def _reader(self, ws: WebSocket, queue: asyncio.Queue) -> None:
@@ -2159,7 +2397,9 @@ class Client:
         elif ftype in (b"G", b"P"):
             self._session_ctrl = True
             await self._on_graphics(ftype, payload)
-        # H: only feeds the watchdog; J/S/R/A are client->server only
+        elif ftype == b"H":
+            self.tty.flow_on()  # Scroll Lock must not freeze the picture
+        # J/S/R/A/K are client->server only
 
     async def _status_loop(self) -> None:
         while True:
@@ -2346,6 +2586,7 @@ class Client:
     # -- the main loop
     async def run(self) -> None:
         self.setup_graphics()
+        self.setup_vt_lock()
         await self.load_saved_font()
         sd_notify("READY=1")
         await self._draw(render_connecting(self.cols, self.rows))
@@ -2402,6 +2643,60 @@ class Client:
                     sys.stderr.write(f"graphics not available: {self.gfx_error}\n")
                     self.close_graphics()
 
+    def setup_vt_lock(self) -> None:
+        """The console's VT in process-controlled mode, every request to switch away refused (Alt-F2, Ctrl-Alt-Fn,
+        chvt): a keyboard must not take the dashboard away. ``lock_vt = no`` leaves switching alone."""
+        tty = self.tty
+        if not self.s.lock_vt or not getattr(tty, "owned", False):
+            return
+        if self.gfx is not None and getattr(self.gfx.vt, "watching", False):
+            self.gfx.vt.refuse = True  # the picture's VT_PROCESS mode already exists: refuse in it
+            self.vt_lock = self.gfx.vt
+            return
+        m = re.fullmatch(r"/dev/(tty[0-9]+)", getattr(tty, "path", "") or "")
+        if not m:
+            return
+        vt = Vt(tty.fd, m.group(1))
+        try:
+            vt.watch(asyncio.get_running_loop(), lambda: None, lambda: None)
+        except (OSError, RuntimeError) as e:
+            sys.stderr.write(f"VT lock not available: {getattr(e, 'strerror', None) or e}\n")
+            return
+        vt.refuse = True
+        self.vt_lock = vt
+
+    def close_vt_lock(self) -> None:
+        vt, self.vt_lock = self.vt_lock, None
+        if vt is not None:
+            vt.refuse = False
+            vt.unwatch()
+
+    def start_keys(self) -> None:
+        """Read the keyboard on the event loop (replaces the 0.5 s drain): bytes are parsed, never forwarded."""
+        fd = getattr(self.tty, "in_fd", None)
+        if fd is None or not self.s.keys:
+            return
+        try:
+            asyncio.get_running_loop().add_reader(fd, self._readable)
+        except (OSError, NotImplementedError, ValueError):
+            fd = None
+
+    def stop_keys(self) -> None:
+        fd = getattr(self.tty, "in_fd", None)
+        if fd is not None:
+            try:
+                asyncio.get_running_loop().remove_reader(fd)
+            except (OSError, RuntimeError, ValueError):
+                pass
+        if self._esc_timer is not None:
+            self._esc_timer.cancel()
+            self._esc_timer = None
+
+    def _readable(self) -> None:
+        data = self.tty.read_input()
+        if data:
+            self.on_input(data)
+
     def _vt_release(self) -> None:
         """Another VT is about to be shown: text mode now (the kernel then switches), a key picture when we are back."""
         g = self.gfx
@@ -2440,7 +2735,7 @@ async def _drain_loop(tty: Any, client: Client) -> None:
 
 def open_tty(s: Settings, *, required: bool = True) -> Any:
     if s.view:
-        return Tty(None, s.blank_method, fd=1)
+        return Tty(None, s.blank_method, fd=1, keys=s.keys)
     try:
         return Tty(s.tty, s.blank_method)
     except OSError as e:
@@ -2458,12 +2753,18 @@ async def amain(s: Settings) -> int:
         loop.add_signal_handler(sig, lambda: asyncio.ensure_future(client.shutdown()))
     atexit.register(client.close_graphics)  # whatever ends the process: KD_TEXT (kill -9: the Guard child)
     task = asyncio.ensure_future(client.run())
-    drain = asyncio.ensure_future(_drain_loop(tty, client))
+    reading = s.keys and getattr(tty, "in_fd", None) is not None
+    if reading:
+        client.start_keys()
+    drain = None if reading else asyncio.ensure_future(_drain_loop(tty, client))
     try:
         await task
     finally:
+        client.stop_keys()
+        client.close_vt_lock()
         client.close_graphics()
-        drain.cancel()
+        if drain is not None:
+            drain.cancel()
         if s.view:
             await tty.write(b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[2J\x1b[H")
         tty.close()

@@ -1,0 +1,550 @@
+"""Keyboard on the display (M14, docs/wire.md section 4): the client side. Parser, rate, wire behaviour, VT lock,
+and the real server end to end over a pty."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+
+import pytest
+
+from tests.client.harness import drain, pty_pair, start_server, stop_server, until
+from tests.client.test_e2e import Screen, stop
+
+# every escape sequence a console or terminal emulator might produce for keys we do not name, and some we do
+SEQS = [b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D", b"\x1bOA", b"\x1b[H", b"\x1b[F", b"\x1b[1~", b"\x1b[2~", b"\x1b[3~",
+        b"\x1b[4~", b"\x1b[5~", b"\x1b[6~", b"\x1b[Z", b"\x1b[[A", b"\x1b[[B", b"\x1b[[E", b"\x1bOP", b"\x1bOQ",
+        b"\x1b[11~", b"\x1b[15~", b"\x1b[17~", b"\x1b[24~", b"\x1b[1;2A", b"\x1b[1;5C", b"\x1b[200~", b"\x1b[201~",
+        b"\x1b[<0;10;10M", b"\x1b[M !!", b"\x1b]0;title\x07", b"\x1bP1$r\x1b\\", b"\x1b[?1;2c", b"\x1b[0n",
+        b"\x1b\x1b", b"\x1bx", b"\x1bA", b"\x1b[", b"\x1b[[", b"\x1bO", b"\x03", b"\x04", b"\x1a", b"\x1c", b"\x7f",
+        b"\x08", b"\x00", b"\xc3\xa9", b"\xff\xfe", "\u2603".encode(), b"!@#$%^&*()", b"\x1b[200;300;400H"]
+
+
+def test_parser_table(tt):
+    p = tt.KeyParser()
+    assert p.feed(b"\x1b[A\x1b[B\x1b[C\x1b[D") == ["up", "down", "right", "left"]
+    assert p.feed(b"\x1bOA\x1bOD") == ["up", "left"]
+    assert p.feed(b"\x1b[H\x1b[F\x1b[1~\x1b[4~\x1b[5~\x1b[6~") == ["home", "end", "home", "end", "pgup", "pgdn"]
+    assert p.feed(b"\x1b[Z") == ["btab"]
+    assert p.feed(b"\x1b[[A\x1bOP\x1b[11~") == ["f1", "f1", "f1"]
+    assert p.feed(b"\x1b[[E\x1b[15~") == ["f5", "f5"]
+    assert p.feed(b"\r\n\t ") == ["enter", "enter", "tab", "space"]
+    assert p.feed(b"aZ09?") == ["a", "Z", "0", "9", "?"]
+    assert p.feed(b"!\x00\x7f\xff~") == []  # not in the table
+
+
+def test_lone_esc_resolves_after_the_wait_and_a_sequence_does_not(tt):
+    p = tt.KeyParser()
+    assert p.feed(b"\x1b") == [] and p.pending
+    assert p.timeout() == ["esc"] and not p.pending
+    assert p.feed(b"\x1b[") == [] and p.pending
+    assert p.timeout() == []  # an unfinished sequence is dropped, not an Esc
+    assert p.feed(b"\x1b[A") == ["up"]
+    assert tt.ESC_WAIT == 0.05
+
+
+def test_split_reads_give_the_same_keys(tt):
+    data = b"\x1b[A\x1b[[Ax\x1b[1;5Cq\x1b[Zr"
+    whole = tt.KeyParser().feed(data)
+    p = tt.KeyParser()
+    parts = []
+    for b in data:
+        parts += p.feed(bytes([b]))
+    assert parts == whole == ["up", "f1", "x", "q", "btab", "r"]
+
+
+def test_unknown_sequences_are_swallowed_to_their_final_byte(tt):
+    p = tt.KeyParser()
+    assert p.feed(b"\x1b[1;5Ca\x1b[200~b\x1bOQc\x1bx d") == ["a", "b", "c", "space", "d"]  # Alt-x is dropped whole
+
+
+def test_ctrl_c_is_a_key_only_in_a_window(tt):
+    assert tt.KeyParser().feed(b"\x03") == []
+    assert tt.KeyParser(ctrl_c=True).feed(b"a\x03") == ["a", "\x03"]
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_fuzz_random_bytes_and_sequences_only_yield_table_names(tt, seed):
+    rnd = random.Random(seed)
+    p = tt.KeyParser()
+    names = set()
+    for _ in range(3000):
+        r = rnd.random()
+        if r < 0.4:
+            chunk = rnd.choice(SEQS)
+        elif r < 0.5:
+            chunk = b"".join(rnd.choice(SEQS) for _ in range(rnd.randint(2, 5)))
+        else:
+            chunk = bytes(rnd.randrange(256) for _ in range(rnd.randint(1, 40)))
+        if rnd.random() < 0.3 and len(chunk) > 1:  # split anywhere: the reads of a real tty
+            cut = rnd.randrange(1, len(chunk))
+            names.update(p.feed(chunk[:cut]))
+            names.update(p.feed(chunk[cut:]))
+        else:
+            names.update(p.feed(chunk))
+        if rnd.random() < 0.2:
+            names.update(p.timeout())
+    assert names <= tt.KEY_NAMES
+    assert not p.pending or p.timeout() in ([], ["esc"])
+
+
+def test_fuzz_all_two_and_three_byte_inputs(tt):
+    p = tt.KeyParser()
+    for a in range(256):
+        for b in range(0, 256, 3):
+            for n in p.feed(bytes([a, b])) + p.timeout():
+                assert n in tt.KEY_NAMES
+
+
+def test_bucket_allows_20_a_second(tt):
+    t = [0.0]
+    b = tt.KeyBucket(20.0, lambda: t[0])
+    assert sum(b.take() for _ in range(100)) == 20
+    t[0] += 1.0
+    assert sum(b.take() for _ in range(100)) == 20
+    t[0] += 0.05
+    assert b.take() and not b.take()
+
+
+# ---- the client on the wire --------------------------------------------------------------------------------------
+
+
+class FakeTty:
+    owned = True
+    path = "/dev/tty1"
+    in_fd = 99
+    fd = 7
+
+    def __init__(self):
+        self.out = b""
+        self.screens = []
+        self.flows = 0
+
+    def size(self):
+        return 100, 30
+
+    async def write(self, data):
+        self.out += data
+
+    def read_input(self):
+        return b""
+
+    def drain_input(self):
+        pass
+
+    def set_screen(self, on):
+        self.screens.append(on)
+        return "black"
+
+    def flow_on(self):
+        self.flows += 1
+
+    def close(self):
+        pass
+
+
+def mk_client(tt, tmp_path, tty=None, clock=None, **settings):
+    s = tt.Settings(server="https://127.0.0.1:1", state_dir=str(tmp_path), **settings)
+    c = tt.Client(s, tty or FakeTty(), probes=False, clock=clock or time.monotonic, graphics=lambda: (None, ""))
+    sent = []
+
+    async def send(frame):
+        sent.append(frame)
+
+    c._send = send
+    c._ws = object()
+    c.connected = True
+    return c, sent
+
+
+def keys_on_wire(sent):
+    return [json.loads(f[1:])["k"] for f in sent if f[:1] == b"K"]
+
+
+async def settle():
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+async def test_hello_lists_keys_capability(tt, tmp_path):
+    c, _ = mk_client(tt, tmp_path)
+    h = json.loads(c.hello()[1:])
+    assert "keys" in h["caps"]
+    c2, _ = mk_client(tt, tmp_path, keys=False)
+    assert "keys" not in json.loads(c2.hello()[1:])["caps"]
+    c3, _ = mk_client(tt, tmp_path, tty=type("T", (FakeTty,), {"in_fd": None})())
+    assert "keys" not in json.loads(c3.hello()[1:])["caps"]
+
+
+async def test_a_client_that_was_not_asked_sends_nothing(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    c.on_input(b"abc\x1b[C \r")
+    await settle()
+    assert keys_on_wire(sent) == []  # an old server, or mode off: silence
+
+
+async def test_only_requested_names_are_sent(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(json.dumps({"keys": {"send": ["right", "left", "1", "?", "bogus", 7, "a" * 99]}}).encode())
+    assert c.keys_send == {"right", "left", "1", "?"}
+    c.on_input(b"\x1b[C\x1b[D1?amz\x1b[A")  # a, m, z and up are not on the list: navigate does not carry a or m
+    await settle()
+    assert keys_on_wire(sent) == ["right", "left", "1", "?"]
+    for f in sent:
+        assert len(f) <= 1 + 64 and f[:1] == b"K"
+
+
+async def test_empty_list_switches_keys_off_and_reconnect_starts_off(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(b'{"keys": {"send": ["right"]}}')
+    await c.handle_control(b'{"keys": {"send": []}}')
+    c.on_input(b"\x1b[C")
+    await settle()
+    assert keys_on_wire(sent) == []
+    await c.handle_control(b'{"keys": {"send": ["right"]}}')
+    assert c.keys_send
+    c.keys_send = frozenset()  # what run_session does at the start and end of a stream
+    c.on_input(b"\x1b[C")
+    await settle()
+    assert keys_on_wire(sent) == []
+
+
+async def test_nothing_is_sent_while_no_stream(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(b'{"keys": {"send": ["right"]}}')
+    c.connected = False  # pairing, DISCONNECTED
+    c.on_input(b"\x1b[C")
+    c._ws = None
+    c.connected = True
+    c.on_input(b"\x1b[C")
+    await settle()
+    assert keys_on_wire(sent) == []
+
+
+async def test_held_key_is_limited_to_20_a_second_and_never_blocks(tt, tmp_path):
+    t = [100.0]
+    c, sent = mk_client(tt, tmp_path, clock=lambda: t[0])
+    await c.handle_control(b'{"keys": {"send": ["down"]}}')
+    for _ in range(30 * 100):  # 30 s of auto-repeat at 100 a second
+        c.on_input(b"\x1b[B")
+        t[0] += 0.01
+        if _ % 100 == 0:
+            await settle()
+    await settle()
+    n = len(keys_on_wire(sent))
+    assert n <= 20 * 30 + 20 and n >= 20 * 30 - 25
+    assert c.keys_dropped > 2000
+
+
+async def test_lone_esc_is_sent_after_50_ms(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(b'{"keys": {"send": ["esc", "up"]}}')
+    c.on_input(b"\x1b")
+    await settle()
+    assert keys_on_wire(sent) == []
+    await asyncio.sleep(0.12)
+    assert keys_on_wire(sent) == ["esc"]
+    c.on_input(b"\x1b[A")
+    await asyncio.sleep(0.12)
+    assert keys_on_wire(sent) == ["esc", "up"]
+
+
+async def test_input_while_the_screen_is_off_reapplies_the_blank(tt, tmp_path):
+    tty = FakeTty()
+    c, sent = mk_client(tt, tmp_path, tty=tty)
+    await c.handle_control(b'{"keys": {"send": ["right"]}}')
+    c.screen_on = False
+    c.on_input(b"\x1b[C")
+    await settle()
+    assert tty.screens == [False]  # the console unblanked on the key: dark again at once
+    assert keys_on_wire(sent) == ["right"]  # and the key still goes to the server (it wakes the screen)
+
+
+async def test_heartbeat_restarts_console_output(tt, tmp_path):
+    tty = FakeTty()
+    c, _ = mk_client(tt, tmp_path, tty=tty)
+    await c._on_frame(b"H", b"")
+    await c._on_frame(b"H", b"")
+    assert tty.flows == 2
+
+
+def test_flow_on_calls_tcflow_on_the_owned_tty(tt, monkeypatch):
+    calls = []
+    monkeypatch.setattr(tt.termios, "tcflow", lambda fd, how: calls.append((fd, how)))
+    master, slave, path = pty_pair()
+    try:
+        t = tt.Tty(path, "black")
+        t.flow_on()
+        assert calls == [(t.fd, tt.termios.TCOON)]
+        t.close()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+async def test_terminal_window_q_and_ctrl_c_quit_and_are_never_sent(tt, tmp_path):
+    tty = FakeTty()
+    tty.owned = False
+    c, sent = mk_client(tt, tmp_path, tty=tty)
+    await c.handle_control(b'{"keys": {"send": ["q", "right"]}}')
+    c.on_input(b"\x1b[C")
+    await settle()
+    assert keys_on_wire(sent) == ["right"]
+    c.on_input(b"q")
+    await settle()
+    assert c.stop.is_set() and keys_on_wire(sent) == ["right"]
+    c2, sent2 = mk_client(tt, tmp_path, tty=tty)
+    c2.on_input(b"\x03")
+    await settle()
+    assert c2.stop.is_set()
+
+
+async def test_on_a_console_q_is_just_a_key(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(b'{"keys": {"send": ["q"]}}')
+    c.on_input(b"q\x03")
+    await settle()
+    assert keys_on_wire(sent) == ["q"] and not c.stop.is_set()
+
+
+# ---- VT lock ---------------------------------------------------------------------------------------------------
+
+
+class FakeVtIoctl:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, fd, req, arg=0):
+        self.calls.append((req, arg))
+        return 0
+
+
+async def test_vt_lock_process_mode_and_refusal(tt, tmp_path):
+    io = FakeVtIoctl()
+    vt = tt.Vt(5, "tty1", ioctl=io)
+    released = []
+    vt.watch(asyncio.get_running_loop(), lambda: released.append(1), lambda: None)
+    try:
+        assert io.calls[0][0] == tt.VT_SETMODE
+        mode = tt.VT_MODE.unpack(io.calls[0][1])
+        assert mode[0] == tt.VT_PROCESS
+        vt.refuse = True
+        import signal
+
+        os.kill(os.getpid(), signal.SIGUSR1)
+        await asyncio.sleep(0.05)
+        assert (tt.VT_RELDISP, 0) in io.calls and (tt.VT_RELDISP, 1) not in io.calls
+        assert released == []  # a refused switch leaves graphics alone
+        vt.refuse = False  # lock_vt = no: the old behaviour (allow, after going back to text)
+        os.kill(os.getpid(), signal.SIGUSR1)
+        await asyncio.sleep(0.05)
+        assert (tt.VT_RELDISP, 1) in io.calls and released == [1]
+    finally:
+        vt.unwatch()
+
+
+async def test_client_vt_lock_uses_the_graphics_vt_when_there_is_one(tt, tmp_path):
+    c, _ = mk_client(tt, tmp_path)
+
+    class G:
+        class vt:
+            watching = True
+            refuse = False
+
+    c.gfx = G()
+    c.setup_vt_lock()
+    assert G.vt.refuse is True and c.vt_lock is G.vt
+    c.vt_lock = None
+    c2, _ = mk_client(tt, tmp_path, lock_vt=False)
+    c2.gfx = G()
+    G.vt.refuse = False
+    c2.setup_vt_lock()
+    assert G.vt.refuse is False and c2.vt_lock is None
+
+
+async def test_client_takes_its_own_vt_in_process_mode(tt, tmp_path, monkeypatch):
+    io = FakeVtIoctl()
+    real = tt.Vt
+    monkeypatch.setattr(tt, "Vt", lambda fd, name: real(fd, name, ioctl=io))
+    c, _ = mk_client(tt, tmp_path)
+    c.setup_vt_lock()
+    try:
+        assert c.vt_lock is not None and c.vt_lock.refuse
+        assert any(req == tt.VT_SETMODE and tt.VT_MODE.unpack(arg)[0] == tt.VT_PROCESS for req, arg in io.calls)
+    finally:
+        c.close_vt_lock()
+    assert tt.VT_MODE.unpack(io.calls[-1][1])[0] == tt.VT_AUTO  # given back on exit
+
+
+def test_settings_keys_and_lock_vt(tt, tmp_path):
+    conf = tmp_path / "c.conf"
+    conf.write_text("server = https://192.0.2.10:8443\nkeys = no\nlock_vt = no\n")
+    s, a = tt.load_settings(["--config", str(conf)])
+    assert s.keys is False and s.lock_vt is False
+    s, a = tt.load_settings(["--config", str(tmp_path / "none"), "--server", "https://192.0.2.10:8443", "--no-keys"])
+    assert s.keys is False and s.lock_vt is True
+    s, a = tt.load_settings(["--config", str(tmp_path / "none"), "--server", "https://192.0.2.10:8443"])
+    assert s.keys is True
+
+
+# ---- a real server, a real pty ------------------------------------------------------------------------------------
+
+CONFIG = {
+    "plugins": [{"id": "clock", "type": "clock"}],
+    "pages": {"one": {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
+              "two": {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "clock.clock", "at": [0, 0, 12, 12]}]}},
+    "dashboards": {"main": {"pages": ["one", "two"], "every": 0}},
+    "displays": {"desk-1": {"dashboard": "main"}, "desk-2": {"dashboard": "main", "keyboard": {"mode": "off"}},
+                 "desk-3": {"dashboard": "main", "keyboard": {"mode": "operate"}}},
+}
+
+
+@pytest.fixture
+async def srv(tmp_path, monkeypatch):
+    s = await start_server(tmp_path, monkeypatch, CONFIG)
+    yield s
+    await stop_server(s)
+
+
+async def keep_draining(screen):
+    while True:
+        screen.buf = b""
+        drain(screen.master)
+        await asyncio.sleep(0.05)
+
+
+@pytest.fixture
+async def term(tmp_path):
+    master, slave, path = pty_pair(40, 120)
+    screen = Screen(master)
+    pump = asyncio.ensure_future(keep_draining(screen))  # a full pty buffer would block the client's writes
+    yield screen, master, path, str(tmp_path / "state")
+    pump.cancel()
+    os.close(master)
+    os.close(slave)
+
+
+def record_k(client):
+    wire = []
+    orig = client._send
+
+    async def spy(frame):
+        if frame[:1] == b"K":
+            wire.append(json.loads(frame[1:])["k"])
+        await orig(frame)
+
+    client._send = spy
+    return wire
+
+
+async def test_navigate_over_the_real_wire(srv, term, tt):
+    screen, master, tty, state = term
+    client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
+    wire = record_k(client)
+    client.start_keys()
+    watcher = asyncio.ensure_future(watch_page(srv))
+    try:
+        await until(lambda: client.connected and client.keys_send, 15, "keys asked for")
+        assert "a" not in client.keys_send and "m" not in client.keys_send and "right" in client.keys_send
+        os.write(master, b"\x1b[C")
+        t0 = time.monotonic()
+        await until(lambda: srv_page(srv) == "two", 5, "page two")
+        assert time.monotonic() - t0 < 0.5
+        os.write(master, b"am\x1b[D")  # a and m are not sent: the client never lets them leave
+        await until(lambda: srv_page(srv) == "one", 5, "page one")
+        assert wire == ["right", "left"]
+        code, doc = await srv.api("GET", "displays")
+        row = next(d for d in doc["displays"] if d["id"] == "desk-1")
+        assert row["keyboard"]["capable"] is True and row["keyboard"]["last_key"]
+    finally:
+        watcher.cancel()
+        client.stop_keys()
+        await stop(client, task)
+
+
+_PAGE = {}
+
+
+def srv_page(srv, did="desk-1"):
+    """The page the server shows this display, as the web interface's text mirror reports it (sync poll)."""
+    return _PAGE.get(did)
+
+
+async def watch_page(srv, did="desk-1"):
+    while True:
+        _, doc = await srv.api("GET", f"displays/{did}/screen")
+        if isinstance(doc, dict):
+            _PAGE[did] = doc.get("page")
+        await asyncio.sleep(0.05)
+
+
+async def test_operate_acknowledges_with_the_audit_actor(srv, term, tt):
+    screen, master, tty, state = term
+    client, task = await srv.pair("desk-3", tty, tt, state, pin=await srv.pin())
+    wire = record_k(client)
+    client.start_keys()
+    try:
+        await until(lambda: client.connected and "a" in client.keys_send, 15, "operate list")
+        assert {"a", "A", "m", "b"} <= client.keys_send
+        os.write(master, b"m")
+        await until(lambda: wire == ["m"], 5, "m sent")
+        code, doc = await srv.api("GET", "audit")
+        assert any(e["actor"] == "display desk-3 keyboard" and e["action"] == "mute" for e in doc["audit"])
+    finally:
+        client.stop_keys()
+        await stop(client, task)
+
+
+async def test_mode_off_means_no_k_frame_leaves_the_client(srv, term, tt):
+    screen, master, tty, state = term
+    client, task = await srv.pair("desk-2", tty, tt, state, pin=await srv.pin())
+    wire = record_k(client)
+    client.start_keys()
+    try:
+        await until(lambda: client.connected, 15, "connected")
+        await asyncio.sleep(1.0)
+        assert client.keys_send == frozenset()
+        os.write(master, b"\x1b[C1?aqr \r\x1b[B")
+        await asyncio.sleep(0.8)
+        assert wire == []
+    finally:
+        client.stop_keys()
+        await stop(client, task)
+
+
+async def test_mode_change_applies_to_the_live_session(srv, term, tt):
+    screen, master, tty, state = term
+    client, task = await srv.pair("wall-x", tty, tt, state, pin=await srv.pin())
+    client.start_keys()
+    try:
+        await until(lambda: client.connected and client.keys_send, 15, "keys")
+        assert "a" not in client.keys_send
+        st, _ = await srv.api("PUT", "displays/wall-x/assignment", {"keyboard": {"mode": "operate"}})
+        assert st == 200
+        await until(lambda: "a" in client.keys_send, 8, "operate list at once")
+        st, _ = await srv.api("PUT", "displays/wall-x/assignment", {"keyboard": {"mode": "off"}})
+        await until(lambda: not client.keys_send, 8, "off")
+    finally:
+        client.stop_keys()
+        await stop(client, task)
+
+
+async def test_garbage_k_frame_closes_with_4400_but_unrequested_keys_do_not(srv, term, tt):
+    screen, master, tty, state = term
+    client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
+    try:
+        await until(lambda: client.connected and client.keys_send, 15, "keys")
+        await client._send(tt.encode_json("K", {"k": "z"}))  # well formed, not asked for: ignored
+        await asyncio.sleep(0.5)
+        assert client.connected
+        n = client.connections
+        await client._send(tt.encode_frame("K", b"not json"))
+        await until(lambda: client.connections > n or not client.connected, 5, "closed by the server")
+        assert "4400" in client.last_error or client.connections > n
+    finally:
+        await stop(client, task)

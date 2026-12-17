@@ -12,6 +12,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ttywall.config import KeyboardConfig
 from ttywall.control.controller import command_source
 from ttywall.core.dashboards import FONT_NAME
 from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
@@ -51,6 +52,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
                         "schedules": True, "mode": "text", "fps": 15, "bandwidth": 500.0,
+                        "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
                         "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
                                                          "rotating": None},
@@ -89,10 +91,21 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
             "mode": d.mode, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "keyboard": _keyboard_doc(d.keyboard, hello, v, ctx.registry.keyboard_active(did) if ctx.registry is not None else False),
             "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
             "fonts": fonts, "too_small_pages": small}
+
+
+def _keyboard_doc(kb, hello: dict, v, active: bool) -> dict[str, Any]:
+    """17.8: what the keyboard of a display may do, whether its client can send keys at all, and the last key."""
+    ks = getattr(v, "keys", None) if v is not None else None
+    caps = list(getattr(v, "caps", ()) or hello.get("caps") or [])
+    return {"mode": kb.mode, "hints": kb.hints, "idle": kb.idle, "hold": kb.hold, "wake": kb.wake,
+            "wake_for": kb.wake_for, "dashboards": list(kb.dashboards),
+            "capable": "keys" in caps, "client_known": bool(caps or hello),
+            "last_key": getattr(ks, "last_key_wall", None), "active": active}
 
 
 def _gfx_doc(hello: dict, v) -> dict[str, Any]:
