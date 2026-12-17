@@ -628,7 +628,7 @@ class Keyboard:
             lines = O.box_lines(store, m, self.reg.config, now=now) if m else ["(gone)"]
         elif ov.kind == K.CHOOSER:
             title = "DASHBOARD"
-            lines = [("  " + c) for c in ov.choices]
+            lines = [(("> " if i == ov.index else "  ") + c) for i, c in enumerate(ov.choices)]  # never colour alone
             selected = ov.index
         elif ov.kind == K.CONFIRM:
             title = "CONFIRM"

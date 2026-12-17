@@ -199,7 +199,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "hold": {"$ref": "#/$defs/duration"},
                             "wake": {"type": "boolean"},
                             "wake_for": {"$ref": "#/$defs/duration"},
-                            "dashboards": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                            "dashboards": {"type": "array", "maxItems": 64,
+                                           "items": {"type": "string", "minLength": 1, "maxLength": 200}},
                         },
                     },
                 },
@@ -458,15 +459,27 @@ class KeyboardConfig:
     dashboards: tuple[str, ...] = ()  # dashboards the chooser offers besides the display's own
 
 
+# (least, most) seconds of the keyboard's durations (docs/display-device.md "Keyboard"); 0 is "no hold" / "stay on"
+KEYBOARD_LIMITS = {"idle": (10.0, 600.0), "hold": (0.0, 3600.0), "wake_for": (0.0, 86400.0)}
+
+
 def parse_keyboard(did: str, raw: Mapping[str, Any]) -> KeyboardConfig:
     d = KeyboardConfig()
+    durs: dict[str, float] = {}
+    for name, (lo, hi) in KEYBOARD_LIMITS.items():
+        if name not in raw:
+            continue
+        v = parse_duration(raw[name])
+        if not lo <= v <= hi:
+            raise ConfigError(f"displays.{did}.keyboard.{name}: {raw[name]!r} is not between {lo:g} s and {hi:g} s")
+        durs[name] = v
     return KeyboardConfig(
         mode=raw.get("mode", d.mode),
         hints=raw.get("hints", d.hints),
-        idle=max(1.0, parse_duration(raw["idle"])) if "idle" in raw else d.idle,
-        hold=parse_duration(raw["hold"]) if "hold" in raw else d.hold,
+        idle=durs.get("idle", d.idle),
+        hold=durs.get("hold", d.hold),
         wake=bool(raw.get("wake", d.wake)),
-        wake_for=parse_duration(raw["wake_for"]) if "wake_for" in raw else d.wake_for,
+        wake_for=durs.get("wake_for", d.wake_for),
         dashboards=tuple(dict.fromkeys(raw.get("dashboards", ()))),
     )
 

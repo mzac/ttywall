@@ -142,7 +142,7 @@ Whatever the setting, a keyboard can press keys the kernel or systemd act on. Th
 `--status` reports each): `kernel.sysrq = 0` (`/etc/sysctl.d/ttywall-keys.conf`), `ctrl-alt-del.target` masked and
 `CtrlAltDelBurstAction=none` (`/etc/systemd/system.conf.d/ttywall-keys.conf`), `HandlePowerKey`, `HandleSuspendKey`,
 `HandleHibernateKey` and `HandleRebootKey` set to `ignore` (`/etc/systemd/logind.conf.d/ttywall-keys.conf`);
-`--keep-console-keys` skips all of it, `--uninstall` removes every file. The client itself refuses VT switching
+`--keep-console-keys` skips all of it, `--uninstall` removes every file. SysRq and Ctrl-Alt-Del are closed at once; the power keys after the next reboot (or `systemctl restart systemd-logind`), and after `--uninstall` the running system keeps SysRq off until it reboots. The client itself refuses VT switching
 (`lock_vt = yes`) and restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
 access always gives: the power plug, the SD card, the network cable.
 

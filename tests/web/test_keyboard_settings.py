@@ -20,6 +20,8 @@ def test_defaults_and_parsing():
 
 
 @pytest.mark.parametrize("bad", [{"mode": "root"}, {"hints": "sometimes"}, {"nope": 1}, {"idle": "x"}, {"wake": "yes please"},
+                                 {"idle": 5}, {"idle": "11m"}, {"hold": "2h"}, {"wake_for": "2d"}, {"hold": -1},
+                                 {"dashboards": ["x"] * 65},
                                  "navigate"])
 def test_schema_rejects(bad):
     with pytest.raises(ConfigError):

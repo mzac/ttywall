@@ -1,6 +1,6 @@
  TTYWALL  page 1/3 P1       C2 W1 U0 A0 
 ┌─ DASHBOARD ──────────────────────────┐
-│   main                               │
+│ > main                               │
 │   alt                                │
 │                                      │
 │                                      │

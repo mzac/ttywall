@@ -465,7 +465,10 @@ step_console_keys() {
   fi
   printf '[Manager]\nCtrlAltDelBurstAction=none\n' | put "$ROOT/etc/systemd/system.conf.d/ttywall-keys.conf" 0644
   printf '[Login]\nHandlePowerKey=ignore\nHandleSuspendKey=ignore\nHandleHibernateKey=ignore\nHandleRebootKey=ignore\n' | put "$ROOT/etc/systemd/logind.conf.d/ttywall-keys.conf" 0644
-  if [ "$LAST_PUT" = 1 ]; then sysrun systemctl daemon-reload || true; fi
+  if [ "$LAST_PUT" = 1 ]; then
+    sysrun systemctl daemon-reload || true
+    note "power, suspend and reboot keys are ignored after the next reboot (or: systemctl restart systemd-logind)"
+  fi
   return 0
 }
 

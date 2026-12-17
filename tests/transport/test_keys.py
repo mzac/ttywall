@@ -491,3 +491,36 @@ def test_acknowledged_by_the_keyboard_is_shown_in_the_details(clock):
     assert r.store.ack_by("nas|disk") == "keyboard at desk-1"
     r.key("enter")
     assert "by keyboard at desk-1" in r.screen_text()
+
+
+def test_details_overlay_shows_untrusted_source_text_only_as_printable_cells(clock):
+    r = Rig(clock)
+    r.store.publish("nas", Snapshot(items=[Item("disk/vol\x1b[2J", "evil \x1b]0;pwn\x07title\x9b31m",
+                                                Severity.CRIT, detail="line\r\n\x1b[31mred\x00\u202eback")]))
+    r.pass_()
+    r.key("down", "enter")
+    assert r.v.keys.overlay.kind == K.PROBLEM
+    g = r.v.last_grid
+    for y in range(g.rows):
+        for x in range(g.cols):
+            ch = chr(g.get(x, y)[0])
+            assert ch.isprintable() and ch not in ("\x1b", "\x07", "\x9b", "\u202e"), (x, y, repr(ch))
+    assert "title" in r.screen_text() and "red" in r.screen_text()
+    # and nothing of it reaches the wire as a control sequence: only the differ's own escapes
+    assert all(b"\x1b]0;" not in o and b"\x07" not in o for o in r.out)
+
+
+def test_view_state_is_gone_with_the_session(clock):
+    r = Rig(clock)
+    r.crit("disk")
+    r.key("down", "enter")
+    assert r.v.keys is not None and r.v.keys.overlay is not None
+    r.reg.remove(r.v)
+    assert r.v.keys is None
+    # the same display attaching again starts with a plain dashboard and is asked for keys again
+    v2 = Viewer("d1", 100, 40, XTERM, "", r.out.append, r.control.append, caps=("keys",), label="desk-1")
+    r.reg.add(v2)
+    r.pass_()
+    assert v2.keys is not None and not v2.keys.has_view() and v2.keys.last_key is None
+    assert "keys" in r.control[-1] or any("keys" in c for c in r.control[-3:])
+    assert r.reg.keyboard.on_key(r.v, "down") == "ignored"  # a key on the old session is dropped

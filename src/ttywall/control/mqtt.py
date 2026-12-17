@@ -211,7 +211,7 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
             unit_of_measurement="°C", state_class="measurement", entity_category="diagnostic")
         add("binary_sensor", dev, dev_block, "keyboard_active", "Keyboard active", both, state_topic=n.d_state(d),
             value_template="{{ value_json.keyboard_active }}", payload_on="ON", payload_off="OFF",
-            icon="mdi:keyboard")
+            device_class="occupancy", icon="mdi:keyboard")
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")

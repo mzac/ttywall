@@ -621,7 +621,7 @@ displays:
 - Cell = (codepoint, fg 0-15, bg 0-15, bold). Grid = flat arrays (`array('H')`, `bytearray`) for speed.
 - Per viewer: last-sent grid, terminal profile, size, current page, flash phase. Different viewers may show
   different pages; rendering is cached per (page, size, profile, theme, phase).
-- Planned (M14, 17.8): a viewer whose keyboard is in use also has view state (focus, selection, scroll, overlay,
+- Built (M14, 17.8): a viewer whose keyboard is in use also has view state (focus, selection, scroll, overlay,
   hint bar). It is drawn as a layer over a copy of the cached page grid for that viewer alone; viewers without
   view state share the cache as before.
 - Flash: a 1 Hz phase clock exists only while something flashes. Phase A draws alert borders in bright red
@@ -1210,7 +1210,7 @@ Per display device ("ttywall desk-1"):
 | Size | `sensor` (diagnostic) | "240x67". |
 | Temperature | `sensor` (diagnostic) | From the client's status frames, when the device reports one. |
 | Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |
-| Keyboard active | `binary_sensor`, device class `occupancy` | Planned (M14, 17.8): on from a key press on the display's keyboard until it has been idle. A presence hint for automations (D13); the keyboard mode itself has no entity. |
+| Keyboard active | `binary_sensor`, device class `occupancy` | Built (M14, 17.8): on from a key press on the display's keyboard until it has been idle. A presence hint for automations (D13); the keyboard mode itself has no entity. |
 
 Commands from MQTT, from the web interface and from schedules go through one controller and follow one
 precedence rule (17.5).
@@ -1367,7 +1367,7 @@ Conventions:
 - Text colours: values in default grey/white; only abnormal values are coloured. Colour is never the only
   signal (words like CRIT, STALE, ack are always present): works on a monochrome or colour-blind view.
 - Sparklines are 15-30 cells from an in-memory ring buffer (no history store).
-- Keyboard (planned, 17.8): the right-hand part of the footer row is the hint bar and message line
+- Keyboard (built, 17.8): the right-hand part of the footer row is the hint bar and message line
   (`</> page  ^v select  Enter details  ? help`); footer fields yield to it from the right on narrow screens.
   A selected row is reverse video with `>` in its first cell, a focused box has its title in brackets and
   reverse video, the border keeps its state colour. Overlays (help, details) are centred boxes that never
@@ -1595,7 +1595,7 @@ and bearer keys on display devices. This table is the checklist reviews are held
 | Display API keys | One per display, on a device that can be stolen | A key can only open its own display's stream. Stored hashed on the server. Revoke in one click, rotate in-band. Sent only over TLS (pinned or publicly trusted) unless plaintext is switched on explicitly. |
 | Pairing | An unauthenticated endpoint | Closed except during a window an administrator opens; rate-limited; approval needs an admin session and a code matched against a physical screen; the key is delivered once, to the holder of the poll token. |
 | The display device | Physical access | No login on the console, no credential of value, a closed set of server commands, no code or update pushed from the server (3.7, 4.8). |
-| A keyboard on a display (planned, 17.8) | Anyone who can touch the device can press keys; no login is possible there | Per-display mode set by an administrator: `off`, `navigate` (default: look, change page), `operate` (also acknowledge, mute, screen off). Keys are names from a closed set, parsed on the client, sent only when the server asked for them, rate-limited, never forwarded as bytes and never given to a shell; the server maps them to a fixed action table with no path to settings, sources, secrets or other displays. Actions are audited as `display <name> keyboard`. The mode cannot be changed over MQTT. VT switching, Ctrl-Alt-Del, SysRq and power keys are closed on the device by the client and the installer. |
+| A keyboard on a display (built, 17.8) | Anyone who can touch the device can press keys; no login is possible there | Per-display mode set by an administrator: `off`, `navigate` (default: look, change page), `operate` (also acknowledge, mute, screen off). Keys are names from a closed set, parsed on the client, sent only when the server asked for them, rate-limited, never forwarded as bytes and never given to a shell; the server maps them to a fixed action table with no path to settings, sources, secrets or other displays. Actions are audited as `display <name> keyboard`. The mode cannot be changed over MQTT. VT switching, Ctrl-Alt-Del, SysRq and power keys are closed on the device by the client and the installer. |
 | Server-side request forgery | An administrator (or a stolen admin session) can point a source at any URL the server can reach | Accepted: configuring sources is the administrator's job. Viewers cannot. "Test connection" answers with a status line, never with the response body. |
 | Plugin code | Third-party plugins run in the server process with every credential | Only from the image, installed packages, or directories named in process settings; never uploaded through or selected in the web interface. |
 | Kubernetes API | ServiceAccount of the pod | get/list/watch on named resources, no Secrets, no writes; chart test enforces it. |
@@ -1762,7 +1762,7 @@ It is the same grid the device gets, so "what is on the wall right now" can be c
 | Administrator | A web session (any login method), or an API token with scope `admin` | Everything. |
 | Viewer | A web session, or a token with scope `read` / `control` | See status, problems, the text mirror; acknowledge, mute, switch page/dashboard/screen (`control`). Cannot see or change settings. |
 | Display | Its API key | Open its own stream. Nothing under `/api/v1` except the display endpoints. |
-| A person at a display's keyboard (planned, 17.8) | Nothing: physical presence only | What that display's keyboard mode allows: nothing (`off`), navigation within the dashboards made reachable (`navigate`, the default), or also acknowledge, mute and screen off (`operate`). Never settings. Recorded as `display <name> keyboard`, not as a user. |
+| A person at a display's keyboard (built, 17.8) | Nothing: physical presence only | What that display's keyboard mode allows: nothing (`off`), navigation within the dashboards made reachable (`navigate`, the default), or also acknowledge, mute and screen off (`operate`). Never settings. Recorded as `display <name> keyboard`, not as a user. |
 | Unpaired device | Nothing | Start and poll a pairing during a pairing window. |
 | Anyone | Nothing | `/livez`, `/readyz`, `/metrics` (unless a token is set), `/client/*` (the public installer and client). |
 
@@ -2068,7 +2068,7 @@ through one rule:
 | The display was disconnected | Nothing special: the desired state lives on the server and is sent at attach (screen state before the first paint). |
 | The broker or Home Assistant is down | Schedules still act. This is the reason to have them at all. |
 | "Schedules" switch of a display is off | Its schedules do nothing; only commands count. For people who want Home Assistant to own everything. |
-| A key is pressed on the display's keyboard at 23:30, screen off by schedule (planned, 17.8) | With "wake on key": a "screen on" command at 23:30. After `wake_for` (10 min) without a key the server sends "screen off", but only if that wake is still the latest screen command; anything said in between by Home Assistant, the web interface or a schedule stands. |
+| A key is pressed on the display's keyboard at 23:30, screen off by schedule (built, 17.8) | With "wake on key": a "screen on" command at 23:30. After `wake_for` (10 min) without a key the server sends "screen off", but only if that wake is still the latest screen command; anything said in between by Home Assistant, the web interface or a schedule stands. |
 | A key changes the page while Home Assistant also sets pages | Both are commands; the later one shows. Focus, selection and overlays are not commands: they belong to the display's session and are dropped when the page changes. |
 
 Not in ttywall, on purpose: presence, sun position, "wake on critical", any condition that is not a clock.
