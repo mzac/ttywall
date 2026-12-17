@@ -1,4 +1,4 @@
-"""``ttywall users add|list|reset-password`` and ``ttywall secrets rekey``: operator commands that work on the
+"""``ttywall users add|list|reset-password``, ``ttywall tokens create|list|revoke`` and ``ttywall secrets rekey``: operator commands that work on the
 settings database directly (like ``ttywall config``). Passwords and keys come from a prompt, stdin,
 ``--from-env`` or ``--from-file``, never from argv, and are never printed."""
 
@@ -61,6 +61,17 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--force-change", action="store_true", help="the user must choose another password at sign-in")
     ls = u.add_parser("list", help="list local users (never passwords)")
     ls.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
+    t = sub.add_parser("tokens", help="API tokens (Authorization: Bearer)").add_subparsers(dest="cmd", required=True)
+    c = t.add_parser("create", help="create a token; it is printed once")
+    c.add_argument("name")
+    c.add_argument("--scope", choices=("read", "control", "admin"), default="read")
+    c.add_argument("--expires-days", type=float, default=None, metavar="N", help="default: never expires")
+    c.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
+    tl = t.add_parser("list", help="list tokens (never the secret)")
+    tl.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
+    tr = t.add_parser("revoke", help="delete a token by id (see list) or name")
+    tr.add_argument("token", help="the numeric id, or the exact name")
+    tr.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
     s = sub.add_parser("secrets", help="encrypted secrets").add_subparsers(dest="cmd", required=True)
     k = s.add_parser("rekey", help="re-encrypt every stored secret under a new master key")
     _source(k)
@@ -151,6 +162,50 @@ def list_users(st: SettingsStore) -> int:
     return 0
 
 
+def tokens_cmd(args: argparse.Namespace, st: SettingsStore) -> int:
+    import hashlib
+    import secrets as _secrets
+    import time
+
+    db = st.db
+    if args.cmd == "list":
+        for r in db.query("SELECT id, name, scope, created, last_used, expires FROM api_tokens ORDER BY id"):
+            fmt = lambda v: time.strftime("%Y-%m-%d %H:%M", time.gmtime(v)) if v else "-"  # noqa: E731
+            print(f"ttwa_{r['id']}_\t{r['name']}\t{r['scope']}\tcreated {fmt(r['created'])}\t"
+                  f"last used {fmt(r['last_used'])}\texpires {fmt(r['expires']) if r['expires'] else 'never'}")
+        return 0
+    if args.cmd == "revoke":
+        rows = (db.query("SELECT id, name FROM api_tokens WHERE id=?", (int(args.token),)) if args.token.isdigit()
+                else db.query("SELECT id, name FROM api_tokens WHERE name=?", (args.token,)))
+        if len(rows) != 1:
+            print(f"ttywall tokens: {'no' if not rows else 'several'} token matches {args.token!r}", file=sys.stderr)
+            return 1
+        with db.transaction():
+            db.execute("DELETE FROM api_tokens WHERE id=?", (rows[0]["id"],))
+            st.audit("cli", "token_revoked", f"ttwa_{rows[0]['id']}_ {rows[0]['name']}")
+        print("revoked")
+        return 0
+    name = args.name.strip()
+    if not 1 <= len(name) <= 64:
+        print("ttywall tokens: the name is 1-64 characters", file=sys.stderr)
+        return 2
+    if args.expires_days is not None and not 0 < args.expires_days <= 3650:
+        print("ttywall tokens: --expires-days is up to 3650", file=sys.stderr)
+        return 2
+    now = time.time()
+    rnd = _secrets.token_urlsafe(32)
+    sha = lambda x: hashlib.sha256(x.encode()).hexdigest()  # noqa: E731
+    with db.transaction():
+        cur = db.execute("INSERT INTO api_tokens (name, token_hash, scope, created, expires) VALUES (?,?,?,?,?)",
+                         (name, sha("pending-" + rnd), args.scope, now,
+                          now + args.expires_days * 86400 if args.expires_days else None))
+        token = f"ttwa_{cur.lastrowid}_{rnd}"
+        db.execute("UPDATE api_tokens SET token_hash=? WHERE id=?", (sha(token), cur.lastrowid))
+        st.audit("cli", "token_created", f"ttwa_{cur.lastrowid}_ {name} ({args.scope})")
+    print(token)
+    return 0
+
+
 def rekey(args: argparse.Namespace, st: SettingsStore, dd: str) -> int:
     kf = _key_file(dd)
     if args.generate:
@@ -214,6 +269,8 @@ def main(argv: Sequence[str]) -> int:
             if args.cmd == "list":
                 return list_users(st)
             return reset_password(args, st)
+        if args.area == "tokens":
+            return tokens_cmd(args, st)
         return rekey(args, st, dd)
     except (ConfigError, MasterKeyError) as e:
         print(f"ttywall {args.area}: {e}", file=sys.stderr)

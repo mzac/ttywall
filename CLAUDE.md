@@ -47,8 +47,7 @@ real cluster is still open everywhere):
   runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env` references) and is checked on every settings
   write and at start (`validate_options`).
 
-Not built: M13 (OIDC, trusted proxy header, API tokens with scopes (the `api_tokens` table and bearer check exist,
-there is no way to create one), signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
+Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
 (device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
