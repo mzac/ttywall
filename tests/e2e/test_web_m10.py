@@ -221,6 +221,12 @@ def _run(br, base: str, server) -> None:
     with pg.expect_navigation():
         pg.click("tr[data-id=ha1] button[data-act=disable]")
     assert "disabled" in pg.inner_text("tr[data-id=ha1]")
+    # a disabled source stands out: its row is tinted, Enable is a filled button, Disable (on others) is amber
+    assert "row-off" in (pg.get_attribute("tr[data-id=ha1]", "class") or "")
+    shot(pg, "sources-disabled")
+    bg = pg.eval_on_selector("tr[data-id=ha1] td", "e => getComputedStyle(e).backgroundColor")
+    en = pg.eval_on_selector("tr[data-id=ha1] button[data-act=enable]", "e => getComputedStyle(e).backgroundColor")
+    assert bg not in ("rgba(0, 0, 0, 0)", "transparent") and en != bg
     # the file-managed source is locked and says why
     assert "managed by the configuration file" in pg.inner_text("tr[data-id=demo]")
     assert pg.locator("tr[data-id=demo] button[data-act=delete]").count() == 0

@@ -215,3 +215,9 @@ body.view main { max-width:none; padding:.4rem; }
 /* the Open link sits in a row of button.act buttons: same size and spacing */
 td a.button { padding:.1rem .5rem; margin:.1rem; font-size:inherit; line-height:inherit; vertical-align:baseline; }
 .subsection { margin-bottom:1.75rem; }
+/* a disabled source (or other row): greyed on an amber tint; Disable is amber, Enable stands out in green */
+tr.row-off td { background:var(--warn-bg); color:var(--dim); }
+tr.row-off td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
+.st-disabled { color:var(--amber) !important; font-weight:bold; }
+#sources-admin button[data-act="disable"] { color:var(--amber); border:1px solid var(--amber); background:var(--panel); }
+#sources-admin button[data-act="enable"] { color:var(--on-accent); background:var(--green); border:1px solid var(--green); }

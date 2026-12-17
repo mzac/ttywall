@@ -12,9 +12,9 @@
 <section>
 <h2>Configured sources</h2>
 <table id="sources-admin"><thead><tr><th>Source</th><th>Type</th><th>State</th><th>Age</th><th>Items</th><th>Secrets</th><th>Origin</th><th>Last error</th><th></th></tr></thead>
-<tbody>{% for d in sources %}<tr data-id="{{ d.id|ident }}" data-locked="{{ 'yes' if d.locked else 'no' }}">
+<tbody>{% for d in sources %}<tr data-id="{{ d.id|ident }}" data-locked="{{ 'yes' if d.locked else 'no' }}"{% if not d.enabled %} class="row-off" title="disabled: not collecting"{% endif %}>
 <td>{{ d.id }}</td><td>{{ d.type }}</td>
-<td class="st-{{ d.state or 'none' }}">{% if not d.enabled %}disabled{% else %}{{ d.state or "not running" }}{% endif %}</td>
+<td class="{{ 'st-disabled' if not d.enabled else 'st-' ~ (d.state or 'none') }}">{% if not d.enabled %}disabled{% else %}{{ d.state or "not running" }}{% endif %}</td>
 <td>{{ d.age|age }}</td><td>{{ d["items"] if d["items"] is not none else "-" }}</td>
 <td>{% for s in d.secrets %}{{ s.name }}{% if s.needs_reentry %} (needs re-entry){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.secrets_missing %}<span class="warn-text">{% if d.secrets %}; {% endif %}to enter: {{ d.secrets_missing|join(", ") }}</span>{% elif not d.secrets %}-{% endif %}</td>
 <td>{{ d.origin }}{% if d.locked %} - <span class="lock" title="{{ d.locked_reason }}">&#128274; {{ d.locked_reason }}</span>{% endif %}</td>
