@@ -42,9 +42,20 @@ def draw_selection(grid: Grid, mark: BoxMark, key: str) -> bool:
 
 
 def draw_focus(grid: Grid, mark: BoxMark) -> None:
-    """The title of the focused box becomes ``[ TITLE ]`` in reverse video; the border keeps its colour and its
-    flashing."""
-    if mark.w < 8 or mark.h < 2:
+    """The focused box: its plain border turns bright (light blue, bold) and its title becomes ``[ TITLE ]`` in
+    reverse video, so the focus is seen from across the room. A border in an alert colour (flashing red/amber)
+    keeps its colour and its flashing; never colour alone: the title mark is always there."""
+    if mark.w < 2 or mark.h < 2:
+        return
+    x0, y0, x1, y1 = mark.x, mark.y, mark.x + mark.w - 1, mark.y + mark.h - 1
+    edge = [(x, y0) for x in range(x0, x1 + 1)] + [(x, y1) for x in range(x0, x1 + 1)] + \
+           [(x0, y) for y in range(y0 + 1, y1)] + [(x1, y) for y in range(y0 + 1, y1)]
+    for x, y in edge:
+        if 0 <= x < grid.cols and 0 <= y < grid.rows:
+            cp, fg, bg, attrs = grid.get(x, y)
+            if fg in (W.C_GREY, W.C_DIM, W.C_WHITE, W.C_GREEN, W.C_LIGHTGREEN):
+                grid.set(x, y, cp, W.C_LIGHTBLUE, bg, True)
+    if mark.w < 8:
         return
     room = mark.w - 2 - 4
     title = sanitize(mark.title)

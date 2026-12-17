@@ -247,8 +247,9 @@ class Keyboard:
         return list(v.marks or [])
 
     def _focusable(self, v: "Viewer") -> list[BoxMark]:
-        ms = [m for m in self._marks(v) if m.keys]
-        return sorted(ms, key=lambda m: (m.y, m.x, m.index))
+        """Every box on the page, in reading order: Tab reaches clocks and summaries too (Enter shows the box's
+        details); arrows select rows only in boxes that list items."""
+        return sorted(self._marks(v), key=lambda m: (m.y, m.x, m.index))
 
     def _mark(self, v: "Viewer", index: int | None) -> BoxMark | None:
         return next((m for m in self._marks(v) if m.index == index), None) if index is not None else None
@@ -343,7 +344,7 @@ class Keyboard:
     def _move(self, v, ks, now, how: str) -> None:
         m = self._focused(v, ks)
         if m is None:
-            boxes = self._focusable(v)
+            boxes = [b for b in self._focusable(v) if b.keys]  # Down with nothing focused: the first list (problems)
             if not boxes:
                 return
             m = boxes[0]

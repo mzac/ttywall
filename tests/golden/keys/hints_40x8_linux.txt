@@ -8,22 +8,23 @@
  ALERT  display d1 (40x8)        ? help 
 --- style
 aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc
-cddddddddddddeeeeeeeeeeeeeeeeeccccccccec
-effffbbffffffbbffffffffffffffffbbfffbbbe
-eeeeebbbbbbbbbbggggggggggggggggbbbbbbbbe
-dddddhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhe
-eiiiibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbe
-ceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeec
-cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbjkkkkkb
+deeeeeeeeeeeefffffffffffffffffddddddddfd
+fggggbbggggggbbggggggggggggggggbbgggbbbf
+fffffbbbbbbbbbbhhhhhhhhhhhhhhhhbbbbbbbbf
+eeeeeiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiif
+fjjjjbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
+dffffffffffffffffffffffffffffffffffffffd
+cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbklllllb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0
 c = 15,1,1
-d = 0,7,1
-e = 9,0,1
-f = 8,0,1
-g = 15,0,0
-h = 0,7,0
-i = 11,0,1
-j = 15,0,1
-k = 8,0,0
+d = 12,1,1
+e = 0,7,1
+f = 9,0,1
+g = 8,0,1
+h = 15,0,0
+i = 0,7,0
+j = 11,0,1
+k = 15,0,1
+l = 8,0,0
