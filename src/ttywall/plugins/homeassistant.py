@@ -32,6 +32,7 @@ import aiohttp
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._camera import CameraWidget
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, KpiTile,
                                      ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp,
                                      local_dt, notice, shorten_labels, spark)
@@ -1279,6 +1280,7 @@ class UpdatesWidget:
 HomeAssistantPlugin.widgets = {
     "entities": EntitiesWidget, "tiles": TilesWidget, "climate": ClimateWidget, "weather": WeatherWidget,
     "energy": EnergyWidget, "presence": PresenceWidget, "updates": UpdatesWidget, "problems": ProblemsWidget,
+    "camera": CameraWidget,
 }
 
 

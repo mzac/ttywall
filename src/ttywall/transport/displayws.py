@@ -193,7 +193,7 @@ class DisplaySession:
     # ---- graphics (D26, docs/wire.md section 5) -------------------------------------------------------------------
 
     def start_graphics(self, make_scene: Any, *, fps: float = 15.0, scale: int = 1, max_kbs: float = 0.0,
-                       tolerance: int = 8) -> Any:
+                       tolerance: int = 8, layer: Any = None, cell: Any = None) -> Any:
         """Show a graphics page: ``make_scene(w, h, fmt)`` builds the scene for this display's framebuffer. Returns
         the pump, or None when the client cannot draw pixels (the text layout stays). The caller feeds the scene
         through ``pump.with_scene``."""
@@ -203,7 +203,8 @@ class DisplaySession:
         from ttywall.transport.gfxpump import GfxPump
 
         scale = scale if scale in self.gfx["scale"] else 1
-        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance)
+        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance,
+                                layer=layer, cell=cell)
         self.gfx_pump.start()
         return self.gfx_pump
 
@@ -450,6 +451,12 @@ class DisplaySession:
         reg, ctx = self.ctx.registry, self.ctx
         st = _clean_status(st)
         reg.set_status(v, st)
+        if v.gfx is not None and v.gfx.get("layer"):    # the cell size changes with the console font (#149)
+            cell = _clean_cell(st.get("cell"))
+            if cell is not None:
+                v.gfx["cell"] = cell
+            else:
+                v.gfx.pop("cell", None)               # the client says the layer is not possible now
         cols, rows = st.get("cols"), st.get("rows")
         if (isinstance(cols, int) and isinstance(rows, int) and 1 <= cols <= MAX_DIM and 1 <= rows <= MAX_DIM
                 and (cols, rows) != (v.cols, v.rows)):
@@ -497,8 +504,19 @@ def _clean_gfx(g: Any) -> dict[str, Any] | None:
     from ttywall.render.gfx.palette import TRUECOLOUR_NAMES
 
     names = [e for e in enc if isinstance(e, str) and TRUECOLOUR_NAMES.get(e) == fmt]   # true colour: only the client's own pixel format counts
-    return {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps,
-            "enc": ["idx8z", *names]}
+    out = {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps, "enc": ["idx8z", *names]}
+    cell = _clean_cell(g.get("cell"))
+    if names and cell is not None and g.get("layer") is not None and bool(g.get("layer")):   # pixel boxes (#149)
+        out["layer"], out["cell"] = True, cell
+    return out
+
+
+def _clean_cell(c: Any) -> list[int] | None:
+    """``[cw, ch]`` (pixels per character cell) when both are plausible, else None."""
+    if isinstance(c, list) and len(c) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and 4 <= x <= 64
+                                                   for x in c):
+        return [c[0], c[1]]
+    return None
 
 
 # health fields of an S frame: key -> (upper bound, integer?). Anything else (wrong type, NaN, out of range) is dropped.
@@ -538,6 +556,8 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         del st["glyphs"]
     if "gfx" in st and not isinstance(st["gfx"], bool):
         del st["gfx"]
+    if "cell" in st and _clean_cell(st["cell"]) is None:
+        del st["cell"]
     if "font_error" in st:
         fe = st["font_error"]
         st["font_error"] = "".join(ch for ch in fe if ch.isprintable())[:100] if isinstance(fe, str) else "error"

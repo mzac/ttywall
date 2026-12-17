@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
 import ttywall.plugins._ffmpeg as _ffmpeg
-from ttywall.plugins._camera import describe, read_limited, snapshot_loop
+from ttywall.plugins._camera import CameraWidget, describe, read_limited, snapshot_loop
 
 BASE = "/proxy/protect/integration"
 _ID = r"[A-Za-z0-9_-]{1,64}"
@@ -161,3 +161,6 @@ class ProtectPlugin(Plugin):
                 return
         async for data in snapshot_loop(lambda: self._snapshot(ctx, cid), interval):
             yield data
+
+
+ProtectPlugin.widgets = {"camera": CameraWidget}

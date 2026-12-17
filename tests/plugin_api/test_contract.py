@@ -12,7 +12,7 @@ import pytest
 
 import ttywall.plugin_api as api
 
-PUBLIC_NAMES = ["API_VERSION", "AuthError", "Canvas", "Column", "Context", "Item", "PixelCanvas", "Plugin", "Severity",
+PUBLIC_NAMES = ["API_VERSION", "AuthError", "Canvas", "Column", "Context", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "Severity",
                 "SizeHints", "Snapshot", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 

@@ -39,7 +39,9 @@ internal and changes without notice.
 | `Column` | class | Table column. |
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
 | `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
+| `PixelBox` | class | A widget that can draw itself as pixels as well as text (plugin API 1.4, docs/plugins.md). |
 | `PixelCanvas` | class | `w` x `h` cells of pixels: `w` x `2h` on half-block profiles, `w` x `h` otherwise. |
+| `PixelEnv` | class | What a pixel box (`PixelBox`) is told about where it is drawn (plugin API 1.4). |
 | `Plugin` | class | Base class for source plugins. |
 | `Severity` | class | Ordered severity. |
 | `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |

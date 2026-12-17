@@ -53,7 +53,8 @@ class GfxPump:
     ``queued`` and ``send_frame(type, payload, check=True)``. ``make_scene(w, h, fmt)`` returns a scene."""
 
     def __init__(self, session: Any, make_scene: Callable[[int, int, str], Any], *, fps: float = 15.0,
-                 scale: int = 1, max_kbs: float = 0.0, level: int = 6, tolerance: int = 8, clock: Callable[[], float] = time.monotonic,
+                 scale: int = 1, max_kbs: float = 0.0, level: int = 6, tolerance: int = 8,
+                 layer: "list[tuple[int, int, int, int]] | None" = None, cell: "tuple[int, int] | None" = None, clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time) -> None:
         from ttywall.render.gfx.encoder import PictureEncoder, g_on
 
@@ -69,6 +70,10 @@ class GfxPump:
         self.capped = 0                      # ticks skipped because the bandwidth cap was spent
         self.base_fps = max(MIN_FPS, min(MAX_FPS, float(fps), float(caps["fps"])))
         self.fps = self.base_fps
+        self.layer = [tuple(b) for b in layer] if layer else None   # pixel boxes over the text console (#149)
+        self.cell = tuple(cell) if cell else None
+        if self.layer is not None and (scale != 1 or self.cell is None or not caps.get("layer")):
+            raise ValueError("the display cannot show a pixel layer")
         self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
         self.lock = threading.Lock()
         self.truecolour = bool(getattr(self.scene, "truecolour", False))
@@ -78,7 +83,7 @@ class GfxPump:
             name = truecolour_format(caps["fmt"])
             if name is None or name not in caps.get("enc", ()):
                 raise ValueError("the display offers no true-colour encoding")
-            self._enc = TrueColourEncoder(caps["fmt"], tolerance)
+            self._enc = TrueColourEncoder(caps["fmt"], tolerance, clip=self.layer)
             self._g_enc: str | None = name
         else:
             self._enc = PictureEncoder(level)
@@ -109,7 +114,20 @@ class GfxPump:
 
     def start(self) -> None:
         if self._task is None:
+            if self.layer is not None and not self.session.dead:
+                # S2 (docs/design/cameras.md): G goes out NOW, before the text paint of the same render pass, so that
+                # the client has dropped the boxes it had before the page's text is repainted over them
+                self.session.send_frame("G", self._g_payload())
+                self.on, self._g_early = True, True
             self._task = asyncio.ensure_future(self._run())
+
+    _g_early = False
+
+    def _g_payload(self) -> bytes:
+        w, h = self.size
+        if self._g_enc:
+            return self._g_on(w, h, self.scale, enc=self._g_enc, layer=self.layer, cell=self.cell)
+        return b""
 
     def stop(self, *, send_off: bool = True) -> None:
         """End the pump. ``G off`` is sent when graphics was on; the caller has already sent the text paint of the
@@ -167,7 +185,7 @@ class GfxPump:
             self._idle = True                # screen off: nothing is rendered; the client left graphics itself
             return False
         if self._idle:
-            self._idle, self.need_key = False, True
+            self._idle, self.need_key, self._g_early = False, True, False
         if self.inflight is not None:
             if self._clock() - self.sent_at > ACK_TIMEOUT and self.session.queued == 0:
                 self.inflight, self.need_key = None, True
@@ -200,8 +218,10 @@ class GfxPump:
                 self.need_key = True
                 return False
             w, h = self.size
-            if self._g_enc:
-                self.session.send_frame("G", self._g_on(w, h, self.scale, enc=self._g_enc))
+            if self._g_early:
+                self._g_early = False        # a layer's G went out at start(), before the text of that pass
+            elif self._g_enc:
+                self.session.send_frame("G", self._g_payload())
             else:
                 self.session.send_frame("G", self._g_on(w, h, self.scale, pal))
             self.on = True

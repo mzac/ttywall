@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
-from ttywall.render.cells import BoxMark, Canvas, Grid
+from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
 
@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 MIN_BOX_W = 12  # boxes mapped smaller than this (cells) are dropped on small screens
 MIN_BOX_H = 3
+MIN_PIXEL_W, MIN_PIXEL_H = 4, 2  # a pixel box smaller than this (cells, inside the border) shows its text
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name:
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
+    env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None,
 ) -> None:
     now = store.clock()
     marks = marks if marks is not None else []
@@ -209,6 +211,17 @@ def _draw_box(
     try:
         if err is not None:
             raise err
+        if not group and hasattr(widget, "pixel_state") and env is not None:  # a pixel box (#149): PixelBox
+            benv = replace(env, source=plugin_id)
+            bind = getattr(widget, "bind", None)
+            if bind is not None:
+                bind(benv)
+            token = widget.pixel_state(view, benv, now) if pixels else None
+            if token is not None and inner.w >= MIN_PIXEL_W and inner.h >= MIN_PIXEL_H:
+                inner.fill()  # the interior stays blank: the picture is drawn over it
+                if pixel_marks is not None:
+                    pixel_marks.append(PixelMark(index, widget, view, benv, token, inner.x, inner.y, inner.w, inner.h))
+                return
         if group:
             widget.render_group(views, inner, profile)
         else:
@@ -293,9 +306,11 @@ def render_page(
     phase: int,
     header_info: HeaderInfo,
     scroll: Mapping[int, int] | None = None,
+    pixels: Any = None,
 ) -> Grid:
     """``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
-    drawn are listed in ``grid.marks``."""
+    drawn are listed in ``grid.marks``. ``pixels`` (a ``PixelEnv``, #149): the display can draw pixel boxes; their
+    interiors are left blank and listed in ``grid.pixel_marks``. Without it every widget draws its text."""
     grid = Grid(cols, rows)
     root = Canvas(grid, glyphs=profile.glyphs)
     if cols <= 0 or rows <= 0:
@@ -337,6 +352,10 @@ def render_page(
             if top + i < area.h:
                 area.text_ellipsis(max(0, (area.w - len(ln)) // 2), top + i, ln, area.w, W.C_GREY)
         return grid
+    from ttywall.plugins.base import PixelEnv
+
+    env = pixels if pixels is not None else PixelEnv(cameras=getattr(store, "cameras", None),
+                                                     timezone=header_info.timezone)
     rects = box_rects(page, area.w, area.h)
     fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= MIN_BOX_H]
     has_problems = any(b.widget == "problems" for b in page.boxes)
@@ -347,7 +366,8 @@ def render_page(
     for b, x, y, w, h in fit:
         try:
             idx = next((i for i, pb in enumerate(page.boxes) if pb is b), len(page.boxes))
-            _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll)
+            _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll, env,
+                      pixels is not None, grid.pixel_marks)
         except Exception:
             log.exception("box %s failed", b.widget)
     return grid

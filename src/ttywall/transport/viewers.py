@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 MIN_PASS_INTERVAL = 0.1  # at most 10 render passes per second
 FULL_REPAINT_EVERY = 300.0  # seconds
+MAX_LAYER_BOXES = 16  # pixel boxes per page (docs/wire.md 5.5)
 IDENTIFY_SECONDS = 5.0
 FONT_WAIT = 2.0  # seconds a viewer is not painted while its client loads a new console font (17.4)
 
@@ -611,14 +612,17 @@ class ViewerRegistry:
                 if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
                     v.last_grid = None
                     continue
-                key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll)
+                penv = None if gfx_on else self._layer_env(v, now)     # pixel boxes over the text (#149)
+                if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
+                    self._gfx_stop(v)
+                    v.last_grid = None
+                key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
                 grid = cache.get(key)
                 if grid is None:
+                    kw: dict[str, Any] = {} if penv is None else {"pixels": penv}
                     if scroll:  # a box the keyboard scrolled is drawn for this display alone
-                        grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info,
-                                            scroll=dict(scroll))
-                    else:
-                        grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
+                        kw["scroll"] = dict(scroll)
+                    grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info, **kw)
                     remap = theme.remap()
                     if remap != themes.IDENTITY:
                         grid = themes.recolour(grid, remap)
@@ -631,6 +635,8 @@ class ViewerRegistry:
                     self.keyboard.reconcile(v, grid)
                     grid = self.keyboard.layer(v, grid, now, tz=self.config.timezone, page_no=idx + 1,
                                                pages=len(pages))
+                if penv is not None:
+                    self._layer(v, grid, now, theme, info, phase)
                 if now >= v.next_full:
                     v.last_grid = None
                     v.next_full = now + FULL_REPAINT_EVERY
@@ -642,7 +648,7 @@ class ViewerRegistry:
                 v.last_grid = grid
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
-            if v.gfx_pump is not None and v.last_grid is not None:
+            if v.gfx_pump is not None and v.last_grid is not None and not self._is_layer(v):
                 # the text of the page that follows is queued (the console keeps it invisibly), now G off shows it
                 self._gfx_stop(v)
         self._m_render.observe(time.perf_counter() - t0)
@@ -881,6 +887,98 @@ class ViewerRegistry:
             gv2 = self.keyboard.gfx_view(v, now)
             if gv2 is not gv:
                 v.gfx_pump.with_scene(lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow))
+
+    # ---- pixel boxes over a text page (#149, docs/design/cameras.md 1.2 and 2.6) -------------------------------
+
+    @staticmethod
+    def _is_layer(v: Viewer) -> bool:
+        return v.gfx_pump is not None and bool(v.gfx_key) and v.gfx_key[0] == "layer"
+
+    def _layer_env(self, v: Viewer, now: float) -> Any:
+        """The ``PixelEnv`` to render ``v``'s page with when the display can show pixel boxes now, else None (every
+        widget draws its text): graphics mode, a client that offered a layer (true-colour encoding, cell size, the
+        text grid fits the framebuffer), Pillow, and no pump that failed lately."""
+        g = v.gfx
+        if g is None or v.gfx_start is None or not g.get("layer") or not g.get("cell") or now < v.gfx_retry_at:
+            return None
+        if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
+            return None
+        cw, ch = g["cell"]
+        if v.cols * cw > g["w"] or v.rows * ch > g["h"] or not self._gfx_available():
+            return None
+        from ttywall.render.gfx.truecolour import truecolour_format
+
+        name = truecolour_format(g["fmt"])
+        if name is None or name not in g.get("enc", ()):
+            return None
+        from ttywall.plugins.base import PixelEnv
+
+        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone)
+
+    @staticmethod
+    def _blank(grid: Grid, m: Any) -> bool:
+        """S1: the interior cells of the pixel box are still blank in the final grid (no overlay over them)."""
+        for yy in range(m.y, m.y + m.h):
+            a = yy * grid.cols + m.x
+            if grid.cp[a:a + m.w].count(32) != m.w:
+                return False
+        return True
+
+    def _layer(self, v: Viewer, grid: Grid, now: float, theme: Any, info: Any, phase: int) -> None:
+        """Keep the pixel layer of ``v`` in step with the page's pixel boxes (S2: any change of the box list sends
+        ``G`` first and a full text paint after it; the key picture follows at the pump's next tick)."""
+        cw, ch = v.gfx["cell"]
+        items, boxes = [], []
+        for m in grid.pixel_marks:
+            if (m.x + m.w) * cw <= v.gfx["w"] and (m.y + m.h) * ch <= v.gfx["h"] and self._blank(grid, m):
+                boxes.append((m.x * cw, m.y * ch, m.w * cw, m.h * ch))
+                items.append((m.widget, m.view, m.env, m.token))
+        boxes, items = boxes[:MAX_LAYER_BOXES], items[:MAX_LAYER_BOXES]
+        if v.gfx_pump is not None and self._is_layer(v) and not v.gfx_pump.running:   # it died: text for a while
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            v.gfx_retry_at = now + 30.0
+            self._m_gfx_on.set(0, display=v.display_id)
+            v.last_grid = None
+            return
+        if not boxes:
+            if self._is_layer(v):
+                self._gfx_stop(v)
+                v.last_grid = None
+            return
+        c = self.config.displays.get(v.display_id)
+        fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        key = ("layer", tuple(boxes), (cw, ch), fps, kbs)
+        if v.gfx_pump is not None and v.gfx_key != key:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None  # replaced below: the new pump's G is sent at once (S2)
+        if v.gfx_pump is None:
+            from ttywall.render import gfx
+
+            def make(w: int, h: int, fmt: str, _b: list = boxes) -> Any:
+                return gfx.make_scene("layer", w, h, fmt=fmt, boxes=_b)
+
+            try:
+                assert v.gfx_start is not None
+                v.gfx_pump = v.gfx_start(make, fps=min(float(fps), 10.0), max_kbs=float(kbs), layer=list(boxes),
+                                         cell=(cw, ch))
+            except Exception:
+                log.exception("pixel boxes for %s could not start; showing text", v.display_id)
+                v.gfx_pump = None
+            if v.gfx_pump is None:
+                v.gfx_retry_at = now + 30.0
+                v.last_grid = None
+                return
+            v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
+            v.last_grid = None  # S2: a full text paint follows the G
+            self._m_gfx_on.set(1, display=v.display_id)
+        v.gfx_pump.with_scene(lambda sc, _i=items: sc.set(_i))
+        self._gfx_export(v)
+        if now >= v.mirror_at + 1.0:       # the text mirror shows the placeholders (never sent to the display)
+            tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
+            remap = theme.remap()
+            v.mirror_grid = themes.recolour(tgrid, remap) if remap != themes.IDENTITY else tgrid
+            v.mirror_at = now
 
     def _gfx_export(self, v: Viewer) -> None:
         """Move the pump's counters into the metrics (deltas since the last export)."""

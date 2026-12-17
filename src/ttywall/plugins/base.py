@@ -152,6 +152,38 @@ class Widget(Protocol):
 
 
 @dataclass(frozen=True)
+class PixelEnv:
+    """What a pixel box (``PixelBox``) is told about where it is drawn (plugin API 1.4). ``source`` is the id of the
+    source instance the widget belongs to, ``cameras`` the camera hub (None when there is none; asking it for a
+    camera starts the fetch, so only a display that shows pixels may ask), ``timezone`` the server's zone name and
+    ``fg``/``bg``/``accent`` RGB colours that fit the display's text."""
+
+    source: str = ""
+    cameras: Any = None
+    timezone: str = "UTC"
+    fg: tuple[int, int, int] = (200, 200, 200)
+    bg: tuple[int, int, int] = (0, 0, 0)
+    accent: tuple[int, int, int] = (0, 200, 200)
+
+
+class PixelBox(Protocol):
+    """A widget that can draw itself as pixels as well as text (plugin API 1.4, docs/plugins.md). On a graphics
+    display the box interior is left blank in the text and the picture is drawn over it; everywhere else (text
+    displays, the web mirror and ``/view``) ``render`` is used, so it must always work. ``bind(env)`` (optional)
+    is called before either, with the ``PixelEnv`` of the box."""
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None: ...
+
+    def pixel_state(self, view: SourceView, env: PixelEnv, now: float) -> Any:
+        """None = draw text now. Else a hashable token: the picture changes exactly when the token changes (the
+        server redraws and sends only then). Runs on the event loop: no I/O, no waiting."""
+
+    def render_pixels(self, view: SourceView, env: PixelEnv, w: int, h: int, now: float) -> Any:
+        """The picture, a ``PIL.Image`` in RGB mode of exactly ``w`` x ``h`` pixels. Runs in a worker thread: no
+        I/O; read-only access to what ``view`` and ``env`` hold."""
+
+
+@dataclass(frozen=True)
 class SizeHints:
     """What size a widget wants in the page editor, in characters (additive, plugin API stays 1).
 

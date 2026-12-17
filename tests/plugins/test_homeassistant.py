@@ -83,7 +83,7 @@ def test_registered_and_schema():
             validate_options(HomeAssistantPlugin, bad)
     assert set(HomeAssistantPlugin.secrets) == {"token"}
     assert set(HomeAssistantPlugin.widgets) == {"entities", "tiles", "climate", "weather", "energy", "presence",
-                                                "updates", "problems"}
+                                                "updates", "problems", "camera"}
 
 
 async def test_healthy_display_and_selection(ha):
@@ -367,7 +367,8 @@ async def golden_view():
 
 @pytest.mark.parametrize("widget", sorted(HomeAssistantPlugin.widgets))
 def test_widget_golden_frames(golden_view, widget):
-    check_golden(f"homeassistant_{widget}", HomeAssistantPlugin.widgets[widget]({}), golden_view)
+    opts = {"camera": "camera.driveway"} if widget == "camera" else {}
+    check_golden(f"homeassistant_{widget}", HomeAssistantPlugin.widgets[widget](opts), golden_view)
 
 
 def test_widgets_survive_empty_and_stale_views():

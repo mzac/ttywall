@@ -64,6 +64,17 @@ def dirty_rects_tol(shown: Image.Image | None, cur: Image.Image, tol: int = 8, g
     return rects_from_grid(grid.tobytes(), grid.size[0], grid.size[1], w, h, gap)
 
 
+def clip_rects(rects: list[Rect], boxes: list[Rect]) -> list[Rect]:
+    """The parts of ``rects`` inside ``boxes``: every result lies in ONE box (tiles are not aligned to the boxes)."""
+    out: list[Rect] = []
+    for x, y, w, h in rects:
+        for bx, by, bw, bh in boxes:
+            x0, y0, x1, y1 = max(x, bx), max(y, by), min(x + w, bx + bw), min(y + h, by + bh)
+            if x1 > x0 and y1 > y0:
+                out.append((x0, y0, x1 - x0, y1 - y0))
+    return out
+
+
 def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: str, level: int = 1) -> list[bytes]:
     """``P`` payloads for ``rects`` of ``cur`` (RGB) in the pixel format ``fmt``."""
     _name, enc, bpp = ENCODINGS[fmt]
@@ -86,10 +97,11 @@ class TrueColourEncoder:
     what the client has: after a delta only the sent rectangles are pasted into it, so a slow drift adds up until
     it passes the tolerance."""
 
-    def __init__(self, fmt: str, tol: int = 8, level: int = 1) -> None:
+    def __init__(self, fmt: str, tol: int = 8, level: int = 1, clip: "list[Rect] | None" = None) -> None:
         if fmt not in ENCODINGS:
             raise ValueError(f"no true-colour encoding for {fmt!r}")
         self.fmt, self.tol, self.level = fmt, tol, level
+        self.clip = [tuple(r) for r in clip] if clip else None   # a layer: pictures only exist inside these boxes
         self.shown: Image.Image | None = None
         self._last: Image.Image | None = None
         self.seq = 0
@@ -102,7 +114,7 @@ class TrueColourEncoder:
         self.shown = self._last = None
 
     def key(self, cur: Image.Image) -> list[bytes]:
-        return self._send(cur, [(0, 0, *cur.size)], True)
+        return self._send(cur, list(self.clip) if self.clip else [(0, 0, *cur.size)], True)
 
     def delta(self, cur: Image.Image) -> list[bytes]:
         if self.shown is None or self.shown.size != cur.size:
@@ -111,6 +123,8 @@ class TrueColourEncoder:
             return []
         self._last = cur
         rects = dirty_rects_tol(self.shown, cur, self.tol)
+        if self.clip:
+            rects = clip_rects(rects, self.clip)
         if not rects:
             return []
         msgs = self._send(cur, rects, False, paste=True)

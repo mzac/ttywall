@@ -21,9 +21,16 @@ MAX_RAW = 900_000                  # raw pixel bytes per message: leaves room fo
 MAX_RECTS = 8192                   # rectangles per message: 64 KiB of table, so raw + zlib worst case + table < 1 MiB
 
 
-def g_on(w: int, h: int, scale: int, pal: bytes | None = None, enc: str | None = None) -> bytes:
+def g_on(w: int, h: int, scale: int, pal: bytes | None = None, enc: str | None = None,
+         layer: "list | None" = None, cell: "tuple[int, int] | None" = None) -> bytes:
     """Payload of a ``G`` frame that switches graphics on (or changes the palette; a key picture follows). A
     true-colour picture names its encoding (``enc``, no palette); an indexed one (idx8z) carries the palette."""
+    if layer is not None:       # a pixel-box layer over the text console (docs/wire.md 5.5): boxes in pixels
+        if enc is None or cell is None:
+            raise ValueError("a layer is true colour and names the cell size")
+        return json.dumps({"on": True, "layer": True, "w": w, "h": h, "scale": scale, "enc": enc,
+                           "cell": [int(cell[0]), int(cell[1])], "boxes": [list(map(int, b)) for b in layer]},
+                          separators=(",", ":")).encode()
     if enc is not None:
         return json.dumps({"on": True, "w": w, "h": h, "scale": scale, "enc": enc}, separators=(",", ":")).encode()
     if pal is None or len(pal) != 768:

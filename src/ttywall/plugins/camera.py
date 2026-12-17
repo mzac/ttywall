@@ -15,7 +15,7 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
 import ttywall.plugins._ffmpeg as _ffmpeg
-from ttywall.plugins._camera import (camera_label, check_url, describe, fill, read_limited, snapshot_loop)
+from ttywall.plugins._camera import (CameraWidget, camera_label, check_url, describe, fill, read_limited, snapshot_loop)
 
 NAME = re.compile(r"[^\s=][^=\x00-\x1f]{0,39}")
 MAX_CAMERAS = 32
@@ -245,3 +245,6 @@ class CameraPlugin(Plugin):
             except Exception as e:  # noqa: BLE001
                 out.append(f"{c.name}: failed ({type(e).__name__}: {str(e)[:80]})")
         return "; ".join(out) or "no cameras"
+
+
+CameraPlugin.widgets = {"camera": CameraWidget}

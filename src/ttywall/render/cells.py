@@ -11,6 +11,7 @@ import unicodedata
 from array import array
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Any
 
 from ttywall.render.term import UNICODE_GLYPHS, GlyphSet
 
@@ -89,8 +90,25 @@ class BoxMark:
     explicit: bool = False  # ``keys`` was given whole by the widget (a scrollable list), not collected row by row
 
 
+@dataclass
+class PixelMark:
+    """A pixel box of the page (docs/design/cameras.md 2.6): the cell rectangle of its interior (left blank in the grid)
+    and what draws it. ``token`` says when the picture changes (``PixelBox.pixel_state``); ``env`` is the
+    ``PixelEnv`` it was asked with."""
+
+    index: int  # position of the box in the page definition
+    widget: Any
+    view: Any
+    env: Any
+    token: Any
+    x: int  # interior, cells of the whole grid
+    y: int
+    w: int
+    h: int
+
+
 class Grid:
-    __slots__ = ("cols", "rows", "cp", "fg", "bg", "attrs", "marks")
+    __slots__ = ("cols", "rows", "cp", "fg", "bg", "attrs", "marks", "pixel_marks")
 
     def __init__(self, cols: int, rows: int) -> None:
         if cols < 0 or rows < 0:
@@ -103,6 +121,7 @@ class Grid:
         self.bg = bytearray([DEFAULT_BG]) * n
         self.attrs = bytearray(n)
         self.marks: list[BoxMark] = []
+        self.pixel_marks: list[PixelMark] = []
 
     def in_bounds(self, x: int, y: int) -> bool:
         return 0 <= x < self.cols and 0 <= y < self.rows
@@ -165,6 +184,7 @@ class Grid:
         g.fg = bytearray(self.fg)
         g.bg = bytearray(self.bg)
         g.attrs = bytearray(self.attrs)
+        g.pixel_marks = self.pixel_marks
         g.marks = self.marks  # read-only for the layer; shared with the cached grid it was copied from
         return g
 

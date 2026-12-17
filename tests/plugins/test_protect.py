@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 from tests.plugins.fakes.protect import FakeProtect
-from tests.plugins.harness import Harness
+from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.core.cameras import decode
+from ttywall.core.state import Snapshot
 from ttywall.plugin_api import AuthError
 from ttywall.plugins.protect import ProtectPlugin
 
@@ -157,3 +158,9 @@ async def test_offline_problem_appears_and_clears(pr):
         assert h.item("camera/cam0002").severity.label == "ok"
     finally:
         await h.stop()
+
+
+def test_widget_golden_frames():
+    """The camera box's text version (a pixel box, #149): a placeholder, never an error."""
+    w = ProtectPlugin.widgets["camera"]({"camera": "Driveway"})
+    check_golden("protect_camera", w, view_of(Snapshot(items=(), facts={"camera/Driveway/name": "Driveway"})))

@@ -48,3 +48,21 @@ def png(img: Image.Image) -> bytes:
 
 def ppm(img: Image.Image) -> bytes:
     return b"P6\n%d %d\n255\n" % img.size + img.convert("RGB").tobytes()
+
+
+class FakeHub:
+    """A stand-in for the camera hub: records what was asked for, hands out ``CameraState`` objects."""
+
+    def __init__(self):
+        from ttywall.core.cameras import CameraState
+
+        self._state = CameraState
+        self.wanted: list[tuple[str, str, float]] = []
+        self.states: dict = {}
+
+    def want(self, s, c, interval):
+        self.wanted.append((s, c, interval))
+        return self.states.setdefault((s, c), self._state())
+
+    def peek(self, s, c):
+        return self.states.get((s, c))

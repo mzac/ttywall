@@ -14,8 +14,9 @@ import jsonschema
 import pytest
 
 from tests.plugins.fakes.camera_http import PASSWORD, TOKEN, USER, FakeCamera
-from tests.plugins.harness import Harness
+from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.core.cameras import decode
+from ttywall.core.state import Snapshot
 from ttywall.plugin_api import AuthError
 from ttywall.plugins import _ffmpeg
 from ttywall.plugins.base import describe_invalid, validate_options
@@ -315,3 +316,9 @@ async def test_leak_marker_password_never_reaches_logs_or_errors(cam, caplog):
     await h.sessions.close()
     for text in (str(ei.value), str(ei2.value), caplog.text):
         assert marker not in text
+
+
+def test_widget_golden_frames():
+    """The camera box's text version (a pixel box, #149): a placeholder, never an error."""
+    w = CameraPlugin.widgets["camera"]({"camera": "Driveway"})
+    check_golden("camera_camera", w, view_of(Snapshot(items=(), facts={"camera/Driveway/name": "Driveway"})))
