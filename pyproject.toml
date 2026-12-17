@@ -32,6 +32,8 @@ kubernetes = "ttywall.plugins.kubernetes:KubernetesPlugin"
 icinga = "ttywall.plugins.icinga:IcingaPlugin"
 unifi = "ttywall.plugins.unifi:UnifiPlugin"
 librenms = "ttywall.plugins.librenms:LibreNMSPlugin"
+adguard = "ttywall.plugins.adguard:AdGuardPlugin"
+pihole = "ttywall.plugins.pihole:PiholePlugin"
 tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 

@@ -14,6 +14,12 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   overlaps are prevented while editing, shown in red, and refused by the server (`PUT /pages/{id}` and the YAML
   import answer 422, at most 100 boxes per page; new `POST /pages/layout`); x/y/width/height moved under Advanced.
   Preview size and theme can be changed on a page the configuration file manages.
+- Source plugins `adguard` (#20) and `pihole` (#21): blocking on/off (warn, critical after an hour, configurable),
+  DNS not running, Pi-hole gravity older than 14 days, queries, blocked %, clients; Pi-hole v6 with one reused session
+  (renewed on 401, `DELETE /api/auth` on stop; v5 optional), AdGuard Home with a dedicated user. Widgets `summary` and
+  `redundancy` (one box lists every configured DNS blocker: up/down, blocking, queries, blocked %), read-only.
+- Group widgets: a widget with a `group` attribute and `render_group` is handed the views of every source offering
+  the same group (docs/plugins.md section 10); its box follows the problems of all of them.
 - Source plugin `alerts` (#17): firing alerts of Alertmanager, Prometheus or VictoriaMetrics (vmalert) as problems;
   severity label mapping, silenced/inhibited alerts are acknowledged, ignore list (Watchdog, InfoInhibitor), label
   filter, grouping, optional "alert pipeline" warning when the Watchdog alert is missing.

@@ -116,6 +116,12 @@ def render_page(
     The layout draws the box (border + title + state tag) and hands the widget
     the INNER canvas. Missing plugin/widget or a widget that raises: draw the
     box with an error text; never propagate.
+  - Group widgets: when `w.group` is set and `w` has `render_group`, the layout
+    calls `w.render_group([store.view(s) for s in group_members(store, group)],
+    inner_canvas, profile)`; members = sources with any widget factory whose
+    `group` attribute is equal (`render/layout.py`). Box state = worst of all
+    members' problems; title-right = `w.group_label(views)` when present.
+    `core/dashboards.holding_pages` holds such a box on a crit of any member.
 - Box title: `box.title` or `plugin_id`/`widget` name on the left; state on the
   right (`ok`, `1 warn`, `2 crit`, `STALE 3 min`, `AUTH FAILED`, `ack`).
   Border style and colour come from `render/widgets.py` `border_style(state, phase)`.

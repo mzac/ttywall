@@ -304,6 +304,7 @@ list of all sources. Many plugins also offer their own `problems` widget for the
 | Empty and stale | Handle "no data yet", a stale source (`view.status.state`, `view.age`) and a canvas of 0x0 without raising. |
 | Options | `__init__(options)` reads them; an optional class attribute `options_schema` (same dialect as section 9) lets the page editor offer them. |
 | Untrusted text | `Canvas.text` strips control characters; still keep names and details short. |
+| Comparing instances | A widget object with a `group` attribute (a string) and a `render_group(views, canvas, caps)` method is handed the views of **every** source whose plugin offers a widget with the same `group`, sorted by source id, instead of its own view (`render` is then not called). The box border and state come from the problems of all of them; an optional `group_label(views) -> (text, colour)` replaces the title-right state. Set `self.group = None` in `__init__` (for example from a box option) to fall back to `render`. The `adguard`/`pihole` `redundancy` widget uses `group = "dns"`. |
 
 `Canvas` offers `text`, `text_ellipsis`, `put`, `fill`, `hline`, `vline`, `box`, `sub` and the size `w`, `h`.
 There are no `table`/`spark`/`bar` helpers in the public API yet: the built-in plugins share

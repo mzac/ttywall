@@ -70,6 +70,16 @@ def schedules_enabled(config: Any, state: Mapping[str, Any], display_id: str) ->
     return bool(state["schedules"]) if "schedules" in state else (d.schedules if d else True)
 
 
+def _group_holds(store: Any, widget: str, sources: set[str]) -> bool:
+    """A box of a group widget (render/layout.py ``group_members``) holds when any member source has a crit."""
+    sid, _, wname = widget.partition(".")
+    factories = getattr(store, "widget_factories", None)
+    group = getattr(factories(sid).get(wname), "group", None) if factories else None
+    if not group:
+        return False
+    return any(getattr(f, "group", None) == group for s in sources for f in factories(s).values())
+
+
 def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     """Pages (in order) that hold an unacknowledged crit: a ``problems`` box while any crit is open, or a box
     of a source that has one. Used for hold-on-problem."""
@@ -82,7 +92,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
         raw = config.pages.get(name) or {}
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
-            if w == "problems" or w.partition(".")[0] in sources:
+            if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources):
                 out.append(name)
                 break
     return out

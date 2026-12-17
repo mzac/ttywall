@@ -114,20 +114,48 @@ def _draw_box(
         _draw_notice(inner, [f"unknown source '{plugin_id}'"])
         return
     view = store.view(plugin_id)
+    factory = store.widget_factories(plugin_id).get(wname)
+    widget, group, members, err = None, None, [plugin_id], None
+    if factory is not None:
+        try:
+            widget = factory(box.options)
+            group = getattr(widget, "group", None) if hasattr(widget, "render_group") else None
+        except Exception as e:  # reported below, inside the box
+            err = e
+    if group:
+        members = group_members(store, group) or [plugin_id]
+        probs_src = [p for p in store.problems() if p.source_id in members]
     state = W.box_state(probs_src, store)
     bs = W.border_style(state, phase)
     label, label_fg = W.state_label(probs_src, view)
+    views = [store.view(s) for s in members] if group else [view]
+    if group and hasattr(widget, "group_label"):
+        try:
+            label, label_fg = widget.group_label(views)
+        except Exception:
+            log.exception("widget %s failed", box.widget)
     inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
-    factory = store.widget_factories(plugin_id).get(wname)
     if factory is None:
         _draw_notice(inner, [f"no widget '{wname}' in '{plugin_id}'"])
         return
     try:
-        factory(box.options).render(view, inner, profile)
+        if err is not None:
+            raise err
+        if group:
+            widget.render_group(views, inner, profile)
+        else:
+            widget.render(view, inner, profile)
     except Exception as e:  # widgets are third-party code: never propagate
         log.exception("widget %s failed", box.widget)
         inner.fill()
         _draw_notice(inner, ["widget error", f"{type(e).__name__}"], W.C_RED)
+
+
+def group_members(store: Store, group: str) -> list[str]:
+    """Sources whose plugin offers a widget of ``group`` (a widget class attribute, e.g. ``"dns"`` for every DNS
+    blocker): a box of such a widget compares all of them (``render_group``)."""
+    return [sid for sid in store.source_ids()
+            if any(getattr(f, "group", None) == group for f in store.widget_factories(sid).values())]
 
 
 # 3x5 block font for the identify screen.
