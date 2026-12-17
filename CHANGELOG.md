@@ -7,6 +7,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Display health (#16): the display client pushes CPU, memory, disk, temperature, load, host uptime and (Raspberry
+  Pi) under-voltage in its status frames, read from `/proc` only (wire v2, additive fields, validated strictly by the
+  server). New built-in source `displays` turns them into one item per display with configurable warn/crit
+  thresholds (temperature, disk, memory, under-voltage) and a `table` widget; the Displays page shows the values.
 - Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
   from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
   on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page

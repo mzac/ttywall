@@ -43,7 +43,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
             doc.update(row.public())
         else:
             doc.update({"name": did, "key_id": None, "enabled": True, "created": None, "last_seen": None,
-                        "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None,
+                        "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None, "health": {},
                         "rekey_pending": False})
         out.append(doc)
     for did, row in paired.items():  # paired just now, not yet in the running configuration

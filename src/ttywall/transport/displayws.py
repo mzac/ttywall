@@ -402,14 +402,41 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs") if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
+
+
+# health fields of an S frame: key -> (upper bound, integer?). Anything else (wrong type, NaN, out of range) is dropped.
+HEALTH_LIMITS: dict[str, tuple[float, bool]] = {"cpu_pct": (100.0, False), "mem_pct": (100.0, False),
+                                                 "disk_pct": (100.0, False), "load1": (100000.0, False),
+                                                 "host_uptime": (10.0 ** 10, True)}
+HEALTH_KEYS = tuple(HEALTH_LIMITS)
+
+
+def _clean_health(st: dict[str, Any]) -> None:
+    for k, (hi, integer) in HEALTH_LIMITS.items():
+        if k not in st:
+            continue
+        v = st[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not 0 <= v <= hi:
+            del st[k]
+        else:
+            st[k] = int(v) if integer else round(float(v), 2)
+    if "temp_c" in st:
+        t = st["temp_c"]
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t != t or not -50 <= t <= 200:
+            del st["temp_c"]
+    if "throttled" in st:
+        t = st["throttled"]
+        if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t < 2 ** 32:
+            del st["throttled"]
 
 
 def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     """The fields of a status frame that are shown or stored, in a known shape: a font name that is not a font
     name is dropped, an error text is cut short and printable (it comes from the device)."""
     st = dict(st)
+    _clean_health(st)
     if "font" in st and not (isinstance(st["font"], str) and FONT_NAME.match(st["font"])):
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):

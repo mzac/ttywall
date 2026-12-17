@@ -45,6 +45,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
     "adguard": "ttywall.plugins.adguard:AdGuardPlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
+    "displays": "ttywall.plugins.displays:DisplaysPlugin",
 }
 
 log = logging.getLogger(__name__)

@@ -254,6 +254,10 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
   `DisplayHub.rekey(id, key)` sends `C {"rekey"}` and remembers the new key's (id, hash) in the session; the `S` frame that confirms it
   switches the hash the session re-checks (else retiring the old key would close the session as revoked). `MaskGuard` sits in front of
   aiohttp's frame reader (`install_mask_guard`, right after `prepare`): an unmasked client frame closes with 1002 (RFC 6455 5.1).
+- Health: `S` frames may carry `cpu_pct`, `load1`, `mem_pct`, `disk_pct`, `host_uptime` (with `temp_c`, `throttled`);
+  `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and
+  `DisplayRow.public()` exposes `health`. The `displays` plugin reads them through `plugins.displays.set_provider`
+  (wired in `app.py`; plugins never see the settings store).
 - Routes: admin `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST/DELETE /displays/{id}/key`, `POST /displays/{id}/command`,
   `GET /pairing/requests`, `POST /pairing/window`, `POST /pairing/requests/{id}/approve|deny`; device (`@public`) `POST /pair/start`,
   `POST /pair/poll`, `GET /display/ws`; `@public_open` `GET /client/{install.sh,ttywall-tty,SHA256SUMS}`.

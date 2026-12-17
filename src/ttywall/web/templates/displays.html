@@ -6,7 +6,7 @@
 <script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign, "dashboards": dashboard_names, "themes": theme_names}|tojson }}</script>
 <section>
 <h2>Displays</h2>
-<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Dashboard</th><th>Theme</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th></th></tr></thead>
+<table id="displays"><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Page</th><th>Dashboard</th><th>Theme</th><th>Screen</th><th>Key</th><th>Last seen</th><th>Address</th><th>Client</th><th>Health</th><th></th></tr></thead>
 <tbody>{% for d in displays %}<tr data-id="{{ d.id|ident }}">
 <td>{{ d.name }}{% if not d.paired %} (configuration only){% endif %}</td>
 <td>{% if not d.enabled %}disabled{% elif d.connected %}connected{% else %}offline{% endif %}</td>
@@ -15,6 +15,7 @@
 <td>{{ d.effective.dashboard or "-" }}</td><td>{{ d.effective.theme or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td>
 <td>{% if d.key_id %}{{ d.key_id }}{% if d.rekey_pending %} (rotating){% endif %}{% elif d.paired %}revoked{% else %}-{% endif %}</td>
 <td>{{ d.last_seen|ts if d.last_seen else "-" }}</td><td>{{ d.last_address or "-" }}</td><td>{{ d.client or "-" }}</td>
+<td class="health">{% if d.health or d.temp_c is not none %}{% if d.temp_c is not none %}{{ "%.0f"|format(d.temp_c) }}&deg;C{% endif %}{% if d.health.cpu_pct is defined %} cpu {{ "%.0f"|format(d.health.cpu_pct) }}%{% endif %}{% if d.health.mem_pct is defined %} mem {{ "%.0f"|format(d.health.mem_pct) }}%{% endif %}{% if d.health.disk_pct is defined %} disk {{ "%.0f"|format(d.health.disk_pct) }}%{% endif %}{% if d.throttled and d.throttled % 2 == 1 %} <span class="warn-text">under-voltage</span>{% endif %}{% else %}-{% endif %}</td>
 <td>{% if d.paired %}
 <div class="row-acts">
 <button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>

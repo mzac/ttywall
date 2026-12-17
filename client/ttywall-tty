@@ -813,6 +813,63 @@ def read_temp(path: str = "/sys/class/thermal/thermal_zone0/temp") -> float | No
         return None
 
 
+def _read_first(path: str) -> str | None:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def read_cpu_times(path: str = "/proc/stat") -> tuple[int, int] | None:
+    """(busy, total) jiffies from the first line of /proc/stat."""
+    text = _read_first(path)
+    try:
+        parts = [int(x) for x in (text or "").splitlines()[0].split()[1:9]]
+    except (ValueError, IndexError):
+        return None
+    if len(parts) < 4:
+        return None
+    total = sum(parts)
+    idle = parts[3] + (parts[4] if len(parts) > 4 else 0)
+    return total - idle, total
+
+
+def read_health(prev_cpu: tuple[int, int] | None, proc: str = "/proc",
+                disk_path: str = "/") -> tuple[dict[str, Any], tuple[int, int] | None]:
+    """Health of the device for the S frame, read from /proc only: cpu_pct (since the previous call), load1,
+    mem_pct, disk_pct, host_uptime. Keys that cannot be read are left out. Returns (fields, cpu times for next call)."""
+    out: dict[str, Any] = {}
+    cpu = read_cpu_times(f"{proc}/stat")
+    if cpu is not None and prev_cpu is not None and cpu[1] > prev_cpu[1]:
+        out["cpu_pct"] = round(100.0 * (cpu[0] - prev_cpu[0]) / (cpu[1] - prev_cpu[1]), 1)
+    try:
+        out["load1"] = round(float((_read_first(f"{proc}/loadavg") or "").split()[0]), 2)
+    except (ValueError, IndexError):
+        pass
+    try:
+        mem: dict[str, int] = {}
+        for line in (_read_first(f"{proc}/meminfo") or "").splitlines():
+            k, _, v = line.partition(":")
+            if k in ("MemTotal", "MemAvailable"):
+                mem[k] = int(v.split()[0])
+        if mem.get("MemTotal"):
+            out["mem_pct"] = round(100.0 * (1 - mem["MemAvailable"] / mem["MemTotal"]), 1)
+    except (ValueError, IndexError, KeyError):
+        pass
+    try:
+        out["host_uptime"] = int(float((_read_first(f"{proc}/uptime") or "").split()[0]))
+    except (ValueError, IndexError):
+        pass
+    try:
+        st = os.statvfs(disk_path)
+        if st.f_blocks:
+            out["disk_pct"] = round(100.0 * (1 - st.f_bavail / st.f_blocks), 1)
+    except OSError:
+        pass
+    return out, cpu
+
+
 def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str, Any] | None:
     """`vcgencmd get_throttled` -> {'raw': '0x50005', 'under_voltage': bool, ...} or None."""
     import subprocess
@@ -1243,6 +1300,7 @@ class Client:
         self.frame_timeout = frame_timeout
         self._backoff = backoff
         self._probes = probes
+        self._cpu_prev: tuple[int, int] | None = None
         self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
         self.started = clock()
         self.cols, self.rows = tty.size()
@@ -1317,6 +1375,8 @@ class Client:
             th = read_throttled()
             if th is not None:
                 st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
+            health, self._cpu_prev = read_health(self._cpu_prev)
+            st.update(health)
         return st
 
     # -- control frames
