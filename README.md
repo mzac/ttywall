@@ -50,6 +50,30 @@
 > Assistant app, not yet on a real Raspberry Pi, a real Home Assistant OS or a real cluster. No image is published
 > yet: build it from this repository. See [Status](#status).
 
+## Screenshots
+
+All screenshots come from a throwaway instance with synthetic data (`scripts/screenshots.py`).
+
+<p align="center"><img src="docs/images/dashboard-overview.png" alt="The overview page as a 160x45 display shows it"><br>
+<sub>The overview page as a 160&times;45 display shows it (Displays &gt; Live view). A critical alert, warnings, and a stale source.</sub></p>
+
+<p align="center">
+  <img src="docs/images/dashboard-infrastructure.png" width="49%" alt="Infrastructure page: tables, tiles, meters">
+  <img src="docs/images/dashboard-alerts-amber.png" width="49%" alt="Alerts page in the amber monochrome theme">
+</p>
+
+<p align="center">
+  <img src="docs/images/page-editor.png" width="49%" alt="Page editor with server-rendered preview">
+  <img src="docs/images/source-add.png" width="49%" alt="Adding a PromQL source">
+</p>
+
+<p align="center">
+  <img src="docs/images/sources.png" width="49%" alt="Sources list with a stale source">
+  <img src="docs/images/displays.png" width="49%" alt="A connected display">
+</p>
+
+<p align="center"><img src="docs/images/settings.png" width="70%" alt="Settings, MQTT tab"></p>
+
 ---
 
 ## Why
