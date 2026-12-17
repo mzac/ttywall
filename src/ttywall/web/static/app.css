@@ -127,3 +127,38 @@ button.primary { color:#04210d; background:var(--green); }
 }
 /* the save/cancel row of a long form stays in reach at the bottom of the dialog */
 .modal-body p:has(> button[type=submit]) { position:sticky; bottom:-1rem; z-index:1; background:var(--panel); margin:1rem 0 -1rem; padding:.6rem 0 1rem; border-top:1px solid var(--line); }
+
+/* issue #15: the page editor. The preview scales to the room it has; boxes are drawn over it as a grid-aligned overlay. */
+.modal-editor { width:min(100rem,100%); height:92vh; }
+.modal-editor .modal-body { display:flex; flex-direction:column; overflow:hidden; padding-bottom:.5rem; }
+.modal-editor .modal-body > section, .modal-editor form.pe { flex:1; min-height:0; display:flex; flex-direction:column; margin:0; }
+.pe-main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 24rem; gap:1rem; }
+.pe-view { display:flex; flex-direction:column; min-height:0; min-width:0; }
+.pe-bar { margin:.2rem 0; }
+.pe-fit { flex:1; min-height:0; overflow:hidden; display:flex; align-items:flex-start; justify-content:center; }
+.pe-stage { position:relative; flex:none; }
+.pe-stage pre.mirror, .modal .pe-stage pre.mirror { display:block; width:max-content; max-width:none; padding:0; border:0; overflow:hidden; line-height:1.2; font-size:6px; }
+.pe-overlay { position:absolute; inset:0; }
+.pe-b { position:absolute; border:1px solid rgba(86,212,221,.85); background:rgba(86,212,221,.07); color:#fff; font-size:11px; line-height:1.2; overflow:hidden; cursor:move; touch-action:none; user-select:none; }
+.pe-b span { position:absolute; top:0; left:0; max-width:100%; padding:0 .3rem; background:rgba(0,0,0,.7); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
+.pe-b.sel { border:2px solid var(--green); background:rgba(61,220,104,.16); }
+.pe-b.bad { border-color:var(--red); background:rgba(255,82,82,.28); }
+.pe-b:focus-visible { outline:2px solid var(--cyan); outline-offset:1px; }
+.pe-side { overflow-y:auto; min-height:0; padding-right:.3rem; }
+.pe-side h3 { margin:.8rem 0 .2rem; font-size:.95rem; color:var(--cyan); }
+.pe-help { font-size:.85rem; margin:.2rem 0; }
+.pe-pad { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; margin:.3rem 0; }
+.pe-pad .dim { width:4.2rem; }
+.pe-pad button { min-width:2.6rem; padding:.35rem .6rem; }
+.pe-info { margin:.2rem 0; min-height:1.4em; }
+.pe-side details { margin:.6rem 0; }
+.pe-side summary { cursor:pointer; color:var(--dim); }
+.modal-body .pe-side p.pe-save { position:sticky; bottom:0; margin:.5rem 0 0; padding:.6rem 0 .2rem; }
+@media (max-width:900px) {
+  .modal-editor .modal-body { overflow-y:auto; display:block; }
+  .modal-editor form.pe, .pe-main { display:block; }
+  .pe-fit { height:auto; max-height:60vh; flex:none; }
+  .pe-side { overflow:visible; }
+  .modal-body .pe-side p.pe-save { bottom:-.5rem; }
+}
+@media (max-width:640px) { .modal-editor { height:100%; } .pe-pad button { padding:.55rem .8rem; } }

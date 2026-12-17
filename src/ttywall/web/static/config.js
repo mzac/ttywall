@@ -49,7 +49,7 @@
   function reload() { location.reload(); }
   // a locked form keeps its Cancel button, so a dialog showing it can still be closed the usual way
   function lockAll(form) {
-    if (form.dataset.locked === 'yes') form.querySelectorAll('input,select,textarea,button').forEach(function (n) { if (!/-cancel$/.test(n.id)) n.disabled = true; });
+    if (form.dataset.locked === 'yes') form.querySelectorAll('input,select,textarea,button').forEach(function (n) { if (!/-cancel$/.test(n.id) && !n.hasAttribute('data-view')) n.disabled = true; });
   }
   // durations: "5m", "30s", "2h", "1d", number = seconds; the forms use minutes
   function minutesOf(v) {
@@ -775,7 +775,7 @@
       $('dash-hold').checked = d.hold_on_problem !== false;
       var rp = d.rotate_pages || null;
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
-      fillSelect($('dash-addpage'), layout.page_names, '');
+      fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
       M.openBox($('dash-box'));
@@ -810,67 +810,328 @@
       });
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
     }
-    function widgetSelect(value) {
-      var sel = el('select', { 'aria-label': 'widget' });
-      var known = layout.widgets.map(function (w) { return w.widget; });
-      if (value && known.indexOf(value) < 0) known.push(value);
-      known.forEach(function (w) { sel.appendChild(el('option', { value: w, text: w })); });
-      sel.value = value || 'problems'; return sel;
+    // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
+    var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, pstatusT = null;
+    var REF_COLS = 160, REF_ROWS = 43;  // the same reference as core/pagelayout.py
+    function widgetNames() { return layout.widgets.map(function (w) { return w.widget; }); }
+    function widgetOptions(extra) {
+      var known = widgetNames(); if (extra && known.indexOf(extra) < 0) known.push(extra); return known;
     }
-    function addBox(b) {
-      var tb = $('page-boxes').querySelector('tbody');
-      var at = b.at || [0, 0, 1, 1];
-      var row = el('tr', { 'class': 'box' });
-      function num(v, label) { var i = el('input', { type: 'number', min: 0, step: 1, 'aria-label': label }); i.value = v; i.addEventListener('input', schedulePreview); return i; }
-      var w = widgetSelect(b.widget); w.addEventListener('change', schedulePreview);
-      var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title || ''; title.addEventListener('input', schedulePreview);
-      var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.options && Object.keys(b.options).length ? pretty(b.options) : ''; opts.addEventListener('input', schedulePreview);
-      var cells = [w, num(at[0], 'x'), num(at[1], 'y'), num(at[2], 'width'), num(at[3], 'height'), title, opts, btn('Remove', function () { row.remove(); schedulePreview(); })];
-      cells.forEach(function (c) { row.appendChild(el('td', {}, [c])); });
-      tb.appendChild(row);
+    function minCells(widget, gc, gr) {
+      var w = layout.widgets.filter(function (x) { return x.widget === widget; })[0], m = (w && w.min) || [24, 6];
+      return [Math.min(gc, Math.max(1, Math.ceil(m[0] * gc / REF_COLS))), Math.min(gr, Math.max(1, Math.ceil(m[1] * gr / REF_ROWS)))];
+    }
+    function gridNow() {
+      var c = parseInt($('page-cols').value, 10), r = parseInt($('page-rows').value, 10);
+      return { c: c >= 1 ? Math.min(c, 60) : 12, r: r >= 1 ? Math.min(r, 60) : 12 };
+    }
+    function overlaps(a, b) { return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]; }
+    function inGrid(a, g) { return a[2] >= 1 && a[3] >= 1 && a[0] >= 0 && a[1] >= 0 && a[0] + a[2] <= g.c && a[1] + a[3] <= g.r; }
+    function badBoxes() {
+      var g = gridNow(), bad = {};
+      pbox.forEach(function (b, i) {
+        if (!inGrid(b.at, g)) bad[i] = true;
+        pbox.forEach(function (o, j) { if (j !== i && overlaps(b.at, o.at)) bad[i] = true; });
+      });
+      return bad;
+    }
+    // a candidate position for box i: inside the grid, not smaller than the widget's minimum (unless it already was),
+    // overlapping nothing
+    function validAt(i, a) {
+      var g = gridNow(), cur = pbox[i].at, mc = minCells(pbox[i].widget, g.c, g.r);
+      if (!inGrid(a, g)) return false;
+      if ((a[2] < mc[0] && a[2] < cur[2]) || (a[3] < mc[1] && a[3] < cur[3])) return false;
+      for (var j = 0; j < pbox.length; j++) if (j !== i && overlaps(a, pbox[j].at)) return false;
+      return true;
+    }
+    function say(text) {
+      var s = $('pe-status'); s.textContent = visible(text);
+      if (pstatusT) clearTimeout(pstatusT);
+      pstatusT = setTimeout(function () { s.textContent = ''; }, 6000);
+    }
+    function boxName(i) { return (i + 1) + ' ' + pbox[i].widget + (pbox[i].title ? ' "' + pbox[i].title + '"' : ''); }
+    function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
+    function snapshot() { return JSON.stringify(pbox.map(function (b) { return { widget: b.widget, at: b.at, title: b.title, opt: b.opt }; })); }
+    function pushUndo() { pundo.push(snapshot()); if (pundo.length > 50) pundo.shift(); $('pe-undo').disabled = pageLocked; }
+    function undo() {
+      if (!pundo.length) return;
+      var snap = JSON.parse(pundo.pop());
+      pbox = snap; if (psel >= pbox.length) psel = pbox.length - 1;
+      renderBoxes(); schedulePreview(); say('undone');
+      $('pe-undo').disabled = !pundo.length || pageLocked;
+    }
+
+    // ---- the overlay: one element per box, positioned in percent of the preview ----
+    function edge(i, n, total) { return Math.floor(i * total / n); }
+    function place(div, at) {
+      var g = gridNow(), ah = pvRows - 2;
+      if (ah < 1) { div.hidden = true; return; }
+      div.hidden = false;
+      var x0 = edge(Math.min(at[0], g.c), g.c, pvCols), x1 = edge(Math.min(at[0] + at[2], g.c), g.c, pvCols);
+      var y0 = 1 + edge(Math.min(at[1], g.r), g.r, ah), y1 = 1 + edge(Math.min(at[1] + at[3], g.r), g.r, ah);
+      div.style.left = (100 * x0 / pvCols) + '%'; div.style.width = (100 * Math.max(0, x1 - x0) / pvCols) + '%';
+      div.style.top = (100 * y0 / pvRows) + '%'; div.style.height = (100 * Math.max(0, y1 - y0) / pvRows) + '%';
+    }
+    function syncOverlay() {
+      var ov = $('pe-overlay'), bad = badBoxes();
+      while (ov.children.length > pbox.length) ov.removeChild(ov.lastChild);
+      while (ov.children.length < pbox.length) ov.appendChild(makeBoxDiv(ov.children.length));
+      pbox.forEach(function (b, i) {
+        var d = ov.children[i];
+        place(d, b.at);
+        d.className = 'pe-b' + (i === psel ? ' sel' : '') + (bad[i] ? ' bad' : '');
+        d.setAttribute('aria-label', 'box ' + boxName(i) + ', ' + atText(b.at) + (bad[i] ? ', overlaps or leaves the grid' : '') + (i === psel ? ', selected' : ''));
+        d.setAttribute('aria-pressed', i === psel ? 'true' : 'false');
+        d.firstChild.textContent = visible((i + 1) + ' ' + b.widget);
+      });
+      var n = Object.keys(bad).length;
+      $('pe-overlay').dataset.bad = n ? 'yes' : 'no';
+    }
+    function makeBoxDiv(idx) {
+      var d = el('div', { 'class': 'pe-b', role: 'button', tabindex: '0' }, [el('span')]);
+      var i = function () { return Array.prototype.indexOf.call($('pe-overlay').children, d); };
+      d.addEventListener('pointerdown', function (ev) { onDown(ev, d, i()); });
+      d.addEventListener('pointermove', function (ev) { onMove(ev, d, i()); });
+      d.addEventListener('pointerup', function (ev) { onUp(ev, d); });
+      d.addEventListener('pointercancel', function (ev) { onUp(ev, d); });
+      d.addEventListener('focus', function () { if (i() !== psel && !pdrag) selectBox(i(), true); });
+      d.addEventListener('keydown', function (ev) { onKey(ev, i()); });
+      return d;
+    }
+    function zoneOf(ev, rc) {
+      var t = Math.min(10, rc.width / 3, rc.height / 3), z = '';
+      if (ev.clientY - rc.top < t) z += 'n'; else if (rc.bottom - ev.clientY < t) z += 's';
+      if (ev.clientX - rc.left < t) z += 'w'; else if (rc.right - ev.clientX < t) z += 'e';
+      return z || 'move';
+    }
+    var CURSORS = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize', move: 'move' };
+    function cellPx() {
+      var rc = $('pe-stage').getBoundingClientRect(), g = gridNow();
+      return { w: rc.width / g.c, h: rc.height * ((pvRows - 2) / pvRows) / g.r };
+    }
+    function onDown(ev, d, i) {
+      if (ev.button > 0 || i < 0) return;
+      selectBox(i, true);
+      if (pageLocked) return;
+      var rc = d.getBoundingClientRect();
+      pdrag = { i: i, zone: zoneOf(ev, rc), x: ev.clientX, y: ev.clientY, at: pbox[i].at.slice(), pushed: false };
+      try { d.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events */ }
+      d.focus(); ev.preventDefault();
+    }
+    function onMove(ev, d, i) {
+      if (!pdrag || pdrag.i !== i) { if (!pageLocked && !ev.buttons) d.style.cursor = CURSORS[zoneOf(ev, d.getBoundingClientRect())]; return; }
+      var cp = cellPx(), dx = Math.round((ev.clientX - pdrag.x) / cp.w), dy = Math.round((ev.clientY - pdrag.y) / cp.h), z = pdrag.zone;
+      function cand(ddx, ddy) {
+        var a = pdrag.at.slice();
+        if (z === 'move') { a[0] += ddx; a[1] += ddy; return a; }
+        if (z.indexOf('e') >= 0) a[2] += ddx;
+        if (z.indexOf('w') >= 0) { a[0] += ddx; a[2] -= ddx; }
+        if (z.indexOf('s') >= 0) a[3] += ddy;
+        if (z.indexOf('n') >= 0) { a[1] += ddy; a[3] -= ddy; }
+        return a;
+      }
+      // the full move, else sliding along one axis (a box dragged against a wall or a neighbour keeps following the pointer)
+      var tries = [cand(dx, dy), cand(dx, 0), cand(0, dy)], got = null;
+      for (var k = 0; k < tries.length && !got; k++) if (validAt(i, tries[k])) got = tries[k];
+      if (!got || got.join() === pbox[i].at.join()) return;
+      if (!pdrag.pushed) { pushUndo(); pdrag.pushed = true; }
+      pbox[i].at = got; atChanged(i);
+    }
+    function onUp(ev, d) {
+      if (!pdrag) return;
+      try { d.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ }
+      var i = pdrag.i, moved = pdrag.pushed; pdrag = null;
+      if (moved) say('box ' + boxName(i) + ' now at ' + atText(pbox[i].at));
+    }
+    function atChanged(i) {
+      var row = $('page-boxes').querySelectorAll('tbody tr.box')[i];
+      if (row) { var n = row.querySelectorAll('input[type=number]'); pbox[i].at.forEach(function (v, k) { n[k].value = v; }); }
+      syncOverlay(); schedulePreview(); infoLine();
+    }
+    var KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    function nudge(i, d, resize, step) {
+      if (pageLocked || i < 0 || !pbox[i]) return false;
+      for (var s = step; s >= 1; s--) {   // the biggest step that fits: a Shift move stops at the wall instead of failing
+        var a = pbox[i].at.slice();
+        if (resize) { a[2] += d[0] * s; a[3] += d[1] * s; } else { a[0] += d[0] * s; a[1] += d[1] * s; }
+        if (validAt(i, a)) {
+          pushUndo(); pbox[i].at = a; atChanged(i);
+          say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(a)); return true;
+        }
+      }
+      say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge, a neighbour or its minimum size)');
+      return false;
+    }
+    function onKey(ev, i) {
+      var d = KEYS[ev.key]; if (!d || ev.target.tagName === 'INPUT') return;
+      ev.preventDefault(); ev.stopPropagation();
+      nudge(i, d, ev.altKey || ev.ctrlKey || ev.metaKey, ev.shiftKey ? 5 : 1);
+    }
+    function selectBox(i, noFocus) {
+      psel = i;
+      $('pe-pick').value = String(i);
+      var has = i >= 0 && i < pbox.length;
+      $('pe-sel').hidden = !has;
+      if (has) { $('pe-widget').value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
+      syncOverlay();
+      if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
+    }
+    function fillPick() {
+      var sel = $('pe-pick'); sel.textContent = '';
+      pbox.forEach(function (b, i) { sel.appendChild(el('option', { value: String(i), text: boxName(i) })); });
+      if (!pbox.length) sel.appendChild(el('option', { value: '-1', text: '(no boxes)' }));
+      sel.value = String(psel);
+    }
+    function renderBoxes() {
+      if (psel >= pbox.length) psel = pbox.length - 1;
+      if (psel < 0 && pbox.length) psel = 0;
+      renderTable(); fillPick(); selectBox(psel, true); infoLine();
+    }
+    // ---- the Advanced table: the same boxes as numbers and text ----
+    function renderTable() {
+      var tb = $('page-boxes').querySelector('tbody'); tb.textContent = '';
+      pbox.forEach(function (b, i) {
+        var row = el('tr', { 'class': 'box' });
+        function num(k, label) {
+          var inp = el('input', { type: 'number', min: 0, step: 1, 'aria-label': label }); inp.value = b.at[k];
+          inp.addEventListener('input', function () { b.at[k] = Number(inp.value) || 0; syncOverlay(); schedulePreview(); infoLine(); });
+          return inp;
+        }
+        var w = el('select', { 'aria-label': 'widget' });
+        widgetOptions(b.widget).forEach(function (n) { w.appendChild(el('option', { value: n, text: n })); });
+        w.value = b.widget;
+        w.addEventListener('change', function () { b.widget = w.value; fillPick(); selectBox(psel, true); schedulePreview(); });
+        var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
+        title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
+        var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
+        opts.addEventListener('input', function () { b.opt = opts.value; schedulePreview(); });
+        [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
+          .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
+        tb.appendChild(row);
+      });
+    }
+    function removeBox(i) {
+      if (pageLocked) return;
+      pushUndo(); var gone = boxName(i); pbox.splice(i, 1);
+      if (psel >= pbox.length) psel = pbox.length - 1;
+      renderBoxes(); schedulePreview(); say('removed box ' + gone + '. Fill gaps grows its neighbours into the space, Auto-arrange lays all boxes out anew.');
+    }
+    function infoLine() {
+      var n = Object.keys(badBoxes()).length;
+      $('prev-info').dataset.layout = n ? 'bad' : 'ok';
+      if (n) $('prev-info').textContent = visible(n + ' box' + (n > 1 ? 'es overlap or leave' : ' overlaps or leaves') + ' the grid (shown in red): the page cannot be saved like this');
     }
     function collectPage() {
-      var doc = { grid: { cols: Number($('page-cols').value) || 12, rows: Number($('page-rows').value) || 12 }, boxes: [] };
+      var g = gridNow();
+      var doc = { grid: { cols: Number($('page-cols').value) || g.c, rows: Number($('page-rows').value) || g.r }, boxes: [] };
       if ($('page-title-in').value.trim()) doc.title = $('page-title-in').value.trim();
       var mc = Number($('page-mincols').value) || 0, mr = Number($('page-minrows').value) || 0;
       if (mc || mr) doc.min_size = { cols: mc || 1, rows: mr || 1 };
-      $('page-boxes').querySelectorAll('tbody tr.box').forEach(function (r) {
-        var c = r.querySelectorAll('input,select');
-        var box = { widget: c[0].value, at: [Number(c[1].value) || 0, Number(c[2].value) || 0, Number(c[3].value) || 0, Number(c[4].value) || 0] };
-        if (c[5].value.trim()) box.title = c[5].value.trim();
-        if (c[6].value.trim()) { try { box.options = JSON.parse(c[6].value); } catch (e) { throw new Error('options of box "' + c[0].value + '" are not valid JSON'); } }
+      pbox.forEach(function (b) {
+        var box = { widget: b.widget, at: b.at.slice() };
+        if (b.title.trim()) box.title = b.title.trim();
+        if (b.opt.trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { throw new Error('options of box "' + b.widget + '" are not valid JSON'); } }
         doc.boxes.push(box);
       });
       return doc;
     }
-    function schedulePreview() { if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 400); }
+    function schedulePreview() { if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
     function preview() {
       var doc;
       try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
       var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null;
       api('POST', 'pages/preview', body).then(function (d) {
-        $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme);
+        pvCols = d.cols; pvRows = d.rows;
+        $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
         drawRuns($('preview'), d.lines, d.palette);
+        fit(); syncOverlay();
       }, function (e) { $('prev-info').textContent = visible(e.message); });
     }
+    // the preview takes the room there is: the biggest font that keeps the whole page inside the box (no scroll bars)
+    function fit() {
+      var area = $('pe-fit'), pre = $('preview'), stage = $('pe-stage');
+      var narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+      var aw = area.clientWidth, ah = narrow ? Math.round(window.innerHeight * 0.6) : area.clientHeight;
+      if (!aw || !ah || !pre.firstChild) return;
+      var f = 8;
+      pre.style.fontSize = f + 'px';
+      var rc = pre.getBoundingClientRect();
+      if (!rc.width || !rc.height) return;
+      f = Math.min(f * aw / rc.width, f * ah / rc.height, 24);
+      for (var k = 0; k < 8; k++) {
+        pre.style.fontSize = f + 'px'; rc = pre.getBoundingClientRect();
+        if (rc.width <= aw + 0.5 && rc.height <= ah + 0.5) break;
+        f *= 0.97;
+      }
+      stage.style.width = rc.width + 'px'; stage.style.height = rc.height + 'px';
+    }
+    if (window.ResizeObserver) new ResizeObserver(function () { fit(); }).observe($('pe-fit'));
+    window.addEventListener('resize', fit);
+
     function editPage(o) {
       var d = o ? o.doc : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro;
-      $('page-box').hidden = false; $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
+      $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
       $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
       $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
       $('page-mincols').value = (d.min_size || {}).cols || ''; $('page-minrows').value = (d.min_size || {}).rows || '';
-      $('page-boxes').querySelector('tbody').textContent = '';
-      (d.boxes || []).forEach(addBox);
+      pbox = (d.boxes || []).map(function (b) {
+        var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
+        return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
+      });
+      pundo = []; psel = pbox.length ? 0 : -1; pdrag = null; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67');
       fillSelect($('prev-theme'), themeOpts(true), '');
+      fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
+      fillSelect($('pe-newwidget'), widgetNames(), 'problems');
+      $('pe-adv').open = false; $('preview').textContent = '';
+      renderBoxes();
+      $('pe-undo').disabled = true;
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no'; lockAll($('page-form'));
-      $('page-box').scrollIntoView(); preview();
+      M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; },
+        focus: function () { return $('pe-overlay').children[0] || $('page-id'); } });
+      preview();
     }
     $('page-new').addEventListener('click', function () { editPage(null); });
-    $('page-cancel').addEventListener('click', function () { $('page-box').hidden = true; });
-    $('box-add').addEventListener('click', function () { addBox({ widget: 'problems', at: [0, 0, 1, 1] }); schedulePreview(); });
-    ['page-cols', 'page-rows', 'prev-size', 'prev-theme'].forEach(function (id) { $(id).addEventListener('change', schedulePreview); });
+    $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
+    $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
+    $('pe-widget').addEventListener('change', function () {
+      if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value; renderBoxes(); schedulePreview();
+    });
+    $('pe-title').addEventListener('input', function () {
+      if (psel < 0) return; pbox[psel].title = $('pe-title').value;
+      var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box title"]').value = pbox[psel].title;
+      var pk = $('pe-pick'); pk.options[psel].textContent = visible(boxName(psel)); syncOverlay(); schedulePreview();
+    });
+    [['pe-up', [0, -1], false], ['pe-down', [0, 1], false], ['pe-left', [-1, 0], false], ['pe-right', [1, 0], false],
+     ['pe-wider', [1, 0], true], ['pe-narrower', [-1, 0], true], ['pe-taller', [0, 1], true], ['pe-shorter', [0, -1], true]].forEach(function (c) {
+      $(c[0]).addEventListener('click', function (ev) { nudge(psel, c[1], c[2], ev.shiftKey ? 5 : 1); });
+    });
+    $('pe-remove').addEventListener('click', function () { if (psel >= 0) removeBox(psel); });
+    $('pe-undo').addEventListener('click', undo);
+    $('box-add').addEventListener('click', function () {
+      clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
+      var widget = $('pe-newwidget').value || 'problems';
+      api('POST', 'pages/layout', { op: 'add', page: doc, widget: widget }).then(function (d) {
+        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: '' });
+        psel = pbox.length - 1; renderBoxes(); schedulePreview();
+        say('added ' + boxName(psel) + ' at ' + atText(pbox[psel].at));
+        var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();
+      }, function (e) { say(e.message); err(e); });
+    });
+    function relayout(op, done) {
+      clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
+      var before = snapshot();
+      api('POST', 'pages/layout', { op: op, page: doc }).then(function (d) {
+        if (snapshot() !== before || d.at.length !== pbox.length) return say('the boxes changed meanwhile: try again');
+        pushUndo(); d.at.forEach(function (a, i) { pbox[i].at = a; });
+        renderBoxes(); schedulePreview(); say(done);
+      }, function (e) { say(e.message); err(e); });
+    }
+    $('pe-arrange').addEventListener('click', function () { relayout('arrange', 'boxes arranged to fill the page (Undo brings the old layout back)'); });
+    $('pe-fill').addEventListener('click', function () { relayout('fill', 'boxes grown into the free space next to them (Undo brings the old layout back)'); });
+    ['page-cols', 'page-rows'].forEach(function (id) { $(id).addEventListener('input', function () { syncOverlay(); infoLine(); schedulePreview(); }); });
+    ['prev-size', 'prev-theme'].forEach(function (id) { $(id).addEventListener('change', schedulePreview); });
     $('prev-go').addEventListener('click', preview);
     $('page-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();

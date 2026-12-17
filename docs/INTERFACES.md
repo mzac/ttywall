@@ -614,7 +614,7 @@ One component for add/edit/confirm on the admin pages; `window.TTYModal`, loaded
 |---|---|
 | `TTYModal.openBox(box, {title?, wide?, dirty?, focus?, onClose?, noError?})` | shows an existing `<section hidden>` (its `<h2>` becomes the dialog title and is hidden inside) with its form in a dialog; the element keeps its ids, so the code that fills and reads the form is unchanged. `close` puts it back, hidden. The page's `#form-error` line moves into the dialog while it is open |
 | `TTYModal.close(boxOrModal, force?)` | closes; when a control changed since opening (fingerprint of every input/select/textarea, or the `dirty()` callback) it first asks "Discard changes?" (default answer: Keep editing); resolves `true` if it closed |
-| `TTYModal.open({title, body, footer, wide, small, dirty, onClose})` | a dialog around any node (the page editor of the next stage uses `openBox`/`open` with `wide: true`) |
+| `TTYModal.open({title, body, footer, wide, small, cls, dirty, onClose})` | a dialog around any node (`cls` adds a class to the dialog: the page editor uses `modal-editor`; a control with `data-nodirty` is left out of the unsaved-changes check) |
 | `TTYModal.confirm({title, message, confirmText, cancelText, danger})` | `Promise<boolean>`; the safe button has the focus; `danger` gives `role=alertdialog` and the red button; used instead of `window.confirm()` |
 | `TTYModal.prompt({title, label, value, confirmText, maxlength})` | `Promise<string|null>`, instead of `window.prompt()` |
 | `TTYModal.rebase(boxOrModal)` | the form as it is now counts as unchanged (after the page filled a field in by itself, e.g. the Kubernetes/Talos context list read on open) |
@@ -759,10 +759,32 @@ Design: architecture.md sections 9 (M11) and 17.
   the Schedules page are shown in the server's time zone; the text mirror answers `screen_on` also before the first frame.
 - **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the
   bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes|widgets`,
-  `GET /schedules/status` (the "why" table), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
+  `GET /schedules/status` (the "why" table), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
+- **Page editor** (issues #6, #15): `Dashboards > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
+  on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
+  (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
+  no scroll bars, `ResizeObserver`) and a transparent overlay of one element per box sits over it, positioned with the renderer's own
+  cell-edge arithmetic (`box_rects`: edge i = `i*total // n`; the page spans rows 1..rows-2 of the screen; `POST /pages/preview` also returns
+  `area` `[x, y, w, h]` and `layout_problems`). Select a box by click, Tab or the "Selected box" list. Drag: inside = move, within 10 px of an
+  edge or corner = resize; snaps to cells; a step that would overlap, leave the grid or go below the widget's minimum is not taken (a move
+  slides along one axis instead). Keyboard on a focused box: arrows move 1 cell, Shift = 5 (the biggest step that fits), Alt/Ctrl/Meta +
+  arrows resize; the same as buttons (Shift-click = 5). Undo (50 steps) covers every change. All of it announces in an `aria-live` line.
+  `static/modal.js`'s fingerprint skips controls with `data-nodirty` (preview size/theme, selection); `lockAll` leaves controls with
+  `data-view` enabled, so a page the bootstrap file manages can still be previewed at any size and theme.
+  Server rules, `core/pagelayout.py`: `PUT /pages/{id}` and `POST /config/import` answer 422 `invalid` for a box outside the grid, an empty box,
+  two overlapping boxes or more than 100 boxes (`MAX_BOXES`; pages declared in the bootstrap file are not touched by this); `POST /pages/layout` `{op: "add", page, widget}` -> `{box: {widget, at}}` (largest
+  size up to the widget's default in the first free space, scanning top to bottom, left to right; 422 when not even the minimum fits) and
+  `{op: "arrange", page}` -> `{at: [[x,y,w,h], ...]}` for every box in order (rows of boxes filling the grid, Problems first and larger,
+  each box at least its minimum, the layout whose boxes are closest to 3:1 in characters wins; 422 when they cannot all fit) and
+  `{op: "fill", page}` -> the same shape: every box grows, a cell at a time and in turn, into the free cells next to it without moving or
+  overlapping (the editor's "Fill gaps", e.g. after a box was removed); boxes that already overlap or leave the grid stay as they are.
+  `layout` takes at most 100 boxes (422).
+  Widget sizes are in characters on a 160x43 reference and become cells for the page's grid (`GET /widgets` lists `min` and `default`).
+  Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
+  arrows and buttons at 390x844).
 - **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules; the page select lists the union of all dashboards' pages.
 - Web: pages Dashboards (with the page editor), Themes, Schedules; `/pages` redirects to `/dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,

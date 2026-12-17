@@ -31,7 +31,7 @@
   function fingerprint(root) {
     var out = [];
     root.querySelectorAll('input, select, textarea').forEach(function (n) {
-      if (n.type === 'button' || n.type === 'submit') return;
+      if (n.type === 'button' || n.type === 'submit' || n.hasAttribute('data-nodirty')) return;
       out.push(n.type === 'checkbox' || n.type === 'radio' ? (n.checked ? '1' : '0') : n.type === 'file' ? n.files.length : n.value);
     });
     return out.join('\u0001');
@@ -55,7 +55,7 @@
     var id = 'modal-' + (++uid);
     var m = { id: id, opts: opts, opener: document.activeElement, dirtyFn: opts.dirty || null, initial: null };
     var backdrop = el('div', 'modal-backdrop');
-    var dlg = el('div', 'modal' + (opts.wide ? ' modal-wide' : '') + (opts.small ? ' modal-small' : ''));
+    var dlg = el('div', 'modal' + (opts.wide ? ' modal-wide' : '') + (opts.small ? ' modal-small' : '') + (opts.cls ? ' ' + opts.cls : ''));
     dlg.setAttribute('role', opts.alert ? 'alertdialog' : 'dialog');
     dlg.setAttribute('aria-modal', 'true');
     dlg.setAttribute('aria-labelledby', id + '-title');
@@ -116,7 +116,7 @@
     var marker = document.createComment('modal:' + (box.id || ''));
     box.parentNode.insertBefore(marker, box);
     box.hidden = false;
-    var m = open({ title: opts.title || (h2 ? h2.textContent : ''), body: box, wide: opts.wide, onClose: opts.onClose, focus: opts.focus, dirty: opts.dirty });
+    var m = open({ title: opts.title || (h2 ? h2.textContent : ''), body: box, wide: opts.wide, cls: opts.cls, onClose: opts.onClose, focus: opts.focus, dirty: opts.dirty });
     m.box = box; m.marker = marker;
     if (h2) { h2.classList.add('modal-hide'); m.heading = h2; m.title.textContent = h2.textContent; }
     // the page's error line moves into the dialog while it is open, so a failed save is seen where the user is

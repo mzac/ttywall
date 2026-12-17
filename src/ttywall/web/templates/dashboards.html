@@ -37,22 +37,47 @@
 
 <section id="page-box" hidden>
 <h2 id="page-title">Page</h2>
-<form id="page-form" novalidate>
+<form id="page-form" class="pe" novalidate>
+<div class="pe-main">
+<div class="pe-view">
+<p class="actions pe-bar"><label>Size <select id="prev-size" aria-label="preview size" data-nodirty data-view></select></label>
+<label>Theme <select id="prev-theme" aria-label="preview theme" data-nodirty data-view></select></label>
+<button type="button" id="prev-go" data-view>Refresh preview</button></p>
+<p class="dim pe-info" id="prev-info"></p>
+<div class="pe-fit" id="pe-fit"><div class="pe-stage" id="pe-stage">
+<pre id="preview" class="mirror" aria-label="preview of the page"></pre>
+<div class="pe-overlay" id="pe-overlay" role="group" aria-label="boxes on the page"></div></div></div>
+</div>
+<div class="pe-side">
 <p class="actions"><label>Name <input id="page-id" type="text" maxlength="40" size="20" aria-label="page name"></label>
-<label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label>
-<label>Grid columns <input id="page-cols" type="number" min="1" max="60" step="1" aria-label="grid columns"></label>
-<label>Grid rows <input id="page-rows" type="number" min="1" max="60" step="1" aria-label="grid rows"></label>
-<label>Needs at least (columns) <input id="page-mincols" type="number" min="0" step="1" aria-label="minimum columns"></label>
+<label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label></p>
+<p class="actions"><label>Grid columns <input id="page-cols" type="number" min="1" max="60" step="1" aria-label="grid columns"></label>
+<label>Grid rows <input id="page-rows" type="number" min="1" max="60" step="1" aria-label="grid rows"></label></p>
+<h3>Boxes</h3>
+<p class="dim pe-help">Drag a box in the preview to move it, drag its edges to resize it. With a box selected, the arrow keys move it (Shift = 5 cells), Alt or Ctrl + arrow keys resize it. The buttons below do the same.</p>
+<p class="actions"><label>Selected box <select id="pe-pick" aria-label="selected box" data-nodirty data-view></select></label></p>
+<div id="pe-sel">
+<p class="actions"><label>Widget <select id="pe-widget" aria-label="widget of the selected box"></select></label>
+<label>Title <input id="pe-title" type="text" size="18" aria-label="title of the selected box"></label></p>
+<div class="pe-pad" role="group" aria-label="move the selected box">
+<span class="dim">Move</span>
+<button type="button" id="pe-up" aria-label="move up">&#8593;</button><button type="button" id="pe-left" aria-label="move left">&#8592;</button><button type="button" id="pe-down" aria-label="move down">&#8595;</button><button type="button" id="pe-right" aria-label="move right">&#8594;</button></div>
+<div class="pe-pad" role="group" aria-label="resize the selected box">
+<span class="dim">Resize</span>
+<button type="button" id="pe-wider">Wider</button><button type="button" id="pe-narrower">Narrower</button><button type="button" id="pe-taller">Taller</button><button type="button" id="pe-shorter">Shorter</button></div>
+<p><button type="button" id="pe-remove">Remove box</button> <button type="button" id="pe-undo" disabled>Undo</button></p>
+</div>
+<p class="actions"><label>New box <select id="pe-newwidget" aria-label="widget for a new box" data-nodirty></select></label>
+<button type="button" id="box-add" class="cfg">Add box</button> <button type="button" id="pe-arrange">Auto-arrange</button> <button type="button" id="pe-fill">Fill gaps</button></p>
+<p class="dim" id="pe-status" role="status" aria-live="polite"></p>
+<details id="pe-adv"><summary>Advanced</summary>
+<p class="actions"><label>Needs at least (columns) <input id="page-mincols" type="number" min="0" step="1" aria-label="minimum columns"></label>
 <label>(rows) <input id="page-minrows" type="number" min="0" step="1" aria-label="minimum rows"></label></p>
 <table class="form" id="page-boxes"><thead><tr><th>Widget</th><th>x</th><th>y</th><th>width</th><th>height</th><th>Title</th><th>Options (JSON)</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="box-add" class="cfg">Add box</button></p>
-<h3>Preview</h3>
-<p class="actions"><label>Size <select id="prev-size" aria-label="preview size"></select></label>
-<label>Theme <select id="prev-theme" aria-label="preview theme"></select></label>
-<button type="button" id="prev-go">Refresh preview</button></p>
-<p class="dim" id="prev-info"></p>
-<pre id="preview" class="mirror" aria-label="preview of the page"></pre>
-<p><button type="submit" class="cfg">Save page</button> <button type="button" id="page-cancel">Cancel</button></p>
+</details>
+<p class="pe-save"><button type="submit" class="cfg">Save page</button> <button type="button" id="page-cancel">Cancel</button></p>
+</div>
+</div>
 </form>
 </section>
 {% endblock %}

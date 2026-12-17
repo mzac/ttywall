@@ -1,0 +1,242 @@
+"""The page editor (issues #6 and #15) in a real browser: it opens in the shared modal, the preview scales to the room
+it has (no scroll bars), boxes move and resize by drag and drop and with the arrow keys (Shift = bigger steps, Alt =
+resize), Add box takes the first free space, Auto-arrange fills the page, overlap is refused. At 1280x800 (drag,
+arrows, add, auto-arrange, undo, save) and arrows and buttons at 390x844.
+
+Skipped when /usr/bin/chromium or Playwright is missing."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+import yaml
+
+from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port, shot
+
+pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+PW = "e2e-editor-password-91"
+DESKTOP, PHONE = {"width": 1280, "height": 800}, {"width": 390, "height": 844}
+BOXES = "(() => [...document.querySelectorAll('#page-boxes tbody tr.box')].map(r => [...r.querySelectorAll('input[type=number]')].map(i => +i.value)))()"
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("e2eeditor")
+    port = free_port()
+    cfg = tmp / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump({"plugins": [{"id": "clk", "type": "clock"}],
+                                   "pages": {"fixed": {"grid": {"cols": 12, "rows": 12},
+                                                       "boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]}}}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
+    env.update(TTYWALL_ADMIN_PASSWORD=PW, TTYWALL_HTTP_LISTEN=f"127.0.0.1:{port}", TTYWALL_HTTPS_LISTEN="",
+               TTYWALL_NO_DROP="1", PYTHONPATH=str(ROOT / "src"))
+    log = open(tmp / "server.log", "wb")
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; from ttywall import app; sys.exit(app.main())",
+                             "--config", str(cfg), "--data-dir", str(tmp / "data")], cwd=ROOT, env=env, stdout=log,
+                            stderr=subprocess.STDOUT)
+    url = f"http://127.0.0.1:{port}/"
+    for _ in range(200):
+        try:
+            urllib.request.urlopen(url + "livez", timeout=1).read()
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        proc.kill()
+        pytest.fail("server did not start")
+    yield url
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def open_editor(br, base, size, page_id):
+    ctx = br.new_context(viewport=size)
+    pg = ctx.new_page()
+    pg.errors = []
+    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    pg.on("console", lambda m: m.type == "error" and pg.errors.append(m.text))
+    pg.goto(base + "login")
+    pg.fill("#username", "admin"); pg.fill("#password", PW)
+    pg.keyboard.press("Enter")
+    pg.wait_for_url(lambda u: not u.endswith("/login"))
+    pg.goto(base + "dashboards")
+    pg.click("#page-new")
+    pg.wait_for_selector(".modal.modal-editor #page-form")
+    pg.fill("#page-id", page_id)
+    pg.wait_for_selector("#preview span")
+    pg.wait_for_function("() => document.querySelector('#pe-stage').style.width")
+    return ctx, pg
+
+
+def no_scrollbars(pg):
+    return pg.evaluate("""() => {
+      const f = document.querySelector('#pe-fit'), s = document.querySelector('#pe-stage').getBoundingClientRect(),
+            r = f.getBoundingClientRect();
+      return {fitX: f.scrollWidth <= f.clientWidth, fitY: f.scrollHeight <= f.clientHeight,
+              inside: s.left >= r.left - 1 && s.right <= r.right + 1 && s.top >= r.top - 1 && s.bottom <= r.bottom + 1,
+              page: document.documentElement.scrollWidth <= window.innerWidth + 1};
+    }""")
+
+
+def cell_px(pg):
+    return pg.evaluate("""() => { const r = document.querySelector('#pe-stage').getBoundingClientRect();
+      return [r.width / (+document.querySelector('#page-cols').value),
+              r.height * (65 / 67) / (+document.querySelector('#page-rows').value)]; }""")
+
+
+def centre(pg, i):
+    b = pg.locator("#pe-overlay .pe-b").nth(i).bounding_box()
+    return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, b
+
+
+def test_editor_desktop(base):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, DESKTOP, "wall")
+            # the editor is the shared modal, a big one; the preview fits it without scroll bars
+            assert pg.get_attribute(".modal", "role") == "dialog"
+            assert all(no_scrollbars(pg).values()), no_scrollbars(pg)
+            assert pg.evaluate("(() => { const b = document.querySelector('.modal-body'); return b.scrollHeight <= b.clientHeight + 1; })()")
+            assert pg.evaluate(UNLABELLED) == []
+            stage = pg.locator("#pe-stage").bounding_box()
+            assert stage["width"] > 600  # the preview uses the room: not the old 11 px text
+            # the whole grid is one box, "problems": shrink it with the keyboard (Alt+arrows resize, Shift = 5 cells)
+            pg.locator("#pe-overlay .pe-b").first.focus()
+            pg.keyboard.press("Alt+Shift+ArrowLeft")
+            assert pg.evaluate(BOXES) == [[0, 0, 7, 12]]
+            pg.keyboard.press("Shift+ArrowRight")  # Shift = 5 cells (the wall is exactly 5 away)
+            assert pg.evaluate(BOXES) == [[5, 0, 7, 12]]
+            pg.keyboard.press("Shift+ArrowRight")  # at the wall: refused, said so, nothing changes
+            assert pg.evaluate(BOXES) == [[5, 0, 7, 12]] and "cannot" in pg.inner_text("#pe-status")
+            pg.keyboard.press("Shift+ArrowLeft")
+            pg.keyboard.press("ArrowRight")
+            assert pg.evaluate(BOXES) == [[1, 0, 7, 12]]
+            pg.keyboard.press("ArrowLeft")
+            assert pg.evaluate(BOXES) == [[0, 0, 7, 12]] and "moved" in pg.inner_text("#pe-status")
+            # Add box: the first free space, a sensible size
+            pg.select_option("#pe-newwidget", "clk.clock")
+            pg.click("#box-add")
+            pg.wait_for_function("() => document.querySelectorAll('#pe-overlay .pe-b').length == 2")
+            boxes = pg.evaluate(BOXES)
+            assert boxes[1][0] == 7 and boxes[1][1] == 0 and boxes[1][2] >= 2 and boxes[1][3] >= 1, boxes
+            shot(pg, "page-editor-desktop")
+            # drag the clock box down by three cells (snaps to the grid)
+            cw, ch = cell_px(pg)
+            x, y, _ = centre(pg, 1)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 1.6, steps=4); pg.mouse.move(x, y + ch * 3.1, steps=4)
+            pg.mouse.up()
+            moved = pg.evaluate(BOXES)[1]
+            assert moved[1] == 3 and moved[0] == 7, moved
+            # drag it left over the problems box: refused (no overlap), it stays at the neighbour's edge
+            x, y, _ = centre(pg, 1)
+            pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x - cw * 4, y, steps=6); pg.mouse.up()
+            assert pg.evaluate(BOXES)[1][0] == 7
+            assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
+            # resize by dragging the south-east corner one cell wider and one taller
+            _, _, b = centre(pg, 1)
+            sx, sy = b["x"] + b["width"] - 3, b["y"] + b["height"] - 3
+            before = pg.evaluate(BOXES)[1]
+            pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + cw * 0.9, sy + ch * 0.9, steps=5); pg.mouse.up()
+            after = pg.evaluate(BOXES)[1]
+            assert after[2] == before[2] + 1 and after[3] == before[3] + 1, (before, after)
+            # the server renders the preview of what is on the screen
+            pg.wait_for_function("() => document.querySelector('#prev-info').textContent.includes('240x67')")
+            # undo, then auto-arrange fills the whole grid without overlap
+            pg.click("#pe-undo")
+            assert pg.evaluate(BOXES)[1] == before
+            pg.click("#pe-arrange")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('arranged')")
+            arranged = pg.evaluate(BOXES)
+            assert sum(w * h for _, _, w, h in arranged) == 144
+            for i, a in enumerate(arranged):
+                for b in arranged[i + 1:]:
+                    assert not (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+            # a box removed leaves a gap; Fill gaps grows the neighbour into it, Auto-arrange lays out anew
+            pg.select_option("#pe-pick", "1")
+            pg.click("#pe-remove")
+            pg.click("#pe-fill")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('grown')")
+            assert pg.evaluate(BOXES) == [[0, 0, 12, 12]]
+            pg.click("#pe-undo")
+            assert sum(w * h for _, _, w, h in pg.evaluate(BOXES)) < 144
+            pg.click("#pe-arrange")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('arranged')")
+            assert pg.evaluate(BOXES) == [[0, 0, 12, 12]]
+            # an overlap typed in Advanced is shown in red and the server refuses to save it
+            pg.click("#pe-undo"); pg.click("#pe-undo")  # back to two boxes
+            pg.click("#pe-adv summary")
+            pg.fill("#page-boxes tbody tr >> nth=1 >> input[aria-label=x]", "0")
+            pg.fill("#page-boxes tbody tr >> nth=1 >> input[aria-label=y]", "0")
+            assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "yes"
+            assert pg.locator("#pe-overlay .pe-b.bad").count() == 2
+            pg.click("#page-form button[type=submit]")
+            pg.wait_for_function("() => document.querySelector('#form-error').textContent.includes('overlaps')")
+            # fixed, it saves; the modal closes and the list shows the page with its two boxes
+            pg.click("#pe-arrange")
+            pg.wait_for_function("() => document.querySelector('#pe-overlay').dataset.bad == 'no'")
+            pg.click("#page-form button[type=submit]")
+            pg.wait_for_selector("#pages tbody tr:has-text('wall')")
+            assert pg.locator("#pages tbody tr", has_text="wall").inner_text().split("\t")[2].strip() == "2"
+            # editing it again: the layout comes back as saved
+            pg.locator("#pages tbody tr", has_text="wall").locator("button:has-text('Edit')").click()
+            pg.wait_for_selector("#pe-overlay .pe-b >> nth=1")
+            assert pg.evaluate(BOXES) == arranged or len(pg.evaluate(BOXES)) == 2
+            assert all(no_scrollbars(pg).values())
+            assert [e for e in pg.errors if "422" not in e] == [], pg.errors  # the one 422 is the refused overlap
+            ctx.close()
+        finally:
+            br.close()
+
+
+def test_editor_phone(base):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, PHONE, "phone")
+            ns = no_scrollbars(pg)
+            assert ns["fitX"] and ns["fitY"] and ns["inside"] and ns["page"], ns
+            assert pg.evaluate(UNLABELLED) == []
+            shot(pg, "page-editor-phone")
+            # keyboard arrows on the selected box
+            pg.locator("#pe-overlay .pe-b").first.focus()
+            pg.keyboard.press("Alt+Shift+ArrowUp")
+            assert pg.evaluate(BOXES) == [[0, 0, 12, 7]]
+            pg.keyboard.press("ArrowDown")
+            assert pg.evaluate(BOXES) == [[0, 1, 12, 7]]
+            pg.keyboard.press("Shift+ArrowDown")  # biggest step that fits: 4 cells to the bottom edge
+            assert pg.evaluate(BOXES) == [[0, 5, 12, 7]] or pg.evaluate(BOXES)[0][1] + 7 == 12
+            # the on-screen buttons do the same
+            pg.click("#pe-up")
+            y = pg.evaluate(BOXES)[0][1]
+            assert y == 4
+            pg.click("#pe-shorter")
+            assert pg.evaluate(BOXES)[0][3] == 6
+            pg.click("#pe-wider")  # already full width: refused, said so
+            assert "cannot" in pg.inner_text("#pe-status")
+            pg.click("#pe-arrange")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('arranged')")
+            assert pg.evaluate(BOXES) == [[0, 0, 12, 12]]
+            ns = no_scrollbars(pg)
+            assert ns["page"] and ns["fitX"] and ns["fitY"], ns
+            # a page the bootstrap file manages: nothing to edit, but the preview size and theme still change
+            pg.goto(base + "dashboards")
+            pg.locator("#pages tbody tr", has_text="fixed").locator("button:has-text('View')").click()
+            pg.wait_for_selector("#preview span")
+            assert pg.is_disabled("#pe-up") and pg.is_disabled("#page-cols") and not pg.is_disabled("#prev-size")
+            pg.select_option("#prev-size", "160x45")
+            pg.wait_for_function("() => document.querySelector('#prev-info').textContent.includes('160x45')")
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

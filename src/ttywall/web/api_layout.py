@@ -17,6 +17,7 @@ from typing import Any
 from aiohttp import web
 
 from ttywall.config import ConfigError
+from ttywall.core import pagelayout as PL
 from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
 from ttywall.render import themes as T
 from ttywall.render.cells import Grid
@@ -52,6 +53,10 @@ def _put(kind: str):
         cur = ctx.settings.get_object(kind, oid)
         guard_locked(f"{label} {oid!r}", cur.origin if cur else None)
         doc = await read_json(request)
+        if kind == "pages" and isinstance(doc, dict):
+            bad = PL.problems(doc, limit=True)
+            if bad:
+                raise ApiError(422, "invalid", "; ".join(bad)[:400])
         if kind == "themes" and isinstance(doc, dict):
             try:  # stored the same way however it was typed (#AABBCC, aabbcc)
                 doc = {**doc, "palette": list(T.normalise_palette(doc.get("palette")))}
@@ -121,7 +126,8 @@ async def themes_list(request: web.Request) -> web.Response:
 
 def widget_docs(ctx) -> list[dict[str, Any]]:
     """Every ``<source>.<widget>`` the configured sources provide, plus the built-in ``problems``."""
-    out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)"}]
+    out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)",
+                                  **PL.size_chars("problems")}]
     reg = ctx.plugin_registry
     for p in ctx.config_getter().plugins:
         cls = None
@@ -130,7 +136,7 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
         except KeyError:
             cls = None
         for w in sorted(getattr(cls, "widgets", {}) or {}):
-            out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}"})
+            out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}", **PL.size_chars(w)})
     return out
 
 
@@ -230,7 +236,33 @@ async def preview(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     body = await read_json(request)
     cols, rows = _size(body, ctx)
-    return web.json_response(render_preview(ctx, _page_arg(ctx, body), cols, rows, _theme_arg(ctx, body)))
+    page = _page_arg(ctx, body)
+    out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
+    out["layout_problems"] = PL.problems(page)  # a preview still draws an overlapping page; saving refuses it
+    out["area"] = [0, 1, cols, max(0, rows - 2)]  # the cells the page's grid is spread over (x, y, w, h)
+    return web.json_response(out)
+
+
+@require("admin")
+async def layout_op(request: web.Request) -> web.Response:
+    """``{"op": "add", "page": {...}, "widget": "problems"}`` -> ``{"box": {widget, at}}``: the first free space.
+    ``{"op": "arrange" | "fill", "page": {...}}`` -> ``{"at": [[x, y, w, h], ...]}`` for every box, in order
+    (``arrange`` lays all boxes out anew, ``fill`` grows them into the free cells next to them)."""
+    body = await read_json(request)
+    doc, op = body.get("page"), body.get("op")
+    if not isinstance(doc, dict) or op not in ("add", "arrange", "fill"):
+        raise ApiError(400, "bad_request", 'send {"op": "add" | "arrange" | "fill", "page": {...}, "widget": "..."}')
+    if isinstance(doc.get("boxes"), list) and len(doc["boxes"]) > PL.MAX_BOXES:
+        raise ApiError(422, "invalid", f"boxes: at most {PL.MAX_BOXES}")
+    try:
+        if op == "add":
+            widget = body.get("widget")
+            if not isinstance(widget, str) or not widget or len(widget) > 80:
+                raise PL.LayoutError("widget: the name of a widget")
+            return web.json_response({"box": {"widget": widget, "at": PL.first_free(doc, widget)}})
+        return web.json_response({"at": PL.arrange(doc) if op == "arrange" else PL.fill_gaps(doc)})
+    except PL.LayoutError as e:
+        raise ApiError(422, "invalid", str(e)) from None
 
 
 @require("admin")
@@ -314,4 +346,5 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_get(prefix + "/schedules/status", schedules_status)
     r.add_get(prefix + "/widgets", widgets_list)
     r.add_post(prefix + "/pages/preview", preview)
+    r.add_post(prefix + "/pages/layout", layout_op)
     r.add_post(prefix + "/themes/preview", theme_preview)

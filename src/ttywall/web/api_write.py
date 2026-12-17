@@ -754,6 +754,21 @@ def _import_refs_unchanged(ctx, data: dict[str, Any]) -> None:
                          SECTION_LEGIT.get(sec, set()))
 
 
+def _import_layouts_valid(ctx, data: dict[str, Any]) -> None:
+    """Pages imported through the web interface follow the page editor's layout rules (issue #15: inside the grid, no
+    overlap); pages the bootstrap file manages are skipped by the import and are not checked here."""
+    from ttywall.core import pagelayout as PL
+
+    pages = data.get("pages")
+    for name, doc in pages.items() if isinstance(pages, dict) else []:
+        row = ctx.settings.get_object("pages", str(name))
+        if not isinstance(doc, dict) or (row is not None and row.origin == "file"):
+            continue
+        bad = PL.problems(doc, limit=True)
+        if bad:
+            raise ApiError(422, "invalid", f"pages.{name}: " + "; ".join(bad)[:400])
+
+
 def _truthy(v: Any) -> bool:
     return v is True or (isinstance(v, str) and v.lower() in ("1", "true", "yes", "on"))
 
@@ -794,6 +809,7 @@ async def config_import(request: web.Request) -> web.Response:
         _check_timezone(gen["timezone"])
     reentry = _strip_placeholders(ctx, data)
     _import_refs_unchanged(ctx, data)
+    _import_layouts_valid(ctx, data)
     p = request[PRINCIPAL]
     try:
         rep = await asyncio.to_thread(lambda: ctx.settings.import_document(

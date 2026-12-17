@@ -7,6 +7,13 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Page editor (#15): the preview scales to the window without scroll bars; select a box and drag it (move, resize
+  from edges and corners, snapping to cells) or use the arrow keys (Shift = 5 cells, Alt + arrows resize) and
+  on-screen buttons; Add box puts a widget in the first free space at a default size; Auto-arrange fills the page
+  respecting widget minimum sizes; Fill gaps grows the boxes into free space (e.g. after removing one); Undo;
+  overlaps are prevented while editing, shown in red, and refused by the server (`PUT /pages/{id}` and the YAML
+  import answer 422, at most 100 boxes per page; new `POST /pages/layout`); x/y/width/height moved under Advanced.
+  Preview size and theme can be changed on a page the configuration file manages.
 - Kubernetes source: paste a kubeconfig in the source form (write-only multi-line secret `kubeconfig_data`),
   choose the context from a drop-down filled from the pasted file, token or client-certificate authentication,
   validation when saving and in Test. In-cluster stays the default. (#3)
@@ -18,6 +25,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   (Kubernetes `token` vs a pasted kubeconfig).
 
 ### Changed
+- Pages open in the shared modal like dashboards do (#6): a large dialog with the controls next to the preview,
+  a full-screen sheet on phones. A new dashboard's "Add page" list starts on the first page instead of empty.
 - Web interface: one shared modal component (`static/modal.js`, issue #5) for add, edit and confirm. Sources,
   Displays (assign, rename), Dashboards, Themes, Schedules, Users and Alerts rules edit in a dialog (focus trap, Esc,
   focus returns to the opener, `aria-modal`, full-screen sheet on phones, "Discard changes?" when a changed form is

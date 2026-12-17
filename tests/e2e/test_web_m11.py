@@ -130,7 +130,7 @@ def _run(br, server) -> None:
     pg.click("#page-new")
     pg.wait_for_selector("#page-box:not([hidden])")
     pg.fill("#page-id", "second"); pg.fill("#page-title-in", "Second page")
-    pg.fill("#page-boxes tbody tr >> nth=0 >> input[aria-label=\"box title\"]", "EVERYTHING")
+    pg.fill("#pe-title", "EVERYTHING")
     pg.click("#prev-go")
     pg.wait_for_selector("#preview:has-text('EVERYTHING')")
     assert "EVERYTHING" in pg.inner_text("#preview") and "\x1b" not in pg.inner_text("#preview")
@@ -140,7 +140,6 @@ def _run(br, server) -> None:
         lines = pg.inner_text("#preview").rstrip("\n").split("\n")
         assert len(lines) == int(size.split("x")[1]) and "EVERYTHING" in "\n".join(lines)
     shot(pg, "page-editor")
-    pg.click("#box-add")  # a second box, overlapping: the server says so in the preview line, nothing is saved
     pg.click("#page-form button[type=submit]")
     pg.wait_for_selector("#pages tbody tr:has-text('second'), #form-error:not(:empty)")
     assert pg.inner_text("#form-error") == "", pg.inner_text("#form-error")
@@ -154,6 +153,9 @@ def _run(br, server) -> None:
     main_row.locator("button:has-text('View')").click()
     pg.wait_for_selector("#page-box:not([hidden])")
     assert pg.is_disabled("#page-form button[type=submit]") and pg.is_disabled("#page-title-in")
+    assert pg.is_disabled("#box-add") and pg.is_disabled("#pe-arrange")
+    pg.click("#page-cancel")
+    pg.wait_for_selector(".modal", state="detached")
 
     # ---- a dashboard from those pages ---------------------------------------------------------------------------
     pg.click("#dash-new")

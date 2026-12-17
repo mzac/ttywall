@@ -10,6 +10,7 @@ import yaml
 
 from tests.web.conftest import PRESET, build_env
 from ttywall.app import apply_config
+from ttywall.core import pagelayout as PL
 from ttywall.control.controller import StoreController
 from ttywall.core.schedules import ScheduleEngine
 
@@ -137,6 +138,47 @@ async def test_previews_are_rendered_by_the_server_at_any_size(wenv):
                 {"page": {"boxes": [{"widget": "problems", "at": [0, 0, 99, 1]}]}}, {"page": "nope"}, {"cols": 80, "rows": 24},
                 {"page": PAGE, "theme": 5}, {"page": PAGE, "display": "ghost"}):
         assert (await call(e, "post", "pages/preview", bad))[0] in (400, 404, 422), bad
+
+
+async def test_page_layout_is_validated_and_the_server_places_boxes(wenv):
+    e = wenv
+    two = {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "problems", "at": [0, 0, 8, 12]}]}
+    # overlapping boxes are refused on save, with the reason; touching boxes are fine
+    over = {**two, "boxes": two["boxes"] + [{"widget": "problems", "at": [7, 0, 5, 12]}]}
+    st, d = await call(e, "put", "pages/over", over)
+    assert st == 422 and "overlaps" in d["error"]["message"] and e.settings.get_object("pages", "over") is None
+    over["boxes"][1]["at"] = [8, 0, 4, 12]
+    assert (await call(e, "put", "pages/over", over))[0] == 201
+    # a preview still draws an overlapping page and lists what is wrong
+    over["boxes"][1]["at"] = [7, 0, 5, 12]
+    st, d = await call(e, "post", "pages/preview", {"page": over, "cols": 80, "rows": 24})
+    assert st == 200 and d["area"] == [0, 1, 80, 22] and "overlaps" in d["layout_problems"][0]
+    # add: the first free space; a full page has none
+    st, d = await call(e, "post", "pages/layout", {"op": "add", "page": two, "widget": "x.clock"})
+    assert st == 200 and d["box"]["widget"] == "x.clock" and d["box"]["at"][:2] == [8, 0]
+    full = {**two, "boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]}
+    st, d = await call(e, "post", "pages/layout", {"op": "add", "page": full, "widget": "x.clock"})
+    assert st == 422 and "no free space" in d["error"]["message"]
+    # arrange: one new position per box, in order, filling the grid
+    st, d = await call(e, "post", "pages/layout", {"op": "arrange", "page": over})
+    assert st == 200 and len(d["at"]) == 2 and sum(w * h for _, _, w, h in d["at"]) == 144
+    assert (await call(e, "post", "pages/layout", {"op": "nope", "page": over}))[0] == 400
+    assert (await call(e, "post", "pages/layout", {"op": "add", "page": over, "widget": 5}))[0] == 422
+    assert (await call(e, "post", "pages/layout", {"op": "arrange", "page": {"grid": {"cols": 0, "rows": 1}}}))[0] == 422
+    # fill: the boxes grow into free cells next to them (the gap a removed box left), never overlapping
+    gap = {**two, "boxes": [{"widget": "problems", "at": [0, 0, 6, 12]}, {"widget": "x.clock", "at": [9, 0, 3, 12]}]}
+    st, d = await call(e, "post", "pages/layout", {"op": "fill", "page": gap})
+    assert st == 200 and d["at"][0][0] == 0 and d["at"][1][0] + d["at"][1][2] == 12
+    assert d["at"][0][2] + d["at"][1][2] == 12
+    many = {**two, "boxes": [{"widget": "x.clock", "at": [0, 0, 1, 1]}] * (PL.MAX_BOXES + 1)}
+    assert (await call(e, "post", "pages/layout", {"op": "arrange", "page": many}))[0] == 422
+    # an import through the web interface follows the same rules
+    r = await e.client.post("/api/v1/config/import", json={"yaml": yaml.safe_dump({"pages": {"imp": over}})}, headers=e.hdr())
+    assert r.status == 422 and "overlaps" in (await r.json())["error"]["message"]
+    assert e.settings.get_object("pages", "imp") is None
+    # the widget list carries the sizes the editor works with
+    st, d = await call(e, "get", "widgets")
+    assert st == 200 and d["widgets"][0]["min"] and d["widgets"][0]["default"]
 
 
 async def test_themes_builtin_custom_preview_and_validation(wenv):
