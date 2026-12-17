@@ -12,8 +12,9 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   The MQTT tab shows the last connection error and refreshes the state after a save.
 - The bootstrap file is reloaded when it changes on disk (#73), like SIGHUP: polled every few seconds (inode, mtime, size: a Kubernetes ConfigMap swap counts), debounced; an invalid
   file keeps the old configuration and is logged once.
-- `clock` widget draws big block-character digits sized to its box (#90): options `size` (auto|small|large),
-  `seconds`, `date`; the new `render/bignum.py` (`big_number`, `fit_scale`) is reusable, and the `selftest` summary
+- `clock` widget (also registered as `clock.big`) draws big block-character digits sized to its box (#90): options
+  `size` (auto|small|large), `seconds`, `date`; the new `render/bignum.py` (`big_number`, `big_size`, `fit_scale`,
+  exported by `ttywall.plugin_api`, plugin API 1.1) is reusable, and the `selftest` summary
   shows its problem count with it when the box has spare rows. The stock `linux` profile uses only `█`; `linux-blocks`
   and `xterm` also use half blocks (`GlyphSet.half_blocks`). docs/architecture.md 17.4 notes that the console cannot
   mix font sizes.

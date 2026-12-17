@@ -22,12 +22,12 @@ Nothing. The plugin only publishes time facts.
 
 ## Widgets
 
-Widget `clock`: big block-character digits sized to the box (`render/bignum.py`), then the date and zone lines when
+Widgets `clock` and `big` (the same widget; `clock.big` is the name in the design): big block-character digits sized to the box (`render/bignum.py`), then the date and zone lines when
 there is room; plain text when the box is too small for even the smallest digits. Options:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `size` | `auto` | `auto`: the largest digits that fit, dropping the seconds when that makes them at least twice as big; `large`: the largest that fit, seconds kept; `small`: the smallest digits (3 rows on `linux-blocks`/`xterm`, 5 on the stock console) |
+| `size` | `auto` | `auto`: the largest digits that fit, dropping the seconds (unless `seconds` is set explicitly) when that makes them at least twice as big or lets big digits fit at all; `large`: the largest that fit, seconds kept; `small`: the smallest digits (3 rows on `linux-blocks`/`xterm`, 5 on the stock console) |
 | `seconds` | true | show `HH:MM:SS` instead of `HH:MM` |
 | `date` | true | weekday + date and zone lines under the digits (as many as fit) |
 

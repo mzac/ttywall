@@ -433,9 +433,10 @@ therefore small, explicit and versioned. Everything a plugin may import is re-ex
 
 ```python
 from ttywall.plugin_api import (                # the whole public surface
-    API_VERSION,                                # (1, 0): major, minor
+    API_VERSION,                                # (1, 1): major, minor
     Plugin, Context, Snapshot, Item, Severity, AuthError,
     SourceView, Canvas, TermProfile, Column,    # for widgets
+    big_number, big_size, fit_scale,            # big block digits (1.1)
 )
 
 class IcingaPlugin(Plugin):
@@ -2116,7 +2117,7 @@ The current time is always on screen, in a place the user chooses (owner require
 | Clock position in the header | `left`, `center`, `right` (default), or `off` when a clock box is on the page |
 | Clock content | time with or without seconds, 24 h or 12 h, date (`Thu 2026-12-17`, ISO, or off), time zone label |
 | Activity indicator | on (default) / off; next to the clock |
-| Big clock box | widget `clock.big`: large digits drawn with block characters (`█ ▀ ▄`), sized to the box (3x5, 5x7 or larger cells per digit), optional seconds, date line and time-zone label; several boxes may show different time zones (world clocks) |
+| Big clock box | widget `clock.big` (the same widget as `clock.clock`, whose digits also grow with the box): large digits drawn with block characters (`█ ▀ ▄`), sized to the box (3x5, 5x7 or larger cells per digit), optional seconds, date line and time-zone label; several boxes may show different time zones (world clocks) |
 
 The **activity indicator** is a small spinner that advances on every render the server sends (at least once a
 second while the header shows seconds or the spinner is on). It proves the whole path server -> network ->

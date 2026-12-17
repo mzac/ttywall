@@ -247,5 +247,49 @@ def test_golden_clock_and_summary():
     from tests.plugins.harness import check_golden
     check_golden("clock_clock", ClockPlugin.widgets["clock"]({"seconds": False}), view(facts=clock_facts(1_800_000_000.0)))
     check_golden("clock_clock_seconds", ClockPlugin.widgets["clock"]({}), view(facts=clock_facts(1_800_000_000.0)))
+    check_golden("clock_big", ClockPlugin.widgets["big"]({"seconds": True}), view(facts=clock_facts(1_800_000_000.0)))
     snap = scenario_at(SCN, 12).snapshot
     check_golden("selftest_summary", SelfTestPlugin.widgets["summary"]({}), view(snap.items, snap.facts))
+
+
+def test_clock_glyphs_every_profile_and_size():
+    """The stock console font has no half blocks: at every size the linux profile draws only full blocks."""
+    from ttywall.render.term import LINUX_BLOCKS
+    v = view(facts=clock_facts(1_800_000_000.0))
+    for w, h in ((40, 8), (80, 24), (160, 45), (240, 67)):
+        for prof in (LINUX, LINUX_BLOCKS, XTERM):
+            for opts in ({}, {"seconds": True}, {"size": "small"}, {"size": "large", "date": False}):
+                c, g = canvas(w, h, prof)
+                ClockPlugin.widgets["clock"](opts).render(v, c, prof)
+                t = "\n".join(g.text_lines())
+                if w >= 80 or prof.glyphs.half_blocks:  # 40x8 stock console: HH:MM:SS falls back to text
+                    assert "█" in t, (w, h, prof.name, opts)
+                if not prof.glyphs.half_blocks:
+                    assert not set(t) & {"▀", "▄", "▌", "▐", "▓"}, (w, h, prof.name, opts)
+
+
+def test_clock_auto_seconds():
+    from ttywall.render.term import LINUX_BLOCKS
+    v = view(facts=clock_facts(1_800_000_000.0))  # 08:00:00 UTC
+    # 40x8 stock console: HH:MM:SS does not fit as big digits, HH:MM does -> auto drops the (default) seconds
+    c, g = canvas(40, 8, LINUX)
+    ClockPlugin.widgets["clock"]({}).render(v, c, LINUX)
+    t = "\n".join(g.text_lines())
+    assert "█" in t and "08:00" not in t
+    # an explicit seconds: true is kept: plain text there
+    c, g = canvas(40, 8, LINUX)
+    ClockPlugin.widgets["clock"]({"seconds": True}).render(v, c, LINUX)
+    assert "08:00:00" in "\n".join(g.text_lines())
+    # explicit seconds on linux-blocks: six digits drawn (big digits wide enough for HH:MM:SS)
+    c, g = canvas(40, 8, LINUX_BLOCKS)
+    ClockPlugin.widgets["clock"]({"seconds": True}).render(v, c, LINUX_BLOCKS)
+    widest = max(len(ln.rstrip()) - (len(ln) - len(ln.lstrip())) for ln in g.text_lines() if "█" in ln or "▀" in ln)
+    assert widest == 27  # 6 digits x 3 + 2 colons + 7 gaps, scale 1
+
+
+def test_big_number_untrusted_text_is_blank():
+    from ttywall.render.bignum import big_number
+    c, g = canvas(30, 5)
+    big_number(c, 0, 0, "\x1b[2J9", 15, 1)
+    t = "\n".join(g.text_lines())
+    assert "\x1b" not in t and "[" not in t and "█" in t

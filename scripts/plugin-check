@@ -198,6 +198,10 @@ def gen_names() -> str:
             continue
         doc = inspect.getdoc(o) or ""
         text = NAME_NOTES.get(n) or ("" if doc.startswith(f"{n}(") else _first_sentence(doc))
+        if inspect.isfunction(o):
+            sig = str(inspect.signature(o)).replace("'", "")
+            rows.append(f"| `{n}` | function | `{n}{sig}`: {text} |")
+            continue
         rows.append(f"| `{n}` | class | {text} |")
     return f"`API_VERSION = {api.API_VERSION!r}`. The public surface is exactly `ttywall.plugin_api.__all__`:\n\n" + "\n".join(rows)
 

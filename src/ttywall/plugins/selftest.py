@@ -23,9 +23,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.config import parse_duration
-from ttywall.render.bignum import big_number, fit_scale
 from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
-                                SourceView, TermProfile)
+                                SourceView, TermProfile, big_number, fit_scale)
 
 # private colour table (ANSI order); shared names live in render/widgets.py
 _SEV_FG = {

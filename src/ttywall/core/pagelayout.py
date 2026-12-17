@@ -20,6 +20,7 @@ MAX_BOXES = 100  # boxes on one page written in the web interface (a 60x60 grid 
 _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "problems": ((32, 8), (100, 24)),
     "clock": ((16, 3), (30, 6)),
+    "big": ((16, 3), (60, 12)),  # clock.big
     "summary": ((28, 6), (50, 10)),
     "alerts": ((32, 8), (80, 16)),
 }

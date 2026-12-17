@@ -68,8 +68,9 @@ def fit_scale(text: str, w: int, h: int, glyphs: GlyphSet, max_scale: int = MAX_
 
 
 def big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 1, bg: int = 0) -> tuple[int, int]:
-    """Draw ``text`` (digits, ``: . -``, space) with its top-left cell at (x, y); returns its (width, height) in cells.
-    Clipped to the canvas. Use ``fit_scale`` to choose ``scale``."""
+    """Draw ``text`` as big block digits with its top-left cell at (x, y), returning its (width, height) in cells.
+    Draws ``0-9 : . -`` and space (other characters are blank), clipped to the canvas; ``fit_scale`` chooses
+    ``scale``."""
     scale = max(1, scale)
     px = _pixels(text)
     w, h = big_size(text, canvas.glyphs, scale)

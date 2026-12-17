@@ -132,13 +132,14 @@ async def test_cli_revoke_also_ends_the_stream(srv, term, tt):
     screen, tty, state = term
     client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
     try:
-        await until(lambda: client.connected, 15, "connected")
+        # keep reading the pty: a full pty buffer would block the client's tty writes (big clock digits are many bytes)
+        await until(lambda: screen.pump() is not None and client.connected, 15, "connected")
         from ttywall.settings import cli as c
 
         import io
 
         assert c.main(["--data-dir", str(srv.data), "display", "revoke", "desk-1"], io.StringIO()) == 0
-        await until(lambda: not client.connected, 6, "disconnected after a CLI revoke")
+        await until(lambda: screen.pump() is not None and not client.connected, 6, "disconnected after a CLI revoke")
     finally:
         await stop(client, task)
 

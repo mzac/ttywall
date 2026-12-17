@@ -13,11 +13,11 @@ import pytest
 import ttywall.plugin_api as api
 
 PUBLIC_NAMES = ["API_VERSION", "AuthError", "Canvas", "Column", "Context", "Item", "Plugin", "Severity",
-                "Snapshot", "SourceView", "TermProfile"]
+                "Snapshot", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 0)
+    assert api.API_VERSION == (1, 1)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)

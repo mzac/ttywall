@@ -7,8 +7,8 @@ from datetime import datetime
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ttywall.plugin_api import Canvas, Context, Plugin, Snapshot, SourceView, TermProfile
-from ttywall.render.bignum import MAX_SCALE, big_number, big_size, fit_scale
+from ttywall.plugin_api import (Canvas, Context, Plugin, Snapshot, SourceView, TermProfile, big_number, big_size,
+                                fit_scale)
 
 C_WHITE = 15
 C_GREY = 7
@@ -40,25 +40,27 @@ class ClockWidget:
     and zone lines when there is room) and ``size`` (``auto`` | ``small`` | ``large``, default auto).
 
     ``auto`` draws big block digits (``render.bignum``) at the largest size that fits the box, dropping the seconds
-    when that makes them at least twice as big, and plain text when even the smallest big digits do not fit.
+    (unless ``seconds`` is set explicitly) when that makes them at least twice as big or makes big digits fit at all,
+    and plain text when even the smallest big digits do not fit.
     ``large`` is the same without dropping the seconds, ``small`` always uses the smallest big digits.
     The console cannot mix font sizes (docs/architecture.md 17.4); this is block-character art."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.seconds = bool(o.get("seconds", True))
+        self.seconds_set = "seconds" in o  # an explicit ``seconds: true`` is never dropped by ``size: auto``
         self.date = bool(o.get("date", True))
         size = str(o.get("size", "auto"))
         self.size = size if size in ("auto", "small", "large") else "auto"
 
     def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile) -> tuple[str, int]:
         g = caps.glyphs
-        cap = 1 if self.size == "small" else MAX_SCALE
+        cap = 1 if self.size == "small" else 32
         t = t_full if self.seconds else t_hm
         k = fit_scale(t, canvas.w, canvas.h, g, cap)
-        if self.size == "auto" and self.seconds:
+        if self.size == "auto" and self.seconds and not self.seconds_set:
             k2 = fit_scale(t_hm, canvas.w, canvas.h, g, cap)
-            if k < 2 <= k2:
+            if k2 >= max(1, 2 * k):  # twice as big, or big digits instead of plain text
                 t, k = t_hm, k2
         return t, k
 
@@ -106,7 +108,7 @@ class ClockPlugin(Plugin):
                          "default": "UTC", "description": "IANA name, e.g. Europe/Berlin"},
         },
     }
-    widgets = {"clock": ClockWidget}
+    widgets = {"clock": ClockWidget, "big": ClockWidget}  # ``clock.big`` (design 17.7) is the same widget
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
