@@ -31,3 +31,47 @@ def test_box_tag_counts_only_the_items_the_widget_shows():
             raise RuntimeError("bug")
 
     assert _shown_problems(Broken(), None, probs) == probs  # a widget bug never hides a problem
+
+
+def test_rendered_box_tag_follows_shown_items():
+    """End to end through render_page: the box showing only a fine entity is not tagged with another entity's
+    warning, the box without shown_items still carries the whole source's state."""
+    from tests.conftest import FakeClock
+    from ttywall.core.state import Item, Snapshot, Store
+    from ttywall.render.info import HeaderInfo
+    from ttywall.render.layout import render_page
+    from ttywall.render.term import LINUX_BLOCKS
+
+    class Picks:
+        def __init__(self, options):
+            self.keys = set((options or {}).get("keys") or ())
+
+        def shown_items(self, view):
+            return {k for k in self.keys}
+
+        def render(self, view, canvas, caps):
+            canvas.text(0, 0, "x")
+
+    class Whole:
+        def __init__(self, options):
+            pass
+
+        def render(self, view, canvas, caps):
+            canvas.text(0, 0, "y")
+
+    clock = FakeClock(T0)
+    s = Store(clock=clock)
+    s.pages = {"p": {"grid": {"cols": 2, "rows": 1}, "boxes": [
+        {"widget": "ha.picks", "at": [0, 0, 1, 1], "title": "FINE", "options": {"keys": ["entity/sensor.a"]}},
+        {"widget": "ha.whole", "at": [1, 0, 1, 1], "title": "ALL"}]}}
+    s.register_source("ha", 30, widgets={"picks": Picks, "whole": Whole})
+    s.publish("ha", Snapshot(items=(Item("entity/sensor.a", "A", Severity.OK),
+                                    Item("entity/sensor.b", "B", Severity.WARN, "too warm"))))
+    s.tick()
+    info = HeaderInfo(display_id="d", page_name="p", page_index=0, page_count=1, now=T0, timezone="UTC",
+                      connected_since=T0)
+    g = render_page(s, "p", 80, 10, LINUX_BLOCKS, 0, info)
+    top = g.text_lines()[1]
+    left, right = top[:40], top[40:]
+    assert "FINE" in left and "warn" not in left
+    assert "ALL" in right and "1 warn" in right

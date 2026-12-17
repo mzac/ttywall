@@ -104,6 +104,21 @@ def test_tiles_fill_the_box_and_draw_big_values():
     assert "21.4 °C" in big  # too small for big digits: the text form
 
 
+def test_tiles_pick_the_grid_with_the_biggest_tiles_and_one_digit_size():
+    """192x54 (a Pi with a 10x20 font), nine tiles: 3 x 3 big tiles, not 8 narrow columns with the bottom empty;
+    every tile's digits have the same height."""
+    f = {}
+    for i in range(9):
+        num(f, f"sensor.m{i}", f"Load{i} metric", [3.4, 101.5, 7, 12.25, 0, 55, 9.9, 18, 1][i], unit="W")
+    out = render(W["tiles"]({}), sview(f), 192, 54, LINUX_BLOCKS).split("--- fg")[0].splitlines()
+    heads = [(y, ln.count("metric")) for y, ln in enumerate(out) if "metric" in ln]
+    assert [n for _, n in heads] == [3, 3, 3]  # three rows of three tiles
+    assert heads[-1][0] >= 30  # the rows spread over the box
+    first = [ln for ln in out[1:heads[1][0]] if "█" in ln or "▀" in ln or "▄" in ln]
+    second = [ln for ln in out[heads[1][0] + 1:heads[2][0]] if "█" in ln or "▀" in ln or "▄" in ln]
+    assert len(first) >= 8 and len(first) == len(second)  # big, and the same size in every row
+
+
 # ---- 7. sparklines ---------------------------------------------------------------------------------------------------
 
 

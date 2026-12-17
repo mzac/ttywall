@@ -360,42 +360,74 @@ def shorten_labels(names: Sequence[str]) -> list[str]:
     return out if k and len(set(out)) == len(out) else list(names)  # never leave two names the same
 
 
+def _tile_layout(n: int, w: int, h: int, min_w: int, max_h: int) -> tuple[int, int, int] | None:
+    """(columns, tile height, row stride) that fits all ``n`` tiles in ``w`` x ``h`` with the biggest tiles (a tile
+    is scored by the smaller of its width / 3 and its height: a value is about three times wider than tall), or
+    None when even 3-row tiles do not fit."""
+    best: tuple[float, int, int, int, int] | None = None
+    max_cols = max(1, min(n, w // max(1, min(min_w, w))))
+    for cols in range(1, max_cols + 1):
+        rows = -(-n // cols)
+        if rows * 4 - 1 > h:
+            continue
+        th = max(3, min(max_h, (h + 1) // rows - 1))
+        score = (min((w // cols) / 3, th), -(rows * cols - n), cols)
+        if best is None or score > best[:3]:
+            best = (*score, cols, th)  # type: ignore[assignment]
+    if best is None:
+        return None
+    cols, th = best[3], best[4]
+    rows = -(-n // cols)
+    return cols, th, max(th + 1, (h + 1) // rows)  # leftover height spreads the rows over the box
+
+
 def draw_tile_grid(canvas: Canvas, tiles: Sequence[KpiTile], *, min_w: int = 22, size: str = "auto",
-                   max_h: int = 10) -> None:
-    """KPI tiles filling the box: as many columns as fit ``min_w``, the width shared; rows grow to fill the height
-    (at most ``max_h``). A tile five rows tall or more draws its number in big digits (``size`` ``auto``/``big``;
-    ``small`` never does) with the label above and the history below. Tiles that do not fit become ``+N more``."""
+                   max_h: int = 16) -> None:
+    """KPI tiles filling the box: the number of columns (each at least ``min_w`` wide, the width shared) that gives
+    the biggest tiles; rows grow to fill the height (at most ``max_h``, the rest is spread between the rows). A tile
+    five rows tall or more (``size: big``: four) draws its number in big digits, one size for every tile, with the
+    label above and the history below; ``size: small`` never does. Tiles that do not fit become ``+N more``."""
     if canvas.w <= 0 or canvas.h <= 0 or not tiles:
         return
-    cols = max(1, canvas.w // max(1, min_w if canvas.w >= 2 * min_w else min(min_w, canvas.w)))
-    cols = min(cols, len(tiles))
-    tw = canvas.w // cols
-    n_rows = -(-len(tiles) // cols)
     shown = list(tiles)
-    if n_rows * 4 - 1 <= canvas.h:
-        th = max(3, min(max_h, (canvas.h + 1) // n_rows - 1))
+    lay = _tile_layout(len(tiles), canvas.w, canvas.h, min_w, max_h)
+    if lay is not None:
+        cols, th, stride = lay
     else:
+        cols = max(1, min(len(tiles), canvas.w // max(1, min(min_w, canvas.w))))
         th = 3 if canvas.h >= 3 else 1
         stride = th + (1 if th > 1 else 0)
         fit = max(1, (canvas.h + 1) // stride)
         if len(tiles) > cols * fit:
             fit = max(1, canvas.h // stride)  # the last line is for "+N more"
         shown = shown[: cols * fit]
-    stride = th + (1 if th > 1 else 0)
+    tw = canvas.w // cols
+    inner_w = max(1, tw - 1)
+    # one digit size for all tiles (the smallest that every tile's number fits), so the grid reads evenly
+    cap = 0
+    if size != "small" and th >= (4 if size == "big" else 5):
+        for t in shown:
+            if t.number and not t.dim:
+                avail_h = th - 1 - (1 if len(t.series) >= SPARK_MIN_POINTS and th >= 6 else 0)
+                sc, _ = fit_best(t.number, inner_w - (len(t.unit) + 1 if t.unit else 0), avail_h, canvas.glyphs)
+                if sc:
+                    cap = sc if not cap else min(cap, sc)
     for i, t in enumerate(shown):
         cx, cy = (i % cols) * tw, (i // cols) * stride
         if cy + th > canvas.h:
             break
-        _draw_kpi(canvas.sub(cx, cy, max(1, tw - 1), th), t, size)
+        _draw_kpi(canvas.sub(cx, cy, inner_w, th), t, cap)
     hidden = len(tiles) - len(shown)
     if hidden > 0:
         canvas.text_ellipsis(max(0, canvas.w - 12), canvas.h - 1, f"+{hidden} more".rjust(12), 12, C_DIM)
 
 
-def draw_big(canvas: Canvas, x: int, y: int, text: str, fg: int, w: int, h: int) -> tuple[int, int] | None:
-    """``text`` in the biggest digits that fit ``w`` x ``h`` cells (filled blocks on every console font that has
-    the full block, thin lines in ASCII), top-left at (x, y); (width, height) drawn, or None when none fit."""
-    sc, style = fit_best(text, w, h, canvas.glyphs)
+def draw_big(canvas: Canvas, x: int, y: int, text: str, fg: int, w: int, h: int,
+             max_scale: int = 32) -> tuple[int, int] | None:
+    """``text`` in the biggest digits (at most ``max_scale``) that fit ``w`` x ``h`` cells (filled blocks on every
+    console font that has the full block, lines in ASCII), top-left at (x, y); (width, height) drawn, or None when
+    none fit."""
+    sc, style = fit_best(text, w, h, canvas.glyphs, max_scale)
     if not sc:
         return None
     bw, bh = big_size(text, canvas.glyphs, sc, style)
@@ -403,18 +435,19 @@ def draw_big(canvas: Canvas, x: int, y: int, text: str, fg: int, w: int, h: int)
     return bw, bh
 
 
-def _draw_kpi(t: Canvas, k: KpiTile, size: str) -> None:
+def _draw_kpi(t: Canvas, k: KpiTile, scale: int) -> None:
+    """One tile; ``scale`` > 0: the number in big digits at most that size (else as text)."""
     t.text_ellipsis(0, 0, k.label, t.w, C_DIM if k.dim else C_GREY)
     if t.h < 2:
         return
     has_spark = len(k.series) >= SPARK_MIN_POINTS
-    if size != "small" and t.h >= 5 and k.number and not k.dim:
+    if scale and k.number and not k.dim:
         spark_row = has_spark and t.h >= 6
         avail_h = t.h - 1 - (1 if spark_row else 0)
         unit_w = len(k.unit) + 1 if k.unit else 0
-        size = draw_big(t, 0, 1, k.number, k.fg, t.w - unit_w, avail_h)
-        if size:
-            bw, bh = size
+        drawn = draw_big(t, 0, 1, k.number, k.fg, t.w - unit_w, avail_h, scale)
+        if drawn:
+            bw, bh = drawn
             if k.unit and bw + unit_w <= t.w:
                 t.text_ellipsis(bw + 1, bh, k.unit, t.w - bw - 1, C_GREY)
             if spark_row:

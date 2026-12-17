@@ -519,3 +519,19 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     assert st == 200 and "mode" not in e.store.display_state(row.id)
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"mode": "text", "fps": None, "bandwidth": None})
     assert st == 200 and "mode" not in d and "fps" not in d
+
+
+async def test_a_wrong_widget_option_is_refused_naming_page_box_option_and_allowed_values(wenv):
+    e = wenv
+    e.settings.put_object("plugins", "sky", {"id": "sky", "type": "adsb", "url": "http://192.0.2.5:8080"})
+    bad = {"grid": {"cols": 2, "rows": 1}, "boxes": [{"widget": "problems", "at": [0, 0, 1, 1]},
+                                                       {"widget": "sky.radar", "at": [1, 0, 1, 1],
+                                                        "options": {"list": False}}]}
+    st, d = await call(e, "put", "pages/radar", bad)
+    assert st == 422
+    msg = d["error"]["message"]
+    for word in ("radar", "box 2", "sky.radar", "list", "auto, right, off"):
+        assert word in msg, (word, msg)
+    assert e.settings.get_object("pages", "radar") is None  # nothing written
+    bad["boxes"][1]["options"] = {"list": "off"}
+    assert (await call(e, "put", "pages/radar", bad))[0] == 201
