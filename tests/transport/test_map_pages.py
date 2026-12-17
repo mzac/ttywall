@@ -45,7 +45,8 @@ def test_options_reach_the_scene_and_the_centre_does_too_but_not_through_options
         assert sc.tile_cache == str(tmp_path / "cache" / "tiles")
         assert sc._home == EGLL
         spec = r.reg.graphics_spec(r.v)
-        assert "41" not in json.dumps(spec[1], default=str) and "lat" not in json.dumps(spec[1])
+        dumped = json.dumps(spec[1], default=str)
+        assert "51.47" not in dumped and "0.46" not in dumped and "lat" not in dumped
     finally:
         _adsb.remember_home("sky", None)
 
