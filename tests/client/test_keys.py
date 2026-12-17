@@ -38,6 +38,13 @@ def test_parser_table(tt):
     assert p.feed(b"!\x00\x7f\xff~") == []  # not in the table
 
 
+def test_radar_keys_are_names(tt):
+    """Zoom and page keys of a graphics radar page reach the server as themselves (docs/wire.md 4.2)."""
+    p = tt.KeyParser()
+    assert p.feed(b"+-=<>0s") == ["+", "-", "=", "<", ">", "0", "s"]
+    assert {"+", "-", "=", "<", ">"} <= tt.KEY_NAMES
+
+
 def test_lone_esc_resolves_after_the_wait_and_a_sequence_does_not(tt):
     p = tt.KeyParser()
     assert p.feed(b"\x1b") == [] and p.pending

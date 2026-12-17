@@ -1178,7 +1178,7 @@ def system_font(conf: str = "/etc/default/console-setup") -> str:
 # The closed set of key names. The client sends only names the server asked for; nothing else leaves the device.
 KEY_SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
                "f1", "f5")
-KEY_NAMES = frozenset(KEY_SPECIAL) | frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?")
+KEY_NAMES = frozenset(KEY_SPECIAL) | frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 # Complete sequences of the Linux console and of xterm (after the ESC), as the whole text up to the final byte.
 KEY_SEQUENCES = {
     "[A": "up", "[B": "down", "[C": "right", "[D": "left", "OA": "up", "OB": "down", "OC": "right", "OD": "left",

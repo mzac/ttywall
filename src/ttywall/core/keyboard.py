@@ -15,7 +15,7 @@ _RANK = {OFF: 0, NAVIGATE: 1, OPERATE: 2}
 
 SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
            "f1", "f5")
-CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?")
+CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 NAMES: frozenset[str] = frozenset(SPECIAL + CHARS)  # the closed set (wire.md 4.2)
 MAX_SEND = 64  # most names in one ``C {"keys"}`` frame
 MAX_KEY_BYTES = 64  # a K payload is at most this long
@@ -24,6 +24,7 @@ MAX_KEY_BYTES = 64  # a K payload is at most this long
 # ---- contexts -------------------------------------------------------------------------------------------------
 
 PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
+GFX = "gfx"  # the page is a graphics radar picture: zoom, pan, sweep; the arrows no longer change the page
 SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", "pgdn": "scroll_pgdn",
                "home": "scroll_home", "end": "scroll_end"}
 _CLOSE = {"esc": "close", "q": "close"}
@@ -34,12 +35,16 @@ _DIGITS = {c: f"page_{(int(c) or 10)}" for c in "0123456789"}
 
 _TABLE: dict[str, dict[str, str]] = {
     PAGE: {
-        "left": "page_prev", "p": "page_prev", "right": "page_next", "n": "page_next", **_DIGITS,
+        "left": "page_prev", "p": "page_prev", "right": "page_next", "n": "page_next", "<": "page_prev",
+        ">": "page_next", **_DIGITS,
         "d": "chooser", "tab": "focus_next", "btab": "focus_prev",
         "up": "sel_up", "down": "sel_down", "pgup": "sel_pgup", "pgdn": "sel_pgdn", "home": "sel_home",
         "end": "sel_end", "enter": "details", "space": "pause", **_REPAINT, **_HELP, **_CLOSE,
         "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off",
     },
+    # tried before PAGE on a graphics radar page; digits 1-9 stay page jumps, 0 recentres
+    GFX: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep",
+          "left": "pan_left", "right": "pan_right", "up": "pan_up", "down": "pan_down"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
@@ -60,8 +65,11 @@ def allowed(mode: str, action: str) -> bool:
     return _RANK.get(mode, 0) >= _RANK[needs(action)] and _RANK.get(mode, 0) > 0
 
 
-def resolve(key: str, context: str) -> str | None:
-    """The action a key has in a context, or None. The mode is checked separately (``allowed``)."""
+def resolve(key: str, context: str, *, graphics: bool = False) -> str | None:
+    """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
+    page is a radar picture, whose own keys (zoom, pan, sweep, recentre) win over the page's."""
+    if graphics and context == PAGE and key in _TABLE[GFX]:
+        return _TABLE[GFX][key]
     return _TABLE.get(context, {}).get(key)
 
 
@@ -87,9 +95,10 @@ Hint = tuple[str, str, int]
 
 # actions that open a text layer or act on a text selection: nothing to show on a graphics page (17.8). ``ack``
 # needs a selected row and ``ack_all`` a confirm overlay, neither of which a picture has.
-TEXT_ONLY = frozenset({"help", "details", "chooser", "focus_next", "focus_prev", "sel_up", "sel_down", "sel_pgup",
+TEXT_ONLY = frozenset({"details", "chooser", "focus_next", "focus_prev", "sel_up", "sel_down", "sel_pgup",
                        "sel_pgdn", "sel_home", "sel_end", "ack", "ack_all"})
-_TEXT_ONLY_HINTS = frozenset({"^v", "Tab", "Enter", "d", "?", "a"})
+_TEXT_ONLY_HINTS = frozenset({"^v", "</>", "Tab", "Enter", "d", "?", "a", "1-9"})
+GFX_ACTIONS = frozenset({"zoom_in", "zoom_out", "gfx_centre", "sweep", "pan_left", "pan_right", "pan_up", "pan_down"})
 
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
@@ -97,7 +106,11 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out."""
     if graphics:
-        return [h for h in hints_for(PAGE, mode, chooser=chooser) if h[0] not in _TEXT_ONLY_HINTS]
+        # ranks: a higher rank is dropped first on a narrow picture
+        out = [("+/-", "zoom", 2), ("<^v>", "pan", 3), ("0", "centre", 4), ("s", "sweep", 5), ("< >", "page", 1)]
+        if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+            out.append(("m", "mute", 7))
+        return out + [("Space", "pause", 6), ("?", "help", 0)]
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]
     if context == PAGE:
         out: list[Hint] = [("</>", "page", 1), ("^v", "select", 2), ("Tab", "box", 6), ("Enter", "details", 3)]
@@ -118,6 +131,17 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
         if op:
             out.append(("a", "ack", 3))
     return out
+
+
+def gfx_key_help(mode: str) -> list[tuple[str, str]]:
+    """(keys, what it does) for the help drawn in a radar picture."""
+    rows = [("+  -  =", "zoom in / out (= is +)"), ("Arrows", "pan the view by a quarter of the range"),
+            ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
+            ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
+            ("r  F5", "repaint this display"), ("?  Esc", "this help / close")]
+    if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+        rows.append(("m  b", "mute / screen off"))
+    return rows
 
 
 def key_help(mode: str, *, chooser: bool = False) -> list[tuple[str, str]]:
