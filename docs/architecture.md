@@ -16,7 +16,8 @@ A small Linux device (a Raspberry Pi, a mini PC, an old laptop) drives a monitor
 dashboard of a home lab on its console: monitoring systems, network, Kubernetes, Home Assistant and so on. When
 something is wrong, the box around that section flashes; for critical problems the whole screen border flashes.
 All collecting and rendering happens in ONE server container. The display device only writes the bytes it
-receives to its console. It has no keyboard, mouse or touch. Everything is configured in the server's web
+receives to its console. It needs no keyboard, mouse or touch; a keyboard, when one is plugged in, can page
+through the dashboard and, where the administrator allows it, acknowledge and mute (D24, 17.8). Everything is configured in the server's web
 interface; day-to-day control (screen on/off, page, acknowledge, mute) is also available as Home Assistant
 entities through MQTT discovery.
 
@@ -29,7 +30,7 @@ entities through MQTT discovery.
 | D1 | O | Public project, written from scratch, plugin-based. |
 | D2 | O | No browser or web rendering for the dashboard itself: it is always terminal cells. The web interface configures and controls; where it shows a display, it mirrors that display's text. |
 | D3 | O | All work happens in the server container; near-zero load on the display device. (Amended by D14: the server is no longer assumed to be in a Kubernetes cluster.) |
-| D4 | O | The display device is non-interactive: on boot its console shows the dashboard by itself. |
+| D4 | O | The display device is non-interactive: on boot its console shows the dashboard by itself. (Amended by D24: this stays true with no keyboard attached; a keyboard is optional and never required.) |
 | D5 | O | First sources: Kubernetes + Talos, Icinga + LibreNMS, UniFi + Tailscale, Home Assistant. Then the common home-lab services of 1.3. |
 | D6 | O | Control via Home Assistant MQTT discovery. |
 | D7 | O | Reference display device: Raspberry Pi 4 with Raspberry Pi OS Lite 64-bit. (Extended by D16.) |
@@ -49,6 +50,7 @@ entities through MQTT discovery.
 | D21 | O | **Several dashboards**, one assigned per display; page rotation; colour themes; console font and size chosen on the server and applied by the client; schedules. |
 | D22 | O+R | **Time schedules are built into ttywall** (O; this amends D13). They coexist with Home Assistant and the web interface by one rule: a schedule acts only at its start and end times, and between those the latest command wins, whoever sent it (R, section 17.5). |
 | D23 | O | **The server never connects to a display.** It cannot be assumed to reach one (NAT, Wi-Fi client isolation, another site), so every display opens the connection itself and pushes everything it has to say over it: its status, its health (CPU, memory, disk, temperature, uptime, link), its fonts. A display listens on no port; nothing is scraped from it. Prometheus and Home Assistant get display data from the server (`/metrics`, MQTT). |
+| D24 | O+R | **A keyboard on the display device controls that display** (O): left/right change page, a hint bar with the hotkeys at the bottom, and more. Designed in 17.8 (R): the client parses keys into names from a closed set and sends only the ones the server asked for, in a new `K` frame over the stream it already has (D23); the server stays authoritative and renders selection, overlays (help, problem details) and the hint bar as cells (D2); what a keyboard may do is a per-display setting, `off` / `navigate` (default) / `operate` (acknowledge, mute), because physical presence is not a login; keyboard commands follow the latest-command-wins rule of D22; no key reaches settings, a shell, or anything outside ttywall. Not built (M14). |
 
 **Answers to the open questions (owner, 2026-12-17).** These settle the "R" parts above:
 
@@ -73,7 +75,8 @@ entities through MQTT discovery.
 ### 0.3 Non-goals
 
 - Not an alerting system (no notifications, no escalation), not a time-series store (no history beyond sparkline
-  buffers in memory), not an interactive TUI (no navigation or forms on the display).
+  buffers in memory), not an interactive application on the display (no forms, no text entry, no configuration there; a keyboard
+  only navigates and, where allowed, acknowledges and mutes: D24, 17.8).
 - No web dashboard (D2). The web interface never lays out status boxes in HTML.
 - No remote management of the display device: the server can blank it, change its console font, ask it to
   identify itself or reconnect, replace its key, and nothing else (section 3.7). It cannot run commands or
@@ -615,6 +618,9 @@ displays:
 - Cell = (codepoint, fg 0-15, bg 0-15, bold). Grid = flat arrays (`array('H')`, `bytearray`) for speed.
 - Per viewer: last-sent grid, terminal profile, size, current page, flash phase. Different viewers may show
   different pages; rendering is cached per (page, size, profile, theme, phase).
+- Planned (M14, 17.8): a viewer whose keyboard is in use also has view state (focus, selection, scroll, overlay,
+  hint bar). It is drawn as a layer over a copy of the cached page grid for that viewer alone; viewers without
+  view state share the cache as before.
 - Flash: a 1 Hz phase clock exists only while something flashes. Phase A draws alert borders in bright red
   double lines, phase B in dark red; only those cells differ, so the differ emits only them.
 - Attach sequence (display client or pty viewer): reset attributes, set the theme's palette, hide cursor, disable wrap,
@@ -695,9 +701,10 @@ frame: 1 byte type + payload. The types are those of the PoC:
 | `J` hello | client -> server, first | JSON: protocol version (2), client version, cols, rows, term profile, capabilities (`blank`, `font`, `rekey`), current font, fonts available |
 | `D` data | server -> client | Bytes to write to the tty unchanged |
 | `H` heartbeat | server -> client, every 2 s | Server time (the client shows no data without recent heartbeats) |
-| `C` control | server -> client | JSON, one of a fixed set: `screen`, `identify`, `reconnect`, `font`, `name`, `rekey`, `pin` |
+| `C` control | server -> client | JSON, one of a fixed set: `screen`, `identify`, `reconnect`, `font`, `name`, `rekey`, `pin`; planned (M14): `keys` |
 | `S` status | client -> server, every 30 s and on change | JSON: screen state, size, font, client uptime, temperature, throttled flags, link state |
 | `R` repaint | client -> server | Ask for a full repaint (after the client drew something itself) |
+| `K` key (planned, M14) | client -> server | JSON `{"k": "<name>"}`: one key from a closed set of names, sent only after the server asked for keys with `C {"keys": ...}` and only if the name is in the list it gave (17.8) |
 
 - The behaviours proven in the PoC are kept as they are: the client treats "no frame for 10 s" exactly like a
   closed connection (this catches a hung server that still holds the TCP session); it draws DISCONNECTED itself;
@@ -705,6 +712,9 @@ frame: 1 byte type + payload. The types are those of the PoC:
 - The control set is closed. There is no frame that runs a command, writes a file other than the client's own
   key and pin, or updates the client. A font name is checked against a pattern and must exist in the system
   font directory (4.4).
+- Input goes one way and stays inert (planned, M14): a `K` frame carries a key name, never bytes typed, and
+  the server maps names to a fixed table of actions (17.8). Capability `keys` in `J`; the protocol version
+  stays 2, and neither an old server nor an old client ever sees the new frame or control.
 - A second connection with the same key replaces the first. The server closes sessions whose write buffer
   exceeds 256 kB, and closes with a specific code for "key revoked", "replaced", "protocol error" and "shutting
   down" so the client can say why on its own screen.
@@ -724,7 +734,8 @@ Envoy-based gateway with default time-outs).
 **SSH pty viewer (optional, off by default).** `ssh -t -p 2222 view@host`: the embedded `asyncssh` server,
 public-key only, pty sessions only; shell, exec, SFTP, forwarding and every subsystem refused. Viewer keys are
 added in the web interface (**Settings > Viewer keys**), each bound to a dashboard. Keys: `q` quits, digits
-switch page, `n` next page, `a` acknowledges. It exists because watching a dashboard with nothing but `ssh` is
+switch page, `n` next page, `a` acknowledges (M14 gives it the key table and the per-key keyboard mode of
+17.8). It exists because watching a dashboard with nothing but `ssh` is
 handy during development; the framed SSH subsystem of the PoC is removed (section 18). The same client that
 drives a console also runs in any terminal window (`ttywall-tty --view`), which covers the laptop case without
 SSH.
@@ -870,6 +881,7 @@ on the last line), and piped use works when every answer is given as a flag.
 | Display mode and firmware settings (4.2) | `cmdline.txt` `video=`, `config.txt` | not touched | `--no-boot-config` |
 | Blanking: permission to write the framebuffer/backlight blank file (udev rule), method probe (4.6) | yes | yes | - |
 | Low-write settings and watchdogs (4.7) | yes | journald and `noatime` only | `--no-low-write` |
+| Console keys (planned, M14; 17.8): `kernel.sysrq = 0`, `ctrl-alt-del.target` masked, `CtrlAltDelBurstAction=none`, power/suspend/reboot keys ignored by logind | yes | yes | `--keep-console-keys` |
 | Firewall rules (4.8) | off unless `--firewall` | off unless `--firewall` | - |
 | Enrollment: pair with the server, or store a given key (below) | yes | yes | `--no-pair` |
 | Start the service; say whether a reboot is needed (boot settings changed) | yes | yes | `--no-start` |
@@ -1023,7 +1035,11 @@ WantedBy=multi-user.target
 
 plus `systemctl disable --now getty@tty1`, `systemctl mask getty@tty1`, and in
 `/etc/systemd/logind.conf.d/`: `NAutoVTs=0`, `ReserveVT=0` (no login prompts appear on other VTs when someone
-plugs in a keyboard and presses Alt-F2). The client puts tty1 in raw mode and discards all input.
+plugs in a keyboard and presses Alt-F2). The client puts tty1 in raw mode and discards all input. Planned
+(M14, 17.8): input is still never passed on as bytes; when the server asks for keys, the client parses them
+into names from a closed set and sends those; it also holds its VT so that Alt-Fn cannot switch away from the
+dashboard. The same drop-in then sets `HandlePowerKey=ignore`, `HandleSuspendKey=ignore` and
+`HandleRebootKey=ignore`.
 
 Files of the client:
 
@@ -1107,7 +1123,9 @@ with KMS. HDMI-CEC does not exist over DVI.
   NTP, the server's port, and the package mirrors.
 - Disable what is not used: Wi-Fi and Bluetooth when wired, `avahi-daemon`, `triggerhappy`, `ModemManager`.
   `kernel.sysrq=0`; `systemctl mask ctrl-alt-del.target`.
-- USB: a plugged-in keyboard reaches no shell (input is discarded, no gettys). USB storage boot can be disabled
+- USB: a plugged-in keyboard reaches no shell (input is discarded, no gettys; with keyboard support, 17.8, it
+  reaches the dashboard's own closed set of actions and nothing else, and the console's own key combinations
+  are closed as listed there). USB storage boot can be disabled
   in the Pi's bootloader EEPROM (`BOOT_ORDER`) if physical tampering is a concern; for a home desk this is
   optional.
 - Network placement: a client-type VLAN is enough; the device needs to reach one TCP port of the server.
@@ -1189,6 +1207,7 @@ Per display device ("ttywall desk-1"):
 | Size | `sensor` (diagnostic) | "240x67". |
 | Temperature | `sensor` (diagnostic) | From the client's status frames, when the device reports one. |
 | Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |
+| Keyboard active | `binary_sensor`, device class `occupancy` | Planned (M14, 17.8): on from a key press on the display's keyboard until it has been idle. A presence hint for automations (D13); the keyboard mode itself has no entity. |
 
 Commands from MQTT, from the web interface and from schedules go through one controller and follow one
 precedence rule (17.5).
@@ -1345,6 +1364,11 @@ Conventions:
 - Text colours: values in default grey/white; only abnormal values are coloured. Colour is never the only
   signal (words like CRIT, STALE, ack are always present): works on a monochrome or colour-blind view.
 - Sparklines are 15-30 cells from an in-memory ring buffer (no history store).
+- Keyboard (planned, 17.8): the right-hand part of the footer row is the hint bar and message line
+  (`</> page  ^v select  Enter details  ? help`); footer fields yield to it from the right on narrow screens.
+  A selected row is reverse video with `>` in its first cell, a focused box has its title in brackets and
+  reverse video, the border keeps its state colour. Overlays (help, details) are centred boxes that never
+  cover row 0 or the footer row.
 - All names and addresses below are invented.
 
 ### 7.1 Page 1: overview
@@ -1568,6 +1592,7 @@ and bearer keys on display devices. This table is the checklist reviews are held
 | Display API keys | One per display, on a device that can be stolen | A key can only open its own display's stream. Stored hashed on the server. Revoke in one click, rotate in-band. Sent only over TLS (pinned or publicly trusted) unless plaintext is switched on explicitly. |
 | Pairing | An unauthenticated endpoint | Closed except during a window an administrator opens; rate-limited; approval needs an admin session and a code matched against a physical screen; the key is delivered once, to the holder of the poll token. |
 | The display device | Physical access | No login on the console, no credential of value, a closed set of server commands, no code or update pushed from the server (3.7, 4.8). |
+| A keyboard on a display (planned, 17.8) | Anyone who can touch the device can press keys; no login is possible there | Per-display mode set by an administrator: `off`, `navigate` (default: look, change page), `operate` (also acknowledge, mute, screen off). Keys are names from a closed set, parsed on the client, sent only when the server asked for them, rate-limited, never forwarded as bytes and never given to a shell; the server maps them to a fixed action table with no path to settings, sources, secrets or other displays. Actions are audited as `display <name> keyboard`. The mode cannot be changed over MQTT. VT switching, Ctrl-Alt-Del, SysRq and power keys are closed on the device by the client and the installer. |
 | Server-side request forgery | An administrator (or a stolen admin session) can point a source at any URL the server can reach | Accepted: configuring sources is the administrator's job. Viewers cannot. "Test connection" answers with a status line, never with the response body. |
 | Plugin code | Third-party plugins run in the server process with every credential | Only from the image, installed packages, or directories named in process settings; never uploaded through or selected in the web interface. |
 | Kubernetes API | ServiceAccount of the pod | get/list/watch on named resources, no Secrets, no writes; chart test enforces it. |
@@ -1586,7 +1611,7 @@ compromised source lying about its own state; denial of service from the local n
 
 ## 9. Milestones
 
-Re-planned from the state of the code (0.4). Three tracks: **platform** (M6-M13, in order), **sources** (S1-S3,
+Re-planned from the state of the code (0.4). Three tracks: **platform** (M6-M14, in order), **sources** (S1-S3,
 can run beside the platform track from M6 on), **hardware** (M0, independent of all code).
 
 ### 9.1 Done, or built with acceptance still open
@@ -1611,6 +1636,7 @@ can run beside the platform track from M6 on), **hardware** (M0, independent of 
 | M11 | **Dashboards, rotation, themes, fonts, schedules.** Several dashboards and per-display assignment; page editor with server-rendered preview at any size; rotation with dwell times and hold-on-problem; themes (five built in, custom palettes); server-chosen font applied by the client; schedules with the precedence rule; the matching MQTT entities. | Two displays show different dashboards at different sizes. Changing a display's font in the web interface changes the console font within 3 s and the layout reflows to the new grid without overlap at 240x67, 160x45 and 120x33. A theme change repaints with the new palette on the framebuffer console and in xterm. Schedule "off 23:00-07:00": off at 23:00; a Home Assistant "on" at 23:30 stays on until 07:00; server restarted at 02:00 with no command since 23:00: the screen is off after reconnect. Rotation pauses on the page holding an unacknowledged crit. |
 | M12 | **Backup and restore.** Manual and scheduled backups with retention; download; restore from upload and from the CLI; pre-migration backup; passphrase-wrapped key option. | Backup -> new empty instance -> restore: same settings, users can log in, paired displays reconnect without pairing (same certificate and key hashes), sources work when the master key was included or is supplied, and say "needs re-entry" otherwise. A backup without the key contains no credential in clear (searched). A corrupted or newer-version archive is refused before anything is touched; a failed restore leaves the previous state. Retention keeps N. |
 | M13 | **Login options and release.** OIDC (code flow + PKCE, group-to-role mapping); trusted reverse-proxy header; API tokens; signed images and installer; chart in an OCI registry; documentation set of section 19 complete; `SECURITY.md`. | Login through an OIDC provider maps a group to admin and another to viewer; with OIDC down the local break-glass admin still works. A proxy header from an address outside `trusted_proxies` is ignored. An API token with scope `read` cannot change anything. A plugin written by an AI coding agent from `AGENTS.md` and `docs/plugins.md` alone, against a service it has a fake for, passes the plugin checklist without a human editing its code (19.3). |
+| M14 | **Keyboard on the display** (D24, 17.8). Client: input reader and key parser, `keys` capability, `K` frame, VT lock, output restart; `--view` keys. Server: `C {"keys"}`, per-session view state, key dispatch through the controller with origin `keyboard`, selection and focus marks, hint bar and message line in the footer, overlays (help, problem details, box details, dashboard chooser, confirmation), hold/pause of rotation, wake on key with `wake_for`, audit and metrics, "Keyboard active" entity. Web: keyboard settings per display. Installer: console-key hardening. Widgets: `canvas.row` in the shared `problems` and `table` widgets. SSH viewer aligned last. | With a USB keyboard on the reference device, mode `navigate`: Right/Left and `1`-`9` change page within 200 ms and the MQTT "Page" select follows; the hint bar appears on the first key and is gone 60 s after the last; Down selects the first problem (reverse video and `>`, readable in the `mono` theme), Enter opens its details, Esc closes; `?` lists only navigate keys; `a` and `m` do nothing and are not sent by the client (checked on the wire); 60 s idle returns the plain dashboard. Mode `operate`: `a` acknowledges the selected problem, the box stops flashing, and the audit log shows `display desk-1 keyboard`; `A` asks first; `m` mutes and the MQTT "Mute" switch turns on. Mode `off`: no `K` frame leaves the client. Rotation: a key holds the page for 5 min; Space pauses and the footer says so; a page command from Home Assistant during the hold wins. Screen: with schedule "off 23:00-07:00", a key at 23:30 turns the screen on without acting on anything else, it goes off again 10 min after the last key, and not if Home Assistant said "on" in between. Holding a key down for 30 s neither disconnects the display nor delays heartbeats (the client sends at most 20 keys a second). A new client against a server without M14, and an old client against a server with it, both work as before, without keys. Typing 1 kB of random bytes and every escape sequence of a fuzz list into the tty produces only key names from the table and never a protocol error. On the device: Alt-F2, Ctrl-Alt-Del (also seven times), Alt-SysRq-B, Scroll Lock and a keyboard's power key leave the dashboard running and updating; no key sequence reaches a shell or a login prompt. Golden frames for hint bar, selection and each overlay at 240x67, 160x45 and 40x8 in both glyph profiles. `ttywall-tty --view` in a terminal: the same keys work, `q` quits, the terminal is restored. |
 
 ### 9.3 Source track
 
@@ -1621,13 +1647,14 @@ can run beside the platform track from M6 on), **hardware** (M0, independent of 
 | S3 | `alerts`, `promql`, `http_json`, then 1.2 and 1.3 in the order given there; external plugin types `exec` and `http_snapshot`. | As S1, per plugin; every new plugin passes the checklist of 19.3. |
 
 Order across tracks: M6 -> M7 -> M8, then M9 and S1 together (after them the owner can run it for real, in
-Home Assistant, with real data), then M10, M11, S2, M12, M13, S3.
+Home Assistant, with real data), then M10, M11, S2, M12, M13, S3. M14 (keyboard) needs only M11 and can be taken any time after it.
 
 Exit criteria for a first public release: two weeks on a desk without a manual restart; no false flash that was
 not traceable to a real state; acknowledge and a presence automation used daily; display device load average
 under 0.1; a second person installs server and display from the README alone.
 
-Later: Talos sidecar isolation and COSI watch; a second terminal profile for kmscon; a custom PSF font with
+Later: Talos sidecar isolation and COSI watch; for the keyboard (17.8): user-editable key bindings, a PIN before
+`operate`, mouse and touch; a second terminal profile for kmscon; a custom PSF font with
 sparkline glyphs if M0 shows they are missing; optional read-only-root mode for the device; drag-and-drop page
 editing; mDNS discovery of the server by the installer.
 
@@ -1699,7 +1726,7 @@ update over one event stream. Forms for sources and widget options are generated
 | Login | User name and password; buttons for configured single sign-on. Not shown through Home Assistant ingress. | - |
 | Status | Sources with state and age; problem counts; displays with connection, dashboard, page, screen; MQTT state; warnings (plaintext displays allowed, secrets needing re-entry, backup overdue). | viewer |
 | Problems | The problem list with acknowledge (one, all), mute and unmute. | viewer |
-| Displays | List. **Add display**: opens the pairing window, lists pending requests with their codes, shows the installer commands with URL, pin and checksum filled in; or creates a key to paste. Per display: name, dashboard, font and size (only what the device reports it has), theme override, schedules on/off, screen on/off, identify, reconnect, rotate key, revoke, delete; client version, address, size, temperature, last seen; **text mirror**. | admin (mirror and screen/page: viewer) |
+| Displays | List. **Add display**: opens the pairing window, lists pending requests with their codes, shows the installer commands with URL, pin and checksum filled in; or creates a key to paste. Per display: name, dashboard, font and size (only what the device reports it has), theme override, schedules on/off, keyboard (mode, hint bar, wake on key, reachable dashboards: 17.8, planned), screen on/off, identify, reconnect, rotate key, revoke, delete; client version, address, size, temperature, last seen; **text mirror**. | admin (mirror and screen/page: viewer) |
 | Dashboards | List; per dashboard: ordered pages, rotation, theme. Page editor: grid size, boxes (widget, position, options) as a table with a server-rendered preview at a chosen size (240x67, 160x45, 120x33, or a display's real size). | admin |
 | Sources | Configured plugin instances with state and last error; add (pick a type), edit (generated form, write-only secret fields), Test, enable/disable, delete. | admin |
 | Alerts | Flash behaviour per severity, whole-screen signal, calm-to-solid delay, acknowledge lifetime, mute default and maximum, master flashing switch; overrides per source and per display; the rule list (ignore, cap, raise, rename, `for:`). (D12) | admin |
@@ -1732,6 +1759,7 @@ It is the same grid the device gets, so "what is on the wall right now" can be c
 | Administrator | A web session (any login method), or an API token with scope `admin` | Everything. |
 | Viewer | A web session, or a token with scope `read` / `control` | See status, problems, the text mirror; acknowledge, mute, switch page/dashboard/screen (`control`). Cannot see or change settings. |
 | Display | Its API key | Open its own stream. Nothing under `/api/v1` except the display endpoints. |
+| A person at a display's keyboard (planned, 17.8) | Nothing: physical presence only | What that display's keyboard mode allows: nothing (`off`), navigation within the dashboards made reachable (`navigate`, the default), or also acknowledge, mute and screen off (`operate`). Never settings. Recorded as `display <name> keyboard`, not as a user. |
 | Unpaired device | Nothing | Start and poll a pairing during a pairing window. |
 | Anyone | Nothing | `/livez`, `/readyz`, `/metrics` (unless a token is set), `/client/*` (the public installer and client). |
 
@@ -1948,7 +1976,8 @@ swap leaves everything as it was.
 | `hold_on_problem` | Default on: while a page holds an unacknowledged crit, rotation jumps to it and stays; it resumes on acknowledge or resolve. |
 
 A page command (button, select, web) shows that page and pauses rotation for one `every` period, then rotation
-continues. The per-display "Rotate pages" switch turns it off altogether.
+continues. The per-display "Rotate pages" switch turns it off altogether. A key press on the display's keyboard
+holds the page longer (5 minutes by default) and Space pauses rotation until pressed again (17.8).
 
 ### 17.3 Themes
 
@@ -2017,7 +2046,8 @@ Decision D13 said that screen logic lives in Home Assistant; D22 adds time sched
 through one rule:
 
 > **A schedule acts at its start and at its end, like a command sent at those two moments. Between them, the
-> latest command wins, whoever sent it: Home Assistant over MQTT, the web interface, the API, or a schedule.**
+> latest command wins, whoever sent it: Home Assistant over MQTT, the web interface, the API, a key press on
+> the display (17.8), or a schedule.**
 
 | Situation | Result |
 |---|---|
@@ -2029,6 +2059,8 @@ through one rule:
 | The display was disconnected | Nothing special: the desired state lives on the server and is sent at attach (screen state before the first paint). |
 | The broker or Home Assistant is down | Schedules still act. This is the reason to have them at all. |
 | "Schedules" switch of a display is off | Its schedules do nothing; only commands count. For people who want Home Assistant to own everything. |
+| A key is pressed on the display's keyboard at 23:30, screen off by schedule (planned, 17.8) | With "wake on key": a "screen on" command at 23:30. After `wake_for` (10 min) without a key the server sends "screen off", but only if that wake is still the latest screen command; anything said in between by Home Assistant, the web interface or a schedule stands. |
+| A key changes the page while Home Assistant also sets pages | Both are commands; the later one shows. Focus, selection and overlays are not commands: they belong to the display's session and are dropped when the page changes. |
 
 Not in ttywall, on purpose: presence, sun position, "wake on critical", any condition that is not a clock.
 Those need sensors and logic Home Assistant already has; the entities of 5.2 are the interface. The Schedules
@@ -2085,6 +2117,260 @@ second while the header shows seconds or the spinner is on). It proves the whole
 display is alive, complementing the client's own DISCONNECTED screen (which appears after 10 s without
 frames). Glyphs come from the profile's glyph set: `░▒▓█▓▒` on the Linux console, with `|/-\` as the ASCII
 fallback. It costs one or two cells per second (a few bytes).
+
+### 17.8 Keyboard on the display (D24; planned, milestone M14)
+
+A keyboard plugged into a display device controls what that display shows, and, where the administrator allows
+it, acknowledges and mutes. Nothing needs a keyboard: a display without one behaves exactly as before (D4).
+
+Principles:
+
+- **The server stays authoritative.** The client turns key presses into key *names* and sends them; it draws
+  nothing and decides nothing. Selection, overlays and the hint bar are cells in the picture the server renders,
+  like everything else (D2, D3).
+- **A closed set, end to end.** The client knows a fixed table of keys, sends only the ones the server asked
+  for, and never forwards raw bytes. The server maps key names to a fixed table of actions. There is no text
+  entry, no form and no command line on a display (0.3).
+- **The display opens the connection** (D23): keys travel up the stream the display already has.
+- **Physical presence is not a login.** What a keyboard may do is a per-display setting made by an
+  administrator; the default lets a person look around and change nothing that others see, except the page.
+
+#### Modes
+
+| Mode (per display) | A person at the keyboard can | Default |
+|---|---|---|
+| `off` | Nothing. The client discards input as it does today. | |
+| `navigate` | Change page, focus a box, select and scroll rows, open details and help, pause rotation, ask for a repaint, wake the screen (when "wake on key" is on). Everything they see is something the display's dashboards already show. | yes |
+| `operate` | The above, plus: acknowledge the selected problem, acknowledge all (with a confirmation), mute and unmute, turn the screen off. | |
+
+The mode is configuration, not control: it is set on the Displays page (admin) or in the bootstrap file, is
+audited, and has no MQTT entity, so nothing on the broker can raise it. Acknowledge is ttywall's own
+acknowledge (3.3); no key writes to a source. Mute is global (it silences every display), which is why it needs
+`operate`.
+
+#### Keys
+
+Keys act on the innermost thing open: an overlay first, then the focused box, then the page.
+
+| Key | Action | Mode |
+|---|---|---|
+| Left / Right, `p` / `n` | Previous / next page of the dashboard (wraps; pages below their minimum size are skipped, 17.1). In the details overlay: previous / next problem. | navigate |
+| `1`-`9`, `0` | Jump to page 1-9, 10 of the dashboard. | navigate |
+| `d` | Dashboard chooser (overlay), when more than one dashboard is reachable from this keyboard (settings below). Changes what the display shows now, not its assignment (17.1). | navigate |
+| Tab / Shift-Tab | Focus the next / previous box, in reading order. | navigate |
+| Up / Down | Move the selection one row in the focused box. With no box focused: focus the first box that has rows (PROBLEMS by convention, section 7) and select its first row. In an overlay: scroll. | navigate |
+| PgUp / PgDn, Home / End | A boxful up / down; first / last row. | navigate |
+| Enter | Details of the selected row; with a box focused and no row selected, details of the box. In the chooser and the confirmation: choose / yes. | navigate |
+| Space | Pause rotation; again: resume. | navigate |
+| `r`, F5 | Full repaint of this display (at most one per 2 s). | navigate |
+| `?`, F1 | Help overlay. | navigate |
+| Esc, `q` | Close the overlay; else clear the selection; else clear the focus. Never leaves the dashboard. | navigate |
+| `a` | Acknowledge the selected problem (or the one shown in the details overlay). Nothing selected: the message line says "select a problem first". | operate |
+| `A` | Acknowledge all: a confirmation overlay states the count; Enter confirms, any other key cancels. | operate |
+| `m` | Mute for the default time (17.6); when muted: unmute. | operate |
+| `b` | Screen off. | operate |
+| Any key while the screen is off | Wakes the screen (below) and does nothing else, so a key pressed blind never acknowledges anything. | navigate |
+
+There are no modifiers beyond Shift (Shift-Tab, `A`), no key-release events and no chords. Keys the table does
+not name do nothing.
+
+#### Focus, selection and scrolling
+
+- A box is focusable when its widget reports rows. A widget marks, while it draws, which item each row shows
+  (`canvas.row(y, item_key)`, an optional addition to plugin API version 1, 3.4). The shared `problems` and
+  `table` widgets do this, so most plugins get selection without a change; they also take a scroll offset when
+  there are more rows than fit. A widget that marks nothing is skipped by Tab.
+- The selection is remembered by item key, not by row number: when the list re-sorts, the highlight follows
+  the item. When the item disappears, the selection moves to the row that took its place, or clears.
+- **Never colour alone** (section 7): the selected row is drawn in reverse video *and* its first cell becomes
+  `>`; the focused box's title is drawn in reverse video inside brackets, `─[ PROBLEMS ]─`. The border keeps
+  the colour and the flashing its state demands, so focus never hides an alert. Reverse video uses the theme's
+  text and background roles, which exist in every theme including the monochrome one (17.3).
+
+#### Hint bar and message line
+
+The hint bar is the right-hand part of the footer row; it takes no row of its own, so showing or hiding it
+never reflows a page.
+
+| Setting `hints` (per display) | Bar is shown |
+|---|---|
+| `auto` (default) | From the first key press until the keyboard has been idle for `idle` (default 60 s). |
+| `always` | Always, while the mode is not `off`. For a display that lives next to a keyboard. |
+| `off` | Never; `?` still opens the help. |
+
+```
+ ALERT  desk-1 (240x67)  connected 6d 02:11  mute off  HOLD 4:12      </> page  ^v select  Tab box  Enter details  a ack  m mute  Space pause  ? help
+```
+
+- Each hint is the key in bright text and a dim label. Arrows are written `</>` and `^v`, which every glyph
+  profile has. Only keys that work in the display's mode and in the current context are listed (in an overlay:
+  `Esc close  ^v scroll  a ack`).
+- Narrow screens: hints are dropped whole, from the end of this order: `? help`, `</> page`, `^v select`,
+  `Enter details`, `a ack`, `m mute`, `Tab box`, `Space pause`, `1-9 page`. Footer fields yield before `? help`
+  does, from the right (theme, source freshness, flash state, connection age); the alert word and the display's
+  name never yield. At 40 columns the footer is the display's name and `? help`.
+- The same place is the **message line**: the answer to an action ("acknowledged nas1 / disk-volume1", "muted
+  30 min", "select a problem first") replaces the hints for 3 s.
+- While rotation is held or paused by the keyboard, the footer says `HOLD m:ss` or `PAUSED`.
+- The whole-screen signal for an unacknowledged crit (section 7) inverts the footer row, hints included, as
+  before.
+
+#### Overlays
+
+Overlays are pages the server renders over the dashboard for one display. They are centred boxes with a single
+border and a title; they never cover the header row or the footer row, so the clock, the counters, the
+whole-screen signal and the hints stay visible. On a grid smaller than 100x30 an overlay fills everything
+between header and footer. One overlay at a time; opening one closes the other.
+
+| Overlay | Content |
+|---|---|
+| Help (`?`) | Every key of the display's mode with its action; a line saying which actions are not enabled on this display; display name, dashboard, page n of m, client and server version. |
+| Problem details (Enter on a row) | Severity in words, source, kind and object, title, since when and for how long, last change, acknowledge state (by whom, until when; `upstream` when the source reports its own), the item's detail text wrapped to the box, and the source's freshness. Scrolls. Left / Right step through the problems in list order; `a` acknowledges. If the problem resolves while open, the overlay stays and says `RESOLVED hh:mm:ss`. |
+| Box details (Enter on a focused box) | Source instance, plugin, state (ok, stale, failed, auth failed) with its age and last error text, item counts per severity, and rows that did not fit. |
+| Dashboard chooser (`d`) | The reachable dashboards; Up / Down, Enter. |
+| Confirmation (`A`) | "Acknowledge 7 problems? Enter = yes, any other key = no". |
+
+All text in an overlay is source text and passes the same filter as the rest of the grid (only printable
+codepoints, section 8). An overlay shows only what the items and facts in the state store hold: no secrets, no
+raw API answers, no links to follow.
+
+#### Rotation, screen power, and who wins
+
+Keyboard actions are of two kinds, and only the second kind meets the rule of 17.5:
+
+| Kind | Examples | Lives in | Rule |
+|---|---|---|---|
+| View state | Focus, selection, scroll position, open overlay, hint bar | The display's session, in memory | Gone on disconnect, on idle, and whenever the display's page or dashboard changes for any reason. Never persisted, never a command. |
+| Commands | Page, dashboard, screen on/off, acknowledge, mute | The controller (5.2, 17.5) | Sent through the same controller as MQTT, the web interface and the API, with origin `keyboard`. **The latest command wins, whoever sent it**; a key press is neither stronger nor weaker than a Home Assistant button. |
+
+- **Idle.** After `idle` (default 60 s) without a key, the overlay closes, selection and focus clear and the
+  `auto` hint bar goes: an unattended display always returns to the plain dashboard.
+- **Rotation.** Any key holds the display on its current page for `hold` (default 5 min) from the last key
+  press, then rotation continues (the keyboard's form of 17.2's "a page command pauses rotation"). Space turns
+  the hold into a pause that lasts until Space is pressed again, and ends by itself after 60 minutes so a
+  forgotten pause does not freeze the wall. A page command from anywhere else during a hold wins: it shows its
+  page and starts its own pause of one period.
+- **Hold on problem** (17.2). While the keyboard is in use (not idle), a new unacknowledged crit does not pull
+  the page away from under the person; the header and footer signal still shows it. Once the keyboard is idle,
+  the jump happens, hold and pause notwithstanding.
+- **Wake on key** (`wake`, per display, default on in `navigate` and `operate`). A key pressed while the
+  screen is off is a "screen on" command with origin `keyboard`, sent at that moment. By 17.5 it then stays on.
+  Because a person who woke a screen at night walks away without turning it off, `wake_for` (default 10 min,
+  0 = stay on) ends it: after that long without a key the server sends "screen off", but only if the keyboard's
+  wake is still the latest screen command for that display (the provenance kept for 17.5). If Home Assistant,
+  the web interface or a schedule said anything about the screen in between, the keyboard's wake is over and
+  nothing happens. This is the schedule rule applied to a short window: act at the start and at the end, never
+  re-assert in between. With `wake` off, keys do nothing while the screen is off.
+- **Schedules** are unaffected otherwise. The Schedules page names the keyboard like any other origin ("screen
+  on: keyboard at desk-1 at 23:31", "page `network`: keyboard at desk-1 at 21:14").
+- **Presence stays in Home Assistant** (D13). ttywall offers the fact and no logic: a per-display "Keyboard
+  active" binary sensor (5.2), on from a key press until idle.
+
+The console itself unblanks on a key press when the client blanks with the console method (4.6), before the
+server has decided anything. The client therefore re-applies its commanded screen state whenever it reads input
+while the screen is meant to be off, and the server's `C {"screen": ...}` that follows the key settles it
+(**VERIFY (M14)** on the reference device: no visible flash of the stale picture).
+
+#### How keys travel
+
+`docs/wire.md` section 4 is the normative description. In short:
+
+| Piece | Design |
+|---|---|
+| Capability | A client that can read keys lists `keys` in the `caps` of its `J` frame. |
+| Switching on | The server sends `C {"keys": {"send": [...]}}` at attach and whenever the display's mode changes: the list of key names it wants. An empty list is "off". A client that has not received one sends no key, so a new client stays silent towards an old server, and an old client, which ignores unknown `C` keys and lists no `keys` capability, is never asked. The protocol version stays 2. |
+| Parsing | On the client. tty1 stays in raw mode; the client reads bytes, recognises a fixed table of escape sequences of the Linux console and of xterm (arrows, PgUp/PgDn, Home/End, Shift-Tab, F1, F5), resolves a lone Esc after 50 ms, and maps single printable ASCII bytes to themselves. Everything else is dropped: control bytes, bytes above 0x7E, unknown sequences (swallowed to their final byte). |
+| Minimal disclosure | A recognised key is sent only if it is in the server's list. In `navigate` mode the list holds no `a` or `m`; a password typed into the wrong keyboard leaves the device only as the few letters that are bound, and the server neither logs nor stores key names (only the actions they cause). |
+| Frame | `K`, client -> server, JSON `{"k": "<name>"}`, one key per frame, payload at most 64 bytes. |
+| Rate | The client sends at most 20 `K` frames a second and drops the rest (a held key auto-repeats faster). The server applies its own limit (30 a second, burst 60) and drops the excess. A stuck key must not take the display down: excess keys are dropped and counted, never a reason to close. Renders stay coalesced at 10 a second (3.6). |
+| Bad input | A `K` frame that is not the JSON above, or is oversized, is a protocol error (close 4400). A well-formed key the server did not ask for, or one arriving while the mode is `off`, is ignored and counted: mode changes race with key presses. |
+| Client states | Keys are sent only while a stream is attached. During pairing, DISCONNECTED, identify and the other screens the client draws itself, input is discarded as today. A reconnect starts with keys off until the server asks again. |
+
+Cost on the client: an input reader on the event loop in place of the 0.5 s drain, a parser of about 60 lines
+and one more frame type. Standard library only, as before (D16).
+
+#### Server side
+
+- **Session state.** Per display session: mode and key list sent, focused box, selected item key and scroll
+  offset per box, open overlay, hint and message timers, last key time, hold and pause deadlines, a rate
+  bucket. In memory only (3.6: "per viewer"); not in the settings store, not in `runtime`, not in backups.
+- **Rendering.** The page is rendered and cached as today, per (page, size, profile, theme, phase). A session
+  with view state gets a copy of that grid with a layer drawn on top: scrolled boxes (re-rendered for that
+  session alone), selection and focus marks, the overlay, the footer's hint segment. Sessions without view
+  state, which is every display nobody is touching, cost nothing extra. The differ sends only the cells that
+  changed, so moving the selection one row costs two rows of cells. Opening and closing an overlay is a diff,
+  not a full repaint.
+- **Dispatch.** One table: key name x context (confirmation, overlay, box, page) -> action, with the mode each
+  action needs. Commands go to the controller with origin `keyboard` and the display's id; the controller
+  records them for 17.5 as it does for the other origins.
+- **Audit and metrics.** Acknowledge, acknowledge all, mute, unmute, screen on/off and dashboard changes are
+  written to the audit log with actor `display <name> keyboard` (actor type `display`; there is no user). An
+  acknowledge made this way shows "acknowledged by keyboard at desk-1" wherever the acknowledger is shown.
+  Navigation is not audited. `ttywall_display_keys_total{display, result}` counts `accepted`, `ignored`,
+  `rate_limited`; key names are not a label.
+- **Text mirror.** The web interface's mirror of a display (13) shows the same cells, overlays included.
+
+#### What the keyboard can never do
+
+- Reach settings, users, sources, secrets, pairing, backups or another display. The action table above is the
+  whole surface; none of it is configuration.
+- Type text. No field on a display accepts characters.
+- Reach a shell or run anything on the device. The client has no key that it acts on locally (on a console),
+  starts no process on input, and passes input to nothing but the `K` encoder. There is still no getty on any
+  VT (4.5).
+- Raise its own mode, or see a dashboard the administrator did not make reachable (`dashboards`, below).
+
+A person at the device can also press keys that the kernel, not the client, acts on. These are closed
+independently of the keyboard mode, since a keyboard can be plugged in whatever the setting says:
+
+| Keys | Risk | Closed by |
+|---|---|---|
+| Alt-F1..F12, Alt-Left/Right (VT switching) | The dashboard disappears behind an empty VT, or behind tty3 with kernel messages (4.3). | The client takes its VT in process-controlled mode (`VT_SETMODE` with `VT_PROCESS`, an `ioctl` on its own controlling terminal: no root, standard library) and refuses every release request. `lock_vt = no` in `client.conf` turns this off for people who want to switch. **VERIFY (M14)**; if a kernel refuses, the installer's fallback is a console keymap include that unbinds the `Console_*` keys. |
+| Ctrl-Alt-Del | Reboot. | Installer: `systemctl mask ctrl-alt-del.target` and `CtrlAltDelBurstAction=none` in `/etc/systemd/system.conf.d/` (seven presses in two seconds otherwise force a reboot). |
+| Alt-SysRq combinations | Reboot, kill processes, remount. | Installer: `kernel.sysrq = 0` in `/etc/sysctl.d/`. |
+| Power, sleep and reboot keys of multimedia keyboards | Power off, suspend. | Installer: `HandlePowerKey=ignore`, `HandleSuspendKey=ignore`, `HandleRebootKey=ignore` in the logind drop-in (4.5). |
+| Scroll Lock, Ctrl-S | The console stops output: a frozen picture with a live connection, which the DISCONNECTED screen cannot catch. | Raw mode already disables Ctrl-S. For Scroll Lock the client restarts output (`tcflow(TCOON)`) with every heartbeat. **VERIFY (M14)**. |
+| Ctrl-C, Ctrl-Z, Ctrl-\ | Signals to the client. | Raw mode: they arrive as bytes and are dropped. |
+
+The installer applies its part by default (`--keep-console-keys` skips it) and `--status` reports each item.
+What stays open is what physical access always gives: the power plug, the SD card, the network cable (4.8).
+A device that only pretends to be a keyboard can do what the display's mode allows and no more.
+
+#### In a terminal window, and over SSH
+
+- **`ttywall-tty --view`.** Keys work there too: a `--view` client is a display with its own key, so its
+  display's mode applies. When its standard input is a terminal it lists `keys`, switches the terminal to
+  no-echo, character-at-a-time input for the session (restored on exit, also after a crash signal), and keeps
+  Ctrl-C. Two keys are handled locally and never sent: `q` and Ctrl-C quit. `--no-keys` makes it passive.
+  There is no VT to lock and no screen to wake.
+- **SSH pty viewer** (optional, 3.7). The server parses the pty's input with the same key table and feeds the
+  same dispatch, so the viewer gets the same keys, overlays and hint bar; `q` and Ctrl-C close the session.
+  Each viewer key gets the same three-way mode (default `navigate`). This changes one thing that exists today:
+  a viewer's `a` acknowledges only when its key is set to `operate`. Audit actor: `viewer <key name> keyboard`.
+
+#### Settings
+
+Per display, on the Displays page (admin) and in the bootstrap file under `displays.<id>.keyboard`:
+
+| Setting | Values | Default |
+|---|---|---|
+| `mode` | `off`, `navigate`, `operate` | `navigate` |
+| `hints` | `auto`, `always`, `off` | `auto` |
+| `idle` | 10 s - 10 min | 60 s |
+| `hold` | 0 - 60 min | 5 min |
+| `wake` | on / off | on |
+| `wake_for` | 0 (stay on) - 120 min | 10 min |
+| `dashboards` | `assigned` (only the display's own), a list, or `all` | `assigned` |
+
+The Displays page also shows whether the display's client can send keys at all ("client too old for keyboard
+support" when the `keys` capability is missing) and when a key was last received. Changes apply to the live
+session at once (a new `C {"keys": ...}`), without a reconnect.
+
+Not in the first version, on purpose: mouse and touch; key bindings editable by the user; typing a search;
+un-acknowledge from the keyboard (the web interface has it); per-user keyboards (a PIN before `operate`) -
+noted under "Later" in section 9.
+
+---
 
 ## 18. Migration from the current code
 
@@ -2146,6 +2432,24 @@ What happens to each part of the PoC, in milestone order. "Stays" means no chang
 | standard library `sqlite3`, `hashlib.scrypt`, `secrets`, `zipfile` | Store, password hashes, keys, backups | - |
 
 The display client and the installer add nothing: Python standard library and POSIX `sh`.
+
+### 18.4 Keyboard support (M14), by module
+
+Not built. What 17.8 changes in the code as it stands after M12:
+
+| Part | Change |
+|---|---|
+| `client/ttywall-tty` | `drain_input` and the 0.5 s `_drain_loop` become an input reader on the event loop feeding a key parser (fixed sequence table, lone-Esc timer); `keys` in `J.caps`; handling of `C {"keys"}`; `K` frames with the client-side rate limit; VT lock (`VT_SETMODE`) and `tcflow(TCOON)` on the owned tty; no-echo input, `q` and `--no-keys` in `--view`. Still one file, standard library only. |
+| `client/install/` | Console-key step (sysctl, systemd and logind drop-ins), `--keep-console-keys`, lines in `--status`, manifest entries so `--uninstall` restores them. |
+| `transport/wire.py`, `displayws.py` | Frame type `K` (size cap, JSON check, server-side rate bucket); `C {"keys"}` in the attach sequence and on a settings change. |
+| `transport/viewers.py` | Per-session view state; idle, hold, pause and wake timers; the layer pass after the cached page render. |
+| new `core/keyboard.py` | Key names, the action table (key x context -> action, mode needed), dispatch. No I/O: unit-testable alone. |
+| `render/` | `canvas.row(y, item_key)` and scroll offset in the shared `problems` and `table` widgets; selection and focus marks; overlay boxes; footer hint segment with the narrow-screen order. Exported through `ttywall.plugin_api` as an optional addition to API version 1. |
+| `control/controller.py` | Origin `keyboard` with the display id, for provenance (17.5) and audit; the `wake_for` end as a conditional command. |
+| `control/mqtt.py` | "Keyboard active" binary sensor per display. |
+| `config.py`, `settings/`, `web/` | `displays.<id>.keyboard` (schema, defaults, bootstrap file); fields on the Displays page; audit actor type `display`. |
+| `transport/sshd.py` | Last: pty input through the same parser and dispatch; mode per viewer key. |
+| Docs | `docs/wire.md` section 4 becomes "built"; `docs/display-device.md` (keys, console hardening); `docs/INTERFACES.md`. |
 
 ---
 

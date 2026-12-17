@@ -119,6 +119,7 @@ optional `X-Ttywall-Protocol` request header is present and is not `2`.
 | `C` control | server -> client | JSON object with exactly one of the keys in 2.5 |
 | `S` status | client -> server, every 30 s and on change | JSON object, see 2.6 |
 | `R` repaint | client -> server | empty; asks for a full repaint |
+| `K` key | client -> server | **planned, not built** (section 4): JSON `{"k": "<name>"}` |
 
 A client that sees no frame for 10 s treats the connection as dead, closes it, and draws its own DISCONNECTED
 screen. Reconnect back-off: 1, 2, 5, 10 s, then every 10 s. A second connection with the same key replaces the
@@ -144,6 +145,8 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
 | `hostname` | 2 | For the Displays page. |
 
+Planned, not built: the capability `keys` (section 4).
+
 ### 2.5 `C` payloads
 
 The set is closed. A client ignores (and logs) a `C` frame with a key it does not know.
@@ -157,6 +160,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"font": {"file": "Uni2-Terminus24x12"}}` | 2 | If the name matches `^[A-Za-z0-9._-]{1,64}$` and exists in the system console font directory: loads it with `setfont`, re-reads the tty size, sends `S`. Otherwise sends `S` with `font_error`. |
 | `{"rekey": {"api_key": "ttw_..."}}` | 2 | Stores the new key in place of the old one (atomic replace), then sends `S` with `key_id` set to the new key's id. |
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. |
+| `{"keys": {"send": [...]}}` | 2, **planned, not built** | Section 4. |
 
 ### 2.6 `S` payload
 
@@ -219,3 +223,78 @@ The server checks the key against the database every 2 s while a stream is open,
 - Send the key before the server's identity is checked (1.3).
 - Act on anything outside the `C` set of 2.5. There is no frame for running a command or updating the client.
 - Keep showing the last picture without heartbeats. Ten seconds of silence means DISCONNECTED.
+- Planned with section 4: forward input as bytes, send a key the server did not ask for, act on a key itself
+  (other than quitting in `--view`), or hand input to a shell or any other program.
+
+## 4. Keyboard input (planned, not built)
+
+Design: `docs/architecture.md` 17.8 (decision D24, milestone M14). Nothing in this section is implemented; a
+client today discards all input and a server today drops a connection that sends a `K` frame (2.2). The protocol
+version stays 2: everything here is switched on by a capability and a control frame, so the four combinations
+of old and new client and server keep working.
+
+| Client | Server | What happens |
+|---|---|---|
+| old | old | As today. |
+| new | old | The client lists `keys` in `J.caps`; the server ignores the unknown capability and never sends `C {"keys"}`; the client therefore never sends `K`. |
+| old | new | No `keys` capability, so the server never sends `C {"keys"}`. (An old client would ignore it anyway, 2.5.) The Displays page says the client is too old for keyboard support. |
+| new | new | Below. |
+
+### 4.1 Capability and switching on
+
+- `J.caps` gains `keys`: the client can read keys from its terminal. A `--view` client lists it when its standard
+  input is a terminal and `--no-keys` was not given.
+- `C {"keys": {"send": ["left", "right", "?", ...]}}`, server -> client: the key names the server wants, at most
+  64. Sent in the attach sequence right after `C {"name"}`, and again whenever the display's keyboard setting
+  changes. An empty list means off. Names the client does not know are ignored.
+- The client's key state is per connection: it starts as off at every connect and is set only by this frame.
+
+### 4.2 `K` frame
+
+Client -> server. Payload: JSON object `{"k": "<name>"}`, at most 64 bytes, one key press per frame. No key
+release, no repeat flag, no modifiers, no timestamps.
+
+Key names (the closed set; a client never sends anything else):
+
+| Name | Key | Bytes recognised (`ESC` = 0x1B) |
+|---|---|---|
+| `left`, `right`, `up`, `down` | Arrows | `ESC [ D`, `C`, `A`, `B`; `ESC O D`, `C`, `A`, `B` |
+| `pgup`, `pgdn` | Page Up, Page Down | `ESC [ 5 ~`, `ESC [ 6 ~` |
+| `home`, `end` | Home, End | `ESC [ 1 ~`, `ESC [ 4 ~`; `ESC [ H`, `ESC [ F`; `ESC O H`, `ESC O F`; `ESC [ 7 ~`, `ESC [ 8 ~` |
+| `tab`, `btab` | Tab, Shift-Tab | 0x09; `ESC [ Z` |
+| `enter` | Enter | 0x0D or 0x0A |
+| `esc` | Escape | 0x1B followed by no byte within 50 ms |
+| `space` | Space | 0x20 |
+| `f1`, `f5` | F1, F5 | `ESC [ [ A`, `ESC [ [ E` (Linux console); `ESC O P`, `ESC [ 1 1 ~`; `ESC [ 1 5 ~` |
+| the character itself | `0`-`9`, `a`-`z`, `A`-`Z`, `?` | The single byte |
+
+Shift-Tab on the Linux console depends on the console keymap (**VERIFY (M14)**: the default keymaps of the
+supported distributions; where it sends a plain Tab, only `tab` is available).
+
+Parsing rules for the client:
+
+1. Input is read as bytes from the client's own terminal in raw mode (or no-echo, character-at-a-time mode in
+   `--view`), into a buffer of at most 64 bytes; on overflow the buffer is emptied.
+2. `ESC [` starts a control sequence: parameter bytes 0x30-0x3F, intermediate bytes 0x20-0x2F, one final byte
+   0x40-0x7E. The Linux console's `ESC [ [ x` takes one more byte. `ESC O x` is three bytes. `ESC` followed
+   by any other byte within 50 ms (Alt-key) is two bytes. A whole sequence is looked up in the table; one that
+   is not there is dropped whole. A sequence longer than 16 bytes is dropped.
+3. Outside a sequence: a byte in the table is its key; every other byte (control characters, 0x7F, 0x80-0xFF)
+   is dropped.
+4. A recognised key is sent only if its name is in the last `C {"keys"}` list of this connection.
+5. At most 20 `K` frames a second; keys beyond that are dropped, not queued.
+6. Keys are sent only while the stream is attached and the client is showing the server's picture. While the
+   client draws a screen of its own (pairing, DISCONNECTED, identify, key revoked), input is discarded.
+
+### 4.3 What the server does with it
+
+| Case | Server |
+|---|---|
+| `K` with a name it asked for | Maps it to an action for that display (architecture 17.8). The answer is ordinary `D` frames (and `C {"screen"}` for a wake); there is no reply frame. |
+| `K` with a well-formed name it did not ask for, or while the display's keyboard is off | Ignored and counted. Not an error: a setting change can cross a key press. |
+| More than 30 `K` frames a second (burst 60) | The excess is dropped and counted. The connection stays open. |
+| `K` whose payload is not `{"k": "<string of 1-8 characters>"}`, or is over 64 bytes | Protocol error, close 4400. |
+| `K` before `J` | Protocol error, close 4400 (as for any frame before the hello). |
+
+The server never logs or stores key names; it records the actions they cause. A key cannot name a command, a
+path, a setting or text: the set above is all there is, and what each name means is decided on the server.
