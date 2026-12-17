@@ -246,6 +246,7 @@ def _draw_scope(c: Canvas, sc: Scope, view: SourceView, o: Mapping[str, Any]) ->
     trails = trails_of(f) if o.get("trails", True) else {}
     lead_min = float(o.get("lead", 1) or 0)
     placed: list[tuple[Aircraft, int, int]] = []
+    acells: set[tuple[int, int]] = set()  # cells holding a target or a leader: map text never covers them
     glyph_marks: list[tuple[int, int, str, int, bool]] = []
     for a in sorted(shown, key=lambda a: (-a.dist_km)):
         x, y = sc.project(a.e, a.n, rng)
@@ -253,6 +254,7 @@ def _draw_scope(c: Canvas, sc: Scope, view: SourceView, o: Mapping[str, Any]) ->
             tx_, ty_ = sc.project(te, tn, rng)
             px.set(tx_, ty_, C_TRAIL if k >= len(trails[a.index]) // 2 else C_TRAIL_OLD, P_TRAIL)
         fg = aircraft_fg(a)
+        lead_fg = C_GREY if fg == C_WHITE else fg  # a shade below the target, so the target stands out
         pri = P_ALERT if a.emergency else P_TARGET
         moving = a.track >= 0 and a.gs >= 5
         if half:
@@ -263,24 +265,35 @@ def _draw_scope(c: Canvas, sc: Scope, view: SourceView, o: Mapping[str, Any]) ->
                 ex = x + length * math.sin(math.radians(a.track))
                 ey = sy - length * math.cos(math.radians(a.track))
                 if lead_min > 0:
-                    px.line(x, sy, round(ex), round(ey), fg, P_LEADER)
+                    px.line(x, sy, round(ex), round(ey), lead_fg, P_LEADER)
                     for s in range(length + 1):
-                        occ.mark(round(x + (ex - x) * s / length), round(sy + (ey - sy) * s / length) // 2)
+                        cell = (round(x + (ex - x) * s / length), round(sy + (ey - sy) * s / length) // 2)
+                        occ.mark(*cell)
+                        acells.add(cell)
             px.disc_cell(tx, ty, fg, pri)
         else:
             tx, ty = x, y
             glyph_marks.append((x, y, "o", fg, a.emergency))
             if moving and lead_min > 0:
                 dx, dy, kind = leader_cell(a.track)
-                glyph_marks.append((x + dx, y + dy, kind, fg, False))
+                glyph_marks.append((x + dx, y + dy, kind, lead_fg, False))
                 occ.mark(x + dx, y + dy)
+                acells.add((x + dx, y + dy))
         occ.mark(tx, ty)
+        acells.add((tx, ty))
         placed.append((a, tx, ty))
 
     px.flush(c)
     for x, y, kind, fg, bold in glyph_marks:
         ch = {"v": c.glyphs.single.v, "h": c.glyphs.single.h}.get(kind, kind)
         c.put(x, y, ch, fg, bold=bold)
+
+    def map_text(x: int, y: int, t: str, fg: int, bold: bool = False) -> None:
+        """Scope map text (bearings, ring distances, the centre mark) under the aircraft: a character whose cell
+        holds a target or a leader is left out, as on a scope where traffic is drawn over the map."""
+        for i, ch in enumerate(t):
+            if (x + i, y) not in acells:
+                c.put(x + i, y, ch, fg, bold=bold)
 
     # text: compass, bearings, ring distances, centre, legend
     ring_top = (cy - ry) // sc.vpc
@@ -294,16 +307,16 @@ def _draw_scope(c: Canvas, sc: Scope, view: SourceView, o: Mapping[str, Any]) ->
             a = math.radians(deg)
             x, y = cx + round(rxc * math.sin(a)) - 1, crow - round(ryc * math.cos(a))
             if 0 <= x and x + 3 <= c.w and 0 <= y < c.h:
-                c.text(x, y, f"{deg:03d}", C_GREEN)
+                map_text(x, y, f"{deg:03d}", C_GREEN)
                 occ.mark(x, y, 3, 1)
     for v in vals:
         r = R * v / rng_val
         x, y = cx + 1, sc.cell(cx, round(cy + r * ys))[1]
         if r >= 3 and y < c.h:
             t = f"{v:g}"
-            c.text(x, y, t, C_GREEN)
+            map_text(x, y, t, C_GREEN)
             occ.mark(x, y, len(t), 1)
-    c.put(ccol, crow, "+", C_WHITE, bold=True)
+    map_text(ccol, crow, "+", C_WHITE, bold=True)
     occ.mark(ccol, crow)
     legend = f"{rng_val:g} {dist_unit(units)}"
     c.text(0, 0, legend, C_BRIGHT_GREEN, bold=True)

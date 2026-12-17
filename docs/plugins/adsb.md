@@ -120,7 +120,8 @@ N E S W letters, a tick and a bearing label every 30 degrees, and every aircraft
 (the distance it covers in `lead` minutes, drawn at any angle) with a **two-line data block**: callsign (or hex), then
 altitude in hundreds of feet (hundreds of metres in `metric`), a climb mark `^` `v` or `-`, and speed in tens of knots
 (`360-45` = 36000 ft, level, 450 kt; `082v24` = 8200 ft descending, 240 kt; `GND` on the ground). Short trails come
-from a ring buffer in the plugin.
+from a ring buffer in the plugin. Traffic is drawn over the map: where a target or leader sits on the centre mark, a
+ring distance or a bearing label, that character of the map text is left out.
 
 | Profile | How it is drawn |
 |---|---|
@@ -136,9 +137,10 @@ another target, leader, label or compass letter, with one blank cell between blo
 is free (sticky), so labels do not hop from update to update and the differ sends fewer bytes. No room: callsign only,
 then target only. Small scopes (radius under 14 cells) show callsigns only, under 9 none.
 
-**Range** is `auto` by default: the smallest of 10, 20, 50, 100, 150, 200, 300, 400 (nm or km) that holds the 95th
-percentile of the distances, changed only after the plugin has wanted another step for `range_hold` seconds (60), so the
-scope does not repaint on every aircraft. Give a number to fix it. Aircraft beyond the range are not drawn (`+N out`).
+**Range** is `auto` by default: the smallest of 10, 20, 30, 50, 75, 100, 150, 200, 300, 400 (nm or km) that holds the
+95th percentile of the distances, changed only after the plugin has wanted another step for `range_hold` seconds (60),
+so the scope does not repaint on every aircraft. Zooming in also needs the traffic within 85% of the smaller range, so
+aircraft near a step's edge do not flip the range back and forth; an empty sky starts at 100. Give a number to fix it. Aircraft beyond the range are not drawn (`+N out`).
 
 Options: `range` (number or `auto`), `rings` (count; default round steps), `labels` (`full`, `callsign`, `off`),
 `max_labels`, `trails`, `lead` (minutes, 0 = no leader), `hide_ground`, `list` (`auto`: the flight list on the right

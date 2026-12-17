@@ -223,7 +223,7 @@ async def test_radar_stock_font_targets_and_leaders(view):
     assert "─o" in text  # TST404 flies west: its leader is the cell to the left of the target
     for ch in "NESW":
         assert ch in text
-    assert "100 nm" in text and "N-UP" in text and "8 ac" in text
+    assert "75 nm" in text and "N-UP" in text and "8 ac" in text
 
 
 async def test_radar_half_blocks_draw_rings_as_pixels(view):
@@ -291,6 +291,32 @@ async def test_radar_labels_stay_put_between_updates(view):
     p2 = {n: pos(g2, n) for n in p1}
     for n in p1:
         assert abs(p1[n][0] - p2[n][0]) <= 3 and abs(p1[n][1] - p2[n][1]) <= 2, (n, p1[n], p2[n])
+
+
+def _facts_view(*planes):
+    """A view straight from facts: each plane is (east km, north km, name), stationary (no leader)."""
+    tracks, names = [], []
+    for e, n, name in planes:
+        tracks += [e, n, 20000, -1, -1, 0, 1200, 0.0, 0, 0]
+        names.append(f"abc{len(names):03d} {name} - -")
+    return view_of(Snapshot(items=(), facts={"kind": "adsb", "units": "aviation", "tracks": tracks,
+                                              "names": "\n".join(names), "trails": []}))
+
+
+@pytest.mark.parametrize("prof", [LINUX, LINUX_BLOCKS])
+def test_radar_map_text_never_covers_a_target(prof):
+    """The centre mark and the ring distances are map text: an aircraft right on them stays visible."""
+    S.clear_sticky()
+    sc = S.plan_scope(100, 34, prof.glyphs.half_blocks)
+    rng_km = 20 * A.NM_KM
+    ring_km = 5 * A.NM_KM  # the first ring of a 20 nm scope, labelled "5" one cell right of the vertical axis
+    e = 1.2 * rng_km / sc.radius  # one pixel east: the label's first cell
+    v = _facts_view((0.0, 0.0, "OVERHD"), (e, -ring_km, "ONRING"))
+    g = grid_of(v, 100, 34, prof, range=20, list="off", labels="off")
+    for e_, n_ in ((0.0, 0.0), (e, -ring_km)):
+        x, y = sc.cell(*sc.project(e_, n_, rng_km))
+        ch = chr(g.get(x, y)[0])
+        assert ch not in "+5" and g.get(x, y)[1] == A.C_WHITE, (x, y, ch)
 
 
 async def test_radar_shows_no_coordinates():
