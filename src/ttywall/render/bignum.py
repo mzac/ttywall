@@ -49,6 +49,10 @@ def _digit(ch: str, pw: int, ph: int, t: int) -> list[list[bool]]:
             for x in range(max(0, x0), min(pw, x1)):
                 g[y][x] = True
 
+    if ch == "1":  # a centred bar: a seven-segment 1 (right bar only) leaves a hole and pushes the text right
+        c0 = (pw - t) // 2
+        fill(c0, 0, c0 + t, ph)
+        return g
     if "a" in segs:
         fill(0, 0, pw, t)
     if "g" in segs:
@@ -263,6 +267,10 @@ def big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 
             ox += max(1, pw // 2)
             continue
         segs, r = _SEGMENTS.get(ch, ""), ox + pw - 1
+        if ch == "1":  # centred, like the pixel styles
+            vline(ox + (pw - 1) // 2, 0, ph - 1)
+            ox += pw
+            continue
         if "a" in segs:
             hline(0, ox, r)
         if "g" in segs:

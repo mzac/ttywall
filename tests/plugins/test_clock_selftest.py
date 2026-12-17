@@ -323,3 +323,17 @@ def test_big_number_untrusted_text_is_blank():
     big_number(c, 0, 0, "\x1b[2J9", 15, 1)
     t = "\n".join(g.text_lines())
     assert "\x1b" not in t and "[" not in t and set(t) & LINES  # only the 9 is drawn
+
+
+def test_big_digits_with_ones_stay_centred():
+    """A 1 is a centred bar: "11:11" or "18:11:53" must not lean to the right (seven-segment 1s leave a hole)."""
+    from ttywall.render.bignum import big_number, big_size, fit_scale
+    from ttywall.render.term import LINUX_BLOCKS
+    for prof in (LINUX, LINUX_BLOCKS):
+        for t in ("11:11", "18:11:53", "21:10"):
+            c, g = canvas(60, 12, prof)
+            k = fit_scale(t, 60, 12, prof.glyphs)
+            bw, _ = big_size(t, prof.glyphs, k)
+            big_number(c, (60 - bw) // 2, 0, t, 15, k)
+            cols = [i for i in range(60) if any(ln[i] != " " for ln in g.text_lines())]
+            assert abs(cols[0] - (59 - cols[-1])) <= 3, (prof.name, t, cols[0], 59 - cols[-1])
