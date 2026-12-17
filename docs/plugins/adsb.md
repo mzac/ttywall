@@ -1,7 +1,8 @@
 # ADS-B plugin (`adsb`)
 
 Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see
-[the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds. Read-only: only
+[the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds, or
+(`input: fr24_receiver`) a [Flightradar24 receiver box](#flightradar24-receiver-box). Read-only: only
 `GET`. Nothing is ever sent to the decoder or to any third party.
 
 Aircraft are **facts**, not items: eighty aircraft changing every two seconds must not flood the problem list, the
@@ -32,16 +33,53 @@ dump1090-fa, which fr24feed's own installer sets up) and point `url` at that. Se
 `http://192.0.2.10:8754`) to read the feeder's `monitor.json` too: only its health (`feed_status`, aircraft count) is
 shown, as the `feeder/fr24` item.
 
+## Flightradar24 receiver box
+
+The FR24 Receiver (web interface "FR24 Receiver", firmware 2.x) has no `aircraft.json`. Set **Input** to
+`fr24_receiver`:
+
+| Option | What to enter |
+|---|---|
+| `url` | `http://<box>` (port 80, no path) |
+| `username` | the user name of the box's web interface (from its sticker or setup sheet) |
+| `password` (secret) | its password: write-only in the web interface, `password_file:` / `password_env:` in a bootstrap file |
+
+The box asks for HTTP Digest authentication (SHA-256 with `userhash`; MD5 and Basic are understood too). The same
+`username` and `password` also work for an `aircraft_json` decoder behind a login. Wrong credentials make the source
+`auth_failed`.
+
+What is read, all with `GET` (the plugin never calls `systemctl.php`, `settings.php` or anything that changes the
+box; the box has a reboot button, ttywall cannot press it):
+
+- `/flights.js` every poll (the box's own page uses 1.5 s): the aircraft. It is JSONP with empty array slots, so it is
+  read with a small tolerant parser (no `eval`); aircraft at latitude/longitude 0/0 have no position.
+- `/stats.json` every 10 s: messages per second (`f1090`), temperature, GPS satellites.
+- `/` (the overview page) every 60 s: `FR24 feeding`, uptime, temperature, GPS status, antenna status, satellites and
+  the GPS position. Nothing else on the page is looked at.
+
+Items: **FR24 feeder** (`feeder/fr24`, warn when feeding is NO), **FR24 receiver GPS** (`receiver/gps`, warn when the GPS
+status or the antenna status is not OK), **FR24 receiver temperature** (`receiver/temp`, warn above `max_temp`, default
+70 C) and the usual receiver feed item (message-rate drop with `min_message_rate`). Severities: `feeder_down` and
+`receiver_fault` in the severity mapping. **Test** reports for example `FR24 receiver: 77 aircraft (64 with position),
+feeding YES` and nothing private.
+
+Privacy: the box's GPS position is used (in memory only) to place aircraft, like `receiver.json`; it, the radar code,
+the IP addresses and the MAC address are never put into facts, items, logs, errors, metrics, the API or any rendered
+text. Without a position (no GPS fix and no `location` secret) the list shows no distances and the radar shows "set a
+location or use a receiver with GPS".
+
 ## Privacy: the home location
 
 Your receiver's position is your address. The plugin is built so that it does not need to keep it:
 
 1. **No coordinates at all.** When the decoder sends the distance and bearing of every aircraft (`r_dst`, `r_dir` in
    recent readsb and tar1090) the plugin uses those.
-2. Otherwise the receiver position from the decoder's own `receiver.json` (`lat`, `lon`), read when needed and held
-   **in memory only** (re-read every 10 minutes while unknown).
-3. Otherwise the **secret** `location` (`lat,lon`, decimal degrees): write-only in the web interface, encrypted in the
-   store, `location_file:` / `location_env:` in a bootstrap file.
+2. Otherwise the **secret** `location` (`lat,lon`, decimal degrees) when it is set: it wins over the next one, for both
+   inputs. Write-only in the web interface, encrypted in the store, `location_file:` / `location_env:` in a bootstrap
+   file.
+3. Otherwise the receiver position from the decoder's own `receiver.json` (`lat`, `lon`) or the FR24 box's GPS, read
+   when needed and held **in memory only** (`receiver.json` is re-read every 10 minutes while unknown, the box's page
+   every 60 s).
 
 Every aircraft position is converted to **east/north kilometres relative to the receiver on arrival** and the
 latitude and longitude are dropped. Facts, items, labels, logs, errors, metrics, MQTT and API answers never hold a
@@ -58,7 +96,9 @@ longitude 0 and made-up callsigns, hexes and registrations.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `url` * | string (uri) |  | **Decoder URL.** Base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json) |
+| `url` * | string (uri) |  | **Receiver URL.** aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the Flightradar24 receiver box, e.g. http://192.0.2.10 |
+| `input` | `aircraft_json` / `fr24_receiver` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder. fr24_receiver: a Flightradar24 receiver box (firmware 2.x, port 80, needs username and password) |
+| `username` | string |  | **Username.** For HTTP Digest/Basic authentication when the receiver asks for it (the FR24 box always does); the password is a write-only secret |
 | `units` | `aviation` / `metric` | `"aviation"` | **Units.** aviation: feet, knots, nautical miles; metric: metres, km/h, km |
 | `fr24feed_url` | string (uri) |  | **Flightradar24 feeder URL.** Optional, e.g. http://192.0.2.10:8754: reads monitor.json for the feeder's health only |
 | `max_range` | number |  | **Ignore aircraft beyond.** Distance in nm (aviation) or km (metric); 0 keeps everything |
@@ -71,10 +111,12 @@ longitude 0 and made-up callsigns, hexes and registrations.
 | `range_hold` | integer | `60` | **Auto range changes after.** Seconds the radar's auto range must want another step before it changes (s) *Advanced.* |
 | `use_stats` | boolean | `false` | **Read stats.json too.** Adds the decoder's one-minute peak signal to the stats widget *Advanced.* |
 | `stale_after` | integer | `30` | **Feed stopped after.** Seconds the decoder's own clock (now) may stand still before the source counts as failed (s) *Advanced.* |
+| `max_temp` | number | `70` | **Warn above temperature.** Degrees Celsius; FR24 receiver box only *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here (an emergency squawk is a warning by default: critical flashes the whole screen for something nobody in the house can act on) *Advanced.* |
 | `severity.emergency` | `ok` / `info` / `warn` / `crit` | `"warn"` | **emergency.** |
 | `severity.feeder_down` | `ok` / `info` / `warn` / `crit` | `"warn"` | **feeder down.** |
 | `severity.low_rate` | `ok` / `info` / `warn` / `crit` | `"warn"` | **low rate.** |
+| `severity.receiver_fault` | `ok` / `info` / `warn` / `crit` | `"warn"` | **receiver fault.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -82,7 +124,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Receiver position as 'lat,lon' (only when the decoder reports no distances and no position; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
+| `password` | Password for HTTP Digest/Basic authentication (FR24 receiver box, or a decoder behind a login) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Use `ca_file` or `fingerprint` for a decoder behind an internal certificate authority.

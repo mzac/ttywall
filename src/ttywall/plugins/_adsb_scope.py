@@ -207,6 +207,8 @@ class RadarWidget:
             draw_list(canvas, view, o)  # compact fallback
             return
         _draw_scope(canvas.sub(0, 0, sw, canvas.h), scope, view, o)
+        if f.get("no_home"):
+            canvas.text_ellipsis(0, canvas.h - 1, "set a location or use a receiver with GPS", sw, C_YELLOW)
         if lw:
             canvas.vline(sw, 0, canvas.h, "single", C_GREEN)
             draw_list(canvas.sub(sw + 2, 0, lw - 1, canvas.h), view, o)

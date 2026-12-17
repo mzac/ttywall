@@ -1,6 +1,6 @@
-"""adsb plugin: aircraft from a local ADS-B decoder (docs/plugins/adsb.md).
+"""adsb plugin: aircraft from a local ADS-B decoder or a Flightradar24 receiver box (docs/plugins/adsb.md).
 
-Read-only: only ``GET <url>/data/aircraft.json`` (and, beside it, ``receiver.json`` and optionally ``stats.json``;
+Read-only: for the FR24 receiver box only ``GET /flights.js``, ``/stats.json`` and ``/`` (HTTP Digest). Otherwise only ``GET <url>/data/aircraft.json`` (and, beside it, ``receiver.json`` and optionally ``stats.json``;
 optionally ``GET <fr24feed_url>/monitor.json`` for the feeder's health). Aircraft are facts, not items; items are the
 receiver and feeder health and emergency squawks. No latitude or longitude is ever published, logged or put in an
 error (privacy rules of docs/plugins/adsb.md): positions become east/north kilometres relative to the receiver.
@@ -9,10 +9,12 @@ error (privacy rules of docs/plugins/adsb.md): positions become east/north kilom
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import math
 import re
 import time
+from urllib.parse import urlsplit
 from collections import deque
 from typing import Any, Callable, Mapping
 
@@ -25,9 +27,12 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    range_steps_km)
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._common import read_capped
+from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-SEVERITY_DEFAULTS = {"emergency": "warn", "feeder_down": "warn", "low_rate": "warn"}
+SEVERITY_DEFAULTS = {"emergency": "warn", "feeder_down": "warn", "low_rate": "warn", "receiver_fault": "warn"}
+STATUS_EVERY = 60.0  # the FR24 box's status page is polled slowly
+STATS_EVERY = 10.0
 MAX_BODY = 2 * 1024 * 1024
 KNOWN_PATHS = ("/data/aircraft.json", "/tar1090/data/aircraft.json", "/skyaware/data/aircraft.json",
                "/dump1090-fa/data/aircraft.json", "/dump1090/data/aircraft.json")
@@ -66,17 +71,29 @@ class AdsbPlugin(Plugin):
     name = "adsb"
     title = "ADS-B aircraft"
     default_interval = 2.0
-    secrets = {"location": "Receiver position as 'lat,lon' (only when the decoder reports no distances and no "
-                           "position; it never leaves ttywall: positions are converted to km from it on arrival)"}
+    secrets = {"location": "Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; "
+                           "it never leaves ttywall: positions are converted to km from it on arrival)",
+               "password": "Password for HTTP Digest/Basic authentication (FR24 receiver box, or a decoder behind "
+                           "a login)"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "required": ["url"],
         "properties": {
-            "url": {"type": "string", "format": "uri", "title": "Decoder URL",
-                    "description": "Base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 "
-                                   "(the plugin adds /data/aircraft.json unless the URL already ends in .json)",
+            "url": {"type": "string", "format": "uri", "title": "Receiver URL",
+                    "description": "aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
+                                   "http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL "
+                                   "already ends in .json). fr24_receiver: the Flightradar24 receiver box, "
+                                   "e.g. http://192.0.2.10",
                     "x-ttywall": {"order": 1}},
+            "input": {"enum": ["aircraft_json", "fr24_receiver"], "default": "aircraft_json", "title": "Input",
+                      "description": "aircraft_json: a dump1090/readsb decoder. fr24_receiver: a Flightradar24 "
+                                     "receiver box (firmware 2.x, port 80, needs username and password)",
+                      "x-ttywall": {"order": 1.1}},
+            "username": {"type": "string", "title": "Username",
+                         "description": "For HTTP Digest/Basic authentication when the receiver asks for it "
+                                        "(the FR24 box always does); the password is a write-only secret",
+                         "x-ttywall": {"order": 1.2}},
             "units": {"enum": ["aviation", "metric"], "default": "aviation", "title": "Units",
                       "description": "aviation: feet, knots, nautical miles; metric: metres, km/h, km",
                       "x-ttywall": {"order": 2}},
@@ -112,6 +129,8 @@ class AdsbPlugin(Plugin):
                             "description": "Seconds the decoder's own clock (now) may stand still before the source "
                                            "counts as failed",
                             "x-ttywall": {"order": 13, "advanced": True, "unit": "s"}},
+            "max_temp": {"type": "number", "minimum": 0, "default": 70, "title": "Warn above temperature",
+                         "description": "Degrees Celsius; FR24 receiver box only", "x-ttywall": {"order": 13.5, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here (an emergency squawk is a warning by default: "
                                         "critical flashes the whole screen for something nobody in the house can act on)",
@@ -138,6 +157,13 @@ class AdsbPlugin(Plugin):
         self._max_today = 0.0
         self._empty_since: float | None = None
         self._auto: AutoRange | None = None
+        self._digest: Digest | None = None
+        self._basic: str | None = None
+        self._status: dict[str, Any] = {}  # FR24 box: status page fields (memory only)
+        self._status_at = -1e9
+        self._stats_at = -1e9
+        self._temp: float | None = None
+        self._sats: int | None = None
 
     # ---- requests -------------------------------------------------------------------------------------------
 
@@ -149,20 +175,60 @@ class AdsbPlugin(Plugin):
             return base, base.rsplit("/", 1)[0]
         return base + "/data/aircraft.json", base + "/data"
 
+    async def _fetch(self, ctx: Context, url: str, what: str, accept: str = "application/json") -> bytes:
+        """GET with HTTP Digest (SHA-256 or MD5) or Basic authentication when the server asks for it and a username
+        and password are set. A nonce is kept and reused; a 401 asks for a new one once."""
+        user, pw = str(ctx.config.get("username") or ""), ctx.secret("password")
+        sp = urlsplit(url)
+        uri = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+        for attempt in range(3):
+            headers = {"Accept": accept}
+            sent = False
+            if self._digest is not None and self._digest.ready:
+                headers["Authorization"] = self._digest.header("GET", uri)
+                sent = True
+            elif self._basic:
+                headers["Authorization"] = self._basic
+                sent = True
+            async with ctx.http().get(url, headers=headers) as r:
+                if r.status == 401:
+                    if not user or not pw:
+                        raise AuthError(f"the receiver asks for a username and password ({what}, HTTP 401)")
+                    hs = r.headers.getall("WWW-Authenticate", [])
+                    dg = self._digest or Digest(user, pw)
+                    stale = dg.is_stale(hs)
+                    if (not sent or stale) and attempt < 2 and dg.accept(hs):
+                        self._digest = dg
+                        continue
+                    if not sent and attempt < 2 and any(h.lower().startswith("basic") for h in hs):
+                        self._basic = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+                        continue
+                    self._digest, self._basic = None, None
+                    raise AuthError(f"the receiver rejected the username or password ({what}, HTTP 401)")
+                if r.status == 403:
+                    raise AuthError(f"the receiver rejected the request for {what} (HTTP 403)")
+                if r.status != 200:
+                    raise ConnectionError(f"{what} answered HTTP {r.status}")
+                return await read_capped(r, MAX_BODY, what)
+        raise AuthError(f"the receiver did not accept the login ({what})")
+
     async def _get(self, ctx: Context, url: str, what: str) -> Any:
-        async with ctx.http().get(url, headers={"Accept": "application/json"}) as r:
-            if r.status in (401, 403):
-                raise AuthError(f"the decoder rejected the request for {what} (HTTP {r.status})")
-            if r.status != 200:
-                raise ConnectionError(f"{what} answered HTTP {r.status}")
-            raw = await read_capped(r, MAX_BODY, what)
+        raw = await self._fetch(ctx, url, what)
         try:
             return json.loads(raw, parse_constant=lambda c: None)  # NaN and Infinity become "not sent"
         except ValueError:
             raise ValueError(f"{what} is not JSON") from None
 
+    @staticmethod
+    def _secret_home(ctx: Context) -> tuple[float, float] | None:
+        loc = ctx.secret("location")
+        return parse_location(loc) if loc else None
+
     async def _home_position(self, ctx: Context, rj_url: str, now: float) -> tuple[float, float] | None:
-        """receiver.json first (held in memory, retried every 10 minutes), then the location secret."""
+        """The location secret first, then receiver.json (held in memory, retried every 10 minutes)."""
+        home = self._secret_home(ctx)
+        if home is not None:
+            return home
         if self._home is None and now >= self._home_retry:
             self._home_retry = now + 600
             try:
@@ -172,15 +238,143 @@ class AdsbPlugin(Plugin):
                     self._home = (lat, lon)
             except (AuthError, AttributeError, *NET_ERRORS):
                 pass  # optional, and nothing here may name the URL
-        if self._home is not None:
-            return self._home
-        loc = ctx.secret("location")
-        return parse_location(loc) if loc else None
+        return self._home
+
+    # ---- Flightradar24 receiver box -------------------------------------------------------------------------
+
+    @staticmethod
+    def _fr24_base(cfg: Mapping[str, Any]) -> str:
+        return str(cfg["url"]).rstrip("/")
+
+    async def _fr24_status(self, ctx: Context, now: float) -> None:
+        if now - self._status_at < STATUS_EVERY:
+            return
+        self._status_at = now
+        try:
+            raw = await self._fetch(ctx, self._fr24_base(ctx.config) + "/", "the status page", "text/html")
+            st = parse_status(raw.decode("utf-8", "replace"))
+            if st:
+                self._status = st
+        except (AttributeError, *NET_ERRORS):
+            pass  # optional; AuthError propagates
+
+    async def _fr24_stats(self, ctx: Context, now: float) -> None:
+        if now - self._stats_at < STATS_EVERY:
+            return
+        self._stats_at = now
+        try:
+            doc = await self._get(ctx, f"{self._fr24_base(ctx.config)}/stats.json?avg=1&from={int(now) - 30}", "stats.json")
+            data: dict[str, list[Any]] = {}
+            for b in doc.get("blocks") or []:
+                for k, v in (b.get("data") or {}).items():
+                    if isinstance(v, list):
+                        data.setdefault(k, []).extend(v)
+
+            def nums(k: str) -> list[float]:
+                return [x for x in (_f(v, -1e9, 1e9) for v in data.get(k, [])) if x is not None]
+
+            f1090 = nums("f1090")[-10:]
+            if f1090:
+                self._rate = sum(f1090) / len(f1090)
+            t, s = nums("temp"), nums("sats")
+            self._temp = t[-1] if t else None
+            self._sats = int(s[-1]) if s else None
+        except (AuthError, AttributeError, TypeError, *NET_ERRORS):
+            pass
+
+    @staticmethod
+    def _read_fr24(key: str, v: list[Any], home: tuple[float, float] | None) -> dict[str, Any] | None:
+        """One entry of flights.js (17 slots: 0 hex, 1 lat, 2 lon, 3 track, 4 altitude ft, 5 speed kt, 6 squawk, 8 type,
+        9 registration, 14 on ground, 15 vertical speed, 16 callsign). Slot 7 (the box's radar code) is never read."""
+        def slot(i: int) -> Any:
+            return v[i] if i < len(v) else None
+
+        hx = clean(slot(0) if isinstance(slot(0), str) and slot(0) else key, 7).lower()
+        if not _HEX.match(hx):
+            return None
+        lat, lon = _f(slot(1), -90, 90), _f(slot(2), -180, 180)
+        placed = lat is not None and lon is not None and (lat != 0 or lon != 0)  # 0/0 means "no position"
+        pos = offset_km(home[0], home[1], lat, lon) if placed and home is not None else None  # type: ignore[arg-type]
+        ground = slot(14) is True
+        alt = ALT_GROUND if ground else _f(slot(4), -2000, 100000)
+        sq = clean(str(slot(6)) if isinstance(slot(6), (int, str)) and not isinstance(slot(6), bool) else "", 4)
+        return {
+            "hex": hx, "flight": clean(slot(16), 8), "type": clean(slot(8), 4).upper(), "reg": clean(slot(9), 10),
+            "pos": pos, "has_latlon": placed, "age": 0.0, "ground": ground,
+            "alt": ALT_UNKNOWN if alt is None else int(round(alt)),
+            "gs": _f(slot(5), 0, 2000), "trk": _f(slot(3), 0, 360), "vs": _f(slot(15), -30000, 30000) or 0.0,
+            "sq": int(sq) if sq.isdigit() and len(sq) == 4 else -1, "emerg": "", "mil": False, "int": False, "rssi": None}
+
+    async def _poll_fr24(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
+        now = self._now()
+        units = str(cfg.get("units") or "aviation")
+        base = self._fr24_base(cfg)
+        raw = await self._fetch(ctx, base + "/flights.js", "flights.js", "*/*")
+        flights = parse_flights_js(raw)
+        await self._fr24_status(ctx, now)
+        await self._fr24_stats(ctx, now)
+        home = self._secret_home(ctx) or self._status.get("gps")
+        max_km = from_dist(float(cfg.get("max_range") or 0), units) or None
+        recs, no_home = [], False
+        for k, v in list(flights.items())[: MAX_AIRCRAFT * 4]:
+            r = self._read_fr24(k, v, home)
+            if r is None:
+                continue
+            no_home = no_home or (home is None and r["has_latlon"])
+            if cfg.get("hide_ground") and r["ground"]:
+                continue
+            if max_km and (r["pos"] is None or math.hypot(*r["pos"]) > max_km):
+                continue
+            recs.append(r)
+        recs.sort(key=lambda r: (r["pos"] is None, math.hypot(*r["pos"]) if r["pos"] else 0.0, r["hex"]))
+        recs = recs[:MAX_AIRCRAFT]
+        facts = self._facts(cfg, units, now, recs, None)
+        facts["input"] = "fr24_receiver"
+        st = self._status
+        if no_home:
+            facts["no_home"] = True
+        if "feeding" in st:
+            facts["feeding"] = "YES" if st["feeding"] else "NO"
+        if st.get("uptime"):
+            facts["uptime"] = st["uptime"]
+        temp = self._temp if self._temp is not None else st.get("temp_c")
+        if temp is not None:
+            facts["temperature_c"] = round(temp, 1)
+        sats = self._sats if self._sats is not None else st.get("sats")
+        if sats is not None:
+            facts["satellites"] = sats
+        items = [self._feed_item(cfg, sev, now, recs, units)]
+        items += self._emergencies(cfg, sev, recs, units)
+        items += self._fr24_items(cfg, sev, st, temp)
+        return Snapshot(items=tuple(items), facts=facts)
+
+    @staticmethod
+    def _fr24_items(cfg: Mapping[str, Any], sev: Mapping[str, str], st: Mapping[str, Any],
+                    temp: float | None) -> list[Item]:
+        out = []
+        if "feeding" in st:
+            out.append(Item("feeder/fr24", "FR24 feeder", Severity.OK if st["feeding"] else Severity.parse(sev["feeder_down"]),
+                            "feeding" if st["feeding"] else "not feeding Flightradar24", labels={"kind": "fr24"}))
+        fault = Severity.parse(sev["receiver_fault"])
+        bad = [n for n, k in (("GPS", "gps_ok"), ("antenna", "antenna_ok")) if st.get(k) is False]
+        if "gps_ok" in st or "antenna_ok" in st:
+            out.append(Item("receiver/gps", "FR24 receiver GPS", fault if bad else Severity.OK,
+                            (", ".join(bad) + " not OK") if bad else "GPS and antenna OK", labels={"kind": "adsb"}))
+        if temp is not None:
+            limit = float(cfg.get("max_temp") if cfg.get("max_temp") is not None else 70)
+            hot = temp > limit
+            out.append(Item("receiver/temp", "FR24 receiver temperature", fault if hot else Severity.OK,
+                            f"{temp:.0f} C" + (f", above {limit:g} C" if hot else ""), labels={"kind": "adsb"}))
+        return out
 
     # ---- poll -----------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
+        if cfg.get("input") == "fr24_receiver":
+            return await self._poll_fr24(ctx)
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         now = self._now()
         units = str(cfg.get("units") or "aviation")
@@ -404,7 +598,24 @@ class AdsbPlugin(Plugin):
                         "connected" + (f", {int(n)} aircraft seen" if n is not None else ""), labels={"kind": "fr24"})
         return Item("feeder/fr24", "FR24 feeder", down, f"feed {status or 'state unknown'}", labels={"kind": "fr24"})
 
+    async def _test_fr24(self, ctx: Context) -> str:
+        base = self._fr24_base(ctx.config)
+        flights = parse_flights_js(await self._fetch(ctx, base + "/flights.js", "flights.js", "*/*"))
+        st: dict[str, Any] = {}
+        try:
+            st = parse_status((await self._fetch(ctx, base + "/", "the status page", "text/html")).decode("utf-8", "replace"))
+        except (AttributeError, *NET_ERRORS):
+            pass
+        recs = [self._read_fr24(k, v, None) for k, v in flights.items()]
+        recs = [r for r in recs if r is not None]
+        withpos = sum(1 for r in recs if r["has_latlon"])
+        feeding = {True: "YES", False: "NO"}.get(st.get("feeding"), "unknown")
+        ver = f" {st['version']}" if st.get("version") else ""
+        return f"FR24 receiver{ver}: {len(recs)} aircraft ({withpos} with position), feeding {feeding}"
+
     async def test(self, ctx: Context) -> str:
+        if ctx.config.get("input") == "fr24_receiver":
+            return await self._test_fr24(ctx)
         base = str(ctx.config["url"]).rstrip("/")
         if base.lower().endswith(".json"):
             cands = [("", base)]

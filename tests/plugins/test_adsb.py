@@ -75,7 +75,7 @@ def test_schema_is_valid_and_strict():
                 {"id": "a", "type": "adsb", "url": "http://x", "trail_points": 99}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(AdsbPlugin, bad)
-    assert AdsbPlugin.api == 1 and set(AdsbPlugin.secrets) == {"location"} and AdsbPlugin.default_interval == 2.0
+    assert AdsbPlugin.api == 1 and set(AdsbPlugin.secrets) == {"location", "password"} and AdsbPlugin.default_interval == 2.0
 
 
 def test_parse_location():
@@ -121,7 +121,7 @@ async def test_receiver_json_is_read_once_and_held_in_memory(fake, run):
     assert sum("receiver.json" in p for _, p in fake.requests) == 1
 
 
-async def test_location_secret_used_only_when_the_decoder_gives_none(fake, run):
+async def test_location_secret_used_when_the_decoder_gives_none(fake, run):
     fake.serve_receiver = False
     snap = await run().poll()  # no distances, no receiver.json, no secret: aircraft without positions
     assert snap.facts["count"] == 8 and snap.facts["with_position"] == 0
