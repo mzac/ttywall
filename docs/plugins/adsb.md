@@ -487,7 +487,8 @@ as well, times the `map_detail` factor; past it, coast, lakes and rivers come fr
 | rivers, coastline | 150 km | medium |
 | secondary and tertiary roads | 30 km | dim |
 | canals | 15 km | dim |
-| lakes and reservoirs (fill only) | 60 km | faint fill |
+| lakes and reservoirs (fill only, their islands left out) | 60 km | faint fill |
+| sea (fill only, from the coastline) | 150 km | faint fill, as the lakes |
 | runways (2 px) | 60 km | brightest |
 | taxiways, aprons | 15 km | medium |
 | built-up areas (faint fill only) | 25 km | very dim |
@@ -500,6 +501,19 @@ the perimeter) of 2 px at the zoom drawn, so ponds, ditches and reservoir sliver
 when you zoom in; a closed shape smaller than 9 px, a line shorter than 14 px that touches no other road, and a runway
 shorter than 7 px are dropped. The ways of one road are joined end to end before they are simplified, so these cuts apply to
 the road and not to a fragment of it. Helipads are never drawn. Cities are written in capitals.
+
+*Smooth lines and filled water:* the static map layer is drawn at twice the size and averaged down, so lines and
+fill edges are anti-aliased (no stair steps); the in-between levels are ordinary steps of the look's ramp, so the
+256-colour palette, the display client and the wire format are unchanged, and since this is the static layer it costs
+nothing per frame (a picture too large for that, over 16 million pixels at twice the size, is drawn at the real size as
+before). The sea is a filled area, like lakes: the coastline has the land on its left and the water on its right, so
+the coastline ways are laid end to end, cut at the edge of the downloaded box and closed along that edge, and the
+water side is filled. Islands (and the islands of a lake, the inner members of a lake's relation) stay land. This is
+only done when it adds up: a coastline that ends inside the area (a way missing from the extract, a file that
+covers a smaller area than the coast reach), ends in the wrong order along the edge or is very large (over three
+million points) gives no sea fill, and the coastline stays the line it was; land is never filled on a guess. A map
+file (`map_file`) of a small area therefore shows the coastline only. Past the 150 km reach the bundled coast line
+is drawn, without a fill. After an upgrade the extract is downloaded once more (format 4).
 
 Place names are dim, avoid each other (at most 22, larger places first) and are drawn under the flight labels. The map is
 part of the static layer, so frame cost and bandwidth do not change (rebuilding the static layer at 1920x1080 with real city

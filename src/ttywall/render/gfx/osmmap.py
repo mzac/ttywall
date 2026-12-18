@@ -36,8 +36,8 @@ from ttywall.render.gfx.map import KM_DEG, OSM_ATTRIBUTION, airports_near, user_
 
 log = logging.getLogger("ttywall.osm")
 
-MAGIC = b"TTOSM3\n"           # v3: ways joined per layer, canals their own layer, new reaches (v2 files are ignored)
-FORMAT = 3
+MAGIC = b"TTOSM4\n"           # v4: sea and island rings, lake holes (v3 and older files are ignored)
+FORMAT = 4
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
 # public instances tried in turn when the default is busy (502/503/429) or unreachable; an own overpass_url is used alone
 OVERPASS_MIRRORS = (DEFAULT_OVERPASS, "https://overpass.openstreetmap.fr/api/interpreter",
@@ -63,17 +63,26 @@ LAYERS: dict[str, tuple[float, int, int]] = {
     "water": (60.0, 32, 1), "river": (150.0, 105, 1), "canal": (15.0, 84, 1), "primary": (80.0, 112, 1),
     "trunk": (250.0, 140, 1), "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (15.0, 110, 1),
     "runway": (60.0, 225, 2),
+    # derived areas (no Overpass statement of their own): ``sea`` and ``isle`` are rings assembled from the coastline
+    # (water on its right: ``sea`` clockwise, ``isle`` counter-clockwise), ``hole`` the inner rings of lakes
+    "sea": (150.0, 16, 1), "isle": (150.0, 0, 1), "hole": (60.0, 0, 1),
 }
-DRAW_ORDER = ("built", "water", "street", "secondary", "rail", "canal", "river", "primary", "trunk", "motorway",
+# line widths in pixels where they are not the whole number of LAYERS (drawn supersampled, so 1.3 is a real 1.3)
+WIDTHS = {"coast": 1.3, "motorway": 1.6, "trunk": 1.2, "runway": 2.2}
+SUPERSAMPLE = 2                   # the static map is drawn at this many times the size and averaged down: smooth lines
+MAX_SS_PIXELS = 16_000_000        # ... unless that picture would be larger than this (then 1x, as before)
+DRAW_ORDER = ("sea", "isle", "built", "water", "hole", "street", "secondary", "rail", "canal", "river", "primary", "trunk", "motorway",
               "coast", "taxi", "runway")
-AREA_LAYERS = ("built", "water")  # drawn as fills of closed rings only
+AREA_LAYERS = ("built", "water", "hole", "sea", "isle")   # drawn as fills of closed rings only
+SEA_FRAC = 0.98                   # the sea is closed along a box this much of the downloaded coastline's box
+MAX_SEA_POINTS = 3_000_000        # more coastline than this (points) is not assembled into sea: lines only
 # size cuts, in pixels at the zoom drawn (see ``_keep``)
 MIN_RING_PX = 9                   # a closed shape smaller than this (extent) is not drawn
 MIN_LINE_PX = 14                  # a line that touches nothing else and is shorter than this is not drawn
 MIN_RUNWAY_PX = 7
 MIN_WATER_AREA_PX = 60            # a water body needs this many square pixels ...
 MIN_WATER_THICK_PX = 2.0          # ... and a thickness (2 * area / perimeter) of this many pixels
-ISOLATED_EXEMPT = ("coast", "runway", "built", "water")
+ISOLATED_EXEMPT = ("coast", "runway", "built", "water", "hole", "sea", "isle")
 NE_BEYOND = {"coast": "coast", "water": "lakes", "river": "rivers"}   # bundled stand-in past the layer's reach
 NE_LEVEL = {"water": LAYERS["river"][1]}  # the bundled lakes are lines: at the river level, not the faint water fill
 PLACE_REACH = {"city": 400.0, "town": 60.0, "suburb": 12.0, "village": 12.0, "hamlet": 0.0}   # hamlets: never
@@ -188,14 +197,19 @@ def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], li
             continue
         if typ == "way":
             geoms = [el.get("geometry")]
+            inner = [False]
         elif typ == "relation":
-            geoms = [m.get("geometry") for m in el.get("members", ()) if isinstance(m, dict) and m.get("type") == "way"]
+            mem = [m for m in el.get("members", ()) if isinstance(m, dict) and m.get("type") == "way"]
+            geoms = [m.get("geometry") for m in mem]
+            inner = [m.get("role") == "inner" for m in mem]
         else:
             continue
         lines: list[list[tuple[float, float]]] = []
-        for g in geoms:
+        holes: list[list[tuple[float, float]]] = []
+        for g, inn in zip(geoms, inner):
             if not g:
                 continue
+            into = holes if inn and layer == "water" else lines     # the islands of a lake are not lake
             run: list[tuple[float, float]] = []
             for p in g:                       # a null (point outside a clipped geometry) breaks the line
                 if isinstance(p, tuple):
@@ -204,12 +218,14 @@ def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], li
                     run.append((float(p["lat"]), float(p["lon"])))
                 else:
                     if len(run) >= 2:
-                        lines.append(run)
+                        into.append(run)
                     run = []
             if len(run) >= 2:
-                lines.append(run)
+                into.append(run)
         if lines:
             feats.append((layer, lines))
+        if holes:
+            feats.append(("hole", holes))
     return feats, places
 
 
@@ -218,7 +234,7 @@ def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
     import xml.etree.ElementTree as ET
     nodes: dict[str, tuple[float, float]] = {}
     ways: dict[str, tuple[list[str], dict[str, str]]] = {}
-    rels: list[tuple[list[str], dict[str, str]]] = []
+    rels: list[tuple[list[tuple[str, str]], dict[str, str]]] = []
     places: list[Place] = []
     for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
         tag = el.tag
@@ -237,7 +253,7 @@ def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
                                       {t.get("k", ""): t.get("v", "") for t in el.findall("tag")})
             el.clear()
         elif tag == "relation":
-            rels.append(([m.get("ref", "") for m in el.findall("member") if m.get("type") == "way"],
+            rels.append(([(m.get("ref", ""), m.get("role", "")) for m in el.findall("member") if m.get("type") == "way"],
                          {t.get("k", ""): t.get("v", "") for t in el.findall("tag")}))
             el.clear()
 
@@ -254,9 +270,14 @@ def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
     for members, tags in rels:
         layer = classify(tags)
         if layer:
-            lines = [g for w in members if w in ways for g in [geom(ways[w][0])] if len(g) >= 2]
+            lines = [g for w, role in members if w in ways and not (role == "inner" and layer == "water")
+                     for g in [geom(ways[w][0])] if len(g) >= 2]
+            holes = [g for w, role in members if w in ways and role == "inner" and layer == "water"
+                     for g in [geom(ways[w][0])] if len(g) >= 2]
             if lines:
                 feats.append((layer, lines))
+            if holes:
+                feats.append(("hole", holes))
     return feats, places
 
 
@@ -358,6 +379,196 @@ def join_points(lines: list[list[tuple[int, int]]]) -> list[list[tuple[int, int]
     return out
 
 
+# ---- sea from the coastline --------------------------------------------------------------------------------------
+# OpenStreetMap coastlines run with the land on the left and the water on the right. Chains of them that leave the
+# box of the data are closed along the box (clockwise: the box is then on the right too), closed ones are islands
+# (counter-clockwise) or enclosed water (clockwise). Anything that does not add up (a chain that ends inside the
+# box, ends in the wrong order along the edge, a ring turning the wrong way) gives no sea at all: the coastline stays
+# the line it was. Land is never flooded by guessing.
+Pt = tuple[int, int]
+
+
+def ring_area(pts: list[Pt]) -> float:
+    """Signed area (m2), positive counter-clockwise (y up)."""
+    return sum(pts[i][0] * pts[i + 1][1] - pts[i + 1][0] * pts[i][1] for i in range(len(pts) - 1)) / 2
+
+
+def directed_chains(lines: list[list[Pt]]) -> list[list[Pt]]:
+    """Lines laid end to end in their own direction only (the end of one is the start of exactly one other)."""
+    n = len(lines)
+    start: dict[Pt, list[int]] = {}
+    end: dict[Pt, list[int]] = {}
+    for i, ln in enumerate(lines):
+        start.setdefault(ln[0], []).append(i)
+        end.setdefault(ln[-1], []).append(i)
+    nxt = [-1] * n
+    has_prev = bytearray(n)
+    for i, ln in enumerate(lines):
+        s_, e_ = start.get(ln[-1], ()), end.get(ln[-1], ())
+        if len(s_) == 1 and len(e_) == 1 and s_[0] != i and ln[0] != ln[-1]:
+            nxt[i] = s_[0]
+            has_prev[s_[0]] = 1
+    done = bytearray(n)
+    out: list[list[Pt]] = []
+
+    def walk(i: int) -> None:
+        pts: list[Pt] = []
+        while i >= 0 and not done[i]:
+            done[i] = 1
+            pts.extend(lines[i] if not pts else lines[i][1:])
+            i = nxt[i]
+        out.append(pts)
+
+    for i in range(n):
+        if not has_prev[i] and not done[i]:
+            walk(i)
+    for i in range(n):                          # rings made only of joined lines
+        if not done[i]:
+            walk(i)
+    return out
+
+
+def clip_runs(pts: list[Pt], h: int) -> list[list[Pt]]:
+    """The parts of a polyline inside the box |x|, |y| <= h (Liang-Barsky per segment); a part that enters or leaves
+    ends exactly on the box edge."""
+    runs: list[list[Pt]] = []
+    cur: list[Pt] = []
+    for k in range(len(pts) - 1):
+        (x0, y0), (x1, y1) = pts[k], pts[k + 1]
+        dx, dy = x1 - x0, y1 - y0
+        t0, t1, e0, e1 = 0.0, 1.0, -1, -1
+        ok = True
+        for edge, (pp, qq) in enumerate(((-dx, x0 + h), (dx, h - x0), (-dy, y0 + h), (dy, h - y0))):
+            if pp == 0:
+                if qq < 0:
+                    ok = False
+                    break
+                continue
+            r = qq / pp
+            if pp < 0:
+                if r > t1:
+                    ok = False
+                    break
+                if r > t0:
+                    t0, e0 = r, edge
+            else:
+                if r < t0:
+                    ok = False
+                    break
+                if r < t1:
+                    t1, e1 = r, edge
+        if not ok:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+            continue
+
+        def at(t: float, edge: int, p: Pt) -> Pt:
+            if edge < 0:
+                return p                          # the segment's own end point lies inside
+            x, y = round(x0 + dx * t), round(y0 + dy * t)
+            return (-h if edge == 0 else h if edge == 1 else max(-h, min(h, x)),
+                    -h if edge == 2 else h if edge == 3 else max(-h, min(h, y)))
+
+        a = at(t0, e0, (x0, y0))
+        b = at(t1, e1, (x1, y1))
+        if cur and cur[-1] != a:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+        if not cur:
+            cur = [a]
+        if b != cur[-1]:
+            cur.append(b)
+        if e1 >= 0:                              # left the box here
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+    if len(cur) >= 2:
+        runs.append(cur)
+    return runs
+
+
+def _edge_t(p: Pt, h: int) -> int | None:
+    """Position of a point on the box edge, measured clockwise (y up) from the bottom-left corner; None when the point
+    is not on the edge."""
+    x, y = p
+    if x == -h:
+        return y + h
+    if y == h:
+        return 2 * h + x + h
+    if x == h:
+        return 4 * h + h - y
+    if y == -h:
+        return 6 * h + h - x
+    return None
+
+
+def sea_rings(lines: list[list[Pt]], h: int, max_points: int = MAX_SEA_POINTS) -> tuple[list[list[Pt]], list[list[Pt]]]:
+    """(sea rings, island rings) from coastline ways (point lists in metres, the land on the left of each) inside the
+    box |x|, |y| <= h. Empty when the coastline does not close properly."""
+    if sum(len(ln) for ln in lines) > max_points:
+        return [], []
+    sea: list[list[Pt]] = []
+    isle: list[list[Pt]] = []
+    runs: list[list[Pt]] = []
+    for ch in directed_chains(lines):
+        if len(ch) < 2:
+            continue
+        xs, ys = [p[0] for p in ch], [p[1] for p in ch]
+        if min(xs) > h or max(xs) < -h or min(ys) > h or max(ys) < -h:
+            continue                              # outside the box
+        closed = ch[0] == ch[-1] and len(ch) >= 4
+        inside = min(xs) >= -h and max(xs) <= h and min(ys) >= -h and max(ys) <= h
+        if closed and inside:
+            (isle if ring_area(ch) > 0 else sea).append(ch)
+            continue
+        rs = clip_runs(ch, h)
+        if closed and len(rs) >= 2 and rs[0][0] == ch[0] and rs[-1][-1] == ch[-1] and _edge_t(ch[0], h) is None:
+            rs = [rs[-1] + rs[0][1:]] + rs[1:-1]      # the ring's start lay inside the box: its two ends are one run
+        runs.extend(rs)
+    if runs:
+        ev: list[tuple[int, int, int]] = []
+        for i, r in enumerate(runs):
+            a, b = _edge_t(r[0], h), _edge_t(r[-1], h)
+            if a is None or b is None:
+                return [], []                     # a coastline that stops inside the box: a gap in the data
+            ev.append((a, 0, i))                  # the run starts here (the water comes in)
+            ev.append((b, 1, i))                  # ... and ends here
+        # along the edge the water alternates: a run ends, the edge is water until the next run starts
+        ev.sort(key=lambda e: (e[0], -e[1]))
+        kinds = [e[1] for e in ev]
+        if len(set(e[0] for e in ev)) != len(ev) or any(kinds[i] == kinds[(i + 1) % len(kinds)] for i in range(len(kinds))):
+            return [], []
+        nxt = {}
+        for j, (t, kind, i) in enumerate(ev):
+            if kind == 1:
+                nxt[i] = (ev[(j + 1) % len(ev)][2], t, ev[(j + 1) % len(ev)][0])
+        corners = ((2 * h, (-h, h)), (4 * h, (h, h)), (6 * h, (h, -h)), (8 * h, (-h, -h)))
+        seen: set[int] = set()
+        for i0 in range(len(runs)):
+            if i0 in seen:
+                continue
+            ring: list[Pt] = []
+            i = i0
+            while i not in seen:
+                seen.add(i)
+                j, t_end, t_start = nxt[i]
+                ring.extend(runs[i])
+                d = (t_start - t_end) % (8 * h)
+                if d == 0 and len(runs) > 1:
+                    d = 8 * h
+                for ct, cp in corners:               # the corners between the run's end and the next start
+                    if 0 < (ct - t_end) % (8 * h) < d:
+                        ring.append(cp)
+                i = j
+            ring.append(ring[0])
+            if ring_area(ring) >= 0 or -ring_area(ring) > 4.0 * h * h * 1.0001:
+                return [], []                     # not clockwise, or larger than the box: not trusted
+            sea.append(ring)
+    return sea, isle
+
+
 def _subdivide(pts: list[tuple[int, int]], step: int) -> list[tuple[int, int]]:
     """No segment longer than ``step`` (so a chunk filed under its first point's cell reaches at most half a cell
     beyond it)."""
@@ -392,12 +603,23 @@ def _tobytes(arr: array.array) -> bytes:
     return arr.tobytes()
 
 
+def coast_half(frame: Proj, f: float) -> int:
+    """Half width (m) of the square inside the box the coastline was downloaded for (``bbox`` is a latitude/longitude
+    box, a little narrower in the north), SEA_FRAC of it."""
+    s, w, n, e = bbox(frame.inv(0.0, 0.0), reach("coast") * f)
+    la, lo = frame.inv(0.0, 0.0)
+    xs = [abs(frame.fwd(y, lon)[0]) for y in (s, la, n) for lon in (w, e)]
+    ys = [abs(frame.fwd(y, lon)[1]) for lon in (w, lo, e) for y in (s, n)]
+    return int(min(min(xs), min(ys)) * 1000 * SEA_FRAC)
+
+
 class Builder:
     """Collects polylines (projected to metres around ``frame``'s centre, kept as flat int arrays: 8 bytes a point)
     and places, then writes the file."""
 
-    def __init__(self, frame: Proj) -> None:
+    def __init__(self, frame: Proj, sea_half: int | None = None) -> None:
         self.frame = frame
+        self.sea_half = sea_half if sea_half is not None else coast_half(frame, 1.0)
         self.layers: dict[str, list[array.array]] = {k: [] for k in LAYERS}
         self.places: list[list[Any]] = []
         self.points = 0
@@ -437,8 +659,17 @@ class Builder:
                 self._seen.add(key)
                 self.places.append([kind, name, round(e * 1000), round(n * 1000)])
 
+    def _sea(self) -> None:
+        """Sea and island rings from the coastline (see ``sea_rings``), filed as the layers ``sea`` and ``isle``."""
+        lines = [list(zip(f[0::2], f[1::2])) for f in self.layers["coast"]]
+        sea, isle = sea_rings(lines, self.sea_half)
+        for layer, rings in (("sea", sea), ("isle", isle)):
+            for r in rings:
+                self.layers[layer].append(array.array("i", itertools.chain.from_iterable(r)))
+
     def finish(self) -> bytes:
         blocks: dict[str, array.array] = {}
+        self._sea()
         for layer, lines in self.layers.items():
             # ways are joined end to end first: the size cuts of the finer levels apply to the road, not to its fragments
             chains = join_chains([((f[0], f[1]), (f[-2], f[-1])) for f in lines])
@@ -748,14 +979,15 @@ class OsmArea:
                 pass
 
     def build(self) -> bytes:
+        half = coast_half(self.frame, DETAIL.get(self.detail, 1.0))
         if self.file:
-            b = Builder(self.frame)
+            b = Builder(self.frame, half)
             feats, places = parse_osm(Path(self.file).read_bytes())
             b.add_features(feats)
             b.add_places(places)
             return b.finish()
         if self._partial is None:
-            self._partial = (Builder(self.frame), set())
+            self._partial = (Builder(self.frame, half), set())
         b, done = self._partial
         first = True
         for tid, sts, tile in plan(self.centre, self.detail):
@@ -951,16 +1183,23 @@ def render_detailed(area: OsmArea, S, cx: int, cy: int, R: int, proj: Proj, rang
                     brightness: float = 0.7, labels: bool = True, label_font=None, airports_on: bool = True,
                     k: float = 1.0, rect: bool = False):
     """The detailed map as an ``L`` picture (S x S or (w, h), ramp indices, 0 outside the range circle; with ``rect``
-    the whole picture: a square scope)."""
-    from PIL import Image, ImageDraw
+    the whole picture: a square scope).
+
+    The lines and fills are drawn at ``SUPERSAMPLE`` times the size and averaged down (smooth lines, no stair steps;
+    the levels in between are ramp levels, so the 256-colour palette is unchanged). This is the static layer: it is
+    drawn once per view, never per frame. Text is drawn afterwards at the real size."""
+    from PIL import Image, ImageChops, ImageDraw
 
     from ttywall.render.gfx.map import RANGE_LABELS, _clip_circle, _lv, reach_of, size_of, world
     store = area.store
     assert store is not None
     W, H = size_of(S)
     reach = reach_of(S, R, range_km, rect)
-    im = Image.new("L", (W, H), 0)
-    d = ImageDraw.Draw(im)
+    ss = SUPERSAMPLE if W * H * SUPERSAMPLE ** 2 <= MAX_SS_PIXELS else 1
+    lines_im = Image.new("L", (W * ss, H * ss), 0)          # lines, built-up areas
+    fill_im = Image.new("L", (W * ss, H * ss), 0)           # sea and lakes (with their islands)
+    d = ImageDraw.Draw(lines_im)
+    df = ImageDraw.Draw(fill_im)
     s = R / (range_km * 1000.0)                     # pixels per metre
     oe, on = (v * 1000.0 for v in area.frame.fwd(proj.lat0, proj.lon0))    # the view's centre in the area frame
     half = reach * 1000.0 * 1.05
@@ -968,10 +1207,14 @@ def render_detailed(area: OsmArea, S, cx: int, cy: int, R: int, proj: Proj, rang
     f = DETAIL.get(area.detail, 1.0)
     lod = lod_for(range_km, R)
     lv = lambda v: max(1, min(235, round(v * brightness)))          # noqa: E731
+    wpx = lambda w: max(1, round(w * ss))                           # noqa: E731  (a width of w pixels, drawn big)
+
+    def to_big(pts):
+        return [(x * ss, y * ss) for x, y in pts]
     # borders of the bundled data (OpenStreetMap extracts here hold none), under everything
     for layer, lvl in (("admin1", 80), ("border", 130)):
         for pts in world().lines(layer, proj, reach):
-            d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(lvl))
+            d.line(to_big([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts]), fill=lv(lvl), width=wpx(1))
     mpx = 1.0 / s                                   # metres per pixel
     q = max(1.0, 1.5 * mpx)
     shapes: dict[str, list[tuple[list[int], list[int]]]] = {}
@@ -987,53 +1230,81 @@ def render_detailed(area: OsmArea, S, cx: int, cy: int, R: int, proj: Proj, rang
             for xs, ys in shapes[layer]:
                 ends[(round(xs[0] / q), round(ys[0] / q))] += 1
                 ends[(round(xs[-1] / q), round(ys[-1] / q))] += 1
+
+    def poly(draw, xs, ys, fill):
+        draw.polygon(_flat(xs, ys, oe, on, cx * ss, cy * ss, s * ss), fill=fill)
+    # fills: the sea and its islands, biggest first (an island in a lake in an island paints right), then the lakes
+    # with their own islands (``hole`` paints the background back)
+    seas = []
+    for layer in ("sea", "isle"):
+        for xs, ys in shapes.get(layer, ()):
+            if len(xs) >= 4 and keep_shape(layer, xs, ys, mpx, ends, q):
+                seas.append((abs(ring_area(list(zip(xs, ys)))), layer, xs, ys))
+    seas.sort(key=lambda t: -t[0])
+    for _, layer, xs, ys in seas:
+        poly(df, xs, ys, lv(LAYERS["sea"][1]) if layer == "sea" else 0)
+    for layer in ("water", "hole"):
+        for xs, ys in shapes.get(layer, ()):
+            if len(xs) >= 4 and keep_shape(layer, xs, ys, mpx, ends, q):
+                poly(df, xs, ys, lv(LAYERS["water"][1]) if layer == "water" else 0)
     for layer in DRAW_ORDER:
-        reach, level, width = LAYERS[layer]
+        reach_l, level, width = LAYERS[layer]
+        if layer in ("water", "sea", "isle", "hole"):
+            continue
         if layer not in shapes:
             ne = NE_BEYOND.get(layer)     # beyond the downloaded area: the bundled line, same brightness
             if ne:
-                for pts in world().lines(ne, proj, reach):
-                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts],
-                           fill=lv(NE_LEVEL.get(layer, level)))
+                for pts in world().lines(ne, proj, reach_l):
+                    d.line(to_big([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts]),
+                           fill=lv(NE_LEVEL.get(layer, level)), width=wpx(WIDTHS.get(layer, 1)))
             continue
         fill = lv(level)
-        w = width if layer != "runway" or range_km > 30 else 3
+        w = WIDTHS.get(layer, width)
+        if layer == "runway" and range_km <= 30:
+            w = 3
         for xs, ys in shapes[layer]:
             if len(xs) < 2:
                 continue
-            kind = keep_shape(layer, xs, ys, mpx, ends, q)
-            if not kind:
+            if not keep_shape(layer, xs, ys, mpx, ends, q):
                 continue
-            flat = _flat(xs, ys, oe, on, cx, cy, s)
-            if layer in AREA_LAYERS:
-                d.polygon(flat, fill=fill)                  # a fill, never an outline
-            elif layer == "rail":
-                for seg in _dashes(flat, 7 * k, 4 * k):
-                    d.line(seg, fill=fill, width=1)
-            elif w > 1:
-                d.line(flat, fill=fill, width=w, joint="curve")
+            if layer in AREA_LAYERS:                        # built: a fill, never an outline
+                poly(d, xs, ys, fill)
+                continue
+            big = _flat(xs, ys, oe, on, cx * ss, cy * ss, s * ss)
+            if layer == "rail":
+                for seg in _dashes(big, 7 * k * ss, 4 * k * ss):
+                    d.line(seg, fill=fill, width=wpx(1))
             else:
-                d.line(flat, fill=fill, width=1)
+                d.line(big, fill=fill, width=wpx(w), joint="curve")
+    # the airports of the bundled data: runway strokes beyond the extract's own runways
+    marks: list[tuple[float, float, str]] = []
     if airports_on:
+        from ttywall.render.gfx.map import RANGE_AIRPORTS
         for code, e, n, size, segs in airports_near(proj, reach):
-            from ttywall.render.gfx.map import RANGE_AIRPORTS
             if range_km > RANGE_AIRPORTS[size]:
                 continue
             x, y = cx + e / range_km * R, cy - n / range_km * R
             osm_runways = range_km <= LAYERS["runway"][0] * f
-            if not osm_runways:                      # beyond the extract's runways: the bundled strokes
+            if not osm_runways:
                 drawn = False
                 for e1, n1, e2, n2 in segs:
                     a = (cx + e1 / range_km * R, cy - n1 / range_km * R)
                     b = (cx + e2 / range_km * R, cy - n2 / range_km * R)
                     if math.hypot(a[0] - b[0], a[1] - b[1]) >= 3:
-                        d.line((a, b), fill=_lv("runway", brightness), width=1)
+                        d.line(to_big((a, b)), fill=_lv("runway", brightness), width=wpx(1))
                         drawn = True
                 if not drawn:
-                    d.line((x - 3, y, x + 3, y), fill=_lv("airport", brightness))
-                    d.line((x, y - 3, x, y + 3), fill=_lv("airport", brightness))
+                    d.line(to_big(((x - 3, y), (x + 3, y))), fill=_lv("airport", brightness), width=wpx(1))
+                    d.line(to_big(((x, y - 3), (x, y + 3))), fill=_lv("airport", brightness), width=wpx(1))
             if label_font is not None and range_km <= RANGE_LABELS[size]:
-                d.text((x + 6 * k, y + 4 * k), code, font=label_font, fill=_lv("label", brightness))
+                marks.append((x + 6 * k, y + 4 * k, code))
+    im = ImageChops.lighter(lines_im, fill_im)
+    del lines_im, fill_im, d, df
+    if ss > 1:
+        im = im.reduce(ss)
+    d = ImageDraw.Draw(im)
+    for x, y, code in marks:
+        d.text((x, y), code, font=label_font, fill=_lv("label", brightness))
     if labels and label_font is not None:
         _place_labels(d, store, label_font, box, oe, on, cx, cy, R, s, range_km, f, lv, k, (W, H) if rect else None)
     return im if rect else _clip_circle(im, cx, cy, R)
