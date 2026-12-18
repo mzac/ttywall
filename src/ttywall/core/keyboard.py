@@ -59,13 +59,16 @@ _TABLE: dict[str, dict[str, str]] = {
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
-    BOX: {**_CLOSE, **SCROLL_KEYS, **_REPAINT, "?": "help", "f1": "help"},
+    # a timer box (#105): the actions of the timer shown first in the box; elsewhere these keys do nothing
+    BOX: {**_CLOSE, **SCROLL_KEYS, **_REPAINT, "?": "help", "f1": "help",
+          "s": "timer_start", "p": "timer_pause", "c": "timer_cancel", "+": "timer_add"},
     CHOOSER: {**_CLOSE, "up": "choose_up", "down": "choose_down", "enter": "choose", **_REPAINT},
     CONFIRM: {"enter": "yes"},  # any other key is "no" (handled by the caller)
 }
 
 # the least mode an action needs; actions not listed need ``navigate``
-_NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE}  # b (screen off): navigate, any key wakes
+_NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "timer_start": OPERATE,
+          "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE}  # b (screen off): navigate, any key wakes
 
 
 def needs(action: str) -> str:

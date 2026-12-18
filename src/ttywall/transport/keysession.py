@@ -778,6 +778,60 @@ class Keyboard:
         else:
             ks.overlay = Overlay(K.BOX, box=m.index)
 
+    # -- timers (#105): in the details of a timer box, in operate mode
+    def _timer_target(self, v, ks) -> tuple[str, dict] | None:
+        """(command key, row) of the timer a box overlay acts on: the first one the box shows."""
+        from ttywall.plugins import timer as TP
+        from ttywall.render.layout import parse_page
+
+        ov = ks.overlay
+        m = self._mark(v, ov.box) if ov is not None and ov.kind == K.BOX else None
+        cfg = self.reg.config
+        if m is None or not m.source or not any(p.id == m.source and p.type == "timer" for p in cfg.plugins):
+            return None
+        try:
+            page = parse_page(v.page, cfg.pages[v.page])
+            options = page.boxes[m.index].options
+            rows = TP.rows_for(self.reg.store.view(m.source), {**options, "from": []})
+        except Exception:  # noqa: BLE001 a broken page must not break a key press
+            return None
+        if not rows:
+            return None
+        from ttywall.core import timers as T
+
+        try:   # the page shows the last published rows: the engine knows what a command just did
+            return rows[0]["key"], T.engine().row(T.engine().get(rows[0]["key"]))
+        except T.TimerError:
+            return rows[0]["key"], rows[0]
+
+    def _timer_do(self, v, ks, now, action: str, value=None) -> None:
+        from ttywall.core.timers import TimerError
+
+        t = self._timer_target(v, ks)
+        if t is None:
+            return   # not a timer box: these keys mean nothing there
+        key, row = t
+        try:
+            self.reg.command_by_keyboard(lambda c: c.timer_command(key, action, value, by=self.origin(v)))
+        except TimerError as e:
+            self._say(ks, e.message, now)
+            return
+        self._audit(v, "timer_" + action, key)
+        self._say(ks, f"{row.get('label', key)}: {action}", now)
+
+    def _do_timer_start(self, v, ks, now, a) -> None:
+        self._timer_do(v, ks, now, "start")
+
+    def _do_timer_pause(self, v, ks, now, a) -> None:
+        t = self._timer_target(v, ks)
+        self._timer_do(v, ks, now, "resume" if t is not None and t[1].get("state") == "paused" else "pause")
+
+    def _do_timer_cancel(self, v, ks, now, a) -> None:
+        self._timer_do(v, ks, now, "cancel")
+
+    def _do_timer_add(self, v, ks, now, a) -> None:
+        self._timer_do(v, ks, now, "add", 60)
+
     def _do_help(self, v, ks, now, a) -> None:
         if ks.overlay is not None and ks.overlay.kind == K.HELP:
             ks.overlay = None

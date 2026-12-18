@@ -224,6 +224,9 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
         lines.append(_kv("items", ", ".join(f"{n} {W.SEV_WORD[s].lower()}" for s, n in counts.items() if n) or "none"))
     hidden = max(0, len(mark.keys) - len(mark.rows))
     lines.append(_kv("rows", f"{len(mark.rows)} shown" + (f", {hidden} did not fit" if hidden else "")))
+    if mark.source and any(p.id == mark.source and p.type == "timer" for p in getattr(config, "plugins", ())):
+        lines += ["", ("timer in operate mode (the first one in the box)", W.C_DIM, True),
+                  "s start    p pause / resume", "c cancel   + add one minute"]
     return lines
 
 
