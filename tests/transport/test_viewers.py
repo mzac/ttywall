@@ -167,3 +167,27 @@ def test_client_update_metric_and_status(keys, clock):
     c, _ = viewer("viewer:x")
     reg.add(c)
     assert reg.client_update("viewer:x") is None and reg.client_update("nobody") is None
+
+
+def test_unchanged_page_is_not_rendered_again(keys, clock):
+    """Same page, size, second and store version: the pass skips the viewer (no render, no diff)."""
+    store, cfg, reg = mk(keys, clock)
+    renders, diffs = [], []
+    reg._render = lambda *a, **k: (renders.append(1), fake_render(*a, **k))[1]
+    reg._diff = lambda *a, **k: (diffs.append(1), fake_diff(*a, **k))[1]
+    v, out = viewer()
+    reg.add(v)
+    reg.render_pass()
+    n, d = len(renders), len(diffs)
+    reg.render_pass()
+    reg.render_pass()
+    assert (len(renders), len(diffs)) == (n, d)
+    store.notify()                         # the store moved on: look again
+    reg.render_pass()
+    assert len(renders) == n + 1
+    clock.advance(1.5)                     # a new second always renders
+    reg.render_pass()
+    assert len(renders) == n + 2
+    reg.request_repaint(v)                 # a repaint request is honoured
+    reg.render_pass()
+    assert len(renders) == n + 3

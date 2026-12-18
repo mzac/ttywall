@@ -83,6 +83,7 @@ async def test_text_display_and_pixels_off_keep_the_text_clock(crig):
 
 async def test_mirror_keeps_the_text_clock(crig):
     r = crig()
+    r.reg.want_mirror(r.v)
     r.go("clk")
     assert r.pumps                                           # pixels on the display ...
     grid = r.v.mirror_grid

@@ -870,6 +870,13 @@ async def display_screen(request: web.Request) -> web.Response:
     v = ctx.registry.get(did) if ctx.registry is not None else None
     in_gfx = v is not None and getattr(v, "gfx_pump", None) is not None
     # a display showing a graphics page (D26): the mirror shows the page's text version, which is not sent
+    if in_gfx and hasattr(ctx.registry, "want_mirror"):
+        # the server renders the text version only while somebody looks at it: ask, and give it a moment
+        ctx.registry.want_mirror(v)
+        for _ in range(8):
+            if v.mirror_grid is not None and ctx.registry.clock() - v.mirror_at <= 2.0:
+                break
+            await asyncio.sleep(0.1)
     grid = getattr(v, "mirror_grid" if in_gfx else "last_grid", None) if v is not None else None
     if v is None or grid is None:
         return web.json_response({"id": did, "connected": v is not None, "cols": None, "rows": None, "lines": [],

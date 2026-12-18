@@ -97,6 +97,9 @@ class Viewer:
     gfx_fed: tuple | None = None  # (source state, last_ok) of the facts the scene has
     mirror_grid: Grid | None = None  # the text version of a graphics page, kept for the text mirror (never sent)
     mirror_at: float = 0.0
+    mirror_wanted_until: float = 0.0  # the mirror is only kept current while someone looks at it (want_mirror)
+    last_key: tuple | None = None  # what the last diffed grid was rendered from (render skip)
+    last_version: int = -1  # the store version of that render
     cam_override: Any = None  # CamOverride: a camera command is showing one camera on every page (docs/plugins/camera.md)
     cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
     cam_tiles: int = 0  # ... of which the grid shows
@@ -700,14 +703,17 @@ class ViewerRegistry:
                     hints=hints, message=kmsg, hold=khold,
                 )
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
-                if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
-                    v.last_grid = None
+                if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
+                    v.last_grid = None  # nobody looks at the text mirror (or it is current): no render for it
                     continue
                 penv = None if gfx_on else self._layer_env(v, now, theme)     # pixel boxes over the text (#149)
                 if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
                     self._gfx_stop(v)
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
+                if (v.last_grid is not None and key == v.last_key and v.keys is None and penv is None
+                        and self.store.version == v.last_version and now < v.next_full):
+                    continue  # the same page from the same data in the same second: the differ would find nothing
                 grid = cache.get(key)
                 if grid is None:
                     kw: dict[str, Any] = {} if penv is None else {"pixels": penv}
@@ -737,6 +743,7 @@ class ViewerRegistry:
                 if data:
                     self._safe_send(v, data)
                 v.last_grid = grid
+                v.last_key, v.last_version = key, self.store.version
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
             if v.gfx_pump is not None and v.last_grid is not None and not self._is_layer(v):
@@ -1125,7 +1132,7 @@ class ViewerRegistry:
             self._m_gfx_on.set(1, display=v.display_id)
         self._feed_scene(v, lambda sc, _i=items: sc.set(_i))
         self._gfx_export(v)
-        if now >= v.mirror_at + 1.0:       # the text mirror shows the placeholders (never sent to the display)
+        if v.mirror_at + 1.0 <= now < v.mirror_wanted_until:       # the text mirror (only while it is looked at) shows the placeholders (never sent to the display)
             tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
             remap = theme.remap()
             v.mirror_grid = themes.recolour(tgrid, remap) if remap != themes.IDENTITY else tgrid
@@ -1167,6 +1174,14 @@ class ViewerRegistry:
         self._safe_send(v, palette_sequence(v.profile, reset=True))
         v.last_grid = None
         self._m_full.inc(display=v.display_id)
+
+    def want_mirror(self, v: Viewer, seconds: float = 15.0) -> None:
+        """Someone is looking at the text mirror of ``v`` (a graphics or pixel-box page): keep it current for a
+        while. It is rendered only then."""
+        now = self.clock()
+        if now >= v.mirror_wanted_until or v.mirror_grid is None or now - v.mirror_at > 2.0:
+            self.poke()
+        v.mirror_wanted_until = now + seconds
 
     def poke(self) -> None:
         """Something outside the store changed (a camera picture): render soon."""

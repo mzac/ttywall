@@ -106,6 +106,7 @@ def test_graphics_mode_streams_instead_of_text_and_mirror_keeps_text(rig_factory
     r.go("text")
     assert not r.pumps
     r.log.clear()
+    r.reg.want_mirror(r.v)
     r.go("radar")
     assert r.log == [("G start", 10.0, 300.0)]  # no text paint, no G off
     assert r.v.gfx_pump is r.pumps[0] and r.v.last_grid is None

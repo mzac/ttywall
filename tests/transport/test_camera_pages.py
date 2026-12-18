@@ -92,6 +92,7 @@ def test_schema():
 
 def test_page_option_reaches_the_scene_and_the_hub(rig):
     r = rig(cfg({"layout": "2x2", "fit": "fill", "interval": 3}, fps=10, bandwidth=2000))
+    r.reg.want_mirror(r.v)  # the text mirror is only rendered while somebody looks at it
     r.go("cams")
     assert r.starts == [{"fps": 10.0, "kbs": 2000.0, "scale": 1, "tolerance": 8}]
     sc = r.pumps[0].scene

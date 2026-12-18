@@ -180,6 +180,7 @@ async def test_leaving_sends_g_off_before_the_full_text_paint(rig):
 
 async def test_the_mirror_shows_the_placeholder(rig):
     r = rig()
+    r.reg.want_mirror(r.v)
     r.go("box")
     assert r.v.mirror_grid is not None
     text = "\n".join("".join(chr(r.v.mirror_grid.get(x, y)[0]) for x in range(COLS)) for y in range(ROWS))
@@ -300,3 +301,17 @@ def test_one_fetch_is_shared_by_a_box_and_a_camera_page():
         await hub.close()
 
     asyncio.run(run())
+
+
+async def test_the_mirror_is_not_rendered_while_nobody_looks(rig, clock):
+    r = rig()
+    r.go("box")
+    assert r.v.mirror_grid is None            # nobody asked: no second render of the page for it
+    r.reg.want_mirror(r.v)
+    clock.advance(1.1)
+    r.reg.render_pass()
+    assert r.v.mirror_grid is not None
+    at = r.v.mirror_at
+    clock.advance(20)                          # the interest ran out
+    r.reg.render_pass()
+    assert r.v.mirror_at == at
