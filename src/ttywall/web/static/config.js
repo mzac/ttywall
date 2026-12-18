@@ -119,7 +119,9 @@
     if (r.kind === 'identify') return { identify: true };
     var o = {}; o[r.kind] = r.arg; return o;
   }
+  function normKey(k) { return /^[fF][0-9]+$/.test(k) ? k.toLowerCase() : k; }  // F6 = f6; a letter keeps its case
   function keyRowOf(k, v) {
+    k = normKey(k);
     if (typeof v === 'string') return { key: k, kind: 'page', arg: v };
     var kind = Object.keys(v || {})[0] || 'page';
     return { key: k, kind: kind, arg: kind === 'identify' ? '' : String(v[kind]) };
@@ -170,7 +172,7 @@
           target.appendChild(sel);
         }
         drawTarget();
-        key.addEventListener('input', function () { r.key = key.value.trim(); showErr(r, key, msg); });
+        key.addEventListener('input', function () { r.key = normKey(key.value.trim()); showErr(r, key, msg); });
         kind.addEventListener('change', function () { r.kind = kind.value; r.arg = ''; drawTarget(); showErr(r, key, msg); });
         var cell = el('td', {}, [target, msg]);
         body.appendChild(el('tr', {}, [el('td', {}, [key]), el('td', {}, [kind]), cell,

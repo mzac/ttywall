@@ -197,7 +197,10 @@ def parse_bindings(where: str, raw: Any) -> dict[str, KeyBinding]:
         raise ValueError(f"{where}: at most {MAX_BINDINGS} custom keys")
     out: dict[str, KeyBinding] = {}
     for key, val in raw.items():
-        err = key_error(str(key))
+        key = norm_key(str(key))
+        if key in out:
+            raise ValueError(f"{where}.{key}: bound twice")
+        err = key_error(key)
         if err:
             raise ValueError(f"{where}.{err}")
         try:
@@ -207,9 +210,24 @@ def parse_bindings(where: str, raw: Any) -> dict[str, KeyBinding]:
     return out
 
 
+def norm_key(key: str) -> str:
+    """``F6`` and ``f6`` name the same function key; a single letter keeps its case (``f`` is not ``F``)."""
+    return key.lower() if len(key) > 1 and key[:1] in "fF" and key[1:].isdigit() else key
+
+
+def key_text(key: str) -> str:
+    """How a key is written on the screen: function keys as ``F6``, letters as they are."""
+    return key.upper() if len(key) > 1 and key[0] == "f" else key
+
+
+def _key_order(key: str) -> tuple:
+    return (len(key) > 1, int(key[1:]) if len(key) > 1 and key[1:].isdigit() else 0, key)
+
+
 def custom_hints(bindings: Mapping[str, KeyBinding]) -> list[Hint]:
     """Hint-bar items of the bound keys, after the built-in ones (rank 20+: dropped first)."""
-    return [(k.upper() if k.startswith("f") else k, b.label, 20 + i) for i, (k, b) in enumerate(sorted(bindings.items()))]
+    keys = sorted(bindings, key=_key_order)
+    return [(key_text(k), bindings[k].label, 20 + i) for i, k in enumerate(keys)]
 
 
 def with_custom(hints: Sequence[Hint], custom: Sequence[Hint]) -> list[Hint]:
@@ -221,9 +239,9 @@ def with_custom(hints: Sequence[Hint], custom: Sequence[Hint]) -> list[Hint]:
 
 
 def custom_help(bindings: Mapping[str, KeyBinding]) -> list[tuple[str, str]]:
-    return [(k.upper() if k.startswith("f") else k, f"go to {b.arg}" if b.kind == "page" else
+    return [(key_text(k), f"go to {b.arg}" if b.kind == "page" else
             f"switch to dashboard {b.arg}" if b.kind == "dashboard" else b.label)
-            for k, b in sorted(bindings.items())]
+            for k, b in sorted(bindings.items(), key=lambda kb: _key_order(kb[0]))]
 
 
 # ---- the hint bar ---------------------------------------------------------------------------------------------

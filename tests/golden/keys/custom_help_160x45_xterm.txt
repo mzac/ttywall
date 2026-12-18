@@ -23,10 +23,10 @@
 ║                               │ b                     screen off                                                             │                               ║
 ║                               │                                                                                              │                               ║
 ║                               │ Custom keys                                                                                  │                               ║
-║                               │ F6                    identify                                                               │                               ║
 ║                               │ h                     go to p3                                                               │                               ║
 ║                               │ k                     go to p2                                                               │                               ║
 ║                               │ x                     screen toggle                                                          │                               ║
+║                               │ F6                    identify                                                               │                               ║
 ║                               │                                                                                              │                               ║
 ║                               │ display       desk-1                                                                         │                               ║
 ║                               │ dashboard     main                                                                           │                               ║

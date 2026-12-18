@@ -112,9 +112,9 @@ def test_custom_keys_in_the_browser(server, size):
             pg.click("#dash-keys-add")
             _key_row(pg, "dash-keys", 1, "x", "screen", "toggle")
             pg.click("#dash-keys-add")
-            _key_row(pg, "dash-keys", 2, "F6", "identify")  # upper case F6 is not the name: flagged
-            assert "cannot be bound" in pg.inner_text("#dash-keys tbody tr >> nth=2")
-            pg.locator("#dash-keys tbody tr").nth(2).locator("input.key").fill("f6")
+            _key_row(pg, "dash-keys", 2, "F1", "identify")  # F1 = f1: built in
+            assert "f1 is built in (help)" in pg.inner_text("#dash-keys tbody tr >> nth=2")
+            pg.locator("#dash-keys tbody tr").nth(2).locator("input.key").fill("F6")  # F6 = f6: bindable
             assert pg.inner_text("#dash-keys tbody tr >> nth=2 >> .kerr") == ""
             # a page the dashboard does not show is not offered; removing a page flags the key that names it
             pg.locator("#dash-pages tbody tr", has_text="second").locator("button:has-text('Remove')").click()

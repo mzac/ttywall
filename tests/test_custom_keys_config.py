@@ -90,3 +90,29 @@ def test_bad_shapes_and_unknown_dashboard():
         build_config(data({"k": {"dashboard": "zz"}}))
     with pytest.raises(ConfigError, match="at most"):
         build_config(data({c: "p1" for c in "cefghijklotuvwxyzBCDEFGHIJKLMNOPQRSTUVWXYZ"}))
+
+
+def test_function_keys_in_either_case_and_a_letter_keeps_its_case():
+    keys = build_config(data({"F6": "p1", "f": "p2", "F": "p1"})).dashboards["main"].keys
+    assert set(keys) == {"f6", "f", "F"}
+    with pytest.raises(ConfigError, match="bound twice"):
+        build_config(data({"F6": "p1", "f6": "p2"}))
+    with pytest.raises(ConfigError, match=re.escape("f1 is built in (help)")):
+        build_config(data({"F1": "p1"}))
+
+
+def test_shown_text_of_keys():
+    b = {"f": K.KeyBinding("page", "p1"), "F": K.KeyBinding("page", "p2"), "f10": K.KeyBinding("identify"),
+         "f2": K.KeyBinding("screen", "toggle")}
+    assert [h[0] for h in K.custom_hints(b)] == ["F", "f", "F2", "F10"]  # f stays f; F10 after F2
+    assert [r[0] for r in K.custom_help(b)] == ["F", "f", "F2", "F10"]
+
+
+def test_a_display_with_a_dashboard_checks_the_dashboards_pages_not_its_own_list():
+    # Config.page_names_for: the dashboard wins over the display's own pages list
+    d = data(disp_keys={"k": "radar"})
+    d["displays"]["d1"]["pages"] = ["radar"]
+    with pytest.raises(ConfigError, match="not one of the pages shown here"):
+        build_config(d)
+    d["displays"]["d1"]["keyboard"]["keys"] = {"k": "p2"}
+    assert build_config(d).displays["d1"].keyboard.keys["k"].arg == "p2"

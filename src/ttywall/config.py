@@ -777,7 +777,8 @@ def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays:
             if dn not in dashboards:
                 raise ConfigError(f"displays.{did}.keyboard.dashboards: unknown dashboard {dn!r}")
         # custom keys (#155): a page target must be one the display can show
-        shown = d.pages or (dashboards[d.dashboard].pages if d.dashboard in dashboards else tuple(pages))
+        # (the order of Config.page_names_for: the dashboard, else the display's own pages, else all)
+        shown = dashboards[d.dashboard].pages if d.dashboard in dashboards else (d.pages or tuple(pages))
         for key, b in d.keyboard.keys.items():
             _check_binding(f"displays.{did}.keyboard.keys.{key}", b, shown, pages, dashboards)
     if (name := (data.get("server") or {}).get("theme")):

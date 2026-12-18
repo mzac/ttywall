@@ -990,7 +990,9 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
 `keys:` on a dashboard and `displays.<id>.keyboard.keys` (the display wins per key) bind a key to an action:
 a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|rotate: toggle|on|off}`, `{identify: true}`.
 
-- Bindable: `a`-`z`, `A`-`Z` and `f2`-`f4`, `f6`-`f12` (`core.keyboard.BINDABLE`); at most 32 per object. Every key that has
+- Bindable: `a`-`z`, `A`-`Z` and `f2`-`f4`, `f6`-`f12` (`core.keyboard.BINDABLE`); at most 32 per object. `F6` and `f6` are
+  the same key (`norm_key`; a letter keeps its case, `f` is not `F`); a key bound twice is refused. Shown as `F6` in hints
+  and help, letters first, function keys in number order. Every key that has
   an action in any context of the key table (`core.keyboard._TABLE`) is reserved, with the reason in the error
   (`n is built in (next page)`): `a A m b d p n q r s 0-9 + - = < >`, arrows, Tab, Enter, Esc, Space, F1, F5.
   `core.keyboard.key_rules()` hands the same list to the web forms.

@@ -42,7 +42,7 @@
 ║                                                                                                                                                              ║
 ║                                                                                                                                                              ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
- ALERT  display d1 (160x45)     </> page  ^v select  Tab box  Enter details  a ack  m mute  Space pause  1-9 page  d dashboard  F6 identify  h p3  k p2  ? help 
+ ALERT  display d1 (160x45)                  </> page  ^v select  Tab box  Enter details  a ack  m mute  Space pause  1-9 page  d dashboard  h p3  k p2  ? help 
 --- style
 aaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccccccc
 deeeeeeeeeeeefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffddddddddfd
@@ -88,7 +88,7 @@ fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
 fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
 dffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
-cccccccbbbbbbbbbbbbbbbbbbbbbbbbbkkkbbbbbkkkkbbbbbbbkkkkkbbbbkkkkkkkbbbbbbbbkkkbbbbkkkbbbbbkkkkkkkbbbbbbkkkkkbbbbbkkkbbbbbbbbbbkkkkbbbbbbbbbkkkbbbkkkbbbkkkbbbbbb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbkkkbbbbbkkkkbbbbbbbkkkkkbbbbkkkkkkkbbbbbbbbkkkbbbbkkkbbbbbkkkkkkkbbbbbbkkkkkbbbbbkkkbbbbbbbbbbkkkbbbkkkbbbkkkbbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0

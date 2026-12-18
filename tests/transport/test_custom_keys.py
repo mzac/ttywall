@@ -122,3 +122,24 @@ def test_picture_help_rows():
     assert K.gfx_key_help("navigate")[-1][0] != "k"
     assert K.with_custom([("a", "x", 1), ("?", "help", 0)], [("k", "kube", 20)]) == [
         ("a", "x", 1), ("k", "kube", 20), ("?", "help", 0)]
+
+
+def test_off_mode_ignores_a_bound_key(clock):
+    r = rig(clock, {"mode": "off"})
+    assert r.reg.keyboard.on_key(r.v, "k") == "ignored"
+    r.pass_()
+    assert r.v.page == "p1" and not r.audit
+
+
+def test_a_custom_key_on_a_radar_picture_in_and_out_of_radar_control(clock):
+    pytest.importorskip("PIL")
+    from tests.transport.test_gfx_pages import _kb_rig, _press
+
+    r = _kb_rig(clock, keys={"t": "text"})
+    assert "t" in r.reg.keyboard.bindings(r.v) and r.v.page == "radar"
+    assert ("t", "text", 20) in r.pumps[0].scene._hints[0]
+    _press(r, clock, "t")  # outside radar control
+    assert r.v.page == "text"
+    r.go("radar")
+    _press(r, clock, "enter", "t")  # in radar control: the letter is still the custom key
+    assert r.v.page == "text"

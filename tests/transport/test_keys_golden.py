@@ -150,6 +150,6 @@ def test_golden_custom_keys(state, cols, rows, prof):
     check(f"custom_{state}_{cols}x{rows}_{prof}", g)
     if state == "hints" and cols >= 160:
         foot = g.row_text(rows - 1)
-        assert foot.index("m mute") < foot.index("F6 identify") < foot.index("? help")
+        assert foot.index("m mute") < foot.index("h p3") < foot.index("? help")
     if state == "help" and cols >= 160:
         assert "Custom keys" in "".join(g.text_lines())
