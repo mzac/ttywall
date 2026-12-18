@@ -28,6 +28,7 @@ A server may answer with a *kiss-o'-death* packet (stratum 0 and a code). ttywal
 |---|---|
 | `RATE` | Stops asking that server for at least twice the interval, doubling after every further `RATE` (at most one hour). The row shows `WAIT`, the problem is a warning (`kiss`) |
 | `DENY`, `RSTR` | The server refuses us: no request for an hour, then one try |
+| any other (`INIT`, `STEP`, ...) | Not a request to go away: the server has no time to give yet. Shown as unsynchronised (`UNSYNC`), polled as usual |
 
 While a server is in back-off nothing is sent to it. A server that answers once without a kiss starts over.
 

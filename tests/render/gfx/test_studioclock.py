@@ -192,6 +192,22 @@ def test_zones_lamps_countdown_slots():
     assert s.slots["l0"].key == (0, False)
 
 
+def test_analog_hands_point_where_the_time_says():
+    """Each hand's tip lands at its angle: seconds 15 -> 3 o'clock, minutes 30 -> 6, hours 9 -> 9 (pixels, not keys)."""
+    import math
+    s = scene(800, 800, style="analog", colour="blue", seconds_ring="red", glow=False)
+    im = s.render(BASE + 3600 * 9 + 30 * 60 + 15.0)       # 09:30:15 (the hour hand halfway between 9 and 10)
+
+    def colour_at(deg, frac):
+        a = math.radians(deg)
+        return im.getpixel((round(s.cx + math.sin(a) * frac * s.R), round(s.cy - math.cos(a) * frac * s.R)))
+
+    assert colour_at(90, 0.70) == CO.NAMED["red"]           # second hand at 15 s
+    assert colour_at(180 + 1.5, 0.66) == CO.NAMED["blue"]   # minute hand at 30 min (+15 s)
+    assert colour_at(285, 0.42) == CO.NAMED["blue"]         # hour hand at 9.5 h
+    assert colour_at(0, 0.70) == (0, 0, 0) and colour_at(270, 0.70) == (0, 0, 0)
+
+
 # ---- layout ---------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("w,h", SIZES)
@@ -246,6 +262,12 @@ def test_colours_reach_the_pixels():
     gi, pi = ghost.render(BASE + 3600 * 9 + 1), plain.render(BASE + 3600 * 9 + 1)
     x0, y0, x1, y1 = ghost.slots["d0"].rect                       # a "0": the middle bar is dark in plain, a faint ghost here
     assert gi.crop((x0, y0, x1, y1)).tobytes() != pi.crop((x0, y0, x1, y1)).tobytes()
+    # the ghost is a dim shade of the digits' colour, not of the ring's (blue digits, red ring: a bluish ghost)
+    bl = scene(colour="blue", seconds_ring="red", ghost=True, glow=False)
+    im = bl.render(BASE + 3600 * 9 + 1)
+    x0, y0, x1, y1 = bl.slots["d0"].rect
+    faint = {c for c in im.crop((x0, y0, x1, y1)).getdata() if 0 < max(c) < 60}
+    assert faint and all(c[2] >= c[0] for c in faint)
 
 
 def test_square_face_ring_stays_inside_the_picture_and_differs():
@@ -315,7 +337,9 @@ def test_analog_hands_follow_the_time():
     k1 = s.slots["analog"].key
     assert k1[:3] == (3, 15, 30.0) and k1[3] == "03:15"
     s.render(BASE + 3600 * 3 + 15 * 60 + 30.5)
-    assert s.slots["analog"].key[2] == 30.5                                           # the sweep hand moves in half steps
+    assert s.slots["analog"].key[2] == 30.5
+    s.render(BASE + 3600 * 3 + 15 * 60 + 30.6)
+    assert s.slots["analog"].key[2] == 30.6                                           # the sweep hand moves every frame (tenths)
     off = scene(style="analog", seconds="off")
     off.render(BASE + 33.3)
     assert off.slots["analog"].key[2] == 0 and lit(off) == [0] * 60

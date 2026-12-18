@@ -21,7 +21,7 @@ from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, 
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table,
                                      notice, parse_options, plan_columns, spark)
-from ttywall.plugins._sntp import KISS_STOP, KissOfDeath, SntpError, query as sntp_query
+from ttywall.plugins._sntp import KISS_BACKOFF, KISS_STOP, KissOfDeath, SntpError, query as sntp_query
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +176,8 @@ class NtpPlugin(Plugin):
             try:
                 r = await self._query(t["host"], t.get("port", 123), version=t.get("version", 4), timeout=timeout)
             except KissOfDeath as e:
+                if e.code not in KISS_BACKOFF and e.code not in KISS_STOP:   # INIT, STEP, ...: not synchronised, no back-off
+                    return {"kind": "unsync", "why": f"kiss code {e.code}"}
                 n = self._kiss_n[name] = self._kiss_n.get(name, 0) + 1
                 wait = STOP_BACKOFF if e.code in KISS_STOP else min(BACKOFF_MAX, max(ctx.interval, MIN_INTERVAL) * 2 ** n)
                 self._backoff_until[name] = self._clock() + wait

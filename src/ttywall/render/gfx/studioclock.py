@@ -26,6 +26,7 @@ COLON_STEPS = 4         # brightness steps of the colon (each step repaints two 
 SWEEP = 0.55            # seconds the ring needs to clear at the top of the minute
 SLANT = 0.17            # tan of the italic angle of the segment digits
 SS = 4                  # supersampling of the sprites
+GHOST = 0.13            # brightness of an unlit segment (ghost: true), a share of the digit's colour over the background
 _SEGS = {"0": "ABCDEF", "1": "BC", "2": "ABGED", "3": "ABGCD", "4": "FGBC", "5": "AFGCD", "6": "AFGEDC", "7": "ABC",
          "8": "ABCDEFG", "9": "ABCDFG", "-": "G", " ": ""}
 
@@ -414,10 +415,10 @@ class ClockScene:
         self._build_lamps()
         if self.ghost:
             for nm in ("d0", "d1", "d2", "d3"):
-                self._ghost_into_static(nm, g)
+                self._ghost_into_static(nm, g, self.c_digits)
             if self.g_sec is not None:
                 for k in range(2):
-                    self._ghost_into_static(f"s{k}", self.g_sec)
+                    self._ghost_into_static(f"s{k}", self.g_sec, self.c_sdig or self.c_digits)
         if self.seconds == "hand":
             self._build_hand_ring()
 
@@ -454,12 +455,13 @@ class ClockScene:
         s.foot = foot.crop((off[0], off[1], off[0] + rect[2] - rect[0], off[1] + rect[3] - rect[1]))
         self.slots[name] = s
 
-    def _ghost_into_static(self, name: str, g: SegGlyphs) -> None:
+    def _ghost_into_static(self, name: str, g: SegGlyphs, colour: RGB) -> None:
+        """The unlit segments of a digit, faintly, in a dim shade of the digit's own colour (not the ring's)."""
         s = self.slots[name]
         x, y = s.rect[0], s.rect[1]
         gh = g.ghost()
         # the cell's origin is the slot's origin unless the slot was clipped at the picture's edge
-        self._static.paste(self.c_unlit, (x, y), gh.crop((0, 0, s.rect[2] - x, s.rect[3] - y)))
+        self._static.paste(mix(self.c_bg, colour, GHOST), (x, y), gh.crop((0, 0, s.rect[2] - x, s.rect[3] - y)))
 
     def _paint_centred(self, hpx: int, colour: RGB, dim: float) -> Callable[[Image.Image, Any], None]:
         def paint(img: Image.Image, key: Any) -> None:
@@ -663,7 +665,7 @@ class ClockScene:
             self._draw_hand(img, rect, (hh + mm / 60.0) * 30.0, 0.50, 0.040, self.c_digits)
             self._draw_hand(img, rect, mm * 6.0 + ss / 10.0, 0.76, 0.028, self.c_digits)
             if self.seconds != "off":
-                self._draw_hand(img, rect, ss, 0.84, 0.010, self.c_ring, tail=0.16, glow=True)
+                self._draw_hand(img, rect, ss * 6.0, 0.84, 0.010, self.c_ring, tail=0.16, glow=True)
             k = max(2, round(0.026 * R))
             dd.ellipse((cx - ox_ - k, cy - oy_ - k, cx - ox_ + k, cy - oy_ + k), fill=self.c_ring if self.seconds != "off" else self.c_digits)
 
@@ -764,7 +766,7 @@ class ClockScene:
                 label, left = CO.countdown_remaining(self.countdown, t, self.tz)
                 cd = f"{label} {CO.fmt_countdown(left)}"
             text = hm.strip() + (f" {ampm}" if ampm else "")
-            ssq = round((s + frac) * 4) / 4 if self.seconds != "off" else 0
+            ssq = round((s + frac) * 10) / 10 if self.seconds != "off" else 0
             self._set("analog", (ah, dt.minute, ssq, text, date if self.date else "", cd))
         if self.seconds == "hand" and "hand" in self.slots:
             self._set("hand", round((s + frac) * 12))

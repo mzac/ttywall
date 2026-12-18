@@ -190,6 +190,16 @@ async def test_kiss_of_death_backs_off_and_never_hammers(servers):
     assert h.plugin._backoff_until["rate"] - h.plugin._clock() >= 120
 
 
+async def test_other_kiss_codes_are_unsynchronised_not_a_back_off(servers):
+    init = await servers(kiss="INIT")
+    h = mk(targets=[line(init, "init")])
+    snap = await h.plugin.poll(h.ctx)
+    row = snap.facts["targets"][0]
+    assert row["state"] == "unsync" and by_key(snap)["target/init"].severity is Severity.CRIT and "INIT" in row["note"]
+    await h.plugin.poll(h.ctx)
+    assert len(init.requests) == 2 and "init" not in h.plugin._backoff_until     # asked again at the next poll
+
+
 async def test_kiss_backoff_ends_and_asks_again(servers):
     rate = await servers(kiss="RATE")
     t = [1000.0]
