@@ -1409,7 +1409,7 @@ class RadarScene:
         y += fs.size + round(fr.size * 0.4)
         view = self.view_text()
         if view != "centred":                                    # a zoomed or panned view says so
-            self._accent(p, (x0, y), view, fs, AMBER)
+            self._accent(p, (x0, y), "VIEW " + view, fs, AMBER)
             y += fs.size + round(fr.size * 0.4)
         foot = H - fc.size - round(fr.size * 0.6)                # the bottom line
         y += round(fr.size * 0.3)
