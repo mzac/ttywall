@@ -137,3 +137,35 @@ async def test_run_loop_publishes_and_wakes():
         await h.stop()
         T.install(None)
     assert e.sources() == []                                # forgotten when the source stops
+
+
+def test_homeassistant_timer_rows():
+    from ttywall.plugins.homeassistant import HomeAssistantPlugin, _State, _hms, _iso_epoch
+
+    assert _hms("0:05:00") == 300 and _hms("1:00:30.5") == 3630 and _hms("x") is None
+    assert _iso_epoch("2027-01-15T08:00:00+00:00") == T0 and _iso_epoch("2027-01-15 08:00:00") is None
+    p = HomeAssistantPlugin(now=lambda: T0)
+
+    def st(state, **attrs):
+        s = _State()
+        s.state, s.attrs = state, attrs
+        return s
+
+    p._states = {
+        "timer.oven": st("active", friendly_name="Oven", duration="0:20:00", finishes_at="2027-01-15T08:10:00+00:00"),
+        "timer.tea": st("paused", duration="0:05:00", remaining="0:02:30"),
+        "timer.idle": st("idle", duration="0:01:00"),
+        "sensor.wash_end": st("2027-01-15T09:00:00+00:00", device_class="timestamp", friendly_name="Washer done"),
+        "input_datetime.launch": st("2027-01-16 08:00:00", has_date=True, has_time=True, timestamp=T0 + 86400),
+        "input_datetime.timeonly": st("08:00:00", has_date=False, has_time=True),
+        "sensor.temp": st("21", device_class="temperature"),
+        "timer.hidden": st("active", duration="0:20:00", finishes_at="2027-01-15T08:10:00+00:00"),
+    }
+    rows = {r["id"]: r for r in p._timer_rows(frozenset(p._states) - {"timer.hidden"})}
+    assert set(rows) == {"timer.oven", "timer.tea", "timer.idle", "sensor.wash_end", "input_datetime.launch"}
+    assert rows["timer.oven"]["end"] == T0 + 600 and rows["timer.oven"]["label"] == "Oven"
+    assert rows["timer.tea"]["remaining"] == 150 and rows["timer.tea"]["state"] == "paused"
+    assert rows["sensor.wash_end"]["kind"] == "countdown" and rows["sensor.wash_end"]["end"] == T0 + 3600
+    v = T.describe(rows["timer.oven"], T0 + 700)           # ran out between two publishes: shown as finished
+    assert v["state"] == "finished" and v["digits"] == "00:00"
+    assert T.describe(rows["timer.tea"], T0)["digits"] == "02:30"

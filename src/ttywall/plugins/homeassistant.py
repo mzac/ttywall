@@ -56,6 +56,8 @@ DOMAIN_ATTRS = {
     "climate": ("current_temperature", "temperature", "current_humidity", "hvac_action"),
     "weather": ("temperature", "humidity", "wind_speed", "temperature_unit", "wind_speed_unit"),
     "update": ("installed_version", "latest_version"),
+    "timer": ("duration", "remaining", "finishes_at"),
+    "input_datetime": ("has_date", "has_time", "timestamp"),
 }
 EVENTS_REGISTRY = ("entity_registry_updated", "device_registry_updated", "area_registry_updated",
                    "label_registry_updated")
@@ -115,6 +117,23 @@ def fmt_num(v: float, precision: int | None = None) -> str:
     if precision is not None:
         return f"{v:.{max(0, precision)}f}"
     return f"{v:.2f}".rstrip("0").rstrip(".") if v != int(v) or abs(v) < 1e15 else str(v)
+
+
+def _hms(v: Any) -> float | None:
+    """HA's ``H:MM:SS`` duration attribute -> seconds."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    m = re.fullmatch(r"\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?:\.\d+)?\s*", str(v or ""))
+    return None if not m else int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+
+
+def _iso_epoch(v: Any) -> float | None:
+    """An ISO 8601 timestamp with a zone -> epoch seconds (None when it has none or is not one)."""
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d.timestamp() if d.tzinfo else None
 
 
 def _domain(eid: str) -> str:
@@ -736,6 +755,9 @@ class HomeAssistantPlugin(Plugin):
             for a in self._extra_attrs:
                 if a in st.attrs and isinstance(st.attrs[a], (str, int, float, bool)):
                     facts[p + "attr/" + a] = str(st.attrs[a])[:60]
+        rows = self._timer_rows(display)
+        if rows:
+            facts["timers"] = rows
         for eid, kinds in self._forecasts.items():
             for kind, rows in kinds.items():
                 for i, r in enumerate(rows):
@@ -755,6 +777,38 @@ class HomeAssistantPlugin(Plugin):
                 if st.attrs.get("unit_of_measurement"):
                     facts[f"energy/{k}_unit"] = str(st.attrs["unit_of_measurement"])[:8]
         return facts
+
+    def _timer_rows(self, selected: frozenset[str]) -> list[dict[str, Any]]:
+        """Home Assistant's own timers as countdown rows for the ``timer`` widgets (``from: <this source>``): ``timer.*``
+        entities, ``input_datetime`` with date and time, and ``sensor``s with the timestamp device class. Read-only."""
+        rows: list[dict[str, Any]] = []
+        for eid in sorted(selected):
+            st = self._states.get(eid)
+            if st is None:
+                continue
+            dom = _domain(eid)
+            row: dict[str, Any] | None = None
+            if dom == "timer":
+                dur = _hms(st.attrs.get("duration"))
+                if st.state == "active":
+                    end = _iso_epoch(st.attrs.get("finishes_at"))
+                    row = {"state": "running" if end else "idle", "end": end}
+                elif st.state == "paused":
+                    row = {"state": "paused", "remaining": _hms(st.attrs.get("remaining"))}
+                elif st.state == "idle":
+                    row = {"state": "idle"}
+                if row is not None:
+                    row.update(kind="timer", duration=dur)
+            elif (dom == "sensor" and st.attrs.get("device_class") == "timestamp") or (
+                    dom == "input_datetime" and st.attrs.get("has_date") and st.attrs.get("has_time")):
+                end = _iso_epoch(st.state) if dom == "sensor" else _num(st.attrs.get("timestamp"))
+                if end is not None:
+                    row = {"kind": "countdown", "end": end, "state": "running" if end > self._now() else "finished"}
+            if row is None:
+                continue
+            row.update(id=eid, key=eid, label=self._name(eid, st), role="accent", seconds=True, ha=True)
+            rows.append(row)
+        return rows
 
     def _items(self, ctx: Context) -> list[Item]:
         now = self._now()

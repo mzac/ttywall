@@ -337,6 +337,8 @@ def describe(row: Mapping[str, Any], now: float) -> dict[str, Any]:
     left, or elapsed for a stopwatch), ``progress`` (0..1 or None), ``digits`` and ``text``."""
     kind, state = str(row.get("kind", "timer")), str(row.get("state", "idle"))
     seconds = bool(row.get("seconds", True))
+    if kind != "stopwatch" and state == "running" and row.get("end") is not None and float(row["end"]) <= now:
+        state = "finished"   # between two publishes of a source that does not tick
     if kind == "stopwatch":
         el = float(row.get("accum") or 0.0)
         if state == "running" and row.get("since") is not None:
