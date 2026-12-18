@@ -89,7 +89,7 @@
   function timersOf(src) { return ((src.config || {}).timers || []).slice(); }
   function save(src, list) {
     var cfg = JSON.parse(JSON.stringify(src.config || {})); delete cfg.id; delete cfg.type; cfg.timers = list;
-    return api('PUT', 'plugins/' + encodeURIComponent(src.id), { config: cfg, enabled: src.enabled }).then(function () { $('save-result').textContent = 'Saved'; return loadSources().then(refresh); }, err);
+    return api('PUT', 'plugins/' + encodeURIComponent(src.id), { config: cfg, enabled: src.enabled }).then(function () { $('save-result').textContent = 'Saved'; return loadSources().then(refresh).then(function () { return true; }); }, function (e) { err(e); return false; });
   }
   function renderDefs() {
     var tb = $('defs').querySelector('tbody'); tb.textContent = '';
@@ -135,7 +135,7 @@
     if (Number($('d-last').value) > 0) { t.last_minutes = Number($('d-last').value); t.last_severity = $('d-last-sev').value; }
     if (editing == null) { if (list.some(function (x) { return x.id === t.id; })) return err(new Error('there is a timer with this id already')); list.push(t); }
     else list[editing] = t;
-    save(src, list).then(function () { $('def-edit').hidden = true; });
+    save(src, list).then(function (ok) { if (ok) $('def-edit').hidden = true; });
   });
   $('src-new').addEventListener('click', function () {
     var id = prompt('Name of the new timer source', 'timers'); if (!id) return;
