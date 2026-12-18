@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import re
-import threading
 import time
 from array import array
 from pathlib import Path
@@ -143,7 +142,10 @@ def _row(hex_: str, reg: str, typ: str) -> tuple[int, str, str] | None:
         return None
     reg = reg.strip().upper()
     typ = typ.strip().upper()
-    return int(hex_, 16), reg if _REG.match(reg) else "", typ if _TYPE.match(typ) else ""
+    reg, typ = reg if _REG.match(reg) else "", typ if _TYPE.match(typ) else ""
+    if not reg and not typ:  # nothing to show (tar1090-db's "Miscode" rows): no slot in the index
+        return None
+    return int(hex_, 16), reg, typ
 
 
 def parse_rows(lines: Iterator[str]) -> Iterator[tuple[int, str, str]]:
@@ -227,7 +229,6 @@ class AircraftDb:
         self._warned = False
         self._fails = 0
         self._next_check = 0.0
-        self._lock = threading.Lock()
         self._task: asyncio.Task | None = None
         self._users = 0
 
@@ -281,8 +282,12 @@ class AircraftDb:
             return
         meta = self._meta()
         if self.index is None and self.file.exists():
-            await self._load(loop, str(self.file))
-            self.fetched_at = float(meta.get("fetched_at") or 0.0)
+            if await self._load(loop, str(self.file)):
+                self.fetched_at = float(meta.get("fetched_at") or 0.0)
+            else:  # a damaged cached copy: drop it and download a fresh one now (no 304 against a bad file)
+                self.file.unlink(missing_ok=True)
+                meta = {}
+                self._fails = 0
         now = self.now()
         due = float(meta.get("checked_at") or 0.0) + self.refresh_s
         if self.index is None or now >= due:

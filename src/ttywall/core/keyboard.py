@@ -118,7 +118,7 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
     selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on."""
     if graphics and not control:
-        return [("Enter", "radar control", 1), ("< >", "page", 2), ("+/-", "zoom", 3), ("Space", "pause", 4),
+        return [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3), ("Space", "pause", 4),
                 ("?", "help", 0)]
     if graphics:
         # ranks: a higher rank is dropped first on a narrow picture
@@ -160,7 +160,7 @@ def gfx_key_help(mode: str) -> list[tuple[str, str]]:
             ("Up Down", "select a flight in the list (radar control)"),
             ("Enter", "in control: follow the selected flight (close range, kept centred)"),
             ("Esc", "step back: clear the follow, then the selection, then leave radar control"),
-            ("Left Right", "pan the view by a quarter of the range"),
+            ("Left Right", "in control: pan the view by a quarter of the range"),
             ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),

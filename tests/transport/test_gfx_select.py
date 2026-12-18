@@ -159,15 +159,54 @@ def test_esc_clears_selection_and_follow_and_returns_the_view(clock):
     _press(r, clock, "+", "right", "down", "enter")
     pre = r.v.keys.gfx.pre
     assert pre is not None and r.v.keys.gfx.follow
-    _press(r, clock, "esc")
+    hex_ = r.v.keys.gfx.sel
+    _press(r, clock, "esc")                       # first level: the follow ends, the view returns, the selection stays
     g = r.v.keys.gfx
-    assert (g.sel, g.follow) == ("", False) and (g.range_km, g.de, g.dn) == pre
-    assert sc.sel == "" and not sc.follow and sc.view_range == pytest.approx(pre[0])
+    assert (g.sel, g.follow) == (hex_, False) and (g.range_km, g.de, g.dn) == pre
+    assert sc.sel == hex_ and not sc.follow and sc.view_range == pytest.approx(pre[0])
     assert (sc.view_de, sc.view_dn) == pytest.approx(pre[1:])
-    _press(r, clock, "down", "esc")               # a plain selection: one Esc
-    assert r.v.keys.gfx.sel == ""
-    _press(r, clock, "esc")                       # nothing to clear: nothing happens
-    assert r.v.page == "radar"
+    _press(r, clock, "esc")                       # second level: the selection
+    assert r.v.keys.gfx.sel == "" and r.v.keys.gfx.control
+    _press(r, clock, "esc")                       # third level: radar control ends, the zoom/pan stay until idle
+    assert not r.v.keys.gfx.control and r.v.page == "radar"
+
+
+def test_full_flow_arrive_take_control_select_follow_and_step_back(clock):
+    r = _rig(clock)
+    _press(r, clock, "esc")                       # the rig took control: start from outside
+    r.go("text")
+    _press(r, clock, "right")                     # arrive on the radar with the arrow
+    assert r.v.page == "radar" and not r.v.keys.gfx.control
+    sc = r.v.gfx_pump.scene                       # a new picture for the page: let it draw its flight list
+    clock.advance(1.0)
+    _publish(r, facts(12))
+    r.reg.render_pass()
+    sc.render(clock())
+    _press(r, clock, "enter")
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == "RADAR CONTROL"
+    _press(r, clock, "down", "down")
+    assert r.v.keys.gfx.sel == sc.flight_order()[1][0]
+    _press(r, clock, "enter")
+    assert r.v.keys.gfx.follow
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == f"FOLLOW {r.v.keys.gfx.sel_cs}"
+    _press(r, clock, "esc")
+    assert not r.v.keys.gfx.follow and r.v.keys.gfx.sel
+    _press(r, clock, "esc")
+    assert not r.v.keys.gfx.sel and r.v.keys.gfx.control
+    _press(r, clock, "esc")
+    assert not r.v.keys.gfx.control
+    _press(r, clock, "right")                     # outside control the arrow changes the page again
+    assert r.v.page == "text"
+
+
+def test_any_key_in_control_keeps_it_alive(clock):
+    r = _rig(clock)
+    clock.advance(100)
+    _press(r, clock, "space")                     # not a radar key, but a key in control
+    clock.advance(100)
+    r.reg.render_pass()
+    assert r.v.keys.gfx.control
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == "RADAR CONTROL  PAUSED"
 
 
 def test_enter_without_a_selection_says_how(clock):
@@ -256,5 +295,5 @@ def test_key_bar_with_a_selection(clock):
     assert items[:3] == [("^v", "select"), ("Enter", "follow"), ("Esc", "clear")]
     _press(r, clock, "enter")
     assert _scene(r)._hints[1].startswith("FOLLOW ")
-    _press(r, clock, "esc")
+    _press(r, clock, "esc", "esc")                # the follow, then the selection
     assert ("Enter", "follow") not in [h[:2] for h in _scene(r)._hints[0]]

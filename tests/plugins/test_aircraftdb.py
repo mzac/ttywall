@@ -46,7 +46,7 @@ def test_tar1090_format_plain_and_gzip(tmp_path):
 def test_opensky_format_is_sorted_on_load(tmp_path):
     idx = A.load_index(write(tmp_path / "o.csv", OPENSKY))
     assert idx.lookup("a10001") == ("B38M", "G-TST1") and idx.lookup("a10002") == ("A320", "G-TEST")
-    assert idx.lookup("a10003") == ("", "")
+    assert idx.lookup("a10003") is None and len(idx) == 2              # a row with nothing to show takes no slot
 
 
 def test_unknown_format_or_empty_file_is_refused(tmp_path):
@@ -108,6 +108,17 @@ async def test_download_cache_refresh_and_etag(tmp_path, fake):
     clock[0] += 8 * 86400
     await db.step()
     assert db.lookup("a00001") == ("B744", "N1NEW") and db.lookup("a00005") is None
+
+
+async def test_a_damaged_cached_copy_is_dropped_and_downloaded_again(tmp_path, fake):
+    clock = [1000.0]
+    db = A.AircraftDb(fake.url, str(tmp_path), now=lambda: clock[0])
+    await db.step()
+    db.file.write_bytes(b"\x1f\x8b garbage")                           # damaged on disk; its etag still matches
+    db2 = A.AircraftDb(fake.url, str(tmp_path), now=lambda: clock[0] + 60)
+    await db2.step()
+    assert db2.state == "ready" and db2.lookup("a00001") == ("B738", "N1TST")
+    assert "If-None-Match" not in fake.requests[-1]                      # a full download, not a 304 for a bad file
 
 
 async def test_restart_uses_the_cached_copy_offline(tmp_path, fake):

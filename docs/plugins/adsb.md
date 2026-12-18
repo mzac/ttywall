@@ -143,13 +143,15 @@ fills only what is missing.
   offline. The request carries `User-Agent: ttywall/<version> (+https://github.com/mzac/ttywall)`. Without a data
   directory (memory-only run) nothing can be cached, so only a local file works.
 - **Cost**: the index takes about 16 bytes per aircraft (about 10 MB for the default file); loading takes a second or
-  two in a background thread and never blocks the radar or the web interface. Until it is loaded, types show `-`.
-- **Licence and attribution**: the default file is published by the tar1090-db project (`wiedehopf/tar1090-db`, built
-  from the Mictronics readsb database, which is part of the GPL-licensed readsb / tar1090 software, and from public
-  registers). The repository carries no separate licence file for the data; ttywall does not redistribute it: your
-  instance downloads it to your own data directory for your own use, as readsb and tar1090 installations do. If that
-  does not suit you, set `aircraft_db: off` or point `aircraft_db_url` at a file whose terms you accept (OpenSky's
-  database is for research and non-commercial use under their terms of use).
+  two in a background thread and never blocks the radar or the web interface. Rows with neither a registration nor a type are skipped. Until it is loaded, types show `-`.
+- **Licence and attribution**: the default file is published by the tar1090-db project
+  ([wiedehopf/tar1090-db](https://github.com/wiedehopf/tar1090-db)), built from the aircraft database maintained by
+  Mictronics (<https://www.mictronics.de/aircraft-database/>) and public registers. Neither project states a licence for
+  the data (the repository has no licence file; the GPL of the readsb / tar1090 software covers the code, not this
+  file). ttywall does not ship or redistribute it: your instance downloads it to your own data directory for your own
+  use, the same way readsb and tar1090 installations fetch it. If that does not suit you, set `aircraft_db: off` or
+  point `aircraft_db_url` at a file whose terms you accept (the OpenSky Network database, for example, is offered for
+  research and non-commercial use under OpenSky's terms).
 - **Privacy**: the only thing that leaves your network is that one download of the database file; no hex address,
   position or callsign is sent in any lookup. `aircraft_db: off` makes no request at all.
 
@@ -338,7 +340,7 @@ the display like the zoom: never saved, gone on page change. Enter follows the s
 picture at the data rate). The centre moves only once the aircraft has drifted 2 % of the range from it, so the map is
 not rebuilt every frame (a `tiles` map is fetched again by the usual settle rule; meanwhile the last tile picture is
 shown moved to the new centre, so the map does not blink off on each step, and the same holds for a pan); the view row reads
-`following TTW5082`. Esc clears the follow, then the selection, then leaves radar control (one level per press), returning to the view before the follow; Enter again
+`following TTW5082`. Esc steps back one level per press: the follow (back to the view before it; the selection stays), then the selection, then radar control. Enter again
 stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
 selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
 `lost <callsign>` for a few seconds and the view returns to the receiver.

@@ -307,6 +307,8 @@ class Keyboard:
         mode = ks.cfg.mode
         gfx = getattr(v, "gfx_pump", None) is not None
         ctl = gfx and self.gfx_view(v, now).control
+        if ctl:
+            ks.gfx.at = now  # any key in radar control keeps it (GFX_VIEW_IDLE counts from the last key)
         if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
             ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
@@ -467,11 +469,12 @@ class Keyboard:
 
     def _do_gfx_clear(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
-        if g.sel or g.follow:
+        if g.follow:  # one level per press: the follow (the selection stays), the selection, radar control
             self._end_follow(v, g, restore=True)
+        elif g.sel:
             g.sel, g.sel_cs = "", ""
         else:
-            g.control = False  # one level per press: follow, selection, control
+            g.control = False
 
     def _do_sweep(self, v, ks, now, a) -> None:
         pump = getattr(v, "gfx_pump", None)
@@ -795,7 +798,8 @@ class Keyboard:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
         if graphics and ks.gfx.control:
-            hold = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
+            ctl = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
+            hold = f"{ctl}  PAUSED" if ks.paused(now) else ctl  # a rotation hold count-down gives way
         return hints, msg, hold
 
     def gfx_help(self, v: "Viewer") -> list[tuple[str, str]] | None:

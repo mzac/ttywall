@@ -926,7 +926,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   `resolve(key, "page", graphics=True, control=...)` while the viewer has a graphics pump: `gfx_out` (`core.keyboard.GFX_OUT`,
   outside radar control) has only `+`/`=` `zoom_in`, `-` `zoom_out`, `0` `gfx_centre`, `s` `sweep` and Enter `gfx_control`,
   so Left/Right and the other page keys act as on every page; `gfx` (`GFX`, in control: `GfxView.control`, set by Enter,
-  cleared by Esc after the follow and the selection, by `GFX_VIEW_IDLE`, and by page or dashboard change since
+  cleared by Esc after the follow and the selection (one level per press), by `GFX_VIEW_IDLE`, and by page or dashboard change since
   `is_default()` includes it) adds the rest: `+`/`=` `zoom_in`, `-` `zoom_out`, `0`
   `gfx_centre`, `s` `sweep`, Left/Right/Shift+arrows (`sleft` `sright` `sup` `sdown`) and PgUp/PgDn `pan_*` (so the arrows do not
   change page in control; digits `1`-`9` still do); Up/Down `gfx_sel_up`/`gfx_sel_down`, Enter `gfx_follow`, Esc `gfx_clear`.
@@ -937,7 +937,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   row of `RadarScene.flight_order()` (the list's order of the last picture), then moves by one (clamped); Enter zooms to
   `FOLLOW_KM` (10 NM in aviation units) or keeps a closer range and sets `follow` (the scene moves the centre: `_follow_step`,
   dead-reckoned with the sweep on, the latest report with it off, only after a drift of `FOLLOW_SLACK` = 2 % of the range);
-  Esc restores `pre` and clears; Enter again, or moving the selection, stops the follow the same way; a pan key stops it and
+  Esc restores `pre` and ends the follow (the selection stays; the next Esc clears it, the one after leaves control); Enter again, or moving the selection, stops the follow the same way; a pan key stops it and
   keeps the view and the selection; `0` stops it and recentres. `Keyboard.gfx_view` asks the scene (`track_state`) and, when the
   flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and resets the view (a follow) or only the selection; `_gfx_feed`
   checks again right after new facts. `set_view(range, de, dn, sweep, sel, follow)`: while following, the scene keeps its own
@@ -946,13 +946,13 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   moved to it (`RadarScene._stand_in`), so a follow step or a pan does not blink the map off.
   `keysession.GfxView` (in `KeyState.gfx`: `range_km` or None = the page's, `de`/`dn` km east/north of the receiver,
   `sweep` or None, `at`) is the view state: memory only, reset by `Keyboard.gfx_view`/`tick` after `GFX_VIEW_IDLE` = 120 s
-  without a view key and by `_sync_view` on page or dashboard change. Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`
+  without a view key (in control any key counts: `dispatch` stamps `at`) and by `_sync_view` on page or dashboard change. Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`
   by the scene's units: the nearest step really smaller/larger than the current range), a pan step is a quarter of the
   current range (limit 1500 km). `_gfx_feed` passes `scene.set_view(range_km, de, dn, sweep)`, `scene.set_help(rows)`
   and the hints on every pass (all optional scene methods). The help overlay is the one overlay a picture may keep:
   `RadarScene._paste_help` draws `keyboard.gfx_key_help(mode)` as a framed box over the scope.
-- **Key bar on graphics pages**: outside control (`control=False`) `Enter radar control`, `< > page`, `+/- zoom`, `Space pause`,
-  `? help`; in control (the footer's hold text is then `RADAR CONTROL`): `keyboard.hints_for(..., graphics=True, control=True)` = `^v select`, `+/- zoom`, `</> pan`, `0 centre`, `s sweep`,
+- **Key bar on graphics pages**: outside control (`control=False`) `Enter radar control`, `</> page` (drawn as arrows), `+/- zoom`, `Space pause`,
+  `? help`; in control (the footer's hold text is then `RADAR CONTROL`, with `  PAUSED` appended while rotation is paused): `keyboard.hints_for(..., graphics=True, control=True)` = `^v select`, `+/- zoom`, `</> pan`, `0 centre`, `s sweep`,
   `< > page`, (`m mute` in operate), `Space pause`, `? help`; with a flight selected (`flight=True`) it starts `^v select`,
   `Enter follow`, `Esc clear` and the footer's third value is `FOLLOW <callsign>` while following; `KeyboardSession.footer(v, now, graphics=True)` gives
   `(hints, message, hold)` by the same `hints` setting and idle rule as the text footer. The scene option `keybar`

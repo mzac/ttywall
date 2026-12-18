@@ -157,16 +157,17 @@ open from a text page is closed there.
 
 On a radar picture the arrows behave as on every page (Left / Right change the page) until you press **Enter**, which
 takes **radar control** (the key bar and the footer show `RADAR CONTROL`; the view belongs to this display, is never
-saved, and is gone after 2 minutes without a view key, on page change, and control ends with it). `+` or `=` zoom in,
+saved, and is gone after 2 minutes without a key in control or a view key, and on page change; control ends with it). `+` or `=` zoom in,
 `-` zoom out (steps of 10, 25, 50, 100, 150, 200, 300, 400 km, or 5 to 250 NM with aviation units), `0` recentres on the
 receiver and `s` switches the sweep off and on; these four also work outside control (they clash with nothing). In
 control: Left / Right and Shift+arrows pan by a quarter of the range (on the Linux console Shift+arrows arrive as plain
 arrows, so PgUp / PgDn pan up and down there and every direction is reachable), Up / Down select a flight in the list,
 Enter follows the selected flight (close range, kept centred), and **Esc steps back one level per press**: it clears
-the follow, then the selection, then leaves radar control (a selection and a follow also end after 2 minutes without a
+the follow (the view returns to where it was), then the selection, then leaves radar control; the footer reads
+`RADAR CONTROL`, or `FOLLOW <callsign>` while following (a selection and a follow also end after 2 minutes without a
 key, or when the aircraft disappears, with a short `lost <callsign>` note). `<` and `>` (or `p`, `n`) change page
 everywhere, `?` opens the key list in the picture. A strip at the bottom of the picture (full width, outside the scope)
-shows `Enter radar control  < > page  +/- zoom  Space pause  ? help` outside control, and in control
+shows `Enter radar control  left/right page  +/- zoom  Space pause  ? help` outside control, and in control
 `up/down select  +/- zoom  left/right pan  0 centre  s sweep  Esc back  < > page  Space pause  ? help` (with a flight
 selected it starts `up/down select  Enter follow  Esc clear`)
 under the same `hints` setting and idle time; with `hints: off` or `mode: off` the scope uses the strip.

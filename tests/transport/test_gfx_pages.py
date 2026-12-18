@@ -300,7 +300,7 @@ def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
     r = _kb_rig(clock)
     items, note, msg = _shown(r)
     keys = [i[0] for i in items]
-    assert {"+/-", "< >", "Enter", "Space", "?"} <= set(keys)  # outside radar control
+    assert {"+/-", "</>", "Enter", "Space", "?"} <= set(keys)  # outside radar control
     assert not {"Tab", "d", "a", "^v"} & set(keys)  # keys that need a text layer are not offered
     assert (note, msg) == ("", "")
 
@@ -430,7 +430,7 @@ def test_enter_takes_control_and_esc_steps_back_one_level_per_press(clock):
 def test_key_bar_outside_and_inside_control(clock):
     r = _kb_rig(clock)
     out = [i[:2] for i in _shown(r)[0]]
-    assert out[0] == ("Enter", "radar control") and ("< >", "page") in out and ("+/-", "zoom") in out
+    assert out[0] == ("Enter", "radar control") and ("</>", "page") in out and ("+/-", "zoom") in out
     assert ("^v", "select") not in out
     _press(r, clock, "enter")
     assert ("^v", "select") in [i[:2] for i in _shown(r)[0]]
