@@ -36,6 +36,9 @@ from ttywall.render.gfx.map import KM_DEG, OSM_ATTRIBUTION, airports_near, user_
 
 log = logging.getLogger("ttywall.osm")
 
+PARTIAL_MAGIC = b"TTOSP4\n"      # a build in progress: the tiles done and what they gave
+PARTIAL_MAX_AGE_S = 2 * 86400     # an older partial build is thrown away (the map would be a mix of two dates)
+PROGRESS_EVERY = 3                # a progress line in the log every this many tiles
 MAGIC = b"TTOSM4\n"           # v4: sea and island rings, lake holes (v3 and older files are ignored)
 FORMAT = 4
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
@@ -651,6 +654,44 @@ class Builder:
                     self.layers[layer].append(array.array("i", itertools.chain.from_iterable(pts)))
                     self.points += len(pts)
 
+    def dump(self, done: set[str]) -> bytes:
+        """The collected parts and the finished tile ids, for a resumable build (``OsmArea`` writes it as ``.partial``)."""
+        flat = [a for layer in LAYERS for a in self.layers[layer]]
+        head = {"v": FORMAT, "frame": [self.sea_half], "done": sorted(done), "places": self.places, "points": self.points,
+                "seen": [list(k) for k in self._seen], "ids": [list(k) for k in self.ids],
+                "counts": {layer: [len(a) for a in self.layers[layer]] for layer in LAYERS}}
+        hb = zlib.compress(json.dumps(head, separators=(",", ":")).encode(), 1)
+        body = zlib.compress(b"".join(_tobytes(a) for a in flat), 1)
+        return PARTIAL_MAGIC + struct.pack("<I", len(hb)) + hb + body
+
+    @classmethod
+    def load(cls, frame: Proj, raw: bytes) -> tuple["Builder", set[str]]:
+        if raw[:len(PARTIAL_MAGIC)] != PARTIAL_MAGIC:
+            raise ValueError("not a partial build")
+        o = len(PARTIAL_MAGIC)
+        (n,) = struct.unpack_from("<I", raw, o)
+        head = json.loads(zlib.decompress(raw[o + 4:o + 4 + n]))
+        if head.get("v") != FORMAT:
+            raise ValueError("partial build of another format")
+        body = zlib.decompress(raw[o + 4 + n:])
+        b = cls(frame, int(head["frame"][0]))
+        pos = 0
+        for layer in LAYERS:
+            for cnt in head["counts"][layer]:
+                a = array.array("i")
+                a.frombytes(body[pos:pos + cnt * 4])
+                if sys.byteorder == "big":
+                    a.byteswap()
+                pos += cnt * 4
+                if len(a) != cnt:
+                    raise ValueError("partial build is cut short")
+                b.layers[layer].append(a)
+        b.places = head["places"]
+        b.points = int(head["points"])
+        b._seen = {tuple(k) for k in head["seen"]}
+        b.ids = {tuple(k) for k in head["ids"]}
+        return b, set(head["done"])
+
     def add_places(self, places: Iterable[Place]) -> None:
         for kind, name, la, lo in places:
             e, n = self.frame.fwd(la, lo)
@@ -902,6 +943,9 @@ class OsmArea:
         self.thread: threading.Thread | None = None
         self._partial: tuple[Builder, set[str]] | None = None   # a failed build resumes at the tile it stopped at
         self.path = Path(cache_dir) / f"{self.key()}.bin" if cache_dir else None
+        self.partial_path = self.path.with_suffix(".partial") if self.path else None
+        self._tiles_done = 0
+        self._tiles_total = 0
         self._load_cache()
 
     def key(self) -> str:
@@ -962,6 +1006,7 @@ class OsmArea:
                 except OSError:
                     pass
             self.store, self.state, self.fails, self._partial = store, "ready", 0, None
+            self._drop_partial()
             log.info("detailed map ready (%d kB)", len(raw) // 1024)
         except Exception as e:      # noqa: BLE001
             self.failed_at = time.time()
@@ -976,6 +1021,12 @@ class OsmArea:
         if self.path is None:
             return
         limit = time.time() - 2 * self.refresh_s
+        for p in self.path.parent.glob("*.partial"):
+            try:
+                if p != self.partial_path and p.stat().st_mtime < time.time() - PARTIAL_MAX_AGE_S:
+                    p.unlink()              # a build nobody resumed
+            except OSError:
+                pass
         for p in self.path.parent.glob("*.bin"):
             try:
                 if p == self.path:
@@ -987,6 +1038,37 @@ class OsmArea:
             except OSError:
                 pass
 
+    def _drop_partial(self) -> None:
+        if self.partial_path is not None:
+            try:
+                self.partial_path.unlink()
+            except OSError:
+                pass
+
+    def _checkpoint(self, b: Builder, done: set[str]) -> None:
+        """Written after each tile, so a restart resumes instead of starting at tile 0 (best effort)."""
+        if self.partial_path is None:
+            return
+        try:
+            self.partial_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.partial_path.with_suffix(".ptmp")
+            tmp.write_bytes(b.dump(done))
+            os.replace(tmp, self.partial_path)
+        except OSError:
+            pass
+
+    def _resume(self) -> tuple[Builder, set[str]] | None:
+        if self.partial_path is None:
+            return None
+        try:
+            if time.time() - self.partial_path.stat().st_mtime > PARTIAL_MAX_AGE_S:
+                self._drop_partial()
+                return None
+            return Builder.load(self.frame, self.partial_path.read_bytes())
+        except (OSError, ValueError, KeyError, TypeError, zlib.error, struct.error):
+            self._drop_partial()
+            return None
+
     def build(self) -> bytes:
         half = coast_half(self.frame, DETAIL.get(self.detail, 1.0))
         if self.file:
@@ -996,13 +1078,19 @@ class OsmArea:
             b.add_places(places)
             return b.finish()
         if self._partial is None:
-            self._partial = (Builder(self.frame, half), set())
+            self._partial = self._resume() or (Builder(self.frame, half), set())
+            if self._partial[1]:
+                log.info("detailed map: resuming an interrupted build (%d tiles done)", len(self._partial[1]))
         b, done = self._partial
+        tiles = plan(self.centre, self.detail)
+        self._tiles_total = len(tiles)
         first = True
-        for tid, sts, tile in plan(self.centre, self.detail):
-            if tid in done:
-                continue
-            first = self._tile(b, done, tid, sts, tile, 0, first)
+        for n, (tid, sts, tile) in enumerate(tiles, 1):
+            if tid not in done:
+                first = self._tile(b, done, tid, sts, tile, 0, first)
+            self._tiles_done = n
+            if n % PROGRESS_EVERY == 0 and n < len(tiles):
+                log.info("detailed map: tile %d/%d", n, len(tiles))
         return b.finish()
 
     def _tile(self, b: Builder, done: set[str], tid: str, sts, tile: Box, depth: int, first: bool) -> bool:
@@ -1022,12 +1110,14 @@ class OsmArea:
             for i, sub in enumerate(_split(tile, 2)):
                 self._tile(b, done, f"{tid}.{i}", sts, sub, depth + 1, False)
             done.add(tid)
+            self._checkpoint(b, done)
             return False
         feats, places = parse_osm(data, b.ids)
         del data
         b.add_features(feats)
         b.add_places(places)
         done.add(tid)
+        self._checkpoint(b, done)
         return False
 
     def fetch(self, query: str) -> bytes:
