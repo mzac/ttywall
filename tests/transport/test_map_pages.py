@@ -106,6 +106,19 @@ def test_sweep_and_list_size_reach_the_scene(rig_factory):  # noqa: F811
     assert (r2.pumps[0].scene.sweep_opt, r2.pumps[0].scene.list_small) == (True, True)
 
 
+def test_scope_option_is_checked_and_reaches_the_scene(rig_factory):  # noqa: F811
+    for bad in ({"scope": "oval"}, {"scope": 1}):
+        with pytest.raises(ConfigError):
+            cfg(bad)
+    r = rig_factory(cfg({"scope": "round"}))
+    r.go("radar")
+    assert r.pumps[0].scene.scope == "round" and not r.pumps[0].scene.square
+    r2 = rig_factory(cfg({}))
+    r2.go("radar")
+    assert r2.pumps[0].scene.scope == "square"
+    cfg({"scope": "square"})
+
+
 def test_a_panned_view_asks_for_other_tiles_and_a_vector_map_follows(tmp_path):
     from ttywall.render.gfx.radar import RadarScene
 

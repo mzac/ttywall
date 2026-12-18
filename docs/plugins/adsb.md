@@ -314,14 +314,29 @@ history line. An emergency squawk (7500, 7600, 7700) draws a ring that flashes o
 text never flashes. The row of such an aircraft is pinned to the top of the list, also while the list scrolls. Emergency
 squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
 sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
-(docs/display-device.md, "Graphics mode").
+(docs/display-device.md, "Graphics mode"). The square scope is larger than the circle, so a sweeping picture costs more (measured on a desktop CPU
+at 1920 x 1080: about 12 ms to render and encode a frame and 1.2 MB/s with the sweep on, 1.3 ms and about 10 kB/s with `sweep: false`,
+which is what a Raspberry Pi display should use; the round scope is about 8 ms and 0.75 MB/s).
 
 More options of `graphics` for the radar:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state, the minute or an emergency ring (1 Hz) change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
-| `list_size` | `small` | `small`: smaller type and tighter rows in the flight list on the right, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope) |
+| `scope` | `square` | `square`: the map fills the whole area left of a narrow panel (1657 x 1080 of a 1920 x 1080 picture); the range rings continue to the corners and are clipped, the bearing ticks and labels run along the edges and aircraft show everywhere in the rectangle (the range is what the ring touching the top and bottom stands for; the map and tile area are fetched out to the corners). `round`: the earlier circular scope with the wide panel beside it |
+| `list_size` | `small` | The flight list of the `round` scope: `small`: smaller type and tighter rows, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope). The narrow panel of the square scope has one size |
+
+The **narrow panel** of the square scope is 263 px wide at 1920 (206 px at 1280 and below), full height. Two header lines:
+`ADS-B` with the clock (`HH:MM:SSZ` with the sweep, `HH:MMZ` without), `TRK` (aircraft on the scope), `RNG`, `FAR`
+(the farthest aircraft) and `MSG/S`, then the `CRIT` / `WARN` counts (and `MUTED`, `UNKN`, `SWEEP 10s`; `VIEW offset ...`
+while the view is not the page's). The list has five columns, FLIGHT, TYPE, FL (hundreds of feet with a climb or descent
+arrow, `GND` on the ground; `ALT` in hundreds of metres in metric units), GS and distance (NM or KM): the bearing is
+left out, the scope shows it. Type is 14 px at 1080p (about 34 rows with the header) and 11 px at 720p. The selected flight
+is a bar in the highlight colour; an emergency flight is a red bar with white text, its TYPE column shows the squawk, and
+the row stays pinned to the top while the list scrolls. The foot of the panel says `N of M` and, with a map, the credit.
+The list stays down to 400 px of panel height (720p with a key bar, 800x480), below that only the header and the credit
+remain. With under 640 px of width there is no panel: the counts are a small block over the scope's top left corner and
+the map credit sits at its bottom left. The text mirror (`/view`, the web mirror) shows the same text version as before.
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
 everywhere until **Enter** takes radar control (the key bar shows `RADAR CONTROL`; Esc steps back, ending control last;

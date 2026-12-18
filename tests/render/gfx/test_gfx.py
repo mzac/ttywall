@@ -23,6 +23,7 @@ SMALL = (480, 270)
 
 
 def scene(w=SMALL[0], h=SMALL[1], n=12, **kw) -> RadarScene:
+    kw.setdefault("scope", "round")           # the geometry tests below are those of the round scope (square: test_square.py)
     sc = RadarScene(w, h, **kw)
     sc.update(facts(n), T)
     return sc
@@ -270,7 +271,7 @@ def test_stale_tracks_coast_then_drop():
 
 
 def test_crowded_scope_drops_line_two_and_blocks_never_overlap():
-    sc = RadarScene(1280, 720, fmt=None)
+    sc = RadarScene(1280, 720, fmt=None, scope="round")
     sc.update(facts(80, seed=3, range_nm=60), T)
     sc.render(T + 2)
     assert sc.labels
@@ -283,7 +284,7 @@ def test_crowded_scope_drops_line_two_and_blocks_never_overlap():
 
 
 def test_max_labels():
-    sc = RadarScene(*SMALL, fmt=None, max_labels=3)
+    sc = RadarScene(*SMALL, fmt=None, max_labels=3, scope="round")
     sc.update(facts(20), T)
     sc.render(T + 1)
     assert len(sc.labels) <= 3
@@ -293,16 +294,16 @@ def test_max_labels():
                                                  (1024, 768, "none", False), (1080, 1920, "below", True),
                                                  (800, 1280, "below", True)])
 def test_layouts(w, h, panel, show_list):
-    lay = plan_layout(w, h)
+    lay = plan_layout(w, h, scope="round")
     assert (lay.panel, lay.show_list) == (panel, show_list)
-    sc = RadarScene(w // 2, h // 2, fmt=None) if w > 1200 else RadarScene(w, h, fmt=None)
+    sc = RadarScene(w // 2, h // 2, fmt=None, scope="round") if w > 1200 else RadarScene(w, h, fmt=None, scope="round")
     sc.update(facts(10), T)
     img = sc.render(T + 1)
     assert img.size == sc.size and img.mode == "L"
 
 
 def test_layout_none_still_shows_header_counts():
-    sc = RadarScene(1024, 768, fmt=None)
+    sc = RadarScene(1024, 768, fmt=None, scope="round")
     sc.update(facts(5), T)
     quiet = sc.render(T + 1)
     sc.set_alert(1, 0)
@@ -330,7 +331,7 @@ def test_make_scene_and_availability():
 def test_untrusted_text_is_printable_only():
     f = facts(3)
     f["names"] = "4ca000 AB\x1b[31mC\x07D1 A320 -\n4ca001 - - -\n4ca002 \u202eEVIL B738 -"
-    sc = RadarScene(*SMALL, fmt=None)
+    sc = RadarScene(*SMALL, fmt=None, scope="round")
     sc.update(f, T)
     sc.render(T + 1)                                                 # must not raise
 

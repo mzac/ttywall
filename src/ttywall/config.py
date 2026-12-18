@@ -398,6 +398,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "icon": {"enum": ["plane", "dot"]},
                             "sweep": {"type": "boolean"},  # false: no beam and afterglow, steady blips, a picture only on change
                             "list_size": {"enum": ["small", "normal"]},  # the flight list on the right
+                            "scope": {"enum": ["round", "square"]},  # square (default): fills the area left of a narrow panel
                             # #153: a map under the scope. vector = bundled Natural Earth/OurAirports lines (no
                             # network); tiles = raster XYZ tiles (default OpenStreetMap; the tile server sees the area)
                             "map": {"enum": ["none", "vector", "tiles", "detailed"]},

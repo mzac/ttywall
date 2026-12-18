@@ -531,3 +531,16 @@ def test_tile_cache_memory_is_bounded(monkeypatch) -> None:
     c._load(3, 7, 0)                                   # touched: survives the next insert
     c._store(3, 99, 0, b"n", {})
     assert (3, 7, 0) in c._mem and (3, 8, 0) not in c._mem
+
+
+def test_tiles_are_fetched_out_to_the_corners_of_a_square_scope_only(tmp_path, fake):
+    sq = RadarScene(640, 360, range_km=60, map="tiles", map_tiles=fake.url, tile_cache=str(tmp_path), scope="square")
+    rd = RadarScene(640, 360, range_km=60, map="tiles", map_tiles=fake.url, tile_cache=str(tmp_path), scope="round")
+    for sc in (sq, rd):
+        sc.set_home(EGLL)
+        assert wait(sc)
+    ms, mr = sq._map_layer(), rd._map_layer()
+    assert ms.size == (sq.SW, sq.SH) and mr.size == (rd.SW, rd.SH)
+    js, jr = next(iter(sq._jobs.values())), next(iter(rd._jobs.values()))
+    assert jr.reach_km == 60 and js.reach_km > 60 * 1.3                       # tiles out to the corners of the rectangle
+    assert js.size == (sq.SW, sq.SH)
