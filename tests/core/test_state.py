@@ -308,3 +308,40 @@ def test_register_source_updates_interval_and_remove_source(clock):
     assert s.remove_source("a") and s.version > v
     assert s.source_ids() == [] and s.problems() == [] and s._acks == {}
     assert not s.remove_source("a")
+
+
+def test_version_moves_when_ack_ttl_or_mute_ends_during_publish(clock):
+    s = Store(clock=clock, policy=ProblemsPolicy(ack_ttl=60))
+    pub(s, "a", mk("k", Severity.WARN))
+    key = s.problems()[0].key
+    assert s.ack(key)
+    s.mute(1)
+    v = s.version
+    clock.t += 61
+    pub(s, "a", mk("k", Severity.WARN))  # same snapshot: the expiry is noticed here
+    assert s.version != v
+    assert not s.problems()[0].acked and not s.is_muted
+    # noticed by problems() instead of publish() or tick()
+    assert s.ack(key)
+    s.mute(1)
+    v = s.version
+    clock.t += 61
+    assert not s.problems()[0].acked
+    assert s.version != v
+
+
+def test_problems_cache_follows_changes(clock):
+    s = Store(clock=clock)
+    pub(s, "a", mk("k", Severity.WARN))
+    first = s.problems()
+    assert s.problems() == first and s.problems() is not first
+    assert s.counts()["unacked"] == 1
+    s.ack(first[0].key)
+    assert s.counts()["acked"] == 1 and s.problems()[0].acked
+    s.policy = ProblemsPolicy(ack_ttl=0)
+    assert not s.problems()[0].acked
+    s.register_source("b")
+    s.set_source_status("b", SourceState.FAILED, last_error="x")
+    assert any(p.synthetic for p in s.problems())
+    clock.t += 5
+    assert "5s" in [p for p in s.problems() if p.synthetic][0].detail

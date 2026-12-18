@@ -205,7 +205,7 @@ class Store:
         file (tests, legacy); else nothing is persisted."""
         self.clock = clock
         self._runtime = runtime
-        self.policy = policy or ProblemsPolicy()
+        self._policy = policy or ProblemsPolicy()
         self.path = os.fspath(path) if path else None
         # Set by the app from config; read by render/layout.py.
         self.pages: Mapping[str, Any] = {}
@@ -222,9 +222,19 @@ class Store:
         # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
         self._prov: dict[str, dict[str, dict[str, Any]]] = {}
         self._version = 0
+        self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
         self._event = asyncio.Event()
         if self.path or self._runtime is not None:
             self._load()
+
+    @property
+    def policy(self) -> ProblemsPolicy:
+        return self._policy
+
+    @policy.setter
+    def policy(self, value: ProblemsPolicy) -> None:
+        self._policy = value
+        self._problems_cache = None
 
     # ---- change notification -------------------------------------------------
 
@@ -323,9 +333,18 @@ class Store:
             prev = old.get(it.key)
             if prev is not None and prev.severity == it.severity:
                 since = prev.since
+                if (
+                    (it.since is None or it.since == since)
+                    and prev.title == it.title
+                    and prev.detail == it.detail
+                    and prev.upstream_ack == it.upstream_ack
+                    and prev.labels == it.labels
+                ):
+                    new[it.key] = prev
+                    continue
             else:
                 since = it.since if it.since is not None else now
-            new[it.key] = replace(it, since=since)
+            new[it.key] = it if it.since == since else replace(it, since=since)
         changed = new != old or facts != self._facts.get(source_id)
         self._items[source_id] = new
         self._facts[source_id] = facts
@@ -341,7 +360,8 @@ class Store:
             )
             if was_state is not SourceState.FRESH:
                 changed = True
-        self._expire(now)
+        if self._expire(now):
+            changed = True
         if changed:
             self._bump()
 
@@ -406,9 +426,43 @@ class Store:
     def problem_key(source_id: str, item_key: str) -> str:
         return f"{source_id}|{item_key}"
 
-    def _raw_problems(self) -> list[tuple[Problem, bool]]:
-        """(problem, ttywall-acked?) without expiring anything."""
+    def _source_problem(self, sid: str, st: SourceStatus, now: float) -> Problem | None:
+        """The synthetic ``unknown`` problem of a stale/failed source, if any."""
+        if st.state is SourceState.FRESH:
+            return None
+        if (
+            st.last_ok is None
+            and st.last_error is None
+            and now - st.since < self.policy.startup_grace
+        ):
+            return None
+        label = {
+            SourceState.STALE: "STALE",
+            SourceState.FAILED: "FAILED",
+            SourceState.AUTH_FAILED: "AUTH FAILED",
+        }[st.state]
+        ref = st.last_ok if st.last_ok is not None else st.since
+        age = max(0, int(now - ref))
+        detail = f"{label} {_fmt_age(age)}"
+        if st.last_error:
+            detail += f": {st.last_error}"
+        key = self.problem_key(sid, SOURCE_ITEM_KEY)
+        return Problem(
+            key=key,
+            source_id=sid,
+            item_key=SOURCE_ITEM_KEY,
+            title=sid,
+            severity=Severity.UNKNOWN,
+            detail=detail,
+            since=st.since,
+            acked=key in self._acks,
+            synthetic=True,
+        )
+
+    def _raw_problems(self) -> list[Problem]:
+        """Open problems with ``acked`` set, unsorted, without expiring anything."""
         now = self.clock()
+        acks = self._acks
         out: list[Problem] = []
         for sid, items in self._items.items():
             for it in items.values():
@@ -423,59 +477,45 @@ class Store:
                             severity=it.severity,
                             detail=it.detail,
                             since=it.since if it.since is not None else now,
-                            acked=False,
+                            acked=key in acks
+                            or (it.severity >= Severity.WARN and bool(it.upstream_ack)),
                         )
                     )
         for sid, st in self._status.items():
-            if st.state is SourceState.FRESH:
-                continue
-            if (
-                st.last_ok is None
-                and st.last_error is None
-                and now - st.since < self.policy.startup_grace
-            ):
-                continue
-            label = {
-                SourceState.STALE: "STALE",
-                SourceState.FAILED: "FAILED",
-                SourceState.AUTH_FAILED: "AUTH FAILED",
-            }[st.state]
-            ref = st.last_ok if st.last_ok is not None else st.since
-            age = max(0, int(now - ref))
-            detail = f"{label} {_fmt_age(age)}"
-            if st.last_error:
-                detail += f": {st.last_error}"
-            out.append(
-                Problem(
-                    key=self.problem_key(sid, SOURCE_ITEM_KEY),
-                    source_id=sid,
-                    item_key=SOURCE_ITEM_KEY,
-                    title=sid,
-                    severity=Severity.UNKNOWN,
-                    detail=detail,
-                    since=st.since,
-                    acked=False,
-                    synthetic=True,
-                )
-            )
-        return [(p, False) for p in out]
+            p = self._source_problem(sid, st, now)
+            if p is not None:
+                out.append(p)
+        return out
+
+    def _current_severity(self, source_id: str, item_key: str, now: float) -> Severity | None:
+        """Severity of one open problem, or None when it is not open (no full scan)."""
+        if item_key == SOURCE_ITEM_KEY:
+            st = self._status.get(source_id)
+            p = self._source_problem(source_id, st, now) if st is not None else None
+            return p.severity if p is not None else None
+        it = self._items.get(source_id, {}).get(item_key)
+        if it is not None and is_problem(it.severity):
+            return it.severity
+        return None
 
     def _expire(self, now: float) -> bool:
         """Drop acks that resolved, were exceeded in severity or timed out."""
-        current = {p.key: p for p, _ in self._raw_problems()}
+        if not self._acks and self._muted_until is None:
+            return False
         changed = False
         for key, ack in list(self._acks.items()):
-            p = current.get(key)
             drop = False
             if now - ack.at >= self.policy.ack_ttl:
                 drop = True
-            elif p is not None:
-                drop = int(p.severity) > ack.severity
             else:
-                # resolved, but only once the source has reported at least once
-                # (so acks loaded from disk survive until data arrives)
-                st = self._status.get(ack.source_id)
-                drop = st is not None and (st.last_ok is not None or st.last_error is not None)
+                sev = self._current_severity(ack.source_id, key[len(ack.source_id) + 1 :], now)
+                if sev is not None:
+                    drop = int(sev) > ack.severity
+                else:
+                    # resolved, but only once the source has reported at least once
+                    # (so acks loaded from disk survive until data arrives)
+                    st = self._status.get(ack.source_id)
+                    drop = st is not None and (st.last_ok is not None or st.last_error is not None)
             if drop:
                 del self._acks[key]
                 changed = True
@@ -500,25 +540,29 @@ class Store:
     def problems(self) -> list[Problem]:
         """Open problems, worst first, unacked before acked, oldest first."""
         now = self.clock()
-        self._expire(now)
-        out = []
-        for p, _ in self._raw_problems():
-            acked = p.key in self._acks
-            if not acked and p.severity >= Severity.WARN and not p.synthetic:
-                it = self._items[p.source_id].get(p.item_key)
-                acked = bool(it and it.upstream_ack)
-            out.append(replace(p, acked=acked))
-        out.sort(key=lambda p: (p.acked, -int(p.severity), p.since, p.key))
-        return out
+        if self._expire(now):
+            self._bump()
+        key = (self._version, int(now), id(self.policy))
+        cached = self._problems_cache
+        if cached is None or cached[0] != key:
+            out = self._raw_problems()
+            out.sort(key=lambda p: (p.acked, -int(p.severity), p.since, p.key))
+            cached = self._problems_cache = (key, out, self._count(out))
+        return list(cached[1])
 
-    def counts(self) -> dict[str, int]:
-        """Counters for headers/MQTT: crit, warn, unknown, acked, unacked, total."""
-        ps = self.problems()
+    @staticmethod
+    def _count(ps: list[Problem]) -> dict[str, int]:
         c = {"crit": 0, "warn": 0, "unknown": 0}
         for p in ps:
             c[p.severity.label] += 1
         acked = sum(1 for p in ps if p.acked)
         return {**c, "acked": acked, "unacked": len(ps) - acked, "total": len(ps)}
+
+    def counts(self) -> dict[str, int]:
+        """Counters for headers/MQTT: crit, warn, unknown, acked, unacked, total."""
+        self.problems()
+        assert self._problems_cache is not None
+        return dict(self._problems_cache[2])
 
     # ---- acknowledge ---------------------------------------------------------------
 
@@ -640,7 +684,7 @@ class Store:
         return [p for p in self.problems() if self.is_flashing(p)]
 
     def needs_flash_clock(self) -> bool:
-        return bool(self.flashing_problems())
+        return any(self.is_flashing(p) for p in self.problems())
 
     def screen_flash(self) -> bool:
         """True when the whole-screen signal should flash (a flashing crit)."""
