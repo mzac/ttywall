@@ -7,10 +7,11 @@ import asyncio
 import threading
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from tests.e2e.test_web_m10 import CHROMIUM, NEW_PW, server, shot  # noqa: F401 - the server fixture
 from tests.plugins.fakes.ha import FakeHA
+
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 TOKEN = "e2e-ha-picker-token-8844"
 
