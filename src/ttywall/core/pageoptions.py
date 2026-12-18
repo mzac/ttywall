@@ -64,30 +64,45 @@ def _allowed(sub: Mapping[str, Any]) -> str:
     return "see the widget's documentation"
 
 
-def _describe(err: jsonschema.ValidationError, schema: Mapping[str, Any]) -> tuple[str, str]:
-    """(option name, message) of one violation; never repeats the offending value."""
-    path = [str(p) for p in err.absolute_path]
-    if err.validator == "additionalProperties" and not path:
-        names = sorted(set(err.instance) - set(schema.get("properties") or ()))  # type: ignore[arg-type]
-        known = ", ".join(sorted(schema.get("properties") or ())) or "none"
-        return (names[0] if names else ""), f"unknown option {', '.join(names)} (known: {known})"
+def _sub_schema(schema: Mapping[str, Any], path: Sequence[Any]) -> Mapping[str, Any]:
+    """The part of ``schema`` that describes the value at ``path`` (object properties and array items)."""
     sub: Any = schema
     for p in path:
-        props = sub.get("properties") or {}
-        sub = props.get(p) or sub.get("additionalProperties") or {}
+        if isinstance(p, int) or (isinstance(p, str) and p.isdigit() and "items" in sub):
+            sub = sub.get("items") or {}
+        else:
+            props = sub.get("properties") or {}
+            sub = props.get(p) or sub.get("additionalProperties") or {}
         if not isinstance(sub, Mapping):
             sub = {}
-    name = ".".join(path) or "options"
+    return sub
+
+
+def _describe(err: jsonschema.ValidationError, schema: Mapping[str, Any]) -> tuple[tuple[Any, ...], str]:
+    """(path of the option to drop, message) of one violation; never repeats the offending value. The path is empty
+    when there is nothing to drop (a missing required option)."""
+    path = list(err.absolute_path)
+    sub = _sub_schema(schema, path)
+    prefix = ".".join(str(p) for p in path)
+    if err.validator == "additionalProperties" and isinstance(err.instance, Mapping):
+        names = sorted(set(err.instance) - set(sub.get("properties") or ()))
+        known = ", ".join(sorted(sub.get("properties") or ())) or "none"
+        where = f"{prefix}: " if prefix else ""
+        return (tuple(path) + (names[0],) if names else ()), f"{where}unknown option {', '.join(names)} (known: {known})"
+    if err.validator == "anyOf" and all(isinstance(a, Mapping) and set(a) == {"required"} for a in err.validator_value):
+        need = " or ".join(n for a in err.validator_value for n in a["required"])
+        return (), f"{prefix or 'options'}: set {need}"
+    name = prefix or "options"
     hint = ""
     if isinstance(err.instance, bool) and "enum" in sub and ("off" in sub["enum"] or "on" in sub["enum"]):
         hint = ' (in YAML write "off" and "on" in quotes: unquoted they are read as false and true)'
-    return (path[0] if path else ""), f"{name}: {_allowed(sub)}{hint}"
+    return tuple(path), f"{name}: {_allowed(sub)}{hint}"
 
 
 def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
-                  plugin_dirs: Sequence[str] = ()) -> list[tuple[str, int, str, str]]:
-    """(page, box number from 1, option, message) for every wrong widget option."""
-    out: list[tuple[str, int, str, str]] = []
+                  plugin_dirs: Sequence[str] = ()) -> list[tuple[str, int, tuple[Any, ...], str]]:
+    """(page, box number from 1, path of the option, message) for every wrong widget option."""
+    out: list[tuple[str, int, tuple[Any, ...], str]] = []
     for pname, page in pages.items():
         if not isinstance(page, Mapping):
             continue
@@ -103,7 +118,7 @@ def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
     return out
 
 
-def format_error(e: tuple[str, int, str, str], pages: Mapping[str, Any]) -> str:
+def format_error(e: tuple[str, int, tuple[Any, ...], str], pages: Mapping[str, Any]) -> str:
     page, n, _opt, msg = e
     widget = pages[page]["boxes"][n - 1].get("widget")
     return f"page {page!r}, box {n} ({widget}): {msg}"
@@ -126,18 +141,27 @@ def clean_pages(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
     if not errs:
         return dict(pages)
     out = dict(pages)
+    drops: set[tuple[str, int, tuple[Any, ...]]] = set()
     for e in errs:
         msg = format_error(e, pages)
         if msg not in _warned:
             _warned.add(msg)
             log.warning("%s; the default is used", msg)
-        page, n, opt, _ = e
+        if e[2]:
+            drops.add((e[0], e[1], e[2]))
+    # deepest and last first, so removing an entry of a list does not move the next one
+    for page, n, path in sorted(drops, key=lambda d: (d[0], d[1], d[2]), reverse=True):
         if out[page] is pages[page]:
             out[page] = copy.deepcopy(pages[page])
-        opts = out[page]["boxes"][n - 1]["options"]
-        was = opts.pop(opt, None)
+        parent: Any = out[page]["boxes"][n - 1]["options"]
+        try:
+            for p in path[:-1]:
+                parent = parent[p]
+            was = parent.pop(path[-1]) if isinstance(parent, (dict, list)) else None
+        except (KeyError, IndexError, TypeError):
+            continue
         word = {False: "off", True: "on"}.get(was) if isinstance(was, bool) else None
         schema = _schema_of(plugin_types, str(pages[page]["boxes"][n - 1].get("widget", "")), plugin_dirs) or {}
-        if word and word in ((schema.get("properties") or {}).get(opt) or {}).get("enum", ()):
-            opts[opt] = word  # YAML reads an unquoted off/on as a boolean: that is what was meant
+        if word and isinstance(parent, dict) and word in _sub_schema(schema, path).get("enum", ()):
+            parent[path[-1]] = word  # YAML reads an unquoted off/on as a boolean: that is what was meant
     return out

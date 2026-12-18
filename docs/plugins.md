@@ -322,8 +322,10 @@ the room. Options (checked like every widget option; `render/valuewidget.py` `OP
 | `trend` | `true`: an arrow from what ttywall saw in the last ten minutes (the state store keeps no history; it shows after about a minute on screen). |
 | `values` | A list (at most 24) of `{source, fact\|item, label, unit, digits, format, thresholds, trend}`: tiles in a grid that share one digit size. |
 
-Missing data (unknown source, item or fact) shows `--` dim; a value of a stale or failed source is dim. A box too small
-for digits (under 3 rows, or too narrow) shows `label  value unit` in bold. The box border follows the problems of the
+Missing data (unknown source, item or fact) shows a big `--` in dim; a value of a stale or failed source keeps its big
+digits in dim (no threshold colour). A box too small for digits (under 3 rows, or too narrow) shows `label  value unit`
+in bold. A wrong option inside `values` names the tile (`values.2.digits: ...`); when a stored page is loaded only that
+option is dropped. The box border follows the problems of the
 items shown. Example in `examples/config.example.yaml`.
 
 | Rule | |

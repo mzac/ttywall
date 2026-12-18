@@ -35,18 +35,22 @@ def draw(store, options, w, h, profile=LINUX_BLOCKS):
     return g, "\n".join(g.text_lines())
 
 
-def colours(g):
-    return {g.fg[i] for i in range(g.cols * g.rows) if g.chars[i] not in (32, 0)} if hasattr(g, "chars") else set()
+def colours(g, chars="█▀▄"):
+    """Foreground colours of the cells that show one of ``chars`` (the big digits)."""
+    return {g.fg[i] for i in range(g.cols * g.rows) if chr(g.cp[i]) in chars}
 
 
-@pytest.mark.parametrize("w,h", [(14, 3), (38, 6), (58, 20), (150, 55)])
+@pytest.mark.parametrize("w,h", [(14, 3), (38, 6), (40, 8), (58, 20), (150, 55), (238, 65)])
 def test_fits_every_size(w, h):
     g, out = draw(mk_store(), {"source": "ups", "fact": "load", "unit": "%", "label": "Load"}, w, h)
     lines = out.split("\n")
     assert len(lines) == h and all(len(ln) == w for ln in lines)
-    assert "Load" in out or "42" in out or "%" in out  # something readable at every size
-    if h >= 12:
-        assert any("█" in ln for ln in lines)  # big digits
+    assert "%" in out  # the unit is always there
+    if h >= 6:
+        assert "█" in out and "Load" in out  # big digits and the label
+        assert colours(g) == {W.C_WHITE}
+    else:
+        assert "42.5" in out  # text
 
 
 def test_bigger_box_bigger_digits():
@@ -67,15 +71,22 @@ def test_digits_format_and_compact():
     assert V.format_number(3.0, None) == ("3", "")
     assert V.format_number(3.14159, None) == ("3.14", "")
     assert V.format_number(1234, None, "compact") == ("1.2", "k")
-    assert V.format_number(2_500_000, 0, "compact") == ("2", "M") or V.format_number(2_500_000, 0, "compact")[1] == "M"
-    assert V.format_number(-0.001, 1) == ("-0.0", "") or V.format_number(-0.001, 1)[0] in ("-0.0", "0.0")
+    assert V.format_number(2_500_000, 0, "compact") == ("2", "M")
+    assert V.format_number(999_950, None, "compact") == ("1", "M")  # not "1000k"
+    assert V.format_number(999.4, None, "compact") == ("999.4", "")
+    assert V.format_number(-0.001, 1) == ("0.0", "")  # no "-0"
+    assert V.format_number(-0.4, 0) == ("0", "")
+    assert V.format_number(-12.5, 1) == ("-12.5", "")
 
 
 @pytest.mark.parametrize("value,expect", [(10, W.C_GREEN), (50, W.C_AMBER), (90, W.C_RED)])
 def test_thresholds_above(value, expect):
     s = mk_store(load=float(value))
-    rd = V.read(s, {"source": "ups", "fact": "load", "thresholds": {"warn": 40, "crit": 80}}, "", s.clock())
+    opts = {"source": "ups", "fact": "load", "thresholds": {"warn": 40, "crit": 80}}
+    rd = V.read(s, opts, "", s.clock())
     assert rd.fg == expect and not rd.dim
+    g, _ = draw(s, opts, 40, 8)
+    assert colours(g) == {expect}  # the digits on screen carry the colour
 
 
 @pytest.mark.parametrize("value,expect", [(90, W.C_GREEN), (30, W.C_AMBER), (5, W.C_RED)])
@@ -107,7 +118,9 @@ def test_missing_data_is_dashes_and_dim(spec):
     rd = V.read(s, spec, "", s.clock())
     assert rd.text == "--" and rd.dim and rd.number == ""
     g, out = draw(s, spec, 40, 8)
-    assert "--" in out
+    assert "▀" in out and colours(g) == {W.C_DIM}  # big dim dashes
+    _, out = draw(s, spec, 30, 2)
+    assert "--" in out  # text when there is no room
 
 
 def test_stale_source_dims_the_value():
@@ -118,8 +131,10 @@ def test_stale_source_dims_the_value():
     assert s.view("ups").status.state is not SourceState.FRESH
     rd = V.read(s, {"source": "ups", "fact": "load"}, "", s.clock())
     assert rd.dim and rd.number == "42.5"
-    _, out = draw(s, {"source": "ups", "fact": "load"}, 40, 8)
-    assert "42.5" in out  # shown as text, dim
+    g, out = draw(s, {"source": "ups", "fact": "load", "thresholds": {"warn": 10}}, 40, 8)
+    assert "█" in out and colours(g) == {W.C_DIM}  # still big, but dim (no threshold colour for an old value)
+    g, out = draw(s, {"source": "ups", "fact": "load"}, 30, 2)
+    assert "42.5" in out and colours(g, "4") == {W.C_DIM}
 
 
 def test_untrusted_text_is_sanitised():
@@ -153,10 +168,26 @@ def test_trend_arrow_after_history():
     c.advance(120)
     s.publish("ups", Snapshot(facts={"load": 20.0}, partial=True))
     assert V.read(s, opts, "", c()).trend == -1
-    c.advance(30)
-    s.publish("ups", Snapshot(facts={"load": 20.0}, partial=True))
-    # oldest kept sample is still 60.0 or 42.5 within the window: a different value from 20, so still down
     assert V.read(s, {**opts, "fact": "temp"}, "", c()).trend == 0  # a value with one sample only
+    c.advance(TW := V.TREND_WINDOW + 60)
+    assert V.read(s, opts, "", c()).trend == 0  # older samples left the window: steady
+    s.publish("ups", Snapshot(facts={"load": 90.0}, partial=True))
+    c.advance(120)
+    g, out = draw(s, {**opts, "unit": "%"}, 60, 12)
+    assert "% ▲" in out  # the arrow beside the unit
+    assert TW > 0
+
+
+def test_trend_arrow_in_tiles():
+    c = FakeClock(T0)
+    s = mk_store(c)
+    opts = {"source": "ups", "values": [{"fact": "load", "label": "Load", "unit": "%", "trend": True},
+                                         {"fact": "temp", "label": "Temp", "unit": "C"}]}
+    draw(s, opts, 80, 24)
+    c.advance(120)
+    s.publish("ups", Snapshot(facts={"load": 60.0}, partial=True))
+    _, out = draw(s, opts, 80, 24)
+    assert "█" in out and "% ▲" in out
 
 
 def test_tiles_share_one_digit_size():
@@ -166,9 +197,24 @@ def test_tiles_share_one_digit_size():
                                          {"fact": "nope", "label": "Gone"},
                                          {"source": "ha", "fact": "power", "label": "Power", "unit": "W"}]}
     g, out = draw(s, opts, 80, 24)
-    for word in ("Load", "Temp", "Gone", "Power", "--"):
+    for word in ("Load", "Temp", "Gone", "Power"):
         assert word in out
-    assert "█" in out
+    assert colours(g) == {W.C_WHITE, W.C_DIM}  # big digits, and a big dim "--" for the missing one
+    heights = []
+    for x0 in (0, 40):  # two columns of tiles: the digits of every tile are the same height
+        rows = [y for y in range(10) if any(chr(g.cp[y * 80 + x]) in "█▀▄" for x in range(x0, x0 + 39))]
+        heights.append(len(rows))
+    assert heights[0] == heights[1] > 3
+
+
+def test_stale_tiles_keep_big_dim_digits():
+    c = FakeClock(T0)
+    s = mk_store(c)
+    c.advance(10_000)
+    s.tick()
+    g, out = draw(s, {"source": "ups", "values": [{"fact": "load", "label": "Load"},
+                                                   {"fact": "temp", "label": "Temp"}]}, 80, 12)
+    assert "█" in out and colours(g) == {W.C_DIM}
 
 
 def test_tiles_small_box_still_lists_values():

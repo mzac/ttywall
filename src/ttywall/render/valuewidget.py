@@ -5,7 +5,7 @@ Options (``OPTIONS_SCHEMA``, checked like every widget option): ``source``, ``it
 ``digits``, ``format`` (``plain`` | ``compact``), ``min`` / ``max`` (a bar), ``thresholds`` ``{warn, crit,
 direction}``, ``size`` (``auto`` | ``small``), ``max_scale``, ``trend``; or ``values: [...]`` for a grid of tiles that
 share one digit size. The colour follows the thresholds, else the severity of the item, else white. Missing data
-shows ``--`` in dim. Text from sources and from options is sanitised before it reaches the grid.
+is a big ``--`` in dim, and a value of a stale or failed source keeps its big digits in dim. Text from sources and from options is sanitised before it reaches the grid.
 
 There is no history in the state store: the optional trend arrow compares the value with what this process saw
 during the last ten minutes (samples taken while the page renders), so it appears after about a minute on screen.
@@ -111,17 +111,20 @@ def _first_number(text: str) -> float | None:
 def format_number(v: float, digits: int | None, fmt: str = "plain") -> tuple[str, str]:
     """The digits of ``v``: ``digits`` decimals when given, else up to two without trailing zeros; ``compact`` uses
     k, M, G for large values (the big font draws no letters: those go to the unit)."""
+    def tidy(s: str) -> str:
+        if digits is None and "." in s:
+            s = s.rstrip("0").rstrip(".")
+        if s.startswith("-") and not s.strip("-0."):
+            s = s[1:]  # no "-0" for a value that rounds to zero
+        return s or "0"
+
     if fmt == "compact" and abs(v) >= 1000:
-        for div, suf in ((1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k")):
-            if abs(v) >= div:
-                s = f"{v / div:.{1 if digits is None else digits}f}"
-                return (s.rstrip("0").rstrip(".") if digits is None and "." in s else s), suf
-    s = f"{v:.{2 if digits is None else digits}f}"
-    if digits is None and "." in s:
-        s = s.rstrip("0").rstrip(".")
-    if s in ("-0", ""):
-        s = "0"
-    return s, ""
+        steps = ((1e3, "k"), (1e6, "M"), (1e9, "G"), (1e12, "T"))
+        for i, (div, suf) in enumerate(steps):
+            s = f"{v / div:.{1 if digits is None else digits}f}"
+            if abs(float(s)) < 1000 or i == len(steps) - 1:  # 999 950 rounds to 1000k: that is 1M
+                return tidy(s), suf
+    return tidy(f"{v:.{2 if digits is None else digits}f}"), ""
 
 
 _HIST: "weakref.WeakKeyDictionary[Any, dict[tuple[str, str], deque[tuple[float, float]]]]" = weakref.WeakKeyDictionary()
@@ -245,30 +248,35 @@ def draw_single(canvas: Canvas, rd: Reading, options: Mapping[str, Any]) -> None
     has_bar = rd.fraction is not None and h >= 7
     tail = " ".join(x for x in (rd.unit, _arrow(canvas, rd.trend) if rd.trend else "") if x)
     chrome = (1 if has_label else 0) + (2 if has_bar else 0)
-    if rd.number and not rd.dim and not small and h - chrome >= 3:
+    # a stale value keeps its big digits (dim), and missing data is a big dim "--": the box reads the same from
+    # across the room, only the colour says the value is not current
+    digits = rd.number or (NO_VALUE if rd.text == NO_VALUE else "")
+    if digits and not small and h - chrome >= 3:
+        fg = W.C_DIM if rd.dim else rd.fg
         # the unit (and arrow) go beside the digits when they fit, else on a row below them
         for beside in ((True, False) if tail else (False,)):
             aw = w - (len(tail) + 1 if beside else 0)
             ah = h - chrome - (1 if tail and not beside else 0)
-            k, st = fit_best(rd.number, aw, ah, canvas.glyphs, cap)
+            k, st = fit_best(digits, aw, ah, canvas.glyphs, cap)
             if not k:
                 continue
-            bw, bh = big_size(rd.number, canvas.glyphs, k, st)
+            bw, bh = big_size(digits, canvas.glyphs, k, st)
             below = 1 if tail and not beside else 0
             total_w = bw + (len(tail) + 1 if beside else 0)
             content_h = (1 if has_label else 0) + bh + below + (2 if has_bar else 0)
             y0, x0 = max(0, (h - content_h) // 2), max(0, (w - total_w) // 2)
             y = y0
             if has_label:
-                canvas.text_ellipsis(max(0, (w - len(rd.label)) // 2), y, rd.label, w, W.C_GREY)
+                canvas.text_ellipsis(max(0, (w - len(rd.label)) // 2), y, rd.label, w, W.C_DIM if rd.dim else W.C_GREY)
                 y += 1
-            big_number(canvas, x0, y, rd.number, rd.fg, k, style=st)
+            big_number(canvas, x0, y, digits, fg, k, style=st)
             if beside:
                 canvas.text_ellipsis(x0 + bw + 1, y + bh - 1, tail, w - x0 - bw - 1, W.C_GREY)
             elif below:
                 canvas.text_ellipsis(max(0, (w - len(tail)) // 2), y + bh, tail, w, W.C_GREY)
             if has_bar and rd.fraction is not None:
-                W.bar(canvas, 0, y0 + content_h - 1, w, rd.fraction, rd.fg if rd.fg != W.C_WHITE else W.C_GREEN)
+                W.bar(canvas, 0, y0 + content_h - 1, w, rd.fraction,
+                      W.C_DIM if rd.dim else rd.fg if rd.fg != W.C_WHITE else W.C_GREEN)
             return
     # text: label row, the value in bold, a bar when there is room
     if h >= 3 and rd.label:
@@ -298,10 +306,13 @@ def draw_tiles(canvas: Canvas, readings: list[Reading], options: Mapping[str, An
         return
     tiles = []
     for r in readings:
-        value = r.text + (" " + r.unit if r.unit and r.number else "")
-        if r.trend:
-            value += " " + _arrow(canvas, r.trend)
-        tiles.append(KpiTile(r.label, value, r.fg, r.number, r.unit, (), None, r.dim))
+        # the arrow rides with the unit (beside big digits, or after the text); a stale value keeps big digits in
+        # dim and missing data is a big dim "--", like the single value
+        tail = " ".join(x for x in (r.unit if r.number else "", _arrow(canvas, r.trend) if r.trend else "") if x)
+        value = r.text + (" " + tail if tail else "")
+        number = r.number or (NO_VALUE if r.text == NO_VALUE else "")
+        fg = W.C_DIM if r.dim and number else r.fg
+        tiles.append(KpiTile(r.label, value, fg, number, tail, (), None, r.dim and not number))
     draw_tile_grid(canvas, tiles, size=str(options.get("size") or "auto"))
 
 
