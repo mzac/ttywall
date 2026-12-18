@@ -1015,6 +1015,24 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 - Tests: `tests/test_custom_keys_config.py`, `tests/transport/test_custom_keys.py`, `tests/web/test_custom_keys_web.py`,
   `tests/e2e/test_web_custom_keys.py`, goldens `tests/golden/keys/custom_*`.
 
+### 16.z Camera pages: pick, full screen, command (issue #150 follow-up)
+
+- `core/camentry.py` `parse_entry`/`parse_entries`: an entry of `graphics.cameras` is `"<source>/<camera>"` or a mapping
+  (`camera` or `source`+`camera`, `label`, `interval` 0.5-60, `fit`, `rotate` 0|90|180|270, `crop` [x, y, w, h] percent,
+  `sharpen`, `caption`); `build_config` checks it with the page path in the message. `render/gfx/camview.py` `prepare`
+  rotates, then crops, before the fit; `tile_key` includes both.
+- Keyboard: context `CAM` in `core/keyboard.py` (`resolve(..., cam="grid|sel|full|override")`): Up/Down `cam_up/cam_down`,
+  Enter `cam_enter`, Esc `cam_back` (not in `grid`; an override answers Esc only). View state `CamView` per display in
+  `KeyState.cam` (cleared on page change and after the idle time); `Viewer.cam_count`/`cam_tiles` bound it.
+  `CameraScene.set_view(sel, full)`; only the cameras on screen are `want()`ed (full screen: the one camera, at its own
+  interval or 1 s). A camera open full screen holds the page against rotation.
+- Command: `Controller.set_camera(display, camera, seconds, by=, at=)` / `clear_camera` -> `ViewerRegistry.command_camera`
+  (`CamOverride`, memory only, expiry in `render_pass`, ended by a manual page command, Esc, `camera_clear`); names and
+  refusals in `core/camctl.py` (`CameraRefused.code`: `not_connected`, `not_graphics`, `no_truecolour`, `unknown_camera`,
+  `ambiguous_camera`, `invalid`). API commands `camera` (`camera`, `seconds`) and `camera_clear`; MQTT select `camera`
+  (`mqtt.camera_options`, discovery republished when the options change; JSON payload `{"camera", "seconds"}`).
+- Tests: `tests/transport/test_camera_control.py`.
+
 ### 16.x Grouped rows in the problems list (issue #160)
 
 The core `problems` box takes two options in its page definition: `group: auto|off` (default `auto`) and `columns: 1|2`.

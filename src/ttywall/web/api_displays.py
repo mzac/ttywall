@@ -24,7 +24,7 @@ from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
-            "font_test", "mode")
+            "font_test", "mode", "camera", "camera_clear")
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -250,7 +250,7 @@ async def display_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
-    if cmd not in ("dashboard", "theme", "schedules", "mode") and not ctx.hub.connected(row.id):
+    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
     with command_source(f"web ({p.actor})"):
@@ -298,6 +298,20 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         if value not in ("text", "graphics", None):
             raise ApiError(400, "bad_request", 'send {"command": "mode", "mode": "text"|"graphics"|null (as set)}')
         c.set_mode(row.id, value)
+    elif cmd == "camera":
+        from ttywall.core.camctl import CameraRefused
+
+        cam, secs = body.get("camera"), body.get("seconds")
+        if not isinstance(cam, str) or not cam.strip() or (secs is not None and (
+                isinstance(secs, bool) or not isinstance(secs, (int, float)))):
+            raise ApiError(400, "bad_request", 'send {"command": "camera", "camera": "<name or source/camera>", '
+                                               '"seconds": 0..3600 (optional, default 120, 0 = until cleared)}')
+        try:
+            c.set_camera(row.id, cam, secs)
+        except CameraRefused as e:
+            raise ApiError(e.status, e.code, e.message) from None
+    elif cmd == "camera_clear":
+        c.clear_camera(row.id)
     elif cmd == "font_test":
         f, secs = body.get("font"), body.get("seconds", 10)
         if not isinstance(f, str) or not FONT_NAME.match(f) or isinstance(secs, bool) \

@@ -105,6 +105,23 @@ class StoreController:
         if self.viewers:
             self.viewers.command_identify(display)
 
+    def set_camera(self, display: str, camera: str, seconds: float | None = None, *, by: str | None = None,
+                   at: float | None = None) -> str:
+        """Show a camera full screen on a graphics display (a name as shown or ``<source>/<camera>``) for ``seconds``
+        (None = 2 min, 0 = until cleared). Raises ``CameraRefused`` (``not_connected``, ``not_graphics``,
+        ``no_truecolour``, ``unknown_camera``, ...). Memory only; the latest command wins (a page command ends it)."""
+        from ttywall.core.camctl import CameraRefused
+
+        fn = getattr(self.viewers, "command_camera", None)
+        if fn is None:
+            raise CameraRefused("not_connected", "the display is not connected")
+        return fn(display, camera, seconds, by=self._by(by), at=at)
+
+    def clear_camera(self, display: str, *, by: str | None = None) -> None:
+        fn = getattr(self.viewers, "clear_camera", None)
+        if fn is not None:
+            fn(display, by=self._by(by))
+
     # ---- M11: what a display shows now (an override of its assignment; None goes back to the assignment) -----
 
     def _refresh(self, display: str) -> None:

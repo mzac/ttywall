@@ -116,8 +116,23 @@ def page_options(config: Config, display: str) -> list[str]:
     return out
 
 
-def discovery_messages(config: Config, displays: list[str] | None = None) -> list[Message]:
-    """Retained discovery configs for the server device and every display."""
+def camera_options(config: Config, store: Store | None, displays: list[str] | None = None) -> dict[str, list[str]]:
+    """The options of every display's Camera select: ``none`` first, then camera names (core/camctl.py)."""
+    from ttywall.core import camctl
+
+    out: dict[str, list[str]] = {}
+    for d in displays if displays is not None else list(config.displays):
+        try:
+            out[d] = camctl.options(config, store, d) if store is not None else [camctl.NONE]
+        except Exception:  # noqa: BLE001 a broken page config must not stop the discovery
+            out[d] = [camctl.NONE]
+    return out
+
+
+def discovery_messages(config: Config, displays: list[str] | None = None,
+                       cameras: dict[str, list[str]] | None = None) -> list[Message]:
+    """Retained discovery configs for the server device and every display. ``cameras``: the Camera select's options
+    per display (``camera_options``); without them the select offers ``none`` only."""
     n = Names.of(config)
     if displays is None:
         displays = list(config.displays)
@@ -194,6 +209,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
         add("select", dev, dev_block, "mode", "Display mode", both, command_topic=n.d_entity_set(d, "mode"),
             state_topic=n.d_entity_state(d, "mode"), options=["text", "graphics"], icon="mdi:monitor-shimmer",
             entity_category="config")
+        add("select", dev, dev_block, "camera", "Camera", both, command_topic=n.d_entity_set(d, "camera"),
+            state_topic=n.d_entity_state(d, "camera"), options=(cameras or {}).get(d) or ["none"],
+            icon="mdi:cctv")
         add("switch", dev, dev_block, "schedules", "Schedules", both, command_topic=n.d_entity_set(d, "schedules"),
             state_topic=n.d_entity_state(d, "schedules"), payload_on="ON", payload_off="OFF",
             icon="mdi:calendar-clock")
@@ -355,6 +373,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             out.append((n.d_entity_state(d, "theme"), theme, True))
         out.append((n.d_entity_state(d, "mode"), effective_mode(config, ds, d), True))
         out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
+        shown = registry.camera_of(d) if registry is not None and hasattr(registry, "camera_of") else None
+        out.append((n.d_entity_state(d, "camera"), shown or "none", True))
     return out
 
 
@@ -386,7 +406,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode"}
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "camera"}
     elif len(parts) == 1:
         entity = parts[0]
         valid = {"ack_all", "mute", "mute_minutes", "flashing"}
@@ -408,6 +428,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return Command(entity, display, p) if p in config.theme_names() else None
     if entity == "mode":
         return Command(entity, display, p) if p in ("text", "graphics") else None
+    if entity == "camera":
+        return _parse_camera(display, p)
     try:
         m = float(p)
     except ValueError:
@@ -415,6 +437,24 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if not (MUTE_MIN <= m <= MUTE_MAX) or m != m:
         return None
     return Command("mute_minutes", None, m)
+
+
+def _parse_camera(display: str | None, p: str) -> Command | None:
+    """``none`` clears; a camera name shows it for the default time; ``{"camera": "Front Door", "seconds": 60}`` (what
+    an automation publishes) also sets how long (0 = until cleared)."""
+    if not p or len(p) > 400:
+        return None
+    if p.startswith("{"):
+        try:
+            doc = json.loads(p)
+        except ValueError:
+            return None
+        cam, secs = (doc.get("camera"), doc.get("seconds")) if isinstance(doc, dict) else (None, None)
+        if not isinstance(cam, str) or not cam.strip() or (secs is not None and (
+                isinstance(secs, bool) or not isinstance(secs, (int, float)))):
+            return None
+        return Command("camera", display, (cam.strip(), secs))
+    return Command("camera", display, (p, None))
 
 
 # ---- client id and credentials -----------------------------------------------------
@@ -571,8 +611,13 @@ class MqttBridge:
         try:
             with command_source("MQTT command"):
                 self._dispatch(c, cmd, d, v)
-        except Exception:
-            log.exception("mqtt command %s failed", cmd.name)
+        except Exception as e:  # noqa: BLE001
+            from ttywall.core.camctl import CameraRefused
+
+            if isinstance(e, CameraRefused):
+                log.warning("mqtt camera command refused: %s", e.message)
+            else:
+                log.exception("mqtt command %s failed", cmd.name)
             return False
         return True
 
@@ -597,6 +642,11 @@ class MqttBridge:
             c.set_mode(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "schedules":
             c.set_schedules(d, v)  # type: ignore[arg-type]
+        elif cmd.name == "camera":
+            if v[0].lower() == "none":
+                c.clear_camera(d)  # type: ignore[arg-type,attr-defined]
+            else:
+                c.set_camera(d, v[0], v[1])  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "ack_all":
             c.ack_all()
         elif cmd.name == "mute":
@@ -618,7 +668,8 @@ class MqttBridge:
             await client.publish(topic, payload, qos=1 if retain else 0, retain=retain)
 
     async def _publish_discovery(self, client: aiomqtt.Client) -> None:
-        for topic, payload, retain in discovery_messages(self.config):
+        self._cam_opts = camera_options(self.config, self.store)
+        for topic, payload, retain in discovery_messages(self.config, cameras=self._cam_opts):
             await client.publish(topic, payload, qos=1, retain=retain)
 
     async def _announce(self, client: aiomqtt.Client) -> None:
@@ -632,6 +683,8 @@ class MqttBridge:
             if nv != v:
                 await asyncio.sleep(DEBOUNCE)
                 v = self.store.version
+            if camera_options(self.config, self.store) != getattr(self, "_cam_opts", None):
+                await self._publish_discovery(client)   # a camera appeared or went: the select's options changed
             await self._publish_state(client)
 
     async def _message_loop(self, client: aiomqtt.Client) -> None:

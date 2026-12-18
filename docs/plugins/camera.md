@@ -103,12 +103,78 @@ displays:
     bandwidth: 2000       # kB/s; a 1080p picture every 2 s needs about this much when the whole scene moves
 ```
 
-Up to nine cameras. `source` is the id of a `camera`, `homeassistant` or `protect` source; `camera` is the camera
+Up to nine cameras. An entry is the short form `<source>/<camera>` (`cams/Driveway`, `ha/camera.front_door`), the long
+form above, or a mapping with **per-camera settings** (all optional):
+
+```yaml
+      cameras:
+        - cams/Driveway
+        - camera: cams/Porch       # <source>/<camera>; or give source: and camera: separately
+          label: Porch             # the name shown (default: the source's name for the camera)
+          interval: 5              # 0.5-60 seconds, only for this tile (and for its full-screen view)
+          fit: fill                # fit | fill, for this tile
+          rotate: 90               # 0 | 90 | 180 | 270 degrees clockwise (a camera mounted sideways)
+          crop: [10, 20, 50, 50]   # x, y, width, height in percent of the (rotated) picture: zoom into an area
+          sharpen: true
+          caption: false
+```
+
+The picture is turned first, then cut (`crop`), then fitted into the tile. Settings left out follow the page. Mistakes
+are named with their place: `pages.cams.graphics.cameras.1.rotate: allowed: 0, 90, 180, 270 (degrees clockwise)`.
+Whether a camera is read as an RTSP stream or one picture at a time (`grab`) stays a **source** setting: `mode=stream`
+or `mode=grab` on the camera's line in the `camera` source (see above).
+
+`source` is the id of a `camera`, `homeassistant` or `protect` source; `camera` is the camera
 name (`camera` source), the entity id (`camera.driveway`, `homeassistant`) or the camera id or name (`protect`).
 Only the picture area that changed is sent (tolerance above); a still scene sends only the header clock. On a text
 display, in the text mirror and in `/view` the page shows one placeholder line per camera; a text display never causes
 a fetch. A display whose framebuffer is not RGB565 or XRGB8888 (24 bit, odd channel orders, big endian) shows camera
 pages as text.
+
+### Choosing a camera on the screen
+
+With a keyboard on the display (`displays.<id>.keyboard.mode` navigate or operate) a camera page has these keys:
+
+| Key | Does |
+|---|---|
+| Up / Down | highlight a tile (amber frame, reading order; the first press highlights tile 1) |
+| Enter | show the highlighted camera full screen (whole picture area, caption, refresh every second or the camera's own `interval`); Enter again goes back |
+| Esc | back to the grid, then clear the highlight |
+| Up / Down in full screen | the previous / next camera of the page |
+| Left / Right, `<` `>`, 1-9 | change the page, as everywhere (this ends the view) |
+
+The view is gone after the keyboard's idle time and on any page change; while a camera is open full screen the page does
+not rotate away. Only the cameras on screen are fetched: the grid's tiles, or the one shown full screen. `?` lists the keys.
+
+### Showing a camera by command (doorbell)
+
+A command shows one camera full screen on a display in graphics mode (whose client offers true colour), on **any** page,
+for a time, and then the display goes back to what it showed. The latest command wins: a page command, another camera
+or `clear` ends it; Esc on the display's keyboard ends it too.
+
+- API: `POST /api/v1/displays/{id}/command` with `{"command": "camera", "camera": "Front Door", "seconds": 60}` (the
+  camera as shown, or `<source>/<camera>`; `seconds` 0-3600, default 120, 0 = until cleared) and
+  `{"command": "camera_clear"}`. A text display answers `409 not_graphics`, a client without true colour `409
+  no_truecolour`, an unknown name `422 unknown_camera`.
+- MQTT: every display has a **Camera** select (`none` first, then the cameras of its camera pages and every camera the
+  sources list). Selecting a camera shows it for two minutes; `none` clears. To choose the time publish JSON to
+  `<instance>/display/<id>/camera/set`: `{"camera": "Front Door", "seconds": 60}`.
+- Both are audited like the other display commands; no picture, name list or URL leaves the server.
+
+```yaml
+# Home Assistant: on a doorbell press show the front door camera on the wall display for a minute
+automation:
+  - alias: Doorbell shows the camera
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.front_door_doorbell
+        to: "on"
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: ttywall/display/wall/camera/set
+          payload: '{"camera": "Front Door", "seconds": 60}'
+```
 
 ## A camera box on a text page
 

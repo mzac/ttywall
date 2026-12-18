@@ -1,0 +1,504 @@
+"""Camera pages: picking a camera on the screen (highlight, full screen), the camera command (controller, API-level
+refusals, MQTT) and the per-camera settings. Synthetic pictures only."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from PIL import Image  # noqa: E402
+
+from tests.camfakes import gradient  # noqa: E402
+from tests.transport.test_camera_pages import CamRig, FakeHub  # noqa: E402
+from ttywall.config import ConfigError, build_config  # noqa: E402
+from ttywall.control.controller import StoreController  # noqa: E402
+from ttywall.core import camctl  # noqa: E402
+from ttywall.core.camentry import parse_entry  # noqa: E402
+from ttywall.core.cameras import CameraFrame, CameraState  # noqa: E402
+from ttywall.core.state import Snapshot  # noqa: E402
+from ttywall.render.gfx import camview  # noqa: E402
+from ttywall.render.gfx.cameras import CameraScene  # noqa: E402
+
+CAMS = ["cams/Gate", "cams/Rack", {"camera": "cams/Porch", "label": "Porch", "interval": 5, "rotate": 90,
+                                   "crop": [0, 0, 50, 50], "fit": "fill"}, "cams/Yard"]
+NOW = 1_800_000_000.0
+
+
+def cfg(cams=None, mode="graphics", g=None):
+    return build_config({
+        "plugins": [{"id": "cams", "type": "camera", "cameras": ["Gate = http://cam1.example.net/s.jpg"]}],
+        "pages": {"text": {"boxes": []},
+                  "cams": {"boxes": [], "graphics": {"scene": "cameras", "cameras": cams or CAMS, "layout": "2x2",
+                                                     "interval": 2, **(g or {})}},
+                  "cams2": {"boxes": [], "graphics": {"scene": "cameras", "cameras": ["cams/Gate"]}}},
+        "displays": {"d1": {"pages": ["text", "cams", "cams2"], "mode": mode, "keyboard": {"mode": "operate", "idle": 20}}},
+    })
+
+
+class KRig(CamRig):
+    def __init__(self, clock, config, **kw):
+        super().__init__(clock, config, **kw)
+        self.v.caps = ("keys",)
+        self.ctl = StoreController(self.store, self.reg)
+        self.reg.controller = self.ctl
+
+    def key(self, *names):
+        for n in names:
+            self.reg.keyboard.on_key(self.v, n)
+            self.clock.advance(0.05)
+        self.clock.advance(0.2)
+        self.reg.render_pass()
+
+    @property
+    def scene(self):
+        return self.v.gfx_pump.scene
+
+
+@pytest.fixture
+def rig(clock):
+    def make(config=None, **kw):
+        r = KRig(clock, config or cfg(), **kw)
+        r.store.register_source("cams", 60.0)
+        r.store.publish("cams", Snapshot(items=(), facts={"camera/Gate/name": "Front gate", "camera/Rack/name": "Server rack",
+                                                          "camera/Porch/name": "Porch cam", "camera/Yard/name": "Yard",
+                                                          "camera/Spare/name": "Spare"}))
+        r.reg.add(r.v)
+        r.go("cams")
+        return r
+    return make
+
+
+def wanted_cams(r):
+    return {(s, c) for s, c, _i in r.hub.wanted}
+
+
+# ---- picking on the screen ------------------------------------------------------------------------------------------
+
+def test_up_down_highlight_in_reading_order_and_enter_shows_full_screen(rig):
+    r = rig()
+    sc = r.scene
+    assert (sc.sel, sc.full) == (None, False)
+    r.key("down")                                   # the first press highlights tile 1, whichever key it is
+    assert (sc.sel, sc.full) == (0, False) and r.v.page == "cams"
+    r.key("down", "down")
+    assert sc.sel == 2
+    r.key("up")
+    assert sc.sel == 1
+    r.key("down", "down", "down", "down")
+    assert sc.sel == 3                              # clamped at the last tile
+    r.key("enter")
+    sc.render(NOW)
+    assert (sc.sel, sc.full) == (3, True)
+    assert len(sc._shown) == 1 and sc.rects[0][2] > 200   # the whole picture area
+    r.key("enter")                                  # Enter again: back to the grid
+    assert (sc.sel, sc.full) == (3, False)
+    r.key("esc")                                    # Esc: clears the highlight
+    assert sc.sel is None
+    r.key("enter")
+    assert not sc.full and "Up/Down picks a camera" in r.v.keys.message
+
+
+def test_esc_steps_back_and_up_down_step_through_cameras_in_full_screen(rig):
+    r = rig()
+    sc = r.scene
+    r.key("down", "enter")
+    assert sc.full and sc.sel == 0
+    r.key("down", "down")
+    assert sc.sel == 2
+    r.key("up", "up", "up")
+    assert sc.sel == 3                              # wraps round
+    r.key("esc")
+    assert (sc.sel, sc.full) == (3, False)
+    r.key("esc")
+    assert sc.sel is None
+    assert r.v.page == "cams"                       # Esc never changes page
+
+
+def test_left_right_still_change_the_page_and_clear_the_view(rig):
+    r = rig()
+    r.key("down", "enter")
+    r.key("right")
+    assert r.v.page == "cams2"
+    r.key("left")
+    assert r.v.page == "cams"
+    assert r.reg.keyboard.cam_view(r.v, r.clock()).is_default()
+
+
+def test_view_is_gone_after_the_idle_time(rig):
+    r = rig()
+    r.key("down", "enter")
+    assert r.scene.full
+    r.clock.advance(25)
+    r.reg.render_pass()
+    assert not r.scene.full and r.scene.sel is None
+
+
+def test_full_screen_holds_the_page_against_rotation(rig):
+    r = rig()
+    r.v.rotating, r.v.next_rotate = True, r.clock() + 1
+    r.key("down", "enter")
+    r.v.pause_until = 0.0
+    r.clock.advance(15)
+    r.reg.render_pass()
+    assert r.v.page == "cams"
+
+
+def test_only_the_cameras_on_screen_are_fetched(rig):
+    r = rig()
+    r.hub.wanted.clear()
+    r.key("down", "down", "down", "enter")          # camera 2 (Porch, its own interval 5) full screen
+    r.hub.wanted.clear()
+    r.clock.advance(1)
+    r.reg.render_pass()
+    assert wanted_cams(r) == {("cams", "Porch")}
+    assert ("cams", "Porch", 5.0) in r.hub.wanted   # the camera's own interval
+    r.key("up", "esc", "esc")
+    r.hub.wanted.clear()
+    r.clock.advance(1)
+    r.reg.render_pass()
+    assert wanted_cams(r) == {("cams", c) for c in ("Gate", "Rack", "Porch", "Yard")}
+    assert ("cams", "Gate", 2.0) in r.hub.wanted    # the page's interval in the grid
+
+
+def test_full_screen_uses_one_second_without_an_own_interval(rig):
+    r = rig()
+    r.key("down", "enter")
+    r.hub.wanted.clear()
+    r.clock.advance(1)
+    r.reg.render_pass()
+    assert r.hub.wanted == [("cams", "Gate", 1.0)]
+
+
+def test_hints_and_help_list_the_keys(rig):
+    r = rig()
+    r.key("down")
+    hints = r.reg.keyboard.footer(r.v, r.clock(), graphics=True)[0]
+    text = "  ".join(f"{k} {lab}" for k, lab, *_ in hints)
+    assert text.startswith("^v camera  Enter full screen  Esc back  < > page  Space pause") and text.endswith("? help")
+    r.key("enter")
+    hints = r.reg.keyboard.footer(r.v, r.clock(), graphics=True)
+    assert ("Enter", "shrink", 2) in hints[0] and hints[2] == "FULL SCREEN"
+    r.key("?")
+    rows = r.scene._help
+    keys = " ".join(k for k, _ in rows)
+    assert "Up Down" in keys and "Enter" in keys and "Esc" in keys
+
+
+def test_narrow_picture_drops_the_least_useful_hint_first():
+    from ttywall.core import keyboard as K
+    hints = K.picture_hints(K.OPERATE)
+    ranked = sorted(hints, key=lambda h: -h[2])
+    assert ranked[0][1] == "page" and ranked[0][0] == "1-9"          # dropped first
+    assert min(hints, key=lambda h: h[2])[1] == "help"               # help stays
+    assert dict((k, r) for k, _l, r in hints)["^v"] < dict((k, r) for k, _l, r in hints)["Esc"]
+
+
+def test_custom_and_page_keys_keep_working_on_a_camera_page(rig):
+    r = rig()
+    r.key("3")
+    assert r.v.page == "cams2"                      # digits are page jumps
+    r.key("d")                                      # nothing bound: ignored
+    assert r.v.page == "cams2"
+
+
+# ---- the scene ---------------------------------------------------------------------------------------------------
+
+def _states(n):
+    return [CameraState(frame=CameraFrame(gradient(160, 90, i * 40), NOW, (160, 90), 1)) for i in range(n)]
+
+
+def test_scene_highlight_and_full_layout_pixels():
+    sc = CameraScene(640, 400, cameras=[("c", str(i), f"Cam {i}") for i in range(4)], layout="2x2", title="t")
+    sc.feed(_states(4))
+    plain = sc.render(NOW).copy()
+    sc.set_view(1, False)
+    hi = sc.render(NOW)
+    x, y, w, h = sc.rects[1]
+    assert hi.getpixel((x + 1, y + h // 2)) == (255, 176, 0)         # amber frame on the picked tile
+    assert hi.getpixel((x + 4, y + h // 2)) == (0, 0, 0)             # dark line inside it
+    ox, oy, ow, oh = sc.rects[0]
+    assert hi.getpixel((ox + 1, oy + oh // 2)) == plain.getpixel((ox + 1, oy + oh // 2))   # others untouched
+    sc.set_view(1, True)
+    full = sc.render(NOW)
+    assert sc.rects == [(4, 28, 632, 368)] and full.getpixel((10, 40)) != (255, 176, 0)
+    sc.set_view(None, False)
+    back = sc.render(NOW)
+    assert list(back.getdata()) == list(plain.getdata())              # the grid comes back unchanged
+
+
+def test_scene_png_for_looking(tmp_path):
+    import os
+    d = os.environ.get("TTYWALL_CAM_PNG")
+    sc = CameraScene(640, 400, cameras=[("c", str(i), f"Cam {i}") for i in range(4)], layout="2x2", title="t",
+                     tile_opts=[(None, 0, None, None, None)] * 3 + [("fill", 90, (0, 0, 60, 60), None, None)])
+    sc.feed(_states(4))
+    sc.set_view(2, False)
+    a = sc.render(NOW).copy()
+    sc.set_view(3, True)
+    b = sc.render(NOW)
+    assert a.size == b.size == (640, 400)
+    if d:
+        a.save(os.path.join(d, "cam_grid_highlight.png"))
+        b.save(os.path.join(d, "cam_full.png"))
+
+
+def test_scene_hidden_tiles_are_not_read_in_full_screen():
+    sc = CameraScene(320, 200, cameras=[("c", "a", "A"), ("c", "b", "B")], layout="auto")
+
+    class Boom:
+        @property
+        def frame(self):
+            raise AssertionError("a hidden tile was read")
+    sc.feed([Boom(), _states(1)[0]])
+    sc.set_view(1, True)
+    sc.render(NOW)
+
+
+# ---- per-camera settings ---------------------------------------------------------------------------------------
+
+def test_entry_parsing_and_messages():
+    e = parse_entry("cams/Gate")
+    assert (e.source, e.camera, e.label, e.rotate, e.crop) == ("cams", "Gate", "", 0, None)
+    e = parse_entry({"camera": "cams/a.b", "label": "L", "interval": 0.5, "fit": "fill", "rotate": 270,
+                     "crop": [10, 20, 30, 40], "sharpen": True, "caption": False})
+    assert (e.source, e.camera, e.interval, e.rotate, e.crop, e.sharpen, e.caption) == (
+        "cams", "a.b", 0.5, 270, (10.0, 20.0, 30.0, 40.0), True, False)
+    assert parse_entry({"source": "s", "camera": "c"}).source == "s"
+    for bad, msg in (({"camera": "cams/a", "interval": 0.1}, "interval"), ({"camera": "cams/a", "interval": 61}, "interval"),
+                     ({"camera": "cams/a", "rotate": 45}, "rotate"), ({"camera": "cams/a", "crop": [0, 0, 101, 5]}, "crop"),
+                     ({"camera": "cams/a", "crop": [1, 2, 3]}, "crop"), ({"camera": "cams/a", "fit": "zoom"}, "fit"),
+                     ({"camera": "cams/a", "sharpen": 1}, "sharpen"), ({"camera": "cams/a", "wat": 1}, "unknown option"),
+                     ({"camera": "nosource"}, "<source>/<camera>"), (5, "mapping")):
+        with pytest.raises(ValueError, match=msg):
+            parse_entry(bad, "cams.0")
+
+
+def test_config_rejects_bad_camera_settings_with_the_page_path():
+    with pytest.raises(ConfigError, match=r"pages\.cams\.graphics\.cameras\.1\.rotate"):
+        cfg(["cams/a", {"camera": "cams/b", "rotate": 45}])
+    with pytest.raises(ConfigError):
+        cfg(["cams/a", {"camera": "cams/b", "crop": [0, 0, 0, 0]}])
+
+
+def test_rotate_before_crop_before_fit():
+    img = Image.new("RGB", (100, 50), (0, 0, 0))
+    img.paste((255, 0, 0), (0, 0, 50, 25))                      # red top-left quarter
+    r = camview.prepare(img, 90)
+    assert r.size == (50, 100) and r.getpixel((49, 0)) == (255, 0, 0)     # clockwise: top-left goes to top-right
+    c = camview.prepare(img, 90, (50, 0, 50, 50))                # right half of the TURNED picture
+    assert c.size == (25, 50) and c.getpixel((0, 0)) == (255, 0, 0)
+    assert camview.prepare(img) is img
+    img180 = camview.prepare(img, 180)
+    assert img180.getpixel((99, 49)) == (255, 0, 0)
+
+
+def test_tile_key_includes_the_settings():
+    st = CameraState(frame=CameraFrame(Image.new("RGB", (10, 10)), NOW, (10, 10), 1))
+    k = lambda **kw: camview.tile_key(st, "x", 50, 50, now=NOW, **kw)  # noqa: E731
+    assert len({k(), k(rotate=90), k(crop=(0, 0, 50, 50)), k(fit="fill")}) == 4
+
+
+def test_page_entries_reach_the_scene_with_their_settings(rig):
+    r = rig()
+    sc = r.scene
+    assert [c[2] for c in sc.cameras] == ["Front gate", "Server rack", "Porch", "Yard"]    # fact, fact, label, fact
+    assert sc.tile_opts[2] == ("fill", 90, (0.0, 0.0, 50.0, 50.0), None, None)
+    assert sc.tile_opts[0] == (None, 0, None, None, None)
+
+
+def test_a_rotated_tile_is_drawn_rotated():
+    img = Image.new("RGB", (160, 90), (0, 0, 0))
+    img.paste((255, 0, 0), (0, 0, 80, 45))
+    st = CameraState(frame=CameraFrame(img, NOW, (160, 90), 1))
+    plain = CameraScene(200, 200, cameras=[("c", "a", "A")], layout="1", captions=False)
+    rot = CameraScene(200, 200, cameras=[("c", "a", "A")], layout="1", captions=False,
+                      tile_opts=[(None, 90, None, None, None)])
+    for s in (plain, rot):
+        s.feed([st])
+    p, q = plain.render(NOW), rot.render(NOW)
+    x, y, w, h = plain.rects[0]
+    assert p.getpixel((x + 5, y + h // 2 - 40)) == (255, 0, 0) and q.getpixel((x + 5, y + h // 2 - 40)) != (255, 0, 0)
+
+
+# ---- the camera command ---------------------------------------------------------------------------------------------
+
+def test_choices_pages_first_then_every_source_camera(rig):
+    r = rig()
+    names = camctl.options(r.reg.config, r.store, "d1")
+    assert names[0] == "none"
+    assert names[1:5] == ["Front gate", "Server rack", "Porch", "Yard"] and names[-1] == "Spare"
+    assert camctl.resolve(r.reg.config, r.store, "d1", "front GATE").camera == "Gate"
+    assert camctl.resolve(r.reg.config, r.store, "d1", "cams/Spare").name == "Spare"
+    assert camctl.resolve(r.reg.config, r.store, "d1", "Spare").source == "cams"
+    for bad, code in (("Nope", "unknown_camera"), ("", "invalid"), (7, "invalid")):
+        with pytest.raises(camctl.CameraRefused) as e:
+            camctl.resolve(r.reg.config, r.store, "d1", bad)
+        assert e.value.code == code
+
+
+def test_same_name_twice_gets_the_source_added():
+    from types import SimpleNamespace as NS
+
+    class Store:
+        def source_ids(self): return ["a", "b"]
+        def view(self, s): return NS(facts={"camera/1/name": "Door"})
+    conf = NS(page_names_for=lambda d: [], pages={})
+    assert [c.name for c in camctl.choices(conf, Store(), "d")] == ["Door (a)", "Door (b)"]
+    assert camctl.resolve(conf, Store(), "d", "b/1").source == "b"
+    with pytest.raises(camctl.CameraRefused) as e:
+        camctl.resolve(conf, Store(), "d", "1")
+    assert e.value.code == "ambiguous_camera"
+
+
+def test_command_shows_a_camera_full_screen_on_any_page_and_expires(rig):
+    r = rig()
+    r.go("text")                                     # a text page: the command still takes the screen
+    assert not r.v.gfx_pump
+    assert r.ctl.set_camera("d1", "Spare", 60) == "Spare"
+    r.reg.render_pass()
+    sc = r.scene
+    assert sc.cameras == [("cams", "Spare", "Spare")] and sc.full and r.v.page == "text"
+    assert ("cams", "Spare", 1.0) in r.hub.wanted and r.reg.camera_of("d1") == "Spare"
+    assert r.v.cam_count == 1
+    r.clock.advance(59)
+    r.reg.render_pass()
+    assert r.reg.camera_of("d1") == "Spare"
+    r.clock.advance(2)
+    r.reg.render_pass()
+    assert r.reg.camera_of("d1") is None and r.v.gfx_pump is None and r.v.page == "text"
+    assert ("G off",) in r.log
+
+
+def test_command_on_a_camera_page_returns_to_that_page(rig):
+    r = rig()
+    r.ctl.set_camera("d1", "Porch", 30)
+    r.reg.render_pass()
+    assert r.scene.cameras == [("cams", "Porch", "Porch")]
+    r.clock.advance(31)
+    r.reg.render_pass()
+    assert [c[2] for c in r.scene.cameras] == ["Front gate", "Server rack", "Porch", "Yard"]
+
+
+def test_latest_command_wins_and_zero_means_until_cleared(rig):
+    r = rig()
+    r.ctl.set_camera("d1", "Yard", 30)
+    r.ctl.set_camera("d1", "Spare", 0)
+    assert r.reg.camera_of("d1") == "Spare"
+    r.clock.advance(3000)
+    r.reg.render_pass()
+    assert r.reg.camera_of("d1") == "Spare"          # 0 = no end
+    r.ctl.set_page("d1", "cams2")                    # a page command is a later command
+    assert r.reg.camera_of("d1") is None
+    r.ctl.set_camera("d1", "Yard")                   # the default is two minutes
+    assert r.v.cam_override.until == pytest.approx(r.clock() + 120)
+    r.ctl.clear_camera("d1")
+    assert r.reg.camera_of("d1") is None
+
+
+def test_esc_on_the_keyboard_ends_a_shown_camera_and_up_down_do_nothing(rig):
+    r = rig()
+    audit = []
+    r.reg.audit = lambda actor, action, target: audit.append((actor, action, target))
+    r.ctl.set_camera("d1", "Yard", 60)
+    r.reg.render_pass()
+    r.key("down", "enter")
+    assert r.reg.camera_of("d1") == "Yard" and r.scene.full and r.scene.sel == 0
+    r.key("esc")
+    assert r.reg.camera_of("d1") is None
+    assert ("display d1 keyboard", "camera_clear", "d1") in audit
+
+
+def test_command_validates_and_refuses(rig):
+    r = rig()
+    for bad in (-1, 3601, "x", True):
+        with pytest.raises(camctl.CameraRefused) as e:
+            r.ctl.set_camera("d1", "Yard", bad)
+        assert e.value.code == "invalid"
+    with pytest.raises(camctl.CameraRefused) as e:
+        r.ctl.set_camera("d1", "Nope")
+    assert e.value.code == "unknown_camera" and e.value.status == 422
+    with pytest.raises(camctl.CameraRefused) as e:
+        r.ctl.set_camera("other", "Yard")
+    assert e.value.code == "not_connected"
+
+
+def test_text_display_and_no_truecolour_are_refused_clearly(rig):
+    r = rig(cfg(mode="text"))
+    with pytest.raises(camctl.CameraRefused) as e:
+        r.ctl.set_camera("d1", "Yard")
+    assert e.value.code == "not_graphics" and "text" in e.value.message and e.value.status == 409
+    caps = {"w": 256, "h": 160, "bpp": 16, "fmt": "rgb565", "scale": [1], "fps": 20, "enc": ["idx8z"]}
+    r = rig(gfx_caps=caps)
+    with pytest.raises(camctl.CameraRefused) as e:
+        r.ctl.set_camera("d1", "Yard")
+    assert e.value.code == "no_truecolour"
+
+
+# ---- API ------------------------------------------------------------------------------------------------------------
+
+def test_api_command_maps_refusals_to_errors(rig):
+    from ttywall.web.api_displays import _run_command
+    from ttywall.web.auth import ApiError
+
+    r = rig()
+    row = type("Row", (), {"id": "d1"})()
+    ctx = object()
+    _run_command(ctx, r.ctl, row, "camera", {"command": "camera", "camera": "Yard", "seconds": 45})
+    assert r.reg.camera_of("d1") == "Yard"
+    _run_command(ctx, r.ctl, row, "camera_clear", {})
+    assert r.reg.camera_of("d1") is None
+    for body, status, code in (({"camera": "Nope"}, 422, "unknown_camera"), ({"camera": "Yard", "seconds": 9999}, 422, "invalid"),
+                               ({"camera": 5}, 400, "bad_request"), ({"seconds": 5}, 400, "bad_request"),
+                               ({"camera": "Yard", "seconds": True}, 400, "bad_request")):
+        with pytest.raises(ApiError) as e:
+            _run_command(ctx, r.ctl, row, "camera", {"command": "camera", **body})
+        assert (e.value.status, e.value.code) == (status, code), body
+    r2 = rig(cfg(mode="text"))
+    with pytest.raises(ApiError) as e:
+        _run_command(ctx, r2.ctl, row, "camera", {"command": "camera", "camera": "Yard"})
+    assert (e.value.status, e.value.code) == (409, "not_graphics")
+
+
+# ---- MQTT -----------------------------------------------------------------------------------------------------------
+
+def test_mqtt_select_discovery_state_and_command(rig):
+    from ttywall.control.mqtt import camera_options, discovery_messages, parse_command, state_messages
+
+    r = rig()
+    conf = r.reg.config
+    opts = camera_options(conf, r.store)
+    msgs = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(conf, cameras=opts)}
+    sel = next(m for u, m in msgs.items() if u.endswith("_d1_camera"))
+    assert sel["options"][0] == "none" and "Front gate" in sel["options"] and sel["state_topic"].endswith("/camera/state")
+    assert sel["command_topic"].endswith("d1/camera/set")
+    plain = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(conf)}
+    assert plain[next(u for u in plain if u.endswith("_d1_camera"))]["options"] == ["none"]
+    topic = sel["command_topic"]
+    c = parse_command(conf, topic, "Front gate")
+    assert (c.name, c.display, c.value) == ("camera", "d1", ("Front gate", None))
+    c = parse_command(conf, topic, '{"camera": "Front gate", "seconds": 60}')
+    assert c.value == ("Front gate", 60)
+    assert parse_command(conf, topic, "") is None and parse_command(conf, topic, '{"seconds": 1}') is None
+    assert parse_command(conf, topic, '{"camera": "x", "seconds": true}') is None
+
+    def state():
+        return {t: p for t, p, _ in state_messages(conf, r.store, r.reg, 5)}
+    assert state()[sel["state_topic"]] == "none"
+
+    class Bridge:                                    # only handle_message and its dispatch are needed
+        pass
+    from ttywall.control.mqtt import MqttBridge
+    b = MqttBridge.__new__(MqttBridge)
+    b.config, b.controller, b.mute_minutes = conf, r.ctl, 30
+    from ttywall.control.mqtt import Names
+    b.names = Names.of(conf)
+    assert b.handle_message(topic, '{"camera": "Yard", "seconds": 60}') is True
+    assert r.reg.camera_of("d1") == "Yard" and state()[sel["state_topic"]] == "Yard"
+    assert r.v.cam_override.until == pytest.approx(r.clock() + 60)
+    assert b.handle_message(topic, "none") is True and r.reg.camera_of("d1") is None
+    assert b.handle_message(topic, "Nope") is False      # refused: logged, nothing shown
+    r2 = rig(cfg(mode="text"))
+    b.controller = r2.ctl
+    assert b.handle_message(topic, "Yard") is False
