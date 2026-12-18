@@ -4,14 +4,15 @@
 // display" sends the camera command so the framing is checked on the real screen. Untrusted text via textContent only.
 (function () {
   'use strict';
-  var LAYOUTS = ['auto', '1', '2x2', '3x3', '1+3'];
-  var LAYOUT_LABEL = { auto: 'auto (by number of cameras)', '1': '1 (one camera)', '2x2': '2 x 2', '3x3': '3 x 3', '1+3': '1 large + 3 small' };
+  var LAYOUTS = ['auto', '1', '2x2', '3x3', '1+3', 'custom'];
+  var LAYOUT_LABEL = { auto: 'auto (by number of cameras)', '1': '1 (one camera)', '2x2': '2 x 2', '3x3': '3 x 3', '1+3': '1 large + 3 small', custom: 'Custom (drag and resize)' };
+  var GRID_MAX = 24, GRID_DEFAULT = [12, 8], PL = window.PageLayout;
   var MAX = 9;
 
   function create(o) {
     var el = o.el, visible = o.visible, root = o.root;
     var sel = [], pageGfx = {}, locked = false, listed = [], loaded = false, filter = '', dragFrom = -1;
-    var dom = {};
+    var dom = {}, grid = GRID_DEFAULT.slice(), lastLayout = 'auto', csel = -1, cdrag = null, cmeta = {};
 
     function key(c) { return c.source + '/' + c.camera; }
     function find(c) { return listed.filter(function (x) { return x.source === c.source && x.camera === c.camera; })[0]; }
@@ -57,7 +58,17 @@
     }
     function toggle(c, on) {
       if (locked) return;
-      if (on) { if (sel.length < MAX) sel.push({ source: c.source, camera: c.camera, settings: {} }); }
+      if (on) {
+        if (sel.length < MAX) {
+          var ne = { source: c.source, camera: c.camera, settings: {} };
+          if (isCustom()) {
+            var spot = freeSpot(allAt());
+            if (!spot) { drawAll(); o.say('no free place for ' + c.label + ' in the ' + grid[0] + 'x' + grid[1] + ' grid: make the grid larger, or make a camera smaller or remove one'); return; }
+            ne.at = spot;
+          }
+          sel.push(ne);
+        }
+      }
       else sel = sel.filter(function (s) { return key(s) !== key(c); });
       drawAll(); changed();
     }
@@ -98,7 +109,7 @@
         up.disabled = locked || i === 0; down.disabled = locked || i === sel.length - 1;
         up.addEventListener('click', function () { move(i, -1); }); down.addEventListener('click', function () { move(i, 1); });
         var rm = el('button', { type: 'button', 'aria-label': 'remove ' + label(s), text: 'Remove' }); rm.disabled = locked;
-        rm.addEventListener('click', function () { sel.splice(i, 1); drawAll(); changed(); o.say('removed ' + label(s)); });
+        rm.addEventListener('click', function () { sel.splice(i, 1); csel = -1; drawAll(); changed(); o.say('removed ' + label(s)); });
         var head = el('div', { 'class': 'cam-head' }, [handle, el('span', { 'class': 'cam-pos', text: String(i + 1) }), dot(st[0], st[1]),
           el('span', { 'class': 'cam-name', text: label(s) }), el('span', { 'class': 'dim cam-meta', text: key(s) + (c ? '' : ' (not listed)') }), el('span', { 'class': 'cam-btns' }, [up, down, rm])]);
         // settings of this camera (core/camentry.py): empty = the page's value
@@ -137,7 +148,270 @@
         ul.appendChild(li);
       });
     }
-    function drawAll() { drawAvailable(); drawSelected(); }
+    function drawAll() { drawAvailable(); drawSelected(); drawCanvas(); }
+
+
+    // ---- layout custom: the grid canvas -----------------------------------------------------------------------
+    // The same rules as the page editor's boxes (pagelayout.js: drag to move, edges and corners to resize, the boxes in
+    // the way make room); boxes show the camera's label and status, never a picture (docs/design/cameras.md).
+    function isCustom() { return dom.layout.value === 'custom'; }
+    function allAt() { return sel.map(function (s) { return s.at ? s.at.slice() : [0, 0, 0, 0]; }); }
+    function minsAll() { return sel.map(function () { return [1, 1]; }); }
+    function free(ats, a, skip) {
+      if (!PL.inGrid(a, grid[0], grid[1])) return false;
+      return !ats.some(function (b, k) { return k !== skip && b[2] > 0 && PL.overlaps(a, b); });
+    }
+    // the first free place for a new camera: as big as a third of the grid, smaller when there is no room
+    function freeSpot(ats) {
+      for (var w = Math.max(1, Math.floor(grid[0] / 3)), h = Math.max(1, Math.floor(grid[1] / 3)); ; ) {
+        for (var y = 0; y + h <= grid[1]; y++) for (var x = 0; x + w <= grid[0]; x++) if (free(ats, [x, y, w, h])) return [x, y, w, h];
+        if (w === 1 && h === 1) return null;
+        if (w >= h && w > 1) w--; else if (h > 1) h--; else w--;
+      }
+    }
+    // the preset's tiles in cells (what the display draws for it), so that choosing custom moves nothing
+    function presetCells(layout, n) {
+      var cols, rows, slots;
+      function even(c, r) { var gr = r === 3 ? 9 : 8, out = []; for (var i = 0; i < c * r; i++) out.push([(i % c) * (12 / c), Math.floor(i / c) * (gr / r), 12 / c, gr / r]); return { grid: [12, gr], at: out }; }
+      if (layout === '1+3') {
+        slots = [[0, 0, 8, 9], [8, 0, 4, 3], [8, 3, 4, 3], [8, 6, 4, 3]];
+        return n <= 4 ? { grid: [12, 9], at: slots.slice(0, n) } : null;
+      }
+      if (layout === '1') return n <= 1 ? { grid: [12, 8], at: [[0, 0, 12, 8]] } : null;
+      if (layout === '2x2') return n <= 4 ? even(2, 2) : null;
+      if (layout === '3x3') return even(3, 3);
+      return null;
+    }
+    function autoCells(n) {
+      var c = n <= 1 ? 1 : n === 2 ? 2 : n <= 4 ? 2 : n <= 6 ? 3 : 3, r = n <= 1 ? 1 : n === 2 ? 1 : n <= 4 ? 2 : n <= 6 ? 2 : 3;
+      var gr = r === 3 ? 9 : 8, out = [];
+      for (var i = 0; i < c * r; i++) out.push([(i % c) * (12 / c), Math.floor(i / c) * (gr / r), 12 / c, gr / r]);
+      return { grid: [12, gr], at: out };
+    }
+    function convertFrom(layout) {
+      var n = sel.length, cells = layout === 'auto' ? autoCells(n) : presetCells(layout, n), note = '';
+      if (!cells) { cells = autoCells(n); note = ' (the ' + layout + ' layout shows only some of the cameras: all are laid out automatically)'; }
+      grid = cells.grid.slice();
+      sel.forEach(function (s, k) { s.at = cells.at[k].slice(); });
+      return note;
+    }
+    // a saved custom page: keep the places that are valid, give the others (hand-edited YAML) the first free spot
+    function placeAll() {
+      var placed = [];
+      sel.forEach(function (s) {
+        if (!(s.at && free(placed, s.at, -1))) s.at = freeSpot(placed) || [0, 0, 1, 1];
+        placed.push(s.at);
+      });
+    }
+    function setGridInputs() { dom.gc.value = grid[0]; dom.gr.value = grid[1]; }
+    function layoutChanged() {
+      var now2 = dom.layout.value, note = '';
+      if (now2 === 'custom' && lastLayout !== 'custom') { note = convertFrom(lastLayout); setGridInputs(); csel = -1; }
+      lastLayout = now2; showCanvasUi();
+      if (note) o.say('cameras placed as the ' + dom.layout.options[dom.layout.selectedIndex].text + ' layout shows them; now drag and resize them' + note);
+      drawCanvas();
+    }
+    function showCanvasUi() {
+      var on = isCustom();
+      dom.custom.hidden = !on; if (o.stageHost) o.stageHost.hidden = !on;
+      if (on) fitStage();
+    }
+    function gridChanged() {
+      var c = Math.round(Number(dom.gc.value)), r = Math.round(Number(dom.gr.value));
+      if (!(c >= 1 && r >= 1)) return;
+      c = Math.min(GRID_MAX, c); r = Math.min(GRID_MAX, r);
+      if (c === grid[0] && r === grid[1]) return;
+      var old = grid; grid = [c, r];
+      var ats = allAt(), mins = minsAll();
+      for (var i = 0; i < ats.length; i++) {      // boxes outside the new grid are brought in (and push others aside)
+        if (PL.inGrid(ats[i], c, r)) continue;
+        var a = [Math.max(0, Math.min(ats[i][0], c - 1)), Math.max(0, Math.min(ats[i][1], r - 1)), 1, 1];
+        a[2] = Math.max(1, Math.min(ats[i][2], c - a[0])); a[3] = Math.max(1, Math.min(ats[i][3], r - a[1]));
+        a[0] = Math.max(0, Math.min(a[0], c - a[2])); a[1] = Math.max(0, Math.min(a[1], r - a[3]));
+        var got = PL.solve(ats, mins, i, a, c, r, { gravity: false, shrinkOk: true });
+        if (!got) { grid = old; setGridInputs(); o.say('the cameras do not fit a ' + c + 'x' + r + ' grid: make some smaller or remove one first'); return; }
+        ats = got;
+      }
+      ats.forEach(function (a, k) { sel[k].at = a; });
+      drawCanvas(); changed(); o.say('grid is now ' + c + ' columns by ' + r + ' rows');
+    }
+    function stageEl() { return dom.stage; }
+    function fitStage() {
+      var host = o.stageHost; if (!host || host.hidden || !dom.stage) return;
+      var w = host.clientWidth - 14, h = host.clientHeight - 14;   // padding and the stage's border
+      if (!w || !h) return;
+      var pw = Math.min(w, Math.floor(h * 16 / 9)); dom.stage.style.width = pw + 'px'; dom.stage.style.height = Math.floor(pw * 9 / 16) + 'px';
+    }
+    function cname(i) { return label(sel[i]); }
+    function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
+    function placeAt(div, a) {
+      div.style.left = (100 * a[0] / grid[0]) + '%'; div.style.width = (100 * a[2] / grid[0]) + '%';
+      div.style.top = (100 * a[1] / grid[1]) + '%'; div.style.height = (100 * a[3] / grid[1]) + '%';
+    }
+    var HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    function setHandles(d, on) {
+      var has = !!d.querySelector('.pe-h');
+      if (on !== has) {
+        if (on) HANDLES.forEach(function (z) { d.appendChild(el('i', { 'class': 'pe-h', 'data-z': z })); });
+        else [].slice.call(d.querySelectorAll('.pe-h')).forEach(function (h) { h.remove(); });
+      }
+      if (on) {
+        var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        d.style.setProperty('--hs', Math.max(8, Math.min(coarse ? 28 : 12, Math.floor(Math.min(d.offsetWidth, d.offsetHeight) / 3))) + 'px');
+      }
+    }
+    function drawCanvas() {
+      var ov = dom.ov; if (!ov) return;
+      if (!isCustom()) { ov.textContent = ''; return; }
+      dom.stage.style.setProperty('--gc', grid[0]); dom.stage.style.setProperty('--gr', grid[1]);
+      while (ov.children.length > sel.length) ov.removeChild(ov.lastChild);
+      while (ov.children.length < sel.length) ov.appendChild(makeBox());
+      if (csel >= sel.length) csel = -1;
+      sel.forEach(function (s, i) {
+        var d = ov.children[i], c = find(s), st = c ? statusOf(c, now) : ['unknown', 'not listed by its source right now'], lifted = cdrag && cdrag.i === i;
+        if (!lifted) placeAt(d, s.at || [0, 0, 1, 1]);
+        d.className = 'pe-b cam-b' + (i === csel ? ' sel' : '') + (lifted ? ' lift' : '') + (locked ? ' locked' : '');
+        d.setAttribute('aria-label', 'camera ' + cname(i) + ', ' + atText(s.at || [0, 0, 1, 1]) + (i === csel ? ', selected' : '') + (locked ? '' : '. Arrow keys move it, Shift and arrow keys resize it'));
+        d.setAttribute('aria-pressed', i === csel ? 'true' : 'false');
+        var sp = d.firstChild; sp.textContent = '';
+        sp.appendChild(dot(st[0], st[1])); sp.appendChild(document.createTextNode(' ' + visible(cname(i))));
+        setHandles(d, i === csel && !locked);
+      });
+    }
+    function selectBox(i, focus) { csel = i; drawCanvas(); if (focus && dom.ov.children[i]) dom.ov.children[i].focus({ preventScroll: true }); }
+    function makeBox() {
+      var d = el('div', { 'class': 'pe-b cam-b', role: 'button', tabindex: '0' }, [el('span')]);
+      var idx = function () { return Array.prototype.indexOf.call(dom.ov.children, d); };
+      d.addEventListener('pointerdown', function (ev) { onDown(ev, d, idx()); });
+      d.addEventListener('pointermove', function (ev) { onMove(ev, d, idx()); });
+      d.addEventListener('pointerup', function (ev) { if (cdrag && cdrag.id === ev.pointerId) endDrag(true); });
+      d.addEventListener('pointercancel', function (ev) { if (cdrag && cdrag.id === ev.pointerId) endDrag(false); });
+      d.addEventListener('lostpointercapture', function (ev) { if (cdrag && cdrag.id === ev.pointerId) endDrag(false); });
+      d.addEventListener('focus', function () { var i = idx(); if (i !== csel && !cdrag) { csel = i; drawCanvas(); } });
+      d.addEventListener('keydown', function (ev) { onKey(ev, idx()); });
+      return d;
+    }
+    function zoneOf(ev, rc) {
+      var t = Math.min(8, rc.width / 3, rc.height / 3), z = '';
+      if (ev.clientY - rc.top < t) z += 'n'; else if (rc.bottom - ev.clientY < t) z += 's';
+      if (ev.clientX - rc.left < t) z += 'w'; else if (rc.right - ev.clientX < t) z += 'e';
+      return z || 'move';
+    }
+    var CURSORS = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize', move: 'move' };
+    function candOf(z, st, dx, dy) {
+      var a = st.slice();
+      if (z === 'move') { a[0] += dx; a[1] += dy; return a; }
+      if (z.indexOf('e') >= 0) a[2] += dx;
+      if (z.indexOf('w') >= 0) { a[0] += dx; a[2] -= dx; }
+      if (z.indexOf('s') >= 0) a[3] += dy;
+      if (z.indexOf('n') >= 0) { a[1] += dy; a[3] -= dy; }
+      return a;
+    }
+    function clampD(z, st, dx, dy) {
+      var lo = [-1e9, -1e9], hi = [1e9, 1e9];
+      if (z === 'move') { lo = [-st[0], -st[1]]; hi = [grid[0] - st[2] - st[0], grid[1] - st[3] - st[1]]; }
+      else {
+        if (z.indexOf('e') >= 0) { lo[0] = 1 - st[2]; hi[0] = grid[0] - st[0] - st[2]; }
+        if (z.indexOf('w') >= 0) { lo[0] = -st[0]; hi[0] = st[2] - 1; }
+        if (z.indexOf('s') >= 0) { lo[1] = 1 - st[3]; hi[1] = grid[1] - st[1] - st[3]; }
+        if (z.indexOf('n') >= 0) { lo[1] = -st[1]; hi[1] = st[3] - 1; }
+      }
+      return [Math.max(lo[0], Math.min(hi[0], dx)), Math.max(lo[1], Math.min(hi[1], dy))];
+    }
+    function tryD(P, t) {
+      var k = t.join(','); if (k in P.cache) return P.cache[k];
+      var a = candOf(P.zone, P.start, t[0], t[1]);
+      var got = a.join(',') === P.start.join(',') ? P.base.map(function (x) { return x.slice(); })
+        : PL.solve(P.base, minsAll(), P.i, a, grid[0], grid[1], { edge: P.zone === 'move' ? '' : P.zone, gravity: false });
+      return (P.cache[k] = got ? { res: got, cand: a } : null);
+    }
+    // the layout nearest to the pointer that the rules allow (the start itself always works)
+    function nearest(P, dx, dy, cp) {
+      var want = clampD(P.zone, P.start, dx, dy), k = want.join(','), got = tryD(P, want);
+      if (got) { got.blocked = false; return got; }
+      if (k in P.near) got = P.near[k];
+      else {
+        var list = [], sx = want[0] < 0 ? -1 : 1, sy = want[1] < 0 ? -1 : 1, x, y;
+        for (x = 0; x <= Math.abs(want[0]); x++) for (y = 0; y <= Math.abs(want[1]); y++) {
+          var ex = (Math.abs(want[0]) - x) * cp.w, ey = (Math.abs(want[1]) - y) * cp.h;
+          list.push([ex * ex + ey * ey, x * sx, y * sy]);
+        }
+        list.sort(function (p, q) { return p[0] - q[0]; });
+        for (x = 1; x < list.length && !got; x++) got = tryD(P, [list[x][1], list[x][2]]);
+        P.near[k] = got;
+      }
+      if (got) got.blocked = true;
+      return got;
+    }
+    function phEl() {
+      var ph = dom.stage.querySelector('.pe-ph');
+      if (!ph) { ph = el('div', { 'class': 'pe-ph', 'aria-hidden': 'true' }); dom.stage.insertBefore(ph, dom.ov); }
+      return ph;
+    }
+    function onDown(ev, d, i) {
+      if (ev.button > 0 || i < 0 || cdrag) return;
+      var wasSel = i === csel, touch = ev.pointerType === 'touch';
+      selectBox(i, false); d = dom.ov.children[i];
+      if (locked) return;
+      if (touch && !wasSel) return;           // the first touch only selects (a swipe on an unselected box scrolls the page)
+      var z = ev.target.dataset && ev.target.dataset.z ? ev.target.dataset.z : (touch ? 'move' : zoneOf(ev, d.getBoundingClientRect()));
+      var ov = dom.ov;
+      cdrag = { i: i, id: ev.pointerId, zone: z, x: ev.clientX, y: ev.clientY, start: sel[i].at.slice(), base: allAt(), cache: {}, near: {}, d: d, res: null,
+        px: { l: d.offsetLeft, t: d.offsetTop, w: d.offsetWidth, h: d.offsetHeight, W: ov.clientWidth, H: ov.clientHeight } };
+      try { d.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events */ }
+      dom.stage.classList.add('dragging'); d.className += ' lift';
+      var ph = phEl(); ph.style.transition = 'none'; ph.hidden = false; ph.classList.remove('blocked'); placeAt(ph, sel[i].at); void ph.offsetWidth; ph.style.transition = '';
+      d.focus({ preventScroll: true }); ev.preventDefault();
+    }
+    function liftTo(P, dxp, dyp) {
+      var q = P.px, z = P.zone, l = q.l, t = q.t, r = q.l + q.w, b = q.t + q.h, m = 10;
+      if (z === 'move') { l = Math.max(0, Math.min(q.W - q.w, q.l + dxp)); t = Math.max(0, Math.min(q.H - q.h, q.t + dyp)); r = l + q.w; b = t + q.h; }
+      else {
+        if (z.indexOf('e') >= 0) r = Math.max(l + m, Math.min(q.W, r + dxp));
+        if (z.indexOf('w') >= 0) l = Math.max(0, Math.min(r - m, l + dxp));
+        if (z.indexOf('s') >= 0) b = Math.max(t + m, Math.min(q.H, b + dyp));
+        if (z.indexOf('n') >= 0) t = Math.max(0, Math.min(b - m, t + dyp));
+      }
+      var s = P.d.style; s.left = l + 'px'; s.top = t + 'px'; s.width = (r - l) + 'px'; s.height = (b - t) + 'px';
+    }
+    function onMove(ev, d, i) {
+      if (!cdrag || cdrag.i !== i) { if (!locked && !ev.buttons && !cdrag) d.style.cursor = CURSORS[zoneOf(ev, d.getBoundingClientRect())]; return; }
+      var P = cdrag; if (ev.pointerId !== P.id) return;
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) return endDrag(true);
+      var rc = dom.stage.getBoundingClientRect(), cp = { w: rc.width / grid[0], h: rc.height / grid[1] }, dxp = ev.clientX - P.x, dyp = ev.clientY - P.y;
+      liftTo(P, dxp, dyp);
+      var got = nearest(P, Math.round(dxp / cp.w), Math.round(dyp / cp.h), cp);
+      if (!got) return;
+      P.res = got.res; var ph = phEl(); placeAt(ph, got.res[P.i]); ph.classList.toggle('blocked', !!got.blocked);
+    }
+    function endDrag(commit) {
+      var P = cdrag; if (!P) return; cdrag = null;
+      dom.stage.classList.remove('dragging');
+      var ph = dom.stage.querySelector('.pe-ph'); if (ph) ph.hidden = true;
+      try { P.d.releasePointerCapture(P.id); } catch (e) { /* not captured */ }
+      var d = P.d; d.style.cssText = '';
+      if (commit && P.res && P.res.join('|') !== P.base.join('|')) { apply(P.res, P.i); }
+      else drawCanvas();
+    }
+    function apply(ats, i) {
+      ats.forEach(function (a, k) { sel[k].at = a.slice(); });
+      drawCanvas(); changed(); o.say(cname(i) + ': ' + atText(sel[i].at));
+      var d = dom.ov.children[i]; if (d && document.activeElement !== d) d.focus({ preventScroll: true });
+    }
+    function onKey(ev, i) {
+      if (i < 0 || locked) return;
+      if (ev.key === 'Escape') { if (cdrag) { endDrag(false); } else if (csel >= 0) { csel = -1; drawCanvas(); } ev.stopPropagation(); return; }
+      var dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      if (!dir || cdrag) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var cur = sel[i].at, a = cur.slice(), edge = '';
+      if (ev.shiftKey) { a[2] += dir[0]; a[3] += dir[1]; edge = dir[0] ? 'e' : 's'; }
+      else { a[0] += dir[0]; a[1] += dir[1]; }
+      if (!PL.inGrid(a, grid[0], grid[1])) { o.say(cname(i) + ' is at the edge of the grid'); return; }
+      var got = PL.solve(allAt(), minsAll(), i, a, grid[0], grid[1], { edge: edge, gravity: false });
+      if (!got) { o.say(cname(i) + ' cannot go there: the other cameras are in the way'); return; }
+      apply(got, i);
+    }
 
     // ---- build -----------------------------------------------------------------------------------------------
     var fl = el('input', { type: 'search', 'aria-label': 'filter cameras', placeholder: 'Filter cameras', 'data-nodirty': true });
@@ -150,13 +424,24 @@
     dom.interval = el('input', { type: 'number', min: 0.5, max: 3600, step: 0.5, 'aria-label': 'seconds between pictures', placeholder: '2' });
     dom.captions = el('input', { type: 'checkbox', 'aria-label': 'captions' }); dom.captions.checked = true;
     dom.sharpen = el('input', { type: 'checkbox', 'aria-label': 'sharpen' });
-    [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
+    [dom.fit, dom.interval, dom.captions, dom.sharpen].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
+    dom.layout.addEventListener('change', function () { layoutChanged(); changed(); });
+    dom.gc = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid columns', 'data-nodirty': true });
+    dom.gr = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid rows', 'data-nodirty': true });
+    dom.gc.addEventListener('change', gridChanged); dom.gr.addEventListener('change', gridChanged);
+    dom.custom = el('fieldset', { 'class': 'pe-group', hidden: true }, [el('legend', { text: 'Custom layout' }),
+      el('p', { 'class': 'dim pe-help', text: 'Drag a camera box to move it, drag its edges or corners to resize it, as on other pages; the other boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it. Empty cells stay black. On the display the keyboard picks cameras by row, then column.' }),
+      el('p', { 'class': 'actions' }, [field('Grid columns', dom.gc), field('Grid rows', dom.gr)])]);
+    dom.ov = el('div', { 'class': 'pe-overlay', role: 'group', 'aria-label': 'cameras on the page' });
+    dom.stage = el('div', { 'class': 'pe-stage cam-stage' }, [dom.ov]);
+    if (o.stageHost) { o.stageHost.textContent = ''; o.stageHost.appendChild(dom.stage); o.stageHost.hidden = true; if (window.ResizeObserver) new ResizeObserver(fitStage).observe(o.stageHost); window.addEventListener('resize', fitStage); }
     root.textContent = '';
     root.appendChild(el('h3', { text: 'Cameras' }));
     root.appendChild(el('p', { 'class': 'dim pe-help', text: 'Pictures are fetched only while a display shows them, and are never sent to the browser: the preview draws labelled tiles. Use "Show on display" to check the framing on the real screen.' }));
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Page' }), el('p', { 'class': 'actions' }, [
       field('Layout', dom.layout), field('Fit', dom.fit), field('Interval (s)', dom.interval),
       el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen'])])]));
+    root.appendChild(dom.custom);
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Available cameras' }), el('p', {}, [fl]), dom.avail]));
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'On this page, in order' }), dom.none, dom.sel]));
 
@@ -169,9 +454,12 @@
       if (set.crop && set.crop.every(function (q) { return q !== null && !isNaN(q); })) { e.crop = set.crop; any = true; }
       if (set.sharpen != null) { e.sharpen = set.sharpen; any = true; }
       if (set.caption != null) { e.caption = set.caption; any = true; }
+      var custom = isCustom() && s.at;
+      if (custom) any = true;
       if (!any) return key(s);
       var out = { camera: key(s) };
       Object.keys(e).forEach(function (k) { out[k] = e[k]; });
+      if (custom) out.at = s.at.slice();
       return out;
     }
     function entryIn(raw) {
@@ -180,7 +468,7 @@
       if (!source) { var k = camera.indexOf('/'); source = k < 0 ? '' : camera.slice(0, k); camera = k < 0 ? camera : camera.slice(k + 1); }
       var set = {};
       ['label', 'interval', 'fit', 'rotate', 'crop', 'sharpen', 'caption'].forEach(function (k2) { if (raw[k2] !== undefined) set[k2] = raw[k2]; });
-      return { source: source, camera: camera, settings: set };
+      return { source: source, camera: camera, settings: set, at: Array.isArray(raw.at) && raw.at.length === 4 ? raw.at.slice() : null };
     }
 
     var api = {
@@ -188,11 +476,14 @@
       show: function (gfx, isLocked) {
         pageGfx = JSON.parse(JSON.stringify(gfx || {})); locked = !!isLocked; filter = ''; fl.value = '';
         sel = (pageGfx.cameras || []).map(entryIn);
-        dom.layout.value = pageGfx.layout || 'auto'; dom.fit.value = pageGfx.fit || 'fit';
+        dom.layout.value = pageGfx.layout || 'auto'; lastLayout = dom.layout.value;
+        grid = Array.isArray(pageGfx.grid) && pageGfx.grid.length === 2 ? pageGfx.grid.slice() : GRID_DEFAULT.slice(); setGridInputs(); csel = -1; cdrag = null;
+        if (isCustom()) placeAll();
+        dom.fit.value = pageGfx.fit || 'fit';
         dom.interval.value = pageGfx.interval == null ? '' : pageGfx.interval;
         dom.captions.checked = pageGfx.captions !== false; dom.sharpen.checked = !!pageGfx.sharpen;
-        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
-        now = Date.now() / 1000; drawAll();
+        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.gc, dom.gr, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
+        now = Date.now() / 1000; showCanvasUi(); drawAll();
         o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); },
           function (e) { loaded = true; listed = []; dom.avail.textContent = ''; dom.avail.appendChild(el('p', { 'class': 'dim', text: 'Cannot list cameras: ' + e.message })); });
       },
@@ -202,6 +493,7 @@
         if (!sel.length) throw new Error('choose at least one camera for the camera page');
         g.cameras = sel.map(entryOf);
         g.layout = dom.layout.value;
+        if (isCustom()) g.grid = grid.slice(); else delete g.grid;
         function opt(k, v, dflt) { if (v === dflt && !(k in pageGfx)) delete g[k]; else g[k] = v; }
         opt('fit', dom.fit.value, 'fit');
         var iv = dom.interval.value.trim();

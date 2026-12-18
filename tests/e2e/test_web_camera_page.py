@@ -151,3 +151,140 @@ def test_camera_page_desktop(base):
 
 def test_camera_page_phone(base):
     run(base, PHONE, "camsphone")
+
+
+# ---- layout custom: drag and resize the camera boxes ---------------------------------------------------------------
+
+def box_rect(pg, name):
+    return pg.evaluate("""(n) => { const b = Array.from(document.querySelectorAll('#pe-camstage .pe-b')).find(x => x.getAttribute('aria-label').startsWith('camera ' + n + ','));
+        const r = b.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }""", name)
+
+
+def cell_centre(pg, c, r, w, h):
+    s = pg.evaluate("""() => { const r = document.querySelector('#pe-camstage .cam-stage').getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }""")
+    cols, rows = int(pg.input_value("[aria-label='camera grid columns']")), int(pg.input_value("[aria-label='camera grid rows']"))
+    return s["x"] + s["w"] * (c + w / 2) / cols, s["y"] + s["h"] * (r + h / 2) / rows
+
+
+def drag(pg, x0, y0, x1, y1):
+    pg.mouse.move(x0, y0)
+    pg.mouse.down()
+    steps = 12
+    for i in range(1, steps + 1):
+        pg.mouse.move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+    pg.mouse.up()
+
+
+def stored_at(pg, name):
+    import yaml as _y
+    doc = _y.safe_load(pg.evaluate("async () => await (await fetch('api/v1/config/export')).text()"))
+    g = doc["pages"][name]["graphics"]
+    return g, {(c["camera"] if isinstance(c, dict) else c): (c.get("at") if isinstance(c, dict) else None) for c in g["cameras"]}
+
+
+def run_custom(base, size, name):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx = br.new_context(viewport=size)
+            pg = ctx.new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.on("console", lambda m: m.type == "error" and "409" not in m.text and errors.append(m.text))
+            images = []
+            pg.on("response", lambda r: r.headers.get("content-type", "").startswith("image/") and "/fonts/" not in r.url
+                  and "logo" not in r.url and images.append(r.url))
+            pg.goto(base + "login")
+            pg.fill("#username", "admin"); pg.fill("#password", PW)
+            pg.keyboard.press("Enter")
+            pg.wait_for_url(lambda u: not u.endswith("/login"))
+            pg.goto(base + "displays#pages")
+            pg.click("#page-newcam")
+            pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+            pg.fill("#page-id", name)
+            for n in ("Driveway", "Porch", "Garage"):
+                pg.check(f"[aria-label='use camera {n}']")
+            assert pg.is_hidden("#pe-camstage")
+            pg.select_option("[aria-label='camera page layout']", "custom")
+            pg.wait_for_selector("#pe-camstage .pe-b")
+            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            assert pg.evaluate(UNLABELLED) == []
+            # the auto layout of three cameras (2 x 2 cells of 6 x 4) is where they start: nothing jumped
+            assert pg.input_value("[aria-label='camera grid columns']") == "12" and pg.input_value("[aria-label='camera grid rows']") == "8"
+            d0, p0, g0 = (box_rect(pg, n) for n in ("Driveway", "Porch", "Garage"))
+            assert abs(d0["w"] - p0["w"]) < 2 and abs(p0["x"] - (d0["x"] + d0["w"])) < 2 and abs(g0["y"] - (d0["y"] + d0["h"])) < 2
+            assert not pg.locator("#pe-camstage img, #pe-camstage canvas").count()
+            # the labelled boxes carry the status dot (no picture)
+            assert "Porch" in pg.inner_text("#pe-camstage") and pg.locator("#pe-camstage .cam-dot").count() == 3
+            shot(pg, f"camera-custom-start-{size['width']}")
+            # move Porch to the empty lower right (6, 4)
+            pg.locator("#pe-camstage").scroll_into_view_if_needed()
+            c = box_rect(pg, "Porch")
+            x1, y1 = cell_centre(pg, 6, 4, 6, 4)
+            pg.mouse.click(c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)     # select first (a touch screen needs it)
+            c = box_rect(pg, "Porch")
+            drag(pg, c["x"] + c["w"] / 2, c["y"] + c["h"] / 2, x1, y1)
+            assert "column 7, row 5, 6 by 4" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            # resize Driveway wider by two cells with its east handle
+            dr = box_rect(pg, "Driveway")
+            pg.mouse.click(dr["x"] + dr["w"] / 2, dr["y"] + dr["h"] / 2)
+            h = pg.locator("#pe-camstage .pe-b.sel .pe-h[data-z=e]").bounding_box()
+            cw = pg.evaluate("() => document.querySelector('#pe-camstage .cam-stage').getBoundingClientRect().width") / 12
+            drag(pg, h["x"] + h["width"] / 2, h["y"] + h["height"] / 2, h["x"] + h["width"] / 2 + 2 * cw, h["y"] + h["height"] / 2)
+            assert "6 by 4" not in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            assert "column 1, row 1, 8 by 4 cells" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            # keyboard: Garage one cell right, then one cell narrower with Shift
+            pg.focus("#pe-camstage .pe-b[aria-label^='camera Garage,']")
+            pg.keyboard.press("ArrowDown")                               # at the bottom already: refused, said
+            assert "edge of the grid" in pg.inner_text("#pe-camstatus")
+            pg.keyboard.press("Shift+ArrowLeft")
+            assert "column 1, row 5, 5 by 4 cells" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            shot(pg, f"camera-custom-edited-{size['width']}")
+            # the preview of the server draws labelled placeholders at the places
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Driveway')")
+            assert "[camera]" in pg.inner_text("#preview")
+            # a grid of 12 x 6 does not fit the lower row at row 5..8: the boxes are brought in
+            pg.fill("[aria-label='camera grid rows']", "6"); pg.keyboard.press("Tab")
+            assert pg.input_value("[aria-label='camera grid rows']") == "6"
+            assert all("row 5" not in (b or "") or "by 4" not in b for b in pg.eval_on_selector_all("#pe-camstage .pe-b", "e => e.map(x => x.getAttribute('aria-label'))"))
+            pg.fill("[aria-label='camera grid rows']", "8"); pg.keyboard.press("Tab")
+            # save and reload: the YAML has layout custom, the grid and every at
+            pg.click("#page-apply")
+            pg.wait_for_selector("#page-id:disabled")
+            g, ats = stored_at(pg, name)
+            assert g["layout"] == "custom" and g["grid"] == [12, 8]
+            assert set(ats) == {"cams/Driveway", "cams/Porch", "cams/Garage"} and all(len(a) == 4 for a in ats.values())
+            boxes = list(ats.values())
+            for i, a in enumerate(boxes):
+                for b in boxes[i + 1:]:
+                    assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+            assert ats["cams/Driveway"][2] == 8 and ats["cams/Porch"][:2] != [6, 0]
+            pg.click("#page-cancel")
+            pg.reload()
+            pg.goto(base + "displays#pages")
+            pg.click(f"#pages tr[data-id='{name}'] button:has-text('Edit')")
+            pg.wait_for_selector("#pe-camstage .pe-b")
+            assert pg.input_value("[aria-label='camera page layout']") == "custom"
+            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            assert box_rect(pg, "Driveway")["w"] > box_rect(pg, "Porch")["w"] * 1.2
+            # switching back to a preset: positions and grid are not written
+            shot(pg, f"camera-custom-reopened-{size['width']}")
+            pg.select_option("[aria-label='camera page layout']", "2x2")
+            assert pg.is_hidden("#pe-camstage")
+            pg.click("#page-apply")
+            pg.wait_for_selector("#page-id:disabled")
+            g, ats = stored_at(pg, name)
+            assert g["layout"] == "2x2" and "grid" not in g and all(a is None for a in ats.values())
+            assert [e for e in errors if "404" not in e] == [], errors
+            assert images == [], images
+            ctx.close()
+        finally:
+            br.close()
+
+
+def test_custom_layout_desktop(base):
+    run_custom(base, DESKTOP, "customdesk")
+
+
+def test_custom_layout_phone(base):
+    run_custom(base, PHONE, "customphone")

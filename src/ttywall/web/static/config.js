@@ -1620,7 +1620,7 @@
     var pgfx = null, pkind = 'boxes', camUi = null, camSay = null;
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
-        root: $('pe-camform'), el: el, visible: visible, api: api,
+        root: $('pe-camform'), stageHost: $('pe-camstage'), el: el, visible: visible, api: api,
         displays: function () { return layout.displays || []; },
         onChange: schedulePreview,
         say: function (t) { var s = $('pe-camstatus'); s.hidden = false; s.textContent = visible(t); if (camSay) clearTimeout(camSay); camSay = setTimeout(function () { s.textContent = ''; }, 8000); },
@@ -1635,7 +1635,7 @@
     }
     function setKind(k) {
       pkind = k; $('page-form').dataset.kind = k; $('page-kind').value = k;
-      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras';
+      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras'; if (k !== 'cameras') $('pe-camstage').hidden = true;
       if (k === 'cameras') {
         camForm().show(pgfx && pgfx.scene === 'cameras' ? pgfx : null, pageLocked);
       }

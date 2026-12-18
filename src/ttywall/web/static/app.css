@@ -410,3 +410,14 @@ th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--d
 .cam-cropset legend { font-size:.85rem; color:var(--dim); }
 input.cam-crop { width:4.5rem; min-width:0; }
 .cam-showrow { grid-column:1/-1; }
+/* layout custom: the camera boxes on a grid, drawn with the page editor's box look (.pe-b, .pe-h, .pe-ph) */
+.pe-camstage { flex:1; min-height:14rem; display:flex; align-items:flex-start; justify-content:center; padding:6px; box-sizing:border-box; overflow:hidden; }
+.pe-camstage[hidden] { display:none; }
+.cam-stage { background-color:#05080c; border:1px solid var(--line); box-sizing:content-box; flex:none;
+  background-image:linear-gradient(to right, rgba(86,212,221,.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(86,212,221,.16) 1px, transparent 1px);
+  background-size:calc(100% / var(--gc,12)) calc(100% / var(--gr,8)); }
+.cam-b { display:block; }
+.cam-b span { display:flex; align-items:center; gap:.3rem; }
+.pe-b.cam-b .cam-dot { position:static; flex:none; padding:0; width:.65rem; height:.65rem; border-width:2px; background:transparent; }
+.pe-b.cam-b .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
+.pe-b.cam-b .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
