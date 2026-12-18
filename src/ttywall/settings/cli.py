@@ -15,6 +15,8 @@ from typing import Any, Sequence
 
 import yaml
 
+from ttywall.core import yamlload
+
 from ttywall.config import ConfigError
 from ttywall.settings.refs import SourceInUse
 from ttywall.settings.db import StoreUnusable
@@ -56,7 +58,7 @@ def _load_value(text: str) -> Any:
         except OSError as e:
             raise ConfigError(f"cannot read {text[1:]!r}: {e.strerror}") from None
     try:
-        return yaml.safe_load(text)  # JSON is YAML
+        return yamlload.load(text)  # JSON is YAML
     except yaml.YAMLError:
         raise ConfigError("the value is not valid YAML/JSON") from None
 

@@ -19,6 +19,8 @@ import sqlite3
 from typing import Any, Collection, Mapping
 
 import yaml
+
+from ttywall.core import yamlload
 from aiohttp import web
 
 from ttywall.config import ConfigError
@@ -1022,7 +1024,7 @@ async def config_import(request: web.Request) -> web.Response:
     if not dry:
         guard_readonly(ctx)
     try:
-        data = yaml.safe_load(text)
+        data = yamlload.load(text)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" (line {mark.line + 1})" if mark else ""

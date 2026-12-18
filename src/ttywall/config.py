@@ -20,6 +20,8 @@ from typing import Any, Mapping
 import jsonschema
 import yaml
 
+from ttywall.core import yamlload
+
 from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, parse_dashboard
 from ttywall.core.keyboard import KeyBinding
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
@@ -383,7 +385,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras"]},
+                            "scene": {"enum": ["radar", "cameras", "clock"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -424,6 +426,27 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "sharpen": {"type": "boolean"},
                             "resolution": {"enum": ["auto", "full", "half"]},
                             "tolerance": {"type": "integer", "minimum": 0, "maximum": 32},
+                            # #164: scene clock (render/gfx/studioclock.py; the rules are in core/clockopts.py)
+                            "style": {"enum": ["studio", "analog"]},
+                            "face": {"enum": ["round", "square"]},
+                            "colour": {"enum": ["red", "amber", "green", "blue", "white"]},
+                            "color": {"enum": ["red", "amber", "green", "blue", "white"]},
+                            "seconds": {"anyOf": [{"enum": ["ring", "hand", "off"]}, {"const": False}]},
+                            "date": {"type": "boolean"},
+                            "tz": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "hour_format": {"enum": ["inherit", "24h", "12h"]},
+                            "digits": {"type": "string", "maxLength": 20},
+                            "seconds_ring": {"type": "string", "maxLength": 20},
+                            "hour_markers": {"type": "string", "maxLength": 20},
+                            "seconds_digits": {"anyOf": [{"type": "string", "maxLength": 20}, {"const": False}]},
+                            "unlit": {"type": "string", "maxLength": 20},
+                            "background": {"type": "string", "maxLength": 20},
+                            "ghost": {"type": "boolean"},
+                            "glow": {"type": "boolean"},
+                            "alerts": {"type": "boolean"},
+                            "zones": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
+                            "lamps": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
+                            "countdown": {"type": "object"},
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},
@@ -706,6 +729,16 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             except ValueError as e:
                 raise ConfigError(str(e)) from None
 
+    for name, page in pages.items():
+        g = page.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") == "clock":
+            from ttywall.core import clockopts
+
+            try:
+                clockopts.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")
+            except ValueError as e:
+                raise ConfigError(str(e)) from None
+
     from ttywall.core.pageoptions import clean_pages, plugin_types_of
 
     pages = clean_pages(pages, plugin_types_of(data.get("plugins", [])), data.get("plugin_dirs", ()))
@@ -865,7 +898,7 @@ def load_config(path: str | os.PathLike[str]) -> Config:
     except OSError as e:
         raise ConfigError(f"cannot read config {str(p)!r}: {e.strerror}") from None
     try:
-        data = yaml.safe_load(text)
+        data = yamlload.load(text)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""

@@ -11,6 +11,8 @@ from typing import Any, Mapping
 
 import yaml
 
+from ttywall.core import yamlload
+
 from ttywall.config import ConfigError, validate_dict
 
 DEFAULT_CONFIG = "/config/ttywall.yaml"
@@ -50,7 +52,7 @@ def read_bootstrap(path: str | os.PathLike[str] | None) -> dict[str, Any] | None
     except OSError as e:
         raise ConfigError(f"cannot read config {str(p)!r}: {e.strerror}") from None
     try:
-        data = yaml.safe_load(text)
+        data = yamlload.load(text)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
