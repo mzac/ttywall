@@ -384,3 +384,28 @@ th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--d
   .keytable td { border:0; padding:.2rem 0; }
   .keytable input.key { width:6rem; }
 }
+/* camera page form of the page editor (camerapage.js) */
+#page-form[data-kind=cameras] .pe-boxonly { display:none; }
+#pe-camform h4 { margin:.5rem 0 .2rem; font-size:.9rem; color:var(--cyan); }
+#pe-camform .pe-group { margin:.5rem 0; }
+.cam-avail { max-height:16rem; overflow-y:auto; }
+.cam-row { display:flex; align-items:center; gap:.5rem; padding:.2rem 0; min-height:2rem; }
+.cam-row .cam-meta { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem; }
+.cam-dot { flex:none; width:.7rem; height:.7rem; border-radius:50%; border:2px solid var(--dim); display:inline-block; }
+.cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
+.cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
+.cam-selected { list-style:none; margin:0; padding:0; }
+.cam-sel { border:1px solid var(--line); border-radius:4px; margin:.35rem 0; padding:.3rem .5rem; background:var(--panel); }
+.cam-sel.drag { opacity:.5; }
+.cam-head { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+.cam-head .cam-meta { flex:1; min-width:6rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem; }
+.cam-handle { cursor:grab; font-size:1.2rem; padding:0 .3rem; color:var(--dim); touch-action:none; }
+.cam-pos { color:var(--dim); min-width:1.2rem; }
+.cam-head button { min-width:2.4rem; }
+.cam-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(10rem,1fr)); gap:.5rem; margin:.4rem 0; }
+.cam-f { display:flex; flex-direction:column; gap:.15rem; font-size:.85rem; }
+.cam-f input, .cam-f select { min-width:0; width:100%; box-sizing:border-box; }
+.cam-cropset { grid-column:1/-1; display:flex; gap:.4rem; flex-wrap:wrap; border:1px solid var(--line); min-width:0; }
+.cam-cropset legend { font-size:.85rem; color:var(--dim); }
+input.cam-crop { width:4.5rem; min-width:0; }
+.cam-showrow { grid-column:1/-1; }

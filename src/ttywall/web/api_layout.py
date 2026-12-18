@@ -255,7 +255,7 @@ def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T
     profile = T.apply_profile(LINUX, theme)
     info = HeaderInfo(display_id=name, page_name=page_name, page_index=page_index, page_count=page_count,
                       now=float(int(ctx.store.clock())), timezone=ctx.config_getter().timezone, connected_since=None,
-                      rotating=rotating)
+                      rotating=rotating, camera_tiles=True)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
     if remap != T.IDENTITY:

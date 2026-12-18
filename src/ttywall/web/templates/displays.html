@@ -162,7 +162,7 @@
 <section id="tab-pages" data-tabpanel="pages" role="tabpanel" aria-labelledby="tabl-pages" hidden>
 <p class="dim">A page is a grid of boxes. Widgets draw into their box; Edit shows the server's own rendering of the page at any display size, Open shows it live in a new tab.</p>
 <table id="pages" class="cards"><thead><tr><th>Name</th><th>Grid</th><th>Boxes</th><th></th></tr></thead><tbody></tbody></table>
-<p><button type="button" id="page-new" class="cfg">New page</button></p>
+<p><button type="button" id="page-new" class="cfg">New page</button> <button type="button" id="page-newcam" class="cfg">New camera page</button></p>
 
 <section id="page-box" hidden>
 <h2 id="page-title">Page</h2>
@@ -176,7 +176,7 @@
 <div class="pe-fit" id="pe-fit"><div class="pe-stage" id="pe-stage">
 <pre id="preview" class="mirror" aria-label="preview of the page"></pre>
 <div class="pe-overlay" id="pe-overlay" role="group" aria-label="boxes on the page"></div></div></div>
-<div class="pe-tools">
+<div class="pe-tools pe-boxonly">
 <fieldset class="pe-group" id="pe-selgroup"><legend>Selected box</legend>
 <p class="actions"><label>Box <select id="pe-pick" aria-label="selected box" data-nodirty data-view></select></label>
 <button type="button" id="pe-deselect">Deselect</button> <span class="dim" id="pe-nosel">none: click a box</span></p>
@@ -201,7 +201,11 @@
 </div>
 <div class="pe-side">
 <p class="actions"><label>Name <input id="page-id" type="text" maxlength="40" size="20" aria-label="page name"></label>
-<label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label></p>
+<label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label>
+<label id="pe-kindrow">Kind <select id="page-kind" aria-label="page kind" data-nodirty><option value="boxes">boxes (text widgets)</option><option value="cameras">camera page (graphics displays)</option></select></label></p>
+<div id="pe-camform" hidden></div>
+<p class="dim" id="pe-camstatus" role="status" aria-live="polite" hidden></p>
+<div class="pe-boxonly">
 <h3>Boxes</h3>
 <p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. Boxes in the way are pushed aside (and float back up when there is room). Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc during a drag cancels it, otherwise Esc or a click on an empty spot deselects. Ctrl+Z undoes, Ctrl+Shift+Z redoes. On a touch screen tap a box to select it, then drag it or its handles. The tools are under the preview.</p>
 <fieldset class="pe-group pe-arr"><legend>Arrange</legend>
@@ -217,6 +221,7 @@
 <label>(rows) <input id="page-minrows" type="number" min="0" step="1" aria-label="minimum rows"></label></p>
 <table class="form" id="page-boxes"><thead><tr><th>Widget</th><th>x</th><th>y</th><th>width</th><th>height</th><th>Title</th><th>Options (JSON)</th><th></th></tr></thead><tbody></tbody></table>
 </details>
+</div>
 <p class="pe-save"><button type="button" id="page-apply" class="cfg" title="save and keep editing">Apply</button> <button type="submit" class="cfg" title="save and close">Save and close</button> <button type="button" id="page-cancel">Close</button></p>
 </div>
 </div>

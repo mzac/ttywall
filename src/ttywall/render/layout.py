@@ -152,6 +152,42 @@ def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name:
         box.text_ellipsis(max(0, (box.w - len(text)) // 2), i, text, box.w, W.C_GREY)
 
 
+def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], page_name: str) -> None:
+    """The web editor's preview of a camera page: one labelled frame per camera in the layout the scene uses
+    (``auto|1|2x2|3x3|1+3``), settings of the entry as a short line. NEVER a picture (docs/design/cameras.md)."""
+    from ttywall.core.camentry import parse_entry
+    from ttywall.render.gfx.cameras import tile_rects
+
+    entries = []
+    for raw in cams[:9]:
+        try:
+            entries.append(parse_entry(raw))
+        except ValueError:
+            continue
+    layout = str(graphics.get("layout", "auto"))
+    rects = tile_rects(layout, len(entries), 0, 0, area.w, area.h, gap=0)
+    for i, (x, y, w, h) in enumerate(rects):
+        if w < 3 or h < 3:
+            continue
+        c = entries[i] if i < len(entries) else None
+        inner = area.sub(x, y, w, h).box("single", f"{i + 1}" + (f" {c.label or c.camera.split('.', 1)[-1]}" if c else ""),
+                                         "" if c else "empty", W.C_CYAN if c else W.C_DIM)
+        if c is None:
+            continue
+        bits = [f"{c.source}/{c.camera.split('.', 1)[-1]}"]
+        if c.interval is not None:
+            bits.append(f"every {c.interval:g}s")
+        if c.rotate:
+            bits.append(f"rotate {c.rotate}")
+        if c.crop:
+            bits.append("crop")
+        if (c.fit or graphics.get("fit")) == "fill":
+            bits.append("fill")
+        for j, line in enumerate(("[camera]", " ".join(bits))):
+            if j < inner.h:
+                inner.text_ellipsis(max(0, (inner.w - len(line)) // 2), max(0, inner.h // 2 - 1) + j, line, inner.w, W.C_GREY)
+
+
 def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
                     scroll: Mapping[int, int], now: float) -> None:
     """The core ``value`` widget (#158, render/valuewidget.py): the border follows the problems of the items shown
@@ -389,6 +425,9 @@ def render_page(
         _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
         return grid
     cams = (raw.get("graphics") or {}).get("cameras") if (raw.get("graphics") or {}).get("scene") == "cameras" else None
+    if not page.boxes and cams and header_info.camera_tiles:
+        _draw_camera_tiles(area, cams, raw.get("graphics") or {}, page_name)
+        return grid
     if not page.boxes and cams:
         _draw_camera_text(store, area, cams, header_info.timezone, page_name)
         return grid

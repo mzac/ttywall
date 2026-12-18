@@ -25,4 +25,5 @@ class HeaderInfo:
     # keyboard layer (17.8): filled for a display whose keyboard is in use; all empty otherwise
     hints: tuple = ()  # ((key text, label, rank), ...) in display order; a higher rank is dropped first
     message: str = ""  # the answer to an action; replaces the hints for a few seconds
+    camera_tiles: bool = False  # web preview of a camera page: labelled placeholder tiles in the scene's layout, never a picture
     hold: str = ""  # "HOLD 4:12" or "PAUSED": rotation is held by the keyboard
