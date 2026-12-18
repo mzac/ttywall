@@ -32,7 +32,7 @@ def test_the_panel_is_narrow_and_the_scope_fills_the_rest(w, h, pw):
     assert panel_width(w) == pw and lay.panel == "right"
     assert lay.box == (w - pw, 0, pw, h)
     assert (lay.SW, lay.SH) == (w - pw, h)
-    assert lay.show_list == (h >= 720)
+    assert lay.show_list                                              # the narrow panel keeps its list under 720 px
 
 
 def test_a_small_picture_has_no_panel_and_the_scope_is_the_picture():
@@ -134,3 +134,26 @@ def test_map_functions_fill_a_rectangle():
     assert sq.size == rd.size == (400, 200)
     assert rd.getpixel((5, 5)) == 0 and rd.getpixel((395, 195)) == 0   # outside the circle
     assert sum(1 for v in sq.getdata() if v) > sum(1 for v in rd.getdata() if v)
+
+
+def test_the_list_and_the_map_credit_stay_with_a_key_bar_at_720p():
+    sc = scene(1280, 720, n=20, keybar=True)
+    assert sc.layout.show_list and sc.layout.box[3] == 720 - sc.bar_h
+    sc.map_drawn = True
+    sc._attribution = lambda: "Example credit"                        # noqa: E731
+    sc.render(T + 1)
+    p = sc._panel
+    assert max(p.crop((0, p.height - 20, p.width // 2, p.height)).tobytes()) > 0   # the credit at the foot
+    assert not plan_layout(1280, 360).show_list
+
+
+def test_without_a_panel_the_credit_is_on_the_scope_and_the_counts_box_is_only_text():
+    sc = RadarScene(600, 400, fmt=None, dither=False, sweep=False, map="vector", map_attribution="Example credit")
+    sc.set_home((52.31, 4.76))
+    sc.update(facts(5), T)
+    sc.set_alert(1, 0, False)
+    im = sc.render(T + 1)
+    assert sc.layout.box is None
+    assert max(im.crop((4, 400 - sc.m - round(18 * sc.k), 120, 400 - sc.m)).tobytes()) > 0
+    hud = sc._hud(T + 1)
+    assert hud.width < sc.cx - 20                                     # cropped to the counts: the N label stays visible

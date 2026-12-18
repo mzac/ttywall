@@ -334,8 +334,9 @@ arrow, `GND` on the ground; `ALT` in hundreds of metres in metric units), GS and
 left out, the scope shows it. Type is 14 px at 1080p (about 34 rows with the header) and 11 px at 720p. The selected flight
 is a bar in the highlight colour; an emergency flight is a red bar with white text, its TYPE column shows the squawk, and
 the row stays pinned to the top while the list scrolls. The foot of the panel says `N of M` and, with a map, the credit.
-With under 640 px of width there is no panel (counts as a small block over the scope); under 720 px of height the list is
-dropped and the header stays. The text mirror (`/view`, the web mirror) shows the same text version as before.
+The list stays down to 400 px of panel height (720p with a key bar, 800x480), below that only the header and the credit
+remain. With under 640 px of width there is no panel: the counts are a small block over the scope's top left corner and
+the map credit sits at its bottom left. The text mirror (`/view`, the web mirror) shows the same text version as before.
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
 everywhere until **Enter** takes radar control (the key bar shows `RADAR CONTROL`; Esc steps back, ending control last;

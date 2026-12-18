@@ -66,6 +66,7 @@ LEADS = (20, 38)
 FOLLOW_SLACK = 0.02    # a followed aircraft may drift this fraction of the range off the centre before the view moves
 TRAIL_SEL = (95, 200)  # the selected flight's history line: oldest .. newest, well above the others
 PANEL_MIN_W, PANEL_MIN_H, LIST_MIN_H = 420, 300, 720
+SQ_LIST_MIN_H = 400         # the narrow panel keeps its list down to this height (720p with a key bar, 800x480)
 
 
 @lru_cache(maxsize=4)
@@ -130,7 +131,7 @@ def plan_layout(w: int, h: int, bar_h: int = 0, scope: str = "square") -> Layout
     """``scope="square"``: the scope is a rectangle filling the picture left of a narrow panel (``panel_width``, full
     height; under 640 px of width there is no panel and the scope is the whole picture). ``"round"``: panel to the right if the width left of the scope square is at least 420 px, else below the scope if the
     height left is at least 300 px, else no panel and the scope centred (4:3 at 1024x768). Under 720 px of height
-    the scope is the page and the track list is dropped. ``bar_h``: a strip at the bottom of the picture for the key
+    (400 for the narrow panel) the track list is dropped. ``bar_h``: a strip at the bottom of the picture for the key
     bar, outside everything planned here."""
     h -= bar_h
     S = min(w, h)
@@ -138,7 +139,7 @@ def plan_layout(w: int, h: int, bar_h: int = 0, scope: str = "square") -> Layout
     if scope == "square":
         if w >= 640:
             pw = panel_width(w)
-            return Layout(S, m, "right", 0, (w - pw, 0, pw, h), h >= LIST_MIN_H, "square", w - pw, h)
+            return Layout(S, m, "right", 0, (w - pw, 0, pw, h), h >= SQ_LIST_MIN_H, "square", w - pw, h)
         return Layout(S, m, "none", 0, None, False, "square", w, h)
     if w - S >= PANEL_MIN_W:
         return Layout(S, m, "right", 0, (S, m, w - S - m, h - 2 * m), h >= LIST_MIN_H, "round", S, S)
@@ -600,9 +601,9 @@ class RadarScene:
             ds.line((rx - 7, ry, rx + 7, ry), fill=120)
             ds.line((rx, ry - 7, rx, ry + 7), fill=120)
         self.map_drawn = mp is not None
-        att = self._attribution() if mp is not None and not sq else None   # a square scope: the panel carries it
+        att = self._attribution() if mp is not None and not (sq and self.layout.box) else None   # else the panel
         if att:
-            xy = (self.m, S - self.m - round(18 * self.k))
+            xy = (self.m, SH - self.m - round(18 * self.k)) if sq else (self.m, S - self.m - round(18 * self.k))
             ds.text(xy, att, font=self.f_small, fill=100)
             bb = ds.textbbox(xy, att, font=self.f_small)
             self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
@@ -1362,7 +1363,8 @@ class RadarScene:
         if view:
             self._accent(p, (0, fl.size + 10), view, fs, AMBER)
             x = max(x, round(fs.getlength(view)) + 4)
-            p = p.crop((0, 0, min(p.width, x), p.height))   # only the text: the black box must not cut the rim
+        p = p.crop((0, 0, max(1, min(p.width, x)), p.height))   # only the text: the black box must not cut the rim
+        #                                                       or hide the edge labels of a square scope
         self._panel = p.point(self.canon) if self.canon else p
         return self._panel
 
@@ -1452,7 +1454,7 @@ class RadarScene:
                     alt = "-"
                 else:
                     alt = f"{round(max(0, ac.alt if self.units == 'aviation' else ac.alt * FT_M) / 100):03d}"
-                arrow = "\u2191" if ac.vs > 250 else "\u2193" if ac.vs < -250 else ""
+                arrow = "" if alt in ("GND", "-") else "\u2191" if ac.vs > 250 else "\u2193" if ac.vs < -250 else ""
                 third = (f"{ac.squawk:04d}" if ac.squawk in EMERGENCY_SQUAWKS else "EMRG") if ac.emergency \
                     else (sanitize(ac.type) or "-")
                 vals = (sanitize(ac.callsign), third, alt + arrow, fmt_speed(ac.gs, self.units),
@@ -1471,13 +1473,15 @@ class RadarScene:
             count = f"{npin + off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
             d.text((right, foot), count, font=fs, fill=cv(100), anchor="ra")
             room = right - x0 - fs.getlength(count) - fc.size
-            att = self._attribution() if self.map_drawn else None
-            if att == OSM_ATTRIBUTION and fc.getlength(att) > room:
-                att = "\u00a9 OSM contributors"
-            while att and fc.getlength(att) > room:
-                att = att[:-1]
-            if att:
-                d.text((x0, foot + 1), att, font=fc, fill=cv(100))
+        else:
+            room = right - x0
+        att = self._attribution() if self.map_drawn else None   # the map credit, with or without the list
+        if att == OSM_ATTRIBUTION and fc.getlength(att) > room:
+            att = "\u00a9 OSM contributors"
+        while att and fc.getlength(att) > room:
+            att = att[:-1]
+        if att:
+            d.text((x0, foot + 1), att, font=fc, fill=cv(100))
         self._panel = p.point(self.canon) if self.canon else p
 
     def _draw_panel(self, t: float, shown: list) -> None:
