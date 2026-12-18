@@ -23,6 +23,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "problems": ((32, 8), (100, 24)),
     "clock": ((16, 3), (30, 6)),
     "big": ((16, 3), (60, 12)),  # clock.big
+    "value": ((16, 5), (40, 12)),  # core big-number widget
     "summary": ((28, 6), (50, 10)),
     "alerts": ((32, 8), (80, 16)),
 }

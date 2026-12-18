@@ -146,6 +146,44 @@ def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name:
         box.text_ellipsis(max(0, (box.w - len(text)) // 2), i, text, box.w, W.C_GREY)
 
 
+def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
+                    scroll: Mapping[int, int], now: float) -> None:
+    """The core ``value`` widget (#158, render/valuewidget.py): the border follows the problems of the items shown
+    (and the stale or failed state of the sources read)."""
+    from ttywall.render import valuewidget as V
+
+    opts = box.options
+    specs = opts.get("values") if isinstance(opts.get("values"), list) else [opts]
+    top = str(opts.get("source") or "")
+    wanted: dict[str, set[str] | None] = {}  # source -> item keys read (None: whole source counts)
+    for sp in specs:
+        if not isinstance(sp, Mapping):
+            continue
+        sid = str(sp.get("source") or top)
+        if sp.get("item") is not None:
+            keys = wanted.setdefault(sid, set())
+            if keys is not None:
+                keys.add(str(sp["item"]))
+        else:
+            wanted.setdefault(sid, set())
+    probs = [p for p in store.problems() if p.source_id in wanted
+             and (p.synthetic or p.item_key in (wanted[p.source_id] or ()))]
+    bs = W.border_style(W.box_state(probs, store), phase)
+    title = box.title or ""
+    names = list(wanted)
+    label, label_fg = ("", W.C_DIM)
+    if len(names) == 1 and names[0] in store.source_ids():
+        label, label_fg = W.state_label(probs, store.view(names[0]))
+    inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    _mark(marks, canvas, inner, box, index, title or "value", names[0] if len(names) == 1 else "", scroll)
+    try:
+        V.draw_value(inner, store, opts, now)
+    except Exception:
+        log.exception("value widget failed")
+        inner.fill()
+        _draw_notice(inner, ["value: render error"], W.C_RED)
+
+
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
@@ -171,6 +209,10 @@ def _draw_box(
         except Exception:
             log.exception("problems widget failed")
             _draw_notice(inner, ["problems: render error"], W.C_RED)
+        return
+
+    if box.widget == "value":
+        _draw_value_box(store, canvas, box, phase, index, marks, scroll, now)
         return
 
     plugin_id, _, wname = box.widget.partition(".")

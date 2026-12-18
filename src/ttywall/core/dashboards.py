@@ -92,6 +92,15 @@ def _group_holds(store: Any, widget: str, sources: set[str]) -> bool:
     return any(getattr(f, "group", None) == group for s in sources for f in factories(s).values())
 
 
+def _value_sources(options: Any) -> set[str]:
+    """Sources a core ``value`` box reads (render/valuewidget.py)."""
+    if not isinstance(options, Mapping):
+        return set()
+    top = str(options.get("source") or "")
+    specs = options.get("values") if isinstance(options.get("values"), list) else [options]
+    return {str((s.get("source") if isinstance(s, Mapping) else None) or top) for s in specs}
+
+
 def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     """Pages (in order) that hold an unacknowledged crit: a ``problems`` box while any crit is open, or a box
     of a source that has one. Used for hold-on-problem."""
@@ -104,7 +113,8 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
         raw = config.pages.get(name) or {}
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
-            if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources):
+            if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
+                    or (w == "value" and _value_sources(b.get("options")) & sources):
                 out.append(name)
                 break
     return out

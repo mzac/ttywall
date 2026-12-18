@@ -28,6 +28,10 @@ def _registry(plugin_dirs: tuple[str, ...]) -> Any:
 
 
 def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]) -> Mapping[str, Any] | None:
+    if widget == "value":  # the core big-number widget (#158)
+        from ttywall.render.valuewidget import OPTIONS_SCHEMA
+
+        return OPTIONS_SCHEMA
     inst, _, wname = widget.partition(".")
     ptype = types.get(inst)
     if not ptype or not wname:
