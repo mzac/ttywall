@@ -221,10 +221,12 @@ class ClockScene:
                  seconds_digits: RGB | None = (255, 40, 30), unlit: RGB = (41, 6, 5), background: RGB = (0, 0, 0),
                  ghost: bool = False, glow: bool = True, alerts: bool = True, zones: Sequence[tuple[str, str]] = (),
                  lamps: Sequence[tuple] = (), countdown: tuple | None = None, hour_format: str = "24h",
-                 **_ignored: Any) -> None:
+                 tz_label: bool = True, ampm: RGB = (40, 240, 80), **_ignored: Any) -> None:
         self.size = (max(16, int(w)), max(16, int(h)))
         self.fmt = fmt
         self.style, self.face, self.seconds, self.date, self.tz = style, face, seconds, bool(date), tz
+        self.tz_label = bool(tz_label)
+        self.c_ampm = ampm
         self.c_digits, self.c_ring, self.c_mark = digits, seconds_ring, hour_markers
         self.c_sdig, self.c_unlit, self.c_bg = seconds_digits, unlit, background
         self.ghost, self.glow, self.alerts = bool(ghost), bool(glow), bool(alerts)
@@ -369,13 +371,19 @@ class ClockScene:
         want_sdig = self.seconds != "off" and self.c_sdig is not None and not tiny
         sdh = max(6, round(0.15 * R)) if want_sdig else 0
         date_h = round(0.07 * R) if self.date and not tiny else 0
+        tzl_h = round(0.055 * R) if self.tz_label and not tiny else 0
+        ampm_h = round(0.075 * R) if self.hour_format == "12h" and not tiny else 0
+        ampm_gap = 0.06 * R
         cd_h = round(0.08 * R) if self.countdown and not tiny else 0
         zones_inface = bool(self.zones) and not self.panels and not tiny
         zone_h = round(0.17 * R) if zones_inface else 0
         gap = 0.09 * R
         rows = [dh] + [x for x in (sdh, date_h, cd_h, zone_h) if x]
-        total = sum(rows) + gap * (len(rows) - 1)
+        total = sum(rows) + gap * (len(rows) - 1) + (tzl_h + 0.03 * R if tzl_h else 0) + (ampm_h + ampm_gap if ampm_h else 0)
         top = cy - total / 2 - (0.02 * R)
+        if ampm_h:     # AM / PM above the digits, the current one lit (12h only)
+            self._text_slot("ampm", (round(cx - 0.4 * R), round(top), round(0.8 * R), ampm_h), self._paint_ampm(ampm_h), "")
+            top += ampm_h + ampm_gap
         # main digits
         self.g_main = SegGlyphs(dh, self.glow)
         g = self.g_main
@@ -405,12 +413,13 @@ class ClockScene:
             for k in range(2):
                 self._seg_slot(f"s{k}", round(sx + k * (gs.cell_w + 0.12 * sdh)) - gs.pad, round(y) - gs.pad, gs.size[0], gs, colon=False,
                                colour=self.c_sdig)
-            ampm_w = round(0.3 * R)
-            self._text_slot("ampm", (round(sx + tw + 0.12 * sdh), round(y), ampm_w, sdh), self._paint_ampm(sdh), "")
             y += sdh + gap
         if date_h:
             self._text_slot("date", (round(cx - 0.62 * R), round(y), round(1.24 * R), date_h), self._paint_centred(date_h, self.c_digits, 0.62), "")
-            y += date_h + gap
+            y += date_h + (0.03 * R if tzl_h else gap)
+        if tzl_h:      # the time zone, its own line under the date (#164 follow-up)
+            self._text_slot("tzl", (round(cx - 0.62 * R), round(y), round(1.24 * R), tzl_h), self._paint_centred(tzl_h, self.c_digits, 0.5), "")
+            y += tzl_h + gap
         if cd_h:
             self._text_slot("cd", (round(cx - 0.62 * R), round(y), round(1.24 * R), cd_h), self._paint_countdown(cd_h), "")
             y += cd_h + gap
@@ -479,10 +488,18 @@ class ClockScene:
         return paint
 
     def _paint_ampm(self, hpx: int) -> Callable[[Image.Image, Any], None]:
+        """``AM / PM`` centred, the one ``key`` names in the AM/PM colour, the other and the slash a dim shade of it."""
         def paint(img: Image.Image, key: Any) -> None:
-            if key:
-                ImageDraw.Draw(img).text((0, img.size[1] // 2), key, font=font(max(8, round(hpx * 0.8)), True),
-                                         fill=self.c_sdig or self.c_digits, anchor="lm")
+            if not key:
+                return
+            d = ImageDraw.Draw(img)
+            f = font(max(8, round(hpx * 0.9)), True)
+            parts = [("AM", key == "AM"), (" / ", False), ("PM", key == "PM")]
+            widths = [d.textlength(t, font=f) for t, _ in parts]
+            x = (img.size[0] - sum(widths)) / 2
+            for (t, lit), wd in zip(parts, widths):
+                d.text((x, img.size[1] // 2), t, font=f, fill=self.c_ampm if lit else CO.scale(self.c_ampm, 0.22), anchor="lm")
+                x += wd
         return paint
 
     def _paint_countdown(self, hpx: int) -> Callable[[Image.Image, Any], None]:
@@ -656,7 +673,7 @@ class ClockScene:
         date_h = round(0.06 * R)
 
         def paint(img: Image.Image, key: Any) -> None:
-            hh, mm, ss, text, datestr, cdtxt = key
+            hh, mm, ss, text, datestr, cdtxt, ztxt = key
             dd = ImageDraw.Draw(img)
             ox_, oy_ = rect[0], rect[1]
             if text and R >= 60:
@@ -665,6 +682,10 @@ class ClockScene:
             if datestr and R >= 60:
                 fs = _fit(datestr, round(1.0 * R), date_h, True) or 6
                 dd.text((cx - ox_, cy + 0.50 * R - oy_), datestr, font=font(fs, True), fill=CO.scale(self.c_digits, 0.62), anchor="mm")
+            if ztxt and R >= 60:
+                fs = _fit(ztxt, round(1.0 * R), round(date_h * 0.85), True) or 6
+                zy = 0.58 if datestr else 0.50
+                dd.text((cx - ox_, cy + zy * R - oy_), ztxt, font=font(fs, True), fill=CO.scale(self.c_digits, 0.5), anchor="mm")
             if cdtxt and R >= 60:
                 fs = _fit(cdtxt, round(1.0 * R), date_h, True) or 6
                 dd.text((cx - ox_, cy - 0.34 * R - oy_), cdtxt, font=font(fs, True), fill=self.c_sdig or self.c_digits, anchor="mm")
@@ -747,9 +768,10 @@ class ClockScene:
             dt = CO.local(t, self.tz)
             hm, ss, ampm = CO.clock_texts(t, self.tz, self.hour_format)
             date = f"{dt.strftime('%a').upper()} {dt.day} {dt.strftime('%b').upper()} {dt.year}"
+            ztxt = CO.zone_text(dt) if self.tz_label else ""
             zs = [(lab, CO.clock_texts(t, ztz, self.hour_format)[0].strip().rjust(5)) for lab, ztz in self.zones]
-            self._sec_cache = (isec, (dt, hm, ss, ampm, date, zs))
-        dt, hm, ss, ampm, date, zs = self._sec_cache[1]
+            self._sec_cache = (isec, (dt, hm, ss, ampm, date, ztxt, zs))
+        dt, hm, ss, ampm, date, ztxt, zs = self._sec_cache[1]
         s, frac = dt.second, t - math.floor(t)
         self._ticks(s, frac)
         if self.style == "studio":
@@ -759,9 +781,12 @@ class ClockScene:
             if "s0" in self.slots:
                 self._set("s0", ss[0])
                 self._set("s1", ss[1])
+            if "ampm" in self.slots:
                 self._set("ampm", ampm)
             if "date" in self.slots:
                 self._set("date", date)
+            if "tzl" in self.slots:
+                self._set("tzl", ztxt)
             if "cd" in self.slots and self.countdown:
                 label, left = CO.countdown_remaining(self.countdown, t, self.tz)
                 self._set("cd", (label, CO.fmt_countdown(left)))
@@ -773,7 +798,7 @@ class ClockScene:
                 cd = f"{label} {CO.fmt_countdown(left)}"
             text = hm.strip() + (f" {ampm}" if ampm else "")
             ssq = round((s + frac) * 10) / 10 if self.seconds != "off" else 0
-            self._set("analog", (ah, dt.minute, ssq, text, date if self.date else "", cd))
+            self._set("analog", (ah, dt.minute, ssq, text, date if self.date else "", cd, ztxt))
         if self.seconds == "hand" and "hand" in self.slots:
             self._set("hand", round((s + frac) * 12))
         for i, z in enumerate(zs):

@@ -9,7 +9,8 @@
     cyan: [40, 220, 255], blue: [50, 120, 255], magenta: [255, 60, 220], white: [245, 245, 235], black: [0, 0, 0], grey: [110, 110, 110] };
   var PRESETS = ['red', 'amber', 'green', 'blue', 'white'];
   var PARTS = [['digits', 'Digits'], ['seconds_ring', 'Seconds ring'], ['hour_markers', 'Hour markers'],
-    ['seconds_digits', 'Seconds digits'], ['unlit', 'Unlit ticks'], ['background', 'Background']];
+    ['seconds_digits', 'Seconds digits'], ['unlit', 'Unlit ticks'], ['background', 'Background'], ['ampm', 'AM / PM']];
+  var AMPM_ACCENT = { red: 'green', amber: 'green', green: 'amber', blue: 'green', white: 'green' };  // clockopts.AMPM_ACCENT
 
   function hex(c) { return '#' + c.map(function (v) { return ('0' + Math.round(v).toString(16)).slice(-2); }).join(''); }
   function rgb(v) {
@@ -40,7 +41,8 @@
     }
     function presetColours() {
       var base = NAMED[dom.colour.value] || NAMED.red;
-      var p = { digits: base, seconds_ring: base, hour_markers: base, seconds_digits: base, unlit: scale(base, 0.16), background: [0, 0, 0] };
+      var p = { digits: base, seconds_ring: base, hour_markers: base, seconds_digits: base, unlit: scale(base, 0.16), background: [0, 0, 0],
+        ampm: NAMED[AMPM_ACCENT[dom.colour.value] || 'green'] };
       var ring = dom.parts.seconds_ring;
       if (ring.own.checked && !dom.parts.unlit.own.checked) p.unlit = scale(rgb(ring.pick.value) || base, 0.16);  // the dim tick follows the ring
       return p;
@@ -71,16 +73,22 @@
       dom.tz = el('input', { type: 'text', size: 18, maxlength: 64, 'aria-label': 'time zone', placeholder: 'as in General', 'data-nodirty': true });
       dom.tz.addEventListener('change', changed);
       look.appendChild(el('p', { 'class': 'actions' }, [style.row, face.row, secs.row, hf.row, el('label', {}, ['Time zone ', dom.tz])]));
-      var sw = [check('seconds digits', 'show the seconds digits'), check('date', 'show the date'),
+      var sw = [check('seconds digits', 'show the seconds digits'), check('date', 'show the date'), check('time zone under the date (EST UTC-5)', 'time zone'),
         check('unlit segments faintly visible', 'ghost segments'), check('glow', 'glow'), check('alert border', 'alert border')];
-      dom.sdig = sw[0].input; dom.date = sw[1].input; dom.ghost = sw[2].input; dom.glow = sw[3].input; dom.alerts = sw[4].input;
+      dom.sdig = sw[0].input; dom.date = sw[1].input; dom.tzl = sw[2].input; dom.ghost = sw[3].input; dom.glow = sw[4].input; dom.alerts = sw[5].input;
       look.appendChild(el('p', { 'class': 'actions' }, sw.map(function (x) { return x.row; })));
       root.appendChild(look);
 
       var cols = el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Colours' })]);
       var pre = sel('Preset', PRESETS.map(function (p) { return [p, p]; }), 'colour preset');
       dom.colour = pre.input;
-      cols.appendChild(el('p', { 'class': 'actions' }, [pre.row, el('span', { 'class': 'dim', text: 'sets every part; pick a colour to give one part its own (untick to follow the preset again)' })]));
+      // a preset sets every part: choosing one drops the parts' own colours (a picker touched earlier kept them, and the
+      // preset then seemed to do nothing)
+      dom.colour.addEventListener('change', function () {
+        PARTS.forEach(function (k) { dom.parts[k[0]].own.checked = false; });
+        changed();
+      });
+      cols.appendChild(el('p', { 'class': 'actions' }, [pre.row, el('span', { 'class': 'dim', text: 'sets every part (and clears their own colours); then pick a colour to give one part its own' })]));
       var grid = el('div', { 'class': 'clk-colours' });
       dom.parts = {};
       PARTS.forEach(function (k) {
@@ -125,7 +133,7 @@
         dom.colour.value = PRESETS.indexOf(base) >= 0 ? base : 'red';
         var sd = g.seconds_digits;
         dom.sdig.checked = !(sd === false || (typeof sd === 'string' && sd.trim().toLowerCase() === 'off'));
-        dom.date.checked = g.date !== false; dom.ghost.checked = !!g.ghost; dom.glow.checked = g.glow !== false; dom.alerts.checked = g.alerts !== false;
+        dom.date.checked = g.date !== false; dom.tzl.checked = g.tz_label !== false; dom.ghost.checked = !!g.ghost; dom.glow.checked = g.glow !== false; dom.alerts.checked = g.alerts !== false;
         PARTS.forEach(function (k) {
           var part = dom.parts[k[0]], v = g[k[0]], c = rgb(v);
           part.orig = c ? v : null; part.own.checked = !!c;
@@ -137,7 +145,7 @@
         if (g.countdown) kept.push('a countdown');
         dom.kept.textContent = (kept.length ? 'This page also has ' + kept.join(', ') + ' (kept as they are). ' : '') +
           'Zones, lamps and a countdown are set in the YAML (Settings > Backup and import/export, or the API): docs/display-device.md.';
-        [dom.style, dom.face, dom.seconds, dom.hf, dom.tz, dom.colour, dom.sdig, dom.date, dom.ghost, dom.glow, dom.alerts].forEach(function (n) { n.disabled = locked; });
+        [dom.style, dom.face, dom.seconds, dom.hf, dom.tz, dom.colour, dom.sdig, dom.date, dom.tzl, dom.ghost, dom.glow, dom.alerts].forEach(function (n) { n.disabled = locked; });
         syncPickers();
         schedulePicture();
       },
@@ -151,7 +159,7 @@
         var tz = dom.tz.value.trim();
         if (tz) out.tz = tz; else delete out.tz;
         delete out.color; opt('colour', dom.colour.value, 'red');
-        opt('date', dom.date.checked, true); opt('ghost', dom.ghost.checked, false); opt('glow', dom.glow.checked, true); opt('alerts', dom.alerts.checked, true);
+        opt('date', dom.date.checked, true); opt('tz_label', dom.tzl.checked, true); opt('ghost', dom.ghost.checked, false); opt('glow', dom.glow.checked, true); opt('alerts', dom.alerts.checked, true);
         PARTS.forEach(function (k) {
           var part = dom.parts[k[0]];
           if (part.own.checked && !(k[0] === 'seconds_digits' && !dom.sdig.checked)) {

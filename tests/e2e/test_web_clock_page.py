@@ -78,6 +78,14 @@ def run(base, size, name):
             pg.select_option("[aria-label='colour preset']", "blue")
             assert pg.input_value("[aria-label='digits colour']") == "#3278ff"
             assert not pg.is_checked("[aria-label='own colour for seconds ring']")
+            # a preset sets every part, even one whose picker was touched before
+            pg.fill("[aria-label='digits colour']", "#123456")
+            assert pg.is_checked("[aria-label='own colour for digits']")
+            pg.select_option("[aria-label='colour preset']", "green")
+            assert not pg.is_checked("[aria-label='own colour for digits']")
+            assert pg.input_value("[aria-label='digits colour']") != "#123456"
+            pg.select_option("[aria-label='colour preset']", "blue")
+            assert pg.input_value("[aria-label='digits colour']") == "#3278ff"
             pg.fill("[aria-label='seconds ring colour']", "#ff2010")          # picking a colour ticks "own"
             assert pg.is_checked("[aria-label='own colour for seconds ring']")
             assert pg.input_value("[aria-label='unlit ticks colour']") == "#290503"   # the dim tick follows the ring

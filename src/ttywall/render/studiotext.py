@@ -39,6 +39,8 @@ def draw_clock_text(store: Any, area: Canvas, graphics: Mapping[str, Any], defau
         extras.append(("bar", int(ss)))
     if o["date"]:
         extras.append(("date", f"{dt.strftime('%a')} {dt.day} {dt.strftime('%b')} {dt.year}"))
+    if o["tz_label"]:
+        extras.append(("date", CO.zone_text(dt)))
     if o["countdown"]:
         label, left = CO.countdown_remaining(o["countdown"], now, o["tz"])
         extras.append(("cd", f"{label} {CO.fmt_countdown(left)}"))

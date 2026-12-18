@@ -361,3 +361,18 @@ def test_message_banner_on_the_clock():
     assert sc.render(t) is with_banner  # nothing changed: the same picture
     sc.set_banner(())
     assert sc.render(t).getpixel((40, 20)) == plain.getpixel((40, 20))
+
+
+def test_zone_text_is_short_with_the_offset():
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    from ttywall.core import clockopts as CO
+
+    t = _dt.datetime(2026, 12, 18, 12, 0, tzinfo=_dt.timezone.utc)
+    z = lambda n: CO.zone_text(t.astimezone(ZoneInfo(n)))  # noqa: E731
+    assert z("America/Toronto") == "EST UTC-5"
+    assert z("Asia/Kolkata") == "IST UTC+5:30"
+    assert z("Asia/Dubai") == "UTC+4"          # tzdata has no letters for it
+    assert z("UTC") == "UTC"
+    assert CO.normalise({})["tz_label"] is True and CO.normalise({"tz_label": False})["tz_label"] is False

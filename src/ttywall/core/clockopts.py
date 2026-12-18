@@ -19,7 +19,9 @@ PRESETS = ("red", "amber", "green", "blue", "white")
 STYLES = ("studio", "analog")
 FACES = ("round", "square")
 SECONDS = ("ring", "hand", "off")
-COLOUR_KEYS = ("digits", "seconds_ring", "hour_markers", "seconds_digits", "unlit", "background")
+COLOUR_KEYS = ("digits", "seconds_ring", "hour_markers", "seconds_digits", "unlit", "background", "ampm")
+# the AM / PM indicator stands out from the rest: green, or amber when the preset itself is green
+AMPM_ACCENT = {"red": "green", "amber": "green", "green": "amber", "blue": "green", "white": "green"}
 MAX_ZONES = 4
 MAX_LAMPS = 4
 HOUR_FORMATS = ("inherit", "24h", "12h")
@@ -49,7 +51,7 @@ def preset(name: str) -> dict[str, RGB]:
     """The colours a preset sets at once: lit parts in the colour, unlit ticks a dim shade of it, black background."""
     c = NAMED[name]
     return {"digits": c, "seconds_ring": c, "hour_markers": c, "seconds_digits": c, "unlit": scale(c, 0.16),
-            "background": (0, 0, 0)}
+            "background": (0, 0, 0), "ampm": NAMED[AMPM_ACCENT[name]]}
 
 
 def _tz(name: Any, where: str) -> str:
@@ -166,14 +168,28 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
         raise ValueError(f"{where}.hour_format: one of {', '.join(HOUR_FORMATS)}")
     return {
         "style": style, "face": face, "seconds": seconds, "date": bool(g.get("date", True)), "tz": tz,
+        "tz_label": bool(g.get("tz_label", True)),
         "digits": cols["digits"], "seconds_ring": cols["seconds_ring"], "hour_markers": cols["hour_markers"],
         "seconds_digits": cols["seconds_digits"], "unlit": cols["unlit"], "background": cols["background"],
+        "ampm": cols["ampm"],
         "ghost": bool(g.get("ghost", False)), "glow": bool(g.get("glow", True)), "alerts": bool(g.get("alerts", True)),
         "zones": tuple(zs),
         "lamps": tuple((lp["label"], lp["source"], lp["fact"], lp["item"], lp["on"], lp["colour"]) for lp in ls),
         "countdown": None if cd is None else (cd["label"], cd["to"], cd["at"]),
         "hour_format": hf,
     }
+
+
+def zone_text(dt: datetime) -> str:
+    """The zone in short: ``EST UTC-5``, ``CEST UTC+2``, ``IST UTC+5:30``; just ``UTC+3`` when the zone has no letters
+    for it (tzdata writes ``+03``), and ``UTC`` for UTC itself."""
+    off = dt.utcoffset()
+    mins = round(off.total_seconds() / 60) if off is not None else 0
+    sign = "-" if mins < 0 else "+"
+    h, m = divmod(abs(mins), 60)
+    utc = "UTC" if mins == 0 else f"UTC{sign}{h}" + (f":{m:02d}" if m else "")
+    abbr = (dt.tzname() or "").strip()
+    return f"{abbr} {utc}" if abbr.isalpha() and abbr != "UTC" else utc
 
 
 def local(t: float, tz: str) -> datetime:

@@ -196,11 +196,13 @@ Generic broadcast look; nothing in it is a vendor's. Options (all optional; the 
 | `style` | `studio` (default), `analog` | Digits, or a dial with hour and minute hands and a sweeping second hand (small digital time under the centre) |
 | `face` | `round` (default), `square` | The ring and the hour markers on a circle, or on a rounded square |
 | `colour` | `red` (default), `amber`, `green`, `blue`, `white` | Preset: sets every colour below at once |
-| `digits`, `seconds_ring`, `hour_markers`, `seconds_digits`, `unlit`, `background` | a name (`red amber orange yellow green cyan blue magenta white grey black`) or `#rrggbb` / `#rgb` | Override one part of the preset. `unlit` is the dim tick that is not lit yet (it follows `seconds_ring` when only that is set); `seconds_digits: off` hides them |
+| `digits`, `seconds_ring`, `hour_markers`, `seconds_digits`, `unlit`, `background`, `ampm` | a name (`red amber orange yellow green cyan blue magenta white grey black`) or `#rrggbb` / `#rgb` | Override one part of the preset. `unlit` is the dim tick that is not lit yet (it follows `seconds_ring` when only that is set); `seconds_digits: off` hides them |
 | `seconds` | `ring` (default), `hand`, `off` | Ticks fill clockwise; `hand`: all ticks dark and a bright mark glides round the ring; `off`: no seconds at all |
 | `ghost` | `true`, `false` (default) | Show the unlit segments faintly, like a real LED display |
 | `glow` | `true` (default), `false` | The soft glow of lit parts |
 | `date` | `true` (default), `false` | The date under the seconds |
+| `tz_label` | `true` (default), `false` | The time zone on its own line under the date, short: `EST UTC-5`, `CEST UTC+2`, `UTC+3` when the zone has no letters |
+| `ampm` | colour (default green; amber with the green preset) | The `AM / PM` indicator above the digits when `hour_format` is `12h`: the current one lit, the other dim |
 | `tz`, `hour_format` | an IANA zone; `inherit` (default, follows `general.time_format`), `24h`, `12h` | |
 | `zones` | up to 4 `{label, tz}` | Small clocks: in a column at the right on a wide screen (16:9 and wider), in a row inside the face otherwise |
 | `lamps` | up to 4 `{label, source, fact` or `item, on, colour}` | Lit when the fact of the source equals `on` (default `true`; `on`, `yes`, `open` count as true), or when the item has severity `on` or worse (default `warn`). Left of the face on a wide screen, in a strip below it otherwise. A lamp whose source is stale or missing is shown unknown (dim). Read-only: it only reads |
