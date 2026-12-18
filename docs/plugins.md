@@ -306,6 +306,26 @@ class SummaryWidget:
 Page configuration names it `<instance id>.<widget name>`; `problems` (without a prefix) is the shared problem
 list of all sources. Many plugins also offer their own `problems` widget for their source.
 
+**`value`** (core, no source prefix, issue #158) shows a number from any source in big digits readable from across
+the room. Options (checked like every widget option; `render/valuewidget.py` `OPTIONS_SCHEMA`):
+
+| Option | |
+|---|---|
+| `source` | Source instance id (the default for `values`). |
+| `fact` / `item` | What to read: a fact key, or an item key (the number is the first number in the item's `detail`, else its `value` label; an item without one shows its detail text; the colour is the item's severity). One of them, or `values`, is required. |
+| `label` | Name above the number (overrides the item title; else the key). |
+| `unit` | Beside the digits (below when they leave no room). |
+| `digits`, `format` | Decimals (0-6; default up to two, trailing zeros dropped); `format: compact` writes 1234 as `1.2` with `k` (M, G, T) put in front of the unit. |
+| `min`, `max` | Both set: a bar under the number. |
+| `thresholds` | `{warn, crit, direction: above\|below}`: green, amber, red; without them the number is white. |
+| `size` | `auto` (the biggest digits that fit, filled blocks, `max_scale` caps them) or `small` (text only). |
+| `trend` | `true`: an arrow from what ttywall saw in the last ten minutes (the state store keeps no history; it shows after about a minute on screen). |
+| `values` | A list (at most 24) of `{source, fact\|item, label, unit, digits, format, thresholds, trend}`: tiles in a grid that share one digit size. |
+
+Missing data (unknown source, item or fact) shows `--` dim; a value of a stale or failed source is dim. A box too small
+for digits (under 3 rows, or too narrow) shows `label  value unit` in bold. The box border follows the problems of the
+items shown. Example in `examples/config.example.yaml`.
+
 | Rule | |
 |---|---|
 | Size | Render sensibly from **40x8** cells up to 240x67. Drop low-priority columns when narrow (`Column(title, min_width, priority, align, max_width)` is exported for that), show "+N more" when rows do not fit. Never write outside the canvas (it clips) and never assume a size. |

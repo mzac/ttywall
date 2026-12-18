@@ -62,3 +62,27 @@ pages:
     boxes:
       - {widget: k8s.nodes, at: [0, 0, 12, 6]}
       - {widget: problems, at: [0, 6, 12, 6]}
+  numbers:                       # the core "value" widget: big numbers from any source (docs/plugins.md section 10)
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - widget: value            # one number, as big as the box allows; the colour follows the thresholds
+        at: [0, 0, 6, 12]
+        title: FREEZER
+        options:
+          source: ha
+          fact: "entity/sensor.freezer_temperature/value"   # a fact of the source (or item: <item key>)
+          label: Freezer
+          unit: C
+          digits: 1
+          min: -30
+          max: 0
+          thresholds: {warn: -15, crit: -10, direction: above}
+          trend: true
+      - widget: value            # several numbers in a grid, sharing one digit size
+        at: [6, 0, 6, 12]
+        options:
+          source: ha
+          values:
+            - {fact: "entity/sensor.office_temperature/value", label: Office, unit: C, digits: 1}
+            - {fact: "entity/sensor.grid_power/value", label: Grid, unit: W, format: compact}
+            - {item: "sensor.battery", label: Battery, unit: "%", thresholds: {warn: 30, crit: 15, direction: below}}
