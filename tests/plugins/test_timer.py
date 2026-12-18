@@ -1,0 +1,139 @@
+"""timer source: snapshot, items, widgets (goldens), schema, run loop, no secrets/IO."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import jsonschema
+import pytest
+
+from tests.plugins.harness import Harness, T0, check_golden, view_of
+from ttywall.core import timers as T
+from ttywall.core.state import SourceState, SourceStatus, SourceView
+from ttywall.plugins import timer as P
+from ttywall.plugins.base import load_registry, validate_options
+
+TIMERS = [
+    {"id": "tea", "label": "Tea", "kind": "timer", "duration": "5m", "finish_item": "warn"},
+    {"id": "pasta", "label": "Pasta", "kind": "timer", "duration": "12m", "role": "ok"},
+    {"id": "launch", "label": "Maintenance window ends", "kind": "countdown", "target": "2027-01-15 08:00",
+     "start": "2027-01-15 06:00", "role": "warn"},
+    {"id": "watch", "label": "Stopwatch", "kind": "stopwatch"},
+]
+
+
+@pytest.fixture
+def eng():
+    e = T.TimerEngine(lambda: e_clock[0])
+    e_clock = [T0]
+    e.t = e_clock
+    T.install(e)
+    e.configure("t1", T.parse_defs("t1", {"timers": TIMERS}))
+    yield e
+    T.install(None)
+    P.set_store(None)
+
+
+def snap(e):
+    return P.build_snapshot("t1", e, e.t[0])
+
+
+def test_registered_and_schema():
+    assert "timer" in load_registry().names()
+    validate_options(P.TimerPlugin, {"id": "t1", "type": "timer", "timers": TIMERS})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(P.TimerPlugin, {"id": "t1", "type": "timer", "timers": [{"id": "x", "bogus": 1}]})
+    for bad in ({"id": "a", "kind": "timer"}, {"id": "a", "kind": "countdown", "target": "soon"},
+                {"id": "a", "kind": "timer", "duration": "5m", "role": "pink"}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(P.TimerPlugin, {"id": "t1", "type": "timer", "timers": [bad]})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(P.TimerPlugin, {"id": "t1", "type": "timer", "timers": [TIMERS[0], TIMERS[0]]})
+
+
+def test_snapshot_items_and_ticking(eng):
+    eng.t[0] = T0 - 7000
+    eng.tick()
+    s = snap(eng)
+    assert s.facts["count"] == 4 and s.facts["running"] == 1 and s.facts["tick"] != 0   # the countdown runs
+    assert list(s.items) == []
+    eng.command("t1/tea", "start")
+    eng.t[0] += 301
+    eng.tick()
+    s = snap(eng)
+    assert [(i.key, i.severity.label) for i in s.items] == [("tea/finished", "warn")]
+    assert s.facts["finished"] == 1
+
+
+def test_idle_source_does_not_tick():
+    e = T.TimerEngine(lambda: T0)
+    e.configure("t1", T.parse_defs("t1", {"timers": [TIMERS[0]]}))
+    assert P.build_snapshot("t1", e).facts["tick"] == 0
+
+
+def test_ha_rows_shown_with_from(eng):
+    class Store:
+        def source_ids(self):
+            return ["ha"]
+
+        def fact(self, sid, key, default=None):
+            return [{"id": "timer.oven", "key": "timer.oven", "label": "Oven", "kind": "timer", "state": "running",
+                     "end": T0 + 600, "duration": 1200, "role": "accent", "seconds": True, "ha": True}] \
+                if (sid, key) == ("ha", "timers") else default
+
+    P.set_store(Store())
+    assert P.build_snapshot("t1", eng, T0).facts["tick"] != 0
+    v = view_of(snap(eng), T0)
+    rows = P.rows_for(v, {"from": ["ha"], "own": False})
+    assert [r["label"] for r in rows] == ["Oven"] and rows[0]["_v"]["digits"] == "10:00"
+    assert len(P.rows_for(v, {"from": ["ha"]})) == 5
+    assert [r["id"] for r in P.rows_for(v, {"timers": ["tea"]})] == ["tea"]
+
+
+def make_view(eng, **commands):
+    eng.t[0] = datetime(2027, 1, 15, 6, 30, tzinfo=timezone.utc).timestamp()
+    eng.tick()
+    eng.command("t1/tea", "start")
+    eng.command("t1/pasta", "start")
+    eng.command("t1/pasta", "pause")
+    eng.command("t1/watch", "start")
+    eng.t[0] += 125
+    return view_of(snap(eng), eng.t[0])
+
+
+@pytest.mark.parametrize("name,widget", [("big", P.BigWidget), ("list", P.ListWidget), ("tile", P.TileWidget)])
+def test_widget_goldens(eng, name, widget):
+    v = make_view(eng)
+    check_golden(f"timer_{name}", widget({}), v)
+
+
+def test_big_finished_and_empty(eng):
+    v = make_view(eng)
+    eng.t[0] += 400
+    eng.tick()
+    v2 = view_of(snap(eng), eng.t[0])
+    check_golden("timer_big_finished", P.BigWidget({"timers": ["tea"], "label": "Tea is ready"}), v2)
+    check_golden("timer_list_empty", P.ListWidget({"timers": ["nope"]}), v2)
+
+
+def test_widget_options_schema_is_valid():
+    for w in (P.BigWidget, P.ListWidget, P.TileWidget):
+        jsonschema.Draft202012Validator.check_schema(w.options_schema)
+
+
+async def test_run_loop_publishes_and_wakes():
+    e = T.TimerEngine()
+    T.install(e)
+    h = Harness(P.TimerPlugin(), {"timers": [TIMERS[0]]}, interval=60)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert h.last.facts["running"] == 0
+        n = len(h.snaps)
+        e.command("t1/tea", "start")                       # a command wakes the loop at once (no 1 s wait)
+        await h.until(lambda: len(h.snaps) > n, timeout=0.5)
+        assert h.last.facts["running"] == 1 and h.last.facts["tick"] != 0
+    finally:
+        await h.stop()
+        T.install(None)
+    assert e.sources() == []                                # forgotten when the source stops

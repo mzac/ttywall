@@ -225,6 +225,7 @@ class Store:
         self._display: dict[str, dict[str, Any]] = {}
         # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
         self._prov: dict[str, dict[str, dict[str, Any]]] = {}
+        self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
         self._event = asyncio.Event()
@@ -319,6 +320,10 @@ class Store:
         if known or acks:
             self._bump()
         return known
+
+    def fact(self, source_id: str, key: str, default: Any = None) -> Any:
+        """One fact of a source without copying them all (cheap enough to call every second)."""
+        return self._facts.get(source_id, {}).get(key, default)
 
     def widget_factories(self, source_id: str) -> Mapping[str, Callable[..., Any]]:
         return self._widgets.get(source_id, {})
@@ -757,6 +762,11 @@ class Store:
         self._stamp(display_id, prop, by, at)
         self._dirty_save()
 
+    def save_timers(self, state: dict[str, Any]) -> None:
+        """Persist the timer engine's state (end times, quick timers) with the rest of the runtime state."""
+        self.timers_state = state
+        self._dirty_save()
+
     def display_prov(self, display_id: str) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._prov.get(display_id, {}).items()}
 
@@ -791,6 +801,7 @@ class Store:
             "displays": self._display,
             "provenance": self._prov,
             "messages": self.messages.to_doc(),
+            "timers": self.timers_state,
         }
         if self._runtime is not None:
             self._runtime.runtime_write(data)
@@ -824,6 +835,8 @@ class Store:
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode")
                 }
             self.messages.load(data.get("messages"))
+            if isinstance(data.get("timers"), dict):
+                self.timers_state = data["timers"]
             for did, props in (data.get("provenance") or {}).items():
                 self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}
                                         for k, v in props.items()}
