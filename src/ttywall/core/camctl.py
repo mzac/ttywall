@@ -55,15 +55,21 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
     sources = set(store.source_ids())
     found: list[tuple[str, str, str]] = []                   # (name, source, camera)
     seen: set[tuple[str, str]] = set()
+    cams: dict[str, dict[str, str]] = {}                     # one scan of each source's facts
+
+    def known_cameras(source: str) -> dict[str, str]:
+        if source not in cams:
+            cams[source] = dict(_source_cameras(store, source))
+        return cams[source]
 
     def add(source: str, camera: str, label: str) -> None:
         if source in sources and (source, camera) not in seen:
             seen.add((source, camera))
-            known = dict(_source_cameras(store, source))
+            known = known_cameras(source)
             name = label or known.get(camera) or camera.split(".", 1)[-1]
             found.append((name, source, camera))
 
-    for page in config.page_names_for(display):
+    for page in config.page_names_for(display, store.display_state(display).get("dashboard")):
         g = (config.pages.get(page) or {}).get("graphics")
         if isinstance(g, dict) and g.get("scene") == "cameras":
             for raw in g.get("cameras") or []:
@@ -73,7 +79,7 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
                     continue
                 add(e.source, e.camera, e.label)
     for source in sorted(sources):
-        for cid, name in sorted(_source_cameras(store, source), key=lambda kv: kv[1].lower()):
+        for cid, name in sorted(known_cameras(source).items(), key=lambda kv: kv[1].lower()):
             add(source, cid, name)
     counts: dict[str, int] = {}
     for name, _s, _c in found:

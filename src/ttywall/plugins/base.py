@@ -89,15 +89,34 @@ def plugin_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> dict[str, Any
     return {k: v for k, v in raw.items() if k not in RUNTIME_OPTIONS and (k not in refs or k in declared)}
 
 
+_VALIDATORS: dict[int, tuple[Any, Any]] = {}
+
+
+def _validate(instance: Any, schema: Any, formats: Any = None) -> None:
+    """``jsonschema.validate`` with the schema checked and the validator built once per schema
+    object (both are slow: milliseconds per call, on the event loop for every settings write)."""
+    import jsonschema
+    from jsonschema.exceptions import best_match
+
+    hit = _VALIDATORS.get(id(schema))
+    if hit is None or hit[0] is not schema:
+        cls = jsonschema.validators.validator_for(schema)
+        cls.check_schema(schema)
+        hit = _VALIDATORS[id(schema)] = (schema, cls(schema, format_checker=formats))
+    error = best_match(hit[1].iter_errors(instance))
+    if error is not None:
+        raise error
+
+
 def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
     """Validate an instance's configuration: the runtime options, then ``cls.config_schema``
     on what is left (:func:`plugin_options`). Raises ``jsonschema.ValidationError``; its
     message may quote values, so callers report only its path and validator."""
     import jsonschema
 
-    jsonschema.validate(dict(raw), _RUNTIME_SCHEMA)
+    _validate(dict(raw), _RUNTIME_SCHEMA)
     opts = plugin_options(cls, raw)
-    jsonschema.validate(opts, cls.config_schema, format_checker=_FORMATS)
+    _validate(opts, cls.config_schema, _FORMATS)
     bad = cls.check_config(opts)
     if bad is not None:
         path, rule = bad

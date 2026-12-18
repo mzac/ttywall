@@ -350,7 +350,8 @@ def test_same_name_twice_gets_the_source_added():
     class Store:
         def source_ids(self): return ["a", "b"]
         def view(self, s): return NS(facts={"camera/1/name": "Door"})
-    conf = NS(page_names_for=lambda d: [], pages={})
+        def display_state(self, d): return {}
+    conf = NS(page_names_for=lambda d, dashboard=None: [], pages={})
     assert [c.name for c in camctl.choices(conf, Store(), "d")] == ["Door (a)", "Door (b)"]
     assert camctl.resolve(conf, Store(), "d", "b/1").source == "b"
     with pytest.raises(camctl.CameraRefused) as e:
@@ -540,3 +541,26 @@ def test_highlight_on_a_one_camera_page_and_the_caption_stays_readable():
     # the caption bar is drawn again inside the frame: its bottom rows are not covered by the frame
     cap = [hi.getpixel((x + w // 2, y + h - 1 - HL)) for HL in range(6, 12)]
     assert all(p != (255, 176, 0) for p in cap) and list(plain.getdata()) != list(hi.getdata())
+
+
+def test_choices_follow_the_dashboard_override_and_scan_each_source_once(clock, monkeypatch):
+    from ttywall.core.state import Store
+    config = build_config({
+        "plugins": [{"id": "cams", "type": "camera", "cameras": ["Gate = http://cam1.example.net/s.jpg"]}],
+        "pages": {"a": {"boxes": []},
+                  "b": {"boxes": [], "graphics": {"scene": "cameras", "cameras": [
+                      {"camera": "cams/Gate", "label": "Front"}, "cams/Yard"]}}},
+        "dashboards": {"da": {"pages": ["a"]}, "db": {"pages": ["b"]}},
+        "displays": {"d1": {"dashboard": "da"}},
+    })
+    store = Store(clock=clock)
+    store.register_source("cams", 60.0)
+    store.publish("cams", Snapshot(items=(), facts={"camera/Gate/name": "Gate", "camera/Yard/name": "Yard"}))
+    assert [c.name for c in camctl.choices(config, store, "d1")] == ["Gate", "Yard"]
+    store.set_display_state("d1", dashboard="db")
+    assert [c.name for c in camctl.choices(config, store, "d1")] == ["Front", "Yard"]
+    calls = []
+    real = camctl._source_cameras
+    monkeypatch.setattr(camctl, "_source_cameras", lambda st, s: calls.append(s) or real(st, s))
+    camctl.choices(config, store, "d1")
+    assert calls == ["cams"]
