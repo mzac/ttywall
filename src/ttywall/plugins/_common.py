@@ -382,11 +382,12 @@ def _tile_layout(n: int, w: int, h: int, min_w: int, max_h: int) -> tuple[int, i
 
 
 def draw_tile_grid(canvas: Canvas, tiles: Sequence[KpiTile], *, min_w: int = 22, size: str = "auto",
-                   max_h: int = 16) -> None:
+                   max_h: int = 16, gap: int = 1) -> None:
     """KPI tiles filling the box: the number of columns (each at least ``min_w`` wide, the width shared) that gives
     the biggest tiles; rows grow to fill the height (at most ``max_h``, the rest is spread between the rows). A tile
     five rows tall or more (``size: big``: four) draws its number in big digits, one size for every tile, with the
-    label above and the history below; ``size: small`` never does. Tiles that do not fit become ``+N more``."""
+    label above and the history below; ``size: small`` never does. Tiles that do not fit become ``+N more``.
+    ``gap``: blank columns between two tiles (big digits that fill a tile otherwise touch the next tile's)."""
     if canvas.w <= 0 or canvas.h <= 0 or not tiles:
         return
     shown = list(tiles)
@@ -402,7 +403,7 @@ def draw_tile_grid(canvas: Canvas, tiles: Sequence[KpiTile], *, min_w: int = 22,
             fit = max(1, canvas.h // stride)  # the last line is for "+N more"
         shown = shown[: cols * fit]
     tw = canvas.w // cols
-    inner_w = max(1, tw - 1)
+    inner_w = max(1, tw - max(1, min(gap, tw // 4)))
     # one digit size for all tiles (the smallest that every tile's number fits), so the grid reads evenly
     cap = 0
     if size != "small" and th >= (4 if size == "big" else 5):

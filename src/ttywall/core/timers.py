@@ -315,26 +315,40 @@ def countdown_window(d: TimerDef, now: float) -> Window:
 
 
 def clock_text(sec: float, seconds: bool = True, *, ceil: bool = True) -> tuple[str, str]:
-    """(digits for the big font, text for lists) of a span: ``MM:SS`` under an hour, ``H:MM:SS`` over, the text with
-    ``Nd`` in front from a day on (the digits then carry the total hours). Without seconds ``H:MM`` (rounded up)."""
+    """(digits for the big font, text for lists) of a span: ``MM:SS`` under an hour, ``H:MM:SS`` over; from a day on
+    the text is ``Nd HH:MM:SS`` and the digits are the number of days alone (``day_rest`` gives the line under them),
+    so a countdown weeks away reads "23" + "days 04:10:00", not "556:10:00". Without seconds ``H:MM`` (rounded up)."""
     s = max(0, math.ceil(sec - 1e-9) if ceil else int(sec))
     if not seconds:
         mins = math.ceil(s / 60) if ceil else s // 60
         h, m = divmod(mins, 60)
+        if h >= 24:
+            return str(h // 24), f"{h // 24}d {h % 24:02d}:{m:02d}"
         digits = f"{h}:{m:02d}"
-        return digits, (f"{h // 24}d {h % 24}:{m:02d}" if h >= 24 else digits)
+        return digits, digits
     h, rem = divmod(s, 3600)
     m, se = divmod(rem, 60)
     if h == 0:
         t = f"{m:02d}:{se:02d}"
         return t, t
-    digits = f"{h}:{m:02d}:{se:02d}"
-    return digits, (f"{h // 24}d {h % 24:02d}:{m:02d}:{se:02d}" if h >= 24 else digits)
+    if h >= 24:
+        return str(h // 24), f"{h // 24}d {h % 24:02d}:{m:02d}:{se:02d}"
+    t = f"{h}:{m:02d}:{se:02d}"
+    return t, t
+
+
+def day_rest(text: str) -> str:
+    """The line under day digits: ``"23d 04:10:00"`` -> ``"days 04:10:00"`` (``"day"`` for one); "" under a day."""
+    n, sp, rest = text.partition("d ")
+    if not sp or not n.isdigit():
+        return ""
+    return f"{'day' if n == '1' else 'days'} {rest}"
 
 
 def describe(row: Mapping[str, Any], now: float) -> dict[str, Any]:
     """What a row (an engine row or a Home Assistant timer row) looks like at ``now``: ``state``, ``value`` (seconds
-    left, or elapsed for a stopwatch), ``progress`` (0..1 or None), ``digits`` and ``text``."""
+    left, or elapsed for a stopwatch), ``progress`` (0..1 or None), ``digits``, ``text`` and ``days`` ("days HH:MM:SS"
+    when the digits are a number of days, else "")."""
     kind, state = str(row.get("kind", "timer")), str(row.get("state", "idle"))
     seconds = bool(row.get("seconds", True))
     if kind != "stopwatch" and state == "running" and row.get("end") is not None and float(row["end"]) <= now:
@@ -344,7 +358,7 @@ def describe(row: Mapping[str, Any], now: float) -> dict[str, Any]:
         if state == "running" and row.get("since") is not None:
             el += max(0.0, now - float(row["since"]))
         digits, text = clock_text(el, seconds, ceil=False)
-        return {"state": state, "value": el, "progress": None, "digits": digits, "text": text}
+        return {"state": state, "value": el, "progress": None, "digits": digits, "text": text, "days": day_rest(text)}
     dur = row.get("duration")
     if state == "running" and row.get("end") is not None:
         left = max(0.0, float(row["end"]) - now)
@@ -368,7 +382,7 @@ def describe(row: Mapping[str, Any], now: float) -> dict[str, Any]:
     if prog is not None:
         prog = min(1.0, max(0.0, prog))
     digits, text = clock_text(left, seconds)
-    return {"state": state, "value": left, "progress": prog, "digits": digits, "text": text}
+    return {"state": state, "value": left, "progress": prog, "digits": digits, "text": text, "days": day_rest(text)}
 
 
 # ---- the engine ----------------------------------------------------------------------------------------------
@@ -502,7 +516,6 @@ class TimerEngine:
 
     def live(self, source: str | None = None) -> bool:
         """Something changes every second (a running timer, stopwatch or countdown)."""
-        now = self.clock()
         for d in self.defs(source):
             if d.kind == "countdown":
                 return True
@@ -658,6 +671,14 @@ class TimerEngine:
         for d in self.defs(source):
             r = self.row(d, now)
             v = describe(r, now)
+            if d.kind == "countdown" and d.repeat != "none" and d.finish_item != "off":
+                # a repeating countdown shows "finished" for SHOW_FINISHED seconds only, then counts to the next
+                # moment; its item stays finish_hold minutes (0 = the default 10: "until started again" means nothing)
+                last = countdown_window(d, now).last
+                hold = (d.finish_hold or 10.0) * 60
+                if last is not None and now - last < hold:
+                    out.append((f"{d.id}/finished", d.finish_item, f"{r['label']}: finished", "", float(last)))
+                    continue
             if r["state"] == "finished" and d.finish_item != "off":
                 fa = r.get("finished_at")
                 if fa is not None and (d.finish_hold == 0 or now - float(fa) < d.finish_hold * 60):

@@ -14,8 +14,8 @@ from typing import Any, Callable, Mapping
 from ttywall.core import timers as T
 from ttywall.plugin_api import (Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView,
                                 TermProfile, big_number, big_size)
-from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, KpiTile, bar,
-                                     draw_tile_grid, fit_best)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, KpiTile, _tile_layout,
+                                     bar, draw_tile_grid, fit_best)
 
 ROLE_FG = {"accent": C_CYAN, "ok": C_GREEN, "info": C_CYAN, "warn": C_YELLOW, "crit": C_RED}
 BIG_STYLES = ("auto", "bold", "thin", "line", "double", "solid")
@@ -160,7 +160,8 @@ class BigWidget(_Base):
         label = str(self.o.get("label") or r.get("label") or "")
         fg = _fg(r)
         digits = v["digits"]
-        extra = _state_word(r)
+        # under the digits: "days 04:10:00" when the digits are a number of days, then the state word
+        extra = "  ".join(x for x in (v.get("days", ""), _state_word(r)) if x)
         want_bar = bool(self.o.get("bar", True)) and v["progress"] is not None
         h = canvas.h
         top = 1 if label and h >= 5 else 0
@@ -168,7 +169,7 @@ class BigWidget(_Base):
         style = str(self.o.get("style", "auto"))
         k, st = fit_best(digits, canvas.w, max(0, h - top - bottom), caps.glyphs, 32, style if style in BIG_STYLES else "auto")
         if not k:
-            text = f"{label} {digits}".strip()
+            text = f"{label} {v['text']}".strip()
             canvas.text_ellipsis(0, 0, text, canvas.w, fg, bold=True)
             if h >= 2 and extra:
                 canvas.text_ellipsis(0, 1, extra, canvas.w, C_GREY)
@@ -177,18 +178,23 @@ class BigWidget(_Base):
             return
         bw, bh = big_size(digits, caps.glyphs, k, st)
         used = top + bh + bottom
+        # a blank row between the digits and the bar when there is room: a filled bar right under the digits reads
+        # as part of the last digit
+        gap = 1 if want_bar and h >= 7 and h - used >= 1 else 0
+        used += gap
         y0 = max(0, (h - used) // 2)
         if top:
             canvas.text_ellipsis(max(0, (canvas.w - len(label)) // 2), y0, label, canvas.w, C_WHITE, bold=True)
         big_number(canvas, max(0, (canvas.w - bw) // 2), y0 + top, digits, fg, k, style=st)
-        y = y0 + top + bh
+        y = y0 + top + bh + gap
         if want_bar and h >= 7:
             m = min(canvas.w, max(10, bw))
             bar(canvas, (canvas.w - m) // 2, y, m, v["progress"], fg)
             y += 1
         if extra and h >= 6:
-            canvas.text(max(0, (canvas.w - len(extra)) // 2), y, extra, fg if v["state"] == "finished" else C_GREY,
-                        bold=v["state"] == "finished")
+            x0 = max(0, (canvas.w - len(extra)) // 2)
+            canvas.text_ellipsis(x0, y, extra, canvas.w - x0,
+                                 fg if v["state"] == "finished" else C_GREY, bold=v["state"] == "finished")
 
 
 class ListWidget(_Base):
@@ -243,9 +249,21 @@ class TileWidget(_Base):
         if not rows:
             canvas.text_ellipsis(0, 0, "no timers", canvas.w, C_GREY)
             return
-        tiles = [KpiTile(str(r.get("label", ""))[:30], r["_v"]["text"], _fg(r), number=r["_v"]["digits"],
-                         unit=_state_word(r), dim=r["_v"]["state"] == "idle") for r in rows]
-        draw_tile_grid(canvas, tiles, min_w=18, size="small" if self.o.get("size") == "small" else "auto")
+        tiles = []
+        for r in rows:
+            v = r["_v"]
+            unit = _state_word(r) or v.get("days", "")
+            tiles.append(KpiTile(str(r.get("label", ""))[:30], v["text"], _fg(r), number=v["digits"], unit=unit,
+                                 dim=v["state"] == "idle"))
+        # tiles wide enough for the longest time in the filled digits (about 7 cells a character at the smallest
+        # size), as long as two columns stay possible; three blank columns between tiles, as "1:29:49" right before
+        # the next tile's "20" reads as one number
+        longest = max(len(t.number) for t in tiles)
+        min_w = max(18, min(7 * longest + 3, canvas.w // 2))
+        lay = _tile_layout(len(tiles), canvas.w, canvas.h, min_w, 16)
+        if lay is None or lay[1] < 5:
+            min_w = 18   # too low for big digits anyway: as many text tiles as fit
+        draw_tile_grid(canvas, tiles, min_w=min_w, gap=3, size="small" if self.o.get("size") == "small" else "auto")
 
 
 BigWidget.size_hints = SizeHints((20, 5), (40, 12), None, "both")

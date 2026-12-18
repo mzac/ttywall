@@ -1225,7 +1225,7 @@ box border follows the problems of the items read (`facts` have none) and `core/
   `quick(label, seconds, source=, by=)`, `tick() -> [Event]` (idempotent: fires what finished, drops quick timers ten
   minutes after they finished), `rows(source)` / `row(def)`, `items(source)`, `live()`, `snapshot()` / `flush()` (the state,
   saved through `save`), `add_listener(fn)` (events), `add_waker(fn)`. `describe(row, now)` gives `state`, `value`, `progress`,
-  `digits`, `text` for any row (an engine row or a Home Assistant one). `countdown_window(def, now)` does the repeat
+  `digits` (the days alone from a day on), `text`, `days` (the line under day digits) for any row (an engine row or a Home Assistant one). `countdown_window(def, now)` does the repeat
   arithmetic in wall-clock time (DST-safe). `install(engine)` / `engine()` are the process-wide instance.
 - **Key** of a timer: `<source>/<id>`; quick timers are `<source>/q<n>`.
 - **State**: `Store.timers_state` (a key of the runtime state, `Store.save_timers`): END times, paused remainders, labels,
@@ -1240,7 +1240,7 @@ box border follows the problems of the items read (`facts` have none) and `core/
   timestamp sensors.
 - **MQTT** (`control/mqtt.py`): `timer_defs(config)`, per timer a device with the entities of docs/plugins/timer.md, topics
   `<instance>/timer/<source>/<id>/{state,event,<entity>/set|state}`, server entities `quick_label`, `quick_minutes`,
-  `quick_start`, `<instance>/timer_event` for every finish; `timer_messages(...)` builds the states (`Remaining` quantised by
+  `quick_start` (when a `timer` source exists: `has_timer_source`), `<instance>/timer_event` for every finish; `timer_messages(...)` builds the states (`Remaining` quantised by
   `_quant`).
 - **API** (`web/api_timers.py`): `GET /api/v1/timers` (read), `POST /api/v1/timers/{source}/{id}/{action}` and `POST
   /api/v1/timers/quick` (control, audited `timer_command` / `timer_quick`); page `/timers`; definitions are edited with

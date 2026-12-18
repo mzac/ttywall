@@ -38,7 +38,7 @@ Each entry of `timers`:
 | `seconds` | show seconds (default true); off shows `H:MM` rounded up |
 | `role` | colour: `accent` (default), `ok`, `info`, `warn`, `crit`; a finished timer is red, a paused one grey |
 | `finish_item` | `off` (default), `info`, `warn` or `crit`: an item while the timer is finished, so the wall flashes "Tea: finished" until it is acknowledged (ttywall's own acknowledge) |
-| `finish_hold` | minutes the finished item stays (default 10; `0` = until the timer is started again or cancelled) |
+| `finish_hold` | minutes the finished item stays (default 10; `0` = until the timer is started again or cancelled; on a repeating countdown, which shows "finished" for half a minute and then counts to its next moment, `0` means 10) |
 | `last_minutes`, `last_severity` | an item (`info` default, or `warn`) during the last N minutes of a running timer or countdown (0 = off) |
 
 Examples:
@@ -102,7 +102,8 @@ With MQTT on, every configured timer gets a device (via the ttywall server) with
 | `text` Label | timer, stopwatch | the label, settable |
 | `event` Finished | timer, countdown | fires when it finishes: trigger automations on it |
 
-On the ttywall server device: the quick timer, `text` Quick timer label, `number` Quick timer minutes and `button`
+On the ttywall server device, as soon as one `timer` source exists (even with no timers defined): the quick timer,
+`text` Quick timer label, `number` Quick timer minutes and `button`
 Start quick timer. A timer that finishes also publishes, not retained, `{"event_type": "finished", "timer":
 "<source>/<id>", "label": ..., "kind": ..., "at": <epoch>}` on `<instance>/timer/<source>/<id>/event` (quick timers
 only on `<instance>/timer_event`, where every finish arrives). Command topics are
@@ -131,8 +132,11 @@ paused, idle.
 | `timer.list` | one row per timer: label, time, state and a small bar (wide boxes) | `max` |
 | `timer.tile` | one tile per timer, big time when tall enough | `size` |
 
-Time is `MM:SS` under an hour, `H:MM:SS` from an hour, `Nd HH:MM:SS` in lists from a day. Countdown digits round up, so
-00:00 appears exactly when the timer finishes.
+Time is `MM:SS` under an hour, `H:MM:SS` from an hour and `Nd HH:MM:SS` from a day. From a day on the big digits
+(`timer.big`, `timer.tile`) are the number of days alone, with "days HH:MM:SS" under them (beside them in a tile), so a
+countdown three weeks away reads "20", not "496:10:00". Countdown digits round up, so 00:00 appears exactly when the
+timer finishes. Tiles leave three blank columns between each other, and are made wide enough for the longest time when
+the box is tall enough for big digits.
 
 ## Request rate
 

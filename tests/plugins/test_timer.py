@@ -169,3 +169,13 @@ def test_homeassistant_timer_rows():
     v = T.describe(rows["timer.oven"], T0 + 700)           # ran out between two publishes: shown as finished
     assert v["state"] == "finished" and v["digits"] == "00:00"
     assert T.describe(rows["timer.tea"], T0)["digits"] == "02:30"
+
+
+def test_big_countdown_days_away(eng):
+    """A countdown more than a day away: the big digits are the days, the time of day goes on the line under them."""
+    eng.configure("t1", T.parse_defs("t1", {"timers": TIMERS + [
+        {"id": "trip", "label": "Holiday", "kind": "countdown", "target": "2027-02-07 18:30", "start": "2027-01-01 00:00"}]}))
+    v = view_of(snap(eng), eng.t[0])
+    r = P.rows_for(v, {"timers": ["trip"]})[0]
+    assert r["_v"]["digits"] == "23" and r["_v"]["text"] == "23d 10:30:00" and r["_v"]["days"] == "days 10:30:00"
+    check_golden("timer_big_days", P.BigWidget({"timers": ["trip"]}), v)

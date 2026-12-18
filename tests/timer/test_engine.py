@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ttywall.core.timers import (TimerEngine, TimerError, clock_text, countdown_window, describe, make_def,
+from ttywall.core.timers import (TimerEngine, TimerError, clock_text, countdown_window, day_rest, describe, make_def,
                                  parse_defs, parse_seconds)
 
 
@@ -39,7 +39,10 @@ def test_parse_seconds():
 def test_clock_text():
     assert clock_text(300) == ("05:00", "05:00")
     assert clock_text(3725) == ("1:02:05", "1:02:05")
-    assert clock_text(90000 + 61)[1] == "1d 01:01:01" and clock_text(90061)[0] == "25:01:01"
+    assert clock_text(90000 + 61) == ("1", "1d 01:01:01")     # from a day: the digits are the days alone
+    assert clock_text(23 * 86400 + 4 * 3600 + 600, seconds=False) == ("23", "23d 04:10")
+    assert day_rest("1d 01:01:01") == "day 01:01:01" and day_rest("23d 04:10") == "days 04:10"
+    assert day_rest("05:00") == "" and describe({"kind": "timer", "state": "idle", "duration": 3 * 86400}, 0)["days"] == "days 00:00:00"
     assert clock_text(0.2)[0] == "00:01"      # rounded up: 0:00 only when finished
     assert clock_text(3725, seconds=False)[0] == "1:03"
 
@@ -188,6 +191,25 @@ def test_items_finish_and_last_minutes():
     assert [(i[0], i[1]) for i in e.items("t")] == [("tea/finished", "warn")]
     clk.t += 121
     assert e.items("t") == []                       # held for 2 minutes only (the "off" timer never raises one)
+
+
+def test_repeating_countdown_item_holds_finish_hold_minutes():
+    """The display shows "finished" for half a minute; the item stays the finish_hold minutes (0 = 10)."""
+    e, clk = eng()
+    clk.t = datetime(2027, 6, 2, 17, 59, 0, tzinfo=ZoneInfo("UTC")).timestamp()
+    e.configure("t", defs({"id": "d", "label": "Stand-up", "kind": "countdown", "target": "18:00", "repeat": "daily",
+                           "finish_item": "warn", "finish_hold": 3},
+                          {"id": "z", "kind": "countdown", "target": "18:00", "repeat": "daily", "finish_item": "info",
+                           "finish_hold": 0}))
+    e.tick()
+    assert e.items("t") == []
+    clk.t += 120                                   # 18:01, the row counts to tomorrow again
+    assert e.row(e.get("t/d"))["state"] == "running"
+    assert sorted((i[0], i[1]) for i in e.items("t")) == [("d/finished", "warn"), ("z/finished", "info")]
+    clk.t += 150                                   # 18:03:30
+    assert [i[0] for i in e.items("t")] == ["z/finished"]
+    clk.t += 7 * 60                                # 18:10:30
+    assert e.items("t") == []
 
 
 def test_quick_timers():
