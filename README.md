@@ -116,7 +116,7 @@ Built and tested:
   [AdGuard Home](docs/plugins/adguard.md), [Pi-hole](docs/plugins/pihole.md), [NUT (UPS)](docs/plugins/nut.md),
   [Uptime Kuma](docs/plugins/kuma.md), [Gatus](docs/plugins/gatus.md), [Healthchecks](docs/plugins/healthchecks.md),
   [Netdata](docs/plugins/netdata.md), [Glances](docs/plugins/glances.md), [Speedtest Tracker](docs/plugins/speedtest.md),
-  [DNS probes](docs/plugins/dns.md), [Ping](docs/plugins/ping.md), [NTP](docs/plugins/ntp.md), [display health](docs/plugins/displays.md), [Clock](docs/plugins/clock.md),
+  [DNS probes](docs/plugins/dns.md), [Ping](docs/plugins/ping.md), [NTP](docs/plugins/ntp.md), [display health](docs/plugins/displays.md), [Clock](docs/plugins/clock.md), [Timers and countdowns](docs/plugins/timer.md) (Home Assistant can start them),
   [Camera pictures](docs/plugins/camera.md) (snapshot URL or RTSP) and [UniFi Protect](docs/plugins/protect.md) for camera pages on graphics displays,
   [Tailscale](docs/plugins/tailscale.md) and [Talos](docs/plugins/talos.md) (`talosctl` with a fixed read-only
   allow-list), plus a plugin template, `scripts/plugin-check` and an author guide ([docs/plugins.md](docs/plugins.md),

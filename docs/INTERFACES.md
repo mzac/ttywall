@@ -1216,3 +1216,36 @@ box border follows the problems of the items read (`facts` have none) and `core/
 - Tests: `tests/core/test_messages.py`, `tests/web/test_messages_api.py`, `tests/control/test_messages_mqtt.py`,
   `tests/transport/test_messages_display.py` (goldens `tests/golden/keys/banner_*`, `widget_*`),
   `tests/render/gfx/test_banner.py`, `tests/e2e/test_web_messages.py`.
+
+## 21. Timers, countdowns and stopwatches (issue #105; docs/plugins/timer.md)
+
+- **`core/timers.py`**: `TimerDef` (from the options of a `timer` source: `parse_defs(source, options, default_tz)`,
+  `make_def` raises `ValueError(<option>)`), `TimerEngine(clock, state=, save=, default_tz=)` with `configure(source, defs)`,
+  `command(key, action, value, by=)` (`start|pause|resume|cancel|add|label`, raises `TimerError(code, message)`),
+  `quick(label, seconds, source=, by=)`, `tick() -> [Event]` (idempotent: fires what finished, drops quick timers ten
+  minutes after they finished), `rows(source)` / `row(def)`, `items(source)`, `live()`, `snapshot()` / `flush()` (the state,
+  saved through `save`), `add_listener(fn)` (events), `add_waker(fn)`. `describe(row, now)` gives `state`, `value`, `progress`,
+  `digits`, `text` for any row (an engine row or a Home Assistant one). `countdown_window(def, now)` does the repeat
+  arithmetic in wall-clock time (DST-safe). `install(engine)` / `engine()` are the process-wide instance.
+- **Key** of a timer: `<source>/<id>`; quick timers are `<source>/q<n>`.
+- **State**: `Store.timers_state` (a key of the runtime state, `Store.save_timers`): END times, paused remainders, labels,
+  quick timers, last fired moments. Losing it only loses running timers.
+- **Controller**: `StoreController.timer_command(key, action, value, by=)` and `quick_timer(label, seconds, source=, by=)`
+  (`controller.timers` is the engine); callers: MQTT (`MQTT command`), the web API (`web (<user>)`), the display keyboard
+  (`keyboard at <display>`).
+- **Plugin** `plugins/timer.py`: facts `timers` (rows), `tick` (changes each second while something counts), `count`,
+  `running`, `finished`, `next_end`; items `<id>/finished` and `<id>/ending` (off by default); widgets `big`, `list`, `tile`
+  (`rows_for(view, options)`; `from` reads the `timers` fact of other sources through `timer.set_store(store)`).
+  `homeassistant` publishes a `timers` fact (rows with `ha: true`) for selected `timer.*`, `input_datetime` and
+  timestamp sensors.
+- **MQTT** (`control/mqtt.py`): `timer_defs(config)`, per timer a device with the entities of docs/plugins/timer.md, topics
+  `<instance>/timer/<source>/<id>/{state,event,<entity>/set|state}`, server entities `quick_label`, `quick_minutes`,
+  `quick_start`, `<instance>/timer_event` for every finish; `timer_messages(...)` builds the states (`Remaining` quantised by
+  `_quant`).
+- **API** (`web/api_timers.py`): `GET /api/v1/timers` (read), `POST /api/v1/timers/{source}/{id}/{action}` and `POST
+  /api/v1/timers/quick` (control, audited `timer_command` / `timer_quick`); page `/timers`; definitions are edited with
+  `PUT /api/v1/plugins/<id>`.
+- **Keyboard** (`core/keyboard.py` BOX context, `transport/keysession.py`): `s`, `p`, `c`, `+` in the details of a timer box,
+  operate mode only (`timer_start|timer_pause|timer_cancel|timer_add`).
+- Tests: `tests/timer/`, `tests/plugins/test_timer.py` (+ goldens `timer_*`), `tests/control/test_timer_mqtt.py`,
+  `tests/web/test_timers_api.py`, `tests/transport/test_timer_keys.py`, `tests/e2e/test_web_timers.py`.
