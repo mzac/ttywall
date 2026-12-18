@@ -87,6 +87,24 @@ def _text(d: ImageDraw.ImageDraw, xy: tuple[int, int], s: str, fill: tuple, size
     d.text(xy, s, font=font(size, bold), fill=fill, anchor=anchor)
 
 
+_STALE_BASE: dict[tuple, tuple[Image.Image, Image.Image]] = {}
+_STALE_BASE_MAX = 16
+
+
+def _base(image: Image.Image, w: int, h: int, fit: str, sharpen: bool, caption: bool, rotate: int, crop: Any,
+          stale: bool) -> Image.Image:
+    """A tile without its texts: fitted, dimmed when stale, caption strip darkened."""
+    img = fit_image(prepare(image, rotate, crop), w, h, fit, sharpen)
+    if img is image:
+        img = img.copy()
+    if stale:
+        img = ImageEnhance.Brightness(img).enhance(0.45)
+    if caption and h >= CAPTION_H * 3:
+        box = (0, h - CAPTION_H, w, h)
+        img.paste(ImageEnhance.Brightness(img.crop(box)).enhance(0.3), box[:2])
+    return img
+
+
 def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit", sharpen: bool = False,
          caption: bool = True, tz: str = "UTC", rotate: int = 0, crop: Any = None) -> Image.Image:
     """The picture of one camera tile, exactly w x h RGB."""
@@ -105,15 +123,20 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
         d.rectangle([0, 0, w - 1, h - 1], outline=(40, 52, 40))
         return img
     stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
-    src = prepare(f.image, rotate, crop)
-    img = fit_image(src, w, h, fit, sharpen)
-    if img is f.image:
-        img = img.copy()
     if stale:
-        img = ImageEnhance.Brightness(img).enhance(0.45)
+        # an offline camera stays stale for good and only the "STALE m:ss" text changes each second: keep the
+        # picture under it (resized, dimmed, caption strip darkened) and draw the texts on a copy
+        ck = (id(f.image), w, h, fit, sharpen, caption, rotate, crop)
+        hit = _STALE_BASE.get(ck)
+        if hit is None or hit[0] is not f.image:
+            hit = (f.image, _base(f.image, w, h, fit, sharpen, caption, rotate, crop, True))
+            _STALE_BASE[ck] = hit
+            while len(_STALE_BASE) > _STALE_BASE_MAX:
+                del _STALE_BASE[next(iter(_STALE_BASE))]
+        img = hit[1].copy()
+    else:
+        img = _base(f.image, w, h, fit, sharpen, caption, rotate, crop, False)
     if caption and h >= CAPTION_H * 3:
-        box = (0, h - CAPTION_H, w, h)
-        img.paste(ImageEnhance.Brightness(img.crop(box)).enhance(0.3), box[:2])
         d = ImageDraw.Draw(img)
         _text(d, (6, h - CAPTION_H + 2), label[:max(4, w // 14)], (235, 240, 235), 13, True)
         _text(d, (w - 6, h - CAPTION_H + 2), _clock(f.t, tz), (200, 210, 200), 13, anchor="ra")
