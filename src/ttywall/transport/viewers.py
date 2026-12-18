@@ -962,6 +962,12 @@ class ViewerRegistry:
         self._gfx_export(v)
         return True
 
+    @staticmethod
+    def _feed_scene(v: Viewer, fn: Any) -> None:
+        """Feed the pump's scene without making the event loop wait for a render in progress."""
+        pump = v.gfx_pump
+        (getattr(pump, "with_scene_async", None) or pump.with_scene)(fn)
+
     def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool, sel: int | None = None,
                           full: bool = False) -> None:
         probs = self.store.problems()
@@ -980,7 +986,7 @@ class ViewerRegistry:
             scene.set_view(sel, full)
             scene.feed(states)
 
-        v.gfx_pump.with_scene(apply)
+        self._feed_scene(v, apply)
 
     def _gfx_feed(self, v: Viewer, src: str, now: float, no_flash: bool = False) -> None:
         """Facts of the source, the alert counts and the source's freshness go to the scene (at most once per
@@ -1010,19 +1016,20 @@ class ViewerRegistry:
                 scene.set_hints(hints[0], hints[2], hints[1])
                 scene.set_help(help_rows)
                 scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep, gv.sel, gv.follow)
-            if fed != v.gfx_fed:
+            if feed_facts:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))
                 else:
                     scene.set_no_data(view.status.last_ok or view.status.since or now)
-                v.gfx_fed = fed
 
-        v.gfx_pump.with_scene(apply)
+        feed_facts = fed != v.gfx_fed
+        v.gfx_fed = fed  # decided here, on the loop: the feed itself may run a moment later in the worker
+        self._feed_scene(v, apply)
         if v.keys is not None and gv.sel and fed != fed_before:
             # new facts: a selected flight that is no longer there ends the selection (and a follow) at once
             gv2 = self.keyboard.gfx_view(v, now)
             if gv2 is not gv:
-                v.gfx_pump.with_scene(lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow))
+                self._feed_scene(v, lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow))
 
     # ---- pixel boxes over a text page (#149, docs/design/cameras.md 1.2 and 2.6) -------------------------------
 
@@ -1116,7 +1123,7 @@ class ViewerRegistry:
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             v.last_grid = None  # S2: a full text paint follows the G
             self._m_gfx_on.set(1, display=v.display_id)
-        v.gfx_pump.with_scene(lambda sc, _i=items: sc.set(_i))
+        self._feed_scene(v, lambda sc, _i=items: sc.set(_i))
         self._gfx_export(v)
         if now >= v.mirror_at + 1.0:       # the text mirror shows the placeholders (never sent to the display)
             tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)

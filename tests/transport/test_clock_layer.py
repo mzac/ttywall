@@ -101,6 +101,7 @@ async def test_theme_colours_reach_the_picture(crig):
     want_fg = tuple(int(pal[15].lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
     pump = r.pumps[0]
     x, y, w, h = r.g()["boxes"][0]
+    pump.with_scene(lambda sc: None)  # the feeds of the loop are applied by the worker or by the next with_scene
     img = pump.scene.render(r.clock())
     box = img.crop((x, y, x + w, y + h))
     colours = {c for _n, c in box.getcolors(1 << 20)}

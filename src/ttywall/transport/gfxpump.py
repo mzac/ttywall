@@ -76,6 +76,8 @@ class GfxPump:
             raise ValueError("the display cannot show a pixel layer")
         self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
         self.lock = threading.Lock()
+        self._pending: list[Callable[[Any], Any]] = []  # feeds from the event loop, applied by the worker (with_scene_async)
+        self._pending_lock = threading.Lock()
         self.truecolour = bool(getattr(self.scene, "truecolour", False))
         if self.truecolour:      # camera pictures: the client's own pixel format, tolerant differ (docs/wire.md 5.1)
             from ttywall.render.gfx.truecolour import TrueColourEncoder, truecolour_format
@@ -159,7 +161,25 @@ class GfxPump:
     def with_scene(self, fn: Callable[[Any], Any]) -> Any:
         """Run ``fn(scene)`` while no render is going on (alerts, facts)."""
         with self.lock:
+            self._apply_pending()          # what was fed before is in the scene before this reads or writes
             return fn(self.scene)
+
+    def with_scene_async(self, fn: Callable[[Any], Any]) -> None:
+        """Feed the scene without waiting: ``fn(scene)`` runs in the worker before the next render (or before the
+        next ``with_scene``), in the order given. For callers on the event loop that need no return value, so the
+        loop never waits for a render that is in progress."""
+        with self._pending_lock:
+            self._pending.append(fn)
+
+    def _apply_pending(self) -> None:
+        """With ``self.lock`` held."""
+        with self._pending_lock:
+            todo, self._pending = self._pending, []
+        for fn in todo:
+            try:
+                fn(self.scene)
+            except Exception:  # noqa: BLE001 - one bad feed must not stop the pictures
+                log.exception("scene feed failed")
 
     # ---- the loop --------------------------------------------------------------------------------------------
 
@@ -243,14 +263,17 @@ class GfxPump:
     def _work(self, t: float, key: bool) -> tuple[list[bytes], bytes, float]:
         t0 = time.perf_counter()
         with self.lock:
+            self._apply_pending()
             img = self.scene.render(t)
             if img is self._last_img and not key:
                 return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
             self._last_img = img
             pal = self.scene.palette() if key and not self.truecolour else b""
-            if key:
-                self._enc.reset()
-            msgs = self._enc.key(img) if key else self._enc.delta(img)
+        # the lock is let go before diffing and zlib: only this worker touches the encoder, and the feeders of the
+        # event loop only change the scene, so they wait for the render but not for the encoding
+        if key:
+            self._enc.reset()
+        msgs = self._enc.key(img) if key else self._enc.delta(img)
         return msgs, pal, time.perf_counter() - t0
 
     # ---- rate ------------------------------------------------------------------------------------------------
