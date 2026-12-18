@@ -195,6 +195,11 @@ shows `Enter radar control  left/right page  +/- zoom  Space pause  ? help` outs
 selected it starts `up/down select  Enter follow  Esc clear`)
 under the same `hints` setting and idle time; with `hints: off` or `mode: off` the scope uses the strip.
 
+The console's keyboard layout decides which character a key sends: ttywall sees `?`, `<` or `+` only where the
+device's layout puts them (the Canadian French `ca` layout, for example, puts `?` on Shift+6). Set the layout to
+match the keyboard in `/etc/default/keyboard` (`XKBLAYOUT="us"`), run `setupcon -k --force` and restart
+`ttywall-display`. F1 opens the help with any layout.
+
 Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
 until pressed again, at most 60 min), `wake` and `wake_for` (any key wakes a dark screen, whoever turned it off, and it stays on; with `wake_for`
