@@ -615,8 +615,10 @@ class ViewerRegistry:
             if not v.rotating or now < v.pause_until:
                 continue
             ks = v.keys
-            if v.cam_override is not None or (ks is not None and not ks.cam.is_default() and ks.cam.full):
-                continue  # a camera is open full screen (by key or command): the page holds
+            if self.keyboard.picture(v) == "cameras" and (
+                    v.cam_override is not None or (ks is not None and ks.cam.full)):
+                continue  # a camera is open full screen (by key or command) and shown: the page holds (a command
+                # that cannot be shown now, e.g. the display went to text mode, does not stop the rotation)
             if ks is not None and ks.active(now):
                 continue  # someone is at the keyboard: nothing moves under their hands, a new crit included (17.8)
             kb_held = ks is not None and ks.held(now)

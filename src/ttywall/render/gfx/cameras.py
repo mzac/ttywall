@@ -79,6 +79,7 @@ class CameraScene:
         self.full = False                        # ``sel`` shown on the whole picture area
         self._shown: list[int] = list(range(len(self.cameras)))   # camera index per rect
         self._tiles: dict[int, tuple] = {}
+        self._hl: tuple | None = None            # (key, picture) of the highlighted tile drawn inside its frame
         self._canvas = Image.new("RGB", self.size, (0, 0, 0))
         self._sig: tuple | None = None
         self._out: Image.Image | None = None
@@ -168,22 +169,30 @@ class CameraScene:
         self._draw_chrome(t, has_hints)
         self._sig = sig
         self._out = self._canvas.copy()
-        if sel is not None and len(self._shown) > 1:
-            self._draw_highlight(self._out, self.rects[self._shown.index(sel)])   # on the copy: the canvas stays clean
+        if sel is not None and sel in self._shown:
+            self._draw_highlight(t, sel, self.rects[self._shown.index(sel)])   # on the copy: the canvas stays clean
         if self._help:
             self._draw_help(self._out)                  # on the copy: the canvas keeps the tiles under it
         return self._out
 
-    @staticmethod
-    def _draw_highlight(out: Image.Image, rect: tuple[int, int, int, int]) -> None:
+    def _draw_highlight(self, t: float, ci: int, rect: tuple[int, int, int, int]) -> None:
         """A frame on the chosen tile: amber (as the radar's selection) with a dark line inside it, so it shows on
-        any picture, light or dark, and in every theme (the colour is not a theme colour)."""
+        any picture, light or dark, and in every theme (the colour is not a theme colour). The tile is drawn again
+        inside the frame (smaller), so the frame never covers its caption."""
         x, y, w, h = rect
+        k = HIGHLIGHT + 1
+        out = self._out
+        assert out is not None
+        if w > 2 * k + 16 and h > 2 * k + 16:
+            args = self._tile_args(ci)
+            key = (ci, camview.tile_key(self.states[ci], self.cameras[ci][2], w - 2 * k, h - 2 * k, now=t, **args))
+            if self._hl is None or self._hl[0] != key:
+                self._hl = (key, camview.tile(self.states[ci], self.cameras[ci][2], w - 2 * k, h - 2 * k, now=t, **args))
+            out.paste(self._hl[1], (x + k, y + k))
         d = ImageDraw.Draw(out)
-        for k in range(HIGHLIGHT):
-            d.rectangle([x + k, y + k, x + w - 1 - k, y + h - 1 - k], outline=AMBER)
-        k = HIGHLIGHT
-        d.rectangle([x + k, y + k, x + w - 1 - k, y + h - 1 - k], outline=(0, 0, 0))
+        for j in range(HIGHLIGHT):
+            d.rectangle([x + j, y + j, x + w - 1 - j, y + h - 1 - j], outline=AMBER)
+        d.rectangle([x + HIGHLIGHT, y + HIGHLIGHT, x + w - 1 - HIGHLIGHT, y + h - 1 - HIGHLIGHT], outline=(0, 0, 0))
 
     def _draw_help(self, out: Image.Image) -> None:
         """The key list as a framed box in the middle of the picture (a picture has no text layer)."""

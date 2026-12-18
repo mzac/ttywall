@@ -180,6 +180,13 @@ important hints; `? help` stays longest. On a graphics page (a radar picture) th
 chooser need the text layer, so those keys answer "text pages only" on a graphics page, and a details window left
 open from a text page is closed there.
 
+On a **camera page** (graphics) Up / Down highlight a tile in reading order (an amber frame; the first press picks
+tile 1), **Enter** shows it full screen (refreshed at the camera's own interval, else every second; the footer shows
+`FULL SCREEN` and the page does not rotate away), Up / Down there step to the previous / next camera of the page, and
+Enter or Esc goes back to the grid (Esc again clears the highlight). Left / Right, `<` `>`, `p` `n` and `1`-`9` still
+change the page; the view is gone on page change and after the keyboard's idle time. While a camera is shown by
+command (`CAMERA` in the footer) Esc ends it. Navigate mode is enough for all of them.
+
 On a radar picture the arrows behave as on every page (Left / Right change the page) until you press **Enter**, which
 takes **radar control** (the key bar and the footer show `RADAR CONTROL`; the view belongs to this display, is never
 saved, and is gone after 2 minutes without a key in control or a view key, and on page change; control ends with it). `+` or `=` zoom in,

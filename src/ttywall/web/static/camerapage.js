@@ -100,7 +100,7 @@
         var rm = el('button', { type: 'button', 'aria-label': 'remove ' + label(s), text: 'Remove' }); rm.disabled = locked;
         rm.addEventListener('click', function () { sel.splice(i, 1); drawAll(); changed(); o.say('removed ' + label(s)); });
         var head = el('div', { 'class': 'cam-head' }, [handle, el('span', { 'class': 'cam-pos', text: String(i + 1) }), dot(st[0], st[1]),
-          el('span', { 'class': 'cam-name', text: label(s) }), el('span', { 'class': 'dim cam-meta', text: key(s) + (c ? '' : ' (not listed)') }), up, down, rm]);
+          el('span', { 'class': 'cam-name', text: label(s) }), el('span', { 'class': 'dim cam-meta', text: key(s) + (c ? '' : ' (not listed)') }), el('span', { 'class': 'cam-btns' }, [up, down, rm])]);
         // settings of this camera (core/camentry.py): empty = the page's value
         var lab = el('input', { type: 'text', maxlength: 60, 'aria-label': 'label of ' + label(s), 'data-nodirty': true, placeholder: c ? c.label : '' }); lab.value = set.label || '';
         lab.addEventListener('input', function () { set.label = lab.value; changed(); });

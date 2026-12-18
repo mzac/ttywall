@@ -402,6 +402,7 @@ th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--d
 .cam-handle { cursor:grab; font-size:1.2rem; padding:0 .3rem; color:var(--dim); touch-action:none; }
 .cam-pos { color:var(--dim); min-width:1.2rem; }
 .cam-head button { min-width:2.4rem; }
+.cam-btns { display:flex; gap:.4rem; flex:none; margin-left:auto; }
 .cam-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(10rem,1fr)); gap:.5rem; margin:.4rem 0; }
 .cam-f { display:flex; flex-direction:column; gap:.15rem; font-size:.85rem; }
 .cam-f input, .cam-f select { min-width:0; width:100%; box-sizing:border-box; }

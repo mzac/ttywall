@@ -1643,7 +1643,7 @@
     $('page-kind').addEventListener('change', function () {
       var k = $('page-kind').value;
       if (k === 'cameras') { if (pgfx && pgfx.scene !== 'cameras') { $('page-kind').value = pkind; return; } setKind('cameras'); }
-      else { pgfx = null; setKind('boxes'); }
+      else setKind('boxes');  // pgfx stays: switching back shows the saved cameras again; only Save drops them
       schedulePreview();
     });
     function collectPage() {

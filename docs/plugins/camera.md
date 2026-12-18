@@ -176,7 +176,8 @@ or `clear` ends it; Esc on the display's keyboard ends it too.
 - MQTT: every display has a **Camera** select (`none` first, then the cameras of its camera pages and every camera the
   sources list). Selecting a camera shows it for two minutes; `none` clears. To choose the time publish JSON to
   `<instance>/display/<id>/camera/set`: `{"camera": "Front Door", "seconds": 60}`.
-- Both are audited like the other display commands; no picture, name list or URL leaves the server.
+- Both are audited like the other display commands. Only camera names leave the server (the select's options); never a
+  picture or a URL.
 
 ```yaml
 # Home Assistant: on a doorbell press show the front door camera on the wall display for a minute

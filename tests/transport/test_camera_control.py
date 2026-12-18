@@ -137,12 +137,17 @@ def test_view_is_gone_after_the_idle_time(rig):
 
 def test_full_screen_holds_the_page_against_rotation(rig):
     r = rig()
+    r.reg._rotate_interval = lambda *a, **k: 10.0    # the test display has no rotation of its own
     r.v.rotating, r.v.next_rotate = True, r.clock() + 1
     r.key("down", "enter")
     r.v.pause_until = 0.0
     r.clock.advance(15)
     r.reg.render_pass()
     assert r.v.page == "cams"
+    r.key("esc")                                     # back to the grid: the page moves on after the keyboard's hold
+    r.clock.advance(r.v.keys.cfg.hold + 25)
+    r.reg.render_pass()
+    assert r.v.page != "cams"
 
 
 def test_only_the_cameras_on_screen_are_fetched(rig):
@@ -502,3 +507,35 @@ def test_mqtt_select_discovery_state_and_command(rig):
     r2 = rig(cfg(mode="text"))
     b.controller = r2.ctl
     assert b.handle_message(topic, "Yard") is False
+
+
+def test_a_shown_camera_that_cannot_be_shown_does_not_stop_the_rotation(rig):
+    r = rig()
+    r.reg._rotate_interval = lambda *a, **k: 10.0
+    r.ctl.set_camera("d1", "Spare", 0)               # until cleared
+    r.reg.render_pass()
+    r.v.rotating, r.v.next_rotate, r.v.pause_until = True, r.clock() + 1, 0.0
+    r.clock.advance(100)
+    r.reg.render_pass()
+    assert r.v.page == "cams" and r.reg.camera_of("d1") == "Spare"     # shown: the page holds
+    r.ctl.set_mode("d1", "text")                     # the display goes to text: no picture can show the camera
+    r.reg.render_pass()
+    assert r.v.gfx_pump is None
+    r.reg._rotate_interval = lambda *a, **k: 10.0
+    r.v.rotating, r.v.next_rotate, r.v.pause_until = True, r.clock() + 1, 0.0
+    r.clock.advance(30)
+    r.reg.render_pass()
+    assert r.v.page != "cams"
+
+
+def test_highlight_on_a_one_camera_page_and_the_caption_stays_readable():
+    sc = CameraScene(640, 400, cameras=[("c", "0", "Cam 0")], layout="auto", title="t")
+    sc.feed(_states(1))
+    plain = sc.render(NOW).copy()
+    sc.set_view(0, False)
+    hi = sc.render(NOW)
+    x, y, w, h = sc.rects[0]
+    assert hi.getpixel((x + 1, y + h // 2)) == (255, 176, 0)       # the frame shows with one tile too
+    # the caption bar is drawn again inside the frame: its bottom rows are not covered by the frame
+    cap = [hi.getpixel((x + w // 2, y + h - 1 - HL)) for HL in range(6, 12)]
+    assert all(p != (255, 176, 0) for p in cap) and list(plain.getdata()) != list(hi.getdata())
