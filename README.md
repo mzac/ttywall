@@ -196,6 +196,9 @@ Open a pairing window under **Displays**; the screen shows a code, approve it th
 console, font, a tty1 service, blanking and a quiet, low-write system; `--uninstall` restores every file it changed.
 Details: [docs/display-device.md](docs/display-device.md).
 
+One Raspberry Pi 4 can also run the server and the display together; measured load and what to expect are in
+[docs/display-device.md](docs/display-device.md#server-and-display-on-the-same-machine).
+
 ### From source, for development
 
 You need Python 3.13.

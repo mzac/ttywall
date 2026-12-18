@@ -55,6 +55,45 @@ copies of every file it edits, so `--uninstall` restores them byte for byte (a f
 
 It never changes `sshd` and never opens a port.
 
+## Server and display on the same machine
+
+One Raspberry Pi can run both: the server in Docker and the display client on its console. Measured on a **Raspberry Pi 4
+(2 GB), 64-bit Debian 13**, ttywall 0.2.0 (December 2026), with a busy configuration (about ten sources including Home Assistant with thousands of
+entities, an ADS-B receiver stream, UniFi, Kubernetes and cameras):
+
+| What the screen shows | Server CPU | Client CPU | Server memory |
+|---|---|---|---|
+| Text dashboard with a pixel clock | ~30% of one core | under 1% | ~410 MB |
+| Radar, sweep on | ~70% of one core | ~4% | ~410 MB |
+| Radar, sweep off | ~30% of one core | under 1% | ~410 MB |
+| Camera page, 2x2 | ~65% of one core | under 1% | ~390 MB |
+
+The Pi stayed at 58-62 °C without throttling. Most of the "text" figure is the sources themselves (polling,
+parsing); a smaller configuration costs less. What to expect:
+
+- **Text pages, camera pages and the pixel clock** run fine.
+- **The radar sweep is visibly slower** than with the server on a PC: a Pi core renders a sweep frame several times
+  slower, so the beam updates less often. Turn the sweep off on that page (`sweep: false`, or `s` on the keyboard):
+  blips are drawn steady, and the cost drops to that of a text page. A lower `fps` for the display helps too.
+- **Memory**: 2 GB is enough; 1 GB boards (Pi 3, Zero 2 W) are not tested.
+- **Raspberry Pi 5**: not measured yet (it should have more headroom, especially for the radar sweep). Numbers from
+  other boards are welcome in an issue.
+- The detailed radar map is built once per area (minutes of downloads) and then read from the cache.
+
+Steps:
+
+1. Install Docker (Debian/Raspberry Pi OS: `apt install docker.io docker-compose`) and start the server as in
+   [docker.md](docker.md). The defaults publish both ports on **127.0.0.1** only, which is exactly right here: the
+   display connects locally and nothing is reachable from the network. To use the web interface from another computer,
+   set `TTYWALL_WEB_BIND` to the Pi's address (or use an SSH tunnel, `ssh -L 8080:127.0.0.1:8080 pi`).
+2. Install the client on the same Pi against the local server, with the pin from About:
+
+       curl -fsSk https://127.0.0.1:8443/client/install.sh -o install.sh
+       sh install.sh --server https://127.0.0.1:8443 --pin sha256:...
+
+The installer leaves Docker alone; both start at boot (the server container with `restart: unless-stopped`, the client
+as `ttywall-display.service`, which keeps retrying until the server is up and shows `DISCONNECTED` meanwhile).
+
 ## Upgrading and tracking
 
 The Displays page shows a badge per display: **up to date**, **update available** (the client file differs from the
