@@ -187,7 +187,7 @@ def test_queries_are_bounded_and_split():
     qs = om.queries(EGLL, "normal")
     assert 20 <= len(qs) <= 60                                # a few dozen bounded tiles, not one huge query
     for _, q in qs:
-        assert "[timeout:" in q and "[maxsize:" in q and q.rstrip().endswith("out tags geom qt;")
+        assert "[timeout:" in q and "[maxsize:" in q and q.rstrip().endswith(("out tags geom qt;", "out body geom qt;"))
         for st, (s, w, n, e) in _boxes(q):
             if not st.startswith("node"):                                 # (city names: a few nodes, one query)
                 assert n - s <= 2 * om.MAX_AREA_KM / om.KM_DEG / 3 + 0.01  # no tile spans more than a third of the area

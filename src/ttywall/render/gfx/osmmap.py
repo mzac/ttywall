@@ -60,12 +60,12 @@ READ_LIMIT = 256 << 20
 # an outline (a thin ring round every pond and field was the "small artifacts" of the old map).
 LAYERS: dict[str, tuple[float, int, int]] = {
     "built": (25.0, 12, 1), "street": (8.0, 62, 1), "rail": (60.0, 88, 1), "secondary": (30.0, 82, 1),
-    "water": (60.0, 32, 1), "river": (150.0, 105, 1), "canal": (15.0, 84, 1), "primary": (80.0, 112, 1),
+    "water": (60.0, 22, 1), "river": (150.0, 105, 1), "canal": (15.0, 84, 1), "primary": (80.0, 112, 1),
     "trunk": (250.0, 140, 1), "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (15.0, 110, 1),
     "runway": (60.0, 225, 2),
     # derived areas (no Overpass statement of their own): ``sea`` and ``isle`` are rings assembled from the coastline
     # (water on its right: ``sea`` clockwise, ``isle`` counter-clockwise), ``hole`` the inner rings of lakes
-    "sea": (150.0, 16, 1), "isle": (150.0, 0, 1), "hole": (60.0, 0, 1),
+    "sea": (150.0, 22, 1), "isle": (150.0, 0, 1), "hole": (60.0, 0, 1),
 }
 # line widths in pixels where they are not the whole number of LAYERS (drawn supersampled, so 1.3 is a real 1.3)
 WIDTHS = {"coast": 1.3, "motorway": 1.6, "trunk": 1.2, "runway": 2.2}
@@ -513,8 +513,8 @@ def sea_rings(lines: list[list[Pt]], h: int, max_points: int = MAX_SEA_POINTS) -
     isle: list[list[Pt]] = []
     runs: list[list[Pt]] = []
     for ch in directed_chains(lines):
-        if len(ch) < 2:
-            continue
+        if len(ch) < 2 or (ch[0] == ch[-1] and len(ch) < 4):
+            continue                              # nothing, or a way that goes out and back: no area
         xs, ys = [p[0] for p in ch], [p[1] for p in ch]
         if min(xs) > h or max(xs) < -h or min(ys) > h or max(ys) < -h:
             continue                              # outside the box
@@ -702,8 +702,9 @@ class Builder:
             z = zlib.compress(_tobytes(blocks[key]), 6)
             index[key] = [len(body), len(z)]
             body += z
-        head = zlib.compress(json.dumps({"v": FORMAT, "built": time.time(), "tols": TOLS, "cells": CELLS, "index": index,
-                                         "places": self.places}, separators=(",", ":")).encode())
+        meta = {"v": FORMAT, "built": time.time(), "tols": TOLS, "cells": CELLS, "index": index, "places": self.places,
+                "sea": self.sea_half if self.layers["sea"] else 0}      # "sea": the half width of the box the sea is closed in
+        head = zlib.compress(json.dumps(meta, separators=(",", ":")).encode())
         return MAGIC + struct.pack("<I", len(head)) + head + bytes(body)
 
     @staticmethod
@@ -751,6 +752,7 @@ class OsmStore:
         self.built = float(head["built"])
         self.cells = tuple(int(c) for c in head["cells"])
         self.places: list[tuple[str, str, int, int]] = [tuple(p) for p in head["places"]]   # type: ignore[misc]
+        self.sea_half = int(head.get("sea", 0))   # the sea is filled up to |x|, |y| <= this (m); 0: no sea in the file
         self.index: dict[tuple[str, int], dict[tuple[int, int], tuple[int, int]]] = {}
         for key, (off, ln) in head["index"].items():
             layer, lod, cx, cy = key.split(":")
@@ -846,15 +848,22 @@ def _split(b: Box, n: int) -> list[Box]:
 
 
 def _query(stmts: list[tuple[str, Box]], tile: Box) -> str | None:
-    body = []
+    """One bounded query. Relations are asked for in a block of their own: ``out tags geom`` leaves a relation without
+    its members (a multipolygon lake came back empty), they need ``out body geom``."""
+    ways, rels = [], []
     for st, sb in stmts:
         x = _inter(sb, tile)
         if x:
-            body.append(f"  {st}({x[0]:.4f},{x[1]:.4f},{x[2]:.4f},{x[3]:.4f});")
-    if not body:
+            (rels if st.startswith("rel") else ways).append(f"  {st}({x[0]:.4f},{x[1]:.4f},{x[2]:.4f},{x[3]:.4f});")
+    if not ways and not rels:
         return None
-    return (f"[out:json][timeout:{QUERY_TIMEOUT_S}][maxsize:{READ_LIMIT}];\n(\n" + "\n".join(body)
-            + "\n);\nout tags geom qt;")
+    head = f"[out:json][timeout:{QUERY_TIMEOUT_S}][maxsize:{READ_LIMIT}];\n"
+    out = ""
+    if ways:
+        out += "(\n" + "\n".join(ways) + "\n);\nout tags geom qt;"
+    if rels:
+        out += ("\n" if out else "") + "(\n" + "\n".join(rels) + "\n);\nout body geom qt;"
+    return head + out
 
 
 def plan(centre: tuple[float, float], detail: str) -> list[tuple[str, list[tuple[str, Box]], Box]]:
@@ -1219,9 +1228,12 @@ def render_detailed(area: OsmArea, S, cx: int, cy: int, R: int, proj: Proj, rang
     q = max(1.0, 1.5 * mpx)
     shapes: dict[str, list[tuple[list[int], list[int]]]] = {}
     ends: collections.Counter = collections.Counter()
+    sea_fits = 0 < store.sea_half and all(abs(v) <= store.sea_half for v in box)
     for layer in DRAW_ORDER:
         if range_km > LAYERS[layer][0] * f:
             continue
+        if layer in ("sea", "isle") and not sea_fits:
+            continue                                # the fill would end at the edge of its box inside the picture
         if layer in AREA_LAYERS:
             shapes[layer] = list(_rings(store, layer, lod, *box))
             continue

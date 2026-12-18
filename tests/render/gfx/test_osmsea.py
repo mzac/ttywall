@@ -224,3 +224,29 @@ def test_supersampling_keeps_the_picture_size_and_the_lines_where_they_were():
     # the line passes the centre at about (0, 0.5 km): ink around it, none far from it
     assert max(big.crop((R - 6, R - 12, R + 6, R + 4)).tobytes()) > 0
     assert max(big.crop((R + 100, R + 100, R + 140, R + 140)).tobytes()) == 0
+
+
+def test_a_way_that_goes_out_and_back_is_no_gap():
+    spike = [(100, 100), (200, 100), (100, 100)]                        # a degenerate closed way inside the box
+    sea, isle = om.sea_rings([[(0, -3 * H), (0, 3 * H)], spike], H)
+    assert len(sea) == 1 and not isle
+
+
+def test_the_sea_is_not_filled_where_the_picture_is_larger_than_its_box():
+    """A fill that ends at the edge of its box inside the picture would show a hard edge: the coastline alone is drawn."""
+    area = km_area([coast_km([(0, -400), (0, 400)])])
+    assert area.store.sea_half > 100_000
+    sea = om.LAYERS["sea"][1]
+    assert sea in set(picture(area, 20).tobytes())
+    assert sea not in set(picture(area, 150).tobytes())                    # 157 km: beyond the 143 km box
+
+
+def test_relations_are_asked_for_with_their_members():
+    """``out tags geom`` leaves a relation without members: the multipolygon lakes came back empty."""
+    rel = [q for _, q in om.queries(CENTRE, "normal") if "rel[" in q]
+    assert rel
+    for q in rel:
+        ways, _, rels = q.partition("rel[")
+        assert "way[" not in rels and "node[" not in rels
+        assert rels.rstrip().endswith("out body geom qt;")
+        assert "out body" not in ways and (not ways.count("way[") or "out tags geom qt;" in ways)
