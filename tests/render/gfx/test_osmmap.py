@@ -503,3 +503,36 @@ def test_a_busy_or_unreachable_default_hands_over_to_the_next_mirror(overpass, t
     wait(a)
     assert a.ready and not [s for s in slept if s >= min(om.BACKOFF_S)] and a._ui == 1
     assert len(overpass["queries"]) == len(om.queries(om._round_centre(EGLL), "normal"))
+
+
+def test_an_error_page_with_200_is_not_taken_as_an_empty_area(overpass, tmp_path, monkeypatch):
+    """A broken public instance answers an HTML error page with status 200: the next instance is asked, and the map
+    is not built with the layer missing."""
+    import http.server
+    import threading
+
+    class Broken(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = (b'<?xml version="1.0" encoding="UTF-8"?>\n<html><body><p><strong>Error</strong>: runtime error: '
+                    b'open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base</p></body></html>')
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Broken)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(om, "_sleep", lambda s: None)
+        monkeypatch.setattr(om, "OVERPASS_MIRRORS",
+                            (f"http://127.0.0.1:{srv.server_address[1]}/api/interpreter", overpass["url"]))
+        a = om.area_for(EGLL, url=None, cache_dir=str(tmp_path))
+        wait(a)
+        assert a.ready and len(overpass["queries"]) == len(om.queries(om._round_centre(EGLL), "normal"))
+        assert any(layer == "street" for layer, _lod in a.store.index)
+    finally:
+        srv.shutdown()

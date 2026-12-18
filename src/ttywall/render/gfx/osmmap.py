@@ -684,6 +684,11 @@ class OsmArea:
                             data = r.read(READ_LIMIT)
                             if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                                 data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, READ_LIMIT)
+                    if data[:64].lstrip()[:1] != b"{":
+                        # [out:json] asked: an HTML/XML page with 200 is an instance's error page (a broken mirror
+                        # answers "runtime error: open64 ... osm3s_osm_base"); taking it as "nothing here" left
+                        # whole layers out of the map
+                        raise OSError("overpass answered without JSON")
                     tail = data[-1000:]
                     if b'"remark"' in tail:
                         if any(w in tail for w in (b"timed out", b"out of memory", b"exceeded")):
