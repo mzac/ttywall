@@ -171,7 +171,7 @@ def analog(w: int, h: int, hh: int, mm: int, ss: int | None, text: str, line2: s
         hand(ss * 6, 0.84, 0.008, accent, 0.18)
     k = max(2, round(n * 0.022))
     d.ellipse((c - k, c - k, c + k, c + k), fill=accent)
-    face = big.resize((dial, dial), Image.Resampling.LANCZOS)
+    face = big.reduce(ss_f)
     if side:
         tw = w - dial                                      # the text column right of the dial
         ox = max(0, (tw - _text_w(text, line2, tw, h)) // 2) // 2  # pull the pair together a little in very wide boxes
