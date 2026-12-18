@@ -83,3 +83,21 @@ def draw_widget(canvas: Canvas, messages: Sequence[Any], tz: str, time_format: s
                 canvas.text(len(when) + 1, y, SEV_WORD[m.severity], SEV_FG[m.severity], W.C_BLACK, True)
             canvas.text_ellipsis(len(head), y, ln, max(1, canvas.w - len(head)), W.C_TEXT)
             y += 1
+
+
+def picture_line(banner: tuple, fits: Any) -> str:
+    """The one line a graphics scene draws for a banner (radar, cameras): ``title  text`` cut with an ellipsis so that
+    ``fits(line)`` holds, the ``+N more`` tag always kept at the end."""
+    _sev, title, text, _fl, more, *_ = banner
+    body = sanitize((f"{title}  " if title else "") + text)
+    tag = f"   +{more} more" if more else ""
+    if fits(body + tag):
+        return body + tag
+    lo, hi = 0, len(body)
+    while lo < hi:                       # the longest cut that fits
+        mid = (lo + hi + 1) // 2
+        if fits(body[:mid].rstrip() + "\u2026" + tag):
+            lo = mid
+        else:
+            hi = mid - 1
+    return body[:lo].rstrip() + "\u2026" + tag

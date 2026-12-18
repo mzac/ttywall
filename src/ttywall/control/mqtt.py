@@ -636,13 +636,17 @@ class MqttBridge:
 
     # -- command handling (sync, testable without a broker) --
 
-    def handle_message(self, topic: str, payload: bytes | str) -> bool:
+    def handle_message(self, topic: str, payload: bytes | str, retain: bool = False) -> bool:
         if topic == self.names.ha_status:
             return False  # handled by the run loop
         text = payload.decode("utf-8", "replace") if isinstance(payload, bytes) else payload
         cmd = parse_command(self.config, topic, text)
         if cmd is None:
             log.warning("ignoring mqtt message on %s (unknown topic or payload)", topic)
+            return False
+        if retain and cmd.name in ("message", "clear_messages"):
+            # a post is not idempotent: a retained command would post again on every reconnect and restart
+            log.warning("ignoring retained mqtt %s command on %s (publish it without retain)", cmd.name, topic)
             return False
         c, d, v = self.controller, cmd.display, cmd.value
         try:
@@ -746,7 +750,7 @@ class MqttBridge:
                     log.info("home assistant is online: re-publishing discovery and state")
                     await self._announce(client)
                 continue
-            self.handle_message(topic, bytes(payload))
+            self.handle_message(topic, bytes(payload), bool(getattr(msg, "retain", False)))
             await self._publish_state(client)
 
     def _client_kwargs(self) -> dict[str, Any]:

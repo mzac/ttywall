@@ -250,14 +250,17 @@ def _size(body: dict[str, Any], ctx) -> tuple[int, int]:
 
 def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T.Theme, *, name: str = "preview",
                    identify: str | None = None, page_index: int = 0, page_count: int = 1,
-                   rotating: bool = False, page_name: str = "preview") -> dict[str, Any]:
+                   rotating: bool = False, page_name: str = "preview", banner: tuple = (),
+                   messages: tuple | None = None) -> dict[str, Any]:
     from ttywall.render.layout import render_page
 
     store = _PreviewStore(ctx.store, {"preview": page_doc})
+    if messages is None:  # an editor preview: the ``messages`` box lists every active message (no banner)
+        messages = tuple(ctx.store.messages.active())
     profile = T.apply_profile(LINUX, theme)
     info = HeaderInfo(display_id=name, page_name=page_name, page_index=page_index, page_count=page_count,
                       now=float(int(ctx.store.clock())), timezone=ctx.config_getter().timezone, connected_since=None,
-                      rotating=rotating, camera_tiles=True)
+                      rotating=rotating, camera_tiles=True, banner=banner, messages=messages)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
     if remap != T.IDENTITY:
@@ -346,8 +349,15 @@ async def view(request: web.Request) -> web.Response:
     page = _page_arg(ctx, {"page": name})
     theme = T.resolve(q.get("theme") or (dash.theme if dash else None) or cfg.theme, cfg.themes)
     # the header names the page (not "PREVIEW"); the status line names what is open: "display browser"
+    # the message board (#130): what every display showing this dashboard gets (messages for all displays and for the
+    # dashboard; one display's own messages show only in that display's view), steady (a browser tab never flashes)
+    from ttywall.core.messages import banner_for
+
+    now = ctx.store.clock()
+    msgs = tuple(m for m in ctx.store.messages.active(now) if m.matches("", dash.id if dash else None))
     out = render_preview(ctx, page, cols, rows, theme, name="browser", page_name=name, page_index=index % len(names),
-                         page_count=len(names), rotating=bool(dash and dash.every))
+                         page_count=len(names), rotating=bool(dash and dash.every),
+                         banner=banner_for(list(msgs), now, flash_ok=False), messages=msgs)
     rot = list(dash.rotation_pages()) if dash else []
     out.update(page=name, index=index % len(names), pages=names,
                dwell=[dash.dwell_for(n) if (dash and n in rot) else 0 for n in names] if dash else [0],

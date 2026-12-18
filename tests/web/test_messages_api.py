@@ -96,3 +96,23 @@ async def test_clear_all_and_the_page(menv):
 async def test_text_is_stored_clean(menv):
     st, d = await call(menv, "post", "messages", {"text": "a\x1b[2Jb\nc"})
     assert st == 201 and "\x1b" not in d["text"] and "\n" not in d["text"]
+
+
+async def test_browser_view_of_a_dashboard_shows_its_banner(menv):
+    """``/view?dashboard=`` (the read-only browser view) shows what every display of the dashboard gets: messages for
+    all displays and for the dashboard, not one display's own."""
+    st, before = await call(menv, "get", "view?dashboard=ops&cols=80&rows=24")
+    assert st == 200
+    await call(menv, "post", "messages", {"text": "Change window tonight", "target": {"dashboard": "ops"}})
+    await call(menv, "post", "messages", {"text": "Only for the wall", "target": {"display": "wall"}})
+    st, d = await call(menv, "get", "view?dashboard=ops&cols=80&rows=24")
+    assert st == 200
+    assert "Change window tonight" in str(d["lines"]) and "Only for the wall" not in str(d["lines"])
+    assert "Change window tonight" not in str(before["lines"])
+
+
+async def test_editor_preview_of_the_messages_box_lists_the_messages(menv):
+    await call(menv, "post", "messages", {"text": "Shown in the preview", "target": {"display": "desk"}})
+    st, d = await call(menv, "post", "pages/preview", {"page": {"grid": {"cols": 1, "rows": 1}, "boxes": [{"widget": "messages", "at": [0, 0, 1, 1]}]}, "cols": 80, "rows": 24})
+    assert st == 200, d
+    assert "Shown in the preview" in str(d["lines"])

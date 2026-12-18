@@ -86,3 +86,14 @@ def test_state_topics(world):
     assert m["ttywall/display/wall/message/state"] == "For the wall"
     assert m["ttywall/display/desk-1/message/state"] == ""
     assert json.loads(m["ttywall/state"])["messages"] == 1
+
+
+def test_retained_post_or_clear_is_ignored(world):
+    """A retained command would post again on every reconnect and restart (posts are not idempotent)."""
+    cfg, store, bridge, audit = world
+    assert bridge.handle_message("ttywall/message/set", "stale", retain=True) is False
+    assert store.messages.active() == [] and audit == []
+    bridge.handle_message("ttywall/message/set", "kept")
+    assert bridge.handle_message("ttywall/clear_messages/set", "PRESS", retain=True) is False
+    assert [m.text for m in store.messages.active()] == ["kept"]
+    assert bridge.handle_message("ttywall/flashing/set", "ON", retain=True)   # other commands keep working retained

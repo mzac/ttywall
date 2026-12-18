@@ -61,7 +61,8 @@ ttywall/display/kitchen/message/set    Dinner's ready
 ```
 
 The state topics show the text of the newest active message for them (empty when none). A payload that is not valid
-posts nothing (the log says why). A message from MQTT is audited as `MQTT command`.
+posts nothing (the log says why). A message from MQTT is audited as `MQTT command`. Publish without `retain`: a
+retained post or clear on a command topic is ignored (it would post again on every reconnect and restart).
 
 ### Home Assistant automations
 
@@ -111,8 +112,10 @@ Option `displays.<id>.messages` (Displays > Edit display > Messages):
 has fewer than 5 rows or the screen is narrower than 20 columns). It shows the most severe active message of the display
 (the newest of equals); `+N more` says how many others wait. Title on its own row, the text wrapped over up to three rows
 (one on a small screen, title in front). On graphics pages (radar, cameras) the same banner is drawn inside the picture,
-as a bar across the top. Text displays, the text mirror in Displays and `/view` show it (the mirror of a graphics page
-shows the text version, banner included).
+as a bar across the top (on the radar it covers the header row with the title and clock while it is shown). Text
+displays, the text mirror in Displays and `/view?display=` show it (the mirror of a graphics page shows the text
+version, banner included). `/view?dashboard=` shows what every display of that dashboard gets: messages for all
+displays and for the dashboard (never flashing), not one display's own.
 
 **The `messages` box** (any page, source-less like `problems`): `{widget: messages, options: {limit: 20}}` lists the
 display's messages newest first, `HH:MM SEV title: text`, the border in the colour of the most severe one. In the page

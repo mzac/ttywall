@@ -217,15 +217,15 @@ class CameraScene:
         return int(t) % 2 if self._banner and self._banner[3] else 0
 
     def _draw_banner(self, out: Image.Image, t: float) -> None:
-        sev, title, text, _flash, more, *_ = self._banner
+        sev = self._banner[0]
         w, _h = self.size
         f = font(max(16, min(30, _h // 28)), True)
         bh = f.size + 14
         col = {"crit": RED, "warn": AMBER}.get(sev, (90, 140, 220))
-        line = (f"{title}  " if title else "") + text + (f"   +{more} more" if more else "")
+        from ttywall.render.messages import picture_line
+
         room = w - 2 * BORDER - 24
-        while line and f.getlength(line) > room:
-            line = line[:-2] + "~"
+        line = picture_line(self._banner, lambda s: f.getlength(s) <= room)
         d = ImageDraw.Draw(out)
         x0, y0 = BORDER, HEADER_H + BORDER
         if self._banner_phase(t):

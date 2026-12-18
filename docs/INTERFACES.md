@@ -1196,6 +1196,8 @@ box border follows the problems of the items read (`facts` have none) and `core/
   `<instance>/display/<id>/message/set`, state topics `.../message/state` = newest matching text), button `clear_messages`,
   sensor `messages`, `messages` in the state JSON. Command payload: plain text or a JSON object with `text` and optionally
   `title`, `severity`, `ttl`, `until`, `target`, `flash` (other keys: refused). A display topic forces its own display as target.
+  `MqttBridge.handle_message(topic, payload, retain)` ignores a retained `message` or `clear_messages` command (a post
+  is not idempotent).
 - **Display**: `displays.<id>.messages` = `banner` (default) | `widget-only` | `off` (also in the assignment API/form).
   `ViewerRegistry._messages(v, now, no_flash)` returns `(messages, banner)` for a viewer: targets by display and the
   display's effective dashboard, per-viewer `msg_dismissed` (ids, memory only), `Viewer.msg_banner` (the tuple shown now).
@@ -1203,7 +1205,10 @@ box border follows the problems of the items read (`facts` have none) and `core/
   `banner_height`, `draw_banner`; 1 to 3 rows, never when the area has fewer than 5 rows or the screen fewer than 20 columns)
   and shrinks the page area; the `messages` box is drawn by `_draw_messages_box` (options: `limit` 1-50). Graphics scenes get
   `set_banner(tuple)` (radar and camera scenes draw a bar across the top, two flash phases); the layer scene's text carries
-  it. Flash: banner flash is on only when the message flashes, flashing is enabled, the store is not muted and the display
+  it; `render/messages.py` `picture_line` fits their one line (ellipsis, `+N more` kept). `web/api_layout.render_preview`
+  takes `banner`/`messages`: `/api/v1/view?dashboard=` passes the messages for all displays and that dashboard (steady),
+  editor previews list every active message in the `messages` box (no banner).
+  Flash: banner flash is on only when the message flashes, flashing is enabled, the store is not muted and the display
   does not have flash off; two phases of the page's phase.
 - **Keys**: `x` is built in (`msg_dismiss`, PAGE context, navigate mode) and Esc resolves to it while a banner is shown
   (`resolve(..., banner=True)` is tried before everything else); a keyboard page change (`Keyboard._go`) dismisses all of

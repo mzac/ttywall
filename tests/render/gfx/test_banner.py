@@ -48,3 +48,13 @@ def test_camera_banner_draws_flashes_and_clears():
     assert differs(sc.render(t).copy(), sc.render(t + 1).copy())
     sc.set_banner(())
     assert not differs(plain, sc.render(t))
+
+
+def test_picture_line_cuts_the_text_and_keeps_the_count():
+    from ttywall.render.messages import picture_line
+
+    b = ("warn", "Maintenance", "Change window 22:00 to 23:00: the network may drop for a minute", False, 3, "x")
+    assert picture_line(b, lambda s: True) == "Maintenance  Change window 22:00 to 23:00: the network may drop for a minute   +3 more"
+    got = picture_line(b, lambda s: len(s) <= 40)
+    assert len(got) <= 40 and got.endswith("\u2026   +3 more") and got.startswith("Maintenance  Change")
+    assert picture_line(("info", "", "short", False, 0, "y"), lambda s: len(s) <= 3) == "sh\u2026"

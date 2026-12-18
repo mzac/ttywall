@@ -1026,7 +1026,7 @@ class RadarScene:
         flashing one alternates a filled bar and a framed one (the page's own two phases)."""
         if not self._banner:
             return
-        sev, title, text, flash, more, *_ = self._banner
+        sev, flash = self._banner[0], self._banner[3]
         ph = int(t) % 2 if flash else 0
         key = (self._banner[:5], ph, self.size)
         if self._banner_img is None or self._banner_img[0] != key:
@@ -1036,11 +1036,12 @@ class RadarScene:
             im = Image.new("L", (bw, bh), 0)
             d = ImageDraw.Draw(im)
             base = {"crit": self.emc, "warn": AMBER}.get(sev)
-            line = (f"{title}  " if title else "") + text + (f"   +{more} more" if more else "")
-            while line and f.getlength(line) > bw - 24:
-                line = line[:-2] + "~" if not line.endswith("~") else line[:-2] + "~"
+            from ttywall.render.messages import picture_line
+
+            line = picture_line(self._banner, lambda s: f.getlength(s) <= bw - 24)
             if ph:
                 d.rectangle((0, 0, bw - 1, bh - 1), fill=(base + 2) if base is not None else self.cv(170))
+                d.fontmode = "1"     # dark text on the fill: no anti-aliased steps (they fall between palette colours)
                 d.text((12, (bh - f.size) // 2 - 1), line, font=f, fill=0)
             else:
                 d.rectangle((0, 0, bw - 1, bh - 1), outline=(base + 3) if base is not None else self.cv(190), width=3)
