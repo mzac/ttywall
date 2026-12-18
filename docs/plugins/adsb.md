@@ -303,9 +303,15 @@ Options of `graphics`: `scene` (`radar`), `source` (the adsb source id; default 
 `clutter` (faint ground clutter, default off), `labels` (default on), `ground` (show aircraft on the ground, default
 on), `icon` (`plane`: a small aircraft pointing along its track, the default; `dot`: a dot with a heading line) and
 `map`, `map_style`, `map_airports`, `map_brightness`, `map_tiles`, `map_attribution` (below) and `data` (second line of a label: `plain`, e.g. `11,000 ft ↑ 320 kt A320` or `FL350 ↓ 450 kt`, the default; `atc`: the
-compact controller's block `110^32`, altitude in hundreds, climb mark, speed in tens). Each aircraft draws its track
-history as a line fading towards its oldest point; its length is the source's `trail_points` x `trail_step` (default 6 x 10 s
-= 1 min; e.g. 18 points for 3 min). Emergency squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
+compact controller's block `110^32`, altitude in hundreds, climb mark, speed in tens). Traffic is drawn above the map: the map is held at the
+dimmest levels of the ramp (never brighter than about a quarter of it) and the aircraft icons, vectors and labels at the brightest.
+Each aircraft shows up to six history dots behind it, newest brightest, picked evenly from the source's trail (its length is
+`trail_points` x `trail_step`, default 6 x 10 s = 1 min; without trail points the beam's older hits are shown), and a speed
+vector: the line to where it will be in one minute on its track at its speed (not drawn under 30 kt, on the ground, or when
+it would be too short to read). Data-block text has a dark halo so the map does not cut into it. The selected flight keeps its
+history line. An emergency squawk (7500, 7600, 7700) draws a ring that flashes once a second between bright and dim; the
+text never flashes. The row of such an aircraft is pinned to the top of the list, also while the list scrolls. Emergency
+squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
 sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
 (docs/display-device.md, "Graphics mode").
 

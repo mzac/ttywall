@@ -84,13 +84,26 @@ def test_panned_view_draws_the_receiver_mark_off_centre_and_the_blips_move():
 
 
 def test_sweep_off_gives_the_same_picture_object_between_updates():
-    sc = scene(sweep=False)
+    sc = RadarScene(1280, 720, fmt=None, dither=False, sweep=False)
+    sc.update(facts(30, emergency=None), T)
     a = sc.render(T + 1.0)
     assert sc.render(T + 2.0) is a and sc.render(T + 7.3) is a
     assert not sc.sweeping
-    sc.update(facts(30, seed=9), T + 8)           # new data: a new picture
+    sc.update(facts(30, seed=9, emergency=None), T + 8)           # new data: a new picture
     b = sc.render(T + 8.5)
     assert b is not a and sc.render(T + 9.0) is b
+
+
+def test_emergency_ring_flashes_while_the_rest_stays_and_the_row_is_pinned():
+    sc = scene(sweep=False)
+    a = sc.render(T + 2.0).copy()
+    b = sc.render(T + 3.0).copy()
+    assert ImageChops.difference(a, sc.render(T + 4.0)).getbbox() is None     # two phases, once a second
+    diff = ImageChops.difference(a, b).getbbox()
+    assert diff is not None
+    x, y = sc._px(*next((t.ac.e, t.ac.n) for t in sc.tracks if t.ac.emergency))
+    assert diff[0] >= x - 20 and diff[2] <= x + 20 and diff[1] >= y - 20 and diff[3] <= y + 20   # only the ring moves
+    assert sc._ordered(sc._shown)[0][0].ac.emergency
 
 
 def test_sweep_off_has_no_beam_no_afterglow_and_blips_at_their_latest_position():
