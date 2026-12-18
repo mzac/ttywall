@@ -1702,6 +1702,9 @@
     function editPage(o, kind) {
       var d = o ? o.doc : kind === 'cameras' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro;
+      // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
+      // below disables what this page needs
+      $('page-form').querySelectorAll('input,select,textarea,button').forEach(function (n) { n.disabled = false; });
       pgfx = d.graphics || null;
       // a page with another graphics scene (radar) keeps it untouched: no kind choice
       $('pe-kindrow').hidden = !!(pgfx && pgfx.scene !== 'cameras');

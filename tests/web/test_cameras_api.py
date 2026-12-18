@@ -135,3 +135,36 @@ async def test_show_on_display_command_goes_to_the_controller(cenv):
     cenv.ctx.hub = SimpleNamespace(connected=lambda d: True)
     st, d = await call(cenv, "post", f"displays/{row.id}/command", {"command": "camera", "camera": "cams/Driveway", "seconds": 30})
     assert st == 200 and calls == [(row.id, "cams/Driveway", 30)]
+
+
+async def test_custom_layout_round_trip_refusals_and_preview(cenv):
+    """layout custom through the web API: stored as sent, overlapping / outside / missing places refused with the
+    entry's path (PUT and YAML import alike), the preview draws the placeholders at the places in reading order."""
+    g = {"scene": "cameras", "layout": "custom", "grid": [6, 4], "tolerance": 12,
+         "cameras": [{"camera": "cams/Porch", "at": [2, 0, 4, 4]}, {"camera": "cams/Driveway", "at": [0, 0, 2, 2]}]}
+    page = {"grid": {"cols": 12, "rows": 12}, "boxes": [], "graphics": g}
+    st, d = await call(cenv, "put", "pages/yard", page)
+    assert st in (200, 201), d
+    assert cenv.settings.get_object("pages", "yard").doc["graphics"] == g
+    bad = [({"at": [1, 0, 2, 2]}, "cameras.1.at: overlaps"), ({"at": [5, 0, 2, 2]}, "cameras.1.at: outside the 6x4 grid"),
+           ({}, "cameras.1.at: layout custom needs a place")]
+    for extra, msg in bad:
+        cams = [g["cameras"][0], {"camera": "cams/Driveway", **extra}]
+        st, d = await call(cenv, "put", "pages/yard", {**page, "graphics": {**g, "cameras": cams}})
+        assert st == 422 and msg in d["error"]["message"], d
+    st, d = await call(cenv, "put", "pages/yard", {**page, "graphics": {**g, "grid": [30, 4]}})
+    assert st == 422 and "grid" in d["error"]["message"]
+    import yaml
+    doc = {"pages": {"imp": {"graphics": {**g, "cameras": [g["cameras"][0], {"camera": "cams/Driveway", "at": [3, 1, 1, 1]}]}}}}
+    r = await cenv.client.post("/api/v1/config/import", json={"yaml": yaml.safe_dump(doc), "dry_run": True}, headers=cenv.hdr())
+    assert r.status >= 400 and "pages.imp.graphics.cameras.1.at: overlaps" in await r.text()
+    assert cenv.settings.get_object("pages", "imp") is None
+    # the stored page is unchanged by the refusals; the preview numbers the tiles row by row
+    assert cenv.settings.get_object("pages", "yard").doc["graphics"] == g
+    st, d = await call(cenv, "post", "pages/preview", {"page": page, "cols": 120, "rows": 33})
+    assert st == 200
+    rows = ["".join(c[0] for c in line) for line in d["lines"]]
+    text = "\n".join(rows)
+    assert "1 Driveway" in text and "2 Porch" in text and "[camera]" in text
+    top = next(i for i, r in enumerate(rows) if "1 Driveway" in r)
+    assert rows[top].index("1 Driveway") < rows[top].index("2 Porch")   # Driveway on the left, Porch to its right

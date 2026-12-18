@@ -62,9 +62,11 @@
         if (sel.length < MAX) {
           var ne = { source: c.source, camera: c.camera, settings: {} };
           if (isCustom()) {
-            var spot = freeSpot(allAt());
+            var ats = allAt(), spot = freeSpot(ats), split = spot ? -1 : splitLargest(ats);
+            if (split >= 0) { sel[split].at = ats[split]; spot = ats[sel.length]; }
             if (!spot) { drawAll(); o.say('no free place for ' + c.label + ' in the ' + grid[0] + 'x' + grid[1] + ' grid: make the grid larger, or make a camera smaller or remove one'); return; }
             ne.at = spot;
+            if (split >= 0) o.say(c.label + ' takes half of the place of ' + cname(split));
           }
           sel.push(ne);
         }
@@ -89,14 +91,18 @@
     }
     function label(s) { var c = find(s); return s.settings.label || (c && c.label) || s.camera; }
     function drawSelected() {
-      var ul = dom.sel; ul.textContent = '';
+      var ul = dom.sel, open = {};
+      // a redraw (layout change, a box moved) keeps the settings that were open open
+      [].forEach.call(ul.querySelectorAll('li.cam-sel'), function (li) { var d = li.querySelector('details'); if (d && d.open) open[li.dataset.k] = true; });
+      ul.textContent = '';
       dom.none.hidden = sel.length > 0;
       sel.forEach(function (s, i) {
         var c = find(s), st = c ? statusOf(c, now) : ['unknown', 'not listed by its source right now'];
         var set = s.settings;
-        var li = el('li', { 'class': 'cam-sel', 'data-i': i });
+        var li = el('li', { 'class': 'cam-sel', 'data-i': i, 'data-k': key(s) });
         var handle = el('span', { 'class': 'cam-handle', title: 'drag to reorder', 'aria-hidden': 'true', text: '\u2261' });
-        handle.addEventListener('pointerdown', function () { if (!locked) li.draggable = true; });
+        handle.addEventListener('pointerdown', function () { if (!locked && !isCustom()) li.draggable = true; });
+        handle.hidden = isCustom();
         li.addEventListener('dragstart', function (ev) { dragFrom = i; ev.dataTransfer.effectAllowed = 'move'; try { ev.dataTransfer.setData('text/plain', String(i)); } catch (e) { /* ignore */ } li.classList.add('drag'); });
         li.addEventListener('dragend', function () { li.draggable = false; li.classList.remove('drag'); });
         li.addEventListener('dragover', function (ev) { if (dragFrom >= 0) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; } });
@@ -107,6 +113,7 @@
         var up = el('button', { type: 'button', 'class': 'cam-up', 'aria-label': 'move ' + label(s) + ' up', text: '\u2191' });
         var down = el('button', { type: 'button', 'class': 'cam-down', 'aria-label': 'move ' + label(s) + ' down', text: '\u2193' });
         up.disabled = locked || i === 0; down.disabled = locked || i === sel.length - 1;
+        up.hidden = down.hidden = isCustom();   // custom: the order is the places' (row by row), as on the display
         up.addEventListener('click', function () { move(i, -1); }); down.addEventListener('click', function () { move(i, 1); });
         var rm = el('button', { type: 'button', 'aria-label': 'remove ' + label(s), text: 'Remove' }); rm.disabled = locked;
         rm.addEventListener('click', function () { sel.splice(i, 1); csel = -1; drawAll(); changed(); o.say('removed ' + label(s)); });
@@ -143,12 +150,25 @@
             field('Sharpen', tri('sharpen', 'sharpen')), field('Caption', tri('caption', 'caption')),
             el('fieldset', { 'class': 'cam-cropset' }, [el('legend', { text: 'Crop (percent of the turned picture: x, y, width, height)' })].concat(cin)),
             el('p', { 'class': 'actions cam-showrow' }, [el('label', {}, [el('span', { text: 'Display ' }), dsp]), show])])]);
+        det.open = !!open[key(s)];
         li.appendChild(head); li.appendChild(det);
         if (locked) li.querySelectorAll('input,select,button:not(.cam-up):not(.cam-down)').forEach(function (n) { if (!n.closest('.cam-showrow')) n.disabled = true; });
         ul.appendChild(li);
       });
     }
-    function drawAll() { drawAvailable(); drawSelected(); drawCanvas(); }
+    function drawAll() { readingOrder(); drawAvailable(); drawSelected(); drawCanvas(); }
+    // layout custom: the cameras in the order the display numbers and picks them (row, then column of the place;
+    // core/camentry.py reading_order), so the list, the preview's numbers and the saved YAML agree
+    function readingOrder() {
+      if (!isCustom() || cdrag) return;
+      var cur = csel >= 0 ? sel[csel] : null;
+      sel = sel.map(function (s, k) { return [s, k]; }).sort(function (p, q) {
+        var a = p[0].at || [0, 0], b = q[0].at || [0, 0];
+        return (a[1] - b[1]) || (a[0] - b[0]) || (p[1] - q[1]);
+      }).map(function (p) { return p[0]; });
+      csel = cur ? sel.indexOf(cur) : -1;
+    }
+    function setLegend() { dom.legend.textContent = isCustom() ? 'On this page (numbered row by row, as the display picks them)' : 'On this page, in order'; }
 
 
     // ---- layout custom: the grid canvas -----------------------------------------------------------------------
@@ -168,6 +188,18 @@
         if (w === 1 && h === 1) return null;
         if (w >= h && w > 1) w--; else if (h > 1) h--; else w--;
       }
+    }
+    // no free place: the largest box gives up half of itself (along its longer side on the screen); the new place is
+    // pushed to ``ats``. -1 when every box is a single cell.
+    function splitLargest(ats) {
+      var best = -1;
+      ats.forEach(function (a, k) { if ((a[2] > 1 || a[3] > 1) && (best < 0 || a[2] * a[3] > ats[best][2] * ats[best][3])) best = k; });
+      if (best < 0) return -1;
+      var a = ats[best], wide = a[3] < 2 || (a[2] > 1 && a[2] * 16 / grid[0] >= a[3] * 9 / grid[1]), b;
+      if (wide) { var w1 = Math.ceil(a[2] / 2); b = [a[0] + w1, a[1], a[2] - w1, a[3]]; ats[best] = [a[0], a[1], w1, a[3]]; }
+      else { var h1 = Math.ceil(a[3] / 2); b = [a[0], a[1] + h1, a[2], a[3] - h1]; ats[best] = [a[0], a[1], a[2], h1]; }
+      ats.push(b);
+      return best;
     }
     // the preset's tiles in cells (what the display draws for it), so that choosing custom moves nothing
     function presetCells(layout, n) {
@@ -199,30 +231,33 @@
     function placeAll() {
       var placed = [];
       sel.forEach(function (s) {
-        if (!(s.at && free(placed, s.at, -1))) s.at = freeSpot(placed) || [0, 0, 1, 1];
-        placed.push(s.at);
+        if (s.at && free(placed, s.at, -1)) { placed.push(s.at); return; }
+        var spot = freeSpot(placed);
+        if (spot) { placed.push(spot); return; }
+        if (splitLargest(placed) < 0) placed.push([0, 0, 1, 1]);   // a full grid of single cells: the save says what is wrong
       });
+      sel.forEach(function (s, k) { s.at = placed[k]; });
     }
     function setGridInputs() { dom.gc.value = grid[0]; dom.gr.value = grid[1]; }
     function layoutChanged() {
       var now2 = dom.layout.value, note = '';
       if (now2 === 'custom' && lastLayout !== 'custom') { note = convertFrom(lastLayout); setGridInputs(); csel = -1; }
-      lastLayout = now2; showCanvasUi();
+      lastLayout = now2; showCanvasUi(); drawAll();
       if (note) o.say('cameras placed as the ' + dom.layout.options[dom.layout.selectedIndex].text + ' layout shows them; now drag and resize them' + note);
       drawCanvas();
     }
     function showCanvasUi() {
       var on = isCustom();
-      dom.custom.hidden = !on; if (o.stageHost) o.stageHost.hidden = !on;
+      dom.custom.hidden = !on; if (o.stageHost) o.stageHost.hidden = !on; setLegend();
       if (on) fitStage();
     }
     function gridChanged() {
       var c = Math.round(Number(dom.gc.value)), r = Math.round(Number(dom.gr.value));
-      if (!(c >= 1 && r >= 1)) return;
-      c = Math.min(GRID_MAX, c); r = Math.min(GRID_MAX, r);
+      if (!(c >= 1 && r >= 1)) { setGridInputs(); return; }
+      c = Math.min(GRID_MAX, c); r = Math.min(GRID_MAX, r); dom.gc.value = c; dom.gr.value = r;
       if (c === grid[0] && r === grid[1]) return;
       var old = grid; grid = [c, r];
-      var ats = allAt(), mins = minsAll();
+      var ats = scaled(allAt(), old, grid), mins = minsAll();
       for (var i = 0; i < ats.length; i++) {      // boxes outside the new grid are brought in (and push others aside)
         if (PL.inGrid(ats[i], c, r)) continue;
         var a = [Math.max(0, Math.min(ats[i][0], c - 1)), Math.max(0, Math.min(ats[i][1], r - 1)), 1, 1];
@@ -233,7 +268,18 @@
         ats = got;
       }
       ats.forEach(function (a, k) { sel[k].at = a; });
-      drawCanvas(); changed(); o.say('grid is now ' + c + ' columns by ' + r + ' rows');
+      drawAll(); changed(); o.say('grid is now ' + c + ' columns by ' + r + ' rows');
+    }
+    // the boxes keep their share of the screen in the new grid (edges scaled and rounded, so boxes that touched still
+    // touch); where rounding would make two overlap or a box empty, the box keeps its cells (and is brought in below)
+    function scaled(ats, from, to) {
+      function e(v, a, b) { return Math.round(v * b / a); }
+      var out = ats.map(function (a) {
+        var x0 = e(a[0], from[0], to[0]), x1 = e(a[0] + a[2], from[0], to[0]), y0 = e(a[1], from[1], to[1]), y1 = e(a[1] + a[3], from[1], to[1]);
+        return [x0, y0, x1 - x0, y1 - y0];
+      });
+      var ok = out.every(function (a, k) { return a[2] >= 1 && a[3] >= 1 && out.every(function (b, j) { return j <= k || !PL.overlaps(a, b); }); });
+      return ok ? out : ats;
     }
     function stageEl() { return dom.stage; }
     function fitStage() {
@@ -269,7 +315,11 @@
       if (csel >= sel.length) csel = -1;
       sel.forEach(function (s, i) {
         var d = ov.children[i], c = find(s), st = c ? statusOf(c, now) : ['unknown', 'not listed by its source right now'], lifted = cdrag && cdrag.i === i;
-        if (!lifted) placeAt(d, s.at || [0, 0, 1, 1]);
+        if (!lifted) {
+          if (d.dataset.k !== key(s)) {     // the box now shows another camera (the order changed): no slide from the old place
+            d.dataset.k = key(s); d.style.transition = 'none'; placeAt(d, s.at || [0, 0, 1, 1]); void d.offsetWidth; d.style.transition = '';
+          } else placeAt(d, s.at || [0, 0, 1, 1]);
+        }
         d.className = 'pe-b cam-b' + (i === csel ? ' sel' : '') + (lifted ? ' lift' : '') + (locked ? ' locked' : '');
         d.setAttribute('aria-label', 'camera ' + cname(i) + ', ' + atText(s.at || [0, 0, 1, 1]) + (i === csel ? ', selected' : '') + (locked ? '' : '. Arrow keys move it, Shift and arrow keys resize it'));
         d.setAttribute('aria-pressed', i === csel ? 'true' : 'false');
@@ -395,7 +445,8 @@
     }
     function apply(ats, i) {
       ats.forEach(function (a, k) { sel[k].at = a.slice(); });
-      drawCanvas(); changed(); o.say(cname(i) + ': ' + atText(sel[i].at));
+      var moved = sel[i]; csel = i; drawAll(); i = sel.indexOf(moved);
+      changed(); o.say(cname(i) + ': ' + atText(sel[i].at));
       var d = dom.ov.children[i]; if (d && document.activeElement !== d) d.focus({ preventScroll: true });
     }
     function onKey(ev, i) {
@@ -443,7 +494,8 @@
       el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen'])])]));
     root.appendChild(dom.custom);
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Available cameras' }), el('p', {}, [fl]), dom.avail]));
-    root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'On this page, in order' }), dom.none, dom.sel]));
+    dom.legend = el('legend', { text: 'On this page, in order' });
+    root.appendChild(el('fieldset', { 'class': 'pe-group' }, [dom.legend, dom.none, dom.sel]));
 
     function entryOf(s) {
       var set = s.settings, e = {}, any = false;

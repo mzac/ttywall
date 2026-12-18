@@ -167,17 +167,20 @@ Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a 
   fetched only while a display shows them). The list comes from `GET /api/v1/cameras` (viewer role): names, kind and
   status only, **never a URL, a credential or a picture**.
 - **On this page, in order**: drag the handle or use the up/down buttons (keyboard); each row opens its settings: label,
-  interval, fit, rotate, crop (four numbers, percent), sharpen, caption. Empty = the page's value.
+  interval, fit, rotate, crop (four numbers, percent), sharpen, caption. Empty = the page's value. With the custom
+  layout the list is numbered row by row, as the display picks the cameras (no reorder buttons: the places decide).
 - **Page**: layout (`auto`, `1`, `2x2`, `3x3`, `1+3`, **Custom (drag and resize)**), fit, interval, captions, sharpen.
   Keys the form does not know (for example `tolerance`, `resolution`) are kept as they are.
 - **Custom layout**: choosing it starts from where the current layout puts the cameras (converted to cells, so nothing
   jumps) and shows a grid under the preview with one box per camera, labelled with its name and a status dot (never a
   picture). It follows the page editor's rules: drag a box to move it, drag its edges or corners to resize it, the other
   boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it (the change is
-  announced). A camera you add takes the first free spot (if there is none, it says so: make the grid larger or a box
-  smaller); removing a camera frees its cells. **Grid columns / rows** change the grid; boxes outside a smaller grid are
-  brought in, or the change is refused with a message. Save writes `layout: custom`, `grid` and an `at` per camera;
-  choosing a preset again drops `grid` and `at`. The server's preview below draws labelled placeholders at the places.
+  announced). A camera you add takes the first free spot; when the boxes fill the grid, the largest box gives up half
+  of its place (it says so). Removing a camera frees its cells. **Grid columns / rows** change the grid: the boxes keep
+  their share of the screen (a 24-column grid doubles every box's columns); when that cannot be done exactly (a coarser
+  grid), boxes outside it are brought in, or the change is refused with a message. Save writes `layout: custom`,
+  `grid` and an `at` per camera, the cameras in reading order; choosing a preset again drops `grid` and `at`. The
+  server's preview draws labelled placeholders at the places, numbered as the display picks them.
 - The preview draws labelled tiles in the right layout, no pictures: the web interface never shows camera pictures.
   **Show on display (30 s)** on a camera sends the camera command to the chosen display, so the framing is checked on
   the real screen.

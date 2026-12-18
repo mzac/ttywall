@@ -141,8 +141,12 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
         img = _base(f.image, w, h, fit, sharpen, caption, rotate, crop, False)
     if caption and h >= CAPTION_H * 3:
         d = ImageDraw.Draw(img)
-        _text(d, (6, h - CAPTION_H + 2), label[:max(4, w // 14)], (235, 240, 235), 13, True)
-        _text(d, (w - 6, h - CAPTION_H + 2), _clock(f.t, tz), (200, 210, 200), 13, anchor="ra")
+        clock = w >= 150                     # a narrow tile (layout custom) keeps the name and drops the time
+        room = (w - 12 - (76 if clock else 0)) // 8
+        if room > 0:
+            _text(d, (6, h - CAPTION_H + 2), label[:min(max(4, w // 14), room)], (235, 240, 235), 13, True)
+        if clock:
+            _text(d, (w - 6, h - CAPTION_H + 2), _clock(f.t, tz), (200, 210, 200), 13, anchor="ra")
         if stale:
             _text(d, (w // 2, h - CAPTION_H + 2), f"STALE {_mmss(now - f.t)}", AMBER, 13, True, anchor="ma")
     elif stale:

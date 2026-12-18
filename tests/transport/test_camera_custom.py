@@ -143,6 +143,42 @@ def test_scene_draws_tiles_at_their_cells_and_leaves_the_rest_black():
     assert img.getpixel((x0 + w0 // 2, y0 + h0 // 2)) != (0, 0, 0)
 
 
+def test_tiles_smaller_than_the_tile_minimum_stay_in_their_cells():
+    """A fine grid on a small picture gives tiles of a few pixels: they never paint over the gap or a neighbour, and a
+    narrow tile's caption keeps the name and drops the time."""
+    cams = [("c", "a", "Alpha"), ("c", "b", "Bravo")]
+    sc = CameraScene(320, 180, cameras=cams, layout="custom", grid=(24, 24), at=[(0, 0, 1, 1), (1, 0, 23, 24)])
+    st = []
+    for i in range(2):
+        s = CameraState()
+        s.frame = CameraFrame(gradient(64, 40, 80 + i * 50), NOW, (64, 40), 2)
+        st.append(s)
+    sc.feed(st)
+    img = sc.render(NOW)
+    (x0, y0, w0, h0), (x1, y1, w1, h1) = sc.rects
+    assert h0 < 8                          # camview draws at least 8 x 8
+    for x in range(x0 + w0, x1):           # the gap between the two tiles stays black
+        for y in range(y0, y0 + 8):
+            assert img.getpixel((x, y)) == (0, 0, 0), (x, y)
+    for y in range(y0 + h0, y0 + 12):      # and so does the cell below the tiny tile
+        assert img.getpixel((x0, y)) == (0, 0, 0), y
+    sc.set_view(0, False)                  # picked with the keyboard: the highlight fits the tiny tile
+    img = sc.render(NOW + 1)
+    assert img.getpixel((x0, y0)) == (255, 176, 0) and img.getpixel((x0, y0 + h0)) == (0, 0, 0)
+
+
+def test_narrow_tile_caption_drops_the_time():
+    from ttywall.render.gfx import camview
+    s = CameraState()
+    s.frame = CameraFrame(gradient(64, 40, 10), NOW, (64, 40), 2)
+    wide = camview.tile(s, "Driveway", 400, 120, now=NOW)
+    narrow = camview.tile(s, "Driveway", 100, 120, now=NOW)
+    # the time sits at the right end of the caption bar: bright text there on a wide tile, none on a narrow one
+    def bright(img, x0, x1):
+        return any(sum(img.getpixel((x, y))) > 540 for x in range(x0, x1) for y in range(120 - 16, 120 - 2))
+    assert bright(wide, 400 - 60, 400 - 6) and not bright(narrow, 100 - 20, 100 - 2)
+
+
 def test_scene_without_at_for_every_camera_shows_the_ones_that_have_it():
     sc = CameraScene(320, 200, cameras=[("c", "a", "A"), ("c", "b", "B")], layout="custom", at=[(0, 0, 6, 8)])
     sc.render(NOW)

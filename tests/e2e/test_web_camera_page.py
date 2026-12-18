@@ -288,3 +288,45 @@ def test_custom_layout_desktop(base):
 
 def test_custom_layout_phone(base):
     run_custom(base, PHONE, "customphone")
+
+
+def test_custom_layout_full_grid_add_and_grid_scale(base):
+    """A custom page whose boxes fill the grid (two cameras from auto: 2 x 1) still takes a third camera: the largest
+    box gives up half. A finer grid keeps every box's share of the screen. The list is numbered row by row."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            pg = br.new_context(viewport=DESKTOP).new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(base + "login")
+            pg.fill("#username", "admin"); pg.fill("#password", PW)
+            pg.keyboard.press("Enter")
+            pg.wait_for_url(lambda u: not u.endswith("/login"))
+            pg.goto(base + "displays#pages")
+            pg.click("#page-newcam")
+            pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+            pg.fill("#page-id", "fullgrid")
+            for n in ("Porch", "Driveway"):
+                pg.check(f"[aria-label='use camera {n}']")
+            pg.select_option("[aria-label='camera page layout']", "custom")
+            pg.wait_for_selector("#pe-camstage .pe-b")
+            labels = lambda: pg.eval_on_selector_all("#pe-camstage .pe-b", "e => e.map(x => x.getAttribute('aria-label'))")
+            assert any("column 1, row 1, 6 by 8" in x for x in labels()) and any("column 7, row 1, 6 by 8" in x for x in labels())
+            pg.check("[aria-label='use camera Garage']")
+            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            assert "takes half of the place" in pg.inner_text("#pe-camstatus")
+            assert any("Garage, column 1, row 5, 6 by 4" in x for x in labels()), labels()   # the box is taller than wide on screen: split across
+            # numbered row by row (as the display picks them), no reorder buttons
+            names = pg.eval_on_selector_all("#pe-camform li.cam-sel .cam-name", "e => e.map(x => x.textContent)")
+            assert names == ["Porch", "Driveway", "Garage"]
+            assert pg.locator("#pe-camform li.cam-sel .cam-up:visible").count() == 0
+            # a grid twice as fine: same shares (cells doubled)
+            pg.fill("[aria-label='camera grid columns']", "24"); pg.keyboard.press("Tab")
+            assert any("Garage, column 1, row 5, 12 by 4" in x for x in labels()), labels()
+            pg.fill("[aria-label='camera grid columns']", "99"); pg.keyboard.press("Tab")
+            assert pg.input_value("[aria-label='camera grid columns']") == "24"    # at most 24, the field says so
+            shot(pg, "camera-custom-fullgrid-1280")
+            assert errors == [], errors
+        finally:
+            br.close()

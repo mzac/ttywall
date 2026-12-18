@@ -193,6 +193,8 @@ class CameraScene:
         for ci, rect, key in zip(self._shown, self.rects, keys):
             if self._tiles.get(ci) != key:
                 img = camview.tile(self.states[ci], self.cameras[ci][2], rect[2], rect[3], now=t, **self._tile_args(ci))
+                if img.size != (rect[2], rect[3]):   # a tile smaller than camview's minimum: never over its neighbours
+                    img = img.crop((0, 0, rect[2], rect[3]))
                 self._canvas.paste(img, rect[:2])
                 self._tiles[ci] = key
         self._draw_chrome(t, has_hints)
@@ -219,9 +221,10 @@ class CameraScene:
                 self._hl = (key, camview.tile(self.states[ci], self.cameras[ci][2], w - 2 * k, h - 2 * k, now=t, **args))
             out.paste(self._hl[1], (x + k, y + k))
         d = ImageDraw.Draw(out)
-        for j in range(HIGHLIGHT):
-            d.rectangle([x + j, y + j, x + w - 1 - j, y + h - 1 - j], outline=AMBER)
-        d.rectangle([x + HIGHLIGHT, y + HIGHLIGHT, x + w - 1 - HIGHLIGHT, y + h - 1 - HIGHLIGHT], outline=(0, 0, 0))
+        for j in range(HIGHLIGHT + 1):           # a tile of a few pixels (layout custom, fine grid) gets what fits
+            if 2 * j >= w or 2 * j >= h:
+                break
+            d.rectangle([x + j, y + j, x + w - 1 - j, y + h - 1 - j], outline=AMBER if j < HIGHLIGHT else (0, 0, 0))
 
     def _draw_help(self, out: Image.Image) -> None:
         """The key list as a framed box in the middle of the picture (a picture has no text layer)."""
