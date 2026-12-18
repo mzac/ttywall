@@ -205,6 +205,8 @@ class RadarScene:
         self.f_row = font(sz(16 if self.list_small else 20))             # the flight list's rows
         self.row_pad = 3 if self.list_small else 6
         self.D = decay_table(tail)
+        self._r2: bytes | None = None
+        self._r2_of: Any = None
         self.canon = canon_lut(self.pal, fmt)
         self.emc = RED if kind != "amber" else CYAN            # emergency accent: must differ from the theme colour
         self.cx = self.cy = S // 2
@@ -841,9 +843,7 @@ class RadarScene:
             self._shown = [(tr, hits) for tr, hits, _ in shown]
         shown = self._shown
         a16 = int(a * 65536) & 65535
-        # lut[theta] = D((a16 - theta) mod 65536)
-        lut = list(bytes(reversed(self.D[:a16 + 1])) + bytes(reversed(self.D[a16 + 1:])))
-        lit = ImageChops.multiply(self.theta.point(lut, "L"), self.ex_static)
+        lit = ImageChops.multiply(self._decay_image(a16), self.ex_static)
         if self.dither_img is not None:
             lit = ImageChops.add(lit, self.dither_img)       # 0..3 ramp steps: a panel step is about 4
         lit = lit.point(self.clamp_lut)                      # clamp to the ramp and fold equal panel colours
@@ -874,6 +874,21 @@ class RadarScene:
         for off, v in ((-1.0, 120), (0.0, 200), (1.0, 120)):
             d.line((cx + ux * off, cy + uy * off, bx + ux * off, by + uy * off), fill=cv(v))
         return self._compose(scope, t, shown)
+
+    def _decay_image(self, a16: int) -> Image.Image:
+        """theta mapped through lut[theta] = D((a16 - theta) mod 65536): a slice of the reversed table doubled, as
+        bytes. The core point() skips Pillow's Python rounding of a 65536-entry list (the values are ints 0..255)."""
+        r2 = self._r2
+        if r2 is None or self._r2_of is not self.D:
+            r2 = self._r2 = bytes(reversed(self.D)) * 2
+            self._r2_of = self.D
+        s = (65535 - a16) % 65536
+        lut = r2[s:s + 65536]
+        theta = self.theta
+        try:
+            return theta._new(theta.im.point(lut, "L"))
+        except Exception:      # noqa: BLE001 semi-private Pillow API missing or changed: the public call
+            return theta.point(list(lut), "L")
 
     def _render_steady(self, t: float) -> Image.Image:
         """Sweep off: no beam, no afterglow, no flares; every blip stays at its latest reported position. The picture

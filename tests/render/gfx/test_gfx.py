@@ -372,3 +372,11 @@ def test_track_history_is_drawn_behind_each_aircraft():
     px += sc1.ox                                              # the scope is pasted at x = ox in the picture
     box = (int(px) - 3, int(py) - 3, int(px) + 4, int(py) + 4)
     assert max(b.crop(box).getdata()) > max(a.crop(box).getdata())
+
+
+def test_radar_decay_image_matches_the_reference_lut() -> None:
+    from ttywall.render.gfx.radar import RadarScene
+    sc = RadarScene(320, 240)
+    for a16 in (0, 1, 777, 32768, 65535):
+        lut = list(bytes(reversed(sc.D[:a16 + 1])) + bytes(reversed(sc.D[a16 + 1:])))
+        assert sc._decay_image(a16).tobytes() == sc.theta.point(lut, "L").tobytes()
