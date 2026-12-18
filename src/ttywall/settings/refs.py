@@ -59,9 +59,10 @@ def _page_label(row: Any, doc: dict[str, Any]) -> str:
 def _box_ref(row: Any, doc: dict[str, Any], i: int, b: dict[str, Any], sid: str) -> dict[str, Any]:
     title = b.get("title")
     what = f'box "{title}" ({b["widget"]})' if title else f'box {b["widget"]}'
+    locked = bool(getattr(row, "locked", False))  # a page of the configuration file: only the file can change it
     return {"kind": "page", "id": row.id, "box": title or "", "box_index": i, "widget": b["widget"], "source": sid,
-            "text": f"{_page_label(row, doc)}, {what}", "link": f"/displays?page={quote(row.id, safe='')}&box={i + 1}#pages",
-            "removable": True}
+            "text": f"{_page_label(row, doc)}, {what}" + (" (page managed by the configuration file)" if locked else ""),
+            "link": f"/displays?page={quote(row.id, safe='')}&box={i + 1}#pages", "removable": not locked}
 
 
 def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
@@ -85,8 +86,8 @@ def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
 
 def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
     """References to source ``sid`` in the store as it is now. Each: ``{"kind": page|dashboard|rule|alert,
-    "id": ..., "box": ..., "text": ..., "link": ..., "removable": bool}``; ``removable`` is true for page boxes (and for
-    dashboards that name only such pages): ``remove_boxes`` takes them away. Schedules, MQTT entities and the problem
+    "id": ..., "box": ..., "text": ..., "link": ..., "removable": bool}``; ``removable`` is true for page boxes of ``ui`` pages
+    (and for dashboards that name only such pages): ``remove_boxes`` takes them away. Schedules, MQTT entities and the problem
     filters hold no source id except the user rules and the per-source alert overrides listed here."""
     out: list[dict[str, Any]] = []
     used_pages: set[str] = set()
@@ -102,6 +103,8 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
             if sid in box_sources(b):
                 out.append(_box_ref(row, doc, i, b, sid))
                 used_pages.add(row.id)
+                if row.locked:
+                    blocked_pages.add(row.id)
         g = doc.get("graphics")
         link = f"/displays?page={quote(row.id, safe='')}#pages"
         if isinstance(g, dict) and (g.get("source") or default_adsb) == sid:

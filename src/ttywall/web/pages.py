@@ -364,12 +364,16 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
     rows = [[n, "loaded"] for n in pl.get("loaded") or []] + [[n, f"refused: {why}"] for n, why in (pl.get("refused") or {}).items()]
     sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State"], "rows": rows}})
     miss = doc.get("missing_sources") or []
-    if miss:  # issue #140: boxes left behind by a deleted source (forced, or by a file that went away)
+    if miss:  # issue #140: boxes left behind by a deleted source (forced, or by a file that went away); shown first
         n = sum(1 for m in miss if m.get("box_index") is not None)
-        what = f"{n} box{'' if n == 1 else 'es'}" + (f" and {len(miss) - n} graphics setting{'' if len(miss) - n == 1 else 's'}" if len(miss) > n else "")
-        sections.append({"title": f"{what} point at missing sources", "table": {
-            "head": ["Page", "Box", "Source that does not exist"],
-            "rows": [[{"href": m["link"], "text": m["id"]}, m.get("widget") or "-", m["source"]] for m in miss]}})
+        parts = [f"{k} {w}{'' if k == 1 else pl_}" for k, w, pl_ in ((n, "box", "es"), (len(miss) - n, "graphics setting", "s")) if k]
+        verb = "points" if len(miss) == 1 else "point"
+        sections.insert(0, {"title": f"{' and '.join(parts)} {verb} at missing sources", "warn": True,
+                            "note": "Each link opens that page in the page editor: choose another widget, remove the box, "
+                                    "or add the source again.",
+                            "table": {"head": ["Page", "Box", "Missing source"],
+                                      "rows": [[{"href": m["link"], "text": m["id"]}, m.get("widget") or "-", m["source"]]
+                                               for m in miss]}})
     return sections
 
 

@@ -3,7 +3,8 @@
 <h1>{{ title }}</h1>
 {% for s in sections %}
 <section>
-  <h2>{{ s.title }}</h2>
+  <h2{% if s.get("warn") %} class="error"{% endif %}>{{ s.title }}</h2>
+  {% if s.get("note") %}<p>{{ s.note }}</p>{% endif %}
   {% if s.table is defined %}
   <table><thead><tr>{% for h in s.table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
   <tbody>{% for row in s.table.rows %}<tr>{% for c in row %}<td>{% if c is mapping %}<a href="{{ c.href }}">{{ c.text }}</a>{% else %}{{ c if c is not none else "-" }}{% endif %}</td>{% endfor %}</tr>

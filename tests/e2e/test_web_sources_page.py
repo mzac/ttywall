@@ -172,7 +172,8 @@ def test_delete_source_and_remove_its_boxes(base, size, request):
             pg.click(f"#sources-body tr[data-id={sid}] button[data-act=delete]")
             pg.wait_for_selector("#in-use-list")
             btn = pg.locator("#src-del-boxes")
-            assert btn.inner_text() == f"Delete source and remove those {n} box{'' if n == 1 else 'es'}"
+            assert btn.inner_text() == ("Delete source and remove those 2 boxes" if n == 2 else "Delete source and remove that 1 box")
+            assert "is still used by" in pg.inner_text(".modal") and "cannot be deleted" not in pg.inner_text(".modal")
             shot(pg, f"sources-remove-boxes-{tag}")
             btn.click()
             pg.wait_for_selector(f"#sources-body tr[data-id={sid}]", state="detached")
@@ -200,10 +201,14 @@ def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, reque
             assert "source deleted" in pg.inner_text("#pe-overlay .pe-b.missing")
             assert pg.locator("#page-boxes tbody tr.box.missing").count() == 1
             assert "deleted" in pg.inner_text("#pe-missing")
+            assert pg.input_value("#pe-widget") == "ghost.clock"  # not a blank choice
+            assert "source deleted" in pg.inner_text("#pe-widget option[data-gone]")
+            pg.wait_for_function("document.getElementById('preview').textContent.indexOf('does not exist') >= 0")
             shot(pg, f"editor-missing-{tag}")
             pg.goto(base + "about")
             txt = pg.inner_text("main") if pg.locator("main").count() else pg.inner_text("body")
-            assert "point at missing sources" in txt and "ghost" in txt
+            assert "1 box points at missing sources" in txt and "ghost" in txt
+            shot(pg, f"about-list-{tag}")
             pg.click("a[href^='/displays?page=broken']")
             pg.wait_for_selector("#page-box:visible")
             shot(pg, f"about-missing-{tag}")

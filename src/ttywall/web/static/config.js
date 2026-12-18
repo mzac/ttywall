@@ -566,15 +566,15 @@
         return el('li', {}, [el('a', { href: r.link, text: r.text })]);
       }));
       var other = refs.some(function (r) { return !r.removable; });
-      var kids = [el('p', { text: id + ' cannot be deleted: it is still used by' }), ul];
+      var kids = [el('p', { text: d.can_remove_boxes ? id + ' is still used by' : id + ' cannot be deleted: it is still used by' }), ul];
       var close = el('button', { type: 'button', 'class': 'primary', text: 'Close' });
       var acts = [close], rm = null;
       if (d.can_remove_boxes) {
-        kids.push(el('p', { text: 'Either remove those boxes yourself in the page editor and then delete the source, or let ttywall remove them now. A page left without boxes stays as an empty page. This is one change in the history and can be reverted there.' }));
-        rm = el('button', { type: 'button', 'class': 'danger', id: 'src-del-boxes', text: 'Delete source and remove those ' + d.boxes + ' box' + (d.boxes === 1 ? '' : 'es') });
+        kids.push(el('p', { text: 'Either remove ' + (d.boxes === 1 ? 'that box' : 'those boxes') + ' yourself in the page editor and then delete the source, or let ttywall remove ' + (d.boxes === 1 ? 'it' : 'them') + ' and delete the source now. A page left without boxes stays as an empty page. This is one change in the history and can be reverted there (the source\'s stored secrets are not kept).' }));
+        rm = el('button', { type: 'button', 'class': 'danger', id: 'src-del-boxes', text: 'Delete source and remove ' + (d.boxes === 1 ? 'that 1 box' : 'those ' + d.boxes + ' boxes') });
         acts.push(rm);
       } else {
-        kids.push(el('p', { text: other ? 'Rules, alert overrides and graphics settings that name the source are not removed for you: edit them, then delete the source.' : 'Remove those boxes and settings first, then delete the source.' }));
+        kids.push(el('p', { text: other ? 'Rules, alert overrides, graphics and camera settings that name the source, and pages managed by the configuration file, are not changed for you: edit them, then delete the source.' : 'Remove those boxes and settings first, then delete the source.' }));
       }
       var m = M.open({ title: 'Source in use', body: el('div', {}, kids), footer: el('div', { 'class': 'modal-actions' }, acts), small: true, alert: true, focus: close, dirty: function () { return false; } });
       close.addEventListener('click', function () { M.close(m); });
@@ -1591,7 +1591,13 @@
       $('pe-sel').classList.toggle('pe-off', !has);
       $('pe-sel').querySelectorAll('button, input, select').forEach(function (n) { n.disabled = !has || pageLocked; });
       if (!has) { $('pe-widget').value = ''; $('pe-title').value = ''; }
-      if (has) { $('pe-widget').value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
+      // a widget the list does not have (its source was deleted, #140) is shown as such, not as a blank choice
+      var ws = $('pe-widget'), gone = ws.querySelector('option[data-gone]');
+      if (gone) gone.remove();
+      if (has && widgetNames().indexOf(pbox[i].widget) < 0) {
+        ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
+      }
+      if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
       syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }

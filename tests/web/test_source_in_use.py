@@ -135,9 +135,17 @@ async def test_remove_boxes_refuses_a_page_managed_by_the_file(wenv):  # noqa: F
     e.settings.put_object("plugins", "clk", {"id": "clk", "type": "clock"}, actor="t")
     e.settings.import_bootstrap({"pages": {"fp": {"grid": {"cols": 12, "rows": 12},
                                                    "boxes": [{"widget": "clk.clock", "at": [0, 0, 12, 12]}]}}})
+    d = await (await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())).json()
+    assert d["can_remove_boxes"] is False  # the dialog does not offer what the server would refuse
+    assert [x["removable"] for x in d["references"]] == [False]
+    assert "configuration file" in d["references"][0]["text"]
+    rev = e.settings.revision
     r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
-    assert r.status == 409 and (await r.json())["error"]["code"] == "managed_by_file"
+    assert r.status == 409
+    err = (await r.json())["error"]
+    assert err["code"] == "managed_by_file" and "pages/fp" in err["message"] and "configuration file" in err["message"]
     assert e.settings.get_object("plugins", "clk") is not None
+    assert len(e.settings.get_object("pages", "fp").doc["boxes"]) == 1 and e.settings.revision == rev
 
 
 async def test_remove_boxes_needs_admin(env):
@@ -180,15 +188,15 @@ async def test_value_boxes_and_camera_entries_count_as_references(wenv):  # noqa
 
 async def test_missing_sources_listed_in_system_info_and_about(wenv):  # noqa: F811
     e = wenv
+    ready = (await e.client.get("/readyz")).status
     e.settings.put_object("pages", "p1", {"title": "P one", "grid": {"cols": 12, "rows": 12}, "boxes": [
         {"widget": "gone.table", "title": "T", "at": [0, 0, 6, 6]}, {"widget": "problems", "at": [6, 0, 6, 6]}]}, actor="t")
     d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()
     assert [(m["id"], m["source"], m["box_index"]) for m in d["missing_sources"]] == [("p1", "gone", 0)]
     html = await (await e.client.get("/about")).text()
-    assert "1 box point at missing sources" in html or "1 box" in html and "missing sources" in html
+    assert "1 box points at missing sources" in html
     assert 'href="/displays?page=p1&amp;box=1#pages"' in html
-    r = await e.client.get("/readyz")
-    assert r.status in (200, 503)
+    assert (await e.client.get("/readyz")).status == ready  # a broken box is not a readiness problem
     e.settings.put_object("plugins", "gone", {"id": "gone", "type": "clock"}, actor="t")
     d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()
     assert d["missing_sources"] == []
