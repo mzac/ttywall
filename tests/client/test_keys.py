@@ -31,6 +31,9 @@ def test_parser_table(tt):
     assert p.feed(b"\x1bOA\x1bOD") == ["up", "left"]
     assert p.feed(b"\x1b[H\x1b[F\x1b[1~\x1b[4~\x1b[5~\x1b[6~") == ["home", "end", "home", "end", "pgup", "pgdn"]
     assert p.feed(b"\x1b[Z") == ["btab"]
+    assert p.feed(b"\x1b[1;2A\x1b[1;2B\x1b[1;2C\x1b[1;2D") == ["sup", "sdown", "sright", "sleft"]  # xterm
+    assert p.feed(b"\x1b[a\x1b[b\x1b[c\x1b[d") == ["sup", "sdown", "sright", "sleft"]  # rxvt
+    assert p.feed(b"\x1b[1;5A\x1b[1;3C") == []  # Ctrl / Alt arrows: not in the set
     assert p.feed(b"\x1b[[A\x1bOP\x1b[11~") == ["f1", "f1", "f1"]
     assert p.feed(b"\x1b[[E\x1b[15~") == ["f5", "f5"]
     assert p.feed(b"\r\n\t ") == ["enter", "enter", "tab", "space"]

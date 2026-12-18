@@ -287,6 +287,7 @@ Key names (the closed set; a client never sends anything else):
 | `left`, `right`, `up`, `down` | Arrows | `ESC [ D`, `C`, `A`, `B`; `ESC O D`, `C`, `A`, `B` |
 | `pgup`, `pgdn` | Page Up, Page Down | `ESC [ 5 ~`, `ESC [ 6 ~` |
 | `home`, `end` | Home, End | `ESC [ 1 ~`, `ESC [ 4 ~`; `ESC [ H`, `ESC [ F`; `ESC O H`, `ESC O F`; `ESC [ 7 ~`, `ESC [ 8 ~` |
+| `sleft`, `sright`, `sup`, `sdown` | Shift+Left, Right, Up, Down | `ESC [ 1 ; 2 D`, `C`, `A`, `B` (xterm and most terminal emulators); `ESC [ d`, `c`, `a`, `b` (rxvt). The Linux console sends plain arrows for Shift+arrows by default, so these names never arrive from it |
 | `tab`, `btab` | Tab, Shift-Tab | 0x09; `ESC [ Z` |
 | `enter` | Enter | 0x0D or 0x0A |
 | `esc` | Escape | 0x1B followed by no byte within 50 ms |

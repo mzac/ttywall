@@ -1177,13 +1177,16 @@ def system_font(conf: str = "/etc/default/console-setup") -> str:
 # ---------------------------------------------------------------- keys (M14, docs/wire.md section 4)
 # The closed set of key names. The client sends only names the server asked for; nothing else leaves the device.
 KEY_SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
-               "f1", "f5")
+               "f1", "f5", "sleft", "sright", "sup", "sdown")
 KEY_NAMES = frozenset(KEY_SPECIAL) | frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 # Complete sequences of the Linux console and of xterm (after the ESC), as the whole text up to the final byte.
 KEY_SEQUENCES = {
     "[A": "up", "[B": "down", "[C": "right", "[D": "left", "OA": "up", "OB": "down", "OC": "right", "OD": "left",
     "[H": "home", "[F": "end", "OH": "home", "OF": "end", "[1~": "home", "[4~": "end", "[7~": "home", "[8~": "end",
     "[5~": "pgup", "[6~": "pgdn", "[Z": "btab",
+    # Shift+arrows: xterm and most terminal emulators (ESC [ 1 ; 2 A), rxvt (ESC [ a); the Linux console sends plain arrows
+    "[1;2A": "sup", "[1;2B": "sdown", "[1;2C": "sright", "[1;2D": "sleft",
+    "[a": "sup", "[b": "sdown", "[c": "sright", "[d": "sleft",
     "[[A": "f1", "OP": "f1", "[11~": "f1", "[[E": "f5", "[15~": "f5",
 }
 KEY_SEQ_MAX = 16  # a longer unfinished sequence is garbage: dropped
