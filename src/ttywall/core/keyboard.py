@@ -112,6 +112,14 @@ GFX_ACTIONS = frozenset({"gfx_control", "zoom_in", "zoom_out", "gfx_centre", "sw
                          "gfx_sel_up", "gfx_sel_down", "gfx_follow", "gfx_clear"})
 
 
+def picture_hints(mode: str) -> list[Hint]:
+    """Keys on a picture that is not a radar (a camera page): page change, pause, help; mute in operate."""
+    out: list[Hint] = [("< >", "page", 1), ("1-9", "page", 3), ("Space", "pause", 2)]
+    if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+        out.append(("m", "mute", 4))
+    return out + [("?", "help", 0)]
+
+
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
               graphics: bool = False, flight: bool = False, control: bool = False) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the

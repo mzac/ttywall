@@ -303,10 +303,24 @@ class Keyboard:
     def _mark(self, v: "Viewer", index: int | None) -> BoxMark | None:
         return next((m for m in self._marks(v) if m.index == index), None) if index is not None else None
 
+    @staticmethod
+    def picture(v: "Viewer") -> str | None:
+        """What the display shows as pixels: "radar" (a radar picture with its own keys), "cameras" (a camera
+        page: a picture without radar keys) or None (a text page; a text page with pixel boxes is a text page)."""
+        if getattr(v, "gfx_pump", None) is None:
+            return None
+        key = getattr(v, "gfx_key", None)
+        kind = key[0] if isinstance(key, tuple) and key else None
+        if kind == "layer":
+            return None
+        return "cameras" if kind == "cameras" else "radar"
+
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
-        gfx = getattr(v, "gfx_pump", None) is not None
-        ctl = gfx and self.gfx_view(v, now).control
+        pic = self.picture(v)
+        gfx = pic is not None
+        radar = pic == "radar"
+        ctl = radar and self.gfx_view(v, now).control
         if ctl:
             ks.gfx.at = now  # any key in radar control keeps it (GFX_VIEW_IDLE counts from the last key)
         if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
@@ -316,8 +330,10 @@ class Keyboard:
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx, graphics=gfx, control=ctl)
+            action = K.resolve(name, ctx, graphics=radar, control=ctl)
         if action is None or not K.allowed(mode, action) and action not in ("no",):
+            return
+        if not radar and action in K.GFX_ACTIONS:
             return
         if ctx == K.PAGE and action in K.TEXT_ONLY and gfx:
             self._say(ks, "text pages only", now)  # a picture has no selection, boxes or details layer
@@ -785,7 +801,10 @@ class Keyboard:
             return (), "", ""
         hints: tuple = ()
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
-        if show:
+        radar = graphics and self.picture(v) != "cameras"
+        if show and graphics and not radar:
+            hints = tuple(K.picture_hints(ks.cfg.mode))  # a camera page: page, pause, help
+        elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
@@ -797,7 +816,7 @@ class Keyboard:
         elif now < ks.hold_until and v.rotating:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
-        if graphics and ks.gfx.control:
+        if radar and ks.gfx.control:
             ctl = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
             hold = f"{ctl}  PAUSED" if ks.paused(now) else ctl  # a rotation hold count-down gives way
         return hints, msg, hold

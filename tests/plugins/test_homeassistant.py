@@ -456,3 +456,15 @@ async def test_camera_choices_list_only_cameras(ha):
     h = mk(ha)
     out = await h.plugin.choices(h.ctx, "cameras")
     assert all(x["group"] == "camera" for x in out)
+
+
+async def test_camera_captions_use_the_friendly_name(ha):
+    """Camera pages and boxes caption a camera with its Home Assistant name, published as camera/<id>/name."""
+    ha.states["camera.driveway"] = {"s": "idle", "a": {"friendly_name": "Driveway"}}
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "camera/camera.driveway/name" in h.last.facts)
+        assert h.last.facts["camera/camera.driveway/name"] == "Driveway"
+    finally:
+        await h.stop()

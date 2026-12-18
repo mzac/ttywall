@@ -301,6 +301,7 @@ class HomeAssistantPlugin(Plugin):
     def _reset(self) -> None:
         self._reg = _Reg()
         self._states: dict[str, _State] = {}
+        self._camera_names: dict[str, str] = {}  # camera.* -> friendly name, for camera captions
         self._sel: tuple[frozenset[str], frozenset[str], frozenset[str]] = (frozenset(), frozenset(), frozenset())
         self._series: dict[str, deque[float]] = {}
         self._series_at: dict[str, float] = {}
@@ -476,7 +477,24 @@ class HomeAssistantPlugin(Plugin):
 
     # -- registries and selection --
 
+    async def _load_camera_names(self, conn: _Conn) -> None:
+        """Friendly names of the camera entities (captions of camera pages and boxes), read once with the
+        registries; a failure leaves the names as they were."""
+        try:
+            states = await conn.call({"type": "get_states"})
+        except HAError:
+            return
+        names: dict[str, str] = {}
+        for x in states if isinstance(states, list) else []:
+            eid = str(x.get("entity_id", "")) if isinstance(x, dict) else ""
+            if eid.startswith("camera."):
+                n = (x.get("attributes") or {}).get("friendly_name")
+                if isinstance(n, str) and n.strip():
+                    names[eid] = n.strip()[:60]
+        self._camera_names = names
+
     async def _load_registry(self, ctx: Context, conn: _Conn) -> None:
+        await self._load_camera_names(conn)
         reg = _Reg()
         try:
             labels = await conn.call({"type": "config/label_registry/list"})
@@ -670,7 +688,7 @@ class HomeAssistantPlugin(Plugin):
         return str(n)[:60]
 
     def _facts(self, ctx: Context) -> dict[str, Any]:
-        facts: dict[str, Any] = {}
+        facts: dict[str, Any] = {f"camera/{eid}/name": n for eid, n in self._camera_names.items()}
         display, alert, aux = self._sel
         for eid, st in self._states.items():
             p = f"entity/{eid}/"
