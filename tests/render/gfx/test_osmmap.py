@@ -2,6 +2,7 @@
 drawing, fallback, privacy. Synthetic data around the public reference point EGLL only."""
 from __future__ import annotations
 
+import collections
 import gzip
 import hashlib
 import re
@@ -474,10 +475,12 @@ def test_unused_cache_files_are_pruned(overpass, tmp_path):
     old.write_bytes(b"x")
     os.utime(old, (time.time() - 90 * 86400,) * 2)
     recent = tmp_path / "fedcba9876543210fedc.bin"
-    recent.write_bytes(b"x")
+    recent.write_bytes(om.MAGIC + b"x")
+    v2 = tmp_path / "00112233445566778899.bin"          # an older file format is never read again: removed at once
+    v2.write_bytes(b"TTOSM2\n" + b"x")
     a = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
     wait(a)
-    assert a.ready and not old.exists() and recent.exists()
+    assert a.ready and not old.exists() and not v2.exists() and recent.exists()
 
 
 def test_beyond_a_layers_reach_the_bundled_line_stands_in():
@@ -536,3 +539,230 @@ def test_an_error_page_with_200_is_not_taken_as_an_empty_area(overpass, tmp_path
         assert any(layer == "street" for layer, _lod in a.store.index)
     finally:
         srv.shutdown()
+
+
+# ---- map cleaning (step 1 of the radar overhaul): fills only, size cuts, joining, reaches, labels, format v3 ----------
+CENTRE = om._round_centre(EGLL)
+
+
+def km_store(feats, places=()) -> om.OsmStore:
+    """A store from features given in km east/north of the extract's centre: [(layer, [[(e, n), ...], ...])]."""
+    frame = Proj(*CENTRE)
+    b = om.Builder(frame)
+    b.add_features([(layer, [[frame.inv(e, n) for e, n in ln] for ln in lines]) for layer, lines in feats])
+    b.add_places([(k, name, *frame.inv(e, n)) for k, name, e, n in places])
+    return om.OsmStore(b.finish())
+
+
+def km_area(feats, places=()) -> om.OsmArea:
+    a = om.OsmArea(CENTRE, url=None, detail="normal", file=None, cache_dir=None, refresh_days=30)
+    a.store, a.state = km_store(feats, places), "ready"
+    return a
+
+
+def square(e, n, h):
+    return [(e - h, n - h), (e + h, n - h), (e + h, n + h), (e - h, n + h), (e - h, n - h)]
+
+
+def picture(area, range_km=10, w=480, labels=False):
+    R = w // 2
+    proj = Proj(*CENTRE)
+    im = om.render_detailed(area, w, R, R, R, proj, range_km, brightness=1.0, labels=labels, airports_on=False)
+    return im
+
+
+def ink(im):
+    return sum(1 for v in im.tobytes() if v)
+
+
+def test_the_new_layers_and_reaches():
+    reach = {k: v[0] for k, v in om.LAYERS.items()}
+    assert (reach["secondary"], reach["street"], reach["built"], reach["rail"], reach["primary"]) == (30, 8, 25, 60, 80)
+    assert reach["canal"] <= 15 and reach["taxi"] == 15
+    assert om.classify({"waterway": "canal"}) == "canal" and om.classify({"waterway": "river"}) == "river"
+    assert om.classify({"aeroway": "helipad"}) is None                  # helipads are never drawn
+    assert om.classify({"aeroway": "apron"}) == "taxi"
+    assert om.PLACE_REACH["town"] == 60 and om.PLACE_REACH["village"] == om.PLACE_REACH["suburb"] == 12
+    # what is asked of the server follows the reach: canals and taxiways stay close
+    qs = " ".join(q for _, q in om.queries(CENTRE, "normal"))
+    assert "helipad" not in qs and 'waterway"="canal"' in qs
+
+
+def test_join_chains_lays_ways_end_to_end():
+    A, B, C, D, E = (0, 0), (1, 0), (2, 0), (3, 0), (2, 5)
+    # three ways in a row, the middle one stored the other way round
+    chains = om.join_chains([(A, B), (C, B), (C, D)])
+    assert len(chains) == 1 and sorted(i for i, _ in chains[0]) == [0, 1, 2]
+    pts = om.join_points([[A, B], [C, B], [C, D]])
+    assert pts == [[A, B, C, D]]
+    # a junction of three ways is not joined; a closed way stays alone
+    assert len(om.join_chains([(A, B), (B, C), (B, E)])) == 3
+    assert len(om.join_chains([(A, A), (A, B)])) == 2
+    # pieces of a ring close it
+    ring = om.join_points([[A, B, C], [C, E, A]])
+    assert len(ring) == 1 and ring[0][0] == ring[0][-1]
+
+
+def test_ways_are_joined_before_the_size_cut_of_the_coarse_levels():
+    """Ten 80 m ways of one road: each alone is too small for the coarsest level (extent < 2 x 150 m), together they
+    are 800 m and stay."""
+    road = [[(i * 0.08, 5.0), ((i + 1) * 0.08, 5.0)] for i in range(10)]
+    st = km_store([("secondary", road)])
+    for lod in (0, 1, 2):
+        got = [c for c in st.lines("secondary", lod, -2000, 3000, 2000, 7000)]
+        assert got and sum(len(xs) for xs, _ in got) >= 2
+    single = km_store([("secondary", road[:1])])
+    assert list(single.lines("secondary", 0, -2000, 3000, 2000, 7000))
+    assert not list(single.lines("secondary", 2, -2000, 3000, 2000, 7000))     # the lone fragment is dropped
+    # the same road, assembled again when cut at cell edges, is one line
+    xs = [x for c in st.lines("secondary", 0, -2000, 3000, 2000, 7000) for x in c[0]]
+    assert min(xs) < 100 and max(xs) > 700
+
+
+def test_open_water_and_built_pieces_are_never_drawn_as_lines():
+    st = km_store([("water", [[(0, 0), (3, 1), (6, 0)]]), ("built", [[(0, 0), (3, 1), (6, 0)]])])
+    assert not list(om._rings(st, "water", 0, -20000, -20000, 20000, 20000))
+    assert not list(om._rings(st, "built", 0, -20000, -20000, 20000, 20000))
+
+
+def test_a_ring_in_pieces_is_one_filled_area_even_when_larger_than_a_cell():
+    lake = square(0, 0, 8)                                    # 16 km: bigger than a 5 km cell
+    pieces = [lake[:3], lake[2:]]
+    st = km_store([("water", pieces)])
+    rings = list(om._rings(st, "water", 0, 6000, 6000, 7000, 7000))           # a view in a corner of the lake
+    assert len(rings) == 1 and rings[0][0][0] == rings[0][0][-1]
+
+
+def test_keep_shape_size_cuts():
+    keep = om.keep_shape
+    mpx = 10.0
+    no_ends = collections.Counter()
+    q = 15.0
+
+    def sq(side_px, e0=0):
+        s = side_px * mpx
+        return [e0, e0 + s, e0 + s, e0, e0], [0, 0, s, s, 0]
+
+    # water: area >= 60 px^2 and thickness (2 A / P) >= 2 px
+    assert keep("water", *sq(10), mpx, no_ends, q)                         # 100 px^2, thickness 5
+    assert not keep("water", *sq(8), mpx, no_ends, q)                      # 64 px^2 but under 9 px: dropped
+    thin = ([0, 500 * mpx, 500 * mpx, 0, 0], [0, 0, 1.5 * mpx, 1.5 * mpx, 0])   # a ditch: 750 px^2, 1.5 px thick
+    assert not keep("water", *thin, mpx, no_ends, q)
+    assert not keep("water", [0, 100, 200], [0, 100, 0], mpx, no_ends, q)    # not closed
+    # built-up: closed and at least 9 px
+    assert keep("built", *sq(9), mpx, no_ends, q) and not keep("built", *sq(8), mpx, no_ends, q)
+    assert not keep("built", [0, 500, 1000], [0, 100, 0], mpx, no_ends, q)   # an outline is never an area
+    # a closed shape under 9 px on a line layer (roundabout, apron)
+    assert not keep("taxi", *sq(8), mpx, no_ends, q) and keep("taxi", *sq(12), mpx, no_ends, q)
+    # runways under 7 px
+    assert not keep("runway", [0, 6 * mpx], [0, 0], mpx, no_ends, q)
+    assert keep("runway", [0, 7 * mpx], [0, 0], mpx, no_ends, q)
+
+
+def test_an_isolated_short_line_is_dropped_but_one_that_touches_another_stays():
+    mpx, q = 10.0, 15.0
+    Counter = collections.Counter
+    xs, ys = [0, 13 * mpx], [0, 0]                                         # 13 px
+    ends = Counter({(round(xs[0] / q), 0): 1, (round(xs[1] / q), 0): 1})
+    assert not om.keep_shape("street", xs, ys, mpx, ends, q)
+    ends[(round(xs[1] / q), 0)] = 2                                        # another road ends where this one does
+    assert om.keep_shape("street", xs, ys, mpx, ends, q)
+    assert om.keep_shape("street", [0, 14 * mpx], [0, 0], mpx, Counter({(0, 0): 1, (round(14 * mpx / q), 0): 1}), q)
+    # a coastline cut by the edge of the extract is not a speck
+    assert om.keep_shape("coast", xs, ys, mpx, Counter(), q)
+
+
+def test_drawing_water_and_built_are_fills_without_outlines():
+    pond = square(0, 0, 3)                                                 # 6 x 6 km at 10 km range: far over the cuts
+    area = km_area([("water", [pond]), ("built", [square(-1, 1, 1)])])
+    im = picture(area, 20)
+    lvl_w = om.LAYERS["water"][1]
+    vals = set(im.getdata())
+    assert lvl_w in vals and max(vals) <= lvl_w               # nothing brighter than the fill: no outline
+    # the fill covers the inside of the ring and the ring's edge pixels hold the same level
+    R = 240
+    px = lambda e, n: im.getpixel((R + round(e / 20 * R), R - round(n / 20 * R)))      # noqa: E731
+    assert px(0, 0) == lvl_w and px(2.9, 0) == lvl_w
+
+
+def test_ponds_and_ditches_vanish_at_the_zoom_drawn_but_a_lake_stays():
+    tiny = [("water", [square(i * 0.5 - 4, j * 0.5 - 4, 0.04)]) for i in range(16) for j in range(16)]   # 80 m ponds
+    ditch = ("water", [[(-5, 3), (5, 3), (5, 3.02), (-5, 3.02), (-5, 3)]])
+    assert ink(picture(km_area(tiny + [ditch]), 20)) == 0
+    assert ink(picture(km_area([("water", [square(0, 0, 3)])]), 20)) > 5000
+
+
+def test_lines_under_the_size_cuts_are_not_drawn():
+    specks = [("street", [[(i * 0.7 - 5, j * 0.7 - 5), (i * 0.7 - 5 + 0.1, j * 0.7 - 5)]]) for i in range(14) for j in range(14)]
+    assert ink(picture(km_area(specks), 6)) == 0                           # 100 m at 6 km range is 8 px: loose specks
+    road = [("street", [[(-4, 0), (-3, 0)], [(-3, 0), (-2, 0)]])]
+    assert ink(picture(km_area(road), 6)) > 0
+    runways = [("runway", [[(0, 0), (0.1, 0)]])]
+    assert ink(picture(km_area(runways), 40)) == 0                         # 100 m at 40 km range: ~2 px
+    assert ink(picture(km_area([("runway", [[(0, 0), (3, 0)]])]), 40)) > 0
+
+
+def test_layers_beyond_their_new_reach_are_not_drawn():
+    street = [("street", [[(-3, 0), (3, 0)]])]
+    assert ink(picture(km_area(street), 6)) > 0 and ink(picture(km_area(street), 10)) == 0
+    sec = [("secondary", [[(-3, 0), (3, 0)]])]
+    assert ink(picture(km_area(sec), 25)) > 0 and ink(picture(km_area(sec), 35)) == 0
+    canal = [("canal", [[(-3, 0), (3, 0)]])]
+    assert ink(picture(km_area(canal), 12)) > 0 and ink(picture(km_area(canal), 20)) == 0
+    taxi = [("taxi", [[(-3, 0), (3, 0)]])]
+    assert ink(picture(km_area(taxi), 12)) > 0 and ink(picture(km_area(taxi), 20)) == 0
+
+
+class _Rec:
+    """A stand-in for ImageDraw that records the text and the boxes of place labels."""
+
+    def __init__(self):
+        self.texts = []
+
+    def textbbox(self, xy, txt, font=None):
+        return (xy[0], xy[1], xy[0] + 7 * len(txt), xy[1] + 12)
+
+    def text(self, xy, txt, font=None, fill=None):
+        self.texts.append(txt)
+
+    def rectangle(self, *a, **k):
+        pass
+
+
+def _labels(places, range_km=10):
+    area = km_area([], places)
+    rec = _Rec()
+    R = 400
+    om._place_labels(rec, area.store, None, (-1e6, -1e6, 1e6, 1e6), 0.0, 0.0, R, R, R, R / (range_km * 1000.0),
+                     range_km, 1.0, lambda v: v, 1.0)
+    return rec.texts
+
+
+def test_label_density_is_about_22_and_cities_are_capitals():
+    villages = [("village", f"Village{i}", (i % 10) * 1.9 - 9, (i // 10) * 1.9 - 9) for i in range(100)]
+    got = _labels(villages + [("city", "Testville", 0.2, 0.2)])
+    assert len(got) == om.MAX_LABELS == 22
+    assert got[0] == "TESTVILLE"                                  # the biggest place first, in capitals
+    assert any(t.startswith("Village") for t in got)
+
+
+def test_places_follow_their_reach():
+    ps = [("city", "Bigcity", 1, 1), ("town", "Smalltown", -6, 6), ("village", "Tinyham", 6, -6),
+          ("suburb", "Edgeside", -6, -6), ("hamlet", "Dotville", 7, 7)]
+    assert _labels(ps, 10) == ["BIGCITY", "Smalltown", "Edgeside", "Tinyham"]       # hamlets never
+    assert _labels(ps, 30) == ["BIGCITY", "Smalltown"]                                # villages and suburbs up to 12 km
+    assert _labels(ps, 70) == ["BIGCITY"]                                             # towns up to 60 km
+
+
+def test_cache_format_is_v3_and_older_files_are_ignored(tmp_path):
+    assert om.MAGIC == b"TTOSM3\n" and om.FORMAT == 3
+    raw = km_store([("street", [[(0, 0), (1, 0)]])]).raw
+    assert raw.startswith(om.MAGIC)
+    with pytest.raises(ValueError):
+        om.OsmStore(b"TTOSM2\n" + raw[len(om.MAGIC):])
+    a = om.OsmArea(CENTRE, url=None, detail="normal", file=None, cache_dir=str(tmp_path), refresh_days=30)
+    assert "v3|" not in a.key() and a.key() != hashlib.sha256(
+        f"v2|{CENTRE[0]:.2f},{CENTRE[1]:.2f}|{a.url}|normal|".encode()).hexdigest()[:20]
+    a.path.write_bytes(b"TTOSM2\n" + raw[len(om.MAGIC):])                   # an old file at the path: not loaded
+    b = om.OsmArea(CENTRE, url=None, detail="normal", file=None, cache_dir=str(tmp_path), refresh_days=30)
+    assert not b.ready
