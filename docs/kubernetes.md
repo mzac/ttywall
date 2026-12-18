@@ -35,6 +35,7 @@ Both `existingSecret` values are **required**: the chart refuses to render witho
 | `service.display` | `LoadBalancer` 8443 | Displays connect here (TLS, WebSocket, pairing, `/client/install.sh`) |
 | `service.http` | `ClusterIP` 8080 | The web interface |
 | `ingress.enabled` | `false` | With `hosts`, `tls`, `className`. `ingress.websocket: true` adds the ingress-nginx timeouts that live updates need; Traefik, Envoy and HAProxy need nothing |
+| `httpRoute.enabled` | `false` | Gateway API `HTTPRoute` for the web interface instead of an Ingress (needs the CRDs and a Gateway). Set `parentRefs` (required), `hostnames`, `path`, optional `timeouts` (live updates are long-lived: `{request: 0s}` where the Gateway supports it). Displays still connect to `service.display` |
 | `trustedProxies` | `[]` | CIDRs of the ingress controller, so `X-Forwarded-*` headers are believed (`TTYWALL_TRUSTED_PROXIES`) |
 | `config` | `{}` | Optional bootstrap file (`/config/ttywall.yaml`); objects in it are locked in the web interface. A changed ConfigMap is picked up by ttywall within about a minute (kubelet sync) plus a few seconds, without a pod restart. `existingConfigMap` uses your own |
 | `secrets.<id>.existingSecret` | none | Mounted at `/secrets/<id>/` (no subPath, so rotation works); reference it from the bootstrap file as `token_file: /secrets/<id>/token` |

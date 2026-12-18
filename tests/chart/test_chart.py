@@ -166,7 +166,7 @@ def test_services_static():
     assert v["service"]["http"]["type"] == "ClusterIP"
     assert v["config"] == {}  # the bootstrap file is optional
     assert v["sshHostKey"]["existingSecret"] == ""
-    for k in ("serviceMonitor", "vmServiceScrape", "prometheusRule", "ingress"):
+    for k in ("serviceMonitor", "vmServiceScrape", "prometheusRule", "ingress", "httpRoute"):
         assert v[k]["enabled"] is False
     assert v["persistence"]["enabled"] is True  # the database lives in /data (M9)
     assert v["image"]["repository"] == "ghcr.io/mzac/ttywall"
@@ -194,7 +194,7 @@ def test_helm_render_deployment():
     assert c["securityContext"]["readOnlyRootFilesystem"] is True
     mounts = {m["mountPath"] for m in c["volumeMounts"]}
     assert {"/tmp", "/data", "/secrets/icinga", "/secrets/mqtt"} <= mounts
-    assert {d["kind"] for d in docs} >= {"ServiceMonitor", "VMServiceScrape", "PersistentVolumeClaim", "Ingress"}
+    assert {d["kind"] for d in docs} >= {"ServiceMonitor", "VMServiceScrape", "PersistentVolumeClaim", "Ingress", "HTTPRoute"}
     env = {e["name"]: e for e in c["env"]}
     assert env["TTYWALL_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "ttywall-key"
     assert env["TTYWALL_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "ttywall-admin"
@@ -221,3 +221,29 @@ def test_helm_refuses_to_render_without_its_secrets_and_defaults_to_a_pvc():
     assert "persistentVolumeClaim" in vols["data"]
     assert dep["spec"]["template"]["metadata"].get("annotations", {}) is not None
     check_rules(clusterrole_rules(docs))
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_render_httproute():
+    docs = helm_render("ci/ci-values.yaml")
+    r = next(d for d in docs if d["kind"] == "HTTPRoute")
+    assert r["apiVersion"] == "gateway.networking.k8s.io/v1"
+    assert r["spec"]["parentRefs"] == [{"name": "shared-gateway", "namespace": "gateway-system"}]
+    assert r["spec"]["hostnames"] == ["ttywall.example.com"]
+    rule = r["spec"]["rules"][0]
+    assert rule["matches"][0]["path"] == {"type": "PathPrefix", "value": "/"}
+    assert rule["backendRefs"] == [{"name": "ttywall-http", "port": 8080}]
+    assert rule["timeouts"] == {"request": "0s"}
+    # off by default; on without a Gateway to attach to is refused
+    assert not any(d["kind"] == "HTTPRoute" for d in helm_render())
+    bad = subprocess.run([HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+                          "--set", "adminPasswordSecret.existingSecret=a", "--set", "httpRoute.enabled=true"],
+                         capture_output=True, text=True)
+    assert bad.returncode != 0 and "httpRoute.parentRefs is required" in bad.stderr
+
+
+def test_httproute_static():
+    text = (CHART / "templates" / "httproute.yaml").read_text()
+    assert "if .Values.httpRoute.enabled" in text and "gateway.networking.k8s.io/v1" in text
+    assert "-http" in text and "fail" in text
+    assert load("values.yaml")["httpRoute"]["enabled"] is False
