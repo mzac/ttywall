@@ -26,6 +26,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "value": ((16, 5), (40, 12)),  # core big-number widget
     "summary": ((28, 6), (50, 10)),
     "alerts": ((32, 8), (80, 16)),
+    "note": ((12, 3), (40, 8)),  # core static text widget
     "messages": ((24, 5), (60, 10)),  # core message board widget
 }
 _OTHER = ((24, 6), (60, 12))

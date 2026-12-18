@@ -328,6 +328,20 @@ in bold. A wrong option inside `values` names the tile (`values.2.digits: ...`);
 option is dropped. The box border follows the problems of the
 items shown. Example in `examples/config.example.yaml`.
 
+**`note`** (core, no source, issue #131) shows static text: an on-call number, a Wi-Fi name, instructions. Options
+(`render/notewidget.py` `OPTIONS_SCHEMA`; `text` is required; the options are written as JSON in the page editor):
+
+| Option | |
+|---|---|
+| `text` | The text, several lines allowed, at most 2000 characters. Long lines wrap at words; what does not fit is cut with an ellipsis. |
+| `align` | `left` (default), `center` or `right`. |
+| `valign` | `top` (default), `middle` or `bottom`. |
+| `colour` | `white` (default), `grey`, `dim`, `green`, `amber`, `red`, `cyan` or `blue`. |
+| `bold` | `true` for bold text. |
+| `big` | `true`: a text made only of digits and `: . -` (a phone number, a room number) is drawn in the big digits, as large as fits; any other text stays normal text. |
+
+The box has a quiet grey border and the box title. A `template` widget (text with placeholders from facts) is not built.
+
 | Rule | |
 |---|---|
 | Size | Render sensibly from **40x8** cells up to 240x67. Drop low-priority columns when narrow (`Column(title, min_width, priority, align, max_width)` is exported for that), show "+N more" when rows do not fit. Never write outside the canvas (it clips) and never assume a size. |

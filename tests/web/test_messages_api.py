@@ -116,3 +116,19 @@ async def test_editor_preview_of_the_messages_box_lists_the_messages(menv):
     st, d = await call(menv, "post", "pages/preview", {"page": {"grid": {"cols": 1, "rows": 1}, "boxes": [{"widget": "messages", "at": [0, 0, 1, 1]}]}, "cols": 80, "rows": 24})
     assert st == 200, d
     assert "Shown in the preview" in str(d["lines"])
+
+
+async def test_note_box_in_widgets_preview_and_page_write(menv):
+    """The core ``note`` widget (#131): offered by /widgets, previewed, and its options checked on a page write."""
+    st, d = await call(menv, "get", "widgets")
+    assert st == 200 and any(w["widget"] == "note" and w["source"] is None for w in d["widgets"])
+    page = {"grid": {"cols": 1, "rows": 1},
+            "boxes": [{"widget": "note", "at": [0, 0, 1, 1], "options": {"text": "Guest net: example-net"}}]}
+    st, d = await call(menv, "post", "pages/preview", {"page": page, "cols": 80, "rows": 24})
+    assert st == 200, d
+    assert "Guest net: example-net" in str(d["lines"])
+    bad = {**page, "boxes": [{"widget": "note", "at": [0, 0, 1, 1], "options": {"text": "x", "align": "up"}}]}
+    st, d = await call(menv, "put", "pages/notes", bad)
+    assert st == 422 and "align" in str(d)
+    st, d = await call(menv, "put", "pages/notes", page)
+    assert st in (200, 201), d
