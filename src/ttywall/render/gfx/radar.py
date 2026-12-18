@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+import itertools
 import time
 from array import array
 from dataclasses import dataclass
@@ -53,6 +54,7 @@ HALO = 2              # dark halo behind data-block text, in pixels
 HIST_DOTS = 6          # history dots behind an aircraft (the source's trail, newest first, evenly picked)
 HIST_LEVELS = (190, 70)  # ... newest .. oldest level
 VECTOR_MIN = 1.0       # speed vector: minutes of travel it shows
+VECTOR_MAX = 0.35      # ... at most this fraction of the scope radius (a zoomed-in view: no lines across the scope)
 COAST_SWEEPS = 3       # a track without a fresh position coasts this many sweeps, then it is dropped
 COAST_CEIL = 0.6       # ... drawn at most this bright, without a flash
 SLOW_SWEEP = 3.0       # sweep period factor while the source has no data
@@ -701,6 +703,7 @@ class RadarScene:
             pts = [self._px(e, n) for _, e, n in hits]
             blips.append((tr, pts[0][0], pts[0][1], pts, COAST_CEIL if tr.coasting(t) else 1.0))
         obst = list(self.obst_static)
+        soft: list[tuple] = []                   # history dots and speed vectors: a data block avoids them if it can
         for tr, x, y, pts, dm in blips:          # track history: the selected flight's line, the others' fading dots
             if tr.key == self.sel:
                 path = [self._px(e, n) for e, n in tr.trail] + [(x, y)]
@@ -715,15 +718,16 @@ class RadarScene:
                     f = (k + 1) / nseg               # 0 = oldest segment .. 1 = the one ending at the aircraft
                     d.line(seg, fill=cv((TRAIL_SEL[0] + (TRAIL_SEL[1] - TRAIL_SEL[0]) * f) * dm), width=3)
         icon = FLOOR if self.sweeping else ICON      # without a sweep nothing lights the blips: draw them at full level
+        dot_k = min(1.0, max(0.5, R / 270))          # history dots shrink on a small scope (no blobs at 320x200)
         for tr, x, y, pts, dm in blips:
             obst.append((x - 9, y - 9, x + 9, y + 9))
             dots = self._history(tr, x, y) if tr.key != self.sel else []
             if not dots and tr.key != self.sel:      # no trail from the source: the beam's older hits
                 dots = [(px, py, 62 * 0.78 ** (k - 1)) for k, (px, py) in enumerate(pts[1:], 1)]
             for px, py, lv in dots:
-                rr = 1.2 + 0.9 * lv / HIST_LEVELS[0]
+                rr = (1.2 + 0.9 * lv / HIST_LEVELS[0]) * dot_k
                 d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=cv(lv * dm))
-                obst.append((px - 4, py - 4, px + 4, py + 4))
+                soft.append((px - 4, py - 4, px + 4, py + 4))
             if self._plane_ok(tr.ac):
                 self._plane(d, x, y, tr.ac.track, cv(icon * dm))
             else:
@@ -739,16 +743,17 @@ class RadarScene:
                     for s_ in range(1, int(ln // 9) + 1):
                         u = s_ * 9 / ln
                         mx, my = seg[0] + (seg[2] - seg[0]) * u, seg[1] + (seg[3] - seg[1]) * u
-                        obst.append((mx - 4, my - 4, mx + 4, my + 4))
+                        soft.append((mx - 4, my - 4, mx + 4, my + 4))
             if a.emergency:                        # the ring itself flashes in render (_emg_rings); room for it here
-                obst.append((x - 16, y - 16, x + 16, y + 16))
+                r = self._emg_r() + 2
+                obst.append((x - r, y - r, x + r, y + r))
             if tr.key == self.sel:                 # the selection: a bright ring, clear of the aircraft icon
                 rr = max(16.0, self.R / 30)
                 d.ellipse((x - rr, y - rr, x + rr, y + rr), outline=AMBER + 3, width=3)
                 obst.append((x - rr - 2, y - rr - 2, x + rr + 2, y + rr + 2))
         self.labels = []
         if self.labels_on:
-            self._blocks(im, d, blips, obst)
+            self._blocks(im, d, blips, obst, soft)
         # anti-aliased text lands between palette steps: fold the overlay onto the panel's colours (accents stay)
         self.fixed = im.point(self.fold_lut)
 
@@ -776,12 +781,12 @@ class RadarScene:
         return out
 
     def _vector(self, a: Aircraft, x: float, y: float) -> tuple[float, float, float, float] | None:
-        """The speed vector: where the aircraft is in one minute on its track at its speed (None when it is slow, on the
-        ground, without a track, or the line would be too short to read)."""
+        """The speed vector: where the aircraft is in one minute on its track at its speed, cut at VECTOR_MAX of the
+        radius (None when it is slow, on the ground, without a track, or the line would be too short to read)."""
         if a.track < 0 or a.gs < 30 or a.ground:
             return None
         px_per_km = self.R / self.range_km
-        ln = a.gs * NM_KM / 60.0 * VECTOR_MIN * px_per_km
+        ln = min(a.gs * NM_KM / 60.0 * VECTOR_MIN * px_per_km, self.R * VECTOR_MAX)
         s0 = max(6.0, self.R / 52) * 1.2 if self._plane_ok(a) else 5.0
         if ln < s0 + 6:
             return None
@@ -795,8 +800,12 @@ class RadarScene:
             if not tr.ac.emergency:
                 continue
             x, y = self._px(hits[0][1], hits[0][2])
-            r = max(14.0, max(6.0, self.R / 52) * 1.7)
+            r = self._emg_r()
             d.ellipse((x - r, y - r, x + r, y + r), outline=self.emc + (3 if ph else 1), width=3 if ph else 2)
+
+    def _emg_r(self) -> float:
+        """Radius of the emergency ring: round the icon, inside the shortest leader (the data block stays clear)."""
+        return min(LEADS[0] - 4.0, max(12.0, max(6.0, self.R / 52) * 1.7))
 
     def _emg_phase(self, t: float, shown: list) -> int:
         if not any(tr.ac.emergency for tr, _ in shown):
@@ -817,9 +826,11 @@ class RadarScene:
         pts = list(self._PLANE_R) + [(-px, py) for px, py in reversed(self._PLANE_R[1:-1])]
         d.polygon([(x + (px * c - py * sn) * s, y + (px * sn + py * c) * s) for px, py in pts], fill=fill)
 
-    def _blocks(self, im: Image.Image, d: ImageDraw.ImageDraw, blips: list, obst: list) -> None:
+    def _blocks(self, im: Image.Image, d: ImageDraw.ImageDraw, blips: list, obst: list, soft: list = ()) -> None:
         """Data blocks: emergencies first, then nearest first; a block keeps its slot until it really collides; line
-        2 goes before a block is dropped, and a block that fits nowhere gets none (text is never shrunk)."""
+        2 goes before a block is dropped, and a block that fits nowhere gets none (text is never shrunk). ``soft``
+        obstacles (history dots, speed vectors) are avoided when a slot is free of them, else crossed: the text has a
+        dark halo, and a block matters more than a dot under it."""
         R, cx, cy = self.R, self.cx, self.cy
         cv = self.cv
         f1, f2 = self.f_cs, self.f_l2
@@ -848,25 +859,24 @@ class RadarScene:
                 y0 = py if dy > 0 else py - bh if dy < 0 else py - bh / 2
                 return (x0, y0, x0 + bw, y0 + bh), (px, py)
 
-            def free(b) -> bool:
+            def free(b, strict: bool) -> bool:
                 for q in (b[0], b[2]):
                     for r in (b[1], b[3]):
                         if math.hypot(q - cx, r - cy) > R - 6:
                             return False          # a corner outside the scope circle
-                for o in obst:
+                for o in (itertools.chain(obst, soft) if strict else obst):
                     if o[0] <= x + 9 and o[2] >= x - 9 and o[1] <= y + 9 and o[3] >= y - 9:
                         continue                   # own blip / own marks
                     if _hit(b, o, 2, 2):
                         return False
                 return not any(_hit(b, p, gx, gy) for p in placed)
 
+            cands = [(le, di, lines) for lines in ((3, 2, 1) if is_sel else (2, 1)) for le in range(2) for di in range(8)]
+            kept = [(tr.slot, False)] if tr.slot and (tr.slot[2] == 3) == is_sel else []   # a dot never moves a block
             choice = None
-            cands = [tr.slot] if tr.slot and (tr.slot[2] == 3) == is_sel else []
-            for lines in ((3, 2, 1) if is_sel else (2, 1)):
-                cands += [(le, di, lines) for le in range(2) for di in range(8)]
-            for le, di, lines in cands:
+            for (le, di, lines), strict in kept + [(c, True) for c in cands] + [(c, False) for c in cands]:
                 b, anchor = box(le, di, lines)
-                if free(b):
+                if free(b, strict):
                     choice = (le, di, lines, b, anchor)
                     break
             if not choice:
@@ -1182,6 +1192,7 @@ class RadarScene:
     def _accent(self, im: Image.Image, xy, text: str, font_, base: int, anchor: str = "la", halo: bool = False) -> None:
         """Text in an accent colour: the anti-aliasing mask is cut to the accent's 4 levels. ``halo``: a dark outline
         first, so the map under the text does not cut into it."""
+        xy = (round(xy[0]), round(xy[1]))      # whole pixels: a fractional start lost the glyphs' top row in the mask
         d = ImageDraw.Draw(im)
         if halo:
             self._halo(im, xy, text, font_, anchor)

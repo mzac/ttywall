@@ -219,3 +219,39 @@ def test_track_history_stays_inside_a_zoomed_scope():
     # outside the scope's ring (and its tick marks), left of the scope: the trail would cross here unclipped
     x0 = sc.ox + sc.cx - sc.R - 40
     assert x0 > 0 and max(im.crop((0, 0, int(x0), im.height)).getdata()) == 0
+
+
+def _with_trails(f: dict) -> dict:
+    """Synthetic trails behind each aircraft: 11 points along its track, as a source with trail points sends them."""
+    stride = len(f["tracks"]) // f["count"]
+    trails = []
+    for i in range(f["count"]):
+        e, n, _alt, gs, trk = f["tracks"][i * stride:i * stride + 5]
+        rad, step = math.radians(trk), max(1.5, gs / 120)
+        for k in range(11, 0, -1):
+            trails += [i, round(e - math.sin(rad) * step * k, 2), round(n - math.cos(rad) * step * k, 2)]
+    return {**f, "trails": trails}
+
+
+def test_history_dots_and_speed_vectors_do_not_cost_data_blocks():
+    f = _with_trails(facts(36, seed=11, range_nm=26, emergency=3))
+    sc = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40)
+    sc.update(f, T)
+    sc.render(T + 1)
+    emerg = next(tr.key for tr, _ in sc._shown if tr.ac.emergency)
+    assert emerg in {k for k, _, _ in sc.labels}             # the emergency always has its block
+    bare = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40)
+    bare.update({k: v for k, v in f.items() if k != "trails"}, T)
+    bare.render(T + 1)
+    assert len(sc.labels) >= len(bare.labels) - 2             # dots only move blocks, they do not drop them
+
+
+def test_speed_vector_is_one_minute_and_capped_on_a_zoomed_view():
+    sc = scene(sweep=False)
+    a = next(tr.ac for tr in sc.tracks if tr.ac.gs >= 300 and not tr.ac.ground and tr.ac.track >= 0)
+    x0, y0, x1, y1 = sc._vector(a, 600.0, 300.0)
+    ln = math.hypot(x1 - 600.0, y1 - 300.0)
+    assert ln == pytest.approx(min(a.gs * 1.852 / 60 * sc.R / sc.range_km, sc.R * 0.35), abs=0.01)
+    sc.set_view(5.0)                                          # 5 km: one minute would cross the scope
+    x0, y0, x1, y1 = sc._vector(a, 600.0, 300.0)
+    assert math.hypot(x1 - 600.0, y1 - 300.0) == pytest.approx(sc.R * 0.35)

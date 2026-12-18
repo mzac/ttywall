@@ -307,8 +307,9 @@ compact controller's block `110^32`, altitude in hundreds, climb mark, speed in 
 dimmest levels of the ramp (never brighter than about a quarter of it) and the aircraft icons, vectors and labels at the brightest.
 Each aircraft shows up to six history dots behind it, newest brightest, picked evenly from the source's trail (its length is
 `trail_points` x `trail_step`, default 6 x 10 s = 1 min; without trail points the beam's older hits are shown), and a speed
-vector: the line to where it will be in one minute on its track at its speed (not drawn under 30 kt, on the ground, or when
-it would be too short to read). Data-block text has a dark halo so the map does not cut into it. The selected flight keeps its
+vector: the line to where it will be in one minute on its track at its speed (at most about a third of the scope's radius, so
+a zoomed-in view is not crossed by long lines; not drawn under 30 kt, on the ground, or when it would be too short to read). Data-block text has a dark halo so the map does not cut into it; a data block avoids history dots and speed vectors where
+it can and crosses them rather than being dropped. The selected flight keeps its
 history line. An emergency squawk (7500, 7600, 7700) draws a ring that flashes once a second between bright and dim; the
 text never flashes. The row of such an aircraft is pinned to the top of the list, also while the list scrolls. Emergency
 squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
