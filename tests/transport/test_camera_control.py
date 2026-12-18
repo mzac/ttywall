@@ -578,3 +578,16 @@ def test_choices_follow_the_dashboard_override_and_scan_each_source_once(clock, 
     monkeypatch.setattr(camctl, "_source_cameras", lambda st, s: calls.append(s) or real(st, s))
     camctl.choices(config, store, "d1")
     assert calls == ["cams"]
+
+
+def test_camera_note_for_the_mirror_names_the_camera_and_time_left(rig):
+    r = rig()
+    assert r.reg.camera_note("d1") is None
+    r.ctl.set_camera("d1", "Yard", 60)
+    assert r.reg.camera_note("d1") == {"name": "Yard", "seconds_left": 60}
+    r.clock.advance(20)
+    assert r.reg.camera_note("d1")["seconds_left"] == 40
+    r.ctl.set_camera("d1", "Yard", 0)
+    assert r.reg.camera_note("d1") == {"name": "Yard", "seconds_left": None}
+    r.ctl.clear_camera("d1")
+    assert r.reg.camera_note("d1") is None

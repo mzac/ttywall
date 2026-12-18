@@ -101,6 +101,11 @@
         });
       }).then(function (d) {
         var info = !d.connected ? 'not connected' : (d.screen_on === false ? 'connected, screen off' : (d.cols ? d.cols + 'x' + d.rows + ', page ' + (d.page || '-') : 'connected, waiting for the first frame'));
+        if (d.camera) {
+          var left = d.camera.seconds_left, until = '';
+          if (left) { var t = new Date(Date.now() + left * 1000); until = ' (until ' + ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ')'; }
+          info = 'CAMERA: ' + d.camera.name + until + ' - ' + info;
+        }
         $('view-info').textContent = info.replace(/[\u0000-\u001f]/g, ' ');
         if (d.cols) { window.TTYDraw.drawRuns(pre, d.lines || [], d.palette); fitTo(d.cols, d.rows); }
         else { pre.textContent = ''; }

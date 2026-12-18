@@ -901,7 +901,9 @@ async def display_screen(request: web.Request) -> web.Response:
     theme = ctx.registry.theme_for(did) if hasattr(ctx.registry, "theme_for") else None
     return web.json_response({"id": did, "connected": True, "cols": grid.cols, "rows": grid.rows,
                               "page": getattr(v, "page", None), "screen_on": bool(getattr(v, "screen_on", True)),
-                              "graphics": in_gfx, "lines": grid_runs(grid), "palette": list(theme.palette) if theme else None})
+                              "graphics": in_gfx,
+                              "camera": ctx.registry.camera_note(did) if hasattr(ctx.registry, "camera_note") else None,
+                              "lines": grid_runs(grid), "palette": list(theme.palette) if theme else None})
 
 
 # ---- YAML export, import, history ------------------------------------------------------------------

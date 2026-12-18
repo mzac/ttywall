@@ -481,6 +481,15 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         return v.cam_override.name if v is not None and v.cam_override is not None else None
 
+    def camera_note(self, display: str) -> dict[str, Any] | None:
+        """What the mirror says while a camera command is active: the camera's name and the seconds left (None =
+        until cleared). Never a picture (docs/design/cameras.md)."""
+        v = self._viewers.get(display)
+        ov = v.cam_override if v is not None else None
+        if ov is None:
+            return None
+        return {"name": ov.name, "seconds_left": max(0, int(ov.until - self.clock() + 0.999)) if ov.until else None}
+
     def command_by_keyboard(self, fn: Callable[[Any], Any]) -> None:
         """Run a controller call as a keyboard command (origin ``keyboard``, 17.8): the latest command wins like
         any other; the keyboard's own hold on the page is not cleared by it."""
