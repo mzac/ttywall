@@ -27,6 +27,7 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
                                    range_steps_km, remember_home)
 from ttywall.plugins._adsb_scope import RadarWidget
+from ttywall.plugins._aircraftdb import DEFAULT_URL as AIRCRAFT_DB_URL, AircraftDb, get_db
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
 from ttywall.plugins._sbs import SbsTable
@@ -159,6 +160,16 @@ class AdsbPlugin(Plugin):
                             "x-ttywall": {"order": 13, "advanced": True, "unit": "s"}},
             "max_temp": {"type": "number", "minimum": 0, "default": 70, "title": "Warn above temperature",
                          "description": "Degrees Celsius; FR24 receiver box only", "x-ttywall": {"order": 13.5, "advanced": True}},
+            "aircraft_db": {"enum": ["auto", "off"], "default": "auto", "title": "Aircraft types database",
+                            "description": "auto: download an aircraft database (hex -> type, registration) once a week and "
+                                           "look aircraft up in it locally; nothing about an aircraft is ever sent. "
+                                           "off: no download, only types the receiver reports itself",
+                            "x-ttywall": {"order": 13.6, "advanced": True}},
+            "aircraft_db_url": {"type": "string", "title": "Aircraft database URL or file",
+                                "description": "Empty = the tar1090-db aircraft.csv.gz (" + AIRCRAFT_DB_URL + "). Another "
+                                               "http(s) URL, or a path of a local file (/path/aircraft.csv.gz); "
+                                               "tar1090-db and OpenSky CSV formats, plain or gzip",
+                                "x-ttywall": {"order": 13.7, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here (an emergency squawk is a warning by default: "
                                         "critical flashes the whole screen for something nobody in the house can act on)",
@@ -192,6 +203,7 @@ class AdsbPlugin(Plugin):
         self._stats_at = -1e9
         self._temp: float | None = None
         self._sats: int | None = None
+        self._db: AircraftDb | None = None  # aircraft types and registrations (downloaded database, local lookups)
         self._tbl = SbsTable()  # SBS stream: the aircraft table (memory only)
         self._link_err: str | None = None
         self._last_rx = -1e18  # loop time of the last bytes from the stream
@@ -441,12 +453,30 @@ class AdsbPlugin(Plugin):
             raise ValueError("the SBS stream needs a host (the 'host' option, or the URL of the FR24 box)")
         return host, port
 
+    def _db_start(self, ctx: Context) -> None:
+        """Start the aircraft database (once per instance): its refresh task runs on the loop until ``run`` ends."""
+        cfg = ctx.config
+        if self._db is not None or cfg.get("aircraft_db", "auto") == "off":
+            return
+        db = get_db(str(cfg.get("aircraft_db_url") or "").strip() or AIRCRAFT_DB_URL)
+        db.acquire()
+        self._db = db
+
+    def _db_stop(self) -> None:
+        if self._db is not None:
+            self._db.release()
+            self._db = None
+
     async def run(self, ctx: Context) -> None:
-        tgt = self._stream_target(ctx.config)
-        if tgt is None:
-            await super().run(ctx)
-        else:
-            await self._run_stream(ctx, *tgt)
+        self._db_start(ctx)
+        try:
+            tgt = self._stream_target(ctx.config)
+            if tgt is None:
+                await super().run(ctx)
+            else:
+                await self._run_stream(ctx, *tgt)
+        finally:
+            self._db_stop()
 
     async def _sbs_reader(self, ctx: Context, host: str, port: int) -> None:
         """Connects, reads, reconnects with back-off. Only reads: nothing is ever written to the socket. The error
@@ -729,7 +759,12 @@ class AdsbPlugin(Plugin):
         trails: list[float] = []
         dists = []
         rssis = []
+        db = self._db
         for i, r in enumerate(recs):
+            if db is not None and not (r["type"] and r["reg"]):  # what the receiver reports wins over the database
+                hit = db.lookup(r["hex"])
+                if hit is not None:
+                    r["type"], r["reg"] = r["type"] or hit[0], r["reg"] or hit[1]
             e, n = r["pos"] if r["pos"] else (0.0, 0.0)
             flags = (F_NOPOS if r["pos"] is None else 0) | (F_GROUND if r["ground"] else 0) | (F_MIL if r["mil"] else 0) \
                 | (F_INT if r["int"] else 0) | (F_STALE if r["pos"] is not None and r["age"] > STALE_POSITION_S else 0)

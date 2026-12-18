@@ -263,6 +263,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     if settings is not None:
         registry.audit = lambda actor, action, target: settings.audit(actor, action, target)
     plugin_registry = load_registry(config.plugin_dirs)
+    from ttywall.plugins import _aircraftdb
+    _aircraftdb.set_cache_root(os.path.join(config.data_dir, "cache") if config.data_dir else None)  # not in backups
     if settings is not None:
         settings.use_plugin_registry(plugin_registry)
     http_sessions = HttpSessions(metrics)

@@ -767,10 +767,12 @@ class RadarScene:
                     d.text((b[0], b[1] + lh1), l2, font=f2, fill=cv(175 * dm))
 
     def _sel_line(self, a: Aircraft, pos: tuple[float, float]) -> str:
-        """Third line of the selected flight's label: squawk, distance and bearing from the receiver."""
+        """Third line of the selected flight's label: registration, squawk, distance and bearing from the receiver."""
         e, n = pos
         brg = math.degrees(math.atan2(e, n)) % 360
         sq = f"SQK {a.squawk:04d}  " if a.squawk >= 0 else ""
+        if a.reg:
+            sq = f"{a.reg}  {sq}"
         return f"{sq}{fmt_dist(math.hypot(e, n), self.units)} {dist_unit(self.units)} {brg:03.0f}\u00b0"
 
     # ---- per frame -----------------------------------------------------------------------------------------------

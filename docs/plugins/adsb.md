@@ -57,7 +57,7 @@ How it behaves:
   numbers are never shown as current.
 - Message types read: 1 callsign; 2 surface position, speed, track; 3 altitude, position; 4 speed, track, vertical
   rate; 5 altitude, callsign; 6 altitude, squawk, emergency flag; 7 altitude; 8 on-ground. The stream carries no type
-  or registration (the list shows `-`), no signal strength and no military/interesting flags.
+  or registration (filled in from the downloaded aircraft database, see "Aircraft types" below), no signal strength and no military/interesting flags.
 - Times in the lines are the receiver's local time and are ignored: aircraft are stamped when the line arrives.
 - An aircraft expires **60 s** after its last message, its position after **30 s** (it then shows without position).
 - Limits: a line over 512 bytes is dropped, the table holds 4000 aircraft (no more are added until some expire), the
@@ -120,6 +120,39 @@ the IP addresses and the MAC address are never put into facts, items, logs, erro
 text. Without a position (no GPS fix and no `location` secret) the list shows no distances and the radar shows "set a
 location or use a receiver with GPS".
 
+## Aircraft types and registrations
+
+Neither the SBS-1 stream nor most FR24 receiver boxes carry an aircraft's type or registration. With `aircraft_db: auto`
+(the default) the source downloads an aircraft database once, keeps it, and looks every aircraft up in it **locally**:
+the hex address of a plane is never sent anywhere. The result fills the TYPE column of the list widgets, the radar
+flight list, the labels (with `data: plain` the label shows the type) and the registration in the selected-flight label.
+A type or registration the receiver reports itself (the `t` and `r` fields of `aircraft.json`) is kept; the database
+fills only what is missing.
+
+- **Database**: by default the [tar1090-db](https://github.com/wiedehopf/tar1090-db) `aircraft.csv.gz` (about 650 000
+  aircraft, 9 MB, maintained for readsb and tar1090 from the Mictronics database and public registers). Change it with
+  `aircraft_db_url`: another `http(s)` URL or the path of a local file (`/data/my-aircraft.csv.gz`, which is read again
+  when it changes and never downloaded). Formats (plain or gzip, detected from the file): the tar1090-db / readsb
+  `aircraft.csv` (`hex;registration;type;flags;description;year;owner`, no header) and the OpenSky Network
+  `aircraftDatabase.csv` (header with `icao24`, `registration`, `typecode`). Only the hex address, registration and
+  ICAO type code are kept; the owner / operator column is dropped on load and never stored or shown.
+- **Refresh and cache**: the file is stored in `<data dir>/cache/aircraftdb` (a cache: it is not part of a backup or an
+  export; delete it to force a download) and asked for again every 7 days with `If-None-Match` / `If-Modified-Since`
+  (a 304 costs nothing). A download is capped at 160 MiB, checked by loading it, and replaces the cached copy atomically
+  only when it is a usable database; a failed download is logged once and the cached copy keeps serving, so it works
+  offline. The request carries `User-Agent: ttywall/<version> (+https://github.com/mzac/ttywall)`. Without a data
+  directory (memory-only run) nothing can be cached, so only a local file works.
+- **Cost**: the index takes about 16 bytes per aircraft (about 10 MB for the default file); loading takes a second or
+  two in a background thread and never blocks the radar or the web interface. Until it is loaded, types show `-`.
+- **Licence and attribution**: the default file is published by the tar1090-db project (`wiedehopf/tar1090-db`, built
+  from the Mictronics readsb database, which is part of the GPL-licensed readsb / tar1090 software, and from public
+  registers). The repository carries no separate licence file for the data; ttywall does not redistribute it: your
+  instance downloads it to your own data directory for your own use, as readsb and tar1090 installations do. If that
+  does not suit you, set `aircraft_db: off` or point `aircraft_db_url` at a file whose terms you accept (OpenSky's
+  database is for research and non-commercial use under their terms of use).
+- **Privacy**: the only thing that leaves your network is that one download of the database file; no hex address,
+  position or callsign is sent in any lookup. `aircraft_db: off` makes no request at all.
+
 ## Privacy: the home location
 
 Your receiver's position is your address. The plugin is built so that it does not need to keep it:
@@ -167,6 +200,8 @@ longitude 0 and made-up callsigns, hexes and registrations.
 | `use_stats` | boolean | `false` | **Read stats.json too.** Adds the decoder's one-minute peak signal to the stats widget *Advanced.* |
 | `stale_after` | integer | `30` | **Feed stopped after.** Seconds the decoder's own clock (now) may stand still before the source counts as failed (aircraft_json only; the SBS stream is stale after 10 s without data) (s) *Advanced.* |
 | `max_temp` | number | `70` | **Warn above temperature.** Degrees Celsius; FR24 receiver box only *Advanced.* |
+| `aircraft_db` | `auto` / `off` | `"auto"` | **Aircraft types database.** auto: download an aircraft database (hex -> type, registration) once a week and look aircraft up in it locally; nothing about an aircraft is ever sent. off: no download, only types the receiver reports itself *Advanced.* |
+| `aircraft_db_url` | string |  | **Aircraft database URL or file.** Empty = the tar1090-db aircraft.csv.gz (https://github.com/wiedehopf/tar1090-db/raw/csv/aircraft.csv.gz). Another http(s) URL, or a path of a local file (/path/aircraft.csv.gz); tar1090-db and OpenSky CSV formats, plain or gzip *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here (an emergency squawk is a warning by default: critical flashes the whole screen for something nobody in the house can act on) *Advanced.* |
 | `severity.emergency` | `ok` / `info` / `warn` / `crit` | `"warn"` | **emergency.** |
 | `severity.feeder_down` | `ok` / `info` / `warn` / `crit` | `"warn"` | **feeder down.** |
@@ -204,7 +239,7 @@ something nobody in the house can act on. Set `severity: {emergency: crit}` if y
 
 | Widget | Shows |
 |---|---|
-| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (when the decoder has its database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red. Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units) |
+| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (from the decoder or the aircraft database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red. Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units) |
 | `radar` | The radar scope, see below. Falls back to the compact list below 30x12 cells |
 | `stats` | Tiles: aircraft and the number with a position (with a sparkline), farthest now and today, messages per second (with a sparkline), strongest signal, the FR24 feeder. Renders from 40x8 |
 
@@ -279,8 +314,9 @@ More options of `graphics` for the radar:
 | `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state or the minute change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
 | `list_size` | `small` | `small`: smaller type and tighter rows in the flight list on the right, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope) |
 
-Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): `+` / `=` zoom in, `-` zoom out,
-Left / Right and Shift+arrows pan by a quarter of the range (PgUp / PgDn pan up and down too, which is how all four
+Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
+everywhere until **Enter** takes radar control (the key bar shows `RADAR CONTROL`; Esc steps back, ending control last;
+2 idle minutes end it). `+` / `=` zoom in, `-` zoom out, `0` and `s` work with or without control. In control: Left / Right and Shift+arrows pan by a quarter of the range (PgUp / PgDn pan up and down too, which is how all four
 directions are reached on the Linux console, where Shift+arrows send plain arrows), `0` centres on the receiver at the
 page's range, `s` toggles the sweep, `<` `>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
 key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
@@ -291,7 +327,7 @@ view that was left stops; after a zoom the scope has no tiles until they arrive,
 grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
 bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
 
-Selecting a flight: Up / Down move a selection through the flight list (the first press selects the top row; the list
+Selecting a flight (in radar control): Up / Down move a selection through the flight list (the first press selects the top row; the list
 scrolls to keep the row visible and its header then reads `12-31 of 80`). The selected flight gets a bright ring, a full
 label (callsign; altitude, speed and type; squawk, distance and bearing from the receiver), a brighter history trail and
 its list row in reverse; the key bar then reads `up/down select  Enter follow  Esc clear` (arrows drawn as glyphs).
@@ -302,7 +338,7 @@ the display like the zoom: never saved, gone on page change. Enter follows the s
 picture at the data rate). The centre moves only once the aircraft has drifted 2 % of the range from it, so the map is
 not rebuilt every frame (a `tiles` map is fetched again by the usual settle rule; meanwhile the last tile picture is
 shown moved to the new centre, so the map does not blink off on each step, and the same holds for a pan); the view row reads
-`following TTW5082`. Esc clears the selection and the follow and returns to the view before the follow; Enter again
+`following TTW5082`. Esc clears the follow, then the selection, then leaves radar control (one level per press), returning to the view before the follow; Enter again
 stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
 selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
 `lost <callsign>` for a few seconds and the view returns to the receiver.

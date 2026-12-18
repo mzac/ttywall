@@ -43,7 +43,7 @@ FORM_X_KEYS = {"order": "field order in the form", "group": "form section the fi
                "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)",
                "choices": "name of a list the plugin offers through choices() (a Choose from the list button)"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
-BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "ttywall.plugins._uptime", "ttywall.plugins._adsb", "ttywall.plugins._adsb_scope", "ttywall.plugins._fr24", "ttywall.plugins._sbs", "ttywall.plugins._icmp", "ttywall.plugins._camera", "ttywall.plugins._ffmpeg", "yaml"}  # built-ins may use these (yaml: a core dependency)
+BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "ttywall.plugins._uptime", "ttywall.plugins._adsb", "ttywall.plugins._adsb_scope", "ttywall.plugins._aircraftdb", "ttywall.plugins._fr24", "ttywall.plugins._sbs", "ttywall.plugins._icmp", "ttywall.plugins._camera", "ttywall.plugins._ffmpeg", "yaml"}  # built-ins may use these (yaml: a core dependency)
 THIRD_PARTY_ALLOWED = {"aiohttp"}
 FORBIDDEN_MODULES = {"requests", "httpx", "urllib3", "threading", "subprocess", "socket", "urllib.request",
                      "http.client", "multiprocessing"}

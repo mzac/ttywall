@@ -13,7 +13,7 @@ from ttywall.core import keyboard as K  # noqa: E402
 from ttywall.render.gfx.radar import RadarScene  # noqa: E402
 
 T = 1_800_000_000.0
-HINTS = K.hints_for(K.PAGE, "operate", graphics=True)
+HINTS = K.hints_for(K.PAGE, "operate", graphics=True, control=True)
 SIZES = [(1920, 1080), (1280, 720), (1024, 768), (800, 480)]
 
 
@@ -60,7 +60,7 @@ def test_the_bar_is_wide_and_lists_the_keys_of_the_owner():
     sc.render(T)
     strip = sc._hint_img[1]
     assert strip is not None and strip.size[0] > 900
-    assert [h[1] for h in HINTS][:6] == ["select", "zoom", "pan", "centre", "sweep", "page"]
+    assert [h[1] for h in HINTS][:6] == ["select", "zoom", "pan", "centre", "sweep", "back"]
 
 
 def test_least_important_hints_yield_on_a_narrow_picture():
