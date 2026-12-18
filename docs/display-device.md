@@ -126,7 +126,9 @@ below `tolerance` is ignored). A camera picture is much bigger than a radar fram
 scene is 1 to 3.6 MB**, so for one camera at full resolution every 2 seconds set the display's bandwidth to 2000 kB/s or
 more; with the default 500 kB/s the page picks half resolution by itself (`resolution: auto`) and pictures arrive later
 rather than queueing. Pictures are never stored on the device or the server (memory only) and anyone who can see the
-display sees them.
+display sees them. On a display with a keyboard a camera page also has Up/Down (highlight a tile), Enter (full
+screen), Esc (back), Up/Down in full screen (previous/next camera); `?` lists them. The pages are set up in the web
+interface (Pages > New camera page) and a camera can be shown on any page by command (`docs/plugins/camera.md`).
 
 **Pixel boxes on text pages (#149).** A text page can contain boxes that are pixels (a camera box, `<source>.camera`, in
 a page's `boxes`). The kernel console still draws the text and the client writes the pixels of the boxes into the

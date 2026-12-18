@@ -23,7 +23,7 @@
     }
     function statusOf(c, now) {
       var st = c && c.state;
-      if (!st || st.ok === null) return ['unknown', 'not fetched now (cameras are fetched only while a display shows them)'];
+      if (!st || st.ok === null) return ['unknown', 'not fetched now'];
       if (st.ok) return ['ok', 'last picture ' + ago(st.last_picture_at, now) + ', ' + st.width + 'x' + st.height];
       return ['bad', st.error ? 'no picture: ' + st.error : 'no picture yet'];
     }
@@ -50,7 +50,7 @@
           cb.addEventListener('change', function () { toggle(c, cb.checked); });
           var st = statusOf(c, now);
           g.appendChild(el('label', { 'class': 'cam-row' }, [cb, dot(st[0], st[1]), el('span', { 'class': 'cam-name', text: c.label }),
-            el('span', { 'class': 'dim cam-meta', text: c.kind + ' - ' + st[1] })]));
+            el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + st[1] })]));
         });
         box.appendChild(g);
       });

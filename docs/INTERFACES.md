@@ -1032,6 +1032,15 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   `ambiguous_camera`, `invalid`). API commands `camera` (`camera`, `seconds`) and `camera_clear`; MQTT select `camera`
   (`mqtt.camera_options`, discovery republished when the options change; JSON payload `{"camera", "seconds"}`).
 - Tests: `tests/transport/test_camera_control.py`.
+- **Web editor** (`web/api_cameras.py`, `static/camerapage.js`): `GET /api/v1/cameras` (viewer role, read only) answers
+  `{"cameras": [{source, camera, label, kind: snapshot|stream|ha|protect, state: {ok, last_picture_at, width, height,
+  error}}], "now"}` from the sources' `camera/<id>/name` facts (sources of type camera, protect, homeassistant) and
+  `CameraHub.peek` (`ok` null = not fetched now). **No URL, no credential, no picture** (docs/design/cameras.md); there
+  is no endpoint that serves a picture. The page editor shows a Cameras form for `graphics.scene: cameras` (New camera
+  page, or Kind on a page) and writes the `graphics` option, keeping keys it does not know. The preview of a camera
+  page (`HeaderInfo.camera_tiles`, `render/layout.py _draw_camera_tiles`) draws labelled placeholder tiles in the scene's
+  layout, never a picture. "Show on display" sends the `camera` command above (30 s). Tests:
+  `tests/web/test_cameras_api.py`, `tests/e2e/test_web_camera_page.py`.
 
 ### 16.x Grouped rows in the problems list (issue #160)
 

@@ -131,6 +131,23 @@ display, in the text mirror and in `/view` the page shows one placeholder line p
 a fetch. A display whose framebuffer is not RGB565 or XRGB8888 (24 bit, odd channel orders, big endian) shows camera
 pages as text.
 
+### The web editor
+
+Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a Cameras form instead of YAML:
+
+- **Available cameras**: every camera the `camera`, `protect` and `homeassistant` sources list, grouped by source, with a
+  filter box and a status (`last picture 12 s ago, 1280x720`, `no picture: timeout`, or `not fetched now`: pictures are
+  fetched only while a display shows them). The list comes from `GET /api/v1/cameras` (viewer role): names, kind and
+  status only, **never a URL, a credential or a picture**.
+- **On this page, in order**: drag the handle or use the up/down buttons (keyboard); each row opens its settings: label,
+  interval, fit, rotate, crop (four numbers, percent), sharpen, caption. Empty = the page's value.
+- **Page**: layout (`auto`, `1`, `2x2`, `3x3`, `1+3`), fit, interval, captions, sharpen. Keys the form does not know
+  (for example `tolerance`, `resolution`) are kept as they are.
+- The preview draws labelled tiles in the right layout, no pictures: the web interface never shows camera pictures.
+  **Show on display (30 s)** on a camera sends the camera command to the chosen display, so the framing is checked on
+  the real screen.
+- A page managed by the configuration file is read only (Show on display still works).
+
 ### Choosing a camera on the screen
 
 With a keyboard on the display (`displays.<id>.keyboard.mode` navigate or operate) a camera page has these keys:
