@@ -678,13 +678,17 @@ class MqttBridge:
 
     async def _state_loop(self, client: aiomqtt.Client) -> None:
         v = self.store.version
+        checked: tuple[int, Config] | None = None
         while True:
             nv = await self.store.wait_changed(v, POLL)
             if nv != v:
                 await asyncio.sleep(DEBOUNCE)
                 v = self.store.version
-            if camera_options(self.config, self.store) != getattr(self, "_cam_opts", None):
-                await self._publish_discovery(client)   # a camera appeared or went: the select's options changed
+            if checked != (v, self.config):  # the cameras can only change with the store or the config
+                checked = (v, self.config)
+                if camera_options(self.config, self.store) != getattr(self, "_cam_opts", None):
+                    await self._publish_discovery(client)   # a camera appeared or went: the select's options changed
+                    checked = (self.store.version, self.config)
             await self._publish_state(client)
 
     async def _message_loop(self, client: aiomqtt.Client) -> None:
