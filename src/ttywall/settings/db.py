@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -27,6 +28,44 @@ class StoreUnusable(Exception):
 
 class SchemaTooNew(StoreUnusable):
     """The database was written by a newer ttywall."""
+
+
+NETWORK_FS = ("nfs", "nfs4", "cifs", "smb", "smb2", "smb3", "smbfs", "9p", "ncpfs", "afs", "ceph", "glusterfs")
+
+
+def _unescape_mount(field: str) -> str:
+    """/proc/mounts writes a space as ``\\040`` (octal)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def network_fs_of(path: str | os.PathLike[str], mounts_file: str = "/proc/mounts") -> str | None:
+    """The network file system type (``nfs4``, ``cifs``, ...) the path lives on, from the longest matching
+    mount point in ``mounts_file``; None for a local file system or when the file cannot be read."""
+    try:
+        target = os.path.realpath(path)
+        lines = Path(mounts_file).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    best, best_type = "", None
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mp = _unescape_mount(parts[1]).rstrip("/") or "/"
+        if (target == mp or mp == "/" or target.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
+            best, best_type = mp, parts[2]
+    if best_type and (best_type.lower() in NETWORK_FS or best_type.lower().startswith(("nfs", "smb", "cifs"))):
+        return best_type
+    return None
+
+
+def _newest_backup(data_dir: Path) -> str | None:
+    try:
+        from .backup import BACKUP_DIR, valid_name, _order
+        names = [p.name for p in (data_dir / BACKUP_DIR).iterdir() if p.is_file() and valid_name(p.name)]
+    except OSError:
+        return None
+    return max(names, key=_order) if names else None
 
 
 def _migration_1() -> Sequence[str]:
@@ -100,6 +139,7 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         try:
             if self.path != ":memory:":
+                self._integrity_check()
                 try:
                     os.chmod(self.path, 0o600)
                 except OSError:
@@ -110,8 +150,33 @@ class Database:
             self._migrate()
         except sqlite3.Error as e:
             self._conn.close()
-            raise StoreUnusable(f"the settings database {self.path!r} is unusable ({e}): restore a backup "
-                                "or move it away to start empty") from None
+            raise StoreUnusable(f"the settings database {self.path!r} is unusable ({e}): "
+                                f"{self._backup_hint()}; or move it away to start empty") from None
+        except StoreUnusable:
+            self._conn.close()
+            raise
+
+    def _integrity_check(self) -> None:
+        """Warn about a network file system, then ``PRAGMA quick_check`` (skipped for a new, empty file)."""
+        data_dir = Path(self.path).parent
+        fs = network_fs_of(data_dir)
+        if fs:
+            log.warning("the data directory %s is on a network file system (%s): SQLite in WAL mode is not "
+                        "safe there and the database can get corrupted; use a local volume", data_dir, fs)
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] == 0 and not Path(self.path).stat().st_size:
+            return
+        res = [r[0] for r in self._conn.execute("PRAGMA quick_check").fetchall()]
+        if res == ["ok"]:
+            return
+        raise StoreUnusable(f"the settings database {self.path!r} is damaged ({'; '.join(res[:3])}): "
+                            f"{self._backup_hint()}; or move the database away to start empty")
+
+    def _backup_hint(self) -> str:
+        d = Path(self.path).parent
+        newest = _newest_backup(d)
+        if newest:
+            return f"the newest backup is {d / 'backups' / newest} (restore it with `ttywall backup restore`)"
+        return f"no backup exists in {d / 'backups'}"
 
     # ---- schema -------------------------------------------------------------------
 

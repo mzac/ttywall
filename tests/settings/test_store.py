@@ -385,3 +385,37 @@ def test_in_memory_store_works():
     st = SettingsStore.open(ProcessSettings(data_dir=None), env={})
     st.put_object("plugins", "a", {"id": "a", "type": "clock"})
     assert st.snapshot().plugins[0].id == "a"
+
+
+def test_integrity_check_names_newest_backup(tmp_path):
+    import pytest
+    from ttywall.settings.db import Database, StoreUnusable
+    (tmp_path / "backups").mkdir()
+    for n in ("ttywall-backup-20260101T000000Z.zip", "ttywall-backup-20260301T000000Z.zip"):
+        (tmp_path / "backups" / n).write_bytes(b"x")
+    db = Database(tmp_path / "ttywall.db")
+    db.close()
+    raw = bytearray((tmp_path / "ttywall.db").read_bytes())
+    for i in range(4096, len(raw)):
+        raw[i] = 0xAB
+    (tmp_path / "ttywall.db").write_bytes(bytes(raw))
+    for ext in ("-wal", "-shm"):
+        (tmp_path / ("ttywall.db" + ext)).unlink(missing_ok=True)
+    with pytest.raises(StoreUnusable) as e:
+        Database(tmp_path / "ttywall.db")
+    assert "ttywall-backup-20260301T000000Z.zip" in str(e.value)
+    (tmp_path / "ttywall.db").write_bytes(b"not a database at all" * 200)
+    with pytest.raises(StoreUnusable) as e:
+        Database(tmp_path / "ttywall.db")
+    assert "20260301" in str(e.value)
+
+
+def test_network_fs_warning(tmp_path, caplog):
+    from ttywall.settings.db import Database, network_fs_of
+    mounts = tmp_path / "mounts"
+    mounts.write_text("overlay / overlay rw 0 0\n192.0.2.5:/export /srv/my\\040data nfs4 rw 0 0\n"
+                      "tmpfs /srv/my\\040data/local tmpfs rw 0 0\n")
+    assert network_fs_of("/srv/my data/ttywall", str(mounts)) == "nfs4"
+    assert network_fs_of("/srv/my data/local/x", str(mounts)) is None
+    assert network_fs_of("/etc", str(mounts)) is None
+    assert network_fs_of("/etc", str(tmp_path / "missing")) is None
