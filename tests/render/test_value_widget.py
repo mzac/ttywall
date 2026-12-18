@@ -178,6 +178,20 @@ def test_trend_arrow_after_history():
     assert TW > 0
 
 
+def test_trend_from_the_source_history():
+    s = mk_store()
+    s.publish("ha", Snapshot(facts={"entity/sensor.t/value": 21.0, "entity/sensor.t/spark": [30.0] * 20 + [25.0] * 5 + [21.0],
+                                    "entity/sensor.p/value": 5.0, "entity/sensor.p/spark": [1.0, 5.0],
+                                    "entity/sensor.q/value": 5.0, "entity/sensor.q/spark": [5.0, 5.0]}))
+    s.tick()
+    rd = lambda k: V.read(s, {"source": "ha", "fact": f"entity/sensor.{k}/value", "trend": True}, "", s.clock()).trend
+    assert rd("t") == -1  # compares with ten samples back (25), at once: no waiting for own samples
+    assert rd("p") == 1 and rd("q") == 0
+    s.publish("ha", Snapshot(facts={"entity/sensor.t/value": 25.0, "entity/sensor.t/spark": [30.0] * 20 + [25.0] * 11}))
+    s.tick()
+    assert rd("t") == 0  # the hour-old 30 is outside the window
+
+
 def test_trend_arrow_in_tiles():
     c = FakeClock(T0)
     s = mk_store(c)

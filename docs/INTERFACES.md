@@ -1099,7 +1099,8 @@ turns one spec (`source`, `fact`|`item`, `label`, `unit`, `digits`, `format`, `t
 `Reading` (digits, text, unit, colour, dim, bar fraction, trend); `draw_single` fits the digits with
 `render/bignum.py` `fit_best` (unit beside, else below; label above; bar under); `values: [...]` draws
 `plugins/_common.draw_tile_grid` (one digit size for all tiles), or one text row each when the box is too small for
-tiles. The trend keeps up to ten minutes of samples per `(source, key)` in memory, taken while the page renders. The
+tiles. The trend uses the source's history when a fact `<prefix>/value` has a list `<prefix>/spark` beside it (Home
+Assistant), else up to ten minutes of samples per `(source, key)` kept in memory, taken while the page renders. The
 box border follows the problems of the items read (`facts` have none) and `core/dashboards.holding_pages` counts a
 `value` box for the sources it reads. Tests: `tests/render/test_value_widget.py`, goldens `tests/golden/value_*.txt`.
 

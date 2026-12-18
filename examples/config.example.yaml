@@ -85,4 +85,4 @@ pages:
           values:
             - {fact: "entity/sensor.office_temperature/value", label: Office, unit: C, digits: 1}
             - {fact: "entity/sensor.grid_power/value", label: Grid, unit: W, format: compact}
-            - {item: "sensor.battery", label: Battery, unit: "%", thresholds: {warn: 30, crit: 15, direction: below}}
+            - {item: "entity/sensor.battery", label: Battery, unit: "%", thresholds: {warn: 30, crit: 15, direction: below}}

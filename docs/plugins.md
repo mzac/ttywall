@@ -319,7 +319,7 @@ the room. Options (checked like every widget option; `render/valuewidget.py` `OP
 | `min`, `max` | Both set: a bar under the number. |
 | `thresholds` | `{warn, crit, direction: above\|below}`: green, amber, red; without them the number is white. |
 | `size` | `auto` (the biggest digits that fit, filled blocks, `max_scale` caps them) or `small` (text only). |
-| `trend` | `true`: an arrow from what ttywall saw in the last ten minutes (the state store keeps no history; it shows after about a minute on screen). |
+| `trend` | `true`: an arrow (up, down) against the value about ten minutes ago: from the source's own history when it keeps one (a fact `<prefix>/spark` beside `<prefix>/value`, e.g. Home Assistant `entity/<id>/value`), else from what ttywall saw itself (the state store keeps no history; then it shows after about a minute on screen and starts again after a restart). |
 | `values` | A list (at most 24) of `{source, fact\|item, label, unit, digits, format, thresholds, trend}`: tiles in a grid that share one digit size. |
 
 Missing data (unknown source, item or fact) shows a big `--` in dim; a value of a stale or failed source keeps its big

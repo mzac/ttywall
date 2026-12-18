@@ -5,10 +5,13 @@ Options (``OPTIONS_SCHEMA``, checked like every widget option): ``source``, ``it
 ``digits``, ``format`` (``plain`` | ``compact``), ``min`` / ``max`` (a bar), ``thresholds`` ``{warn, crit,
 direction}``, ``size`` (``auto`` | ``small``), ``max_scale``, ``trend``; or ``values: [...]`` for a grid of tiles that
 share one digit size. The colour follows the thresholds, else the severity of the item, else white. Missing data
-is a big ``--`` in dim, and a value of a stale or failed source keeps its big digits in dim. Text from sources and from options is sanitised before it reaches the grid.
+is a big ``--`` in dim, and a value of a stale or failed source keeps its big digits in dim. Text from sources and
+from options is sanitised before it reaches the grid.
 
-There is no history in the state store: the optional trend arrow compares the value with what this process saw
-during the last ten minutes (samples taken while the page renders), so it appears after about a minute on screen.
+The optional trend arrow compares the value with the one about ten minutes ago: from the source's own history when it
+keeps one (a ``<prefix>/spark`` list fact beside ``<prefix>/value``, as Home Assistant does), else from what this
+process saw (samples taken while the page renders; the state store keeps no history), which shows after about a
+minute on screen.
 """
 
 from __future__ import annotations
@@ -143,10 +146,30 @@ def _trend(store: Any, key: tuple[str, str], now: float, v: float) -> int:
     t0, v0 = series[0]
     if now - t0 < TREND_MIN_SPAN:
         return 0
+    return _direction(v0, v)
+
+
+def _direction(v0: float, v: float) -> int:
     delta = v - v0
     if abs(delta) <= TREND_EPS * max(abs(v0), abs(v), 1e-9):
         return 0
     return 1 if delta > 0 else -1
+
+
+def _source_history(facts: Mapping[str, Any], fact_key: Any) -> float | None:
+    """The value about ten minutes ago from a history the source keeps itself: a list fact ``<prefix>/spark`` beside
+    ``<prefix>/value`` (Home Assistant: one sample a minute). None when there is none (the widget's own samples
+    are used then)."""
+    key = str(fact_key)
+    if not key.endswith("/value"):
+        return None
+    series = facts.get(key[: -len("value")] + "spark")
+    if not isinstance(series, (list, tuple)):
+        return None
+    vals = [f for f in (_number(x) for x in series) if f is not None]
+    if len(vals) < 2:
+        return None
+    return vals[-min(len(vals), int(TREND_WINDOW // 60) + 1)]
 
 
 def _severity(value: float, th: Mapping[str, Any]) -> Severity:
@@ -210,7 +233,8 @@ def read(store: Store, spec: Mapping[str, Any], default_source: str, now: float,
         if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and hi > lo:
             rd.fraction = max(0.0, min(1.0, (num - lo) / (hi - lo)))
     if spec.get("trend") and live:
-        rd.trend = _trend(store, (src, str(item_key or fact_key)), now, num)
+        hist = _source_history(view.facts, fact_key) if fact_key is not None else None
+        rd.trend = _direction(hist, num) if hist is not None else _trend(store, (src, str(item_key or fact_key)), now, num)
     return rd
 
 
