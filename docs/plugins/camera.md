@@ -89,7 +89,7 @@ pages:
     graphics:
       scene: cameras
       cameras: [{source: cams, camera: Driveway}, {source: ha, camera: camera.front_door, label: Front door}]
-      layout: auto        # auto | 1 | 2x2 | 3x3 | 1+3
+      layout: auto        # auto | 1 | 2x2 | 3x3 | 1+3 | custom (a free layout, see below)
       fit: fit            # fit = whole picture on black bars, fill = centre crop
       interval: 2         # seconds between pictures, 0.5 to 3600
       captions: true      # name and time of the picture; STALE when it is old
@@ -124,6 +124,33 @@ are named with their place: `pages.cams.graphics.cameras.1.rotate: allowed: 0, 9
 Whether a camera is read as an RTSP stream or one picture at a time (`grab`) stays a **source** setting: `mode=stream`
 or `mode=grab` on the camera's line in the `camera` source (see above).
 
+### A free layout (`layout: custom`)
+
+With `layout: custom` every camera is a box you place yourself on a grid of cells: `graphics.grid` is `[columns, rows]`
+(each 1 to 24, default `[12, 8]`) and each camera is a mapping with `at: [x, y, width, height]` in cells (x and y count
+from 0).
+
+```yaml
+pages:
+  cams:
+    graphics:
+      scene: cameras
+      layout: custom
+      grid: [12, 8]
+      cameras:
+        - {camera: cams/Driveway, at: [0, 0, 8, 8]}   # the big one: 8 of 12 columns, all 8 rows
+        - {camera: cams/Porch,    at: [8, 0, 4, 3]}
+        - {camera: cams/Garage,   at: [8, 3, 4, 3]}
+        - {camera: cams/Yard,     at: [8, 6, 4, 2], rotate: 90}   # per-camera settings work as before
+```
+
+The grid is scaled to the picture area (below the header, above the key hints). Cells that touch share an edge with the
+usual small gap between the tiles; **cells without a camera stay black**. Every camera needs an `at`, inside the grid,
+and no two may overlap; a mistake names the entry (`pages.cams.graphics.cameras.2.at: overlaps the camera at
+cameras.0.at`, `...at: outside the 12x8 grid`, `...at: layout custom needs a place for every camera`). The presets
+(`auto`, `1`, `2x2`, `3x3`, `1+3`) are unchanged and ignore `at`. On the display Up/Down pick cameras in **reading
+order** (by row, then column of `at`, not the order of the list); Enter shows one full screen as before.
+
 `source` is the id of a `camera`, `homeassistant` or `protect` source; `camera` is the camera
 name (`camera` source), the entity id (`camera.driveway`, `homeassistant`) or the camera id or name (`protect`).
 Only the picture area that changed is sent (tolerance above); a still scene sends only the header clock. On a text
@@ -141,8 +168,16 @@ Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a 
   status only, **never a URL, a credential or a picture**.
 - **On this page, in order**: drag the handle or use the up/down buttons (keyboard); each row opens its settings: label,
   interval, fit, rotate, crop (four numbers, percent), sharpen, caption. Empty = the page's value.
-- **Page**: layout (`auto`, `1`, `2x2`, `3x3`, `1+3`), fit, interval, captions, sharpen. Keys the form does not know
-  (for example `tolerance`, `resolution`) are kept as they are.
+- **Page**: layout (`auto`, `1`, `2x2`, `3x3`, `1+3`, **Custom (drag and resize)**), fit, interval, captions, sharpen.
+  Keys the form does not know (for example `tolerance`, `resolution`) are kept as they are.
+- **Custom layout**: choosing it starts from where the current layout puts the cameras (converted to cells, so nothing
+  jumps) and shows a grid under the preview with one box per camera, labelled with its name and a status dot (never a
+  picture). It follows the page editor's rules: drag a box to move it, drag its edges or corners to resize it, the other
+  boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it (the change is
+  announced). A camera you add takes the first free spot (if there is none, it says so: make the grid larger or a box
+  smaller); removing a camera frees its cells. **Grid columns / rows** change the grid; boxes outside a smaller grid are
+  brought in, or the change is refused with a message. Save writes `layout: custom`, `grid` and an `at` per camera;
+  choosing a preset again drops `grid` and `at`. The server's preview below draws labelled placeholders at the places.
 - The preview draws labelled tiles in the right layout, no pictures: the web interface never shows camera pictures.
   **Show on display (30 s)** on a camera sends the camera command to the chosen display, so the framing is checked on
   the real screen.

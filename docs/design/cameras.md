@@ -192,7 +192,10 @@ object when nothing changed** (the encoder then sends nothing). `set_alert(crit,
 draws a 4 px border in the alert colour and the counts in a 20 px header strip (page title, clock);
 `set_hints` draws the key hints at the bottom. Layouts: `auto` (1 -> 1, 2 -> 2x1, 3-4 -> 2x2, 5-6 -> 3x2, 7-9 ->
 3x3), `1`, `2x2`, `3x3`, `1+3` (one large tile on two thirds of the width, three stacked). Cameras beyond the
-layout are not shown (the page editor says so).
+layout are not shown (the page editor says so). `custom` (`graphics.grid` + an `at` per camera entry, `core/camentry.py`
+`parse_camera_page`) maps grid cells to pixels with `custom_rects` (edges at `k * size // cells`, the gap split over an
+inner edge, empty cells black); `viewers.camera_spec` puts the cameras in reading order (by row, column of `at`) so
+Up/Down walks the screen.
 
 `gfx.make_scene("cameras", ...)` builds it. `viewers.graphics_spec` returns `(scene name, source id or "",
 options)`; `_gfx_feed` keeps its radar part and, for a scene with `feed`, calls `hub.want(...)` per camera each

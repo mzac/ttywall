@@ -1039,7 +1039,11 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   is no endpoint that serves a picture. The page editor shows a Cameras form for `graphics.scene: cameras` (New camera
   page, or Kind on a page) and writes the `graphics` option, keeping keys it does not know. The preview of a camera
   page (`HeaderInfo.camera_tiles`, `render/layout.py _draw_camera_tiles`) draws labelled placeholder tiles in the scene's
-  layout, never a picture. "Show on display" sends the `camera` command above (30 s). Tests:
+  layout, never a picture. "Show on display" sends the `camera` command above (30 s). Page option `layout: custom`:
+  `graphics.grid` `[cols, rows]` (1..24, default `[12, 8]`) and `at: [x, y, w, h]` (cells) per camera entry
+  (`CamEntry.at`; `camentry.parse_camera_page` checks it on every config build and web write: all present, in the
+  grid, no overlap, messages name `...cameras.N.at`); `render/gfx/cameras.py custom_rects` and
+  `tile_rects(..., at=, grid=)` draw it; the editor's canvas (`camerapage.js`) uses `static/pagelayout.js`. Tests:
   `tests/web/test_cameras_api.py`, `tests/e2e/test_web_camera_page.py`.
 
 ### 16.x Grouped rows in the problems list (issue #160)
