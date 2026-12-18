@@ -1167,6 +1167,10 @@ box border follows the problems of the items read (`facts` have none) and `core/
   of `t`, returns the same object while no slot changed; `set_alert`, `set_lamps(states)`. `transport/viewers.py` `clock_spec` /
   `_graphics_clock` (pump key tag `studioclock`, so a source id `clock` is never mistaken for it) feed the alert counts and the lamp states
   on every pass. `Keyboard.picture(v)` is `"clock"`; `core/keyboard.py` `clock_hints`, `gfx_key_help(..., clock=True)`.
+- Web: the page editor's clock form (`web/static/clockpage.js`, kind `clock`, button "New clock page") edits the `graphics` option and
+  keeps keys it does not show (zones, lamps, countdown). `POST /api/v1/pages/clock-preview` (admin, CSRF) `{"graphics": {...}, "width":
+  160..1280}` -> `{"png": "data:image/png;base64,...", "width", "height"}`: the scene at 16:9, now, lamps from the live store; a bad option
+  is 422 `invalid` with the option's path, no Pillow is 503.
 - Text version: `render/studiotext.py` `draw_clock_text`, used by `render_page` for a clock page without boxes (text displays, mirror, `/view`,
   the web preview).
 - `ntp` source (`plugins/ntp.py`, `plugins/_sntp.py`; docs/plugins/ntp.md): facts `targets` (rows), `lock` (`locked|free-run|unknown`),

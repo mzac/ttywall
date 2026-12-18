@@ -208,15 +208,22 @@ Generic broadcast look; nothing in it is a vendor's. Options (all optional; the 
 | `alerts` | `true` (default) | A thin border in the alert colour while there are unacknowledged crit or warn problems |
 
 Example colours of the classic broadcast look: `colour: blue`, `seconds_ring: red`, `seconds_digits: red`. An NTP lock
-lamp is `{label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}` (source type `ntp`, docs/plugins/ntp.md).
-There is no colour picker in the web page editor yet (the editor keeps a page's `graphics` option as it is): edit the
-page in the YAML (Settings > Import/Export). The text version (text displays, the mirror, `/view`) is generated when the
+lamp is `{label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}` (source type `ntp`, docs/plugins/ntp.md). An
+`ON AIR` lamp from Home Assistant reads the entity's state fact: `{label: ON AIR, source: ha, fact:
+"entity/input_boolean.on_air/state", on: "on", colour: red}`; for a `binary_sensor` with a device class that fact is the
+word the source shows (`Open`, `Detected`, ...), so set `on` to that word.
+In the web interface, **Displays > Pages > New clock page** (or a clock page's Edit) has a clock form: style, face,
+seconds, date and the other switches, the preset and a colour picker per part (picking a colour gives that part its own;
+unticking it follows the preset again), and a picture of the clock as a graphics display shows it now. Zones, lamps and the
+countdown are set in the YAML (Settings > Import/Export) or the API; the form keeps them as they are. The text version (text displays, the mirror, `/view`) is generated when the
 page has no boxes: big digits (`render/bignum.py`), a seconds bar, the date, the zones, the countdown and the lamps as
 coloured labels (`[NTP LOCK]`, dim when off); give the page boxes to replace it. Keys on the clock picture: page change,
-pause, mute and help only. **Cost** (measured by the tests' bench, 10 fps, a Pi is slower): at 1920x1080 about 7 kB/s on an
-RGB565 framebuffer and 22 kB/s on XRGB8888 (1 to 4 kB per frame: the leading tick, the colon, the seconds digits; the
+pause, mute and help only. **Cost** (measured by the tests' bench, 10 fps, a Pi is slower): at 1920x1080 about 10 kB/s on an
+RGB565 framebuffer and 26 kB/s on XRGB8888 (1 to 4 kB per frame: the leading tick, the colon, the seconds digits; the
 minute change and the ring sweep are the only bigger moments, about 60 kB over half a second on XRGB8888), 1280x720 about
-two thirds of that; about 0.3 ms to draw and 2 ms to encode a frame on a desktop CPU. The static face is drawn once and
+two thirds of that; about 0.3 ms to draw and 2 ms to encode a frame on a desktop CPU. The analog dial redraws its hands
+every frame (a sweep in tenths of a second): about 38 kB/s (RGB565) / 93 kB/s (XRGB8888) at 1080p, 4 ms to draw;
+`seconds: hand` about 16 / 43 kB/s. The static face is drawn once and
 every moving part is a cached sprite. **What to check on the device** (not yet run on hardware): the leading tick fades
 without tearing, the colon breathes, the sweep at :00 looks like a wipe, the lamps follow their facts.
 

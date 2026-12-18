@@ -483,6 +483,46 @@ def font_options(hello: dict[str, Any], status: dict[str, Any], cols: int | None
             "can_change": "font" in (hello.get("caps") or [])}
 
 
+@require("admin")
+async def clock_preview(request: web.Request) -> web.Response:
+    """#164: the studio clock picture for the page editor's clock form, now, as a data URL (``{"graphics": {...},
+    "width": 640}``; 16:9). The lamps show the live state of their sources (read-only)."""
+    import base64
+    import io
+    import time
+
+    from ttywall.core import clockopts
+    from ttywall.core.lamps import lamp_state
+
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    g = body.get("graphics")
+    if not isinstance(g, dict):
+        raise ApiError(400, "bad_request", 'send {"graphics": {"scene": "clock", ...}, "width": 640}')
+    cfg = ctx.config_getter()
+    try:
+        o = clockopts.normalise(g, cfg.timezone)
+    except ValueError as e:
+        raise ApiError(422, "invalid", str(e)[:300]) from None
+    if o["hour_format"] == "inherit":
+        o["hour_format"] = "12h" if cfg.time_format == "12h" else "24h"
+    try:
+        w = min(1280, max(160, int(body.get("width") or 640)))
+    except (TypeError, ValueError):
+        raise ApiError(400, "bad_request", "width: a number of pixels") from None
+    try:
+        from ttywall.render import gfx
+
+        scene = gfx.make_scene("clock", w, w * 9 // 16, fmt="xrgb8888", **o)
+    except (ImportError, RuntimeError):
+        raise ApiError(503, "unavailable", "previews need Pillow") from None
+    scene.set_lamps([lamp_state(ctx.store, lp[1], lp[2], lp[3], lp[4]) for lp in o["lamps"]])
+    buf = io.BytesIO()
+    scene.render(time.time()).save(buf, "PNG", optimize=False, compress_level=6)
+    return web.json_response({"png": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
+                              "width": w, "height": w * 9 // 16})
+
+
 @require("read")
 async def font_preview(request: web.Request) -> web.Response:
     """Issue #146: a sample dashboard drawn on the cell grid of a console font, as a PNG (``?theme=NAME``)."""
@@ -522,5 +562,6 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_get(prefix + "/fonts/{name}/preview.png", font_preview)
     r.add_get(prefix + "/view", view)
     r.add_post(prefix + "/pages/preview", preview)
+    r.add_post(prefix + "/pages/clock-preview", clock_preview)
     r.add_post(prefix + "/pages/layout", layout_op)
     r.add_post(prefix + "/themes/preview", theme_preview)

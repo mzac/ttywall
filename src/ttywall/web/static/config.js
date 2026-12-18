@@ -1649,7 +1649,12 @@
       mp.hidden = !m;
       if (m) mp.textContent = visible(m + ' box' + (m > 1 ? 'es' : '') + ' point' + (m > 1 ? '' : 's') + ' at a source that was deleted (red, dashed): choose another widget or remove ' + (m > 1 ? 'them' : 'it'));
     }
-    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null;
+    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null, clockUi = null;
+    function clockForm() {
+      if (!clockUi) clockUi = window.TTYClockPage.create({ root: $('pe-clockform'), el: el, api: api, onChange: schedulePreview });
+      return clockUi;
+    }
+    function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock'); }  // radar: kept as it is
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
         root: $('pe-camform'), stageHost: $('pe-camstage'), el: el, visible: visible, api: api,
@@ -1667,14 +1672,15 @@
     }
     function setKind(k) {
       pkind = k; $('page-form').dataset.kind = k; $('page-kind').value = k;
-      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras'; if (k !== 'cameras') $('pe-camstage').hidden = true;
+      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras'; if (k !== 'cameras') $('pe-camstage').hidden = true; $('pe-clockform').hidden = k !== 'clock';
       if (k === 'cameras') {
         camForm().show(pgfx && pgfx.scene === 'cameras' ? pgfx : null, pageLocked);
       }
+      if (k === 'clock') clockForm().show(pgfx && pgfx.scene === 'clock' ? pgfx : null, pageLocked);
     }
     $('page-kind').addEventListener('change', function () {
       var k = $('page-kind').value;
-      if (k === 'cameras') { if (pgfx && pgfx.scene !== 'cameras') { $('page-kind').value = pkind; return; } setKind('cameras'); }
+      if (k === 'cameras' || k === 'clock') { if (pgfx && pgfx.scene !== k) { $('page-kind').value = pkind; return; } setKind(k); }
       else setKind('boxes');  // pgfx stays: switching back shows the saved cameras again; only Save drops them
       schedulePreview();
     });
@@ -1685,7 +1691,8 @@
       var mc = Number($('page-mincols').value) || 0, mr = Number($('page-minrows').value) || 0;
       if (mc || mr) doc.min_size = { cols: mc || 1, rows: mr || 1 };
       if (pkind === 'cameras') doc.graphics = camForm().collect();  // the camera form (camerapage.js) keeps keys it does not know
-      else if (pgfx && pgfx.scene !== 'cameras') doc.graphics = pgfx;  // other graphics options (radar, D26) are edited in the YAML/API, kept as they are
+      else if (pkind === 'clock') doc.graphics = clockForm().collect();  // the clock form (clockpage.js) keeps zones, lamps, countdown
+      else if (otherScene()) doc.graphics = pgfx;  // other graphics options (radar, D26) are edited in the YAML/API, kept as they are
       pbox.forEach(function (b) {
         var box = { widget: b.widget, at: b.at.slice() };
         if (b.title.trim()) box.title = b.title.trim();
@@ -1732,14 +1739,14 @@
     window.addEventListener('resize', fit);
 
     function editPage(o, kind) {
-      var d = o ? o.doc : kind === 'cameras' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
+      var d = o ? o.doc : kind === 'cameras' || kind === 'clock' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro;
       // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
       // below disables what this page needs
       $('page-form').querySelectorAll('input,select,textarea,button').forEach(function (n) { n.disabled = false; });
       pgfx = d.graphics || null;
       // a page with another graphics scene (radar) keeps it untouched: no kind choice
-      $('pe-kindrow').hidden = !!(pgfx && pgfx.scene !== 'cameras');
+      $('pe-kindrow').hidden = otherScene();
       $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
       $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
       $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
@@ -1757,7 +1764,7 @@
       renderBoxes();
       undoButtons();
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no';
-      setKind(kind === 'cameras' || (pgfx && pgfx.scene === 'cameras') ? 'cameras' : 'boxes');
+      setKind(kind === 'cameras' || (pgfx && pgfx.scene === 'cameras') ? 'cameras' : kind === 'clock' || (pgfx && pgfx.scene === 'clock') ? 'clock' : 'boxes');
       lockAll($('page-form'));
       M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; moveSeq++; },
         focus: function () { return $('page-id'); }, onEscape: escDeselect });
@@ -1765,6 +1772,7 @@
     }
     $('page-new').addEventListener('click', function () { editPage(null); });
     $('page-newcam').addEventListener('click', function () { editPage(null, 'cameras'); });
+    $('page-newclock').addEventListener('click', function () { editPage(null, 'clock'); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
     $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });
