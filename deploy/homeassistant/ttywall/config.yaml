@@ -1,7 +1,7 @@
 name: ttywall
 version: "1.0.0"
 slug: ttywall
-description: Status wall for your home lab or NOC on a Raspberry Pi console: problems, Home Assistant, Kubernetes, ADS-B radar, cameras and a studio clock
+description: "Status wall for your home lab or NOC on a Raspberry Pi console: problems, Home Assistant, Kubernetes, ADS-B radar, cameras and a studio clock"
 url: https://github.com/mzac/ttywall
 image: ghcr.io/mzac/ttywall
 arch:
