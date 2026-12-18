@@ -757,6 +757,7 @@ class ViewerRegistry:
 
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
         gv = self.keyboard.gfx_view(v, now) if v.keys is not None else GfxView()
+        fed_before = v.gfx_fed
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
@@ -765,7 +766,7 @@ class ViewerRegistry:
             if hasattr(scene, "set_hints"):  # a hint change is a picture change: the pump draws every tick
                 scene.set_hints(hints[0], hints[2], hints[1])
                 scene.set_help(help_rows)
-                scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep)
+                scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep, gv.sel, gv.follow)
             if fed != v.gfx_fed:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))
@@ -774,6 +775,11 @@ class ViewerRegistry:
                 v.gfx_fed = fed
 
         v.gfx_pump.with_scene(apply)
+        if v.keys is not None and gv.sel and fed != fed_before:
+            # new facts: a selected flight that is no longer there ends the selection (and a follow) at once
+            gv2 = self.keyboard.gfx_view(v, now)
+            if gv2 is not gv:
+                v.gfx_pump.with_scene(lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow))
 
     def _gfx_export(self, v: Viewer) -> None:
         """Move the pump's counters into the metrics (deltas since the last export)."""

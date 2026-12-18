@@ -9,6 +9,7 @@ registry's (injectable), so the timers are testable.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from dataclasses import dataclass, field
@@ -56,6 +57,8 @@ PAN_LIMIT_KM = 1500.0
 ZOOM_KM = (10.0, 25.0, 50.0, 100.0, 150.0, 200.0, 300.0, 400.0)  # steps of the radar zoom in km ...
 ZOOM_NM = (5.0, 10.0, 25.0, 50.0, 80.0, 100.0, 150.0, 200.0, 250.0)  # ... and in nautical miles (aviation units)
 NM_KM = 1.852
+FOLLOW_KM = 25.0  # a follow zooms to this range (10 NM in aviation units), or keeps the current one if closer
+LOST_NOTE_S = 4.0
 
 
 def zoom_step(cur_km: float, direction: int, units: str = "metric") -> float:
@@ -79,9 +82,14 @@ class GfxView:
     dn: float = 0.0
     sweep: bool | None = None  # None = the page's option
     at: float = 0.0  # time of the last key that changed it
+    sel: str = ""  # the selected flight's hex (survives a re-sorted list)
+    sel_cs: str = ""  # its callsign as last seen, for the "lost" note
+    follow: bool = False  # the view's centre is the selected flight (the scene moves it)
+    pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
 
     def is_default(self) -> bool:
-        return self.range_km is None and not self.de and not self.dn and self.sweep is None
+        return (self.range_km is None and not self.de and not self.dn and self.sweep is None and not self.sel
+                and not self.follow)
 
 
 @dataclass
@@ -382,6 +390,8 @@ class Keyboard:
     def _pan(self, v, ks, now, de: int, dn: int) -> None:
         _, base = self._scene_info(v)
         g = self._gfx_touch(v, ks, now)
+        if g.follow:  # panning leaves the aircraft: the view stays where it is, the selection stays
+            self._end_follow(v, g)
         step = (g.range_km if g.range_km is not None else base) / 4.0
         g.de += de * step
         g.dn += dn * step
@@ -401,7 +411,62 @@ class Keyboard:
 
     def _do_gfx_centre(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
+        g.follow, g.pre = False, None  # the selection stays
         g.range_km, g.de, g.dn = None, 0.0, 0.0  # the sweep choice is not part of "centre"
+
+    # -- flight selection and follow
+    def _end_follow(self, v, g: GfxView, restore: bool = False) -> None:
+        """Stop following. The view stays where the aircraft took it, or (``restore``) returns to what it was."""
+        if g.follow and restore and g.pre is not None:
+            g.range_km, g.de, g.dn = g.pre
+        elif g.follow:
+            pump = getattr(v, "gfx_pump", None)
+            if pump is not None:
+                g.de, g.dn = pump.with_scene(lambda sc: (sc.view_de, sc.view_dn))
+        g.follow, g.pre = False, None
+
+    def _sel_move(self, v, ks, now, d: int) -> None:
+        pump = getattr(v, "gfx_pump", None)
+        order = pump.with_scene(lambda sc: sc.flight_order()) if pump is not None else []
+        if not order:
+            self._say(ks, "no flights", now)
+            return
+        g = self._gfx_touch(v, ks, now)
+        keys = [k for k, _ in order]
+        i = max(0, min(len(keys) - 1, keys.index(g.sel) + d)) if g.sel in keys else 0  # the first press: the top row
+        if g.follow and keys[i] != g.sel:
+            self._end_follow(v, g, restore=True)
+        g.sel, g.sel_cs = order[i]
+
+    def _do_gfx_sel_up(self, v, ks, now, a) -> None:
+        self._sel_move(v, ks, now, -1)
+
+    def _do_gfx_sel_down(self, v, ks, now, a) -> None:
+        self._sel_move(v, ks, now, 1)
+
+    def _do_gfx_follow(self, v, ks, now, a) -> None:
+        g = self._gfx_touch(v, ks, now)
+        if not g.sel:
+            self._say(ks, "up/down selects a flight", now)
+            return
+        if g.follow:  # Enter again: stop
+            self._end_follow(v, g, restore=True)
+            return
+        units, base = self._scene_info(v)
+        cur = g.range_km if g.range_km is not None else base
+        close = FOLLOW_KM if units != "aviation" else 10.0 * NM_KM
+        g.pre = (g.range_km, g.de, g.dn)
+        new = min(cur, close)
+        g.range_km = None if abs(new - base) < 1e-6 * base else new
+        g.follow = True
+
+    def _do_gfx_clear(self, v, ks, now, a) -> None:
+        g = self._gfx_touch(v, ks, now)
+        if g.sel or g.follow:
+            self._end_follow(v, g, restore=True)
+            g.sel, g.sel_cs = "", ""
+        else:
+            self._do_close(v, ks, now, a)
 
     def _do_sweep(self, v, ks, now, a) -> None:
         pump = getattr(v, "gfx_pump", None)
@@ -418,7 +483,17 @@ class Keyboard:
             return GfxView()
         if not ks.gfx.is_default() and now - ks.gfx.at >= GFX_VIEW_IDLE:
             ks.gfx = GfxView()
-        return ks.gfx
+        g = ks.gfx
+        pump = getattr(v, "gfx_pump", None)
+        if g.sel and pump is not None:
+            ready, cs = pump.with_scene(lambda sc: sc.track_state(g.sel))
+            if cs is not None:
+                g.sel_cs = cs or g.sel_cs
+            elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
+                self._say(ks, f"lost {g.sel_cs or g.sel}", now)
+                ks.message_until = now + LOST_NOTE_S
+                ks.gfx = g = GfxView(sweep=g.sweep, at=g.at) if g.follow else dataclasses.replace(g, sel="", sel_cs="")
+        return g
 
     def _do_chooser(self, v, ks, now, action) -> None:
         names = self.reachable(v, ks.cfg)
@@ -705,7 +780,7 @@ class Keyboard:
         if show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
-                                      graphics=graphics))
+                                      graphics=graphics, flight=graphics and bool(ks.gfx.sel)))
         msg = ks.message if now < ks.message_until else ""
         hold = ""
         if ks.paused(now):
@@ -713,6 +788,8 @@ class Keyboard:
         elif now < ks.hold_until and v.rotating:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
+        if graphics and not hold and ks.gfx.follow:
+            hold = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}"
         return hints, msg, hold
 
     def gfx_help(self, v: "Viewer") -> list[tuple[str, str]] | None:

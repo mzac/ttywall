@@ -1,0 +1,259 @@
+"""Flight selection and follow on a graphics radar page (docs/INTERFACES.md 16): keys, state, the scene it drives."""
+from __future__ import annotations
+
+import copy
+import math
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from tests.render.gfx.synth import facts  # noqa: E402
+from tests.transport.test_gfx_pages import _kb_rig, _press, _scene  # noqa: E402
+from ttywall.core.state import Snapshot  # noqa: E402
+from ttywall.plugins._adsb import NM_KM, STRIDE  # noqa: E402
+
+
+def _publish(r, fx):
+    r.store.publish("sky", Snapshot(items=[], facts=fx))
+
+
+def _rig(clock, n=12):
+    r = _kb_rig(clock)
+    clock.advance(1.0)                            # the source's "last ok" must differ from the empty one of the rig
+    _publish(r, facts(n))
+    r.reg.render_pass()
+    _scene(r).render(clock())
+    return r
+
+
+def _order(r):
+    return _scene(r).flight_order()
+
+
+def _move(fx, index, e=None, n=None):
+    """A copy of the facts with aircraft ``index`` moved to (e, n) km."""
+    fx = copy.deepcopy(fx)
+    t = list(fx["tracks"])
+    if e is not None:
+        t[index * STRIDE], t[index * STRIDE + 1] = e, n
+    fx["tracks"] = t
+    return fx
+
+
+def _refresh(r, clock, fx):
+    clock.advance(1.0)
+    _publish(r, fx)
+    r.reg.render_pass()
+    _scene(r).render(clock())
+
+
+def test_up_down_select_from_the_top_and_stop_at_the_ends(clock):
+    r = _rig(clock)
+    order = _order(r)
+    assert len(order) == 12
+    _press(r, clock, "down")                      # the first press: the top row, whichever key
+    assert r.v.keys.gfx.sel == order[0][0] and _scene(r).sel == order[0][0]
+    _press(r, clock, "down", "down")
+    assert r.v.keys.gfx.sel == order[2][0]
+    _press(r, clock, "up")
+    assert r.v.keys.gfx.sel == order[1][0]
+    _press(r, clock, *["up"] * 5)
+    assert r.v.keys.gfx.sel == order[0][0]
+    _press(r, clock, *["down"] * 20)
+    assert r.v.keys.gfx.sel == order[-1][0]
+    r.v.keys.gfx.sel = ""
+    _press(r, clock, "up")
+    assert r.v.keys.gfx.sel == order[0][0]
+    assert r.v.page == "radar"                    # the arrows do not change the page
+
+
+def test_selection_is_keyed_by_hex_and_survives_a_re_sort(clock):
+    r = _rig(clock)
+    fx = facts(12)
+    _press(r, clock, "down", "down", "down")
+    hex_ = r.v.keys.gfx.sel
+    before = [k for k, _ in _order(r)].index(hex_)
+    assert before == 2
+    idx = next(i for i, name in enumerate(fx["names"].split("\n")) if name.startswith(hex_))
+    _refresh(r, clock, _move(fx, idx, 0.5, 0.5))   # now the nearest flight: the list order changes
+    after = [k for k, _ in _order(r)].index(hex_)
+    assert after < before                         # (the emergency flight stays on top)
+    assert r.v.keys.gfx.sel == hex_ and _scene(r).sel == hex_
+    _press(r, clock, "down")                      # the next move starts from where the flight is now
+    assert r.v.keys.gfx.sel == _order(r)[after + 1][0]
+
+
+def test_pan_keys_shift_arrows_and_the_linux_fallback(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    step = sc.range_km / 4
+    pos = [0.0, 0.0]
+    for key, (de, dn) in (("right", (1, 0)), ("sright", (1, 0)), ("sleft", (-1, 0)), ("left", (-1, 0)),
+                          ("sup", (0, 1)), ("sdown", (0, -1)), ("pgup", (0, 1)), ("pgdn", (0, -1))):
+        _press(r, clock, key)
+        pos[0] += de * step
+        pos[1] += dn * step
+        assert (sc.view_de, sc.view_dn) == pytest.approx(pos), key
+    assert r.v.keys.gfx.sel == ""                 # none of them selected anything
+
+
+def test_the_server_asks_for_the_new_names():
+    from ttywall.core import keyboard as K
+    names = K.keys_for(K.NAVIGATE)
+    assert {"sleft", "sright", "sup", "sdown", "pgup", "pgdn", "enter", "esc"} <= set(names)
+    assert {"sleft", "sright", "sup", "sdown"} <= K.NAMES
+
+
+def test_enter_follows_at_a_close_range_and_keeps_the_aircraft_centred(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    fx = facts(12)
+    _press(r, clock, "down", "down")
+    hex_, cs = r.v.keys.gfx.sel, r.v.keys.gfx.sel_cs
+    _press(r, clock, "enter")
+    g = r.v.keys.gfx
+    assert g.follow and sc.follow and sc.view_range == pytest.approx(10 * NM_KM)
+    sc.render(clock())
+    tr = next(t for t in sc.tracks if t.key == hex_)
+    assert (sc.view_de, sc.view_dn) == pytest.approx(tr.pos(clock()))
+    assert sc.view_text() == f"following {cs}"
+    # the aircraft moves far: the view follows (sweep on: dead-reckoned position of the latest fix)
+    idx = next(i for i, name in enumerate(fx["names"].split("\n")) if name.startswith(hex_))
+    _refresh(r, clock, _move(fx, idx, 33.0, -21.0))
+    tr = next(t for t in sc.tracks if t.key == hex_)
+    assert (sc.view_de, sc.view_dn) == pytest.approx(tr.pos(clock()))
+    assert math.hypot(sc.view_de - 33.0, sc.view_dn + 21.0) < 10
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == f"FOLLOW {cs}"
+
+
+def test_follow_keeps_a_range_that_is_already_closer(clock):
+    r = _rig(clock)
+    _press(r, clock, "+", "+", "+", "down", "enter")   # 80 -> 50 -> 25 -> 10 NM, then follow
+    assert r.v.keys.gfx.range_km == pytest.approx(10 * NM_KM)
+    _press(r, clock, "esc", "+", "down", "enter")      # 5 NM: closer than the follow range, kept
+    assert r.v.keys.gfx.range_km == pytest.approx(5 * NM_KM) and r.v.keys.gfx.follow
+
+
+def test_follow_with_the_sweep_off_moves_at_the_data_rate(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    fx = facts(12)
+    _press(r, clock, "s", "down", "enter")
+    assert not sc.sweeping and sc.follow
+    pic = sc.render(clock())
+    hex_ = r.v.keys.gfx.sel
+    tr = next(t for t in sc.tracks if t.key == hex_)
+    assert (sc.view_de, sc.view_dn) == pytest.approx((tr.ac.e, tr.ac.n))
+    assert sc.render(clock()) is pic              # nothing changed: the very same picture object
+    idx = next(i for i, name in enumerate(fx["names"].split("\n")) if name.startswith(hex_))
+    _refresh(r, clock, _move(fx, idx, 40.0, 40.0))
+    assert (sc.view_de, sc.view_dn) == pytest.approx((40.0, 40.0))
+    assert sc.render(clock()) is not pic
+
+
+def test_esc_clears_selection_and_follow_and_returns_the_view(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    _press(r, clock, "+", "right", "down", "enter")
+    pre = r.v.keys.gfx.pre
+    assert pre is not None and r.v.keys.gfx.follow
+    _press(r, clock, "esc")
+    g = r.v.keys.gfx
+    assert (g.sel, g.follow) == ("", False) and (g.range_km, g.de, g.dn) == pre
+    assert sc.sel == "" and not sc.follow and sc.view_range == pytest.approx(pre[0])
+    assert (sc.view_de, sc.view_dn) == pytest.approx(pre[1:])
+    _press(r, clock, "down", "esc")               # a plain selection: one Esc
+    assert r.v.keys.gfx.sel == ""
+    _press(r, clock, "esc")                       # nothing to clear: nothing happens
+    assert r.v.page == "radar"
+
+
+def test_enter_without_a_selection_says_how(clock):
+    r = _rig(clock)
+    _press(r, clock, "enter")
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[1] == "up/down selects a flight"
+    assert not r.v.keys.gfx.follow
+
+
+def test_panning_leaves_the_follow_and_keeps_the_selection(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    _press(r, clock, "down", "enter")
+    sc.render(clock())
+    c = (sc.view_de, sc.view_dn)
+    _press(r, clock, "right")
+    g = r.v.keys.gfx
+    assert not g.follow and g.sel
+    assert (sc.view_de, sc.view_dn) == pytest.approx((c[0] + sc.range_km / 4, c[1]))
+
+
+def test_a_lost_aircraft_ends_the_follow_with_a_note_and_back_to_the_receiver_view(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    fx = facts(12)
+    _press(r, clock, "down", "down", "enter")
+    hex_, cs = r.v.keys.gfx.sel, r.v.keys.gfx.sel_cs
+    assert cs
+    idx = next(i for i, name in enumerate(fx["names"].split("\n")) if name.startswith(hex_))
+    gone = copy.deepcopy(fx)
+    gone["tracks"] = [v for i, v in enumerate(fx["tracks"]) if i // STRIDE != idx]
+    gone["names"] = "\n".join(x for i, x in enumerate(fx["names"].split("\n")) if i != idx)
+    gone["count"] = gone["with_position"] = 11
+    _refresh(r, clock, gone)
+    g = r.v.keys.gfx
+    assert (g.sel, g.follow, g.range_km, g.de, g.dn) == ("", False, None, 0.0, 0.0)
+    assert not sc.follow and sc.sel == "" and sc.view_range is None and (sc.view_de, sc.view_dn) == (0.0, 0.0)
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[1] == f"lost {cs}"
+    clock.advance(5)
+    r.reg.render_pass()
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[1] == ""
+
+
+def test_a_lost_aircraft_that_was_only_selected_just_clears_the_selection(clock):
+    r = _rig(clock)
+    fx = facts(12)
+    _press(r, clock, "+", "down")
+    hex_ = r.v.keys.gfx.sel
+    idx = next(i for i, name in enumerate(fx["names"].split("\n")) if name.startswith(hex_))
+    gone = copy.deepcopy(fx)
+    gone["tracks"] = [v for i, v in enumerate(fx["tracks"]) if i // STRIDE != idx]
+    gone["names"] = "\n".join(x for i, x in enumerate(fx["names"].split("\n")) if i != idx)
+    _refresh(r, clock, gone)
+    assert r.v.keys.gfx.sel == "" and r.v.keys.gfx.range_km is not None   # the zoom stays
+
+
+def test_moving_the_selection_while_following_ends_the_follow(clock):
+    r = _rig(clock)
+    _press(r, clock, "down", "enter")
+    _press(r, clock, "down")
+    g = r.v.keys.gfx
+    assert not g.follow and g.sel == _order(r)[g.sel and 1][0] and g.range_km is None
+
+
+def test_selection_and_follow_end_after_two_minutes_without_a_key_and_on_page_change(clock):
+    r = _rig(clock)
+    _press(r, clock, "down", "enter")
+    clock.advance(119)
+    r.reg.render_pass()
+    assert r.v.keys.gfx.follow
+    clock.advance(2)
+    r.reg.render_pass()
+    assert r.v.keys.gfx.is_default() and not _scene(r).follow and _scene(r).sel == ""
+    _press(r, clock, "down")
+    r.go("text")
+    r.go("radar")
+    assert r.v.keys.gfx.is_default()
+
+
+def test_key_bar_with_a_selection(clock):
+    r = _rig(clock)
+    items = [h[:2] for h in _scene(r)._hints[0]]
+    assert ("^v", "select") in items and ("Enter", "follow") not in items
+    _press(r, clock, "down")
+    items = [h[:2] for h in _scene(r)._hints[0]]
+    assert items[:3] == [("^v", "select"), ("Enter", "follow"), ("Esc", "clear")]
+    _press(r, clock, "enter")
+    assert _scene(r)._hints[1].startswith("FOLLOW ")
+    _press(r, clock, "esc")
+    assert ("Enter", "follow") not in [h[:2] for h in _scene(r)._hints[0]]

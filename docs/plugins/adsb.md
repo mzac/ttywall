@@ -280,8 +280,9 @@ More options of `graphics` for the radar:
 | `list_size` | `small` | `small`: smaller type and tighter rows in the flight list on the right, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope) |
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): `+` / `=` zoom in, `-` zoom out,
-the arrows pan by a quarter of the range, `0` centres on the receiver at the page's range, `s` toggles the sweep, `<`
-`>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
+Left / Right and Shift+arrows pan by a quarter of the range (PgUp / PgDn pan up and down too, which is how all four
+directions are reached on the Linux console, where Shift+arrows send plain arrows), `0` centres on the receiver at the
+page's range, `s` toggles the sweep, `<` `>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
 key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
 1024x768 or under 720 px of height, a line under the counts shows `RANGE 50 NM  offset 12 NM NE` while the view is
 not the page's). The ring labels, the map (`vector` is redrawn at once; `tiles` are fetched in the background once the
@@ -289,6 +290,21 @@ view has stayed for a second, so a run of zoom or pan keys does not fetch the vi
 view that was left stops; the scope has no tiles until they arrive) and the blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
 grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
 bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
+
+Selecting a flight: Up / Down move a selection through the flight list (the first press selects the top row; the list
+scrolls to keep the row visible and its header then reads `12-31 of 80`). The selected flight gets a bright ring, a full
+label (callsign; altitude, speed and type; squawk, distance and bearing from the receiver), a brighter history trail and
+its list row in reverse; the key bar then reads `up/down select  Enter follow  Esc clear` (arrows drawn as glyphs).
+The selection is keyed by the aircraft's hex, so it stays on the flight when the list re-sorts, and it is view state of
+the display like the zoom: never saved, gone on page change. Enter follows the selected flight: the view zooms to 10 NM
+(25 km in metric units), or keeps the current range if that is closer, and the scope's centre moves with the aircraft
+(a dead-reckoned position with the sweep on; its latest report with the sweep off, so a moving aircraft updates the
+picture at the data rate). The centre moves only once the aircraft has drifted 2 % of the range from it, so the map is
+not rebuilt every frame (a `tiles` map is fetched again by the usual settle rule); the view row reads
+`following TTW5082`. Esc clears the selection and the follow and returns to the view before the follow; Enter again
+stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
+selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
+`lost <callsign>` for a few seconds and the view returns to the receiver.
 
 Cost of the sweep, server side at 1920x1080 with 60 synthetic aircraft, 15 ticks a second, rgb565 with dither
 (render, diff and encode on one core; measured on the development machine, `time.process_time`):

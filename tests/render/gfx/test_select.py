@@ -1,0 +1,142 @@
+"""The look of a selected flight on the graphics radar (docs/INTERFACES.md 16): ring, full label, trail, list row."""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from PIL import ImageChops  # noqa: E402
+
+from tests.render.gfx.synth import facts  # noqa: E402
+from ttywall.render.gfx.palette import AMBER  # noqa: E402
+from ttywall.render.gfx.radar import RadarScene  # noqa: E402
+
+T = 1_800_000_000.0
+
+
+def scene(w=1920, h=1080, n=20, **kw):
+    kw.setdefault("sweep", False)
+    sc = RadarScene(w, h, fmt=None, dither=False, keybar=True, **kw)
+    fx = facts(n)
+    fx["trails"] = []
+    sc.update(fx, T)
+    return sc
+
+
+def count(im, box, lo, hi=255):
+    return sum(1 for v in im.crop(box).getdata() if lo <= v <= hi)
+
+
+def test_ring_is_drawn_around_the_selected_aircraft_only():
+    sc = scene()
+    plain = sc.render(T + 1)
+    key, _ = sc.flight_order()[3]
+    sc.set_view(None, 0, 0, None, key, False)
+    sel = sc.render(T + 1)
+    tr = next(t for t in sc.tracks if t.key == key)
+    x, y = sc._px(tr.ac.e, tr.ac.n)
+    rr = max(16.0, sc.R / 30)
+    ring = (int(x - rr - 4), int(y - rr - 4), int(x + rr + 4), int(y + rr + 4))
+    assert count(plain, ring, AMBER + 3, AMBER + 3) == 0
+    assert count(sel, ring, AMBER + 3, AMBER + 3) > 40          # a bright ring (the accent's top level)
+    # a point on the ring itself
+    assert sel.getpixel((round(x + rr), round(y))) >= AMBER + 2 or sel.getpixel((round(x), round(y - rr))) >= AMBER + 2
+    # other aircraft keep their look: the difference stays near the selected one, its label and the panel row
+    diff = ImageChops.difference(plain, sel).getbbox()
+    assert diff is not None
+    sc.set_view(None, 0, 0, None, "", False)
+    assert ImageChops.difference(plain, sc.render(T + 1)).getbbox() is None
+
+
+def test_the_selected_flight_has_a_full_three_line_label():
+    sc = scene(n=12)
+    sc.render(T + 1)
+    key, _ = sc.flight_order()[2]
+    sc.set_view(None, 0, 0, None, key, False)
+    sc.render(T + 1)
+    lab = {k: lines for k, lines, _ in sc.labels}
+    assert lab[key] == 3
+    assert all(v <= 2 for k, v in lab.items() if k != key)
+    tr = next(t for t in sc.tracks if t.key == key)
+    line = sc._sel_line(tr.ac, (tr.ac.e, tr.ac.n))
+    assert line.startswith("SQK ") and " nm " in line and line.endswith("\u00b0")
+    d = math.hypot(tr.ac.e, tr.ac.n) / 1.852
+    assert f"{d:.1f}" in line
+    # the label is bright (the accent), not the usual grey-green ramp
+    _, _, box = next(l for l in sc.labels if l[0] == key)
+    im = sc.render(T + 1)
+    assert count(im, tuple(int(v) for v in box), AMBER + 2) > 30
+
+
+def test_the_trail_of_the_selected_flight_is_brighter():
+    sc = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, labels=False)
+    fx = facts(1, emergency=None)
+    t = fx["tracks"]
+    e, n = t[0], t[1]
+    fx["trails"] = [v for i in range(10) for v in (0, round(e - 30 + i * 3, 1), round(n - 20 + i * 2, 1))]
+    sc.update(fx, T)
+    assert sc.tracks[0].trail
+    plain = sc.render(T)
+    sc.set_view(None, 0, 0, None, sc.tracks[0].key, False)
+    sel = sc.render(T)
+    x, y = sc._px(sc.tracks[0].ac.e, sc.tracks[0].ac.n)
+    box = (int(x - 120), int(y - 90), int(x + 120), int(y + 90))
+    assert count(sel, box, 110, 239) > count(plain, box, 110, 239) + 20
+
+
+def test_the_selected_row_of_the_list_is_in_reverse():
+    sc = scene(n=14)
+    sc.render(T + 1)
+    p0 = sc._panel.copy()
+    key, _ = sc.flight_order()[2]
+    sc.set_view(None, 0, 0, None, key, False)
+    sc.render(T + 1)
+    p1 = sc._panel
+    bright0, bright1 = count(p0, (0, 0, p0.width, p0.height), 190), count(p1, (0, 0, p1.width, p1.height), 190)
+    assert bright1 > bright0 + 2000                            # a filled bar behind the row
+    ys = [y for y in range(p1.height) if count(p1, (0, y, p1.width, y + 1), 190) > p1.width * 0.6]
+    assert len(ys) > 12                                        # it spans most of the panel width
+
+
+def test_the_list_scrolls_to_keep_the_selection_visible():
+    sc = scene(1280, 800, n=60)
+    sc.render(T + 1)
+    order = [k for k, _ in sc.flight_order()]
+    assert sc.layout.show_list
+    sc.set_view(None, 0, 0, None, order[0], False)
+    sc.render(T + 1)
+    assert sc._list_off == 0
+    sc.set_view(None, 0, 0, None, order[45], False)
+    sc.render(T + 1)
+    off = sc._list_off
+    assert 0 < off <= 45
+    H = sc.layout.box[3]
+    sc.set_view(None, 0, 0, None, order[44], False)
+    sc.render(T + 1)
+    assert sc._list_off == off                                  # a row still in view: the list stays
+    sc.set_view(None, 0, 0, None, order[3], False)
+    sc.render(T + 1)
+    assert sc._list_off == 3 or sc._list_off < off
+    sc.set_view(None, 0, 0, None, "", False)
+    sc.render(T + 1)
+    assert sc._list_off == 0 and H > 0
+
+
+def test_a_selection_gives_a_new_picture_with_the_sweep_off_and_on():
+    for sweep in (False, True):
+        sc = scene(sweep=sweep)
+        a = sc.render(T + 1)
+        sc.set_view(None, 0, 0, None, sc.flight_order()[0][0], False)
+        assert ImageChops.difference(a, sc.render(T + 1)).getbbox() is not None
+
+
+def test_follow_text_in_the_view_row_and_the_no_panel_hud():
+    sc = scene(1024, 768, n=8)
+    sc.render(T)
+    key, _ = sc.flight_order()[0]
+    sc.set_view(None, 0, 0, None, key, True)
+    sc.render(T)
+    assert sc.view_text().startswith("following ")
+    assert sc.layout.panel == "none" and sc._panel is not None

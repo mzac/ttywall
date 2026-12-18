@@ -53,6 +53,8 @@ TILE_SETTLE_S = 1.0    # a zoomed or panned view must stay this long before its 
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 DIRS = ((1, -1), (1, 0), (1, 1), (-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1))
 LEADS = (20, 38)
+FOLLOW_SLACK = 0.02    # a followed aircraft may drift this fraction of the range off the centre before the view moves
+TRAIL_SEL = (95, 200)  # the selected flight's history line: oldest .. newest, well above the others
 PANEL_MIN_W, PANEL_MIN_H, LIST_MIN_H = 420, 300, 720
 
 
@@ -256,6 +258,11 @@ class RadarScene:
         self.view_de = self.view_dn = 0.0
         self.view_sweep: bool | None = None
         self._steady: tuple[tuple, Image.Image] | None = None
+        self.sel = ""                                        # the selected flight's hex (set_view); follow: it is the centre
+        self.follow = False
+        self._primed = False
+        self._list_off = 0                                   # first listed row while a selection scrolls the list
+        self._last_t: float | None = None
 
     # ---- inputs --------------------------------------------------------------------------------------------------
     def palette(self) -> bytes:
@@ -278,14 +285,26 @@ class RadarScene:
         self._help = tuple(rows) if rows else None
 
     def set_view(self, range_km: float | None = None, de: float = 0.0, dn: float = 0.0,
-                 sweep: bool | None = None) -> None:
+                 sweep: bool | None = None, sel: str = "", follow: bool = False) -> None:
         """The attached display's view (docs/INTERFACES.md 16): a range other than the page's, the centre of the
-        scope ``de`` / ``dn`` km east / north of the receiver, a sweep choice. Never saved; the static layer, the map
-        and the blips follow."""
+        scope ``de`` / ``dn`` km east / north of the receiver, a sweep choice, the selected flight (its hex) and
+        whether the view follows it. While following, the scene moves the centre itself (``de`` / ``dn`` are only the
+        start). Never saved; the static layer, the map and the blips follow."""
         rk = float(range_km) if range_km else None
+        follow = bool(follow and sel)
+        if follow and self.follow:
+            de, dn = self.view_de, self.view_dn
         if (rk, de, dn, sweep) != (self.view_range, self.view_de, self.view_dn, self.view_sweep):
             self.view_range, self.view_de, self.view_dn, self.view_sweep = rk, float(de), float(dn), sweep
             self._sig = None
+        if (sel, follow) != (self.sel, self.follow):
+            if follow and not self.follow:
+                self._primed = False
+            if not sel:
+                self._list_off = 0
+            self.sel, self.follow = sel, follow
+            self._sig = None
+            self._steady = None
 
     @property
     def sweeping(self) -> bool:
@@ -354,11 +373,46 @@ class RadarScene:
     def _visible(self, e: float, n: float) -> bool:
         return math.hypot(e - self.view_de, n - self.view_dn) < self.range_km * 0.97
 
+    def _ordered(self, shown: list) -> list:
+        """The flight list's order: emergencies first, then nearest to the receiver."""
+        return sorted(shown, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1][0][1], b[1][0][2])))
+
+    def flight_order(self) -> list[tuple[str, str]]:
+        """(hex, callsign) of the flights of the last picture in the order of the list."""
+        return [(tr.key, sanitize(tr.ac.callsign)) for tr, _ in self._ordered(self._shown)]
+
+    def track_state(self, key: str) -> tuple[bool, str | None]:
+        """(has data, callsign or None when the flight is not there): lets the keyboard notice a lost flight."""
+        ready = bool(self.facts)
+        for tr in self.tracks:
+            if tr.key == key and not (self._last_t is not None and self._last_t - tr.t_fix > COAST_SWEEPS * self.period):
+                return ready, sanitize(tr.ac.callsign)
+        return ready, None
+
+    def _follow_step(self, t: float) -> None:
+        """Following: the centre moves onto the aircraft (dead-reckoned to ``t``; the latest report with the sweep off)
+        once it drifted a little off it, so the static layer and the map tiles are not rebuilt every frame."""
+        if not (self.follow and self.sel) or self.no_data_since is not None:
+            return
+        tr = next((x for x in self.tracks if x.key == self.sel), None)
+        if tr is None:
+            return
+        e, n = tr.pos(t) if self.sweeping else (tr.ac.e, tr.ac.n)
+        if not self._primed or math.hypot(e - self.view_de, n - self.view_dn) > self.range_km * FOLLOW_SLACK:
+            self.view_de, self.view_dn = e, n
+            self._primed = True
+
     def _view_key(self) -> tuple:
         return (round(self.range_km, 3), round(self.view_de, 3), round(self.view_dn, 3))
 
+    def sel_callsign(self) -> str:
+        tr = next((x for x in self.tracks if x.key == self.sel), None)
+        return (sanitize(tr.ac.callsign) if tr else "") or self.sel
+
     def view_text(self) -> str:
         """``centred`` or ``offset 12 km NE``, in the units of the page."""
+        if self.follow:
+            return f"following {self.sel_callsign()}"
         d = math.hypot(self.view_de, self.view_dn)
         if d < 0.05:
             return "centred"
@@ -548,6 +602,7 @@ class RadarScene:
         d = ImageDraw.Draw(im)
         cv = self.cv
         blips = []                              # (track, x, y, hits px, dim)
+        self._sel_pos = {tr.key: hits[0][1:] for tr, hits in shown if tr.key == self.sel}   # (e, n) of the selected one
         for tr, hits in shown:
             pts = [self._px(e, n) for _, e, n in hits]
             blips.append((tr, pts[0][0], pts[0][1], pts, COAST_CEIL if tr.coasting(t) else 1.0))
@@ -564,6 +619,9 @@ class RadarScene:
                     continue
                 ax, ay, bx, by = seg
                 f = (k + 1) / nseg                   # 0 = oldest segment .. 1 = the one ending at the aircraft
+                if tr.key == self.sel:               # the selected flight's history stands out
+                    d.line((ax, ay, bx, by), fill=cv((TRAIL_SEL[0] + (TRAIL_SEL[1] - TRAIL_SEL[0]) * f) * dm), width=3)
+                    continue
                 d.line((ax, ay, bx, by), fill=cv((TRAIL_MIN + (TRAIL_MAX - TRAIL_MIN) * f) * dm), width=2)
         for tr, x, y, pts, dm in blips:
             obst.append((x - 9, y - 9, x + 9, y + 9))
@@ -584,6 +642,10 @@ class RadarScene:
                     obst.append((x + vx * 9 * s - 4, y + vy * 9 * s - 4, x + vx * 9 * s + 4, y + vy * 9 * s + 4))
             if a.emergency:
                 d.ellipse((x - 12, y - 12, x + 12, y + 12), outline=self.emc + 3, width=2)
+            if tr.key == self.sel:                 # the selection: a bright ring, clear of the aircraft icon
+                rr = max(16.0, self.R / 30)
+                d.ellipse((x - rr, y - rr, x + rr, y + rr), outline=AMBER + 3, width=3)
+                obst.append((x - rr - 2, y - rr - 2, x + rr + 2, y + rr + 2))
         self.labels = []
         if self.labels_on:
             self._blocks(im, d, blips, obst)
@@ -612,23 +674,25 @@ class RadarScene:
         f1, f2 = self.f_cs, self.f_l2
         gx, gy = f2.size * 0.9, 4
         lh1, lh2 = f1.size + 3, f2.size + 3
-        order = sorted(blips, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1] - cx, b[2] - cy)))
+        order = sorted(blips, key=lambda b: (b[0].key != self.sel, not b[0].ac.emergency, math.hypot(b[1] - cx, b[2] - cy)))
         placed: list[tuple] = []
         for tr, x, y, pts, dm in order:
-            if len(placed) >= self.max_labels and not tr.ac.emergency:
+            is_sel = tr.key == self.sel
+            if len(placed) >= self.max_labels and not tr.ac.emergency and not is_sel:
                 tr.slot = None
                 continue
             a = tr.ac
             l1 = sanitize(a.callsign)
             l2 = sanitize(f"{label_data(a, self.units) if self.data_style == 'atc' else plain_data(a, self.units)} {a.type}".strip())
-            w1, w2 = d.textlength(l1, font=f1), d.textlength(l2, font=f2)
+            l3 = self._sel_line(a, self._sel_pos[tr.key]) if is_sel else ""
+            w1, w2, w3 = d.textlength(l1, font=f1), d.textlength(l2, font=f2), d.textlength(l3, font=f2)
 
             def box(lead: int, di: int, lines: int):
                 dx, dy = DIRS[di]
                 n = math.hypot(dx, dy)
                 px, py = x + dx / n * LEADS[lead], y + dy / n * LEADS[lead]
-                bw = max(w1, w2) if lines == 2 else w1
-                bh = lh1 + (lh2 if lines == 2 else 0)
+                bw = max(w1, w2, w3) if lines == 3 else max(w1, w2) if lines == 2 else w1
+                bh = lh1 + lh2 * (lines - 1)
                 x0 = px if dx > 0 else px - bw if dx < 0 else px - bw / 2
                 y0 = py if dy > 0 else py - bh if dy < 0 else py - bh / 2
                 return (x0, y0, x0 + bw, y0 + bh), (px, py)
@@ -646,8 +710,8 @@ class RadarScene:
                 return not any(_hit(b, p, gx, gy) for p in placed)
 
             choice = None
-            cands = [tr.slot] if tr.slot else []
-            for lines in (2, 1):
+            cands = [tr.slot] if tr.slot and (tr.slot[2] == 3) == is_sel else []
+            for lines in ((3, 2, 1) if is_sel else (2, 1)):
                 cands += [(le, di, lines) for le in range(2) for di in range(8)]
             for le, di, lines in cands:
                 b, anchor = box(le, di, lines)
@@ -663,8 +727,13 @@ class RadarScene:
             self.labels.append((tr.key, lines, b))
             ux, uy = DIRS[di]
             nn = math.hypot(ux, uy)
-            d.line((x + ux / nn * 6, y + uy / nn * 6, axp, ayp), fill=cv(74 * dm))
-            if a.emergency:
+            d.line((x + ux / nn * 6, y + uy / nn * 6, axp, ayp), fill=cv(150 * dm) if is_sel else cv(74 * dm))
+            if is_sel:                       # the full label: bright callsign, the rest in the accent's top level
+                col = self.emc if a.emergency else AMBER
+                self._accent(im, (b[0], b[1]), l1, f1, col)
+                for i, ln in enumerate((l2, l3)[:lines - 1]):
+                    self._accent(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, col)
+            elif a.emergency:
                 self._accent(im, (b[0], b[1]), l1, f1, self.emc)
                 if lines == 2:
                     self._accent(im, (b[0], b[1] + lh1), l2, f2, self.emc)
@@ -673,8 +742,17 @@ class RadarScene:
                 if lines == 2:
                     d.text((b[0], b[1] + lh1), l2, font=f2, fill=cv(175 * dm))
 
+    def _sel_line(self, a: Aircraft, pos: tuple[float, float]) -> str:
+        """Third line of the selected flight's label: squawk, distance and bearing from the receiver."""
+        e, n = pos
+        brg = math.degrees(math.atan2(e, n)) % 360
+        sq = f"SQK {a.squawk:04d}  " if a.squawk >= 0 else ""
+        return f"{sq}{fmt_dist(math.hypot(e, n), self.units)} {dist_unit(self.units)} {brg:03.0f}\u00b0"
+
     # ---- per frame -----------------------------------------------------------------------------------------------
     def render(self, t: float) -> Image.Image:
+        self._last_t = t
+        self._follow_step(t)
         self._ensure_static()
         if not self.sweeping:
             return self._render_steady(t)
@@ -689,7 +767,7 @@ class RadarScene:
                 m0, hits = self._hits(tr, t, P)
                 if self._visible(hits[0][1], hits[0][2]):
                     shown.append((tr, [h for h in hits if self._visible(h[1], h[2])], m0))
-        sig = (self._gen, self._view_key(), tuple((tr.key, m0, tr.coasting(t)) for tr, _, m0 in shown))
+        sig = (self._gen, self._view_key(), self.sel, tuple((tr.key, m0, tr.coasting(t)) for tr, _, m0 in shown))
         if sig != self._sig:
             self._sig = sig
             self._layout(t, [(tr, hits) for tr, hits, _ in shown])
@@ -744,7 +822,7 @@ class RadarScene:
                     shown.append((tr, [(tr.t_fix, tr.ac.e, tr.ac.n)]))
         crit, warn = self.alert[:2]
         phase = (int(t) % 2 if self.flash else 1) if (crit or warn) else 0
-        key = (self._static_key, self._gen, tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.no_data_since,
+        key = (self._static_key, self._gen, self.sel, tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.no_data_since,
                self.alert, phase, self._hints, int(t) // 60, self._help)
         if self._steady is not None and self._steady[0] == key:
             return self._steady[1]
@@ -897,9 +975,9 @@ class RadarScene:
     def _hud(self, t: float) -> Image.Image:
         """Counts for the layout without a panel (the scope fills the picture)."""
         view = ""                                          # a zoomed or panned view: say so (no panel shows it)
-        if self.view_range is not None or self.view_de or self.view_dn:
+        if self.view_range is not None or self.view_de or self.view_dn or self.follow:
             view = f"RANGE {to_dist(self.range_km, self.units):.0f} {dist_unit(self.units).upper()}  {self.view_text()}"
-        key = ("hud", self.alert, self.no_data_since is not None, view)
+        key = ("hud", self.alert, self.no_data_since is not None, view, self.sel_callsign() if self.follow else "")
         if key == self._panel_key and self._panel:
             return self._panel
         self._panel_key = key
@@ -917,7 +995,7 @@ class RadarScene:
         lay = self.layout
         tick = int(t) if self.sweeping else int(t) // 60      # the clock: seconds on a sweeping scope, else minutes
         key = (tick, self.alert, self._gen, self.no_data_since, self._static_key, self.sweeping,
-               tuple(tr.key for tr, _ in shown))
+               tuple(tr.key for tr, _ in shown), self.sel, self.follow)
         if key == self._panel_key and self._panel:
             return
         self._panel_key = key
@@ -962,13 +1040,24 @@ class RadarScene:
                 d.text((x0 + f_ * wd, y), hname, font=fs, fill=cv(115))
             hdr_y = y
             y += fs.size + 8
-            lst = sorted(shown, key=lambda b: (not b[0].ac.emergency, math.hypot(b[1][0][1], b[1][0][2])))
+            lst = self._ordered(shown)
             fr_ = self.f_row
+            step = fr_.size + self.row_pad
+            cap = max(1, int((H - fr_.size - 12 - y) // step) + 1)      # rows that fit
+            off = 0
+            sel_i = next((i for i, (tr, _) in enumerate(lst) if tr.key == self.sel), -1)
+            if sel_i >= 0:                       # the list scrolls to keep the selected row visible
+                off = min(self._list_off, max(0, len(lst) - cap))
+                off = sel_i if sel_i < off else sel_i - cap + 1 if sel_i >= off + cap else off
+            self._list_off = off
             listed = 0
-            for tr, hits in lst:
+            for tr, hits in lst[off:]:
                 if y > H - fr_.size - 12:
                     break
                 listed += 1
+                rev = tr.key == self.sel
+                if rev:                          # the selected row in reverse
+                    d.rectangle((x0 - 8, y - 2, right + 8, y + step - 3), fill=cv(200))
                 ac = tr.ac
                 _, e, n = hits[0]
                 brg = math.degrees(math.atan2(e, n)) % 360
@@ -977,10 +1066,13 @@ class RadarScene:
                 extra = ((f"SQK {ac.squawk}" if ac.squawk in EMERGENCY_SQUAWKS else "EMRG"),) if ac.emergency else ()
                 dm = COAST_CEIL if tr.coasting(t) else 1.0
                 for f_, v in zip(fr, vals + extra):
-                    if ac.emergency:
+                    if rev:
+                        d.text((x0 + f_ * wd, y), v, font=fr_, fill=0)
+                    elif ac.emergency:
                         self._accent(p, (x0 + f_ * wd, y), v, fr_, self.emc)
                     else:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=cv(185 * dm))
-                y += fr_.size + self.row_pad
-            self._accent(p, (right, hdr_y - 1), f"{listed} of {len(lst)}", fs, AMBER, "ra")
+                y += step
+            count = f"{off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
+            self._accent(p, (right, hdr_y - 1), count, fs, AMBER, "ra")
         self._panel = p.point(self.canon) if self.canon else p

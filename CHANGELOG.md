@@ -7,6 +7,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Graphics radar: flight selection (up/down through the list), bright ring, full label, brighter trail and reversed list row; Enter follows the flight at a close range, Esc clears; Shift+arrows (`sleft sright sup sdown`) and PgUp/PgDn pan, Left/Right pan (the arrows no longer pan vertically).
 - Clock: 12-hour time (#141). Source option `hour_format` (`24h` default, `12h`), overridable per clock box (`inherit`/`24h`/`12h`);
   hours 1-12 without a leading zero, right-aligned in the big digits, plain `AM`/`PM` (no locale) beside the digits or under them.
   Facts `time_24`, `time_12`, `ampm` are always present. `general.time_format` (Settings > General) sets the header clock and the

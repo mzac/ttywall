@@ -300,8 +300,8 @@ def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
     r = _kb_rig(clock)
     items, note, msg = _shown(r)
     keys = [i[0] for i in items]
-    assert {"+/-", "<^v>", "0", "s", "< >", "m", "Space", "?"} <= set(keys)
-    assert not {"Tab", "Enter", "^v", "</>", "d", "a"} & set(keys)  # keys that need a text layer are not offered
+    assert {"+/-", "^v", "</>", "0", "s", "< >", "m", "Space", "?"} <= set(keys)
+    assert not {"Tab", "Enter", "d", "a"} & set(keys)  # keys that need a text layer are not offered
     assert (note, msg) == ("", "")
 
 
@@ -326,7 +326,7 @@ def test_auto_hints_appear_on_a_key_and_go_after_the_idle_time(clock):
 
 def test_text_only_keys_answer_on_a_graphics_page(clock):
     r = _kb_rig(clock)
-    for k in ("enter", "tab", "d", "a", "A"):
+    for k in ("tab", "d", "a", "A"):
         r.reg.keyboard.on_key(r.v, k)
         clock.advance(0.3)
         r.reg.render_pass()
@@ -372,9 +372,9 @@ def test_zoom_pan_and_centre_reach_the_scene(clock):
     assert sc.view_range == pytest.approx(25 * 1.852)
     _press(r, clock, "-")
     assert sc.view_range == pytest.approx(50 * 1.852)
-    _press(r, clock, "right", "up")
+    _press(r, clock, "right", "sup")
     assert (sc.view_de, sc.view_dn) == pytest.approx((50 * 1.852 / 4,) * 2)
-    _press(r, clock, "left", "left", "down")
+    _press(r, clock, "left", "sleft", "pgdn")
     assert (sc.view_de, sc.view_dn) == pytest.approx((-50 * 1.852 / 4, 0.0))
     _press(r, clock, "0")
     assert sc.view_range is None and sc.range_km == base and (sc.view_de, sc.view_dn) == (0.0, 0.0)
@@ -392,7 +392,7 @@ def test_zoom_stops_at_the_ends_of_the_table(clock):
 
 def test_arrows_pan_not_page_on_a_picture_but_page_on_text(clock):
     r = _kb_rig(clock)
-    _press(r, clock, "right", "left", "up", "down")
+    _press(r, clock, "right", "left", "pgup", "pgdn", "sup", "sdown")
     assert r.v.page == "radar"
     _press(r, clock, ">")                         # next page: the text page (wraps)
     assert r.v.page == "text"
@@ -410,7 +410,7 @@ def test_the_view_resets_after_two_minutes_and_on_page_change(clock):
     clock.advance(119)
     r.reg.render_pass()
     assert _scene(r).view_range
-    _press(r, clock, "up")                        # a key renews the time
+    _press(r, clock, "left")                      # a key renews the time
     clock.advance(119)
     r.reg.render_pass()
     assert _scene(r).view_range

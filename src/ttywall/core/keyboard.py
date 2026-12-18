@@ -14,7 +14,7 @@ MODES = (OFF, NAVIGATE, OPERATE)
 _RANK = {OFF: 0, NAVIGATE: 1, OPERATE: 2}
 
 SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
-           "f1", "f5")
+           "f1", "f5", "sleft", "sright", "sup", "sdown")  # sleft..sdown: Shift+arrow (a radar picture pans with them)
 CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 NAMES: frozenset[str] = frozenset(SPECIAL + CHARS)  # the closed set (wire.md 4.2)
 MAX_SEND = 64  # most names in one ``C {"keys"}`` frame
@@ -42,9 +42,12 @@ _TABLE: dict[str, dict[str, str]] = {
         "end": "sel_end", "enter": "details", "space": "pause", **_REPAINT, **_HELP, **_CLOSE,
         "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off",
     },
-    # tried before PAGE on a graphics radar page; digits 1-9 stay page jumps, 0 recentres
+    # tried before PAGE on a graphics radar page; digits 1-9 stay page jumps, 0 recentres. Up/Down select a flight,
+    # Left/Right and Shift+arrows pan; PgUp/PgDn pan up/down too (the Linux console has no distinct Shift+arrows)
     GFX: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep",
-          "left": "pan_left", "right": "pan_right", "up": "pan_up", "down": "pan_down"},
+          "left": "pan_left", "right": "pan_right", "sleft": "pan_left", "sright": "pan_right",
+          "sup": "pan_up", "sdown": "pan_down", "pgup": "pan_up", "pgdn": "pan_down",
+          "up": "gfx_sel_up", "down": "gfx_sel_down", "enter": "gfx_follow", "esc": "gfx_clear"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
@@ -98,16 +101,23 @@ Hint = tuple[str, str, int]
 TEXT_ONLY = frozenset({"details", "chooser", "focus_next", "focus_prev", "sel_up", "sel_down", "sel_pgup",
                        "sel_pgdn", "sel_home", "sel_end", "ack", "ack_all"})
 _TEXT_ONLY_HINTS = frozenset({"^v", "</>", "Tab", "Enter", "d", "?", "a", "1-9"})
-GFX_ACTIONS = frozenset({"zoom_in", "zoom_out", "gfx_centre", "sweep", "pan_left", "pan_right", "pan_up", "pan_down"})
+GFX_ACTIONS = frozenset({"zoom_in", "zoom_out", "gfx_centre", "sweep", "pan_left", "pan_right", "pan_up", "pan_down",
+                         "gfx_sel_up", "gfx_sel_down", "gfx_follow", "gfx_clear"})
 
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
-              graphics: bool = False) -> list[Hint]:
+              graphics: bool = False, flight: bool = False) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
-    keys that need a text layer (select, box, details, dashboard, help, ack) are left out."""
+    keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
+    selected on the radar (Enter follows it, Esc clears)."""
     if graphics:
         # ranks: a higher rank is dropped first on a narrow picture
-        out = [("+/-", "zoom", 2), ("<^v>", "pan", 3), ("0", "centre", 4), ("s", "sweep", 5), ("< >", "page", 1)]
+        if flight:
+            out = [("^v", "select", 1), ("Enter", "follow", 1), ("Esc", "clear", 1), ("+/-", "zoom", 3),
+                   ("</>", "pan", 4), ("0", "centre", 5), ("s", "sweep", 6), ("< >", "page", 2)]
+        else:
+            out = [("^v", "select", 2), ("+/-", "zoom", 2), ("</>", "pan", 3), ("0", "centre", 4), ("s", "sweep", 5),
+                   ("< >", "page", 1)]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             out.append(("m", "mute", 7))
         return out + [("Space", "pause", 6), ("?", "help", 0)]
@@ -135,7 +145,10 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
 
 def gfx_key_help(mode: str) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a radar picture."""
-    rows = [("+  -  =", "zoom in / out (= is +)"), ("Arrows", "pan the view by a quarter of the range"),
+    rows = [("+  -  =", "zoom in / out (= is +)"), ("Up Down", "select a flight in the list"),
+            ("Enter", "follow the selected flight (close range, kept centred)"), ("Esc", "clear the selection and the follow"),
+            ("Left Right", "pan the view by a quarter of the range"),
+            ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
             ("r  F5", "repaint this display"), ("?  Esc", "this help / close")]
