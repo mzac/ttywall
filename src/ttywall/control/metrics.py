@@ -40,6 +40,12 @@ class _Metric:
     def remove(self, **labels: str) -> None:
         self._children.pop(self._key(labels), None)
 
+    def remove_matching(self, **labels: str) -> None:
+        """Remove every series whose given labels match (the others are free)."""
+        idx = [(self.labelnames.index(k), str(v)) for k, v in labels.items()]
+        for key in [k for k in self._children if all(k[i] == v for i, v in idx)]:
+            del self._children[key]
+
     def clear(self) -> None:
         self._children.clear()
 

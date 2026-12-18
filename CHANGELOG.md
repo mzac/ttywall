@@ -49,6 +49,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ### Fixed
 - Camera MQTT select: a camera named `none` is offered as `none (<source>)`, so it no longer clashes with the clear option.
+- Deleting a display drops its runtime state, provenance and metric series (including the key counter).
 - Radar `detailed` map: the large lakes that OpenStreetMap stores as multipolygon relations (IJsselmeer, Markermeer and the like)
   were never drawn: the query asked for relations without their members. They are asked for with `out body geom` now (in a
   block of their own, so the ways do not grow); the cached extract is downloaded once more anyway (format 4).

@@ -215,6 +215,9 @@ async def display_delete(request: web.Request) -> web.Response:
     row = _row(ctx, request)
     ctx.displays.delete(row.id, actor=p.actor)
     ctx.hub.close_display(row.id, CLOSE_REVOKED, "key revoked")
+    ctx.store.forget_display(row.id)
+    if hasattr(ctx.registry, "forget_metrics"):
+        ctx.registry.forget_metrics(row.id)
     return web.json_response({"deleted": row.id})
 
 

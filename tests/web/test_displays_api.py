@@ -102,9 +102,12 @@ async def test_create_key_to_paste_revoke_and_delete(denv):
     assert denv.ctx.displays.authenticate(key) is not None
     r = await denv.client.delete("/api/v1/displays/kitchen/key", headers=denv.hdr())
     assert r.status == 200 and denv.ctx.displays.authenticate(key) is None
+    did = doc.get("id") or "kitchen"
+    denv.ctx.store.set_display_state(did, page="x", by="web")
     r = await denv.client.delete("/api/v1/displays/kitchen", headers=denv.hdr())
     assert r.status == 200
     assert "kitchen" not in [d["name"] for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]]
+    assert denv.ctx.store.display_state(did) == {}
 
 
 async def test_display_admin_routes_need_admin(denv):

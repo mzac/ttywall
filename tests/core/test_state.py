@@ -385,3 +385,24 @@ def test_view_facts_are_read_only_and_not_copied_per_call():
         v1.facts["b"] = 2  # type: ignore[index]
     st.publish("s", Snapshot(items=(), facts={"a": 2}))
     assert st.view("s").facts is not v1.facts and v1.facts["a"] == 1
+
+
+def test_forget_display_drops_state_and_provenance(clock):
+    s = Store(clock=clock)
+    s.set_display_state("desk-1", page="net", screen=False, by="web")
+    s.set_display_state("desk-2", page="net")
+    assert s.display_state("desk-1") and s.display_prov("desk-1")
+    s.forget_display("desk-1")
+    s.forget_display("never-seen")
+    assert s.display_state("desk-1") == {} and s.display_prov("desk-1") == {}
+    assert s.display_state("desk-2")["page"] == "net"
+
+
+def test_remove_matching_drops_partial_label_match():
+    from ttywall.control.metrics import Metrics
+    c = Metrics().counter("t_keys_total", "k", ["display", "result"])
+    c.inc(display="a", result="ok")
+    c.inc(display="a", result="bad")
+    c.inc(display="b", result="ok")
+    c.remove_matching(display="a")
+    assert list(c._children) == [("b", "ok")]
