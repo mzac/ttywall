@@ -21,6 +21,11 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   1080 px circle), with bearing ticks and labels along the edges. `round` keeps the circular scope and its wide panel.
 
 ### Changed
+- Radar `detailed` map: the sea is filled (assembled from the coastline, water on its right; only when the coastline closes
+  properly, else it stays a line, so land is never flooded), the islands of lakes are land, and the static map layer is
+  drawn at twice the size and averaged down, so lines and fill edges are anti-aliased (no new colours: the in-between
+  levels are ramp levels; nothing changes per frame, the display client and wire format are unchanged). The cached
+  extract is downloaded once more (cache format 4).
 - Radar default look is `atc` (was the green phosphor scope with a sweep): a radar page without `look` now shows the atc look and
   no longer sweeps. Pages that must stay as they were set `look: phosphor`. The `data` option has no default any more: each look has
   its own block (`data: plain` and `data: atc` still force one). The README radar picture is the new default.
@@ -40,6 +45,11 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   80 km, taxiways and aprons 15 km), about 22 place names a picture (cities in capitals, towns to 60 km, villages and suburbs to
   12 km). The rings of one water or built-up area are closed within that area, so two lakes that share a shore are both
   filled; past the water reach the bundled lakes stay lines at the river level. The cache file format is v3: each area is downloaded once more after the upgrade and the old files are removed.
+
+### Fixed
+- Radar `detailed` map: the large lakes that OpenStreetMap stores as multipolygon relations (IJsselmeer, Markermeer and the like)
+  were never drawn: the query asked for relations without their members. They are asked for with `out body geom` now (in a
+  block of their own, so the ways do not grow); the cached extract is downloaded once more anyway (format 4).
 
 ## [1.0.0] - 2026-12-18
 

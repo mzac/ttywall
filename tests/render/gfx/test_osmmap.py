@@ -187,7 +187,7 @@ def test_queries_are_bounded_and_split():
     qs = om.queries(EGLL, "normal")
     assert 20 <= len(qs) <= 60                                # a few dozen bounded tiles, not one huge query
     for _, q in qs:
-        assert "[timeout:" in q and "[maxsize:" in q and q.rstrip().endswith("out tags geom qt;")
+        assert "[timeout:" in q and "[maxsize:" in q and q.rstrip().endswith(("out tags geom qt;", "out body geom qt;"))
         for st, (s, w, n, e) in _boxes(q):
             if not st.startswith("node"):                                 # (city names: a few nodes, one query)
                 assert n - s <= 2 * om.MAX_AREA_KM / om.KM_DEG / 3 + 0.01  # no tile spans more than a third of the area
@@ -764,12 +764,14 @@ def test_places_follow_their_reach():
     assert _labels(ps, 70) == ["BIGCITY"]                                             # towns up to 60 km
 
 
-def test_cache_format_is_v3_and_older_files_are_ignored(tmp_path):
-    assert om.MAGIC == b"TTOSM3\n" and om.FORMAT == 3
+def test_cache_format_is_v4_and_older_files_are_ignored(tmp_path):
+    assert om.MAGIC == b"TTOSM4\n" and om.FORMAT == 4
     raw = km_store([("street", [[(0, 0), (1, 0)]])]).raw
     assert raw.startswith(om.MAGIC)
     with pytest.raises(ValueError):
         om.OsmStore(b"TTOSM2\n" + raw[len(om.MAGIC):])
+    with pytest.raises(ValueError):
+        om.OsmStore(b"TTOSM3\n" + raw[len(om.MAGIC):])
     a = om.OsmArea(CENTRE, url=None, detail="normal", file=None, cache_dir=str(tmp_path), refresh_days=30)
     assert "v3|" not in a.key() and a.key() != hashlib.sha256(
         f"v2|{CENTRE[0]:.2f},{CENTRE[1]:.2f}|{a.url}|normal|".encode()).hexdigest()[:20]
