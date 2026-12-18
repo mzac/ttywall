@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import threading
 import urllib.request
 
 import pytest
@@ -86,5 +87,45 @@ def test_displays_tabs(server, size):  # noqa: F811
             pg.wait_for_selector("#displays tbody tr.fresh:has-text('hall-wall" + str(size['width']) + "')")
             assert pg.evaluate(NOSCROLL)
             ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_client_update_badge(server, size):  # noqa: F811
+    """#154: a display whose client differs from the served one shows a badge and the upgrade command."""
+    from tests.e2e.test_web_m10 import shot
+
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            name = f"upd{size['width']}"
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))
+            stop = threading.Event()
+            fake_display(server["https"], key, stop, {"client": "ttywall-tty/0.1.0", "sha256": "c" * 64, "build": "0.1.0+cccccccccccc"})
+            try:
+                row = None
+                for _ in range(60):
+                    pg.goto(base + "displays")
+                    row = pg.locator("tr", has_text=name)
+                    if row.locator("[data-status]").count():
+                        break
+                    pg.wait_for_timeout(100)
+                badge = row.locator("[data-status]")
+                assert badge.get_attribute("data-status") == "update_available"
+                assert badge.inner_text() == "update available"
+                row.locator("details.upgrade summary").click()
+                
+                cmd = row.locator("details.upgrade").inner_text()
+                assert "/client/install.sh" in cmd and "--upgrade" in cmd
+                assert pg.evaluate(NOSCROLL)
+                shot(pg, f"client-update-{size['width']}")
+            finally:
+                stop.set()
         finally:
             br.close()

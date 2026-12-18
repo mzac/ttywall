@@ -151,6 +151,8 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
 | `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
 | `hostname` | 2 | For the Displays page. |
+| `sha256` | 2 | SHA-256 (64 hex) of the client's own file, for update tracking (#154). Absent in older clients: the server shows "unknown (old client)". Compared with the file the server serves at `/client/ttywall-tty`; the server only reports, it never pushes code. |
+| `build` | 2 | The installer's build id (`<version>+<12 hex of the client file's sha256>`), read from `<state dir>/build` that the installer writes. Absent when the client was not installed with the installer. |
 
 `keys`: the client reads key presses from its terminal (section 4; built, M14).
 

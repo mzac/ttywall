@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 
@@ -181,3 +182,48 @@ async def _opens_on_add(denv):
     assert r.status in (200, 201)
     page = await (await denv.client.get("/displays")).text()
     assert 'data-default="add"' not in page and 'data-id="desk"' in page
+
+
+# ---- client update tracking (#154) -----------------------------------------------------------------------------------
+
+async def _connect(denv, name, hello):
+    import json
+
+    r = await denv.client.post("/api/v1/displays", json={"name": name}, headers=denv.hdr())
+    key = (await r.json())["api_key"]
+    ws = await denv.client.ws_connect("/api/v1/display/ws", headers={**HTTPS, "Authorization": "Bearer " + key})
+    await ws.send_bytes(b"J" + json.dumps({"proto": 2, "cols": 80, "rows": 24, "term": "xterm", "hostname": "pi", **hello}).encode())
+    for _ in range(50):  # the server keeps the hello once the session is up
+        row = next((d for d in denv.ctx.displays.list() if d.name == name), None)
+        if row is not None and row.hello:
+            break
+        await asyncio.sleep(0.05)
+    return ws
+
+
+async def test_hello_tracking_fields_reach_the_api_and_the_page(denv):
+    info = denv.ctx.client_pack.info()
+    # a client of this build with everything
+    gfx = {"w": 1280, "h": 720, "bpp": 32, "fmt": "xrgb8888", "enc": ["idx8z", "xrgb8888z"], "scale": [1], "fps": 20,
+           "cell": [8, 16], "layer": 1}
+    ws1 = await _connect(denv, "current", {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"],
+                                          "build": info["build"], "caps": ["blank", "keys", "gfx"], "gfx": gfx})
+    # a client of another file, an old client without the fields, and a hostile one
+    ws2 = await _connect(denv, "stale", {"client": "ttywall-tty/0.1.0", "sha256": "b" * 64, "caps": ["blank", "keys"]})
+    ws3 = await _connect(denv, "ancient", {"client": "ttywall-tty/0.0.9", "caps": ["blank"]})
+    ws4 = await _connect(denv, "evil", {"client": "x/1", "sha256": "<script>", "build": "<b>x</b>", "caps": ["keys"]})
+    try:
+        docs = {d["name"]: d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]}
+        assert docs["current"]["client_status"]["status"] == "up_to_date"
+        assert docs["current"]["client_status"]["client_build"] == info["build"]
+        assert docs["stale"]["client_status"]["status"] == "update_available"
+        assert docs["ancient"]["client_status"]["status"] == "unknown" and docs["ancient"]["client_status"]["outdated"]
+        assert docs["evil"]["client_status"]["status"] == "unknown" and docs["evil"]["client_status"]["client_sha256"] is None
+        page = await (await denv.client.get("/displays", headers=HTTPS)).text()
+        assert page.count('data-status="up_to_date"') == 1 and page.count('data-status="update_available"') == 1
+        assert page.count('data-status="unknown"') == 2 and "&lt;script&gt;" not in page and "<script>" not in page.split("<tbody>")[1].split("</tbody>")[0]
+        assert "sudo sh ttywall-client-install.sh --upgrade" in page and "/client/install.sh" in page
+        assert "up to date" in page and "update available" in page and "unknown (old client)" in page
+    finally:
+        for w in (ws1, ws2, ws3, ws4):
+            await w.close()

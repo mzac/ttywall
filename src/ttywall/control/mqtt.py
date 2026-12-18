@@ -214,6 +214,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None) -> lis
         add("binary_sensor", dev, dev_block, "keyboard_active", "Keyboard active", both, state_topic=n.d_state(d),
             value_template="{{ value_json.keyboard_active }}", payload_on="ON", payload_off="OFF",
             device_class="occupancy", icon="mdi:keyboard")
+        add("binary_sensor", dev, dev_block, "update_available", "Update available", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.update_available }}", payload_on="ON", payload_off="OFF",
+            device_class="update", entity_category="diagnostic")
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
@@ -278,6 +281,13 @@ def _temperature(status: Mapping[str, Any]) -> float | None:
     return None
 
 
+def _client_outdated(registry: Any, display: str) -> bool:
+    """The connected client differs from the one this server serves (#154); off while offline or unknown."""
+    fn = getattr(registry, "client_update", None) if registry is not None else None
+    upd = fn(display) if fn else None
+    return bool(upd and upd.get("outdated"))
+
+
 def state_messages(config: Config, store: Store, registry: Any, mute_minutes: float) -> list[Message]:
     """Current state for every topic (availability excluded). Retained flag set
     for command-backed entities only."""
@@ -330,6 +340,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "undervoltage": _onoff(_undervoltage(status)),
             "keyboard_active": _onoff(bool(registry is not None and getattr(registry, "keyboard_active", None)
                                            and registry.keyboard_active(d))),
+            "update_available": _onoff(_client_outdated(registry, d)),
         }
         out.append((n.d_availability(d), "online" if v is not None else "offline", True))
         out.append((n.d_state(d), json.dumps(dstate), False))

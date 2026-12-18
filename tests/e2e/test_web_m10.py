@@ -81,7 +81,7 @@ def server(tmp_path_factory):
         assert s not in text, "a secret reached the log"
 
 
-def fake_display(https_port: int, key: str, stop: threading.Event) -> threading.Thread:
+def fake_display(https_port: int, key: str, stop: threading.Event, hello: dict | None = None) -> threading.Thread:
     """A display (wire v2) that sends hello and drains the stream until ``stop``."""
 
     def run() -> None:
@@ -96,7 +96,8 @@ def fake_display(https_port: int, key: str, stop: threading.Event) -> threading.
                     f"https://127.0.0.1:{https_port}/api/v1/display/ws",
                     headers={"Authorization": "Bearer " + key}, ssl=sc) as ws:
                 await ws.send_bytes(b"J" + json.dumps({"proto": 2, "client": "e2e/0", "cols": 100, "rows": 30,
-                                                       "term": "xterm", "caps": [], "hostname": "e2e"}).encode())
+                                                       "term": "xterm", "caps": [], "hostname": "e2e",
+                                                       **(hello or {})}).encode())
                 while not stop.is_set():
                     try:
                         await asyncio.wait_for(ws.receive(), 0.5)

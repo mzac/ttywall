@@ -1090,3 +1090,20 @@ widget (step 2, section 17.1).
   theme, slots 15/0/6 through `Theme.remap()` (`_layer_env(v, now, theme)`).
 - Tests: `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
   `tests/client/test_layer.py`, `tests/client/test_layer_e2e.py`, goldens `tests/plugins/golden/*_camera.txt`.
+
+
+## 18. Client update tracking (issue #154, part 1)
+
+- **Hello**: `sha256` (client file) and `build` (`<state dir>/build`, written by the installer) kept by `transport/displayws.py`
+  (`clientver.clean_hello`, malformed values dropped); `hello.gfx` also keeps `tc` (true colour) and `layer`. `Viewer.client_hello`.
+- **Server side**: `web/clientpack.py` `build_id(root)`, `ClientPack.info()` -> `{version, sha256, build}`, `default_pack()`,
+  `server_info()` (None without client files); the installer carries `BUILD=`.
+- **`core/clientver.py`**: `assess(hello, server_info)` -> `{status, label, outdated, client_version, client_sha256, client_build,
+  server_version, server_build, missing, changes}`; status `up_to_date | update_available | newer | unknown | features_missing`;
+  `outdated` = update_available or unknown (a hello exists); `upgrade_command(url)`.
+- **API**: each display of `GET /api/v1/displays` has `client_status` (None until the display has connected);
+  `_server_urls` gives `upgrade_command` and `client_build`.
+- **MQTT**: per display binary_sensor `update_available` (`device_class: update`, diagnostic, `value_json.update_available`).
+  **Metric**: `ttywall_display_client_outdated{display}` (connected displays with a client hello).
+- Tests: `tests/core/test_clientver.py`, `tests/web/test_displays_api.py`, `tests/control/test_mqtt.py`,
+  `tests/transport/test_viewers.py`, `tests/client/test_unit.py`, `tests/e2e/test_web_displays.py`.

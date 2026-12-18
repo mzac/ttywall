@@ -14,6 +14,7 @@ from aiohttp import web
 
 from ttywall.config import KeyboardConfig
 from ttywall.control.controller import command_source
+from ttywall.core import clientver
 from ttywall.core.dashboards import FONT_NAME
 from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
 from ttywall.transport.pairing import WINDOW_SECONDS
@@ -31,6 +32,10 @@ def display_docs(ctx) -> list[dict[str, Any]]:
     from ttywall.control.http import build_state
 
     cfg = ctx.config_getter()
+    try:
+        server_info = ctx.client_pack.info()
+    except Exception:  # noqa: BLE001 - client files not installed with this server
+        server_info = None
     live = {d["id"]: d for d in build_state(cfg, ctx.store, ctx.registry)["displays"]}
     paired = {r.id: r for r in ctx.displays.list()}
     out: list[dict[str, Any]] = []
@@ -42,10 +47,12 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         doc.update(_layout_doc(ctx, cfg, did, d, row, lv))
         if row is not None:
             doc.update(row.public())
+            doc["client_status"] = clientver.assess(dict(row.hello), server_info) if row.hello else None
         else:
             doc.update({"name": did, "key_id": None, "enabled": True, "created": None, "last_seen": None,
                         "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None, "health": {},
                         "rekey_pending": False})
+            doc["client_status"] = None
         out.append(doc)
     for did, row in paired.items():  # paired just now, not yet in the running configuration
         if did not in cfg.displays:
@@ -57,7 +64,8 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                         "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
                                                          "rotating": None},
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
-                        "too_small_pages": [], **row.public()})
+                        "too_small_pages": [], **row.public(),
+                        "client_status": clientver.assess(dict(row.hello), server_info) if row.hello else None})
     return out
 
 
@@ -139,8 +147,10 @@ def _server_urls(ctx, request: web.Request) -> dict[str, Any]:
         out["https_url"] = f"https://{request.host}"
     try:
         out["installer_sha256"] = ctx.client_pack.installer_sha256()
+        out["client_build"] = ctx.client_pack.info()["build"]
     except Exception:  # noqa: BLE001 - client files not installed with this server
         pass
+    out["upgrade_command"] = clientver.upgrade_command(out["https_url"], out["pin"])
     return out
 
 

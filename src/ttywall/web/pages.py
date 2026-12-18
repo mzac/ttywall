@@ -21,7 +21,7 @@ from ttywall.config import fallback_timezone
 from ttywall.core.keyboard import key_rules
 from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.render import themes as T
-from ttywall.web.api_displays import display_docs
+from ttywall.web.api_displays import _server_urls, display_docs
 from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
 from ttywall.web.api_status import state_doc
 from ttywall.web.auth import PRINCIPAL, public_open, require
@@ -190,6 +190,7 @@ async def displays_page(request: web.Request) -> web.Response:
               "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules()}
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
+                  upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),
                   page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())
 
 

@@ -55,6 +55,25 @@ copies of every file it edits, so `--uninstall` restores them byte for byte (a f
 
 It never changes `sshd` and never opens a port.
 
+## Upgrading and tracking
+
+The Displays page shows a badge per display: **up to date**, **update available** (the client file differs from the
+one this server serves), **newer than server**, **unknown (old client)** (it does not report its hash) or **features
+missing** (the client is current but lacks something the server could use, such as keys or true-colour pictures;
+often a console without a framebuffer). Every badge except "up to date" has a "How to update" box with the command,
+which uses this server's own URL:
+
+```sh
+curl -fsSLk -o ttywall-client-install.sh https://<server>:8443/client/install.sh
+sudo sh ttywall-client-install.sh --upgrade
+```
+
+`--upgrade` keeps the configuration, key and pin. The server never runs anything on a display: you run the command.
+Compare the pin on the About page if you want to verify the server first. `sh ttywall-client-install.sh --status`
+shows the installed build next to the installer's. Home Assistant gets a "Update available" binary sensor per display
+and Prometheus the gauge `ttywall_display_client_outdated`. Signed releases (the way to update without a hand-run
+command) need M13 and are not built.
+
 ## Configuration
 
 `/etc/ttywall/client.conf` holds `key = value` lines; every key is also a flag. Flags win.

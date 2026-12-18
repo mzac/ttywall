@@ -143,3 +143,27 @@ async def test_run_loop_wakes_on_store_change(keys, clock):
     await asyncio.sleep(0.1)
     assert reg.passes > p
     t.cancel()
+
+
+def test_client_update_metric_and_status(keys, clock):
+    """#154: ``ttywall_display_client_outdated`` follows the connected client's hello; web views have none."""
+    from ttywall.web.clientpack import server_info
+
+    info = server_info()
+    store, cfg, reg = mk(keys, clock)
+    a, _ = viewer("d1")
+    a.client_hello = {"client": "ttywall-tty/0.1.0", "caps": ["blank"]}   # no sha256: an old client
+    reg.add(a)
+    assert reg.client_update("d1")["status"] == "unknown"
+    assert reg.metrics.gauge("ttywall_display_client_outdated", "", ["display"]).value(display="d1") == 1
+    reg.remove(a)
+    assert 'ttywall_display_client_outdated{display="d1"}' not in reg.metrics.exposition()
+    b, _ = viewer("d1")
+    b.client_hello = {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"], "caps": ["blank", "keys"],
+                      "gfx_error": "no framebuffer"}
+    reg.add(b)
+    assert reg.client_update("d1")["status"] == "up_to_date"
+    assert reg.metrics.gauge("ttywall_display_client_outdated", "", ["display"]).value(display="d1") == 0
+    c, _ = viewer("viewer:x")
+    reg.add(c)
+    assert reg.client_update("viewer:x") is None and reg.client_update("nobody") is None

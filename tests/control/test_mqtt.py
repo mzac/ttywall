@@ -57,6 +57,24 @@ def test_custom_instance_and_prefix():
     assert Names.of(cfg).ha_status == "ha/status"
 
 
+def test_update_available_entity_and_state(world):
+    cfg, store, reg = world
+    by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
+    e = by["ttywall_desk-1_update_available"]
+    assert e["device_class"] == "update" and e["value_template"] == "{{ value_json.update_available }}"
+    assert e["entity_category"] == "diagnostic" and e["state_topic"] == "ttywall/display/desk-1/state"
+
+    def state():
+        return json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])["update_available"]
+    assert state() == "OFF"
+    reg.add("desk-1", client_update=lambda d: {"outdated": True})
+    assert state() == "OFF"   # FakeRegistry.add makes a viewer; the registry method is what counts
+    reg.client_update = lambda d: {"outdated": True}
+    assert state() == "ON"
+    reg.client_update = lambda d: None
+    assert state() == "OFF"
+
+
 def test_ident():
     assert ident("wall.2/x") == "wall_2_x"
 
@@ -107,7 +125,7 @@ def test_display_state(world):
     assert m["ttywall/display/desk-1/availability"] == ("online", True)
     d = json.loads(m["ttywall/display/desk-1/state"][0])
     assert d == {"connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
-                 "keyboard_active": "OFF"}
+                 "keyboard_active": "OFF", "update_available": "OFF"}
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
     assert m["ttywall/display/desk-1/rotate/state"] == ("ON", True)
