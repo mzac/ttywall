@@ -345,3 +345,30 @@ def test_problems_cache_follows_changes(clock):
     assert any(p.synthetic for p in s.problems())
     clock.t += 5
     assert "5s" in [p for p in s.problems() if p.synthetic][0].detail
+
+
+def test_expiry_in_problems_moves_the_version():
+    """An ack or mute that runs out inside problems() (the render loop) must still bump the version (SSE)."""
+    t = [1000.0]
+    s = Store(clock=lambda: t[0])
+    s.mute(1)
+    v = s.version
+    t[0] += 61
+    s.problems()
+    assert not s.is_muted
+    assert s.version > v
+    assert s.tick() is False
+
+
+def test_problems_memo_follows_changes_and_time():
+    t = [1000.0]
+    s = Store(clock=lambda: t[0])
+    pub(s, "a", mk("x", Severity.CRIT))
+    first = s.problems()
+    assert [p.key for p in first] == [p.key for p in s.problems()]
+    first.clear()  # a caller changing its copy must not touch the cache
+    assert len(s.problems()) == 1
+    pub(s, "a", mk("x", Severity.CRIT), mk("y", Severity.WARN))
+    assert len(s.problems()) == 2
+    assert s.ack(s.problems()[0].key)
+    assert s.problems()[0].acked is False or s.counts()["acked"] == 1

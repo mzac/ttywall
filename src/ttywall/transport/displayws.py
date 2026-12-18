@@ -153,8 +153,9 @@ class DisplaySession:
                  used_previous: bool) -> None:
         self.ctx, self.ws, self.row, self.key_hash, self.address = ctx, ws, row, key_hash, address
         self.used_previous = used_previous
-        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
-        self.queued = 0
+        self.queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue()
+        self.queued = 0  # all queued bytes (the pump asks whether anything is left)
+        self.queued_text = 0  # queued bytes of checked frames only: the 256 KiB limit is theirs, not the pictures'
         self.dead = False
         self.viewer: Viewer | None = None
         self.caps: list[str] = []
@@ -172,12 +173,14 @@ class DisplaySession:
     def _enqueue(self, data: bytes, check: bool = True) -> None:
         if self.dead:
             return
+        if check:
+            if self.queued_text + len(data) > WRITE_BUFFER_LIMIT:
+                log.warning("display %s: write buffer over limit, closing", self.row.id)
+                self.close(CLOSE_OVERLOAD, "too slow")
+                return
+            self.queued_text += len(data)
         self.queued += len(data)
-        if check and self.queued > WRITE_BUFFER_LIMIT:
-            log.warning("display %s: write buffer over limit, closing", self.row.id)
-            self.close(CLOSE_OVERLOAD, "too slow")
-            return
-        self.queue.put_nowait(data)
+        self.queue.put_nowait((data, check))
 
     def send_data(self, data: bytes) -> None:
         for i in range(0, len(data), DATA_CHUNK):
@@ -219,8 +222,10 @@ class DisplaySession:
     async def _writer(self) -> None:
         try:
             while True:
-                data = await self.queue.get()
+                data, checked = await self.queue.get()
                 self.queued = max(0, self.queued - len(data))
+                if checked:
+                    self.queued_text = max(0, self.queued_text - len(data))
                 await self.ws.send_bytes(data)
         except (ConnectionError, RuntimeError, asyncio.CancelledError):
             pass
