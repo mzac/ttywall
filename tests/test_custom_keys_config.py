@@ -36,6 +36,7 @@ def test_valid_bindings_in_every_shape():
                                      ("a", "a is built in"), ("q", "q is built in"), ("d", "d is built in"),
                                      ("m", "m is built in"), ("s", "s is built in (radar sweep)"),
                                      ("+", "built in"), ("1", "1 is built in (page 1)"), ("0", "0 is built in"),
+                                     ("x", "x is built in (dismiss message)"),
                                      ("f1", "f1 is built in (help)"), ("f5", "f5 is built in (repaint)"),
                                      ("space", "space is built in"), ("enter", "enter is built in"),
                                      ("up", "up is built in")])
@@ -52,12 +53,13 @@ def test_unbindable_names():
             build_config(data({key: "p1"}))
 
 
-def test_every_builtin_key_is_reserved():
-    from ttywall.core.keyboard import _TABLE
+def test_every_builtin_key_where_custom_keys_act_is_reserved():
+    from ttywall.core.keyboard import _ALWAYS, _CUSTOM_CONTEXTS, _TABLE
 
-    for table in _TABLE.values():
+    for ctx, table in _TABLE.items():
         for key in table:
-            assert K.key_error(key), key
+            if ctx in _CUSTOM_CONTEXTS or key in _ALWAYS:
+                assert K.key_error(key), key
     assert K.key_error("k") is None and K.key_error("f2") is None and K.key_error("f12") is None
 
 
@@ -116,3 +118,10 @@ def test_a_display_with_a_dashboard_checks_the_dashboards_pages_not_its_own_list
         build_config(d)
     d["displays"]["d1"]["keyboard"]["keys"] = {"k": "p2"}
     assert build_config(d).displays["d1"].keyboard.keys["k"].arg == "p2"
+
+
+def test_a_key_that_only_acts_in_an_open_box_can_be_bound():
+    """``c`` cancels a timer only inside an opened timer box, where custom keys never act: it stays free (#155, #105)."""
+    from ttywall.core.keyboard import key_error
+
+    assert key_error("c") is None

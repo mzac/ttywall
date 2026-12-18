@@ -66,6 +66,10 @@ _TABLE: dict[str, dict[str, str]] = {
     CONFIRM: {"enter": "yes"},  # any other key is "no" (handled by the caller)
 }
 
+# where a custom key can act (no overlay open), and the keys every overlay shares: both stay reserved
+_CUSTOM_CONTEXTS = frozenset({PAGE, GFX, GFX_OUT, CAM})
+_ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
+
 # the least mode an action needs; actions not listed need ``navigate``
 _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "timer_start": OPERATE,
           "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE}  # b (screen off): navigate, any key wakes
@@ -144,8 +148,12 @@ _TOGGLE = ("toggle", "on", "off")
 
 
 def builtin_label(key: str) -> str | None:
-    """What a key does built in (any context), or None when it is free."""
-    for table in _TABLE.values():
+    """What a key does built in where custom keys act (a page, a radar or camera picture, and the keys that work in
+    every overlay), or None when it is free. Keys that only act inside an open overlay (e.g. ``c`` cancels a timer in
+    an opened timer box) do not block a custom key: custom keys never act while an overlay is open."""
+    for ctx, table in _TABLE.items():
+        if ctx not in _CUSTOM_CONTEXTS:
+            table = {k: v for k, v in table.items() if k in _ALWAYS}
         if key in table:
             a = table[key]
             if a.startswith("page_") and a not in ("page_prev", "page_next"):
