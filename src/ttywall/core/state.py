@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 SOURCE_ITEM_KEY = "__source__"
 
 
+_NO_FACTS: Mapping[str, Any] = MappingProxyType({})
+
+
 def _freeze(m: Mapping[str, Any] | None) -> Mapping[str, Any]:
     return MappingProxyType(dict(m or {}))
 
@@ -213,6 +216,7 @@ class Store:
         self._widgets: dict[str, Mapping[str, Callable[..., Any]]] = {}
         self._items: dict[str, dict[str, Item]] = {}
         self._facts: dict[str, dict[str, Any]] = {}
+        self._facts_ro: dict[str, Mapping[str, Any]] = {}  # read-only views of _facts (the dicts are replaced, never mutated)
         self._status: dict[str, SourceStatus] = {}
         self._acks: dict[str, _Ack] = {}
         self._muted_until: float | None = None
@@ -284,6 +288,7 @@ class Store:
             )
             self._items.setdefault(source_id, {})
             self._facts.setdefault(source_id, {})
+            self._facts_ro.setdefault(source_id, MappingProxyType(self._facts[source_id]))
             self._bump()
         elif st.interval != interval:
             self._status[source_id] = replace(st, interval=interval)
@@ -295,6 +300,7 @@ class Store:
         known = source_id in self._status or source_id in self._items
         self._items.pop(source_id, None)
         self._facts.pop(source_id, None)
+        self._facts_ro.pop(source_id, None)
         self._status.pop(source_id, None)
         self._widgets.pop(source_id, None)
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
@@ -348,6 +354,7 @@ class Store:
         changed = new != old or facts != self._facts.get(source_id)
         self._items[source_id] = new
         self._facts[source_id] = facts
+        self._facts_ro[source_id] = MappingProxyType(facts)
         st = self._status[source_id]
         was_state = st.state
         if refresh:
@@ -414,7 +421,7 @@ class Store:
         return SourceView(
             source_id=source_id,
             items=tuple(self._items.get(source_id, {}).values()),
-            facts=MappingProxyType(dict(self._facts.get(source_id, {}))),
+            facts=self._facts_ro.get(source_id) or _NO_FACTS,
             status=st,
             now=self.clock(),
             tz=self.timezone,

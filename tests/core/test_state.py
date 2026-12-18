@@ -372,3 +372,16 @@ def test_problems_memo_follows_changes_and_time():
     assert len(s.problems()) == 2
     assert s.ack(s.problems()[0].key)
     assert s.problems()[0].acked is False or s.counts()["acked"] == 1
+
+
+def test_view_facts_are_read_only_and_not_copied_per_call():
+    from ttywall.plugin_api import Snapshot
+    st = Store()
+    st.register_source("s")
+    st.publish("s", Snapshot(items=(), facts={"a": 1}))
+    v1, v2 = st.view("s"), st.view("s")
+    assert v1.facts is v2.facts
+    with pytest.raises(TypeError):
+        v1.facts["b"] = 2  # type: ignore[index]
+    st.publish("s", Snapshot(items=(), facts={"a": 2}))
+    assert st.view("s").facts is not v1.facts and v1.facts["a"] == 1

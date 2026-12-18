@@ -24,6 +24,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
@@ -846,8 +847,7 @@ class HomeAssistantPlugin(Plugin):
             # items depend on the clock (unavailable for > N): recompute on every wake
             if mono - last_pub >= MIN_PUBLISH:
                 items, facts = self._items(ctx), self._facts(ctx)
-                sig = (tuple((i.key, i.severity, i.detail) for i in items),
-                       json.dumps(facts, sort_keys=True, default=str))
+                sig = (tuple((i.key, i.severity, i.detail) for i in items), facts)
                 if sig != last_sig:
                     ctx.publish(Snapshot(items=tuple(items), facts=facts))
                     last_sig, last_pub, last_keep, dirty = sig, mono, mono, False
@@ -895,9 +895,23 @@ class _E:
         return list(self.get("spark", []) or [])
 
 
+# entity ids per facts mapping, kept while the store hands out the same (immutable) mapping
+_IDS_MEMO: dict[str, tuple[Any, list[str]]] = {}
+
+
+def _entity_ids(view: SourceView) -> list[str]:
+    frozen = isinstance(view.facts, MappingProxyType)  # a plain dict could change under the memo
+    memo = _IDS_MEMO.get(view.source_id) if frozen else None
+    if memo is not None and memo[0] is view.facts:
+        return memo[1]
+    ids = sorted({k[7:k.rfind("/")] for k in view.facts if k.startswith("entity/")})
+    if frozen:
+        _IDS_MEMO[view.source_id] = (view.facts, ids)
+    return ids
+
+
 def _entities(view: SourceView, role: str | None = None, domain: str | None = None) -> list[_E]:
-    ids = {k[7:k.rfind("/")] for k in view.facts if k.startswith("entity/")}
-    out = [_E(e, view.facts) for e in sorted(ids)]
+    out = [_E(e, view.facts) for e in _entity_ids(view)]
     return [e for e in out if (role is None or e.get("role") == role) and (domain is None or e.get("domain") == domain)]
 
 

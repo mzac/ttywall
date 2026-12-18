@@ -751,7 +751,7 @@ class KubernetesPlugin(Plugin):
             caches = {k: {key: o for i in inf if i.kind == k for key, o in i.cache.items()} for k in KINDS}
             items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation,
                                     self.metrics, self._rhist)
-            sig = (tuple((i.key, i.severity, i.detail) for i in items), json.dumps(facts, sort_keys=True))
+            sig = (tuple((i.key, i.severity, i.detail) for i in items), facts)
             mono = time.monotonic()
             if sig != last_sig:
                 ctx.publish(Snapshot(items=tuple(items), facts=facts))
