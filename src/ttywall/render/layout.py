@@ -441,6 +441,12 @@ def render_page(
     if not page.boxes and cams:
         _draw_camera_text(store, area, cams, header_info.timezone, page_name)
         return grid
+    gfx = raw.get("graphics") or {}
+    if not page.boxes and gfx.get("scene") == "clock":      # #164: the studio clock's text version (render/studiotext.py)
+        from ttywall.render.studiotext import draw_clock_text
+
+        draw_clock_text(store, area, gfx, header_info.timezone, header_info.time_format, page_name)
+        return grid
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
         msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]

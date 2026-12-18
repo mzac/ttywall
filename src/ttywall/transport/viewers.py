@@ -916,7 +916,7 @@ class ViewerRegistry:
         """The camera counterpart of ``_graphics``: same pump lifecycle, scene fed with the hub's shared states."""
         opts = self.camera_spec(v)
         if opts is None:
-            return False
+            return self._graphics_clock(v, now, no_flash)
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -987,6 +987,86 @@ class ViewerRegistry:
         """Feed the pump's scene without making the event loop wait for a render in progress."""
         pump = v.gfx_pump
         (getattr(pump, "with_scene_async", None) or pump.with_scene)(fn)
+
+    # ---- the studio clock (#164, render/gfx/studioclock.py) ----------------------------------------------------------
+
+    def clock_spec(self, v: Viewer) -> dict[str, Any] | None:
+        """The scene options of a clock page when ``v`` should show it as pixels now, else None (the text version): display
+        in graphics mode, the page's ``graphics`` option has ``scene: clock``, the client offers a true-colour encoding."""
+        if v.gfx is None or v.gfx_start is None:
+            return None
+        if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
+            return None
+        g = dash.page_graphics(self.config, v.page)
+        if g is None or g.get("scene") != "clock" or not self._gfx_available():
+            return None
+        from ttywall.render.gfx.truecolour import truecolour_format
+
+        name = truecolour_format(v.gfx["fmt"])
+        if name is None or name not in v.gfx.get("enc", ()):
+            return None
+        from ttywall.core import clockopts
+
+        try:
+            o = clockopts.normalise(g, self.config.timezone)
+        except ValueError:
+            return None
+        if o["hour_format"] == "inherit":
+            o["hour_format"] = "12h" if self.config.time_format == "12h" else "24h"
+        return o
+
+    def _graphics_clock(self, v: Viewer, now: float, no_flash: bool) -> bool:
+        """The clock counterpart of ``_graphics_cameras``: the pump lifecycle is the same; the scene gets the alert counts
+        and the state of its lamps (facts and items of other sources)."""
+        opts = self.clock_spec(v)
+        if opts is None:
+            return False
+        if v.gfx_pump is not None and not v.gfx_pump.running:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            v.gfx_retry_at = now + 30.0
+            self._m_gfx_on.set(0, display=v.display_id)
+        if now < v.gfx_retry_at:
+            return False
+        c = self.config.displays.get(v.display_id)
+        fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        key = ("studioclock", tuple(sorted(opts.items(), key=lambda kv: kv[0])), fps, kbs)
+        if v.gfx_pump is not None and v.gfx_key != key:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+        if v.gfx_pump is None:
+            from ttywall.render import gfx
+
+            def make(w: int, h: int, fmt: str, _o: dict = opts) -> Any:
+                return gfx.make_scene("clock", w, h, fmt=fmt, **_o)
+
+            try:
+                assert v.gfx_start is not None
+                v.gfx_pump = v.gfx_start(make, fps=float(fps), max_kbs=float(kbs))
+            except Exception:
+                log.exception("clock page for %s could not start; showing text", v.display_id)
+                v.gfx_pump = None
+            if v.gfx_pump is None:
+                return False
+            v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
+            self._m_gfx_on.set(1, display=v.display_id)
+        from ttywall.core.lamps import lamp_state
+
+        probs = self.store.problems()
+        crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
+        warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
+        unknown = sum(1 for p in probs if p.severity.label == "unknown" and not p.acked)
+        muted = self.store.is_muted
+        flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
+        lamps = [lamp_state(self.store, lp[1], lp[2], lp[3], lp[4]) for lp in opts["lamps"]]
+
+        def apply(scene: Any) -> None:
+            scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
+            scene.set_lamps(lamps)
+
+        v.gfx_pump.with_scene(apply)
+        self._gfx_export(v)
+        return True
 
     def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool, sel: int | None = None,
                           full: bool = False) -> None:

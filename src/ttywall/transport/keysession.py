@@ -336,14 +336,14 @@ class Keyboard:
     @staticmethod
     def picture(v: "Viewer") -> str | None:
         """What the display shows as pixels: "radar" (a radar picture with its own keys), "cameras" (a camera
-        page: a picture without radar keys) or None (a text page; a text page with pixel boxes is a text page)."""
+        page: a picture without radar keys), "clock" (the studio clock: page keys only) or None (a text page; a text page with pixel boxes is a text page)."""
         if getattr(v, "gfx_pump", None) is None:
             return None
         key = getattr(v, "gfx_key", None)
         kind = key[0] if isinstance(key, tuple) and key else None
         if kind == "layer":
             return None
-        return "cameras" if kind == "cameras" else "radar"
+        return "cameras" if kind == "cameras" else "clock" if kind == "studioclock" else "radar"
 
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
@@ -939,8 +939,11 @@ class Keyboard:
             return (), "", ""
         hints: tuple = ()
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
-        radar = graphics and self.picture(v) != "cameras"
-        if show and graphics and not radar:
+        pic = self.picture(v) if graphics else None
+        radar = graphics and pic not in ("cameras", "clock")
+        if show and graphics and pic == "clock":
+            hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode), K.custom_hints(self.bindings(v, ks.cfg))))
+        elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now)), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
@@ -956,7 +959,7 @@ class Keyboard:
         elif now < ks.hold_until and v.rotating:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
-        if not radar and graphics:
+        if not radar and graphics and pic == "cameras":
             st = self.cam_state(v, now)
             if st in ("full", "override"):
                 hold = f"{'FULL SCREEN' if st == 'full' else 'CAMERA'}  PAUSED" if ks.paused(now) else (
@@ -971,7 +974,7 @@ class Keyboard:
         ks = v.keys
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
-        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) != "cameras")
+        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock")
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys

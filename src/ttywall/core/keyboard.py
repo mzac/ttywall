@@ -286,6 +286,14 @@ def picture_hints(mode: str, cam: str = "grid") -> list[Hint]:
     return out + [("?", "help", 0)]
 
 
+def clock_hints(mode: str) -> list[Hint]:
+    """Keys on the studio clock: page change, pause, help; mute in operate (there is nothing to pick on a clock)."""
+    out: list[Hint] = [("< >", "page", 3), ("Space", "pause", 4), ("1-9", "page", 7)]
+    if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+        out.append(("m", "mute", 6))
+    return out + [("?", "help", 0)]
+
+
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
               graphics: bool = False, flight: bool = False, control: bool = False) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
@@ -330,8 +338,17 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
 _WAKE_ROW = ("b", "screen off (any key turns it back on)")
 
 
-def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True) -> list[tuple[str, str]]:
-    """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page."""
+def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True,
+                 clock: bool = False) -> list[tuple[str, str]]:
+    """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
+    if clock:
+        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("?  F1  Esc", "this help / close")]
+        if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+            rows.append(("m", "mute / unmute"))
+        if custom:
+            rows += [("Custom keys", "")] + list(custom)
+        return rows
     if not radar:
         rows = [("Up Down", "camera pages: pick a camera (a frame shows the pick); in full screen the previous / next"),
                 ("Enter", "camera pages: show the picked camera full screen, again to go back"),
