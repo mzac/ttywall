@@ -412,12 +412,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "map_brightness": {"type": "number", "minimum": 0, "maximum": 1},
                             # #150: scene cameras. Pictures of 1..9 cameras of camera sources (homeassistant, camera,
                             # protect); the pictures are fetched only while a display shows them
+                            # an entry is "<source>/<camera>" or a mapping (per-camera settings, core/camentry.py)
                             "cameras": {"type": "array", "minItems": 1, "maxItems": 9,
-                                        "items": {"type": "object", "additionalProperties": False,
-                                                  "required": ["source", "camera"],
-                                                  "properties": {"source": {"type": "string", "minLength": 1},
-                                                                 "camera": {"type": "string", "minLength": 1, "maxLength": 120},
-                                                                 "label": {"type": "string", "maxLength": 60}}}},
+                                        "items": {"type": ["string", "object"]}},
                             "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3"]},
                             "fit": {"enum": ["fit", "fill"]},
                             "interval": {"type": "number", "minimum": 0.5, "maximum": 3600},
@@ -696,6 +693,16 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             x, y, w, h = box["at"]
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
                 raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty")
+
+    from ttywall.core.camentry import parse_entries
+
+    for name, page in pages.items():
+        g = page.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") == "cameras":
+            try:
+                parse_entries(g.get("cameras"), f"pages.{name}.graphics.cameras")
+            except ValueError as e:
+                raise ConfigError(str(e)) from None
 
     from ttywall.core.pageoptions import clean_pages, plugin_types_of
 

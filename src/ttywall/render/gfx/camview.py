@@ -22,6 +22,23 @@ def stale_after(interval: float) -> float:
     return max(STALE_MIN, 5.0 * float(interval))
 
 
+_ROTATE = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+
+
+def prepare(img: Image.Image, rotate: int = 0, crop: Any = None) -> Image.Image:
+    """Per-camera settings: turn the picture clockwise by ``rotate`` degrees FIRST, then cut ``crop`` = (x, y, w, h)
+    in percent of the turned picture. Before the fit. Returns ``img`` itself when there is nothing to do."""
+    if rotate in _ROTATE:
+        img = img.transpose(_ROTATE[rotate])
+    if crop:
+        x, y, cw, ch = crop
+        iw, ih = img.size
+        box = (round(iw * x / 100), round(ih * y / 100), round(iw * (x + cw) / 100), round(ih * (y + ch) / 100))
+        box = (min(box[0], iw - 1), min(box[1], ih - 1), max(box[2], min(box[0], iw - 1) + 1), max(box[3], min(box[1], ih - 1) + 1))
+        img = img.crop(box)
+    return img
+
+
 def fit_image(img: Image.Image, w: int, h: int, fit: str = "fit", sharpen: bool = False) -> Image.Image:
     """``img`` scaled into exactly w x h: ``fit`` = whole picture on black bars, ``fill`` = centre crop."""
     w, h = max(1, w), max(1, h)
@@ -55,14 +72,14 @@ def _mmss(s: float) -> str:
 
 
 def tile_key(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit", sharpen: bool = False,
-             caption: bool = True, tz: str = "UTC") -> tuple:
+             caption: bool = True, tz: str = "UTC", rotate: int = 0, crop: Any = None) -> tuple:
     """What ``tile`` depends on: equal keys mean equal pictures (callers cache by it)."""
     f = getattr(state, "frame", None) if state is not None else None
     err = getattr(state, "error", "") if state is not None else ""
     if f is None:
         return ("none", err, label, w, h, caption)
     stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
-    return ("frame", f.seq, stale, int(now - f.t) if stale else 0, label, w, h, fit, sharpen, caption, tz)
+    return ("frame", f.seq, stale, int(now - f.t) if stale else 0, label, w, h, fit, sharpen, caption, tz, rotate, crop)
 
 
 def _text(d: ImageDraw.ImageDraw, xy: tuple[int, int], s: str, fill: tuple, size: int = 13, bold: bool = False,
@@ -71,7 +88,7 @@ def _text(d: ImageDraw.ImageDraw, xy: tuple[int, int], s: str, fill: tuple, size
 
 
 def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit", sharpen: bool = False,
-         caption: bool = True, tz: str = "UTC") -> Image.Image:
+         caption: bool = True, tz: str = "UTC", rotate: int = 0, crop: Any = None) -> Image.Image:
     """The picture of one camera tile, exactly w x h RGB."""
     w, h = max(8, w), max(8, h)
     f = getattr(state, "frame", None) if state is not None else None
@@ -88,7 +105,8 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
         d.rectangle([0, 0, w - 1, h - 1], outline=(40, 52, 40))
         return img
     stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
-    img = fit_image(f.image, w, h, fit, sharpen)
+    src = prepare(f.image, rotate, crop)
+    img = fit_image(src, w, h, fit, sharpen)
     if img is f.image:
         img = img.copy()
     if stale:

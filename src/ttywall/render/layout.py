@@ -126,12 +126,18 @@ def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
+    from ttywall.core.camentry import parse_entry
+
     hub = getattr(store, "cameras", None)
     box = area.box("single", page_name.upper(), "", W.C_CYAN)
-    for i, c in enumerate(cams[:max(0, box.h)]):
-        src, cid = str(c.get("source", "")), str(c.get("camera", ""))
+    for i, raw in enumerate(cams[:max(0, box.h)]):
+        try:
+            c = parse_entry(raw)
+        except ValueError:
+            continue
+        src, cid = c.source, c.camera
         facts = store.view(src).facts if src in store.source_ids() else {}
-        name = c.get("label") or facts.get(f"camera/{cid}/name") or facts.get(f"entity/{cid}/name") or cid.split(".", 1)[-1]
+        name = c.label or facts.get(f"camera/{cid}/name") or facts.get(f"entity/{cid}/name") or cid.split(".", 1)[-1]
         st = hub.peek(src, cid) if hub is not None else None
         if st is not None and st.frame is not None:
             try:
