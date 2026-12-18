@@ -506,14 +506,15 @@
       var tbl = $('sources-admin'), body = $('sources-body'), inp = $('src-filter'), KEY = 'ttywall.sources.view';
       if (!tbl || !body || !inp) return;
       var NUM = { age: 1, items: 1 };
-      var view = { sort: 'id', dir: 'ascending', filter: '' };
-      function take(sv) { if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; view.dir = sv.dir === 'descending' ? 'descending' : 'ascending'; if (typeof sv.filter === 'string') view.filter = sv.filter; } }
+      var view = { sort: 'id', dir: 'ascending', filter: '', show: 'all' };
+      var SHOWS = { all: 1, problems: 1, disabled: 1, file: 1 };
+      function take(sv) { if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; view.dir = sv.dir === 'descending' ? 'descending' : 'ascending'; if (typeof sv.filter === 'string') view.filter = sv.filter; view.show = sv.show in SHOWS ? sv.show : 'all'; } }
       try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
       // a link such as sources#sort=state&q=failed wins over the remembered view
       function fromHash() {
         var hp = new URLSearchParams((location.hash || '').replace(/^#/, ''));
-        if (!hp.has('sort') && !hp.has('q')) return false;
-        take({ sort: hp.get('sort') || 'id', dir: hp.get('dir') || 'ascending', filter: hp.get('q') || '' });
+        if (!hp.has('sort') && !hp.has('q') && !hp.has('show')) return false;
+        take({ sort: hp.get('sort') || 'id', dir: hp.get('dir') || 'ascending', filter: hp.get('q') || '', show: hp.get('show') || 'all' });
         return true;
       }
       fromHash();
@@ -535,17 +536,27 @@
           var c = cmp(k, val(a, k), val(b, k));
           return c ? c * sgn : cmp('id', a.dataset.id, b.dataset.id);
         }).forEach(function (tr) { body.appendChild(tr); });
-        var q = view.filter.trim().toLowerCase(), n = 0;
+        var q = view.filter.trim().toLowerCase(), n = 0, cnt = { all: 0, problems: 0, disabled: 0, file: 0 };
+        function inChip(tr, c) {
+          var st = tr.dataset.state;
+          return c === 'all' || (c === 'problems' && (st === 'failed' || st === 'auth_failed' || st === 'stale')) || (c === 'disabled' && st === 'disabled') || (c === 'file' && tr.dataset.origin === 'file');
+        }
         rows.forEach(function (tr) {
-          var hit = !q || [tr.dataset.id, tr.dataset.type, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; });
+          Object.keys(cnt).forEach(function (c) { if (inChip(tr, c)) cnt[c]++; });
+          var hit = inChip(tr, view.show) && (!q || [tr.dataset.id, tr.dataset.type, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; }));
           tr.hidden = !hit; if (hit) n++;
         });
         ths.forEach(function (t) { t.setAttribute('aria-sort', t.dataset.sort === k ? view.dir : 'none'); });
-        $('src-count').textContent = rows.length ? (q ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
+        Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) {
+          b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
+          b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
+        });
+        $('src-sortsel').value = k + ':' + view.dir;
+        $('src-count').textContent = rows.length ? (q || view.show !== 'all' ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
         $('src-none').hidden = !(rows.length && !n);
         try { localStorage.setItem(KEY, JSON.stringify(view)); } catch (e) { /* private mode */ }
-        var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter);
-        history.replaceState(null, '', location.pathname + location.search + (view.sort === 'id' && view.dir === 'ascending' && !view.filter ? '' : '#' + h.toString()));
+        var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter); if (view.show !== 'all') h.set('show', view.show);
+        history.replaceState(null, '', location.pathname + location.search + (view.sort === 'id' && view.dir === 'ascending' && !view.filter && view.show === 'all' ? '' : '#' + h.toString()));
       }
       ths.forEach(function (t) {
         t.querySelector('button').addEventListener('click', function () {
@@ -556,7 +567,9 @@
       inp.value = view.filter;
       window.addEventListener('hashchange', function () { if (fromHash()) { known(); inp.value = view.filter; apply(); } });
       inp.addEventListener('input', function () { view.filter = inp.value; apply(); });
-      $('src-clear').addEventListener('click', function () { inp.value = view.filter = ''; apply(); inp.focus(); });
+      Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) { b.addEventListener('click', function () { view.show = b.dataset.chip; apply(); }); });
+      $('src-sortsel').addEventListener('change', function () { var v = this.value.split(':'); view.sort = v[0]; view.dir = v[1]; apply(); });
+      $('src-clear').addEventListener('click', function () { inp.value = view.filter = ''; view.show = 'all'; apply(); inp.focus(); });
       apply();
     })();
     // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where

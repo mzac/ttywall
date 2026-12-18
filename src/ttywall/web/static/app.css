@@ -372,6 +372,10 @@ th[aria-sort=ascending] button.sortbtn::after { content:" \25B2"; }
 th[aria-sort=descending] button.sortbtn::after { content:" \25BC"; }
 th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--dim); }
 #src-filter { width:16rem; max-width:100%; }
+button.chip { width:auto; margin:0 .25rem .25rem 0; padding:.25rem .7rem; border-radius:1rem; background:var(--panel); color:var(--fg); border:1px solid var(--line); cursor:pointer; }
+button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); }
+.actions label.sortsel { display:none; }
+@media (max-width:640px) { .actions label.sortsel { display:block; margin:.4rem 0; } }
 
 /* custom keys table (#155) */
 .keytable table.form td { vertical-align:top; }

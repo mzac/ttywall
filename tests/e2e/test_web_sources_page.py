@@ -112,6 +112,23 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             assert len(order(pg)) == len(NAMES) and pg.input_value("#src-filter") == ""
             pg.fill("#src-filter", "o")
             shot(pg, f"sources-filter-{tag}")
+            # chips: counts, filter, hash
+            assert pg.get_attribute("[data-chip=all]", "aria-pressed") == "true"
+            pg.fill("#src-filter", "")
+            pg.click("[data-chip=disabled]")
+            assert order(pg) == ["node-clock"] and "show=disabled" in pg.evaluate("location.hash")
+            assert pg.get_attribute("[data-chip=disabled]", "aria-pressed") == "true"
+            assert "(1)" in pg.inner_text("[data-chip=disabled]")
+            pg.click("[data-chip=all]")
+            assert len(order(pg)) == len(NAMES)
+            if pg.is_visible("#src-sortsel"):  # phones: the Sort by select
+                pg.select_option("#src-sortsel", "id:descending")
+                assert order(pg)[0] == "zulu"
+                shot(pg, f"sources-chips-{tag}")
+                pg.select_option("#src-sortsel", "state:ascending")
+            else:
+                assert not pg.is_visible("#src-sortsel")
+            pg.fill("#src-filter", "o")
             # remembered after a reload
             pg.fill("#src-filter", "clock")
             pg.reload()
