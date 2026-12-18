@@ -37,6 +37,9 @@ log = logging.getLogger("ttywall.osm")
 
 MAGIC = b"TTOSM2\n"
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
+# public instances tried in turn when the default is busy (502/503/429) or unreachable; an own overpass_url is used alone
+OVERPASS_MIRRORS = (DEFAULT_OVERPASS, "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter")
 MAX_AREA_KM = 400.0               # the area is never larger than this radius around the receiver
 TOLS = (6.0, 30.0, 150.0)         # Douglas-Peucker tolerance in metres per level of detail (0 = finest)
 CELLS = (5_000, 20_000, 50_000)   # spatial cell (m) per level of detail: blocks are decoded and drawn per cell
@@ -520,6 +523,8 @@ class OsmArea:
     def __init__(self, centre: tuple[float, float], *, url: str | None, detail: str, file: str | None,
                  cache_dir: str | None, refresh_days: float) -> None:
         self.centre, self.url, self.detail, self.file = centre, url or DEFAULT_OVERPASS, detail, file
+        self.urls: tuple[str, ...] = (url,) if url else OVERPASS_MIRRORS
+        self._ui = 0                      # the instance that answered last: asked first next time
         self.cache_dir, self.refresh_s = cache_dir, max(1.0, float(refresh_days)) * 86400
         self.frame = Proj(*centre)
         self.store: OsmStore | None = None
@@ -654,42 +659,50 @@ class OsmArea:
         return False
 
     def fetch(self, query: str) -> bytes:
+        """POST one query. A busy or unreachable instance hands over to the next public mirror at once; when every
+        instance failed, the round is retried after BACKOFF_S (or a server's Retry-After). Other HTTP errors (a 400:
+        the query is wrong) are not retried."""
         import urllib.error
         import urllib.request
-        req = urllib.request.Request(self.url, data=urlencode({"data": query}).encode(), method="POST",
-                                     headers={"User-Agent": user_agent(), "Accept": "application/json",
-                                              "Accept-Encoding": "gzip"})
+        body = urlencode({"data": query}).encode()
         last: Exception | None = None
         wait = 0.0
+        n = len(self.urls)
         for attempt in range(len(BACKOFF_S) + 1):
             if attempt:
                 _sleep(max(wait, BACKOFF_S[attempt - 1]))
             wait = 0.0
-            try:
-                with _NET:
-                    self.requests += 1
-                    with urllib.request.urlopen(req, timeout=QUERY_TIMEOUT_S + 30) as r:
-                        data = r.read(READ_LIMIT)
-                        if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                            data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, READ_LIMIT)
-                tail = data[-1000:]
-                if b'"remark"' in tail:
-                    if any(w in tail for w in (b"timed out", b"out of memory", b"exceeded")):
-                        raise _TooBig()
-                    if b"error" in tail:
-                        raise OSError("overpass remark")       # another runtime error answered with 200: try again
-                return data
-            except urllib.error.HTTPError as e:
-                last = e
-                if e.code not in (429, 500, 502, 503, 504):
-                    break
-                ra = (e.headers.get("Retry-After") or "").strip() if e.headers else ""
-                if ra.isdigit():
-                    wait = min(RETRY_AFTER_MAX_S, float(ra))
-            except _TooBig:
-                raise
-            except Exception as e:      # noqa: BLE001
-                last = e
+            for j in range(n):
+                i = (self._ui + j) % n
+                req = urllib.request.Request(self.urls[i], data=body, method="POST",
+                                             headers={"User-Agent": user_agent(), "Accept": "application/json",
+                                                      "Accept-Encoding": "gzip"})
+                try:
+                    with _NET:
+                        self.requests += 1
+                        with urllib.request.urlopen(req, timeout=QUERY_TIMEOUT_S + 30) as r:
+                            data = r.read(READ_LIMIT)
+                            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                                data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, READ_LIMIT)
+                    tail = data[-1000:]
+                    if b'"remark"' in tail:
+                        if any(w in tail for w in (b"timed out", b"out of memory", b"exceeded")):
+                            raise _TooBig()
+                        if b"error" in tail:
+                            raise OSError("overpass remark")   # another runtime error answered with 200: next instance
+                    self._ui = i
+                    return data
+                except urllib.error.HTTPError as e:
+                    last = e
+                    if e.code not in (429, 500, 502, 503, 504):
+                        raise
+                    ra = (e.headers.get("Retry-After") or "").strip() if e.headers else ""
+                    if ra.isdigit():
+                        wait = max(wait, min(RETRY_AFTER_MAX_S, float(ra)))
+                except _TooBig:
+                    raise
+                except Exception as e:      # noqa: BLE001
+                    last = e
         raise last or OSError("fetch failed")
 
 

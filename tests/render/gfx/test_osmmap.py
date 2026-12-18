@@ -491,3 +491,15 @@ def test_beyond_a_layers_reach_the_bundled_line_stands_in():
     sc.render(1.0)
     assert sc._map_img[1].getbbox() is not None
     area.store = store
+
+
+def test_a_busy_or_unreachable_default_hands_over_to_the_next_mirror(overpass, tmp_path, monkeypatch):
+    """Without an own overpass_url the public instances are tried in turn, at once (no back-off sleep), and the one
+    that answered is asked first afterwards."""
+    slept = []
+    monkeypatch.setattr(om, "_sleep", lambda s: slept.append(s))
+    monkeypatch.setattr(om, "OVERPASS_MIRRORS", ("http://127.0.0.1:1/api/interpreter", overpass["url"]))
+    a = om.area_for(EGLL, url=None, cache_dir=str(tmp_path))
+    wait(a)
+    assert a.ready and not [s for s in slept if s >= min(om.BACKOFF_S)] and a._ui == 1
+    assert len(overpass["queries"]) == len(om.queries(om._round_centre(EGLL), "normal"))
