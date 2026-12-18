@@ -163,8 +163,8 @@ class MessageBoard:
     def active(self, now: float | None = None) -> list[Message]:
         """The messages not yet expired, newest first."""
         now = self.clock() if now is None else now
-        live = [m for m in self._items.values() if m.expires > now]
-        return sorted(live, key=lambda m: (m.created, m.id), reverse=True)
+        live = [m for m in reversed(list(self._items.values())) if m.expires > now]   # later posts first on a tie
+        return sorted(live, key=lambda m: m.created, reverse=True)
 
     def get(self, mid: str) -> Message | None:
         m = self._items.get(mid)
@@ -227,7 +227,7 @@ class MessageBoard:
         self.prune()
         if len(self._items) >= MAX_ACTIVE:
             raise MessageRefused("board_full", f"{MAX_ACTIVE} messages are shown already: delete some first", 409)
-        self._rate(origin + ":" + by if origin == "api" else origin, now)
+        self._rate(f"{origin}:{by}", now)
         mid = secrets.token_hex(4)
         while mid in self._items:
             mid = secrets.token_hex(4)

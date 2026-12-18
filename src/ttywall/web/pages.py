@@ -31,7 +31,8 @@ TEMPLATES = Path(__file__).parent / "templates"
 STATIC = Path(__file__).parent / "static"
 
 # (href, label, level needed to see the entry)
-NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("sources", "Sources", "admin"),
+NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
+       ("sources", "Sources", "admin"),
        ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
        ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
@@ -148,6 +149,19 @@ async def problems_page(request: web.Request) -> web.Response:
     return render(request, "problems.html", title="Problems", page="problems", state=state_doc(request.app[CTX]))
 
 
+@require("read")
+async def messages_page(request: web.Request) -> web.Response:
+    """The message board (#130): the active messages, and a form to post one (needs ``control``)."""
+    from ttywall.web.api_messages import _limits, message_docs
+
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    cfg = ctx.config_getter()
+    data = {"messages": message_docs(ctx), "limits": _limits(), "displays": sorted(cfg.displays, key=str.lower),
+            "dashboards": sorted(cfg.dashboards, key=str.lower), "can_post": p.allows("control"),
+            "timezone": cfg.timezone}
+    return render(request, "messages.html", title="Messages", page="messages", data=data)
+
+
 def table(head: list[str], rows: list[list[Any]]) -> dict[str, Any]:
     return {"head": head, "rows": rows}
 
@@ -183,7 +197,7 @@ async def displays_page(request: web.Request) -> web.Response:
                            "theme": doc.get("theme"), "schedules": doc.get("schedules", True),
                            "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages"),
                            "connected": bool(d.get("connected")),
-                           **{k: d[k] for k in ("mode", "fps", "bandwidth", "graphics", "keyboard") if k in d}}
+                           **{k: d[k] for k in ("mode", "messages", "fps", "bandwidth", "graphics", "keyboard") if k in d}}
     cfg = ctx.config_getter()
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
@@ -380,6 +394,7 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
 def add_routes(app: web.Application) -> None:
     g = app.router.add_get
     g("/", status_page)
+    g("/messages", messages_page)
     g("/login", login_page)
     g("/password", password_page)
     g("/problems", problems_page)

@@ -73,6 +73,31 @@ class StoreController:
     def __init__(self, store: Store, viewers: ViewerControl | None = None) -> None:
         self.store = store
         self.viewers = viewers
+        self.audit: Any = None  # (actor, action, target) -> None, set by the app: audit of posts made without the web
+
+    # ---- message board (#130, core/messages.py) -------------------------------------------------------------------
+
+    def post_message(self, text: Any, *, by: str | None = None, origin: str = "mqtt", config: Any = None,
+                     audit: bool = True, **fields: Any) -> Any:
+        """Post a message (``title``, ``severity``, ``ttl`` | ``until``, ``target``, ``flash``); raises
+        ``MessageRefused``. The web and the API audit themselves (``audit=False``)."""
+        who = self._by(by)
+        m = self.store.messages.post(text, by=who, origin=origin, config=config, **fields)
+        if audit and self.audit is not None:
+            self.audit(who, "message_post", f"{m.id} {m.severity} -> {m.target}")
+        return m
+
+    def delete_message(self, mid: str, *, by: str | None = None, audit: bool = True) -> bool:
+        m = self.store.messages.delete(mid)
+        if m is not None and audit and self.audit is not None:
+            self.audit(self._by(by), "message_delete", mid)
+        return m is not None
+
+    def clear_messages(self, *, by: str | None = None, audit: bool = True) -> int:
+        n = self.store.messages.clear()
+        if n and audit and self.audit is not None:
+            self.audit(self._by(by), "message_clear", f"{n} message(s)")
+        return n
 
     @staticmethod
     def _by(by: str | None) -> str:

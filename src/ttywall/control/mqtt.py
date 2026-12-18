@@ -185,6 +185,12 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
     add("number", sdev, server_device, "mute_minutes", "Mute minutes", sa,
         command_topic=n.entity_set("mute_minutes"), state_topic=n.entity_state("mute_minutes"),
         min=MUTE_MIN, max=MUTE_MAX, step=5, mode="box", unit_of_measurement="min", icon="mdi:timer-outline")
+    sensor("messages", "Messages", "messages", state_class="measurement", icon="mdi:message-text-outline")
+    # message board (#130): a text entity takes plain text or JSON {text, title, severity, ttl, target, flash}
+    add("text", sdev, server_device, "message", "Message", sa, command_topic=n.entity_set("message"),
+        state_topic=n.entity_state("message"), max=255, icon="mdi:message-text")
+    add("button", sdev, server_device, "clear_messages", "Clear messages", sa,
+        command_topic=n.entity_set("clear_messages"), payload_press="PRESS", icon="mdi:message-off")
     add("switch", sdev, server_device, "flashing", "Flashing", sa, command_topic=n.entity_set("flashing"),
         state_topic=n.entity_state("flashing"), payload_on="ON", payload_off="OFF", icon="mdi:flash-alert")
 
@@ -212,6 +218,8 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("select", dev, dev_block, "camera", "Camera", both, command_topic=n.d_entity_set(d, "camera"),
             state_topic=n.d_entity_state(d, "camera"), options=(cameras or {}).get(d) or ["none"],
             icon="mdi:cctv")
+        add("text", dev, dev_block, "message", "Message", both, command_topic=n.d_entity_set(d, "message"),
+            state_topic=n.d_entity_state(d, "message"), max=255, icon="mdi:message-text")
         add("switch", dev, dev_block, "schedules", "Schedules", both, command_topic=n.d_entity_set(d, "schedules"),
             state_topic=n.d_entity_state(d, "schedules"), payload_on="ON", payload_off="OFF",
             icon="mdi:calendar-clock")
@@ -331,6 +339,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         "problem": _onoff(bool(open_)),
         "stale_sources": len(stale),
         "stale_names": stale,
+        "messages": len(store.messages.active()),
         "muted_until": _iso(store.muted_until),
         "top": [
             {"severity": p.severity.label, "source": p.source_id, "title": p.title, "since": _iso(p.since)}
@@ -341,6 +350,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
     out.append((n.entity_state("mute"), _onoff(store.is_muted), True))
     out.append((n.entity_state("mute_minutes"), f"{mute_minutes:g}", True))
     out.append((n.entity_state("flashing"), _onoff(store.flashing_enabled), True))
+    live = store.messages.active()
+    out.append((n.entity_state("message"), live[0].text[:255] if live else "", True))
 
     for d in config.displays:
         v = registry.get(d) if registry is not None else None
@@ -375,6 +386,9 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
         shown = registry.camera_of(d) if registry is not None and hasattr(registry, "camera_of") else None
         out.append((n.d_entity_state(d, "camera"), shown or "none", True))
+        dash_id = dash.id if dash is not None else None
+        mine = [m for m in live if m.matches(d, dash_id)]
+        out.append((n.d_entity_state(d, "message"), mine[0].text[:255] if mine else "", True))
     return out
 
 
@@ -406,10 +420,10 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "camera"}
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "camera", "message"}
     elif len(parts) == 1:
         entity = parts[0]
-        valid = {"ack_all", "mute", "mute_minutes", "flashing"}
+        valid = {"ack_all", "mute", "mute_minutes", "flashing", "message", "clear_messages"}
     else:
         return None
     if entity not in valid:
@@ -418,7 +432,9 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity in ("screen", "rotate", "mute", "flashing", "schedules"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
-    if entity in ("next_page", "prev_page", "identify", "ack_all"):
+    if entity == "message":
+        return _parse_message(display, payload)
+    if entity in ("next_page", "prev_page", "identify", "ack_all", "clear_messages"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
         return Command(entity, display, p) if p in page_options(config, display or "") else None
@@ -437,6 +453,27 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if not (MUTE_MIN <= m <= MUTE_MAX) or m != m:
         return None
     return Command("mute_minutes", None, m)
+
+
+def _parse_message(display: str | None, payload: str) -> Command | None:
+    """Plain text is an info message with the default time; a JSON object ``{"text", "title", "severity", "ttl" |
+    "until", "target", "flash"}`` sets the rest (docs/messages.md). On a display's entity the target is that display."""
+    p = payload.strip()
+    if not p or len(p) > 2000:
+        return None
+    if p.startswith("{"):
+        try:
+            doc = json.loads(p)
+        except ValueError:
+            return None
+        if not isinstance(doc, dict) or not isinstance(doc.get("text"), str) \
+                or set(doc) - {"text", "title", "severity", "ttl", "until", "target", "flash"}:
+            return None
+    else:
+        doc = {"text": p}
+    if display is not None:
+        doc["target"] = f"display:{display}"
+    return Command("message", display, doc)
 
 
 def _parse_camera(display: str | None, p: str) -> Command | None:
@@ -614,8 +651,12 @@ class MqttBridge:
         except Exception as e:  # noqa: BLE001
             from ttywall.core.camctl import CameraRefused
 
+            from ttywall.core.messages import MessageRefused
+
             if isinstance(e, CameraRefused):
                 log.warning("mqtt camera command refused: %s", e.message)
+            elif isinstance(e, MessageRefused):
+                log.warning("mqtt message refused: %s", e.message)
             else:
                 log.exception("mqtt command %s failed", cmd.name)
             return False
@@ -647,6 +688,11 @@ class MqttBridge:
                 c.clear_camera(d)  # type: ignore[arg-type,attr-defined]
             else:
                 c.set_camera(d, v[0], v[1])  # type: ignore[arg-type,attr-defined]
+        elif cmd.name == "message":
+            doc = dict(v)
+            c.post_message(doc.pop("text"), config=self.config, **doc)  # type: ignore[attr-defined]
+        elif cmd.name == "clear_messages":
+            c.clear_messages()  # type: ignore[attr-defined]
         elif cmd.name == "ack_all":
             c.ack_all()
         elif cmd.name == "mute":

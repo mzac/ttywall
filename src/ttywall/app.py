@@ -264,6 +264,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     registry.controller = controller  # keyboard commands (17.8) go through the same controller
     if settings is not None:
         registry.audit = lambda actor, action, target: settings.audit(actor, action, target)
+        controller.audit = registry.audit   # message posts from MQTT are audited too
     plugin_registry = load_registry(config.plugin_dirs)
     from ttywall.plugins import _aircraftdb
     _aircraftdb.set_cache_root(os.path.join(config.data_dir, "cache") if config.data_dir else None)  # not in backups

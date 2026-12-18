@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Messages</h1>
+<p class="dim">Short notes shown on the wall: a banner across the top of the pages of the displays they are for, and the
+<code>messages</code> box. They end by themselves (or are deleted here), and a display's keyboard can put one away
+(<kbd>x</kbd> or <kbd>Esc</kbd>) on that display only.</p>
+<p class="error" id="form-error" role="alert"></p>
+<script type="application/json" id="messages-data">{{ data|tojson }}</script>
+
+{% if data.can_post %}
+<section>
+<h2>Post a message</h2>
+<form id="msg-form" novalidate>
+<p><label>Text <input id="msg-text" type="text" maxlength="{{ data.limits.max_text }}" size="60" required aria-label="message text"></label></p>
+<p class="actions">
+<label>Title <input id="msg-title" type="text" maxlength="{{ data.limits.max_title }}" size="20" aria-label="title"></label>
+<label>Severity <select id="msg-severity" aria-label="severity"><option value="info">info</option><option value="warn">warn</option><option value="crit">crit</option></select></label>
+<label>Shown for <select id="msg-ttl" aria-label="how long">
+<option value="300">5 minutes</option><option value="900">15 minutes</option><option value="3600" selected>1 hour</option>
+<option value="14400">4 hours</option><option value="86400">1 day</option><option value="604800">1 week</option>
+<option value="until">until a time...</option></select></label>
+<label id="msg-until-wrap" hidden>Until <input id="msg-until" type="datetime-local" aria-label="until (server time zone {{ data.timezone }})"></label>
+</p>
+<p class="actions">
+<label>For <select id="msg-target" aria-label="which displays"><option value="all">all displays</option></select></label>
+<label>Flash <select id="msg-flash" aria-label="flash"><option value="">by severity (crit flashes)</option><option value="true">yes</option><option value="false">no</option></select></label>
+<button type="submit" class="cfg primary">Post</button></p>
+</form>
+</section>
+{% endif %}
+
+<section>
+<h2>On the wall now</h2>
+<table id="msg-table"><thead><tr><th>Severity</th><th>Message</th><th>For</th><th>Posted</th><th>Ends</th><th>By</th><th></th></tr></thead><tbody></tbody></table>
+{% if data.can_post %}<p><button type="button" id="msg-clear" class="cfg">Delete all</button></p>{% endif %}
+</section>
+{% endblock %}

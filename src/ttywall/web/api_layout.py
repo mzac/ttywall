@@ -195,7 +195,9 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)",
                                   **PL.size_chars("problems")},
                                  {"widget": "value", "source": None, "title": "Big value (any source)",
-                                  **PL.size_chars("value")}]
+                                  **PL.size_chars("value")},
+                                 {"widget": "messages", "source": None, "title": "Messages (the message board)",
+                                  **PL.size_chars("messages")}]
     reg = ctx.plugin_registry
     for p in ctx.config_getter().plugins:
         cls = None

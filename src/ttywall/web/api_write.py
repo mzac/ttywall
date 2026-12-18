@@ -774,7 +774,7 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                            "keyboard"}
+                            "keyboard", "messages"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
@@ -809,6 +809,13 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["mode"] = "graphics"
         else:
             raise ApiError(422, "invalid", "mode is text or graphics")
+    if "messages" in body:
+        if body["messages"] in (None, "", "banner"):
+            doc.pop("messages", None)
+        elif body["messages"] in ("widget-only", "off"):
+            doc["messages"] = body["messages"]
+        else:
+            raise ApiError(422, "invalid", "messages is banner, widget-only or off")
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]

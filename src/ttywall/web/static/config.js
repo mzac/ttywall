@@ -2121,6 +2121,7 @@
         $('assign-font-info').textContent = visible(fo.options.length ? 'now ' + (fo.current || '?') + ' (the grid is for this display\'s resolution)' : 'the device has not reported fonts: connect it with the client of this version');
         var gx = info.graphics || {};
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
+        $('assign-messages').value = info.messages || 'banner';
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
         $('assign-gfx-info').textContent = visible(
@@ -2187,7 +2188,7 @@
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
-        schedules: $('assign-schedules').checked, mode: $('assign-mode').value,
+        schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(reload, err);
