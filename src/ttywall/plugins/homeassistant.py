@@ -582,6 +582,9 @@ class HomeAssistantPlugin(Plugin):
         keep = set().union(*sel)
         for eid in [e for e in self._states if e not in keep]:
             del self._states[eid]
+        for d in (self._series, self._series_at, self._since):  # a returning entity starts a fresh history
+            for k in [k for k in d if k not in keep]:
+                del d[k]
 
     # -- state events (compressed format of subscribe_entities) --
 

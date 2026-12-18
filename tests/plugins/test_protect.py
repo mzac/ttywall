@@ -164,3 +164,28 @@ def test_widget_golden_frames():
     """The camera box's text version (a pixel box, #149): a placeholder, never an error."""
     w = ProtectPlugin.widgets["camera"]({"camera": "Driveway"})
     check_golden("protect_camera", w, view_of(Snapshot(items=(), facts={"camera/Driveway/name": "Driveway"})))
+
+
+async def test_concurrent_streams_each_keep_their_token_secret(pr, monkeypatch):
+    from ttywall.plugins import protect as mod
+    seen = {}
+
+    async def fake_pictures(url, *, interval, secrets, **kw):
+        seen[url] = secrets
+        yield b"x"
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(mod._ffmpeg, "pictures", fake_pictures)
+    ua, ub = "rtsps://192.0.2.1:7441/token-aaa", "rtsps://192.0.2.1:7441/token-bbb"
+    pr.streams["cam0001"] = {"high": ua, "medium": None, "low": None, "package": None}
+    pr.streams["cam0002"] = {"high": ub, "medium": None, "low": None, "package": None}
+    h = mk(pr, stream="high")
+    ga, gb = h.plugin.frames(h.ctx, "cam0001", interval=1.0), h.plugin.frames(h.ctx, "cam0002", interval=1.0)
+    await asyncio.wait_for(ga.__anext__(), 10)
+    await asyncio.wait_for(gb.__anext__(), 10)
+    assert set(seen[ua]()) == {ua, ub}  # A's redaction still knows A's token
+    await ga.aclose()
+    assert seen[ub]() == [ub]
+    await gb.aclose()
+    assert h.plugin._stream_urls == []
+    await h.sessions.close()

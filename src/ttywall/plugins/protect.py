@@ -155,9 +155,13 @@ class ProtectPlugin(Plugin):
             data = await self._json(ctx, f"/v1/cameras/{quote(cid, safe='')}/rtsps-stream")
             url = (data or {}).get(level) if isinstance(data, dict) else None
             if isinstance(url, str) and url.startswith(("rtsps://", "rtsp://")):
-                self._stream_urls = [url]        # carries a token: a secret, redacted from every error
-                async for pic in _ffmpeg.pictures(url, interval=interval, secrets=lambda: list(self._stream_urls)):
-                    yield pic
+                self._stream_urls.append(url)    # carries a token: a secret, redacted from every error
+                try:
+                    async for pic in _ffmpeg.pictures(url, interval=interval, secrets=lambda: list(self._stream_urls)):
+                        yield pic
+                finally:
+                    if url in self._stream_urls:
+                        self._stream_urls.remove(url)
                 return
         async for data in snapshot_loop(lambda: self._snapshot(ctx, cid), interval):
             yield data

@@ -468,3 +468,12 @@ async def test_camera_captions_use_the_friendly_name(ha):
         assert h.last.facts["camera/camera.driveway/name"] == "Driveway"
     finally:
         await h.stop()
+
+
+def test_dropping_unselected_entities_also_drops_their_history(ha):
+    p = HomeAssistantPlugin(now=ha.clock)
+    p._states["sensor.a"], p._states["sensor.b"] = object(), object()
+    for k in ("sensor.a", "sensor.b"):
+        p._series[k], p._series_at[k], p._since[k] = [1.0], 1.0, (None, 1.0)
+    p.state_drop_unselected((frozenset({"sensor.a"}),))
+    assert set(p._states) == set(p._series) == set(p._series_at) == set(p._since) == {"sensor.a"}
