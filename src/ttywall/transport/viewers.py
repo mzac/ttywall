@@ -867,10 +867,12 @@ class ViewerRegistry:
         muted = self.store.is_muted
         flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
+        help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             scene.set_hints(hints[0], hints[2], hints[1])
+            scene.set_help(help_rows)
             scene.feed(states)
 
         v.gfx_pump.with_scene(apply)

@@ -498,7 +498,7 @@ class KeyboardConfig:
     idle: float = 60.0  # seconds without a key until the plain dashboard is back
     hold: float = 300.0  # a key holds the page for this long after the last key (0 = no hold)
     wake: bool = True  # a key wakes a screen that is off
-    wake_for: float = 600.0  # the screen goes off again this long after the last key (0 = stay on)
+    wake_for: float = 0.0  # >0: the screen goes off again this long after the last key; 0 (default) = stays on
     dashboards: tuple[str, ...] = ()  # dashboards the chooser offers besides the display's own
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys of this display (#155), win per key
 

@@ -902,7 +902,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   `ViewerRegistry.keyboard.on_key(viewer, name)`.
 - **`core/keyboard.py`** (no I/O): `NAMES` (the closed set), the table `resolve(key, context)` -> action
   (contexts `page`, `help`, `problem`, `box`, `chooser`, `confirm`), `needs(action)` / `allowed(mode, action)`
-  (`ack`, `ack_all`, `mute`, `screen_off`, `yes` need `operate`), `keys_for(mode, chooser=)` (the list sent to the client:
+  (`ack`, `ack_all`, `mute`, `yes` need `operate`; `screen_off` (`b`) works in `navigate`, any key wakes), `keys_for(mode, chooser=)` (the list sent to the client:
   `navigate` has no `a`, `A`, `m`, `b`), `hints_for`, `key_help`.
 - **`transport/keysession.py`**: `KeyState` (the view state of one attached display: focus, selection by item key, scroll,
   overlay, message, hold/pause deadlines, wake bookkeeping, a token bucket of 30/s with burst 60; memory only) and

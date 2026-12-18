@@ -880,7 +880,7 @@ class Keyboard:
         ks = v.keys
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
-        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)))
+        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) != "cameras")
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys

@@ -167,8 +167,8 @@ administrator (Displays > Settings > Keyboard, or `displays.<id>.keyboard` in th
 | Mode | A person at the keyboard can |
 |---|---|
 | `off` | Nothing: the client discards input, no `K` frame ever leaves the device. |
-| `navigate` (default) | Change page (Left/Right, `<`/`>`, `p`/`n`, `1`-`9`, `0`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (`r`, F5), wake the screen. Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
-| `operate` | The above, plus `a` acknowledge the selected problem, `A` acknowledge all (Enter confirms), `m` mute / unmute, `b` screen off. |
+| `navigate` (default) | Change page (Left/Right, `<`/`>`, `p`/`n`, `1`-`9`), focus a box (Tab), select rows (Up/Down, PgUp/PgDn, Home/End), open details (Enter) and help (`?` or F1), pause rotation (Space), repaint (F5), turn the screen off (`b`; any key turns it back on). Esc or `q` closes, then clears the selection, then the focus. `d` opens the dashboard chooser when more than one dashboard is allowed for this keyboard. |
+| `operate` | The above, plus `a` acknowledge the selected problem, `A` acknowledge all (Enter confirms), `m` mute / unmute. |
 
 The hint bar is at the bottom right of the footer: the key in bright bold, its label in normal grey, with real arrows
 (`← → ↑ ↓`) where the glyph set has them (a terminal with Unicode, or the console with the client's patched font:
@@ -197,8 +197,8 @@ under the same `hints` setting and idle time; with `hints: off` or `mode: off` t
 
 Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `always`, `off`), `idle` (10 s to 10 min,
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
-until pressed again, at most 60 min), `wake` and `wake_for` (a key wakes a dark screen; it goes off again 10 min after
-the last key, but not if Home Assistant, the web interface or a schedule said anything about the screen meanwhile),
+until pressed again, at most 60 min), `wake` and `wake_for` (any key wakes a dark screen, whoever turned it off, and it stays on; with `wake_for`
+set it goes off again that long after the last key, but not if Home Assistant, the web interface or a schedule said anything about the screen meanwhile),
 `dashboards` (which dashboards the chooser offers besides the display's own). A page command from anywhere else wins
 over a hold. While the keyboard is in use a new critical problem does not pull the page away; the header and footer
 signal still show it. The MQTT entity "Keyboard active" is on from a key until idle. Acknowledge, mute, screen and

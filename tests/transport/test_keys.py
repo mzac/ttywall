@@ -83,8 +83,9 @@ class Rig:
 def test_navigate_list_has_no_ack_or_mute():
     names = K.keys_for("navigate")
     assert "left" in names and "1" in names and "?" in names
-    for forbidden in ("a", "A", "m", "b"):
+    for forbidden in ("a", "A", "m"):
         assert forbidden not in names
+    assert "b" in names                     # screen off works in navigate: any key wakes it again
     assert {"a", "A", "m", "b"} <= set(K.keys_for("operate"))
     assert K.keys_for("off") == []
     assert set(K.keys_for("operate")) <= K.NAMES and len(K.keys_for("operate")) <= K.MAX_SEND
@@ -138,10 +139,22 @@ def test_right_left_and_digits_change_page_and_mqtt_page_follows(clock):
 def test_navigate_ignores_ack_and_mute_even_if_sent(clock):
     r = Rig(clock)
     r.crit()
-    for k in ("a", "m", "A", "b"):
+    for k in ("a", "m", "A"):
         assert r.reg.keyboard.on_key(r.v, k) == "ignored"  # not in the list the client was given
     assert not r.store.is_muted and not r.audit
     assert r.store.problems()[0].acked is False
+
+
+def test_b_turns_the_screen_off_in_navigate_and_any_key_wakes_it_for_good(clock):
+    r = Rig(clock)
+    assert r.reg.keyboard.on_key(r.v, "b") == "accepted"
+    assert r.v.screen_on is False
+    r.pass_(5)
+    r.reg.keyboard.on_key(r.v, "space")
+    assert r.v.screen_on is True
+    for _ in range(3):                                        # wake_for 0 (default): no timer turns it off again
+        r.pass_(3600)
+    assert r.v.screen_on is True
 
 
 def test_unrequested_key_and_off_are_ignored_and_counted(clock):
@@ -608,3 +621,24 @@ def test_group_ack_confirm_acks_only_members_still_open(clock):
     n = len(r.audit)
     r.key("enter")
     assert len(r.audit) == n  # nothing to acknowledge: no audit entry
+
+
+
+def test_help_lists_every_key_that_works():
+    """? lists every key of the table that acts in this context: nothing a person can press is missing."""
+    for mode in ("navigate", "operate"):
+        text = " ".join(k for k, _ in K.key_help(mode, chooser=True))
+        for k in ("Left", "Right", "<", ">", "p", "n", "1-9", "Tab", "Shift-Tab", "Up", "Down", "PgUp", "PgDn",
+                  "Home", "End", "Enter", "Space", "F5", "?", "F1", "Esc", "q", "d", "b"):
+            assert k in text.split(), (mode, k)
+        radar = " ".join(k for k, _ in K.gfx_key_help(mode))
+        for k in ("Enter", "+", "-", "=", "0", "s", "Esc", "<", ">", "1-9", "Space", "F5", "b"):
+            assert k in radar.split(), (mode, k)
+        cams = " ".join(k for k, _ in K.gfx_key_help(mode, radar=False))
+        assert "0" not in cams.split() and "b" in cams.split() and "F5" in cams.split()
+    assert "m" in " ".join(k for k, _ in K.key_help("operate")).split()
+
+
+def test_wake_keeps_the_screen_on_by_default():
+    from ttywall.config import KeyboardConfig
+    assert KeyboardConfig().wake and KeyboardConfig().wake_for == 0.0

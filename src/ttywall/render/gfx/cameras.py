@@ -70,6 +70,7 @@ class CameraScene:
         self.alert = (0, 0, False, 0)
         self.flash = False
         self._hints: tuple = ((), "", "")
+        self._help: tuple | None = None          # key help drawn over the tiles while ? is open (set_help)
         self._tiles: list[tuple | None] = [None] * len(self.cameras)
         self._canvas = Image.new("RGB", self.size, (0, 0, 0))
         self._sig: tuple | None = None
@@ -98,6 +99,9 @@ class CameraScene:
     def set_hints(self, items=(), note: str = "", message: str = "") -> None:
         self._hints = (tuple(items), str(note), str(message))
 
+    def set_help(self, rows=None) -> None:
+        self._help = tuple(rows) if rows else None
+
     def palette(self) -> bytes:                    # never sent (true colour); the Scene protocol asks for one
         return bytes(768)
 
@@ -119,7 +123,7 @@ class CameraScene:
                                          sharpen=self.sharpen, caption=self.captions, tz=self.tz))
         clock = int(t)
         sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
-               self.title)
+               self.title, self._help)
         if sig == self._sig and self._out is not None:
             return self._out
         relayout = self._sig is None or self._sig[0] != has_hints
@@ -131,7 +135,7 @@ class CameraScene:
                                      caption=self.captions, tz=self.tz)
                     for i, (r, st) in enumerate(zip(self.rects, self.states))]
             sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
-                   self.title)
+                   self.title, self._help)
         for i, (rect, st) in enumerate(zip(self.rects, self.states)):
             if self._tiles[i] != keys[i]:
                 img = camview.tile(st, self.cameras[i][2], rect[2], rect[3], now=t, fit=self.fit, sharpen=self.sharpen,
@@ -141,7 +145,30 @@ class CameraScene:
         self._draw_chrome(t, has_hints)
         self._sig = sig
         self._out = self._canvas.copy()
+        if self._help:
+            self._draw_help(self._out)                  # on the copy: the canvas keeps the tiles under it
         return self._out
+
+    def _draw_help(self, out: Image.Image) -> None:
+        """The key list as a framed box in the middle of the picture (a picture has no text layer)."""
+        w, h = self.size
+        f = font(max(14, min(22, h // 40)), False)
+        fb = font(f.size, True)
+        rows = self._help or ()
+        kw = max([f.getlength(k) for k, _ in rows] + [0]) + f.size * 2
+        tw = max([f.getlength(x) for _, x in rows] + [0])
+        lh = f.size + 8
+        bw, bh = min(w - 16, round(kw + tw) + 48), min(h - 16, lh * (len(rows) + 2) + 16)
+        x0, y0 = (w - bw) // 2, (h - bh) // 2
+        d = ImageDraw.Draw(out)
+        d.rectangle([x0, y0, x0 + bw - 1, y0 + bh - 1], fill=(0, 0, 0), outline=(120, 140, 120), width=2)
+        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=AMBER)
+        for i, (k, x) in enumerate(rows):
+            y = y0 + 12 + lh * (i + 2)
+            if y + lh > y0 + bh:
+                break
+            d.text((x0 + 24, y), k, font=fb if not x else f, fill=AMBER)
+            d.text((x0 + 24 + kw, y), x, font=f, fill=(200, 215, 200))
 
     def _draw_chrome(self, t: float, has_hints: bool) -> None:
         w, h = self.size

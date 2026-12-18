@@ -6,21 +6,21 @@
 ║WARN  nas     fan 2 slow         0s  2100 rpm, expected 3000                                                                                                  ║
 ║                                                                                                                                                              ║
 ║                               ┌─ HELP ───────────────────────────────────────────────────────────────────────────────────────┐                               ║
-║                               │ Left Right  p n       previous / next page                                                   │                               ║
-║                               │ 1-9 0                 jump to page 1-10                                                      │                               ║
+║                               │ Left Right  < >  p n  previous / next page                                                   │                               ║
+║                               │ 1-9                   jump to page 1-9                                                       │                               ║
 ║                               │ d                     choose a dashboard                                                     │                               ║
 ║                               │ Tab  Shift-Tab        focus next / previous box                                              │                               ║
 ║                               │ Up Down  PgUp PgDn    select row, scroll                                                     │                               ║
 ║                               │ Home End              first / last row                                                       │                               ║
 ║                               │ Enter                 details of the row or box                                              │                               ║
 ║                               │ Space                 pause / resume rotation                                                │                               ║
+║                               │ b                     screen off (any key turns it back on)                                  │                               ║
 ║                               │ F5                    repaint this display                                                   │                               ║
 ║                               │ ?  F1                 this help                                                              │                               ║
 ║                               │ Esc  q                close, clear selection, clear focus                                    │                               ║
 ║                               │ a                     acknowledge the selected problem                                       │                               ║
 ║                               │ A                     acknowledge all (asks first)                                           │                               ║
 ║                               │ m                     mute / unmute                                                          │                               ║
-║                               │ b                     screen off                                                             │                               ║
 ║                               │                                                                                              │                               ║
 ║                               │ Custom keys                                                                                  │                               ║
 ║                               │ h                     go to p3                                                               │                               ║

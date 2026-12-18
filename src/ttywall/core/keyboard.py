@@ -63,7 +63,7 @@ _TABLE: dict[str, dict[str, str]] = {
 }
 
 # the least mode an action needs; actions not listed need ``navigate``
-_NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "screen_off": OPERATE, "yes": OPERATE}
+_NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE}  # b (screen off): navigate, any key wakes
 
 
 def needs(action: str) -> str:
@@ -308,8 +308,20 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     return out
 
 
-def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = ()) -> list[tuple[str, str]]:
-    """(keys, what it does) for the help drawn in a radar picture."""
+_WAKE_ROW = ("b", "screen off (any key turns it back on)")
+
+
+def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True) -> list[tuple[str, str]]:
+    """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page."""
+    if not radar:
+        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
+                ("?  F1  Esc", "this help / close")]
+        if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+            rows.append(("m", "mute / unmute"))
+        if custom:
+            rows += [("Custom keys", "")] + list(custom)
+        return rows
     rows = [("Enter", "take radar control (the arrows then act on the radar; Left Right change the page until then)"),
             ("+  -  =", "zoom in / out (= is +), also outside control"),
             ("Up Down", "select a flight in the list (radar control)"),
@@ -319,9 +331,9 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = ()) -> list[tupl
             ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
-            ("F5", "repaint this display"), ("?  Esc", "this help / close")]
+            _WAKE_ROW, ("F5", "repaint this display"), ("?  F1  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
-        rows.append(("m  b", "mute / screen off"))
+        rows.append(("m", "mute / unmute"))
     if custom:
         rows += [("Custom keys", "")] + list(custom)
     return rows
@@ -331,8 +343,8 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
     """(keys, what it does) for the help overlay: only what this display's mode allows."""
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]
     rows = [
-        ("Left Right  p n", "previous / next page"),
-        ("1-9 0", "jump to page 1-10"),
+        ("Left Right  < >  p n", "previous / next page"),
+        ("1-9", "jump to page 1-9"),
     ]
     if chooser:
         rows.append(("d", "choose a dashboard"))
@@ -342,13 +354,14 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
         ("Home End", "first / last row"),
         ("Enter", "details of the row or box"),
         ("Space", "pause / resume rotation"),
+        _WAKE_ROW,
         ("F5", "repaint this display"),
         ("?  F1", "this help"),
         ("Esc  q", "close, clear selection, clear focus"),
     ]
     if op:
         rows += [("a", "acknowledge the selected problem"), ("A", "acknowledge all (asks first)"),
-                 ("m", "mute / unmute"), ("b", "screen off")]
+                 ("m", "mute / unmute")]
     if custom:
         rows += [("Custom keys", "")] + list(custom)
     return rows

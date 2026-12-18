@@ -15,7 +15,7 @@ def test_defaults_and_parsing():
                       "pages": {"p": {"boxes": []}},
                       "dashboards": {"x": {"pages": ["p"]}, "y": {"pages": ["p"]}}})
     a, b = c.displays["a"].keyboard, c.displays["b"].keyboard
-    assert (a.mode, a.hints, a.idle, a.hold, a.wake, a.wake_for, a.dashboards) == ("navigate", "auto", 60, 300, True, 600, ())
+    assert (a.mode, a.hints, a.idle, a.hold, a.wake, a.wake_for, a.dashboards) == ("navigate", "auto", 60, 300, True, 0, ())
     assert (b.mode, b.hints, b.idle, b.hold, b.wake, b.wake_for, b.dashboards) == ("operate", "always", 120, 600, False, 0, ("x", "y"))
 
 
