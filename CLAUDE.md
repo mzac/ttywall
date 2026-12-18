@@ -68,7 +68,7 @@ real cluster is still open everywhere):
 - Message board (#130, docs/messages.md, INTERFACES 20): `core/messages.py` (`MessageBoard` in `Store.messages`, saved in the runtime state; text/title/severity/ttl|until/target all|display|dashboard/flash, limits, rate limit per origin), controller `post_message`, `web/api_messages.py` (`/api/v1/messages`, Messages page), MQTT text entities + Clear button, banner under the header (`render/messages.py`, `HeaderInfo.banner`/`messages`, `ViewerRegistry._messages`; radar/camera scenes `set_banner`), core `messages` widget, `displays.<id>.messages` banner|widget-only|off, dismiss with `x`/Esc (local to the display; `x` is now a built-in key) or a page change by key. Not run on real hardware.
 - Timers (#105): `core/timers.py` (engine: countdowns with daily/weekly repeat, timers, stopwatches, quick timers; END times kept in the runtime state), source `timer` (`plugins/timer.py`, widgets `big`/`list`/`tile`, optional finished/last-minutes items), Home Assistant `timer.*` and timestamps as read-only rows (`from:`), MQTT entities per timer + quick timer + finished event, `controller.timer_command`/`quick_timer`, `/api/v1/timers` + Timers page, keys `s`/`p`/`c`/`+` in a timer box's details (operate); docs/plugins/timer.md, INTERFACES 21.
 
-Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry, `SECURITY.md`), S3 plugins, M0
+Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry), S3 plugins, M0
 (device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 

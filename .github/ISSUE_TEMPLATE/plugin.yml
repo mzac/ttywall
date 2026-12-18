@@ -1,0 +1,20 @@
+name: New source plugin
+description: Ask for a status source ttywall should read
+labels: [enhancement, plugins]
+body:
+  - type: input
+    id: system
+    attributes:
+      label: System or service
+      description: e.g. Proxmox, TrueNAS, Uptime Kuma
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: How can it be read?
+      description: API, its documentation, what account it needs. ttywall only ever reads.
+  - type: textarea
+    id: show
+    attributes:
+      label: What should the wall show, and what counts as a problem?

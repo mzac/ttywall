@@ -288,6 +288,12 @@ Steps and a ready-to-paste prompt: [docs/ai-agents.md](docs/ai-agents.md).
 
 [Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Display devices](docs/display-device.md) · [Pages with an AI agent](docs/ai-agents.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
+## Contributing
+
+Bug reports, plugin ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Questions go to
+[Discussions](https://github.com/mzac/ttywall/discussions); security problems to [SECURITY.md](SECURITY.md), never to a
+public issue.
+
 ## License
 
 [MIT](LICENSE)

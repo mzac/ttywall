@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave real host names, IP addresses, tokens and screenshots of your network out, or replace them with
+        `example.com` / `192.0.2.x`. Security problems go to the Security tab, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: ttywall version
+      description: About page, or /api/v1/system/info
+    validations:
+      required: true
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: How the server runs
+      options: [Home Assistant app, Docker / Compose, Kubernetes / Helm, From source]
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: Display device
+      description: e.g. Raspberry Pi 4, Debian 13, text or graphics mode, client version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant server or client log lines (scrub them first)
+      render: text

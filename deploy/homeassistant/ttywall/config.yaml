@@ -1,5 +1,5 @@
 name: ttywall
-version: "0.2.0"
+version: "1.0.0"
 slug: ttywall
 description: Text-mode status wall for your home lab, shown on a console by a Raspberry Pi or any Linux box
 url: https://github.com/mzac/ttywall

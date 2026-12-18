@@ -6,6 +6,10 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-18
+
+The first public release: the repository, the multi-arch image and the Home Assistant app.
+
 ### Added
 - Message board (#130, docs/messages.md): short messages with title, severity, lifetime (`ttl` or `until`), target (all, a display,
   a dashboard) and optional flashing, posted from the web interface (Messages page), `/api/v1/messages` or MQTT (text entity on the
@@ -205,5 +209,6 @@ hardware or real sources.
 
 - The SSH framed display mode (protocol v1). The SSH pty viewer stays as an option and is off by default.
 
-[Unreleased]: https://github.com/mzac/ttywall/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mzac/ttywall/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/mzac/ttywall/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/mzac/ttywall/releases/tag/v0.2.0

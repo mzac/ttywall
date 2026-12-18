@@ -2,8 +2,8 @@ apiVersion: v2
 name: ttywall
 description: Text-mode wall/desk status dashboard for home labs, shown on a console by a display device
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 1.0.0
+appVersion: "1.0.0"
 kubeVersion: ">=1.27.0-0"
 keywords: [dashboard, terminal, status, homelab]
 license: MIT

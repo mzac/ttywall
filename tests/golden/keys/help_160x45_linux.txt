@@ -28,7 +28,7 @@
 ║                               │ dashboard     main                                                                           │                               ║
 ║                               │ page          1 of 3                                                                         │                               ║
 ║                               │ client        ttywall-tty/0.2.0                                                              │                               ║
-║                               │ server        ttywall 0.2.0                                                                  │                               ║
+║                               │ server        ttywall 1.0.0                                                                  │                               ║
 ║                               │                                                                                              │                               ║
 ║                               │                                                                                              │                               ║
 ║                               │                                                                                              │                               ║
