@@ -137,7 +137,7 @@ def test_stock_font_profile_only_uses_glyphs_the_console_has():
         assert not bad, (state, bad)
 
 
-CUSTOM = {"k": "p2", "h": {"page": "p3"}, "x": {"screen": "toggle"}, "f6": {"identify": True}}
+CUSTOM = {"k": "p2", "h": {"page": "p3"}, "j": {"screen": "toggle"}, "f6": {"identify": True}}
 
 
 @pytest.mark.parametrize("prof", sorted(PROFILES))

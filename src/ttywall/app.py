@@ -113,6 +113,7 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
         applied.append("pages")
     store.pages = new.pages
     store.timezone = new.timezone or "UTC"
+    store.messages.timezone = store.timezone
     if new.problems != old.problems:
         store.policy = new.problems
         if new.problems.flashing != old.problems.flashing:
@@ -256,6 +257,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         else Store(path=config.state_file, policy=config.problems)
     store.pages = config.pages
     store.timezone = config.timezone or "UTC"
+    store.messages.timezone = store.timezone
     metrics = Metrics()
     registry = ViewerRegistry(store, config, metrics)
     controller = StoreController(store, registry)

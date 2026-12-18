@@ -266,6 +266,8 @@ class RadarScene:
         self._hint_img: tuple | None = None                  # (key, image, x, y) of the drawn strip
         self._help: tuple | None = None                      # key help rows drawn over the picture (set_help)
         self._help_img: tuple | None = None
+        self._banner: tuple = ()                             # the message banner (set_banner), docs/messages.md
+        self._banner_img: tuple | None = None
         self.view_range: float | None = None                 # the display's view (set_view): range, centre, sweep
         self.view_de = self.view_dn = 0.0
         self.view_sweep: bool | None = None
@@ -291,6 +293,11 @@ class RadarScene:
         rank)`` in display order, the state ``note`` (PAUSED, HOLD m:ss) and the answer to the last key. Drawn at the
         bottom right, outside the scope circle."""
         self._hints = (tuple(items), str(note), str(message))
+
+    def set_banner(self, banner: tuple = ()) -> None:
+        """The message board's banner of this display: ``(severity, title, text, flash, more, id)`` or ``()``. Drawn
+        across the top of the picture, over the scope's rim like the alert border."""
+        self._banner = tuple(banner) if banner else ()
 
     def set_help(self, rows=None) -> None:
         """Key help rows ``(keys, what)`` to draw over the picture, or None."""
@@ -917,7 +924,8 @@ class RadarScene:
         crit, warn = self.alert[:2]
         phase = (int(t) % 2 if self.flash else 1) if (crit or warn) else 0
         key = (self._static_key, self._gen, self.sel, tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.no_data_since,
-               self.alert, phase, self._hints, int(t) // 60, self._help)
+               self.alert, phase, self._hints, int(t) // 60, self._help,
+               self._banner[:5], (int(t) % 2 if self._banner and self._banner[3] else 0))
         if self._steady is not None and self._steady[0] == key:
             return self._steady[1]
         self._layout(t, shown)
@@ -945,6 +953,7 @@ class RadarScene:
             out.paste(hud, (self.m, self.m))
         self._paste_help(out)
         self._paste_hints(out)
+        self._paste_banner(out, t)
         crit, warn = self.alert[:2]
         if crit or warn:
             ph = int(t) % 2 if self.flash else 1             # two phases at 1 Hz, border cells only
@@ -1011,6 +1020,36 @@ class RadarScene:
         _, im, x, y = self._hint_img
         if im is not None:
             out.paste(im, (x, y))
+
+    def _paste_banner(self, out: Image.Image, t: float) -> None:
+        """A message (docs/messages.md): title and text in one line across the top, framed in the severity colour; a
+        flashing one alternates a filled bar and a framed one (the page's own two phases)."""
+        if not self._banner:
+            return
+        sev, title, text, flash, more, *_ = self._banner
+        ph = int(t) % 2 if flash else 0
+        key = (self._banner[:5], ph, self.size)
+        if self._banner_img is None or self._banner_img[0] != key:
+            f = self.f_hdr
+            bh = f.size + 16
+            bw = self.w - 2 * self.m
+            im = Image.new("L", (bw, bh), 0)
+            d = ImageDraw.Draw(im)
+            base = {"crit": self.emc, "warn": AMBER}.get(sev)
+            line = (f"{title}  " if title else "") + text + (f"   +{more} more" if more else "")
+            while line and f.getlength(line) > bw - 24:
+                line = line[:-2] + "~" if not line.endswith("~") else line[:-2] + "~"
+            if ph:
+                d.rectangle((0, 0, bw - 1, bh - 1), fill=(base + 2) if base is not None else self.cv(170))
+                d.text((12, (bh - f.size) // 2 - 1), line, font=f, fill=0)
+            else:
+                d.rectangle((0, 0, bw - 1, bh - 1), outline=(base + 3) if base is not None else self.cv(190), width=3)
+                if base is not None:
+                    self._accent(im, (12, (bh - f.size) // 2 - 1), line, f, base)
+                else:
+                    d.text((12, (bh - f.size) // 2 - 1), line, font=f, fill=self.cv(200))
+            self._banner_img = (key, im.point(self.canon) if self.canon else im)
+        out.paste(self._banner_img[1], (self.m, self.m))
 
     def _paste_help(self, out: Image.Image) -> None:
         """The key list as a framed box over the scope's centre (a picture has no text layer to open)."""

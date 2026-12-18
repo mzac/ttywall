@@ -65,7 +65,7 @@ def test_unbound_names_and_stale_pages_do_nothing(clock):
 
 
 def test_screen_rotate_identify_actions(clock):
-    r = rig(clock, {"keys": {"x": {"screen": "toggle"}, "z": {"rotate": "toggle"}, "i": {"identify": True}}})
+    r = rig(clock, {"keys": {"j": {"screen": "toggle"}, "z": {"rotate": "toggle"}, "i": {"identify": True}}})
     assert r.v.screen_on and r.v.rotating
     r.key("z")
     assert not r.v.rotating
@@ -73,9 +73,9 @@ def test_screen_rotate_identify_actions(clock):
     assert r.v.rotating
     r.key("i")
     assert any("identify" in c for c in r.control)
-    r.key("x")
+    r.key("j")
     assert not r.v.screen_on
-    r.key("x")  # a key on a dark screen wakes it
+    r.key("j")  # a key on a dark screen wakes it
     assert r.v.screen_on
 
 

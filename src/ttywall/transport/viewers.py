@@ -101,6 +101,8 @@ class Viewer:
     last_key: tuple | None = None  # what the last diffed grid was rendered from (render skip)
     last_version: int = -1  # the store version of that render
     cam_override: Any = None  # CamOverride: a camera command is showing one camera on every page (docs/plugins/camera.md)
+    msg_banner: tuple = ()  # the message banner shown now (core.messages.banner_for), () when none (#130)
+    msg_dismissed: set = field(default_factory=set)  # ids of messages put away on this display (memory only)
     cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
     cam_tiles: int = 0  # ... of which the grid shows
     gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
@@ -658,6 +660,7 @@ class ViewerRegistry:
         # 1 Hz = the phase changes every second; 0.5 Hz = every two seconds (17.6, never above 1 Hz)
         phase = (int(now) if self.store.policy.flash_rate >= 1 else int(now) // 2) % 2
         self._rotate_due(now)
+        self.store.messages.prune()
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
             ov = v.cam_override
@@ -684,6 +687,7 @@ class ViewerRegistry:
                 if theme.key != v.theme_key:
                     self._retheme(v, theme)
                 self.sync_font(v)
+                msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 info = HeaderInfo(
@@ -700,7 +704,7 @@ class ViewerRegistry:
                     identify=now < v.identify_until,
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
-                    hints=hints, message=kmsg, hold=khold,
+                    hints=hints, message=kmsg, hold=khold, banner=banner, messages=msgs,
                 )
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
@@ -752,6 +756,41 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    # ---- message board (#130, docs/messages.md) ---------------------------------------------------------------
+
+    def _messages(self, v: Viewer, now: float, no_flash: bool) -> tuple[tuple, tuple]:
+        """(every active message for this display, the banner it shows now). ``displays.<id>.messages``: ``banner``
+        (default), ``widget-only`` (the widget lists them, no banner) or ``off`` (nothing)."""
+        from ttywall.core.messages import banner_for
+
+        c = self.config.displays.get(v.display_id)
+        mode = c.messages if c else "banner"
+        v.msg_banner = ()
+        if mode == "off":
+            return (), ()
+        board = self.store.messages
+        dash = self.dashboard_for(v.display_id)
+        msgs = tuple(m for m in board.active(now) if m.matches(v.display_id, dash.id if dash else None))
+        if v.msg_dismissed:
+            v.msg_dismissed &= {m.id for m in msgs}
+        if mode != "banner":
+            return msgs, ()
+        live = [m for m in msgs if m.id not in v.msg_dismissed]
+        flash_ok = not no_flash and self.store.flashing_enabled and not self.store.is_muted
+        v.msg_banner = banner_for(live, now, flash_ok=flash_ok)
+        return msgs, v.msg_banner
+
+    def dismiss_message(self, v: Viewer, mid: str) -> None:
+        v.msg_dismissed.add(mid)
+        v.last_grid = None
+        self._wake.set()
+
+    def dismiss_messages(self, v: Viewer) -> None:
+        """Put away every banner message of this display (going to another page by key)."""
+        if v.msg_banner or self.store.messages.active(self.clock()):
+            v.msg_dismissed |= {m.id for m in self.store.messages.active(self.clock())}
+            self._wake.set()
 
     # ---- graphics pages (D26) ---------------------------------------------------------------------------------
 
@@ -1078,11 +1117,13 @@ class ViewerRegistry:
         flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
+        banner = v.msg_banner
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
+            scene.set_banner(banner)
             scene.set_view(sel, full)
             scene.feed(states)
 
@@ -1108,8 +1149,11 @@ class ViewerRegistry:
         gv = self.keyboard.gfx_view(v, now) if v.keys is not None else GfxView()
         fed_before = v.gfx_fed
 
+        banner = v.msg_banner
+
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
+            scene.set_banner(banner)
             if getattr(scene, "map_mode", "none") != "none":
                 scene.set_home(home_of(src))
             if hasattr(scene, "set_hints"):  # a hint change is a picture change: the pump draws every tick

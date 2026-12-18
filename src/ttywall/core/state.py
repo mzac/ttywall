@@ -228,6 +228,10 @@ class Store:
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
         self._event = asyncio.Event()
+        from ttywall.core.messages import MessageBoard
+
+        # the message board (#130): kept in the runtime state; a change saves and wakes the render loop
+        self.messages = MessageBoard(clock=clock, on_change=self._messages_changed)
         if self.path or self._runtime is not None:
             self._load()
 
@@ -239,6 +243,10 @@ class Store:
     def policy(self, value: ProblemsPolicy) -> None:
         self._policy = value
         self._problems_cache = None
+
+    def _messages_changed(self) -> None:
+        self._dirty_save()
+        self._bump()
 
     # ---- change notification -------------------------------------------------
 
@@ -782,6 +790,7 @@ class Store:
             ),
             "displays": self._display,
             "provenance": self._prov,
+            "messages": self.messages.to_doc(),
         }
         if self._runtime is not None:
             self._runtime.runtime_write(data)
@@ -814,6 +823,7 @@ class Store:
                     k: v for k, v in d.items()
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode")
                 }
+            self.messages.load(data.get("messages"))
             for did, props in (data.get("provenance") or {}).items():
                 self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}
                                         for k, v in props.items()}

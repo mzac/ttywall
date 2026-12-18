@@ -44,7 +44,7 @@ _TABLE: dict[str, dict[str, str]] = {
         "d": "chooser", "tab": "focus_next", "btab": "focus_prev",
         "up": "sel_up", "down": "sel_down", "pgup": "sel_pgup", "pgdn": "sel_pgdn", "home": "sel_home",
         "end": "sel_end", "enter": "details", "space": "pause", **_REPAINT, **_HELP, **_CLOSE,
-        "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off",
+        "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off", "x": "msg_dismiss",
     },
     # tried before PAGE on a graphics radar page IN radar control (Enter takes it, Esc steps back); digits 1-9 stay
     # page jumps, 0 recentres. Up/Down select a flight, Left/Right and Shift+arrows pan; PgUp/PgDn pan up/down too
@@ -77,13 +77,16 @@ def allowed(mode: str, action: str) -> bool:
 
 
 def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
-            cam: str | None = None) -> str | None:
+            cam: str | None = None, banner: bool = False) -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
     follow only in radar ``control`` (Enter), so the arrows change the page until then. ``cam``: the page is a camera
     picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) | "override" (a
     camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
-    something to step back from; an override ends with Esc alone)."""
+    something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
+    dismisses it first (``x`` always does; docs/messages.md)."""
+    if banner and context == PAGE and key == "esc":
+        return "msg_dismiss"
     if cam and context == PAGE and key in _TABLE[CAM]:
         if cam == "override":
             if key == "esc":
@@ -127,6 +130,7 @@ ACTION_LABELS = {
     "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
+    "msg_dismiss": "dismiss message",
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
     f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))
@@ -355,7 +359,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
                 ("Esc", "camera pages: back to the grid (also ends a camera shown by a command)"),
                 ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
-                ("?  F1  Esc", "this help / close")]
+                ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
         if custom:
@@ -370,7 +374,8 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
-            _WAKE_ROW, ("F5", "repaint this display"), ("?  F1  Esc", "this help / close")]
+            _WAKE_ROW, ("F5", "repaint this display"), ("x", "dismiss the message banner"),
+            ("?  F1  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         rows.append(("m", "mute / unmute"))
     if custom:
@@ -397,6 +402,7 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
         ("F5", "repaint this display"),
         ("?  F1", "this help"),
         ("Esc  q", "close, clear selection, clear focus"),
+        ("x", "dismiss the message banner (Esc does too while one is shown; changing the page also does)"),
     ]
     if op:
         rows += [("a", "acknowledge the selected problem"), ("A", "acknowledge all (asks first)"),

@@ -234,10 +234,31 @@ def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: i
         _draw_notice(inner, ["value: render error"], W.C_RED)
 
 
+def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> None:
+    """The core ``messages`` widget (#130, render/messages.py): the messages this display gets, newest first."""
+    from ttywall.render import messages as M
+
+    msgs = list(getattr(info, "messages", ()) or ())
+    try:
+        limit = max(1, min(50, int(box.options.get("limit", 20))))
+    except (TypeError, ValueError):
+        limit = 20
+    sev = max((("info", "warn", "crit").index(m.severity) for m in msgs), default=-1)
+    fg = (W.C_DIM, W.C_CYAN, W.C_AMBER, W.C_RED)[sev + 1]
+    inner = canvas.box("single", box.title or "MESSAGES", str(len(msgs)) if msgs else "none", fg, W.C_BLACK, False,
+                       title_bold=True)
+    try:
+        M.draw_widget(inner, msgs, getattr(info, "timezone", "UTC"), getattr(info, "time_format", "24h"), limit)
+    except Exception:
+        log.exception("messages widget failed")
+        inner.fill()
+        _draw_notice(inner, ["messages: render error"], W.C_RED)
+
+
 def _draw_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
-    env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None,
+    env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None, info: Any = None,
 ) -> None:
     now = store.clock()
     marks = marks if marks is not None else []
@@ -263,6 +284,10 @@ def _draw_box(
 
     if box.widget == "value":
         _draw_value_box(store, canvas, box, phase, index, marks, scroll, now)
+        return
+
+    if box.widget == "messages":
+        _draw_messages_box(store, canvas, box, info)
         return
 
     plugin_id, _, wname = box.widget.partition(".")
@@ -419,6 +444,13 @@ def render_page(
     area = root.sub(0, 1, cols, max(0, rows - 2))
     if area.h <= 0:
         return grid
+    if header_info.banner and not header_info.identify:  # message board (#130): a banner under the header
+        from ttywall.render import messages as M
+
+        bh = M.banner_height(header_info.banner, cols, area.h)
+        if bh:
+            M.draw_banner(area.sub(0, 0, cols, bh), header_info.banner, phase)
+            area = area.sub(0, bh, cols, area.h - bh)
     if header_info.identify:
         draw_big_text(area, header_info.display_id)
         return grid
@@ -470,7 +502,7 @@ def render_page(
         try:
             idx = next((i for i, pb in enumerate(page.boxes) if pb is b), len(page.boxes))
             _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll, env,
-                      pixels is not None, grid.pixel_marks)
+                      pixels is not None, grid.pixel_marks, header_info)
         except Exception:
             log.exception("box %s failed", b.widget)
     return grid

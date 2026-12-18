@@ -64,7 +64,7 @@
 ║                                                                                                                                                                                                                                              ║
 ║                                                                                                                                                                                                                                              ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
- ALERT  display d1 (240x67)   connected 00:00:00   screen on   HOLD 5:00   flash on            </> page  ^v select  Tab box  Enter details  a ack  m mute  Space pause  1-9 page  d dashboard  h p3  k p2  x screen toggle  F6 identify  ? help 
+ ALERT  display d1 (240x67)   connected 00:00:00   screen on   HOLD 5:00   flash on            </> page  ^v select  Tab box  Enter details  a ack  m mute  Space pause  1-9 page  d dashboard  h p3  j screen toggle  k p2  F6 identify  ? help 
 --- style
 aaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccccccc
 deeeeeeeeeeeefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffddddddddfd
@@ -132,7 +132,7 @@ fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
 fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf
 dffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
-cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbkkkbbbbbkkkkbbbbbbbkkkkkbbbbkkkkkkkbbbbbbbbkkkbbbbkkkbbbbbkkkkkkkbbbbbbkkkkkbbbbbkkkbbbbbbbbbbkkkbbbkkkbbbkkkbbbbbbbbbbbbbbkkkkbbbbbbbbbkkkbbbbbb
+cccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbkkkbbbbbkkkkbbbbbbbkkkkkbbbbkkkkkkkbbbbbbbbkkkbbbbkkkbbbbbkkkkkkkbbbbbbkkkkkbbbbbkkkbbbbbbbbbbkkkbbbkkkbbbbbbbbbbbbbbkkkbbbkkkkbbbbbbbbbkkkbbbbbb
 --- legend (fg,bg,bold)
 a = 7,0,1
 b = 7,0,0

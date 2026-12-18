@@ -103,6 +103,7 @@ class CameraScene:
         self.alert = (0, 0, False, 0)
         self.flash = False
         self._hints: tuple = ((), "", "")
+        self._banner: tuple = ()                 # the message banner (set_banner), docs/messages.md
         self._help: tuple | None = None          # key help drawn over the tiles while ? is open (set_help)
         self.sel: int | None = None              # highlighted camera (index into ``cameras``)
         self.full = False                        # ``sel`` shown on the whole picture area
@@ -150,6 +151,10 @@ class CameraScene:
     def set_hints(self, items=(), note: str = "", message: str = "") -> None:
         self._hints = (tuple(items), str(note), str(message))
 
+    def set_banner(self, banner: tuple = ()) -> None:
+        """``(severity, title, text, flash, more, id)`` or ``()``: drawn as a bar under the header, over the tiles."""
+        self._banner = tuple(banner) if banner else ()
+
     def set_help(self, rows=None) -> None:
         self._help = tuple(rows) if rows else None
 
@@ -187,7 +192,7 @@ class CameraScene:
         clock = int(t)
         sel = self.sel if not self.full else None
         sig = (layout_key, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
-               self.title, self._help, sel)
+               self.title, self._help, sel, self._banner[:5], self._banner_phase(t))
         if sig == self._sig and self._out is not None:
             return self._out
         for ci, rect, key in zip(self._shown, self.rects, keys):
@@ -202,9 +207,33 @@ class CameraScene:
         self._out = self._canvas.copy()
         if sel is not None and sel in self._shown:
             self._draw_highlight(t, sel, self.rects[self._shown.index(sel)])   # on the copy: the canvas stays clean
+        if self._banner:
+            self._draw_banner(self._out, t)
         if self._help:
             self._draw_help(self._out)                  # on the copy: the canvas keeps the tiles under it
         return self._out
+
+    def _banner_phase(self, t: float) -> int:
+        return int(t) % 2 if self._banner and self._banner[3] else 0
+
+    def _draw_banner(self, out: Image.Image, t: float) -> None:
+        sev, title, text, _flash, more, *_ = self._banner
+        w, _h = self.size
+        f = font(max(16, min(30, _h // 28)), True)
+        bh = f.size + 14
+        col = {"crit": RED, "warn": AMBER}.get(sev, (90, 140, 220))
+        line = (f"{title}  " if title else "") + text + (f"   +{more} more" if more else "")
+        room = w - 2 * BORDER - 24
+        while line and f.getlength(line) > room:
+            line = line[:-2] + "~"
+        d = ImageDraw.Draw(out)
+        x0, y0 = BORDER, HEADER_H + BORDER
+        if self._banner_phase(t):
+            d.rectangle([x0, y0, w - BORDER - 1, y0 + bh - 1], fill=(0, 0, 0), outline=col, width=3)
+            d.text((x0 + 12, y0 + 7), line, font=f, fill=col)
+        else:
+            d.rectangle([x0, y0, w - BORDER - 1, y0 + bh - 1], fill=col)
+            d.text((x0 + 12, y0 + 7), line, font=f, fill=(0, 0, 0) if sev != "info" else (255, 255, 255))
 
     def _draw_highlight(self, t: float, ci: int, rect: tuple[int, int, int, int]) -> None:
         """A frame on the chosen tile: amber (as the radar's selection) with a dark line inside it, so it shows on

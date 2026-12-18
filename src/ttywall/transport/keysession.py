@@ -366,7 +366,7 @@ class Keyboard:
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam)
+            action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner))
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -414,7 +414,14 @@ class Keyboard:
     def _fit_pages(self, v: "Viewer") -> list[str]:
         return [n for n in self.reg.pages_for(v.display_id) if dash.page_fits(self.reg.config, n, v.cols, v.rows)]
 
+    def _do_msg_dismiss(self, v, ks, now, a) -> None:
+        """``x`` (or Esc while a banner is shown): the banner message on screen is dismissed on this display only."""
+        if v.msg_banner:
+            self.reg.dismiss_message(v, v.msg_banner[5])
+            self._audit(v, "key x", "dismiss message")
+
     def _go(self, v: "Viewer", page: str) -> None:
+        self.reg.dismiss_messages(v)   # a banner is a local note: going to another page puts it away
         self.reg.command_by_keyboard(lambda c: c.set_page(v.display_id, page, by=self.origin(v)))
 
     def _do_page_prev(self, v, ks, now, action) -> None:

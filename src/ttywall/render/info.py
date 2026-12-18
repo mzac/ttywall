@@ -27,3 +27,7 @@ class HeaderInfo:
     message: str = ""  # the answer to an action; replaces the hints for a few seconds
     camera_tiles: bool = False  # web preview of a camera page: labelled placeholder tiles in the scene's layout, never a picture
     hold: str = ""  # "HOLD 4:12" or "PAUSED": rotation is held by the keyboard
+    # message board (#130): the banner this display shows now, ``core.messages.banner_for``: (severity, title, text,
+    # flash, more, id) or () when there is none. The viewer registry fills it; previews and the mirror leave it empty.
+    banner: tuple = ()
+    messages: tuple = ()  # every active message for this display (``core.messages.Message``), newest first: the ``messages`` widget

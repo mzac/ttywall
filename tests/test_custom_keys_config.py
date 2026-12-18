@@ -23,11 +23,11 @@ def data(dash_keys=None, disp_keys=None, **over):
 
 
 def test_valid_bindings_in_every_shape():
-    c = build_config(data({"k": "p2", "o": {"page": "p1"}, "w": {"dashboard": "alt"}, "x": {"screen": "toggle"},
+    c = build_config(data({"k": "p2", "o": {"page": "p1"}, "w": {"dashboard": "alt"}, "j": {"screen": "toggle"},
                            "z": {"rotate": "toggle"}, "i": {"identify": True}, "f6": "p1"}))
     keys = c.dashboards["main"].keys
     assert keys["k"] == K.KeyBinding("page", "p2") and keys["o"] == K.KeyBinding("page", "p1")
-    assert keys["w"] == K.KeyBinding("dashboard", "alt") and keys["x"] == K.KeyBinding("screen", "toggle")
+    assert keys["w"] == K.KeyBinding("dashboard", "alt") and keys["j"] == K.KeyBinding("screen", "toggle")
     assert keys["z"] == K.KeyBinding("rotate", "toggle") and keys["i"] == K.KeyBinding("identify")
     assert "f6" in keys
 

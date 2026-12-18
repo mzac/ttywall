@@ -196,6 +196,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "schedules": {"type": "boolean"},
                     # D26: graphics is an option, never the default
                     "mode": {"enum": ["text", "graphics"]},
+                    "messages": {"enum": ["banner", "widget-only", "off"]},  # #130: how the message board shows here
                     "fps": {"type": "integer", "minimum": 5, "maximum": 20},
                     "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
                     "keyboard": {
@@ -563,6 +564,7 @@ class DisplayConfig:
     mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
     fps: int = 15  # graphics: picture rate ceiling
     bandwidth: float = 500.0  # graphics: kB/s the display may use
+    messages: str = "banner"  # #130: banner | widget-only | off
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
 
 
@@ -700,6 +702,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             mode=d.get("mode", "text"),
             fps=int(d.get("fps", 15)),
             bandwidth=float(d.get("bandwidth", 500)),
+            messages=d.get("messages", "banner"),
             keyboard=parse_keyboard(did, d.get("keyboard") or {}),
         )
 
