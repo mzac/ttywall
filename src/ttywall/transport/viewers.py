@@ -696,9 +696,19 @@ class ViewerRegistry:
             if g["map"] == "tiles":
                 opts.update(map_tiles=g.get("map_tiles") or None, map_attribution=g.get("map_attribution") or None,
                             tile_cache=self._tile_cache_dir())
+            elif g["map"] == "detailed":
+                opts.update(map_detail=g.get("map_detail", "normal"), map_labels=bool(g.get("map_labels", True)),
+                            map_refresh_days=int(g.get("map_refresh_days", 30)),
+                            overpass_url=g.get("overpass_url") or None, map_file=g.get("map_file") or None,
+                            osm_cache=self._osm_cache_dir())
             elif g.get("map_attribution"):
                 opts["map_attribution"] = g["map_attribution"]
         return src, opts
+
+    def _osm_cache_dir(self) -> str | None:
+        """``<data dir>/cache/osm``: not in the database, so never in a backup."""
+        d = getattr(self.config, "data_dir", None)
+        return os.path.join(d, "cache", "osm") if d else None
 
     def _tile_cache_dir(self) -> str | None:
         """``<data dir>/cache/tiles``: not part of the database, so never in a backup (settings/backup.py)."""

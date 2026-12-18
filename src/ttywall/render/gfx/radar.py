@@ -35,6 +35,7 @@ from ttywall.render.cells import sanitize
 from ttywall.render.gfx.geo import Proj
 from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, render_tiles,
                                     render_vector)
+from ttywall.render.gfx.osmmap import area_for, render_detailed
 from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
 from ttywall.render.gfx.scene import font
 from ttywall.render.widgets import hint_key_text
@@ -173,6 +174,8 @@ class RadarScene:
                  data: str = "plain", icon: str = "plane", map: str = "none", map_style: str = "phosphor",
                  map_tiles: str | None = None, map_attribution: str | None = None, map_airports: bool = True,
                  map_brightness: float = 0.7, tile_cache: str | None = None, sweep: bool = True,
+                 map_detail: str = "normal", map_labels: bool = True, map_refresh_days: float = 30,
+                 overpass_url: str | None = None, map_file: str | None = None, osm_cache: str | None = None,
                  list_size: str = "small", keybar: bool = False) -> None:
         if w < 64 or h < 64:
             raise ValueError("picture too small")
@@ -213,7 +216,11 @@ class RadarScene:
         self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
         self.map_clamp = [min(v, RAMP - 1) for v in range(256)]
         # map (issue #153): ``map_style: color`` falls back to phosphor until the true-colour picture encoding exists
-        self.map_mode = map if map in ("vector", "tiles") else "none"
+        self.map_mode = map if map in ("vector", "tiles", "detailed") else "none"
+        self.osm_opts = dict(url=overpass_url, detail=map_detail if map_detail in ("low", "normal", "high") else "normal",
+                             file=map_file, cache_dir=osm_cache, refresh_days=map_refresh_days)
+        self.map_labels = bool(map_labels)
+        self._osm_on = False
         self.map_style = "phosphor"
         self.map_airports = bool(map_airports)
         self.map_brightness = max(0.0, min(1.0, float(map_brightness)))
@@ -495,6 +502,8 @@ class RadarScene:
             return sanitize(self.map_attribution)[:90]
         if self.map_mode == "tiles" and (self.map_tiles or DEFAULT_TILES) == DEFAULT_TILES:
             return OSM_ATTRIBUTION
+        if self.map_mode == "detailed" and self._osm_on:
+            return OSM_ATTRIBUTION
         return None
 
     def _map_layer(self):
@@ -504,6 +513,8 @@ class RadarScene:
         if self.map_mode == "none" or self._home is None or self.range_km <= 0:
             return None
         rk = round(self.range_km, 3)
+        if self.map_mode == "detailed":
+            return self._detailed_layer(rk)
         key = (self.map_mode, rk, self._home, self.map_brightness, self.map_airports,
                round(self.view_de, 3), round(self.view_dn, 3))
         cached = self._map_img is not None and self._map_img[0] == key
@@ -563,6 +574,36 @@ class RadarScene:
                 self._warn_once("map tiles could not be fetched; the scope has no map")
         if img is not have or not cached:
             self._map_gen += 1          # a new picture (e.g. a retry filled the gaps): the static layer is redrawn
+        self._map_img = (key, img)
+        return img
+
+    def _detailed_layer(self, rk: float):
+        """``map: detailed`` (osmmap.py): the local OpenStreetMap extract once it is built; the bundled vector map
+        while it is being downloaded or when that failed (one warning, no position)."""
+        area = area_for(self._home, **self.osm_opts)
+        ready = area.ready
+        self._osm_on = ready
+        if area.state == "failed":
+            self._warn_once("detailed map not available; using the vector map")
+        key = ("detailed", rk, self._home, self.map_brightness, self.map_airports, round(self.view_de, 3),
+               round(self.view_dn, 3), ready, self.map_labels)
+        if self._map_img is not None and self._map_img[0] == key:
+            return self._map_img[1]
+        proj = Proj(*self._home)
+        if self.view_de or self.view_dn:
+            proj = Proj(*proj.inv(self.view_de, self.view_dn))
+        img = None
+        try:
+            if ready:
+                img = render_detailed(area, self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
+                                      labels=self.map_labels, label_font=self.f_small, airports_on=self.map_airports,
+                                      k=self.k)
+            else:
+                img = render_vector(self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
+                                    airports_on=self.map_airports, label_font=self.f_small, k=self.k)
+        except Exception as e:      # noqa: BLE001
+            self._warn_once(f"detailed map failed ({type(e).__name__})")
+        self._map_gen += 1
         self._map_img = (key, img)
         return img
 

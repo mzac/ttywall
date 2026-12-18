@@ -389,7 +389,13 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "list_size": {"enum": ["small", "normal"]},  # the flight list on the right
                             # #153: a map under the scope. vector = bundled Natural Earth/OurAirports lines (no
                             # network); tiles = raster XYZ tiles (default OpenStreetMap; the tile server sees the area)
-                            "map": {"enum": ["none", "vector", "tiles"]},
+                            "map": {"enum": ["none", "vector", "tiles", "detailed"]},
+                            # detailed = a local OpenStreetMap extract (Overpass download or map_file), cached
+                            "map_detail": {"enum": ["low", "normal", "high"]},
+                            "map_labels": {"type": "boolean"},
+                            "map_refresh_days": {"type": "integer", "minimum": 1, "maximum": 365},
+                            "overpass_url": {"type": "string", "maxLength": 512, "pattern": r"^https?://"},
+                            "map_file": {"type": "string", "maxLength": 512},
                             "map_style": {"enum": ["phosphor", "color"]},
                             "map_tiles": {"type": "string", "maxLength": 512,
                                           "pattern": r"^https?://(?=.*\{z\})(?=.*\{x\})(?=.*\{y\})"},
