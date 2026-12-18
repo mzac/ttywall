@@ -375,7 +375,7 @@ frame, so frame time and bandwidth do not change.
 | `map_detail` | `normal` | `detailed` only: `low` (half the ranges at which each layer appears), `normal`, `high` (1.5 times; larger area downloaded, a bigger cache) |
 | `map_labels` | `true` | `detailed` only: place names (cities to 400 km, towns to 120 km, villages and suburbs to 40 km) |
 | `map_refresh_days` | `30` | `detailed` only: the extract is downloaded again in the background after this many days (the old one is drawn meanwhile) |
-| `overpass_url` | public Overpass instances (overpass-api.de, then the kumi.systems and private.coffee mirrors when it is busy) | `detailed` only: another Overpass API endpoint, e.g. your own |
+| `overpass_url` | public Overpass instances (overpass-api.de, then the openstreetmap.fr, kumi.systems and private.coffee instances when it is busy) | `detailed` only: another Overpass API endpoint, e.g. your own |
 | `map_file` | | `detailed` only: a file you made instead of the download: Overpass JSON or plain `.osm` XML (see below) |
 | `map_attribution` | | Text drawn at the lower left of the scope. Default for the OpenStreetMap URL: `© OpenStreetMap contributors`. Set it when you use another provider that requires one |
 

@@ -38,8 +38,8 @@ log = logging.getLogger("ttywall.osm")
 MAGIC = b"TTOSM2\n"
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
 # public instances tried in turn when the default is busy (502/503/429) or unreachable; an own overpass_url is used alone
-OVERPASS_MIRRORS = (DEFAULT_OVERPASS, "https://overpass.kumi.systems/api/interpreter",
-                    "https://overpass.private.coffee/api/interpreter")
+OVERPASS_MIRRORS = (DEFAULT_OVERPASS, "https://overpass.openstreetmap.fr/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter")
 MAX_AREA_KM = 400.0               # the area is never larger than this radius around the receiver
 TOLS = (6.0, 30.0, 150.0)         # Douglas-Peucker tolerance in metres per level of detail (0 = finest)
 CELLS = (5_000, 20_000, 50_000)   # spatial cell (m) per level of detail: blocks are decoded and drawn per cell
@@ -600,7 +600,7 @@ class OsmArea:
             self.failed_at = time.time()
             self.fails += 1
             self.state = "ready" if self.store is not None else "failed"
-            log.warning("detailed map could not be built (%s); %s; next try in %d min", type(e).__name__,
+            log.warning("detailed map could not be built (%s: %s); %s; next try in %d min", type(e).__name__, str(e)[:120],
                         "the old extract stays" if self.store is not None else "the vector map is used",
                         self.retry_wait() // 60)
 
