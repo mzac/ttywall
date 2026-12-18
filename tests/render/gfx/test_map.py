@@ -519,3 +519,15 @@ def test_a_tile_job_left_behind_is_cancelled(tmp_path, monkeypatch):
     first.done.wait(5.0)
     assert first.result is None                   # stopped after the tile it was fetching
     assert wait(sc)
+
+
+def test_tile_cache_memory_is_bounded(monkeypatch) -> None:
+    monkeypatch.setattr(gmap, "MEM_TILES", 5)
+    c = gmap.TileCache("http://tiles.example.net/{z}/{x}/{y}.png", None)
+    for x in range(12):
+        c._store(3, x, 0, b"t%d" % x, {})
+    assert len(c._mem) == 5
+    assert c._load(3, 11, 0) is not None and c._load(3, 0, 0) is None
+    c._load(3, 7, 0)                                   # touched: survives the next insert
+    c._store(3, 99, 0, b"n", {})
+    assert (3, 7, 0) in c._mem and (3, 8, 0) not in c._mem

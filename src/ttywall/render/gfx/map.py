@@ -142,6 +142,7 @@ def airports_near(proj: Proj, range_km: float):
 DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_ATTRIBUTION = "\u00a9 OpenStreetMap contributors"
 MAX_TILES = 48
+MEM_TILES = 256        # tiles kept in memory by a TileCache (about 5 views of the largest size)
 DEFAULT_TTL = 7 * 86400      # the OSM tile usage policy asks for at least 7 days of caching
 RETRY_S = 900.0              # a failed or incomplete tile set is asked for again after this long
 # at most two tile downloads at a time in the whole process, however many scenes and ranges are being drawn (the
@@ -219,7 +220,8 @@ class TileCache:
         self.url, self.ua, self.timeout = url, ua or user_agent(), timeout
         self.host = urlsplit(url).hostname or "tiles"
         self.dir = Path(cache_dir) / "".join(c if c.isalnum() or c in ".-" else "_" for c in self.host) if cache_dir else None
-        self._mem: dict[tuple[int, int, int], tuple[bytes, dict]] = {}
+        self._mem: dict[tuple[int, int, int], tuple[bytes, dict]] = {}   # LRU (insertion order), MEM_TILES at most
+        self._mem_lock = threading.Lock()                                 # fetches run in worker threads
         self.requests = 0
 
     def _paths(self, z: int, x: int, y: int) -> tuple[Path, Path] | None:
@@ -229,9 +231,11 @@ class TileCache:
         return base / f"{y}.img", base / f"{y}.json"
 
     def _load(self, z: int, x: int, y: int) -> tuple[bytes, dict] | None:
-        hit = self._mem.get((z, x, y))
-        if hit:
-            return hit
+        with self._mem_lock:
+            hit = self._mem.pop((z, x, y), None)
+            if hit:
+                self._mem[(z, x, y)] = hit            # most recently used last
+                return hit
         p = self._paths(z, x, y)
         if p and p[0].exists() and p[1].exists():
             try:
@@ -241,7 +245,11 @@ class TileCache:
         return None
 
     def _store(self, z: int, x: int, y: int, data: bytes, meta: dict) -> None:
-        self._mem[(z, x, y)] = (data, meta)
+        with self._mem_lock:
+            self._mem.pop((z, x, y), None)
+            self._mem[(z, x, y)] = (data, meta)
+            while len(self._mem) > MEM_TILES:
+                del self._mem[next(iter(self._mem))]
         p = self._paths(z, x, y)
         if p:
             try:
