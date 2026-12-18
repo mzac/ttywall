@@ -209,7 +209,7 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
     return out
 
 
-@require("admin")
+@require("read")   # names, titles and sizes only: what an agent with a read token needs to design pages (docs/ai-agents.md)
 async def widgets_list(request: web.Request) -> web.Response:
     return web.json_response({"widgets": widget_docs(request.app[CTX])})
 

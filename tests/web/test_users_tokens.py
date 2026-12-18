@@ -147,6 +147,10 @@ async def test_tokens_lifecycle_and_scopes(env):
         def h(s):
             return {"Authorization": "Bearer " + made[s]["token"]}
         assert (await c.get("/api/v1/state", headers=h("read"))).status == 200
+        # read sees what an agent needs to design pages (docs/ai-agents.md), not the export
+        r = await c.get("/api/v1/widgets", headers=h("read"))
+        assert r.status == 200 and any(w["widget"] == "problems" for w in (await r.json())["widgets"])
+        assert (await c.get("/api/v1/config/export", headers=h("read"))).status == 403
         # read: cannot change anything
         for method, path, body in (("post", "problems/ack", {"all": True}), ("post", "mute", {"minutes": 5}),
                                    ("post", "tokens", {"name": "n"}), ("delete", "tokens/1", None)):

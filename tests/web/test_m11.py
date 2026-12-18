@@ -105,10 +105,12 @@ async def test_only_admins_write_and_a_csrf_token_is_needed(wenv):
     for method, path, body in (("put", "pages/x", PAGE), ("put", "dashboards/x", {"pages": ["main"]}),
                                ("put", "themes/x", {"palette": PAL}), ("put", "schedules/x", {}),
                                ("post", "pages/preview", {"page": PAGE}), ("get", "themes", None),
-                               ("get", "schedules/status", None), ("get", "widgets", None)):
+                               ("get", "schedules/status", None)):
         r = await getattr(c2, method)("/api/v1/" + path, json=body, headers=h) if body is not None \
             else await getattr(c2, method)("/api/v1/" + path, headers=h)
         assert r.status == 403, path
+    # the widget list holds names and sizes only: read scope (docs/ai-agents.md)
+    assert (await c2.get("/api/v1/widgets")).status == 200
     await c2.close()
     r = await e.client.put("/api/v1/pages/x", json=PAGE)  # no token
     assert r.status in (401, 403)

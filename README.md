@@ -260,6 +260,14 @@ About 850 pytest tests, no hardware needed:
 - **Deployment**: the Helm chart's RBAC stays read-only, the app entry matches its linters, every CI action is pinned.
 - **MQTT** topic and payload generation, plus a broker integration test.
 
+## Designing pages with an AI agent
+
+Drag boxes in the page editor, or let an AI agent of your choice do the first draft: give it a **read-only API
+token** and your exported configuration, and it can see which widgets your sources offer and what they actually
+report, then write a whole dashboard as one YAML file. You check the dry-run diff in Settings > Import and export
+and press Import; every import can be reverted from History. The agent never needs an admin token or a secret.
+Steps and a ready-to-paste prompt: [docs/ai-agents.md](docs/ai-agents.md).
+
 ## Limits (by design)
 
 - **Not an alerting system.** It sends no notifications and has no escalation. Home Assistant can notify from
@@ -271,7 +279,7 @@ About 850 pytest tests, no hardware needed:
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Display devices](docs/display-device.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Display devices](docs/display-device.md) · [Pages with an AI agent](docs/ai-agents.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
 ## License
 

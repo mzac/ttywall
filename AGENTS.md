@@ -8,6 +8,10 @@ ttywall is a Python 3.13 asyncio text-mode status wall for a home lab: one serve
 (plugins), renders full-screen text dashboards and sends them to display devices. The design is
 `docs/architecture.md` (read section 0 first; decisions marked "O" are the owner's and are not reopened).
 
+Asked to design or fill **pages and dashboards** for someone's wall (not to change the code)? Follow
+`docs/ai-agents.md`: read with a `read` token (`/api/v1/widgets`, `/api/v1/state`, `/api/v1/view`), write one YAML
+document with new `pages:`/`dashboards:`, and let the person apply it through the import dry run.
+
 ## Set up, build, test
 
 ```
