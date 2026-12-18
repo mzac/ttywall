@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 ROTATIONS = (0, 90, 180, 270)
-KEYS = ("source", "camera", "label", "interval", "fit", "rotate", "crop", "sharpen", "caption")
+KEYS = ("source", "camera", "label", "interval", "fit", "rotate", "crop", "sharpen", "caption", "at")
+GRID_DEFAULT = (12, 8)
+GRID_MAX = 24
 MIN_INTERVAL, MAX_INTERVAL = 0.5, 60.0
 
 
@@ -22,6 +24,7 @@ class CamEntry:
     crop: tuple[float, float, float, float] | None = None   # x, y, w, h in percent of the (rotated) picture
     sharpen: bool | None = None
     caption: bool | None = None
+    at: tuple[int, int, int, int] | None = None         # x, y, w, h in grid cells (layout: custom)
 
     def tile_opts(self) -> tuple:
         """What the scene needs per tile (hashable: part of the scene's cache key)."""
@@ -70,9 +73,51 @@ def parse_entry(raw: Any, where: str = "camera") -> CamEntry:
     for k in ("sharpen", "caption"):
         if raw.get(k) is not None and not isinstance(raw[k], bool):
             raise ValueError(f"{where}.{k}: allowed: true, false")
+    at = raw.get("at")
+    if at is not None:
+        if (not isinstance(at, (list, tuple)) or len(at) != 4 or not all(isinstance(c, int) and not isinstance(c, bool) for c in at)
+                or at[0] < 0 or at[1] < 0 or at[2] < 1 or at[3] < 1):
+            raise ValueError(f"{where}.at: four whole numbers [x, y, width, height] in grid cells "
+                             "(x and y from 0, width and height from 1)")
+        at = tuple(at)
     return CamEntry(source, camera, label, None if interval is None else float(interval), fit, int(rot), crop,
-                    raw.get("sharpen"), raw.get("caption"))
+                    raw.get("sharpen"), raw.get("caption"), at)
 
 
 def parse_entries(raw: Any, where: str = "cameras") -> list[CamEntry]:
     return [parse_entry(c, f"{where}.{i}") for i, c in enumerate(raw or [])]
+
+
+def parse_grid(raw: Any, where: str = "graphics.grid") -> tuple[int, int]:
+    """(columns, rows) of the custom layout's grid; ``None`` = the default."""
+    if raw is None:
+        return GRID_DEFAULT
+    if (not isinstance(raw, (list, tuple)) or len(raw) != 2
+            or not all(isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= GRID_MAX for c in raw)):
+        raise ValueError(f"{where}: [columns, rows], whole numbers from 1 to {GRID_MAX}")
+    return int(raw[0]), int(raw[1])
+
+
+def parse_camera_page(g: Mapping[str, Any], where: str = "graphics") -> tuple[list[CamEntry], tuple[int, int]]:
+    """The entries and grid of a camera page's ``graphics`` option, with the checks of ``layout: custom`` (every
+    camera has ``at``, inside the grid, no two overlapping). Raises ``ValueError`` naming the entry."""
+    entries = parse_entries(g.get("cameras"), f"{where}.cameras")
+    grid = parse_grid(g.get("grid"), f"{where}.grid")
+    if g.get("layout") == "custom":
+        for i, e in enumerate(entries):
+            w = f"{where}.cameras.{i}.at"
+            if e.at is None:
+                raise ValueError(f"{w}: layout custom needs a place for every camera: [x, y, width, height] in grid cells")
+            x, y, cw, ch = e.at
+            if x + cw > grid[0] or y + ch > grid[1]:
+                raise ValueError(f"{w}: outside the {grid[0]}x{grid[1]} grid")
+            for j in range(i):
+                ox, oy, ow, oh = entries[j].at  # type: ignore[misc]
+                if x < ox + ow and ox < x + cw and y < oy + oh and oy < y + ch:
+                    raise ValueError(f"{w}: overlaps the camera at cameras.{j}.at")
+    return entries, grid
+
+
+def reading_order(entries: list[CamEntry]) -> list[CamEntry]:
+    """Custom layout: the keyboard walks the cameras by row, then column, of their place."""
+    return sorted(entries, key=lambda e: (e.at[1], e.at[0]) if e.at else (0, 0))

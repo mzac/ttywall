@@ -158,6 +158,8 @@ def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], pag
     from ttywall.core.camentry import parse_entry
     from ttywall.render.gfx.cameras import tile_rects
 
+    from ttywall.core.camentry import parse_grid, reading_order
+
     entries = []
     for raw in cams[:9]:
         try:
@@ -165,7 +167,13 @@ def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], pag
         except ValueError:
             continue
     layout = str(graphics.get("layout", "auto"))
-    rects = tile_rects(layout, len(entries), 0, 0, area.w, area.h, gap=0)
+    try:
+        grid = parse_grid(graphics.get("grid"))
+    except ValueError:
+        grid = (12, 8)
+    if layout == "custom":   # a camera without a place (a draft) is not drawn; the rest in reading order, as on screen
+        entries = reading_order([e for e in entries if e.at is not None])
+    rects = tile_rects(layout, len(entries), 0, 0, area.w, area.h, gap=0, at=[e.at for e in entries], grid=grid)
     for i, (x, y, w, h) in enumerate(rects):
         if w < 3 or h < 3:
             continue

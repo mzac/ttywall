@@ -1,5 +1,5 @@
 """``CameraScene``: a graphics page of camera pictures (docs/design/cameras.md 2.4). True colour (no palette), tiles
-laid out ``auto|1|2x2|3x3|1+3``, a header strip with the alert counts and the clock, an alert border, the keyboard
+laid out ``auto|1|2x2|3x3|1+3|custom``, a header strip with the alert counts and the clock, an alert border, the keyboard
 hints at the bottom. ``render(t)`` returns THE SAME OBJECT when nothing changed (the encoder then sends nothing) and a
 new image otherwise; tiles are redrawn only when their ``tile_key`` changed."""
 from __future__ import annotations
@@ -18,7 +18,7 @@ FOOT_H = 20
 GAP = 4
 BORDER = 4
 RED, AMBER, GREY, GREEN = (235, 64, 52), (255, 176, 0), (110, 120, 110), (60, 200, 90)
-LAYOUTS = ("auto", "1", "2x2", "3x3", "1+3")
+LAYOUTS = ("auto", "1", "2x2", "3x3", "1+3", "custom")
 MAX_TILES = 9
 HIGHLIGHT = 4
 
@@ -36,8 +36,33 @@ def grid_for(n: int) -> tuple[int, int]:
     return 3, 3
 
 
-def tile_rects(layout: str, n: int, x: int, y: int, w: int, h: int, gap: int = GAP) -> list[tuple[int, int, int, int]]:
-    """(x, y, w, h) per camera, at most the layout's capacity; fewer cameras than cells leave empty cells."""
+def custom_rects(at: Sequence[Sequence[int]], grid: tuple[int, int], x: int, y: int, w: int, h: int,
+                 gap: int = GAP) -> list[tuple[int, int, int, int]]:
+    """The cells ``at`` ([x, y, w, h] in grid cells) as pixels of the area. Cell edges are ``k * size // cells``, so
+    tiles that touch in the grid share an edge; ``gap`` is split between the two sides of an inner edge (the outer
+    edges of the grid are the area's edges)."""
+    cols, rows = grid
+
+    def span(k: int, n: int, total: int, cells: int) -> tuple[int, int]:
+        a, b = k * total // cells, (k + n) * total // cells
+        a += gap // 2 if k > 0 else 0
+        b -= (gap - gap // 2) if k + n < cells else 0
+        return a, max(a + 1, b)
+
+    out = []
+    for ax, ay, aw, ah in at:
+        x0, x1 = span(ax, aw, w, cols)
+        y0, y1 = span(ay, ah, h, rows)
+        out.append((x + x0, y + y0, x1 - x0, y1 - y0))
+    return out
+
+
+def tile_rects(layout: str, n: int, x: int, y: int, w: int, h: int, gap: int = GAP, *,
+               at: Sequence[Sequence[int]] = (), grid: tuple[int, int] = (12, 8)) -> list[tuple[int, int, int, int]]:
+    """(x, y, w, h) per camera, at most the layout's capacity; fewer cameras than cells leave empty cells.
+    ``custom``: one rect per entry of ``at`` (cells of ``grid``)."""
+    if layout == "custom":
+        return custom_rects(list(at)[:max(n, 0)], grid, x, y, w, h, gap)
     if layout == "1+3":
         big_w = (w - gap) * 2 // 3
         rects = [(x, y, big_w, h)]
@@ -62,10 +87,14 @@ class CameraScene:
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", cameras: Sequence[tuple[str, str, str]] = (),
                  layout: str = "auto", fit: str = "fit", sharpen: bool = False, captions: bool = True,
-                 tz: str = "UTC", title: str = "", tile_opts: Sequence[tuple] = (), **_ignored: Any) -> None:
+                 tz: str = "UTC", title: str = "", tile_opts: Sequence[tuple] = (), grid: Sequence[int] = (12, 8), at: Sequence[Sequence[int]] = (), **_ignored: Any) -> None:
         self.size = (w, h)
         self.fmt = fmt
         self.cameras = list(cameras)[:MAX_TILES]
+        self.grid = (int(grid[0]), int(grid[1]))
+        self.at = [tuple(a) for a in at][:len(self.cameras)]    # layout custom: cells per camera
+        if layout == "custom" and len(self.at) < len(self.cameras):
+            self.cameras = self.cameras[:len(self.at)]
         self.layout, self.fit, self.sharpen, self.captions, self.tz, self.title = layout, fit, sharpen, captions, tz, title
         # per camera (fit, rotate, crop, sharpen, caption); None = the page's value (core/camentry.py tile_opts)
         self.tile_opts: list[tuple] = [tuple(o) for o in tile_opts][:len(self.cameras)]
@@ -101,7 +130,7 @@ class CameraScene:
             self._shown, self.rects = [fi], [(x, y, w, h)]
             return
         self._shown = list(range(len(self.cameras)))
-        self.rects = tile_rects(self.layout, len(self.cameras), x, y, w, h)
+        self.rects = tile_rects(self.layout, len(self.cameras), x, y, w, h, at=self.at, grid=self.grid)
         self._shown = self._shown[:len(self.rects)]
 
     # ---- inputs (called under the pump lock, from the event loop) -------------------------------------------------

@@ -21,7 +21,7 @@ from typing import Any, Callable
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
-from ttywall.core.camentry import CamEntry, parse_entry
+from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.plugins._adsb import home_of
 from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
@@ -891,7 +891,17 @@ class ViewerRegistry:
                 cams.append(e)
         if not cams:
             return None
-        return {"cameras": cams, "layout": g.get("layout", "auto"), "fit": g.get("fit", "fit"),
+        layout = g.get("layout", "auto")
+        if layout == "custom":
+            cams = [e for e in cams if e.at is not None]
+            if not cams:
+                return None
+            cams = reading_order(cams)           # the keyboard's Up/Down walks the screen by row, then column
+        try:
+            grid = parse_grid(g.get("grid"))
+        except ValueError:
+            grid = (12, 8)
+        return {"cameras": cams, "grid": grid, "layout": layout, "fit": g.get("fit", "fit"),
                 "interval": float(g.get("interval", 2.0)), "captions": bool(g.get("captions", True)),
                 "sharpen": bool(g.get("sharpen", False)), "resolution": g.get("resolution", "auto"),
                 "tolerance": int(g.get("tolerance", 8)), "title": v.page}
@@ -926,6 +936,8 @@ class ViewerRegistry:
         scene_opts = {"cameras": labels, "layout": opts["layout"], "fit": opts["fit"], "captions": opts["captions"],
                       "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"],
                       "tile_opts": tuple(e.tile_opts() for e in entries)}
+        if opts["layout"] == "custom":
+            scene_opts.update(grid=tuple(opts["grid"]), at=tuple(e.at for e in entries))
         key = ("cameras", tuple(sorted(scene_opts.items(), key=lambda kv: kv[0])), fps, kbs, scale, opts["tolerance"])
         if v.gfx_pump is not None and v.gfx_key != key:
             self._gfx_export(v)
@@ -954,7 +966,8 @@ class ViewerRegistry:
             from ttywall.render.gfx.cameras import tile_rects
 
             v.cam_count = len(entries)
-            v.cam_tiles = len(tile_rects(opts["layout"], len(entries), 0, 0, 100, 100))
+            v.cam_tiles = len(tile_rects(opts["layout"], len(entries), 0, 0, 100, 100, at=[e.at for e in entries],
+                                         grid=tuple(opts["grid"])))
         # only the cameras on screen are asked for (the hub lets the others lapse): all of the grid's tiles, or the
         # one shown full screen at its own interval, else one second (docs/plugins/camera.md)
         states: list[Any] = [None] * len(entries)

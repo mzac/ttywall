@@ -415,7 +415,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # an entry is "<source>/<camera>" or a mapping (per-camera settings, core/camentry.py)
                             "cameras": {"type": "array", "minItems": 1, "maxItems": 9,
                                         "items": {"type": ["string", "object"]}},
-                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3"]},
+                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom"]},
+                            # layout custom: the grid [columns, rows] the entries' ``at`` [x, y, w, h] are in cells of
+                            "grid": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
                             "fit": {"enum": ["fit", "fill"]},
                             "interval": {"type": "number", "minimum": 0.5, "maximum": 3600},
                             "captions": {"type": "boolean"},
@@ -694,13 +696,13 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
                 raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty")
 
-    from ttywall.core.camentry import parse_entries
+    from ttywall.core.camentry import parse_camera_page
 
     for name, page in pages.items():
         g = page.get("graphics")
         if isinstance(g, Mapping) and g.get("scene") == "cameras":
             try:
-                parse_entries(g.get("cameras"), f"pages.{name}.graphics.cameras")
+                parse_camera_page(g, f"pages.{name}.graphics")
             except ValueError as e:
                 raise ConfigError(str(e)) from None
 
