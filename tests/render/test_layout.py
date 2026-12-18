@@ -149,7 +149,7 @@ def test_golden_content_80x24():
     assert "PROBLEMS" in text and "KUBERNETES" in text and "NETWO" in text
     assert "STALE" in text  # source 'old' is stale
     assert "widget error" in text
-    assert "unknown source" in text
+    assert "SOURCE DELETED" in text or "does not exist" in text
     assert "WAN1 down" in text
     # screen flash: header counters and the footer ALERT marker invert in
     # phase 0 (red bg); the rest of both rows stays steady

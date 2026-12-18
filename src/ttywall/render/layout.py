@@ -269,8 +269,10 @@ def _draw_box(
     title = box.title or (box.widget.replace(".", " ") if wname else box.widget)
     probs_src: list[Problem] = [p for p in store.problems() if p.source_id == plugin_id]
     if plugin_id not in store.source_ids():
-        inner = canvas.box("dotted", title, "NO SOURCE", W.C_DIM, W.C_BLACK)
-        _draw_notice(inner, [f"unknown source '{plugin_id}'"])
+        # issue #140: a box whose source was deleted (or is disabled) says so, in red (the text is sanitised on draw)
+        inner = canvas.box("dotted", title, "SOURCE DELETED", W.C_RED, W.C_BLACK)
+        _draw_notice(inner, [f'source "{plugin_id}" does not exist', "(or is disabled)", "edit the page or restore it"],
+                     W.C_RED)
         return
     view = store.view(plugin_id)
     factory = store.widget_factories(plugin_id).get(wname)
