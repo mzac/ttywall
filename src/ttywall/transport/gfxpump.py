@@ -170,6 +170,13 @@ class GfxPump:
         loop never waits for a render that is in progress."""
         with self._pending_lock:
             self._pending.append(fn)
+        # no render in progress (or the worker is not running at all: screen off, a picture waiting for its ack): apply
+        # now, so the queue never grows while nothing would drain it
+        if self.lock.acquire(blocking=False):
+            try:
+                self._apply_pending()
+            finally:
+                self.lock.release()
 
     def _apply_pending(self) -> None:
         """With ``self.lock`` held."""

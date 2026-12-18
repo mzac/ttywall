@@ -317,3 +317,16 @@ async def test_radar_with_the_sweep_off_sends_nothing_between_updates():
         p.ack(p.inflight, 3) if p.inflight is not None else None
         got += bool(await p.tick())
     assert got >= 4
+
+
+def test_with_scene_async_waits_only_for_a_render_in_progress():
+    _sess, p = pump()
+    seen = []
+    p.with_scene_async(lambda sc: seen.append(1))
+    assert seen == [1] and p._pending == []          # no render going on: applied at once, nothing queued
+    with p.lock:                                      # a render in progress: queued, in order, not waited for
+        p.with_scene_async(lambda sc: seen.append(2))
+        p.with_scene_async(lambda sc: seen.append(3))
+        assert seen == [1] and len(p._pending) == 2
+    p.with_scene(lambda sc: None)                     # a blocking read sees what was fed before
+    assert seen == [1, 2, 3] and p._pending == []

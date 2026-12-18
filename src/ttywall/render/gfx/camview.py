@@ -4,6 +4,7 @@ is none. Pillow only; runs in the gfx worker thread. Frames are read, never modi
 from __future__ import annotations
 
 import time as _time
+import weakref
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -87,7 +88,9 @@ def _text(d: ImageDraw.ImageDraw, xy: tuple[int, int], s: str, fill: tuple, size
     d.text(xy, s, font=font(size, bold), fill=fill, anchor=anchor)
 
 
-_STALE_BASE: dict[tuple, tuple[Image.Image, Image.Image]] = {}
+# (weak reference to the source picture, the tile under its texts): a weak reference so the cache never keeps old
+# full-size frames alive (the key holds id() of the picture, which can be reused once it is gone)
+_STALE_BASE: dict[tuple, tuple[Any, Image.Image]] = {}
 _STALE_BASE_MAX = 16
 
 
@@ -128,8 +131,8 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
         # picture under it (resized, dimmed, caption strip darkened) and draw the texts on a copy
         ck = (id(f.image), w, h, fit, sharpen, caption, rotate, crop)
         hit = _STALE_BASE.get(ck)
-        if hit is None or hit[0] is not f.image:
-            hit = (f.image, _base(f.image, w, h, fit, sharpen, caption, rotate, crop, True))
+        if hit is None or hit[0]() is not f.image:
+            hit = (weakref.ref(f.image), _base(f.image, w, h, fit, sharpen, caption, rotate, crop, True))
             _STALE_BASE[ck] = hit
             while len(_STALE_BASE) > _STALE_BASE_MAX:
                 del _STALE_BASE[next(iter(_STALE_BASE))]
