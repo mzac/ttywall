@@ -1494,6 +1494,7 @@ GFX_ENCODINGS = ["idx8z"]   # the true-colour name of the framebuffer's own form
 TRUE_ENC = {"rgb565z": (ENC_RGB565Z, "rgb565", 2), "xrgb8888z": (ENC_XRGB8888Z, "xrgb8888", 4)}
 GFX_SCALES = [1, 2]
 KDFONTOP, KD_FONT_OP_GET = 0x4B72, 1        # pixel boxes (docs/wire.md 5.5): the size of a character cell
+FONT_MAX_W, FONT_MAX_H = 64, 128            # capacity passed to KD_FONT_OP_GET (the kernel refuses less than the font)
 FONT_OP = struct.Struct("IIIIIP")           # struct console_font_op: op, flags, width, height, charcount, data
 FBCON_ROTATE = "/sys/class/graphics/fbcon/rotate"
 MAX_LAYER_BOXES = 16
@@ -1851,6 +1852,7 @@ class Graphics:
         self.resync = False    # set when a G was ignored: the client sends S and R
         self.cell_fn: Callable[[], "tuple[int, int] | None"] | None = None   # replaces the KDFONTOP query in tests
         self.rotate_path = FBCON_ROTATE
+        self._cell: "tuple[int, int] | None" = None   # the last cell size KDFONTOP gave
 
     @property
     def drawing(self) -> bool:
@@ -1860,13 +1862,17 @@ class Graphics:
         """Pixels per character cell of the console font (``KDFONTOP`` get, no data), None when not known."""
         if self.cell_fn is not None:
             return self.cell_fn()
+        # width/height are the CAPACITY the kernel may fill in: smaller than the font = ENOSPC (vt.c con_font_get).
+        # The kernel answers only in KD_TEXT (EINVAL in graphics): the size read last stays valid while a full-screen
+        # picture is shown (the font cannot change then: setfont needs text mode too).
         try:
-            buf = bytearray(FONT_OP.pack(KD_FONT_OP_GET, 0, 0, 0, 0, 0))
+            buf = bytearray(FONT_OP.pack(KD_FONT_OP_GET, 0, FONT_MAX_W, FONT_MAX_H, 0, 0))
             self.vt._ioctl(self.vt.fd, KDFONTOP, buf)
             _op, _fl, cw, ch, _n, _p = FONT_OP.unpack(bytes(buf))
         except Exception:  # noqa: BLE001 OSError, a fake in tests: no cell size, no layer
-            return None
-        return (cw, ch) if 4 <= cw <= 64 and 4 <= ch <= 64 else None
+            return self._cell if self.vt.gfx else None
+        self._cell = (cw, ch) if 4 <= cw <= 64 and 4 <= ch <= 64 else None
+        return self._cell
 
     def layer_cell(self, cols: int, rows: int) -> "tuple[int, int] | None":
         """The cell size when pixel boxes are possible now: a true-colour encoding, the text grid fits the

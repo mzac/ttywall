@@ -166,10 +166,15 @@ async def _run(binary: str, url: str, interval: float, transport: str, grab: boo
         last = why.splitlines()[-1] if why else ""
         raise ConnectionError(f"ffmpeg ended: {last[:100]}" if last else "ffmpeg ended")
     finally:
-        await it.aclose()
+        # ffmpeg is ALWAYS stopped and reaped, even when a second cancellation lands during this cleanup: the stop
+        # runs shielded (terminate, 2 s, kill, wait) and finishes on its own if this task is cancelled meanwhile
         errtask.cancel()
-        await _stop(proc)
-        await asyncio.gather(errtask, return_exceptions=True)
+        stop = asyncio.ensure_future(_stop(proc))
+        try:
+            await it.aclose()
+        finally:
+            await asyncio.shield(stop)
+            await asyncio.gather(errtask, return_exceptions=True)
 
 
 async def probe_one(url: str, *, transport: str, secrets: Callable[[], list[str]]) -> bytes:

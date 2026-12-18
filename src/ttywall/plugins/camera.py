@@ -243,7 +243,9 @@ class CameraPlugin(Plugin):
             except AuthError:
                 raise
             except Exception as e:  # noqa: BLE001
-                out.append(f"{c.name}: failed ({type(e).__name__}: {str(e)[:80]})")
+                # cleaned before cutting (a cut secret would not be found): URLs and secret values go
+                why = _ffmpeg._clean(str(e), self._secret_list(ctx))[:80]
+                out.append(f"{c.name}: failed ({type(e).__name__}: {why})")
         return "; ".join(out) or "no cameras"
 
 

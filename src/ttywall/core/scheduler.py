@@ -30,14 +30,18 @@ _HEADER = re.compile(
     r"(?i)\b(authorization|x-api-key|api[-_]?key|token|password|passwd|secret)\b(\s*[:=]\s*)(?:bearer\s+|basic\s+)?\S+"
 )
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
-_QUERY = re.compile(r"(?i)([?&](?:token|key|apikey|api_key|password|secret|access_token)=)[^&\s]+")
+_QUERY = re.compile(r"(?i)([?&](?:token|key|apikey|api_key|password|passwd|pwd|secret|access_token|auth)=)[^&\s]+")
 
 
 def redact(text: str, secrets: Sequence[str] = ()) -> str:
     """Strip anything that looks like a credential from an error message."""
+    from urllib.parse import quote, quote_plus
+
     for s in secrets:
         if s and len(s) >= 4:
-            text = text.replace(s, "***")
+            # also the forms a secret takes inside a URL (camera placeholders are filled percent-encoded)
+            for form in {s, quote(s, safe=""), quote(s), quote_plus(s)}:
+                text = text.replace(form, "***")
     text = _URL_CRED.sub(r"\1***@", text)
     text = _QUERY.sub(r"\1***", text)
     text = _HEADER.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)

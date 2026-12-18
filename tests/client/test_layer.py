@@ -105,12 +105,22 @@ def test_cell_size_reads_width_and_height_from_the_ioctl(tt, tmp_path):
 
     def ioctl(fd, req, arg=0):
         assert req == tt.KDFONTOP
-        op, fl, _w, _h, n, p = tt.FONT_OP.unpack(bytes(arg))
+        op, fl, w, h, n, p = tt.FONT_OP.unpack(bytes(arg))
         assert (op, p) == (tt.KD_FONT_OP_GET, 0)           # a get without a data buffer
+        # vt.c con_font_get: ENOSPC when the font is wider/taller than the capacity given in width/height
+        assert w >= 32 and h >= 32
+        if refuse:
+            raise OSError(22, "Invalid argument")         # the kernel answers only in KD_TEXT
         arg[:] = tt.FONT_OP.pack(op, fl, 12, 24, 512, 0)
 
+    refuse = False
     gfx.vt._ioctl = ioctl
     assert gfx.cell_size() == (12, 24)
+    refuse = True
+    gfx.vt.gfx = True                     # a full-screen picture: the size read in text mode still holds
+    assert gfx.cell_size() == (12, 24)
+    gfx.vt.gfx = False                    # in text mode a failure means no cell size
+    assert gfx.cell_size() is None
 
 
 # ---- G ---------------------------------------------------------------------------------------------------------

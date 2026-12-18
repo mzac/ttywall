@@ -322,3 +322,55 @@ def test_widget_golden_frames():
     """The camera box's text version (a pixel box, #149): a placeholder, never an error."""
     w = CameraPlugin.widgets["camera"]({"camera": "Driveway"})
     check_golden("camera_camera", w, view_of(Snapshot(items=(), facts={"camera/Driveway/name": "Driveway"})))
+
+
+async def test_url_encoded_password_in_an_error_is_redacted(monkeypatch):
+    """aiohttp quotes the whole URL in some errors ("Connection timeout to host <url>"); a {password} placeholder puts
+    the password there percent-encoded, so the raw value alone would not be found."""
+    import aiohttp
+
+    from ttywall.core.scheduler import redact
+    from ttywall.plugins._camera import fill
+
+    pw = "MARKER p@ss/w0rd!"
+    h = harness({"cameras": ["Gate = http://cam1.example.net/snap.cgi?user=viewer&pwd={password}",
+                             "Yard = http://cam1.example.net/s.jpg?u=viewer&p={password}"]}, {"password": pw})
+
+    def fetcher(self, ctx, cam):
+        url = fill(cam.url, self._values(ctx))
+
+        async def fetch():
+            raise aiohttp.ConnectionTimeoutError(f"Connection timeout to host {url}")
+        return fetch
+
+    monkeypatch.setattr(CameraPlugin, "_snapshot_fetcher", fetcher)
+    out = await h.plugin.test(h.ctx)
+    await h.sessions.close()
+    assert "Connection timeout" in out
+    encoded = ("p%40ss", "p%40ss%2Fw0rd", "MARKER+p", "MARKER%20p")
+    for text in (out, redact(f"Connection timeout to host {fill('http://h/?a={password}', {'password': pw})}", [pw])):
+        assert "MARKER" not in text and not any(e in text for e in encoded), text
+
+
+async def test_ffmpeg_is_reaped_when_cancelled_twice(fake_ffmpeg):
+    """A stop that lands while the stream is already being cleaned up still ends with ffmpeg gone (no orphan)."""
+    fake_ffmpeg.conf(mode="stubborn")      # ffmpeg that never writes a picture and ignores SIGTERM
+    h = harness({"cameras": ["Rack = rtsp://cam2.example.net/s"]}, {})
+    gen = h.plugin.frames(h.ctx, "Rack", interval=1.0)
+    task = asyncio.ensure_future(gen.__anext__())
+    for _ in range(100):
+        if fake_ffmpeg.log():
+            break
+        await asyncio.sleep(0.05)
+    (call,) = fake_ffmpeg.log()
+    await asyncio.sleep(0.3)               # its SIGTERM handler is in place
+    task.cancel()
+    await asyncio.sleep(0.2)               # the cleanup waits for the stubborn ffmpeg to exit...
+    task.cancel()                          # ...and is cancelled again
+    await asyncio.gather(task, return_exceptions=True)
+    for _ in range(100):
+        if not alive(call["pid"]):
+            break
+        await asyncio.sleep(0.05)
+    assert not alive(call["pid"])
+    await h.sessions.close()

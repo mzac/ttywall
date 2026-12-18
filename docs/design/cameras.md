@@ -62,8 +62,9 @@ A layer is one picture with the size of the framebuffer, of which only some rect
 Acks, the one-picture window, key pictures, `R`, fps and bandwidth caps are the existing ones.
 
 Hello: `J.gfx` gains `"cell": [cw, ch]` (pixels per character cell) and `"layer": 1`. The client offers them only
-when all hold: it offers a true-colour encoding; `KDFONTOP`/`KD_FONT_OP_GET` (ioctl `0x4B72`, `data = NULL`)
-returned the font size; `cols * cw <= fb.w` and `rows * ch <= fb.h` (fbcon puts cell (0,0) at pixel (0,0), the
+when all hold: it offers a true-colour encoding; `KDFONTOP`/`KD_FONT_OP_GET` (ioctl `0x4B72`, `data = NULL`,
+`width`/`height` = capacity 64 x 128, else the kernel answers `ENOSPC`; `EINVAL` in `KD_GRAPHICS`, where the last
+size read is kept) returned the font size; `cols * cw <= fb.w` and `rows * ch <= fb.h` (fbcon puts cell (0,0) at pixel (0,0), the
 remainder is a margin right and below); `/sys/class/graphics/fbcon/rotate` is `0` or missing. The `S` frame carries
 `cell` too (it changes with the font). `displayws._clean_gfx` keeps `enc`, `cell` and `layer` (validated: `cw`,
 `ch` 4..64).

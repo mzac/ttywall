@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import types
 
 import pytest
 
@@ -237,3 +238,32 @@ async def test_close_leaves_no_tasks():
     await until(lambda: p.n)
     await h.close()
     assert p.closed >= 1 and h.active() == []
+
+
+async def test_a_stop_during_the_generator_cleanup_ends_the_task():
+    """A picture is refused and the hub closes the camera's generator; the hub is stopped while that cleanup runs: the
+    task must end (it once swallowed the cancellation there, kept retrying and made ``close`` wait forever)."""
+    in_cleanup, release = asyncio.Event(), asyncio.Event()
+    p = FakePlugin()
+
+    async def frames(self, ctx, camera, *, interval):
+        try:
+            yield b"<html>not a picture</html>"
+            await asyncio.sleep(3600)
+        finally:
+            in_cleanup.set()
+            await release.wait()       # a slow cleanup (an ffmpeg that takes its time to exit)
+
+    p.frames = types.MethodType(frames, p)
+    h = await hub_of(p)
+    try:
+        h.want("cam", "a", 5)
+        e = h._entries[("cam", "a")]
+        await until(in_cleanup.is_set)      # the decoder refused the picture; aclose() waits in the generator
+        e.task.cancel()
+        await asyncio.wait({e.task}, timeout=2)     # (wait_for would hang too: it waits for the cancel to finish)
+        assert e.task.cancelled()
+    finally:
+        release.set()
+        if e.task.done():
+            await asyncio.wait_for(h.close(), 5)

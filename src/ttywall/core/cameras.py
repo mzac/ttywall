@@ -243,6 +243,8 @@ class CameraHub:
                         chg.cancel()
                         if not nxt.done():
                             nxt.cancel()
+                            # the generator's own cleanup (ffmpeg killed) runs before a new one starts
+                            await asyncio.gather(nxt, return_exceptions=True)
                     if not nxt.done() or nxt.cancelled():
                         break                         # the interval changed: a new generator
                     try:
@@ -285,6 +287,8 @@ class CameraHub:
                 if gen is not None:
                     try:
                         await asyncio.shield(gen.aclose())
+                    except asyncio.CancelledError:
+                        raise          # a stop that lands here must end the task (aclose goes on, shielded)
                     except BaseException:  # noqa: BLE001 closing must not fail the task
                         pass
             await self._sleep(wait)

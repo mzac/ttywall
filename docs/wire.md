@@ -464,7 +464,10 @@ A graphics-mode display can show an ordinary **text page** in which some boxes a
 the clock later): the console draws the text as always, the client writes the box pixels into the framebuffer on top.
 The VT stays in `KD_TEXT`; nothing in 5.3 about entering graphics applies. True-colour encodings only (5.2.1).
 
-**Capability.** `J.gfx` gains `"cell": [cw, ch]` (pixels per character cell, from `KDFONTOP` `KD_FONT_OP_GET`) and
+**Capability.** `J.gfx` gains `"cell": [cw, ch]` (pixels per character cell, from `KDFONTOP` `KD_FONT_OP_GET`
+with `data = NULL` and `width`/`height` set to a capacity of 64 x 128: the kernel answers `ENOSPC` when they are
+smaller than the font, and `EINVAL` outside `KD_TEXT`, so the client keeps the size it read last while a full-screen
+picture is shown) and
 `"layer": 1`, and `S` carries `cell` too (it changes with the console font; `S` without `cell` means "no layer now").
 The client offers them only when it offers a true-colour encoding, `cols * cw <= fb.w`, `rows * ch <= fb.h` (fbcon
 puts cell (0,0) at pixel (0,0); what is left to the right and below is a margin) and `/sys/class/graphics/fbcon/rotate`

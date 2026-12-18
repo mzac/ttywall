@@ -450,7 +450,7 @@ class HomeAssistantPlugin(Plugin):
         async def fetch() -> bytes:
             base, token = self._api_base(ctx)
             async with ctx.http().get(f"{base}/api/camera_proxy/{camera}",
-                                      headers={"Authorization": f"Bearer {token}"}) as r:
+                                      headers={"Authorization": f"Bearer {token}"}, allow_redirects=False) as r:
                 if r.status in (401, 403):
                     raise AuthError("Home Assistant rejected the access token")
                 if r.status == 404:
