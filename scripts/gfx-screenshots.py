@@ -3,7 +3,7 @@
 
 Synthetic data only: the radar shows made-up traffic (tests/render/gfx/synth.py) around a public airport on the
 bundled vector map; the camera page shows four CC0 photos from Wikimedia Commons (docs/images/src, credits in
-docs/images/CREDITS.md), never a real camera.
+docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment.
 
     PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images]
 """
@@ -80,6 +80,19 @@ def cameras(out: Path) -> None:
     cs.render(T).convert("RGB").save(out / "cameras.jpg", quality=85, optimize=True)
 
 
+def studio(out: Path) -> None:
+    from ttywall.core import clockopts as CO
+    from ttywall.render import gfx
+    o = CO.normalise({"colour": "blue", "seconds_ring": "red", "seconds_digits": "red", "hour_format": "12h",
+                      "tz": "Europe/Amsterdam",
+                      "zones": [{"label": "NYC", "tz": "America/New_York"}, {"label": "TOK", "tz": "Asia/Tokyo"}],
+                      "lamps": [{"label": "NTP LOCK", "source": "ntp", "fact": "lock", "on": "locked", "colour": "green"},
+                                {"label": "ON AIR", "source": "ha", "fact": "on_air", "on": "on", "colour": "red"}]})
+    sc = gfx.make_scene("clock", 1920, 1080, fmt="xrgb8888", **o)
+    sc.set_lamps([True, False])
+    sc.render(T - 12 * 3600 + 37.4).convert("RGB").save(out / "studio-clock.png", optimize=True)   # 15:23 in Amsterdam
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "images"))
@@ -87,7 +100,8 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     radar(out)
     cameras(out)
-    print(f"wrote {out}/radar.png and {out}/cameras.jpg")
+    studio(out)
+    print(f"wrote {out}/radar.png, {out}/cameras.jpg and {out}/studio-clock.png")
 
 
 if __name__ == "__main__":

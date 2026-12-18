@@ -50,12 +50,15 @@ All screenshots come from a throwaway instance with synthetic data (`scripts/scr
   <img src="docs/images/settings.png" width="72%" alt="Settings, MQTT tab">
 </p>
 
-Displays in the optional graphics mode (framebuffer, no X11) can also show pictures: an ADS-B radar and live camera
-pages (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
+Displays in the optional graphics mode (framebuffer, no X11) can also show pictures: an ADS-B radar, live camera
+pages and a studio clock (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
 
 <p align="center">
   <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: phosphor scope with aircraft, trails and a flight list">
   <img src="docs/images/cameras.jpg" width="49%" alt="Camera page in graphics mode: four cameras in a 2x2 grid">
+</p>
+<p align="center">
+  <img src="docs/images/studio-clock.png" width="72%" alt="Studio clock page in graphics mode: blue segment digits, a red seconds ring, AM / PM, the date and time zone, two world clocks and an NTP LOCK lamp">
 </p>
 
 ---
