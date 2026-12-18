@@ -4,11 +4,19 @@ analog face (dial, ticks, three hands, digital time under it). Pillow only, no I
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Sequence
 
 from PIL import Image, ImageDraw
 
-from ttywall.render.gfx.scene import font
+from ttywall.render.gfx import scene
+
+MIN_TEXT = 9   # px: a date or zone line smaller than this is not drawn (unreadable on a console framebuffer)
+
+
+@lru_cache(maxsize=256)
+def font(size: int, bold: bool = False):  # noqa: ANN201 - a FreeTypeFont; loading one costs, a face redraws each second
+    return scene.font(size, bold)
 
 RGB = tuple[int, int, int]
 
@@ -90,6 +98,13 @@ def digital(w: int, h: int, main: str, secs: str, ampm: str, lines: Sequence[str
     total_w = main_w + gap + tail_w
     x0 = (w - total_w) / 2
     cap_px = cap * size
+    lsz = 0
+    if nlines:  # one size for all lines (date and zone read as one block), at most the line height; spacing follows it
+        lsz = min(min(_fit_size(ln, iw, int(line_h * 0.9), False, 40) for ln in lines[:nlines]), line_h)
+        if lsz < MIN_TEXT:
+            nlines = 0
+        else:
+            line_h = min(line_h, max(1, round(lsz / 0.9)))
     block_h = cap_px + (line_h * 0.3 + nlines * line_h * 1.3 if nlines else 0)
     ytop = (h - block_h) / 2                               # top of the digits
     base = ytop + cap_px                                   # baseline of the digits
@@ -103,25 +118,26 @@ def digital(w: int, h: int, main: str, secs: str, ampm: str, lines: Sequence[str
     if nlines:
         y = base + line_h * 0.85
         for s in lines[:nlines]:
-            sz = _fit_size(s, iw, int(line_h * 0.9), False, 40) or 6
-            _centre(d, w / 2, y + line_h * 0.35, s, min(sz, max(6, line_h)), dim)
+            _centre(d, w / 2, y + line_h * 0.35, s, lsz, dim)
             y += line_h * 1.3
     return img
 
 
-def analog(w: int, h: int, hh: int, mm: int, ss: int, text: str, line2: str, fg: RGB, bg: RGB, dim: RGB,
+def analog(w: int, h: int, hh: int, mm: int, ss: int | None, text: str, line2: str, fg: RGB, bg: RGB, dim: RGB,
            accent: RGB) -> Image.Image:
-    """A round dial with ticks and hour/minute/second hands for ``hh:mm:ss`` (24 h clock values), and ``text`` (the
+    """A round dial with ticks and hour/minute/second hands for ``hh:mm:ss`` (24 h clock values; ``ss`` None: no second
+    hand, the picture then changes once a minute), and ``text`` (the
     digital time) and ``line2`` (the date) under it when the box is tall enough."""
     img = Image.new("RGB", (max(1, w), max(1, h)), bg)
     if w < 8 or h < 8:
         return img
     caption_h = 0
-    if h >= 120 and w >= 100:
+    side = w >= h * 1.6 and h >= 24 and w - h >= 60     # a wide box: the dial left, the time and date beside it
+    if not side and h >= 120 and w >= 100:
         caption_h = int(min(h * 0.22, 80)) if line2 else int(min(h * 0.16, 60))
     dial = min(w, h - caption_h)
-    if dial < 8:
-        return img
+    if side:
+        dial = h
     ss_f = 4 if dial <= 400 else 2
     n = dial * ss_f
     big = Image.new("RGB", (n, n), bg)
@@ -150,20 +166,46 @@ def analog(w: int, h: int, hh: int, mm: int, ss: int, text: str, line2: str, fg:
                   fill=fill)
 
     hand(((hh % 12) + mm / 60) * 30, 0.50, 0.032, fg)
-    hand((mm + ss / 60) * 6, 0.78, 0.022, fg)
-    hand(ss * 6, 0.84, 0.008, accent, 0.18)
+    hand((mm + (ss or 0) / 60) * 6, 0.78, 0.022, fg)
+    if ss is not None:
+        hand(ss * 6, 0.84, 0.008, accent, 0.18)
     k = max(2, round(n * 0.022))
     d.ellipse((c - k, c - k, c + k, c + k), fill=accent)
     face = big.resize((dial, dial), Image.Resampling.LANCZOS)
+    if side:
+        tw = w - dial                                      # the text column right of the dial
+        ox = max(0, (tw - _text_w(text, line2, tw, h)) // 2) // 2  # pull the pair together a little in very wide boxes
+        img.paste(face, (ox, 0))
+        dd = ImageDraw.Draw(img)
+        cx = ox + dial + (w - ox - dial) / 2
+        avail = w - ox - dial - max(4, h // 10)
+        s1 = _fit_size(text, avail, int(h * (0.36 if line2 else 0.5)), True, 200)
+        s2 = _fit_size(line2, avail, int(h * 0.16), False, 60) if line2 else 0
+        s2 = min(s2, max(MIN_TEXT, s1 * 2 // 5)) if s2 >= MIN_TEXT else 0
+        if s1:
+            if s2:
+                _centre(dd, cx, h * 0.42, text, s1, fg, True)
+                _centre(dd, cx, h * 0.42 + s1 * 0.55 + s2 * 0.9, line2, s2, dim)
+            else:
+                _centre(dd, cx, h / 2, text, s1, fg, True)
+        return img
     img.paste(face, ((w - dial) // 2, 0 if caption_h else (h - dial) // 2))
     if caption_h:
         dd = ImageDraw.Draw(img)
         y0 = dial
+        s2 = _fit_size(line2, w - 8, int(caption_h * 0.22), False, 60) if line2 else 0
+        if s2 < MIN_TEXT:
+            line2 = ""
         s1 = _fit_size(text, w - 8, int(caption_h * (0.50 if line2 else 0.8)), True, 200) or 6
         if line2:
             _centre(dd, w / 2, y0 + caption_h * 0.30, text, s1, fg, True)
-            s2 = _fit_size(line2, w - 8, int(caption_h * 0.22), False, 60) or 6
             _centre(dd, w / 2, y0 + caption_h * 0.84, line2, s2, dim)
         else:
             _centre(dd, w / 2, y0 + caption_h * 0.5, text, s1, fg, True)
     return img
+
+
+def _text_w(text: str, line2: str, tw: int, h: int) -> int:
+    """Width the caption column of the wide analog layout needs (the time at its fitted size), at most ``tw``."""
+    s1 = _fit_size(text, tw, int(h * 0.36), True, 200)
+    return min(tw, int(font(s1, True).getlength(text)) + max(4, h // 10)) if s1 else tw

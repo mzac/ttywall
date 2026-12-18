@@ -1056,6 +1056,7 @@ widget (step 2, section 17.1).
   `put`, `reblit`), `Client` calls `reblit` after every `D` and on VT acquire, `status()` carries `cell`.
 - **`plugins/clock.py`** `ClockWidget` is a pixel box (#157): options `style: digital|analog` (pixel face; text styles unchanged)
   and `pixels: auto|off`; the token is `(face, time shown, AM/PM, date, colours)`, so an unchanged second costs nothing;
-  `render/gfx/clockface.py` draws it. `PixelEnv.fg/bg/accent` now come from the display's theme (`_layer_env(v, now, theme)`).
-- Tests: `tests/render/gfx/test_clockface.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
+  `render/gfx/clockface.py` draws it; the widget has an `options_schema`. `PixelEnv.fg/bg/accent` now come from the display's
+  theme, slots 15/0/6 through `Theme.remap()` (`_layer_env(v, now, theme)`).
+- Tests: `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
   `tests/client/test_layer.py`, `tests/client/test_layer_e2e.py`, goldens `tests/plugins/golden/*_camera.txt`.

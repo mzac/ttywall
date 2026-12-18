@@ -117,7 +117,7 @@ while a box's picture does not change. Details: docs/wire.md 5.5. **What to chec
 hardware): the box appears after the page is shown and again after a screen off/on, a font change and `chvt` away and
 back; no flicker or leftover text inside a box; text outside a box is never covered; kernel messages on the console can
 cover a box until the next text frame; the 5 minute full repaint does not flash the box visibly.
-The `clock` widget is a pixel box too (#157): large anti-aliased digits or an analog dial in the theme's colours, once per second (`pixels: off` keeps the text clock).
+The `clock` widget is a pixel box too (#157): large anti-aliased digits or an analog dial in the theme's colours, once per second (`pixels: off` keeps the text clock). What to check: the seconds tick without tearing and the box stays quiet between seconds.
 
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text

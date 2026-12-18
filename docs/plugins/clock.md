@@ -42,16 +42,21 @@ set draws line digits); `linux-blocks` and `xterm` also use `▀ ▄`, which mak
 
 With `pixels: auto` a clock box on a graphics-mode display is a pixel box (docs/INTERFACES.md 17.1): the border and title
 stay text, the inside is a picture in the display's true-colour format, in the colours of the display's theme (foreground
-= palette 15, background = 0, seconds and the second hand = cyan 6).
+= slot 15, background = slot 0, seconds and the second hand = cyan slot 6, each through the theme's roles like the text,
+so a custom theme's `title`/`background` roles move them too; date lines are the foreground dimmed towards the
+background).
 
 - `style: digital` (default): large anti-aliased digits (bundled DejaVu Sans Mono Bold), seconds at half size, `AM`/`PM`
   small above the seconds in 12h, weekday + date and zone lines under the digits when the box is tall enough. Small
   boxes drop the date, then the seconds.
-- `style: analog`: round dial with 12 hour ticks (60 minute ticks on a large dial), hour, minute and second hands and
-  the time (and the date) under the dial when the box is tall enough.
+- `style: analog`: round dial with 12 hour ticks (60 minute ticks on a large dial), hour, minute and second hands (no
+  second hand with `seconds: false`) and the time (and the date) under the dial when the box is tall enough, or beside
+  it in a wide box (at least 1.6 times as wide as tall). Date lines too small to read (under 9 px) are left out.
 
-The picture changes once per second (once per minute without seconds in the digital face); only the changed tiles are
-sent, within the display's `fps` and `bandwidth` caps. `seconds`, `date` and `hour_format` apply to both faces.
+The picture changes once per second (once per minute with `seconds: false`); only the changed tiles are
+sent, within the display's `fps` and `bandwidth` caps. `seconds`, `date` and `hour_format` apply to both faces. The
+widget has an `options_schema`, so the page editor offers these options and a write with an unknown value is refused
+(in YAML write `pixels: "off"` in quotes; an unquoted `off` is read as false, which the widget also takes as off).
 
 ## Request rate
 

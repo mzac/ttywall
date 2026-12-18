@@ -123,3 +123,27 @@ def test_layer_scene_redraws_once_per_second():
     m = g.pixel_marks[0]
     sc.set([(m.widget, m.view, m.env, m.token)])
     assert sc.render(1.0) is not p1 and sc.draws == 2
+
+
+def test_analog_without_seconds_has_no_second_hand_and_changes_once_a_minute():
+    w = ClockWidget({"style": "analog", "seconds": False})
+    assert w.pixel_state(V(T0), ENV, T0) == w.pixel_state(V(T0 + 1), ENV, T0 + 1)
+    a = w.render_pixels(V(T0), ENV, 200, 200, T0)
+    b = ClockWidget({"style": "analog"}).render_pixels(V(T0), ENV, 200, 200, T0)
+
+    def cyan(img):  # accent-tinted pixels (anti-aliased edges included): the hub, and the second hand when drawn
+        return sum(n for n, (r, g, bl) in img.getcolors(1 << 16) if g - r > 40 and bl - r > 40)
+    assert 0 < cyan(a) < cyan(b) / 2
+
+
+def test_options_schema_accepts_the_faces_and_rejects_nonsense():
+    import jsonschema
+
+    s = ClockWidget.options_schema
+    for ok in ({"style": "analog", "pixels": "off"}, {"style": "digital"}, {"style": "solid", "size": "large"},
+               {"hour_format": "12h", "seconds": False, "date": True}):
+        jsonschema.validate(ok, s)
+    for bad in ({"style": "fancy"}, {"pixels": "on"}, {"colour": "red"}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, s)
+    assert ClockWidget({"pixels": False}).pixels == "off"      # YAML's unquoted off

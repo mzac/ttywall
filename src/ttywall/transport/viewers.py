@@ -924,9 +924,11 @@ class ViewerRegistry:
         from ttywall.plugins.base import PixelEnv
 
         kw: dict[str, Any] = {}
-        if theme is not None:  # colours that fit the display's text (#157): foreground, background, cyan accent
+        if theme is not None:  # colours that fit the display's text (#157): bright white, background, cyan accent,
+            remap = theme.remap()  # through the theme's roles like the text cells (a ``title`` role moves slot 15)
+
             def rgb(i: int) -> tuple[int, int, int]:
-                hx = theme.palette[i].lstrip("#")
+                hx = theme.palette[remap[i]].lstrip("#")
                 return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
             kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6)}
         return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, **kw)

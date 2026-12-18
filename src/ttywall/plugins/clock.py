@@ -75,7 +75,22 @@ class ClockWidget:
     (unless ``seconds`` is set explicitly) when that makes them at least twice as big or makes big digits fit at all,
     and plain text when even the smallest big digits do not fit.
     ``large`` is the same without dropping the seconds, ``small`` always uses the smallest big digits.
-    The console cannot mix font sizes (docs/architecture.md 17.4); this is character art."""
+    The console cannot mix font sizes (docs/architecture.md 17.4); this is character art.
+
+    On a graphics display whose client shows pixel boxes it is a ``PixelBox`` (#157): ``style`` ``digital`` (default
+    there) or ``analog`` picks the face, ``pixels: off`` keeps the text clock."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "style": {"enum": [*FACES, *BIG_STYLES], "default": "auto", "title": "Style",
+                  "description": "digital or analog: the face drawn in pixels on graphics displays (the text clock "
+                                 "draws both as auto); auto, bold, thin, line, double, solid: text digit styles"},
+        "pixels": {"enum": list(PIXELS), "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
+        "seconds": {"type": "boolean", "default": True, "title": "Seconds"},
+        "date": {"type": "boolean", "default": True, "title": "Date and zone lines"},
+        "size": {"enum": ["auto", "small", "large"], "default": "auto", "title": "Size (text clock)"},
+        "hour_format": {"enum": ["inherit", *HOUR_FORMATS], "default": "inherit", "title": "Hours",
+                        "description": "inherit: the source's hour format"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -87,7 +102,8 @@ class ClockWidget:
         style = str(o.get("style", "auto"))
         self.face = "analog" if style == "analog" else "digital"   # pixel face (graphics displays only)
         self.style = style if style in BIG_STYLES else "auto"      # text style: digital/analog mean ``auto`` there
-        px = str(o.get("pixels", "auto"))
+        px = o.get("pixels", "auto")
+        px = "off" if px is False else str(px)  # YAML reads an unquoted ``off`` as false
         self.pixels = px if px in PIXELS else "auto"
         hf = str(o.get("hour_format", "inherit"))
         self.hour_format = hf if hf in ("inherit", *HOUR_FORMATS) else "inherit"
@@ -130,7 +146,7 @@ class ClockWidget:
                 hh = mm = ss = 0
             shown = full if self.seconds else hm
             txt = f"{shown.strip()} {ampm}".strip()
-            return clockface.analog(w, h, hh, mm, ss, txt, lines[0] if lines else "", fg, bg, dim, accent)
+            return clockface.analog(w, h, hh, mm, ss if self.seconds else None, txt, lines[0] if lines else "", fg, bg, dim, accent)
         if self.seconds:
             main, secs = full[:-3], full[-3:]
         else:
