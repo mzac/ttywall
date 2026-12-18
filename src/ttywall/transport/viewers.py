@@ -826,6 +826,7 @@ class ViewerRegistry:
                                 "data": g.get("data", "plain"), "icon": g.get("icon", "plane"),
                                 "range_km": None if rng == "auto" else float(rng),
                                 "sweep": bool(g.get("sweep", True)), "list_size": g.get("list_size", "small"),
+                                "scope": g.get("scope", "square"),
                                 "keybar": keybar}
         if g.get("map", "none") != "none":     # #153; the receiver position is never an option (see _gfx_feed)
             opts.update(map=g["map"], map_style=g.get("map_style", "phosphor"), map_airports=bool(g.get("map_airports", True)),

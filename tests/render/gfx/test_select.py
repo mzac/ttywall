@@ -18,6 +18,7 @@ T = 1_800_000_000.0
 
 def scene(w=1920, h=1080, n=20, **kw):
     kw.setdefault("sweep", False)
+    kw.setdefault("scope", "round")
     sc = RadarScene(w, h, fmt=None, dither=False, keybar=True, **kw)
     fx = facts(n)
     fx["trails"] = []

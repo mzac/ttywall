@@ -947,27 +947,30 @@ def keep_shape(layer: str, xs: list[int], ys: list[int], mpx: float, ends, q: fl
     return True
 
 
-def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj, range_km: float, *,
+def render_detailed(area: OsmArea, S, cx: int, cy: int, R: int, proj: Proj, range_km: float, *,
                     brightness: float = 0.7, labels: bool = True, label_font=None, airports_on: bool = True,
-                    k: float = 1.0):
-    """The detailed map as an ``L`` picture (S x S, ramp indices, 0 outside the range circle)."""
+                    k: float = 1.0, rect: bool = False):
+    """The detailed map as an ``L`` picture (S x S or (w, h), ramp indices, 0 outside the range circle; with ``rect``
+    the whole picture: a square scope)."""
     from PIL import Image, ImageDraw
 
-    from ttywall.render.gfx.map import RANGE_LABELS, _clip_circle, _lv, world
+    from ttywall.render.gfx.map import RANGE_LABELS, _clip_circle, _lv, reach_of, size_of, world
     store = area.store
     assert store is not None
-    im = Image.new("L", (S, S), 0)
+    W, H = size_of(S)
+    reach = reach_of(S, R, range_km, rect)
+    im = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(im)
     s = R / (range_km * 1000.0)                     # pixels per metre
     oe, on = (v * 1000.0 for v in area.frame.fwd(proj.lat0, proj.lon0))    # the view's centre in the area frame
-    half = range_km * 1000.0 * 1.05
+    half = reach * 1000.0 * 1.05
     box = (oe - half, on - half, oe + half, on + half)
     f = DETAIL.get(area.detail, 1.0)
     lod = lod_for(range_km, R)
     lv = lambda v: max(1, min(235, round(v * brightness)))          # noqa: E731
     # borders of the bundled data (OpenStreetMap extracts here hold none), under everything
     for layer, lvl in (("admin1", 80), ("border", 130)):
-        for pts in world().lines(layer, proj, range_km):
+        for pts in world().lines(layer, proj, reach):
             d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(lvl))
     mpx = 1.0 / s                                   # metres per pixel
     q = max(1.0, 1.5 * mpx)
@@ -989,7 +992,7 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
         if layer not in shapes:
             ne = NE_BEYOND.get(layer)     # beyond the downloaded area: the bundled line, same brightness
             if ne:
-                for pts in world().lines(ne, proj, range_km):
+                for pts in world().lines(ne, proj, reach):
                     d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts],
                            fill=lv(NE_LEVEL.get(layer, level)))
             continue
@@ -1012,7 +1015,7 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
             else:
                 d.line(flat, fill=fill, width=1)
     if airports_on:
-        for code, e, n, size, segs in airports_near(proj, range_km):
+        for code, e, n, size, segs in airports_near(proj, reach):
             from ttywall.render.gfx.map import RANGE_AIRPORTS
             if range_km > RANGE_AIRPORTS[size]:
                 continue
@@ -1032,12 +1035,12 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
             if label_font is not None and range_km <= RANGE_LABELS[size]:
                 d.text((x + 6 * k, y + 4 * k), code, font=label_font, fill=_lv("label", brightness))
     if labels and label_font is not None:
-        _place_labels(d, store, label_font, box, oe, on, cx, cy, R, s, range_km, f, lv, k)
-    return _clip_circle(im, cx, cy, R)
+        _place_labels(d, store, label_font, box, oe, on, cx, cy, R, s, range_km, f, lv, k, (W, H) if rect else None)
+    return im if rect else _clip_circle(im, cx, cy, R)
 
 
 def _place_labels(d, store: OsmStore, font, box, oe: float, on: float, cx: int, cy: int, R: int, s: float,
-                  range_km: float, f: float, lv, k: float) -> None:
+                  range_km: float, f: float, lv, k: float, fill_size: tuple[int, int] | None = None) -> None:
     cand = [p for p in store.places if range_km <= PLACE_REACH.get(p[0], 0) * f
             and box[0] <= p[2] <= box[2] and box[1] <= p[3] <= box[3]]
     cand.sort(key=lambda p: PLACE_RANK[p[0]])
@@ -1046,7 +1049,10 @@ def _place_labels(d, store: OsmStore, font, box, oe: float, on: float, cx: int, 
         if len(taken) >= MAX_LABELS:
             break
         x, y = cx + (e - oe) * s, cy - (n - on) * s
-        if (x - cx) ** 2 + (y - cy) ** 2 > (R - 6) ** 2:
+        if fill_size is not None:
+            if not (6 <= x <= fill_size[0] - 6 and 6 <= y <= fill_size[1] - 6):
+                continue
+        elif (x - cx) ** 2 + (y - cy) ** 2 > (R - 6) ** 2:
             continue
         txt = name.upper() if kind == "city" else name
         bb = d.textbbox((x + 5 * k, y - 8 * k), txt, font=font)

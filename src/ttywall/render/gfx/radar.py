@@ -30,14 +30,14 @@ from typing import Any, Mapping
 
 from PIL import Image, ImageChops, ImageDraw
 
-from ttywall.plugins._adsb import (EMERGENCY_SQUAWKS, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
+from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_SQUAWKS, FT_M, NM_KM, STALE_POSITION_S, Aircraft, decode, dist_unit, fmt_alt,
                                    fmt_dist, fmt_speed, label_data, plain_data, to_dist, trails_of)
 from ttywall.render.cells import sanitize
 from ttywall.render.gfx.geo import Proj
-from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, render_tiles,
-                                    render_vector)
+from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, reach_of,
+                                    render_tiles, render_vector)
 from ttywall.render.gfx.osmmap import area_for, render_detailed
-from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, canon_lut, palette
+from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, WHITE, canon_lut, palette
 from ttywall.render.gfx.scene import font
 from ttywall.render.widgets import hint_key_text
 
@@ -69,19 +69,20 @@ PANEL_MIN_W, PANEL_MIN_H, LIST_MIN_H = 420, 300, 720
 
 
 @lru_cache(maxsize=4)
-def _theta(S: int) -> Image.Image:
-    """Bearing of every pixel of an S x S scope, 16 bit."""
-    cx = cy = S // 2
+def _theta(W: int, H: int | None = None) -> Image.Image:
+    """Bearing of every pixel of a W x H scope (square when H is left out), 16 bit, about the centre (W//2, H//2)."""
+    H = W if H is None else H
+    cx, cy = W // 2, H // 2
     k = 65536 / (2 * math.pi)
     at = math.atan2
-    buf = array("i", bytes(4 * S * S))
+    buf = array("i", bytes(4 * W * H))
     i = 0
-    for y in range(S):
+    for y in range(H):
         dy = cy - y
-        for x in range(S):
+        for x in range(W):
             buf[i] = int(at(x - cx, dy) * k) & 65535
             i += 1
-    return Image.frombytes("I", (S, S), buf.tobytes())
+    return Image.frombytes("I", (W, H), buf.tobytes())
 
 
 @lru_cache(maxsize=8)
@@ -108,6 +109,9 @@ class Layout:
     ox: int                 # x of the scope in the picture
     box: tuple[int, int, int, int] | None   # panel x, y, w, h
     show_list: bool
+    scope: str = "round"    # "round" | "square" (the scope fills the area left of a narrow panel)
+    SW: int = 0             # scope picture size (round: S x S)
+    SH: int = 0
 
 
 def ring_text(v: float) -> str:
@@ -117,19 +121,54 @@ def ring_text(v: float) -> str:
     return f"{v:.0f}" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f}"
 
 
-def plan_layout(w: int, h: int, bar_h: int = 0) -> Layout:
-    """Panel to the right if the width left of the scope square is at least 420 px, else below the scope if the
+def panel_width(w: int) -> int:
+    """Width of the narrow flight panel of a square scope: 263 px at 1920, 206 at 1280 (and below)."""
+    return max(206, round(w * 0.137))
+
+
+def plan_layout(w: int, h: int, bar_h: int = 0, scope: str = "square") -> Layout:
+    """``scope="square"``: the scope is a rectangle filling the picture left of a narrow panel (``panel_width``, full
+    height; under 640 px of width there is no panel and the scope is the whole picture). ``"round"``: panel to the right if the width left of the scope square is at least 420 px, else below the scope if the
     height left is at least 300 px, else no panel and the scope centred (4:3 at 1024x768). Under 720 px of height
     the scope is the page and the track list is dropped. ``bar_h``: a strip at the bottom of the picture for the key
     bar, outside everything planned here."""
     h -= bar_h
     S = min(w, h)
     m = int(0.03 * S)
+    if scope == "square":
+        if w >= 640:
+            pw = panel_width(w)
+            return Layout(S, m, "right", 0, (w - pw, 0, pw, h), h >= LIST_MIN_H, "square", w - pw, h)
+        return Layout(S, m, "none", 0, None, False, "square", w, h)
     if w - S >= PANEL_MIN_W:
-        return Layout(S, m, "right", 0, (S, m, w - S - m, h - 2 * m), h >= LIST_MIN_H)
+        return Layout(S, m, "right", 0, (S, m, w - S - m, h - 2 * m), h >= LIST_MIN_H, "round", S, S)
     if h - S >= PANEL_MIN_H:
-        return Layout(S, m, "below", (w - S) // 2, (m, S, w - 2 * m, h - S - m), True)
-    return Layout(S, m, "none", (w - S) // 2, None, False)
+        return Layout(S, m, "below", (w - S) // 2, (m, S, w - 2 * m, h - S - m), True, "round", S, S)
+    return Layout(S, m, "none", (w - S) // 2, None, False, "round", S, S)
+
+
+def _clip_rect(ax: float, ay: float, bx: float, by: float, x0: float, y0: float,
+               x1: float, y1: float) -> tuple[float, float, float, float] | None:
+    """The part of segment a-b inside the rectangle (Liang-Barsky), or None."""
+    dx, dy = bx - ax, by - ay
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0), (dy, y1 - ay)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        r = q / p
+        if p < 0:
+            if r > t1:
+                return None
+            t0 = max(t0, r)
+        else:
+            if r < t0:
+                return None
+            t1 = min(t1, r)
+    if t0 >= t1:
+        return None
+    return ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1
 
 
 def _clip_circle(ax: float, ay: float, bx: float, by: float, cx: float, cy: float,
@@ -187,7 +226,7 @@ class RadarScene:
                  map_brightness: float = 0.7, tile_cache: str | None = None, sweep: bool = True,
                  map_detail: str = "normal", map_labels: bool = True, map_refresh_days: float = 30,
                  overpass_url: str | None = None, map_file: str | None = None, osm_cache: str | None = None,
-                 list_size: str = "small", keybar: bool = False) -> None:
+                 list_size: str = "small", keybar: bool = False, scope: str = "square") -> None:
         if w < 64 or h < 64:
             raise ValueError("picture too small")
         self.size = (w, h)
@@ -206,9 +245,12 @@ class RadarScene:
         self.bar_h = round(self.f_bar.size * 1.75) + 8 if keybar else 0   # the key bar's strip (set_hints)
         self.sweep_opt = bool(sweep)
         self.list_small = list_size != "normal"
-        self.layout = lay = plan_layout(w, h, self.bar_h)
+        self.scope = "round" if scope == "round" else "square"
+        self.layout = lay = plan_layout(w, h, self.bar_h, self.scope)
         S, self.m, self.ox = lay.S, lay.m, lay.ox
         self.S = S
+        self.SW, self.SH = lay.SW, lay.SH                            # the scope picture (round: S x S)
+        self.square = lay.scope == "square"
         k = self.k = max(0.85, S / 1080) * label_scale
         sz = lambda v: max(11, round(v * k))                         # noqa: E731
         self.f_ring, self.f_cs, self.f_l2 = font(sz(14)), font(sz(17), True), font(sz(15))
@@ -220,8 +262,16 @@ class RadarScene:
         self._r2_of: Any = None
         self.canon = canon_lut(self.pal, fmt)
         self.emc = RED if kind != "amber" else CYAN            # emergency accent: must differ from the theme colour
-        self.cx = self.cy = S // 2
-        self.R = max(20, S // 2 - self.m - round(46 * k))      # margins for overscan and the compass rose
+        self.cx, self.cy = self.SW // 2, self.SH // 2
+        if self.square:                                        # the range ring touches the top and bottom, almost
+            self.R = max(20, S // 2 - round(20 * k))
+            kp = min(w, h - self.bar_h) / 1080                  # the narrow panel's type: 14 px at 1080, 11 at 720
+            self.pf_h = font(max(13, round(19 * kp)), True)
+            self.pf_s = font(max(10, round(12 * kp)))
+            self.pf_r = font(max(11, round(14 * kp)))
+            self.pf_c = font(max(9, round(10 * kp)))
+        else:
+            self.R = max(20, S // 2 - self.m - round(46 * k))  # margins for overscan and the compass rose
         c = self.canon
         self.cv = (lambda v: c[int(v)]) if c else (lambda v: int(v))   # noqa: E731
         self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
@@ -249,9 +299,9 @@ class RadarScene:
         self.map_drawn = False
         self.dither_img = None
         if dither:
-            row = [bytes((BAYER[y][x % 4] * 4) // 16 for x in range(S)) for y in range(4)]
-            self.dither_img = Image.frombytes("L", (S, S), b"".join(row[y % 4] for y in range(S)))
-        self.theta = _theta(S)
+            row = [bytes((BAYER[y][x % 4] * 4) // 16 for x in range(self.SW)) for y in range(4)]
+            self.dither_img = Image.frombytes("L", (self.SW, self.SH), b"".join(row[y % 4] for y in range(self.SH)))
+        self._theta_img: Image.Image | None = None
         self.rng = random.Random(seed)
         self.clutter = clutter
         # data
@@ -287,6 +337,13 @@ class RadarScene:
         self._list_off = 0                                   # first listed row while a selection scrolls the list
         self._last_t: float | None = None
         self._mask_cache: dict[tuple, tuple] = {}
+
+    @property
+    def theta(self) -> Image.Image:
+        """Bearing of every scope pixel; built on first use (only a sweeping scope needs it)."""
+        if self._theta_img is None:
+            self._theta_img = _theta(self.SW, self.SH)
+        return self._theta_img
 
     # ---- inputs --------------------------------------------------------------------------------------------------
     def palette(self) -> bytes:
@@ -400,7 +457,28 @@ class RadarScene:
         return self.cx + (e - self.view_de) * k, self.cy - (n - self.view_dn) * k
 
     def _visible(self, e: float, n: float) -> bool:
+        if self.square:
+            x, y = self._px(e, n)
+            return 6 <= x <= self.SW - 6 and 6 <= y <= self.SH - 6
         return math.hypot(e - self.view_de, n - self.view_dn) < self.range_km * 0.97
+
+    def _clip(self, ax: float, ay: float, bx: float, by: float) -> tuple[float, float, float, float] | None:
+        """The part of a line inside the scope: its circle, or its rectangle."""
+        if self.square:
+            return _clip_rect(ax, ay, bx, by, 3, 3, self.SW - 3, self.SH - 3)
+        return _clip_circle(ax, ay, bx, by, self.cx, self.cy, self.R * 0.97)
+
+    def _edge_pt(self, brg: float, inset: float = 0.0) -> tuple[float, float, float, float]:
+        """Where the ray from the centre at bearing ``brg`` leaves the scope rectangle (shrunk by ``inset``):
+        (x, y, inward normal x, inward normal y)."""
+        a = math.radians(brg)
+        dx, dy = math.sin(a), -math.cos(a)
+        hw, hh = self.SW / 2 - inset, self.SH / 2 - inset
+        tx = hw / abs(dx) if abs(dx) > 1e-9 else math.inf
+        ty = hh / abs(dy) if abs(dy) > 1e-9 else math.inf
+        if tx < ty:
+            return self.cx + dx * tx, self.cy + dy * tx, -math.copysign(1, dx), 0.0
+        return self.cx + dx * ty, self.cy + dy * ty, 0.0, -math.copysign(1, dy)
 
     def _ordered(self, shown: list) -> list:
         """The flight list's order: emergencies first, then nearest to the receiver."""
@@ -458,13 +536,17 @@ class RadarScene:
         self._static_key = key
         self._sig = None
         S, cx, cy, R = self.S, self.cx, self.cy, self.R
-        st = Image.new("L", (S, S), 0)          # always visible (ramp index)
-        ex = Image.new("L", (S, S), 0)          # reflectivity (encoded, 0..255)
+        SW, SH, sq = self.SW, self.SH, self.square
+        st = Image.new("L", (SW, SH), 0)        # always visible (ramp index)
+        ex = Image.new("L", (SW, SH), 0)        # reflectivity (encoded, 0..255)
         ds, de = ImageDraw.Draw(st), ImageDraw.Draw(ex)
         rng = random.Random(7)
         rx, ry = self._px(0.0, 0.0)             # the receiver (the scope's centre unless panned)
         self.obst_static: list[tuple] = [(rx - 9, ry - 9, rx + 9, ry + 9)]
-        de.ellipse((cx - R, cy - R, cx + R, cy + R), fill=self.bg)
+        if sq:
+            de.rectangle((0, 0, SW, SH), fill=self.bg)
+        else:
+            de.ellipse((cx - R, cy - R, cx + R, cy + R), fill=self.bg)
         if mp is not None:                       # added to the background (a dim map must not vanish under it)
             st = ImageChops.add(st, mp).point(self.map_clamp)
             ds = ImageDraw.Draw(st)
@@ -481,33 +563,44 @@ class RadarScene:
                         de.point((x, y), fill=rng.randrange(70, 110))
         rings = 4
         disp = to_dist(self.range_km, self.units)
-        for i in range(1, rings + 1):
+        n_rings = rings
+        if sq:                                   # the rings go on to the corners (the picture clips them)
+            n_rings = max(rings, int(math.hypot(SW / 2, SH / 2) / R * rings) + 1)
+        for i in range(1, n_rings + 1):
             r = R * i / rings
-            ds.ellipse((cx - r, cy - r, cx + r, cy + r), outline=46 if i < rings else 74, width=1 if i < rings else 2)
+            ds.ellipse((cx - r, cy - r, cx + r, cy + r), outline=46 if i != rings else 74, width=1 if i != rings else 2)
             de.ellipse((cx - r, cy - r, cx + r, cy + r), outline=110, width=1)
-            if i < rings:
-                v = disp * i / rings
-                txt = ring_text(v)
-                xy = (cx + 5, cy - r + 3)
-                ds.text(xy, txt, font=self.f_ring, fill=84)
-                bb = ds.textbbox(xy, txt, font=self.f_ring)
+            if i != rings:
+                txt = ring_text(disp * i / rings)
+                if r <= cy - 14 * self.k:        # on the north axis; further out (a wide scope) on the east axis
+                    xy, anchor = (cx + 5, cy - r + 3), "la"
+                elif sq and r <= SW - cx - 12 * self.k:
+                    xy, anchor = (cx + r - 5, cy + 4), "ra"
+                else:
+                    continue
+                ds.text(xy, txt, font=self.f_ring, fill=84, anchor=anchor)
+                bb = ds.textbbox(xy, txt, font=self.f_ring, anchor=anchor)
                 self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
+        far = math.hypot(SW, SH) if sq else R
         for b in range(0, 360, 30):              # faint radials
-            ds.line((*self._xy(b, R * 0.06), *self._xy(b, R)), fill=30)
-            de.line((*self._xy(b, R * 0.06), *self._xy(b, R)), fill=80)
-        for b in range(0, 360, 5):               # bearing ticks outside the rim
-            ln = 14 if b % 30 == 0 else 9 if b % 10 == 0 else 5
-            ds.line((*self._xy(b, R + 2), *self._xy(b, R + 2 + ln)), fill=120 if b % 10 == 0 else 78)
-        for b in range(0, 360, 30):
-            txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
-            f = self.f_cmp if b % 90 == 0 else self.f_ring
-            x, y = self._xy(b, R + 30 * self.k)
-            ds.text((x, y), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
-        if math.hypot(rx - cx, ry - cy) < R:
+            ds.line((*self._xy(b, R * 0.06), *self._xy(b, far)), fill=30)
+            de.line((*self._xy(b, R * 0.06), *self._xy(b, far)), fill=80)
+        if sq:
+            self._edge_marks(ds)
+        else:
+            for b in range(0, 360, 5):           # bearing ticks outside the rim
+                ln = 14 if b % 30 == 0 else 9 if b % 10 == 0 else 5
+                ds.line((*self._xy(b, R + 2), *self._xy(b, R + 2 + ln)), fill=120 if b % 10 == 0 else 78)
+            for b in range(0, 360, 30):
+                txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
+                f = self.f_cmp if b % 90 == 0 else self.f_ring
+                x, y = self._xy(b, R + 30 * self.k)
+                ds.text((x, y), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
+        if (0 <= rx <= SW and 0 <= ry <= SH) if sq else math.hypot(rx - cx, ry - cy) < R:
             ds.line((rx - 7, ry, rx + 7, ry), fill=120)
             ds.line((rx, ry - 7, rx, ry + 7), fill=120)
         self.map_drawn = mp is not None
-        att = self._attribution() if mp is not None else None
+        att = self._attribution() if mp is not None and not sq else None   # a square scope: the panel carries it
         if att:
             xy = (self.m, S - self.m - round(18 * self.k))
             ds.text(xy, att, font=self.f_small, fill=100)
@@ -516,6 +609,25 @@ class RadarScene:
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
         self.fixed = self.static
+
+    def _edge_marks(self, ds: ImageDraw.ImageDraw) -> None:
+        """Bearing ticks along the edges of a square scope (every 5 degrees, longer at 10 and 30) with the labels of
+        every 30 just inside them. The label boxes are obstacles for the data blocks."""
+        k = self.k
+        for b in range(0, 360, 5):
+            x, y, nx, ny = self._edge_pt(b)
+            ln = round((14 if b % 30 == 0 else 9 if b % 10 == 0 else 5) * k)
+            ds.line((x, y, x + nx * ln, y + ny * ln), fill=120 if b % 10 == 0 else 78)
+        for b in range(0, 360, 30):
+            txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
+            f = self.f_cmp if b % 90 == 0 else self.f_ring
+            x, y, nx, ny = self._edge_pt(b)
+            tw, th = f.getlength(txt), f.size
+            gap = round(18 * k)
+            cx_ = min(max(x + nx * (gap + (tw / 2 if nx else 0)), tw / 2 + 3), self.SW - tw / 2 - 3)
+            cy_ = min(max(y + ny * (gap + (th / 2 if ny else 0) - (3 if ny else 0)), th / 2 + 3), self.SH - th / 2 - 3)
+            ds.text((cx_, cy_), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
+            self.obst_static.append((cx_ - tw / 2 - 3, cy_ - th / 2 - 3, cx_ + tw / 2 + 3, cy_ + th / 2 + 3))
 
     # ---- map -------------------------------------------------------------------------------------------------------
     def _attribution(self) -> str | None:
@@ -548,8 +660,9 @@ class RadarScene:
         img = None
         if self.map_mode == "vector":
             try:
-                img = render_vector(self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
-                                    airports_on=self.map_airports, label_font=self.f_small, k=self.k)
+                img = render_vector((self.SW, self.SH), self.cx, self.cy, self.R, proj, rk,
+                                    brightness=self.map_brightness, airports_on=self.map_airports,
+                                    label_font=self.f_small, k=self.k, rect=self.square)
             except Exception as e:      # noqa: BLE001
                 self._warn_once(f"vector map failed ({type(e).__name__})")
         else:
@@ -583,9 +696,11 @@ class RadarScene:
                 if len(self._jobs) > 4:
                     self._jobs.pop(next(iter(self._jobs)))
                 br = self.map_brightness
+                sq = self.square
                 job = self._jobs[key] = TileJob(
-                    self._tc, proj, rk, self.R, self.S,
-                    lambda p, r, R, S, z, got: render_tiles(p, r, R, S, z, got, brightness=br))
+                    self._tc, proj, rk, self.R, (self.SW, self.SH),
+                    lambda p, r, R, S, z, got: render_tiles(p, r, R, S, z, got, brightness=br, rect=sq),
+                    reach_km=reach_of((self.SW, self.SH), self.R, rk, sq))
             if not job.done.is_set():
                 # not ready: the previous try's picture, or the last view's moved to this centre (a pan or a follow
                 # step keeps its map instead of blinking off), or no map until it is; asked again next frame
@@ -616,12 +731,13 @@ class RadarScene:
         img = None
         try:
             if ready:
-                img = render_detailed(area, self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
-                                      labels=self.map_labels, label_font=self.f_small, airports_on=self.map_airports,
-                                      k=self.k)
+                img = render_detailed(
+                    area, (self.SW, self.SH), self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
+                    labels=self.map_labels, label_font=self.f_small, airports_on=self.map_airports, k=self.k,
+                    rect=self.square)
             else:
-                img = render_vector(self.S, self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
-                                    airports_on=self.map_airports, label_font=self.f_small, k=self.k)
+                img = render_vector((self.SW, self.SH), self.cx, self.cy, self.R, proj, rk, brightness=self.map_brightness,
+                                    airports_on=self.map_airports, label_font=self.f_small, k=self.k, rect=self.square)
         except Exception as e:      # noqa: BLE001
             self._warn_once(f"detailed map failed ({type(e).__name__})")
         self._map_gen += 1
@@ -638,13 +754,14 @@ class RadarScene:
             return self._stand[1]
         k = self.R / self.range_km
         dx, dy = round((old[5] - key[5]) * k), round((key[6] - old[6]) * k)
-        if math.hypot(dx, dy) >= self.R:
+        if (abs(dx) >= self.SW or abs(dy) >= self.SH) if self.square else math.hypot(dx, dy) >= self.R:
             return None
-        img = Image.new("L", (self.S, self.S), 0)
+        img = Image.new("L", (self.SW, self.SH), 0)
         img.paste(self._map_img[1], (dx, dy))
-        mask = Image.new("L", (self.S, self.S), 0)
-        ImageDraw.Draw(mask).ellipse((self.cx - self.R, self.cy - self.R, self.cx + self.R, self.cy + self.R), fill=255)
-        img = ImageChops.multiply(img, mask)
+        if not self.square:
+            mask = Image.new("L", (self.SW, self.SH), 0)
+            ImageDraw.Draw(mask).ellipse((self.cx - self.R, self.cy - self.R, self.cx + self.R, self.cy + self.R), fill=255)
+            img = ImageChops.multiply(img, mask)
         self._stand = ((old, key), img)
         self._map_gen += 1          # the static layer is redrawn with it (and again when the real picture comes)
         return img
@@ -712,7 +829,7 @@ class RadarScene:
                     (ax, ay), (bx, by) = path[k], path[k + 1]
                     if (ax - bx) ** 2 + (ay - by) ** 2 < 0.25:
                         continue
-                    seg = _clip_circle(ax, ay, bx, by, cx, cy, R * 0.97)   # a zoomed or panned view: stay in the scope
+                    seg = self._clip(ax, ay, bx, by)   # a zoomed or panned view: stay in the scope
                     if seg is None:
                         continue
                     f = (k + 1) / nseg               # 0 = oldest segment .. 1 = the one ending at the aircraft
@@ -736,7 +853,7 @@ class RadarScene:
             a = tr.ac
             vec = self._vector(a, x, y)
             if vec:
-                seg = _clip_circle(*vec, cx, cy, R * 0.97)
+                seg = self._clip(*vec)
                 if seg:
                     d.line(seg, fill=cv(170 * dm))
                     ln = math.hypot(seg[2] - seg[0], seg[3] - seg[1])
@@ -832,6 +949,7 @@ class RadarScene:
         obstacles (history dots, speed vectors) are avoided when a slot is free of them, else crossed: the text has a
         dark halo, and a block matters more than a dot under it."""
         R, cx, cy = self.R, self.cx, self.cy
+        sq = self.square
         cv = self.cv
         f1, f2 = self.f_cs, self.f_l2
         gx, gy = f2.size * 0.9, 4
@@ -862,7 +980,10 @@ class RadarScene:
             def free(b, strict: bool) -> bool:
                 for q in (b[0], b[2]):
                     for r in (b[1], b[3]):
-                        if math.hypot(q - cx, r - cy) > R - 6:
+                        if sq:
+                            if not (6 <= q <= self.SW - 6 and 6 <= r <= self.SH - 6):
+                                return False      # a corner outside the scope rectangle
+                        elif math.hypot(q - cx, r - cy) > R - 6:
                             return False          # a corner outside the scope circle
                 for o in (itertools.chain(obst, soft) if strict else obst):
                     if o[0] <= x + 9 and o[2] >= x - 9 and o[1] <= y + 9 and o[3] >= y - 9:
@@ -965,8 +1086,12 @@ class RadarScene:
             d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=cv(v))
         if any(tr.ac.emergency for tr, _ in shown):
             self._emg_rings(d, shown, int(t) % 2 if self.flash else 1)
-        bx, by = self._xy(a * 360, R)                        # the trace: three lines, centre brightest
-        ux, uy = (by - cy) / R, -(bx - cx) / R               # unit normal to the beam
+        if self.square:                                      # the trace runs to the edge of the rectangle
+            bx, by = self._edge_pt(a * 360)[:2]
+        else:
+            bx, by = self._xy(a * 360, R)                    # the trace: three lines, centre brightest
+        bl = math.hypot(bx - cx, by - cy) or 1.0
+        ux, uy = (by - cy) / bl, -(bx - cx) / bl             # unit normal to the beam
         for off, v in ((-1.0, 120), (0.0, 200), (1.0, 120)):
             d.line((cx + ux * off, cy + uy * off, bx + ux * off, by + uy * off), fill=cv(v))
         return self._compose(scope, t, shown)
@@ -1144,7 +1269,7 @@ class RadarScene:
             tw = max(f.getlength(t_) for _, t_ in self._help)
             lh = f.size + 8
             W, H = round(kw + tw) + 48, lh * (len(self._help) + 2) + 16
-            W, H = min(W, self.S - 8), min(H, self.S - 8)
+            W, H = min(W, self.SW - 8), min(H, self.SH - 8)
             im = Image.new("L", (W, H), 0)
             d = ImageDraw.Draw(im)
             d.rectangle((0, 0, W - 1, H - 1), outline=self.cv(150), width=2)
@@ -1155,7 +1280,7 @@ class RadarScene:
                 d.text((24 + kw, y), t_, font=f, fill=self.cv(170))
             self._help_img = (key, im.point(self.canon) if self.canon else im)
         im = self._help_img[1]
-        out.paste(im, (self.ox + (self.S - im.width) // 2, (self.S - im.height) // 2))
+        out.paste(im, (self.ox + (self.SW - im.width) // 2, (self.SH - im.height) // 2))
 
     # ---- text and accents ------------------------------------------------------------------------------------------
     def _masks(self, text: str, font_) -> tuple[Image.Image, Image.Image, int, int]:
@@ -1202,12 +1327,12 @@ class RadarScene:
         ImageDraw.Draw(m).text((xy[0] - box[0], xy[1] - box[1]), text, font=font_, fill=255, anchor=anchor)
         im.paste(m.point([base + min(3, v // 64) for v in range(256)]), box[:2], m.point([255 if v >= 48 else 0 for v in range(256)]))
 
-    def _counts(self, p: Image.Image, x0: int, y: int, font_) -> int:
+    def _counts(self, p: Image.Image, x0: int, y: int, font_, step_k: float = 6.5) -> int:
         """Header counts of every page (CRIT n, WARN n, MUTED); returns the x after them."""
         crit, warn, muted, unknown = self.alert
         d = ImageDraw.Draw(p)
         x = x0
-        step = round(font_.size * 6.5)
+        step = round(font_.size * step_k)
         for nm, cnt, base in (("CRIT", crit, self.emc), ("WARN", warn, AMBER)):
             if cnt:
                 self._accent(p, (x, y), f"{nm} {cnt}", font_, base)
@@ -1241,7 +1366,123 @@ class RadarScene:
         self._panel = p.point(self.canon) if self.canon else p
         return self._panel
 
+    def _narrow_panel(self, t: float, shown: list) -> None:
+        """The condensed panel of a square scope: two header lines (clock, TRK / RNG / FAR / MSG/S, counts), then the
+        flight list in five columns (FLIGHT, TYPE, FL with a trend arrow, GS, distance), emergencies pinned at the
+        top, the selected row highlighted, "N of M" and the map credit at the bottom."""
+        lay = self.layout
+        tick = int(t) if self.sweeping else int(t) // 60      # the clock: seconds on a sweeping scope, else minutes
+        key = (tick, self.alert, self._gen, self.no_data_since, self._static_key, self.sweeping,
+               tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.sel, self.follow, self.view_text())
+        if key == self._panel_key and self._panel:
+            return
+        self._panel_key = key
+        W, H = lay.box[2:]
+        p = Image.new("L", (W, H), 0)
+        d = ImageDraw.Draw(p)
+        cv = self.cv
+        fh, fs, fr, fc = self.pf_h, self.pf_s, self.pf_r, self.pf_c
+        pad = max(8, round(fr.size * 0.7))
+        x0, right = pad, W - pad
+        d.line((0, 0, 0, H), fill=cv(46))                        # the edge to the scope
+        y = max(6, round(fr.size * 0.7))
+        d.text((x0, y), "ADS-B", font=fh, fill=cv(210))
+        self._accent(p, (right, y), time.strftime("%H:%M:%SZ" if self.sweeping else "%H:%MZ", time.gmtime(t)), fh, AMBER, "ra")
+        y += fh.size + round(fr.size * 0.6)
+        far = max((math.hypot(h[0][1], h[0][2]) for _, h in shown), default=0.0)
+        u = dist_unit(self.units).upper()
+        mps = self.facts.get("messages_per_s")
+        stats = (("TRK", f"{len(shown)}"), ("RNG", f"{to_dist(self.range_km, self.units):.0f}{u}"),
+                 ("FAR", f"{to_dist(far, self.units):.0f}{u}"),
+                 ("MSG/S", f"{mps:.0f}" if isinstance(mps, (int, float)) and not isinstance(mps, bool) else "-"))
+        cw = (right - x0) / len(stats)
+        for i, (k_, v) in enumerate(stats):
+            d.text((x0 + i * cw, y), k_, font=fs, fill=cv(100))
+            self._accent(p, (x0 + i * cw, y + fs.size + 2), v, fr, AMBER)
+        y += fs.size + fr.size + round(fr.size * 0.7)
+        if self.no_data_since is not None:
+            self._accent(p, (x0, y), f"NO DATA since {time.strftime('%H:%MZ', time.gmtime(self.no_data_since))}", fs, AMBER)
+        else:
+            self._counts(p, x0, y, fs, 4.6)
+            if self.sweeping:
+                d.text((right, y), f"SWEEP {self.period:.0f}s", font=fs, fill=cv(100), anchor="ra")
+        y += fs.size + round(fr.size * 0.4)
+        view = self.view_text()
+        if view != "centred":                                    # a zoomed or panned view says so
+            self._accent(p, (x0, y), view, fs, AMBER)
+            y += fs.size + round(fr.size * 0.4)
+        foot = H - fc.size - round(fr.size * 0.6)                # the bottom line
+        y += round(fr.size * 0.3)
+        if lay.show_list:
+            d.line((x0, y, right, y), fill=cv(46))
+            y += round(fr.size * 0.5)
+            cwd = fr.getlength("0")
+            cols = (("FLIGHT", 0.0, "l"), ("TYPE", 8.4, "l"), ("FL" if self.units == "aviation" else "ALT", 17.0, "r"),
+                    ("GS", 21.4, "r"), (u, 26.6, "r"))
+            fit = min(1.0, (right - x0) / (26.8 * cwd))
+            for name, c, al in cols:
+                d.text((x0 + c * cwd * fit, y), name, font=fs, fill=cv(115), anchor="la" if al == "l" else "ra")
+            y += fs.size + round(fr.size * 0.4)
+            lst = self._ordered(shown)
+            step = fr.size + max(2, round(fr.size * 0.22))
+            cap = max(1, int((foot - 4 - y) // step))                    # rows that fit
+            off = 0
+            npin = sum(1 for tr, _ in lst if tr.ac.emergency)       # emergency rows stay at the top, never scrolled away
+            rest_cap = max(1, cap - npin)
+            sel_i = next((i - npin for i, (tr, _) in enumerate(lst) if tr.key == self.sel and i >= npin), -1)
+            if sel_i >= 0:                       # the list scrolls to keep the selected row visible
+                off = min(self._list_off, max(0, len(lst) - npin - rest_cap))
+                off = sel_i if sel_i < off else sel_i - rest_cap + 1 if sel_i >= off + rest_cap else off
+            self._list_off = off
+            listed = 0
+            sel_col = self.emc if self.kind == "amber" else AMBER
+            for tr, hits in lst[:npin] + lst[npin + off:]:
+                if y + step > foot - 2:
+                    break
+                listed += 1
+                ac = tr.ac
+                _, e, n = hits[0]
+                if ac.emergency:                 # a red bar, white text
+                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=self.emc + 0)
+                elif tr.key == self.sel:         # the selected row: a dim bar in the accent, text in its top level
+                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=sel_col + 0)
+                if ac.alt == ALT_GROUND:
+                    alt = "GND"
+                elif ac.alt == ALT_UNKNOWN:
+                    alt = "-"
+                else:
+                    alt = f"{round(max(0, ac.alt if self.units == 'aviation' else ac.alt * FT_M) / 100):03d}"
+                arrow = "\u2191" if ac.vs > 250 else "\u2193" if ac.vs < -250 else ""
+                third = (f"{ac.squawk:04d}" if ac.squawk in EMERGENCY_SQUAWKS else "EMRG") if ac.emergency \
+                    else (sanitize(ac.type) or "-")
+                vals = (sanitize(ac.callsign), third, alt + arrow, fmt_speed(ac.gs, self.units),
+                        fmt_dist(math.hypot(e, n), self.units))
+                dm = COAST_CEIL if tr.coasting(t) else 1.0
+                for (name, c, al), v in zip(cols, vals):
+                    xy = (x0 + c * cwd * fit, y)
+                    anc = "la" if al == "l" else "ra"
+                    if ac.emergency:
+                        self._accent(p, xy, v, fr, WHITE, anc)
+                    elif tr.key == self.sel:
+                        self._accent(p, xy, v, fr, sel_col, anc)
+                    else:
+                        d.text(xy, v, font=fr, fill=cv((185 if name != "TYPE" else 135) * dm), anchor=anc)
+                y += step
+            count = f"{npin + off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
+            d.text((right, foot), count, font=fs, fill=cv(100), anchor="ra")
+            room = right - x0 - fs.getlength(count) - fc.size
+            att = self._attribution() if self.map_drawn else None
+            if att == OSM_ATTRIBUTION and fc.getlength(att) > room:
+                att = "\u00a9 OSM contributors"
+            while att and fc.getlength(att) > room:
+                att = att[:-1]
+            if att:
+                d.text((x0, foot + 1), att, font=fc, fill=cv(100))
+        self._panel = p.point(self.canon) if self.canon else p
+
     def _draw_panel(self, t: float, shown: list) -> None:
+        if self.square:
+            return self._narrow_panel(t, shown)
         lay = self.layout
         tick = int(t) if self.sweeping else int(t) // 60      # the clock: seconds on a sweeping scope, else minutes
         key = (tick, self.alert, self._gen, self.no_data_since, self._static_key, self.sweeping,

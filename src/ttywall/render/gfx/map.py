@@ -308,8 +308,10 @@ class TileJob:
     """Fetches the tiles for one (range, size, centre) in a background thread and builds the scope-sized picture;
     ``result`` is None until it is ready or when it failed (``failed``). Nothing here blocks the frame loop."""
 
-    def __init__(self, cache: TileCache, proj: Proj, range_km: float, radius_px: int, size: int, build) -> None:
+    def __init__(self, cache: TileCache, proj: Proj, range_km: float, radius_px: int, size, build,
+                 reach_km: float | None = None) -> None:
         self.cache, self.proj, self.range_km, self.radius_px, self.size = cache, proj, range_km, radius_px, size
+        self.reach_km = reach_km or range_km      # a rectangular scope needs tiles out to its corners
         self.result = None
         self.failed = False
         self.partial = False           # some tiles of the set could not be fetched (asked for again later)
@@ -327,10 +329,10 @@ class TileJob:
     def _run(self) -> None:
         try:
             z = pick_zoom(self.proj.lat0, self.range_km, self.radius_px)
-            tiles = tile_set(self.proj, self.range_km, z)
+            tiles = tile_set(self.proj, self.reach_km, z)
             while len(tiles) > MAX_TILES and z > 0:
                 z -= 1
-                tiles = tile_set(self.proj, self.range_km, z)
+                tiles = tile_set(self.proj, self.reach_km, z)
             got = {}
             for t in tiles:
                 if self.cancelled.is_set():
@@ -364,21 +366,38 @@ def _lv(name: str, brightness: float) -> int:
     return max(1, min(235, round(LEVELS[name] * brightness)))
 
 
-def render_vector(S: int, cx: int, cy: int, R: int, proj: Proj, range_km: float, *, brightness: float = 0.7,
-                  airports_on: bool = True, label_font=None, k: float = 1.0):
-    """The vector map as an ``L`` picture (S x S, ramp indices, 0 outside the range circle)."""
+def size_of(S) -> tuple[int, int]:
+    """A scope size given as one number (square) or as (width, height)."""
+    return (S, S) if isinstance(S, int) else (int(S[0]), int(S[1]))
+
+
+def reach_of(S, R: int, range_km: float, rect: bool) -> float:
+    """Distance (km) from the centre the picture needs data for: the range for a round scope, the half diagonal of
+    the rectangle for a square one (its corners lie beyond the range ring)."""
+    if not rect:
+        return range_km
+    w, h = size_of(S)
+    return range_km * max(1.0, math.hypot(w / 2, h / 2) / R)
+
+
+def render_vector(S, cx: int, cy: int, R: int, proj: Proj, range_km: float, *, brightness: float = 0.7,
+                  airports_on: bool = True, label_font=None, k: float = 1.0, rect: bool = False):
+    """The vector map as an ``L`` picture (S x S or (w, h), ramp indices, 0 outside the range circle, or outside the
+    picture for ``rect``: a square scope, the map fills it to the corners)."""
     from PIL import Image, ImageDraw
-    im = Image.new("L", (S, S), 0)
+    W, H = size_of(S)
+    im = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(im)
     s = R / range_km
     data = world()
+    reach = reach_of(S, R, range_km, rect)
     for layer in LAYER_ORDER:
         lv = _lv(layer, brightness)
-        for pts in data.lines(layer, proj, range_km):
+        for pts in data.lines(layer, proj, reach):
             xy = [(cx + e * s, cy - n * s) for e, n in pts]
             d.line(xy, fill=lv, width=1)
     if airports_on:
-        for code, e, n, size, segs in airports_near(proj, range_km):
+        for code, e, n, size, segs in airports_near(proj, reach):
             if range_km > RANGE_AIRPORTS[size]:
                 continue
             x, y = cx + e * s, cy - n * s
@@ -394,7 +413,7 @@ def render_vector(S: int, cx: int, cy: int, R: int, proj: Proj, range_km: float,
                 d.line((x, y - r, x, y + r), fill=_lv("airport", brightness))
             if label_font is not None and range_km <= RANGE_LABELS[size]:
                 d.text((x + 6 * k, y + 4 * k), code, font=label_font, fill=_lv("label", brightness))
-    return _clip_circle(im, cx, cy, R)
+    return im if rect else _clip_circle(im, cx, cy, R)
 
 
 def _clip_circle(im, cx: int, cy: int, R: int):
@@ -406,8 +425,8 @@ def _clip_circle(im, cx: int, cy: int, R: int):
     return out
 
 
-def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[tuple[int, int], bytes], *,
-                 brightness: float = 0.7):
+def render_tiles(proj: Proj, range_km: float, R: int, S, z: int, got: dict[tuple[int, int], bytes], *,
+                 brightness: float = 0.7, rect: bool = False):
     """Reproject the fetched Web Mercator tiles into the scope: for a grid of destination vertices the source
     position in the tile mosaic is computed once (inverse azimuthal equidistant, then Mercator) and Pillow's MESH
     transform fills the cells. Luminance becomes a dim phosphor level (inverted: OSM land is light, the scope dark)."""
@@ -415,7 +434,8 @@ def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[
 
     from PIL import Image
     n = 1 << z
-    cx = cy = S // 2
+    W, H = size_of(S)
+    cx, cy = W // 2, H // 2
     ctx, cty = merc_px(proj.lat0, proj.lon0, z)
     cpx = ctx
 
@@ -435,7 +455,8 @@ def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[
         mos.paste(tile.resize((256, 256)) if tile.size != (256, 256) else tile, ((cols[t] - x0) * 256, (t[1] - y0) * 256))
     kmpp = range_km / R
     step = 24
-    xs = list(range(0, S, step)) + [S]
+    xs = list(range(0, W, step)) + [W]
+    ys = list(range(0, H, step)) + [H]
     cache: dict[tuple[int, int], tuple[float, float]] = {}
 
     def src(x: int, y: int) -> tuple[float, float]:
@@ -450,17 +471,18 @@ def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[
 
     mesh = []
     for a, xa in enumerate(xs[:-1]):
-        for b, ya in enumerate(xs[:-1]):
-            xb, yb = xs[a + 1], xs[b + 1]
+        for b, ya in enumerate(ys[:-1]):
+            xb, yb = xs[a + 1], ys[b + 1]
             q = (*src(xa, ya), *src(xa, yb), *src(xb, yb), *src(xb, ya))
             mesh.append(((xa, ya, xb, yb), q))
-    out = mos.transform((S, S), Image.MESH, mesh, Image.BILINEAR)
+    out = mos.transform((W, H), Image.MESH, mesh, Image.BILINEAR)
     # Light tile styles (OpenStreetMap: land ~242, water ~200, roads near white, text dark) have little contrast once
     # inverted: stretch the inverted luminance inside the circle (1 % cut at both ends) so that the lightest ground is
     # 0 and the darkest detail is ``top``; water and roads then stand out above the scope's background.
     from PIL import ImageChops, ImageDraw
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).ellipse((cx - R, cy - R, cx + R, cy + R), fill=255)
+    mask = Image.new("L", (W, H), 255 if rect else 0)
+    if not rect:
+        ImageDraw.Draw(mask).ellipse((cx - R, cy - R, cx + R, cy + R), fill=255)
     inv = ImageChops.invert(out)
     hist = inv.histogram(mask=mask)
     total = sum(hist) or 1
@@ -479,4 +501,4 @@ def render_tiles(proj: Proj, range_km: float, R: int, S: int, z: int, got: dict[
     span = max(24, hi - lo)                  # a flat picture (one colour) stays dark instead of being stretched
     top = max(8, round(100 * brightness))
     lut = [round(top * min(1.0, max(0.0, (v - lo) / span)) ** 1.2) for v in range(256)]
-    return _clip_circle(inv.point(lut), cx, cy, R)
+    return inv.point(lut) if rect else _clip_circle(inv.point(lut), cx, cy, R)

@@ -6,7 +6,16 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
+### Added
+- Radar page option `scope: round|square` (default `square`). The square scope is the whole area left of a narrow panel: the map,
+  the range rings (to the corners, clipped) and the aircraft fill the rectangle (1657 x 1080 at 1920 x 1080 instead of a
+  1080 px circle), with bearing ticks and labels along the edges. `round` keeps the circular scope and its wide panel.
+
 ### Changed
+- Radar panel next to a square scope is condensed: 263 px at 1920 (206 px at 1280) instead of 840, two header lines (TRK, RNG,
+  FAR, MSG/S and the counts) and five columns FLIGHT, TYPE, FL with a climb/descent arrow, GS and distance (the bearing is
+  gone); selected and emergency rows are bars (the emergency row is pinned to the top and shows the squawk). Pages that
+  must stay as they were set `scope: round`. No change to the display client or the wire format.
 - Radar: aircraft stand out from the map. The map is held to the dimmest levels of the ramp, icons are brighter (also with the sweep
   off), each aircraft shows up to six fading history dots (newest brightest) instead of a trail line, a one-minute speed vector
   (at most a third of the radius) replaces the short heading leader, data-block text has a dark halo, an emergency squawk (7500/7600/7700) draws a ring that flashes

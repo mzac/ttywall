@@ -18,6 +18,7 @@ T = 1_800_000_000.0
 
 
 def scene(w=1280, h=720, n=30, **kw):
+    kw.setdefault("scope", "round")
     sc = RadarScene(w, h, fmt=None, dither=False, **kw)
     sc.update(facts(n), T)
     return sc
@@ -84,7 +85,7 @@ def test_panned_view_draws_the_receiver_mark_off_centre_and_the_blips_move():
 
 
 def test_sweep_off_gives_the_same_picture_object_between_updates():
-    sc = RadarScene(1280, 720, fmt=None, dither=False, sweep=False)
+    sc = RadarScene(1280, 720, fmt=None, dither=False, sweep=False, scope="round")
     sc.update(facts(30, emergency=None), T)
     a = sc.render(T + 1.0)
     assert sc.render(T + 2.0) is a and sc.render(T + 7.3) is a
@@ -209,7 +210,7 @@ def test_track_history_stays_inside_a_zoomed_scope():
     assert _clip_circle(20, 20, 30, 30, 0, 0, 10) is None
     assert _clip_circle(-1, 0, 1, 0, 0, 0, 10) == (-1, 0, 1, 0)
     base = facts(1, emergency=None)
-    sc = RadarScene(1280, 720, sweep=False)
+    sc = RadarScene(1280, 720, sweep=False, scope="round")
     sc.update(base, T)
     e, n = sc.tracks[0].ac.e, sc.tracks[0].ac.n
     trails = [v for k in range(12, 0, -1) for v in (0, round(e * (1 - 0.07 * k), 2), round(n * (1 - 0.07 * k), 2))]
@@ -235,12 +236,12 @@ def _with_trails(f: dict) -> dict:
 
 def test_history_dots_and_speed_vectors_do_not_cost_data_blocks():
     f = _with_trails(facts(36, seed=11, range_nm=26, emergency=3))
-    sc = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40)
+    sc = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40, scope="round")
     sc.update(f, T)
     sc.render(T + 1)
     emerg = next(tr.key for tr, _ in sc._shown if tr.ac.emergency)
     assert emerg in {k for k, _, _ in sc.labels}             # the emergency always has its block
-    bare = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40)
+    bare = RadarScene(1920, 1080, fmt=None, dither=False, sweep=False, range_km=40, scope="round")
     bare.update({k: v for k, v in f.items() if k != "trails"}, T)
     bare.render(T + 1)
     assert len(sc.labels) >= len(bare.labels) - 2             # dots only move blocks, they do not drop them

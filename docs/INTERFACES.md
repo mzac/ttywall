@@ -967,7 +967,13 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   other views are cancelled (`TileJob.cancel`: no further downloads); the scope draws without tiles until they arrive),
   the beam angle of each blip (bearing from the view centre) and `_px`/`_visible` follow; the panel shows `VIEW centred`
   or `offset 12 NM NE` (no panel: a line under the counts while the view is not the page's).
-  Page options `sweep` (default true) and `list_size` (`small` default | `normal`); with the sweep off (option or key)
+  Page option `scope` (`square` default | `round`; `config.py` schema, `viewers.py` passes it to `RadarScene(scope=)`):
+  `plan_layout(w, h, bar_h, scope)` returns `Layout` with `scope`, `SW` and `SH` (the scope picture, `S` x `S` for round);
+  square = scope `SW x SH` at the left, the panel `panel_width(w)` (263 px at 1920, 206 minimum) full height at the right
+  (`box`), none below 640 px of width. `RadarScene._px/_visible/_clip/_edge_pt` use the rectangle (the circle for round);
+  `render_vector/render_detailed/render_tiles` take `S` as a size or `(w, h)` and `rect=True` (no circle clip; data fetched
+  out to `reach_of(...)`, the half diagonal), `TileJob(reach_km=)`. The picture size, palette, encoding and the text mirror
+  are unchanged. Page options `sweep` (default true) and `list_size` (`small` default | `normal`, round only); with the sweep off (option or key)
   `render` returns the same image object until the data, the alert state, the hints or the minute change, and
   `GfxPump._work` sends nothing for an identical image object.
 - **Settings**: `displays.<id>.keyboard` = `mode` (off|navigate|operate), `hints` (auto|always|off), `idle`, `hold`, `wake`,
