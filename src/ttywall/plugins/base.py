@@ -57,6 +57,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
     "ping": "ttywall.plugins.ping:PingPlugin",
+    "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
 }

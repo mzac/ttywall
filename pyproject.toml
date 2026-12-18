@@ -47,6 +47,7 @@ tailscale = "ttywall.plugins.tailscale:TailscalePlugin"
 talos = "ttywall.plugins.talos:TalosPlugin"
 adsb = "ttywall.plugins.adsb:AdsbPlugin"
 ping = "ttywall.plugins.ping:PingPlugin"
+ntp = "ttywall.plugins.ntp:NtpPlugin"
 camera = "ttywall.plugins.camera:CameraPlugin"
 protect = "ttywall.plugins.protect:ProtectPlugin"
 

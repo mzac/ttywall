@@ -7,6 +7,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Source plugin `ntp` (#165): SNTP client queries (UDP 123, IPv4 and IPv6, stdlib only) of listed time servers: offset and delay from the four timestamps, stratum, reference id (ASCII for stratum 1, upstream address otherwise), root delay and dispersion, leap indicator, jitter and history; problems for unreachable, unsynchronised, offset above `warn_ms`/`crit_ms`, stratum above the expected one, leap second pending; kiss-o'-death (`RATE`, `DENY`, `RSTR`) honoured with back-off, interval never below 16 s with jitter; an optional check of ttywall's own clock against the servers' median; fact `lock` (`locked`/`free-run`/`unknown`) for clocks; widgets `list` and `summary`. Read-only, no secrets.
 - Graphics radar: flight selection (up/down through the list), bright ring, full label, brighter trail and reversed list row; Enter follows the flight at a close range, Esc clears; Shift+arrows (`sleft sright sup sdown`) and PgUp/PgDn pan, Left/Right pan (the arrows no longer pan vertically).
 - Clock: 12-hour time (#141). Source option `hour_format` (`24h` default, `12h`), overridable per clock box (`inherit`/`24h`/`12h`);
   hours 1-12 without a leading zero, right-aligned in the big digits, plain `AM`/`PM` (no locale) beside the digits or under them.
