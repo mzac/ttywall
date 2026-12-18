@@ -20,7 +20,8 @@ from typing import Any, Mapping
 import jsonschema
 import yaml
 
-from ttywall.core.dashboards import FONT_NAME, Dashboard, parse_dashboard
+from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, parse_dashboard
+from ttywall.core.keyboard import KeyBinding
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
 from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, SourceAlertPolicy
@@ -106,6 +107,11 @@ _DURATION = {
         {"type": "string", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$"},
     ]
 }
+# custom keys (#155): the shapes and the reserved names are checked by core.keyboard.parse_bindings (with reasons)
+_KEYS_SCHEMA = {"type": "object", "maxProperties": 64,
+                "additionalProperties": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 200},
+                                                   {"type": "object", "maxProperties": 1}]}}
+
 _SEVERITY = {"enum": ["ok", "info", "warn", "crit", "unknown"]}
 _SECRET_REF = {"type": "string", "minLength": 1}
 
@@ -202,6 +208,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "wake_for": {"$ref": "#/$defs/duration"},
                             "dashboards": {"type": "array", "maxItems": 64,
                                            "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+                            "keys": _KEYS_SCHEMA,
                         },
                     },
                 },
@@ -222,6 +229,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "rotate_pages": {"type": "array", "items": {"type": "string"}},
                     "hold_on_problem": {"type": "boolean"},
                     "theme": {"type": "string", "minLength": 1},
+                    "keys": _KEYS_SCHEMA,
                 },
             },
         },
@@ -492,6 +500,7 @@ class KeyboardConfig:
     wake: bool = True  # a key wakes a screen that is off
     wake_for: float = 600.0  # the screen goes off again this long after the last key (0 = stay on)
     dashboards: tuple[str, ...] = ()  # dashboards the chooser offers besides the display's own
+    keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys of this display (#155), win per key
 
 
 # (least, most) seconds of the keyboard's durations (docs/display-device.md "Keyboard"); 0 is "no hold" / "stay on"
@@ -516,6 +525,7 @@ def parse_keyboard(did: str, raw: Mapping[str, Any]) -> KeyboardConfig:
         wake=bool(raw.get("wake", d.wake)),
         wake_for=durs.get("wake_for", d.wake_for),
         dashboards=tuple(dict.fromkeys(raw.get("dashboards", ()))),
+        keys=_bindings(f"displays.{did}.keyboard", raw.get("keys")),
     )
 
 
@@ -609,6 +619,16 @@ def _fmt_error(e: jsonschema.ValidationError) -> str:
     else:
         msg = e.message
     return f"{path}: {msg}"
+
+
+def _check_binding(where: str, b: KeyBinding, shown: Any, pages: Mapping[str, Any], dashboards: Mapping[str, Any]) -> None:
+    if b.kind == "page":
+        if b.arg not in pages:
+            raise ConfigError(f"{where}: unknown page {b.arg!r}")
+        if b.arg not in shown:
+            raise ConfigError(f"{where}: page {b.arg!r} is not one of the pages shown here ({', '.join(shown)})")
+    elif b.kind == "dashboard" and b.arg not in dashboards:
+        raise ConfigError(f"{where}: unknown dashboard {b.arg!r}")
 
 
 def validate_dict(data: Any) -> None:
@@ -745,6 +765,9 @@ def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays:
         if doc.get("theme"):
             need_theme(f"dashboards.{did}.theme", doc["theme"])
         dashboards[did] = parse_dashboard(did, doc, parse_duration)
+    for did, dash in dashboards.items():
+        for key, b in dash.keys.items():
+            _check_binding(f"dashboards.{did}.keys.{key}", b, dash.pages, pages, dashboards)
     for did, d in displays.items():
         if d.dashboard and d.dashboard not in dashboards:
             raise ConfigError(f"displays.{did}.dashboard: unknown dashboard {d.dashboard!r}")
@@ -753,6 +776,10 @@ def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays:
         for dn in d.keyboard.dashboards:
             if dn not in dashboards:
                 raise ConfigError(f"displays.{did}.keyboard.dashboards: unknown dashboard {dn!r}")
+        # custom keys (#155): a page target must be one the display can show
+        shown = d.pages or (dashboards[d.dashboard].pages if d.dashboard in dashboards else tuple(pages))
+        for key, b in d.keyboard.keys.items():
+            _check_binding(f"displays.{did}.keyboard.keys.{key}", b, shown, pages, dashboards)
     if (name := (data.get("server") or {}).get("theme")):
         need_theme("server.theme", name)
     schedules: list[Schedule] = []

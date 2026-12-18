@@ -8,13 +8,15 @@ a name means is decided here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, Mapping, Sequence
 
 OFF, NAVIGATE, OPERATE = "off", "navigate", "operate"
 MODES = (OFF, NAVIGATE, OPERATE)
 _RANK = {OFF: 0, NAVIGATE: 1, OPERATE: 2}
 
 SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
-           "f1", "f5", "sleft", "sright", "sup", "sdown")  # sleft..sdown: Shift+arrow (a radar picture pans with them)
+           "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+           "sleft", "sright", "sup", "sdown")  # f2-f4, f6-f12 are for custom keys (#155); sleft..sdown: Shift+arrow (a radar picture pans with them)
 CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 NAMES: frozenset[str] = frozenset(SPECIAL + CHARS)  # the closed set (wire.md 4.2)
 MAX_SEND = 64  # most names in one ``C {"keys"}`` frame
@@ -83,7 +85,7 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
     return _TABLE.get(context, {}).get(key)
 
 
-def keys_for(mode: str, *, chooser: bool = False) -> list[str]:
+def keys_for(mode: str, *, chooser: bool = False, custom: Sequence[str] = ()) -> list[str]:
     """The key names the server asks the client to send in ``mode``: every name that has an action the mode
     allows in some context. Nothing in ``navigate`` binds ``a``, ``A``, ``m`` or ``b``, so those never leave the
     device (minimal disclosure, 17.8)."""
@@ -94,7 +96,128 @@ def keys_for(mode: str, *, chooser: bool = False) -> list[str]:
         for key, action in table.items():
             if allowed(mode, action) and (chooser or action not in ("chooser", "choose", "choose_up", "choose_down")):
                 out.add(key)
+    out.update(custom)
     return sorted(out, key=lambda k: (k not in SPECIAL, k))[:MAX_SEND]
+
+
+# ---- custom keys (#155) ---------------------------------------------------------------------------------------
+
+ACTION_LABELS = {
+    "page_prev": "previous page", "page_next": "next page", "chooser": "dashboard chooser", "focus_next": "next box",
+    "focus_prev": "previous box", "sel_up": "select up", "sel_down": "select down", "sel_pgup": "select page up",
+    "sel_pgdn": "select page down", "sel_home": "first row", "sel_end": "last row", "details": "details",
+    "pause": "pause rotation", "repaint": "repaint", "help": "help", "close": "close", "ack": "acknowledge",
+    "ack_all": "acknowledge all", "mute": "mute", "screen_off": "screen off", "zoom_in": "radar zoom in",
+    "zoom_out": "radar zoom out", "gfx_centre": "radar centre", "sweep": "radar sweep", "pan_left": "radar pan",
+    "pan_right": "radar pan", "pan_up": "radar pan", "pan_down": "radar pan", "gfx_sel_up": "radar select",
+    "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
+    "gfx_control": "radar control", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
+    "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
+    "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
+}
+BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
+    f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))
+MAX_BINDINGS = 32
+BIND_KINDS = ("page", "dashboard", "screen", "rotate", "identify")
+_TOGGLE = ("toggle", "on", "off")
+
+
+def builtin_label(key: str) -> str | None:
+    """What a key does built in (any context), or None when it is free."""
+    for table in _TABLE.values():
+        if key in table:
+            a = table[key]
+            if a.startswith("page_") and a not in ("page_prev", "page_next"):
+                return f"page {int(a[5:])}"
+            return ACTION_LABELS.get(a, a)
+    return None
+
+
+def key_error(key: str) -> str | None:
+    """Why ``key`` cannot be bound, or None."""
+    lab = builtin_label(key)
+    if lab is not None:
+        return f"{key} is built in ({lab})"
+    if key not in BINDABLE:
+        return f"{key!r} cannot be bound (letters, F2-F4 and F6-F12)"
+    return None
+
+
+@dataclass(frozen=True)
+class KeyBinding:
+    kind: str  # one of BIND_KINDS
+    arg: str = ""  # page / dashboard name; toggle|on|off for screen and rotate; "" for identify
+
+    @property
+    def label(self) -> str:
+        if self.kind in ("page", "dashboard"):
+            return self.arg
+        if self.kind == "identify":
+            return "identify"
+        return f"{self.kind} {self.arg}"
+
+    def to_doc(self) -> Any:
+        return self.arg if self.kind == "page" else {self.kind: True if self.kind == "identify" else self.arg}
+
+
+def parse_binding(key: str, raw: Any) -> KeyBinding:
+    """One ``keys:`` entry: a page name, or ``{page|dashboard: name}``, ``{screen|rotate: toggle|on|off}``,
+    ``{identify: true}``. Raises ValueError with the reason."""
+    if isinstance(raw, str):
+        raw = {"page": raw}
+    if not isinstance(raw, Mapping) or len(raw) != 1:
+        raise ValueError(f"{key}: give a page name or one of page, dashboard, screen, rotate, identify")
+    (kind, val), = raw.items()
+    if kind not in BIND_KINDS:
+        raise ValueError(f"{key}: unknown action {kind!r} (page, dashboard, screen, rotate, identify)")
+    if kind == "identify":
+        if val is not True:
+            raise ValueError(f"{key}: identify is true")
+        return KeyBinding("identify")
+    if not isinstance(val, str) or not val:
+        raise ValueError(f"{key}: {kind} needs a {'name' if kind in ('page', 'dashboard') else 'value'}")
+    if kind in ("screen", "rotate") and val not in _TOGGLE:
+        raise ValueError(f"{key}: {kind} is toggle, on or off")
+    return KeyBinding(kind, val)
+
+
+def parse_bindings(where: str, raw: Any) -> dict[str, KeyBinding]:
+    """The whole ``keys:`` mapping, validated (names, reserved keys, shapes). Raises ValueError ``where.key: why``."""
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{where}: keys is a mapping of key to action")
+    if len(raw) > MAX_BINDINGS:
+        raise ValueError(f"{where}: at most {MAX_BINDINGS} custom keys")
+    out: dict[str, KeyBinding] = {}
+    for key, val in raw.items():
+        err = key_error(str(key))
+        if err:
+            raise ValueError(f"{where}.{err}")
+        try:
+            out[key] = parse_binding(key, val)
+        except ValueError as e:
+            raise ValueError(f"{where}.{e}") from None
+    return out
+
+
+def custom_hints(bindings: Mapping[str, KeyBinding]) -> list[Hint]:
+    """Hint-bar items of the bound keys, after the built-in ones (rank 20+: dropped first)."""
+    return [(k.upper() if k.startswith("f") else k, b.label, 20 + i) for i, (k, b) in enumerate(sorted(bindings.items()))]
+
+
+def with_custom(hints: Sequence[Hint], custom: Sequence[Hint]) -> list[Hint]:
+    """Custom hints before the last item (``? help``), which stays last."""
+    if not custom:
+        return list(hints)
+    hints = list(hints)
+    return hints[:-1] + list(custom) + hints[-1:] if hints and hints[-1][0] == "?" else hints + list(custom)
+
+
+def custom_help(bindings: Mapping[str, KeyBinding]) -> list[tuple[str, str]]:
+    return [(k.upper() if k.startswith("f") else k, f"go to {b.arg}" if b.kind == "page" else
+            f"switch to dashboard {b.arg}" if b.kind == "dashboard" else b.label)
+            for k, b in sorted(bindings.items())]
 
 
 # ---- the hint bar ---------------------------------------------------------------------------------------------
@@ -161,7 +284,7 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     return out
 
 
-def gfx_key_help(mode: str) -> list[tuple[str, str]]:
+def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = ()) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a radar picture."""
     rows = [("Enter", "take radar control (the arrows then act on the radar; Left Right change the page until then)"),
             ("+  -  =", "zoom in / out (= is +), also outside control"),
@@ -175,10 +298,12 @@ def gfx_key_help(mode: str) -> list[tuple[str, str]]:
             ("r  F5", "repaint this display"), ("?  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         rows.append(("m  b", "mute / screen off"))
+    if custom:
+        rows += [("Custom keys", "")] + list(custom)
     return rows
 
 
-def key_help(mode: str, *, chooser: bool = False) -> list[tuple[str, str]]:
+def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, str]] = ()) -> list[tuple[str, str]]:
     """(keys, what it does) for the help overlay: only what this display's mode allows."""
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]
     rows = [
@@ -200,6 +325,8 @@ def key_help(mode: str, *, chooser: bool = False) -> list[tuple[str, str]]:
     if op:
         rows += [("a", "acknowledge the selected problem"), ("A", "acknowledge all (asks first)"),
                  ("m", "mute / unmute"), ("b", "screen off")]
+    if custom:
+        rows += [("Custom keys", "")] + list(custom)
     return rows
 
 

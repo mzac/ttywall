@@ -229,7 +229,12 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
 
 def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
                rows_key: Sequence[tuple[str, str]]) -> list[Any]:
-    lines: list[Any] = [(f"{k:<22}{what}", W.C_TEXT, False) for k, what in rows_key]
+    lines: list[Any] = []
+    for k, what in rows_key:
+        if not what:  # a section heading (the custom keys, #155)
+            lines += ["", (k, W.C_DIM, True)]
+        else:
+            lines.append((f"{k:<22}{what}", W.C_TEXT, False))
     lines.append("")
     if mode != "operate":
         lines.append(("Not enabled on this display: acknowledge, mute, screen off (an administrator can allow "

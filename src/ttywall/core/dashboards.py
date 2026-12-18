@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from ttywall.core.keyboard import KeyBinding, parse_bindings
 from ttywall.core.severity import Severity
 
 
@@ -25,6 +26,7 @@ class Dashboard:
     rotate_pages: tuple[str, ...] | None = None  # the subset that rotates (the rest: on command only)
     hold_on_problem: bool = True
     theme: str | None = None
+    keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys (#155)
 
     def rotation_pages(self) -> tuple[str, ...]:
         return self.rotate_pages if self.rotate_pages else self.pages
@@ -43,7 +45,17 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         rotate_pages=tuple(doc["rotate_pages"]) if doc.get("rotate_pages") else None,
         hold_on_problem=bool(doc.get("hold_on_problem", True)),
         theme=doc.get("theme"),
+        keys=_bindings(f"dashboards.{did}", doc.get("keys")),
     )
+
+
+def _bindings(where: str, raw: Any) -> dict[str, KeyBinding]:
+    try:
+        return parse_bindings(where, raw)
+    except ValueError as e:
+        from ttywall.config import ConfigError  # config imports this module: a late import
+
+        raise ConfigError(str(e)) from None
 
 
 # ---- what a display shows now ------------------------------------------------------------------------------

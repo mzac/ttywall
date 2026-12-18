@@ -104,6 +104,7 @@ def _keyboard_doc(kb, hello: dict, v, active: bool) -> dict[str, Any]:
     caps = list(getattr(v, "caps", ()) or hello.get("caps") or [])
     return {"mode": kb.mode, "hints": kb.hints, "idle": kb.idle, "hold": kb.hold, "wake": kb.wake,
             "wake_for": kb.wake_for, "dashboards": list(kb.dashboards),
+            "keys": {k: b.to_doc() for k, b in kb.keys.items()},
             "capable": "keys" in caps, "client_known": bool(caps or hello),
             "last_key": getattr(ks, "last_key_wall", None), "active": active}
 

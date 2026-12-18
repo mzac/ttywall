@@ -1177,7 +1177,8 @@ def system_font(conf: str = "/etc/default/console-setup") -> str:
 # ---------------------------------------------------------------- keys (M14, docs/wire.md section 4)
 # The closed set of key names. The client sends only names the server asked for; nothing else leaves the device.
 KEY_SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", "btab", "enter", "esc", "space",
-               "f1", "f5", "sleft", "sright", "sup", "sdown")
+               "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+               "sleft", "sright", "sup", "sdown")
 KEY_NAMES = frozenset(KEY_SPECIAL) | frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 # Complete sequences of the Linux console and of xterm (after the ESC), as the whole text up to the final byte.
 KEY_SEQUENCES = {
@@ -1188,12 +1189,14 @@ KEY_SEQUENCES = {
     "[1;2A": "sup", "[1;2B": "sdown", "[1;2C": "sright", "[1;2D": "sleft",
     "[a": "sup", "[b": "sdown", "[c": "sright", "[d": "sleft",
     "[[A": "f1", "OP": "f1", "[11~": "f1", "[[E": "f5", "[15~": "f5",
+    "[[B": "f2", "OQ": "f2", "[12~": "f2", "[[C": "f3", "OR": "f3", "[13~": "f3", "[[D": "f4", "OS": "f4", "[14~": "f4",
+    "[17~": "f6", "[18~": "f7", "[19~": "f8", "[20~": "f9", "[21~": "f10", "[23~": "f11", "[24~": "f12",
 }
 KEY_SEQ_MAX = 16  # a longer unfinished sequence is garbage: dropped
 
 
 class KeyParser:
-    """Bytes in, key names out. A fixed table: arrows, PgUp/PgDn, Home/End, Shift-Tab, F1, F5, Enter, Tab, Space and
+    """Bytes in, key names out. A fixed table: arrows, PgUp/PgDn, Home/End, Shift-Tab, F1-F12, Enter, Tab, Space and
     the printable names; everything else (control bytes, bytes above 0x7E, unknown sequences, Alt-chords) is dropped,
     an unknown escape sequence swallowed up to its final byte. ``feed`` returns the names found; ``timeout`` is called
     ESC_WAIT after the last byte: a lone Esc becomes ``esc``, an unfinished sequence is dropped. With ``ctrl_c`` a

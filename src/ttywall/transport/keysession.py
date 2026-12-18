@@ -160,6 +160,15 @@ class Keyboard:
         names = ([cur.id] if cur else []) + [n for n in cfg.dashboards if n in self.reg.config.dashboards]
         return tuple(dict.fromkeys(names))
 
+    def bindings(self, v: "Viewer", cfg: KeyboardConfig | None = None) -> dict[str, K.KeyBinding]:
+        """The custom keys of this display now (#155): those of the dashboard in force, the display's own win per key."""
+        cfg = cfg or self.config_for(v.display_id)
+        d = self.reg.dashboard_for(v.display_id)
+        return {**(d.keys if d else {}), **cfg.keys}
+
+    def _names(self, v: "Viewer", cfg: KeyboardConfig) -> list[str]:
+        return K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=tuple(self.bindings(v, cfg)))
+
     def attach(self, v: "Viewer") -> None:
         """At attach and when the setting changed: (re)create the state and ask the client for the keys."""
         cfg = self.config_for(v.display_id)
@@ -169,7 +178,7 @@ class Keyboard:
                 v.sent_keys = ()
                 self.reg._safe_control(v, {"keys": {"send": []}})
             return
-        names = K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1)
+        names = self._names(v, cfg)
         old = v.keys
         ks = KeyState(cfg=cfg, sent=frozenset(names), tokens=BURST, token_at=self.reg.clock())
         if old is not None and old.cfg.mode == cfg.mode:
@@ -252,6 +261,11 @@ class Keyboard:
         ks = v.keys
         if ks is None:
             return
+        if ks.sent != frozenset(self._names(v, ks.cfg)):  # the dashboard changed: other custom keys (#155)
+            self.attach(v)
+            ks = v.keys
+            if ks is None:
+                return
         self._sync_view(v, ks)
         self.gfx_view(v, now)
         if ks.last_key is not None and now - ks.last_key >= ks.cfg.idle and (ks.has_view() or ks.message):
@@ -327,6 +341,11 @@ class Keyboard:
             ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
+        if ctx == K.PAGE:
+            b = self.bindings(v, ks.cfg).get(name)
+            if b is not None:
+                self._do_custom(v, ks, now, name, b)
+                return
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
@@ -340,6 +359,39 @@ class Keyboard:
             return
         getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
                                 else "page_n"))(v, ks, now, action)
+
+    # -- custom keys (#155)
+    def _do_custom(self, v, ks, now, key: str, b: K.KeyBinding) -> None:
+        """A bound key: the same controller calls as MQTT and the web, origin keyboard (latest command wins)."""
+        did, by = v.display_id, self.origin(v)
+        if b.kind == "page":
+            if b.arg not in self.reg.pages_for(did):
+                self._say(ks, f"no page {b.arg} here", now)
+            elif b.arg not in self._fit_pages(v):
+                self._say(ks, f"{b.arg} is too big for this screen", now)
+            elif b.arg != v.page:
+                self._go(v, b.arg)
+        elif b.kind == "dashboard":
+            if b.arg not in self.reg.config.dashboards:
+                self._say(ks, f"no dashboard {b.arg}", now)
+                return
+            cur = self.reg.dashboard_for(did)
+            if cur is None or cur.id != b.arg:
+                self.reg.command_by_keyboard(lambda c: c.set_dashboard(did, b.arg, by=by))
+                self._say(ks, f"dashboard {b.arg}", now)
+        elif b.kind == "screen":
+            on = (not v.screen_on) if b.arg == "toggle" else b.arg == "on"
+            if on != v.screen_on:
+                if not on:
+                    ks.wake = None
+                self.reg.command_by_keyboard(lambda c: c.set_screen(did, on, by=by))
+        elif b.kind == "rotate":
+            on = (not v.rotating) if b.arg == "toggle" else b.arg == "on"
+            self.reg.command_by_keyboard(lambda c: c.rotate(did, on, by=by))
+            self._say(ks, "rotation on" if on else "rotation off", now)
+        elif b.kind == "identify":
+            self.reg.command_by_keyboard(lambda c: c.identify(did))
+        self._audit(v, f"key {key}", f"{b.kind} {b.arg}".strip())
 
     # -- page
     def _fit_pages(self, v: "Viewer") -> list[str]:
@@ -803,12 +855,14 @@ class Keyboard:
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
         radar = graphics and self.picture(v) != "cameras"
         if show and graphics and not radar:
-            hints = tuple(K.picture_hints(ks.cfg.mode))  # a camera page: page, pause, help
+            hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
                                       control=graphics and ks.gfx.control))
+            if ctx == K.PAGE:  # custom keys after the built-ins, before "? help" (#155)
+                hints = tuple(K.with_custom(hints, K.custom_hints(self.bindings(v, ks.cfg))))
         msg = ks.message if now < ks.message_until else ""
         hold = ""
         if ks.paused(now):
@@ -826,7 +880,7 @@ class Keyboard:
         ks = v.keys
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
-        return K.gfx_key_help(ks.cfg.mode)
+        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)))
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys
@@ -880,7 +934,8 @@ class Keyboard:
             lines = O.help_lines(ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                  display=v.label or v.display_id, dashboard=d.id if d else "", page=page_no,
                                  pages=pages, client=v.client, rows_key=K.key_help(
-                                     ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1))
+                                     ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
+                                     custom=K.custom_help(self.bindings(v, ks.cfg))))
         elif ov.kind == K.PROBLEM:
             cur = self._row(ov.problem_key)
             if isinstance(cur, ProblemGroup):

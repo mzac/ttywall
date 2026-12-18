@@ -36,6 +36,9 @@ def test_parser_table(tt):
     assert p.feed(b"\x1b[1;5A\x1b[1;3C") == []  # Ctrl / Alt arrows: not in the set
     assert p.feed(b"\x1b[[A\x1bOP\x1b[11~") == ["f1", "f1", "f1"]
     assert p.feed(b"\x1b[[E\x1b[15~") == ["f5", "f5"]
+    # F2-F4, F6-F12 (custom keys, #155): Linux console and xterm
+    assert p.feed(b"\x1b[[B\x1bOQ\x1b[12~\x1b[[C\x1bOR\x1b[13~\x1b[[D\x1bOS\x1b[14~") == ["f2"] * 3 + ["f3"] * 3 + ["f4"] * 3
+    assert p.feed(b"\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~") == [f"f{n}" for n in (6, 7, 8, 9, 10, 11, 12)]
     assert p.feed(b"\r\n\t ") == ["enter", "enter", "tab", "space"]
     assert p.feed(b"aZ09?") == ["a", "Z", "0", "9", "?"]
     assert p.feed(b"!\x00\x7f\xff~") == []  # not in the table
@@ -70,7 +73,7 @@ def test_split_reads_give_the_same_keys(tt):
 
 def test_unknown_sequences_are_swallowed_to_their_final_byte(tt):
     p = tt.KeyParser()
-    assert p.feed(b"\x1b[1;5Ca\x1b[200~b\x1bOQc\x1bx d") == ["a", "b", "c", "space", "d"]  # Alt-x is dropped whole
+    assert p.feed(b"\x1b[1;5Ca\x1b[200~b\x1bOZc\x1bx d") == ["a", "b", "c", "space", "d"]  # Alt-x is dropped whole
 
 
 def test_an_esc_inside_an_unfinished_sequence_starts_a_new_one(tt):

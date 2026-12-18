@@ -60,6 +60,14 @@ def _norm(doc: Any) -> Any:
     return json.loads(_dumps(doc))
 
 
+def _swap_key_page(b: Any, old: str, new: str) -> Any:
+    if b == old:
+        return new
+    if isinstance(b, dict) and b.get("page") == old:
+        return {**b, "page": new}
+    return b
+
+
 @dataclass
 class ObjectRow:
     kind: str
@@ -357,6 +365,9 @@ class SettingsStore:
                                 d[key] = [swap(p) for p in d[key]]
                         if isinstance(d.get("dwell"), dict) and old in d["dwell"]:
                             d["dwell"] = {swap(k): v for k, v in d["dwell"].items()}
+                        kb = d if kind == "dashboards" else d.get("keyboard")
+                        if isinstance(kb, dict) and isinstance(kb.get("keys"), dict):  # custom keys (#155)
+                            kb["keys"] = {k: _swap_key_page(b, old, new) for k, b in kb["keys"].items()}
                     else:
                         st = d.get("set")
                         if isinstance(st, dict) and st.get("page") == old:
