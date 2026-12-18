@@ -364,3 +364,17 @@ th[aria-sort=ascending] button.sortbtn::after { content:" \25B2"; }
 th[aria-sort=descending] button.sortbtn::after { content:" \25BC"; }
 th[aria-sort=none] button.sortbtn:hover::after { content:" \21C5"; color:var(--dim); }
 #src-filter { width:16rem; max-width:100%; }
+
+/* custom keys table (#155) */
+.keytable table.form td { vertical-align:top; }
+.keytable input.key { width:4.5rem; min-width:0; text-align:center; font-family:monospace; }
+.keytable [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
+.keytable .kerr { color:var(--red); font-size:.85rem; display:block; min-height:1.1em; }
+.keytable .kerr:empty { display:none; }
+@media (max-width: 600px) {
+  .keytable table, .keytable tbody, .keytable tr, .keytable td { display:block; width:100%; box-sizing:border-box; }
+  .keytable thead { display:none; }
+  .keytable tr { border:1px solid var(--line); border-radius:4px; padding:.4rem; margin:.4rem 0; }
+  .keytable td { border:0; padding:.2rem 0; }
+  .keytable input.key { width:6rem; }
+}

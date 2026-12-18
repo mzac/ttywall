@@ -18,6 +18,7 @@ from aiohttp import web
 
 from ttywall import __version__
 from ttywall.config import fallback_timezone
+from ttywall.core.keyboard import key_rules
 from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.render import themes as T
 from ttywall.web.api_displays import display_docs
@@ -181,11 +182,12 @@ async def displays_page(request: web.Request) -> web.Response:
                            "rotate": d.get("rotate") or 0, "dashboard": doc.get("dashboard"), "font": doc.get("font"),
                            "theme": doc.get("theme"), "schedules": doc.get("schedules", True),
                            "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages"),
-                           "connected": bool(d.get("connected"))}
+                           "connected": bool(d.get("connected")),
+                           **{k: d[k] for k in ("mode", "fps", "bandwidth", "graphics", "keyboard") if k in d}}
     cfg = ctx.config_getter()
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
-              "page_names": list(cfg.pages), "readonly": ctx.readonly}
+              "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules()}
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())

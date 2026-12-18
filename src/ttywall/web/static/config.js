@@ -111,6 +111,85 @@
     var p = v.split('x'); return { cols: Number(p[0]), rows: Number(p[1]) };
   }
   var layout = json('layout-data');
+
+  // ---- custom keys (#155): a key / action / target table with inline validation ----
+  var KEY_ACTIONS = [['page', 'go to page'], ['dashboard', 'switch dashboard'], ['screen', 'screen'], ['rotate', 'rotation'], ['identify', 'identify']];
+  function keyDocOf(r) {  // the row as the setting's value: a page name is the shorthand
+    if (r.kind === 'page') return r.arg;
+    if (r.kind === 'identify') return { identify: true };
+    var o = {}; o[r.kind] = r.arg; return o;
+  }
+  function keyRowOf(k, v) {
+    if (typeof v === 'string') return { key: k, kind: 'page', arg: v };
+    var kind = Object.keys(v || {})[0] || 'page';
+    return { key: k, kind: kind, arg: kind === 'identify' ? '' : String(v[kind]) };
+  }
+  // host: where the table goes; opts: {pages: fn -> names a page key may name, dashboards: [names]}
+  function KeyTable(host, doc, opts) {
+    var rules = (layout && layout.key_rules) || { reserved: {}, bindable: [] };
+    var rows = Object.keys(doc || {}).map(function (k) { return keyRowOf(k, doc[k]); });
+    var table = el('table', { 'class': 'form' }), body = el('tbody');
+    table.appendChild(el('thead', {}, [el('tr', {}, ['Key', 'Action', 'Target', ''].map(function (t) { return el('th', { text: t }); }))]));
+    table.appendChild(body);
+    var addBtn = btn('Add key', function () { rows.push({ key: '', kind: 'page', arg: (opts.pages()[0] || '') }); render(); }, '');
+    addBtn.id = (host.id || 'keys') + '-add';
+    host.textContent = ''; host.appendChild(table); host.appendChild(el('p', {}, [addBtn]));
+    function problem(r) {
+      var k = r.key;
+      if (!k) return 'give a key';
+      if (rules.reserved[k]) return k + ' is built in (' + rules.reserved[k] + ')';
+      if (rules.bindable.indexOf(k) < 0) return k + ' cannot be bound: use a letter or F2-F4, F6-F12';
+      if (rows.some(function (o) { return o !== r && o.key === k; })) return k + ' is used twice';
+      if (r.kind === 'page' && !r.arg) return 'choose a page';
+      if (r.kind === 'page' && opts.pages().indexOf(r.arg) < 0) return 'page ' + r.arg + ' is not one of the pages shown here';
+      if (r.kind === 'dashboard' && opts.dashboards.indexOf(r.arg) < 0) return 'unknown dashboard ' + r.arg;
+      return '';
+    }
+    function showErr(r, input, msg) {
+      msg.textContent = visible(problem(r));
+      if (msg.textContent) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    }
+    function render() {
+      body.textContent = '';
+      rows.forEach(function (r, i) {
+        var key = el('input', { type: 'text', 'class': 'key', maxlength: 3, 'aria-label': 'key ' + (i + 1), autocomplete: 'off', spellcheck: 'false' });
+        key.value = r.key;
+        var kind = el('select', { 'aria-label': 'action for key ' + (r.key || i + 1) });
+        fillSelect(kind, KEY_ACTIONS.map(function (a) { return { value: a[0], label: a[1] }; }), r.kind);
+        var msg = el('span', { 'class': 'kerr', role: 'alert' });
+        var target = el('span', {});
+        function drawTarget() {
+          target.textContent = '';
+          var names = r.kind === 'page' ? opts.pages() : r.kind === 'dashboard' ? opts.dashboards : r.kind === 'identify' ? [] : ['toggle', 'on', 'off'];
+          if (r.kind === 'identify') { target.appendChild(el('span', { 'class': 'field-help', text: 'flash the display name' })); r.arg = ''; return; }
+          if (names.indexOf(r.arg) < 0 && r.arg) names = names.concat([r.arg]);  // keep a stale value visible: the check flags it
+          var sel = el('select', { 'aria-label': 'target for key ' + (r.key || i + 1) });
+          fillSelect(sel, names, r.arg || names[0] || '');
+          r.arg = sel.value;
+          sel.addEventListener('change', function () { r.arg = sel.value; showErr(r, key, msg); });
+          target.appendChild(sel);
+        }
+        drawTarget();
+        key.addEventListener('input', function () { r.key = key.value.trim(); showErr(r, key, msg); });
+        kind.addEventListener('change', function () { r.kind = kind.value; r.arg = ''; drawTarget(); showErr(r, key, msg); });
+        var cell = el('td', {}, [target, msg]);
+        body.appendChild(el('tr', {}, [el('td', {}, [key]), el('td', {}, [kind]), cell,
+          el('td', {}, [btn('Remove', function () { rows.splice(i, 1); render(); })])]));
+        if (r.key || r.arg) showErr(r, key, msg);
+      });
+      if (!rows.length) body.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no custom keys' })]));
+    }
+    render();
+    return {
+      // the keys as the setting's value (null: none); throws Error with the first problem
+      get: function () {
+        var out = {};
+        rows.forEach(function (r) { var p = problem(r); if (p) throw new Error('custom key: ' + p); out[r.key] = keyDocOf(r); });
+        return Object.keys(out).length ? out : null;
+      },
+      refresh: render
+    };
+  }
   function saved(what) { note('save-result', what + ' saved.'); clearErr(); }
   function pretty(o) { return JSON.stringify(o); }
 
@@ -1112,6 +1191,7 @@
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
     }
+    var dashKeys = null;
     function renderDashPages() {
       var tb = $('dash-pages').querySelector('tbody'); tb.textContent = '';
       dashPages.forEach(function (p, i) {
@@ -1124,6 +1204,7 @@
           btn('Down', function () { if (i < dashPages.length - 1) { dashPages.splice(i + 1, 0, dashPages.splice(i, 1)[0]); renderDashPages(); } }),
           btn('Remove', function () { dashPages.splice(i, 1); renderDashPages(); })])]));
       });
+      if (dashKeys) dashKeys.refresh();
     }
     function editDash(o) {
       var d = o ? o.doc : {}; dashLocked = !!(o && o.locked) || ro;
@@ -1136,6 +1217,8 @@
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
+      dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
+        dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
       M.openBox($('dash-box'));
     }
@@ -1149,6 +1232,7 @@
       ev.preventDefault(); clearErr();
       var id = $('dash-id').value.trim(); if (!id) return err(new Error('give the dashboard a name'));
       var doc = { pages: dashPages.map(function (p) { return p.name; }), every: toSeconds($('dash-every').value), hold_on_problem: $('dash-hold').checked };
+      try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
@@ -1962,6 +2046,7 @@
         $('kb-wake').checked = kb.wake !== false;
         fillSelect($('kb-dashboards'), dd.dashboards.map(function (n) { return { value: n, label: n }; }), '');
         Array.prototype.forEach.call($('kb-dashboards').options, function (o) { o.selected = (kb.dashboards || []).indexOf(o.value) >= 0; });
+        kbKeys = KeyTable($('kb-keys'), kb.keys, { pages: kbPages, dashboards: dd.dashboards });
         $('kb-info').textContent = visible(
           (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
           + (kb.last_key ? ' Last key received ' + new Date(kb.last_key * 1000).toLocaleString() + '.' : ' No key received in this session.'));
@@ -1985,17 +2070,29 @@
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
+    var kbKeys = null;
+    // the pages a key of this display may name: those of its dashboard, else its own pages, else all
+    function kbPages() {
+      var d = $('assign-dashboard').value;
+      if (d) { var o = layout.dashboards.filter(function (x) { return x.id === d; })[0]; return o ? (o.doc.pages || []) : []; }
+      var own = Array.prototype.slice.call($('assign-pages').querySelectorAll('input:checked')).map(function (c) { return c.value; });
+      return own.length ? own : dd.pages;
+    }
+    $('assign-dashboard').addEventListener('change', function () { if (kbKeys) kbKeys.refresh(); });
+    $('assign-pages').addEventListener('change', function () { if (kbKeys) kbKeys.refresh(); });
     function kbDoc() {
       function num(id) { var v = $(id).value.trim(); return v === '' ? null : Number(v); }
       var kb = { mode: $('kb-mode').value === 'navigate' ? null : $('kb-mode').value, hints: $('kb-hints').value === 'auto' ? null : $('kb-hints').value,
         idle: num('kb-idle'), hold: num('kb-hold'), wake_for: num('kb-wake-for'), wake: $('kb-wake').checked ? null : false,
         dashboards: Array.prototype.filter.call($('kb-dashboards').options, function (o) { return o.selected; }).map(function (o) { return o.value; }) };
       if (!kb.dashboards.length) kb.dashboards = null;
+      kb.keys = kbKeys ? kbKeys.get() : null;
       return kb;
     }
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
+      var kbd; try { kbd = kbDoc(); } catch (e) { return err(e); }
       var pages = Array.prototype.slice.call($('assign-pages').querySelectorAll('input:checked')).map(function (c) { return c.value; });
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
@@ -2003,7 +2100,7 @@
         schedules: $('assign-schedules').checked, mode: $('assign-mode').value,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
-        keyboard: kbDoc() }).then(reload, err);
+        keyboard: kbd }).then(reload, err);
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

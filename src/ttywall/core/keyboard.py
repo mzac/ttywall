@@ -143,6 +143,12 @@ def key_error(key: str) -> str | None:
     return None
 
 
+def key_rules() -> dict[str, Any]:
+    """What the web forms check inline: built-in keys with what they do, and the names that can be bound."""
+    reserved = {k: lab for table in _TABLE.values() for k in table if (lab := builtin_label(k))}
+    return {"reserved": reserved, "bindable": sorted(BINDABLE, key=lambda k: (len(k), k)), "max": MAX_BINDINGS}
+
+
 @dataclass(frozen=True)
 class KeyBinding:
     kind: str  # one of BIND_KINDS
