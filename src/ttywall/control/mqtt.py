@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -91,6 +92,27 @@ class Names:
     def d_entity_set(self, d: str, entity: str) -> str:
         return f"{self.instance}/display/{d}/{entity}/set"
 
+    # timers (#105): one device per configured timer, topics under <instance>/timer/<source>/<id>/
+    def timer_device(self, src: str, tid: str) -> str:
+        return f"{self.server_device}_timer_{ident(src)}_{ident(tid)}"
+
+    def t_state(self, src: str, tid: str) -> str:
+        return f"{self.instance}/timer/{src}/{tid}/state"
+
+    def t_event(self, src: str, tid: str) -> str:
+        return f"{self.instance}/timer/{src}/{tid}/event"
+
+    def t_entity_state(self, src: str, tid: str, entity: str) -> str:
+        return f"{self.instance}/timer/{src}/{tid}/{entity}/state"
+
+    def t_entity_set(self, src: str, tid: str, entity: str) -> str:
+        return f"{self.instance}/timer/{src}/{tid}/{entity}/set"
+
+    @property
+    def timer_events(self) -> str:
+        """Every finished timer (quick ones too) as JSON, not retained: for automations."""
+        return f"{self.instance}/timer_event"
+
     @property
     def ha_status(self) -> str:
         return f"{self.prefix}/status"
@@ -127,6 +149,66 @@ def camera_options(config: Config, store: Store | None, displays: list[str] | No
         except Exception:  # noqa: BLE001 a broken page config must not stop the discovery
             out[d] = [camctl.NONE]
     return out
+
+
+def timer_defs(config: Config) -> list[Any]:
+    """The configured (not quick) timers of every ``timer`` source: what gets entities."""
+    from ttywall.core import timers as T
+
+    out: list[Any] = []
+    for p in config.plugins:
+        if p.type == "timer":
+            out += T.parse_defs(p.id, p.raw, config.timezone or "UTC")
+    return out
+
+
+def timer_minutes_default(d: Any) -> float:
+    return float(min(1440, max(1, round(d.duration / 60)))) if getattr(d, "duration", 0) else 5.0
+
+
+QUICK_MINUTES_DEFAULT = 5.0
+TIMER_STATUSES = ["idle", "running", "paused", "finished"]
+
+
+def _timer_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: Any) -> None:
+    dev = n.timer_device(d.source, d.id)
+    block = {"identifiers": [dev], "name": f"{n.instance} timer {d.label}", "manufacturer": "ttywall",
+             "model": f"ttywall {d.kind}", "via_device": sdev}
+    st = n.t_state(d.source, d.id)
+
+    def ent(component: str, obj: str, name: str, **kw: Any) -> None:
+        add(component, dev, block, obj, name, sa, **kw)
+
+    def button(obj: str, name: str, icon: str) -> None:
+        ent("button", obj, name, command_topic=n.t_entity_set(d.source, d.id, obj), payload_press="PRESS", icon=icon)
+
+    if d.kind != "stopwatch":
+        ent("sensor", "end", "Ends at", state_topic=st, device_class="timestamp", icon="mdi:timer-sand",
+            value_template="{% if value_json.end %}{{ value_json.end }}{% else %}None{% endif %}")
+        ent("sensor", "remaining", "Remaining", state_topic=st, value_template="{{ value_json.remaining }}",
+            device_class="duration", unit_of_measurement="s", state_class="measurement")
+        ent("event", "finished", "Finished", state_topic=n.t_event(d.source, d.id), event_types=["finished"],
+            icon="mdi:timer-check")
+    else:
+        ent("sensor", "elapsed", "Elapsed", state_topic=st, value_template="{{ value_json.elapsed }}",
+            device_class="duration", unit_of_measurement="s", state_class="measurement")
+    ent("sensor", "status", "Status", state_topic=st, value_template="{{ value_json.status }}",
+        device_class="enum", options=TIMER_STATUSES, icon="mdi:timer-outline")
+    ent("binary_sensor", "running", "Running", state_topic=st, value_template="{{ value_json.running }}",
+        payload_on="ON", payload_off="OFF", icon="mdi:timer-play")
+    if d.kind == "countdown":
+        return
+    button("start", "Start", "mdi:play")
+    button("pause", "Pause", "mdi:pause")
+    button("resume", "Resume", "mdi:play-pause")
+    button("cancel", "Reset" if d.kind == "stopwatch" else "Cancel", "mdi:stop")
+    if d.kind == "timer":
+        ent("number", "minutes", "Minutes", command_topic=n.t_entity_set(d.source, d.id, "minutes"),
+            state_topic=n.t_entity_state(d.source, d.id, "minutes"), min=1, max=1440, step=1, mode="box",
+            unit_of_measurement="min", icon="mdi:timer-cog-outline")
+        button("start_minutes", "Start for minutes", "mdi:timer-play-outline")
+    ent("text", "label", "Label", command_topic=n.t_entity_set(d.source, d.id, "label"),
+        state_topic=n.t_entity_state(d.source, d.id, "label"), max=60, icon="mdi:label-outline")
 
 
 def discovery_messages(config: Config, displays: list[str] | None = None,
@@ -193,6 +275,18 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         command_topic=n.entity_set("clear_messages"), payload_press="PRESS", icon="mdi:message-off")
     add("switch", sdev, server_device, "flashing", "Flashing", sa, command_topic=n.entity_set("flashing"),
         state_topic=n.entity_state("flashing"), payload_on="ON", payload_off="OFF", icon="mdi:flash-alert")
+
+    if timer_defs(config):   # the quick timer: label + minutes + button on the server device
+        add("text", sdev, server_device, "quick_label", "Quick timer label", sa,
+            command_topic=n.entity_set("quick_label"), state_topic=n.entity_state("quick_label"), max=60,
+            icon="mdi:label-outline")
+        add("number", sdev, server_device, "quick_minutes", "Quick timer minutes", sa,
+            command_topic=n.entity_set("quick_minutes"), state_topic=n.entity_state("quick_minutes"),
+            min=1, max=1440, step=1, mode="box", unit_of_measurement="min", icon="mdi:timer-cog-outline")
+        add("button", sdev, server_device, "quick_start", "Start quick timer", sa,
+            command_topic=n.entity_set("quick_start"), payload_press="PRESS", icon="mdi:timer-plus-outline")
+    for td in timer_defs(config):
+        _timer_entities(n, td, sdev, sa, add)
 
     for d in displays:
         dev = n.display_device(d)
@@ -314,7 +408,51 @@ def _client_outdated(registry: Any, display: str) -> bool:
     return bool(upd and upd.get("outdated"))
 
 
-def state_messages(config: Config, store: Store, registry: Any, mute_minutes: float) -> list[Message]:
+def _quant(sec: float) -> int:
+    """Seconds as published to Home Assistant: exact in the last minute, to 10 s up to ten minutes, else to the minute
+    (the ``Ends at`` sensor carries the exact moment), so a running timer does not publish every second."""
+    s = max(0, int(math.ceil(sec - 1e-9)))
+    if s <= 60:
+        return s
+    step = 10 if s <= 600 else 60
+    return int(math.ceil(s / step) * step)
+
+
+def timer_messages(config: Config, engine: Any, minutes: Mapping[str, float], quick: tuple[str, float]) -> list[Message]:
+    from ttywall.core import timers as T
+
+    n = Names.of(config)
+    out: list[Message] = []
+    now = engine.clock()
+    defs = timer_defs(config)
+    if defs:
+        out.append((n.entity_state("quick_label"), quick[0], True))
+        out.append((n.entity_state("quick_minutes"), f"{quick[1]:g}", True))
+    for d in defs:
+        try:
+            engine.get(d.key)
+        except T.TimerError:
+            continue   # the source has not started yet
+        r = engine.row(d, now)
+        v = T.describe(r, now)
+        doc: dict[str, Any] = {"status": v["state"], "running": _onoff(v["state"] == "running"), "label": r["label"]}
+        if d.kind == "stopwatch":
+            doc["elapsed"] = int(v["value"]) if v["value"] < 60 else int(v["value"]) // 10 * 10
+        else:
+            doc["remaining"] = _quant(v["value"])
+            doc["end"] = _iso(r["end"]) if v["state"] == "running" and r.get("end") else None
+        out.append((n.t_state(d.source, d.id), json.dumps(doc, sort_keys=True), False))
+        if d.kind == "timer":
+            m = minutes.get(d.key, timer_minutes_default(d))
+            out.append((n.t_entity_state(d.source, d.id, "minutes"), f"{m:g}", True))
+        if d.kind != "countdown":
+            out.append((n.t_entity_state(d.source, d.id, "label"), str(r["label"]), True))
+    return out
+
+
+def state_messages(config: Config, store: Store, registry: Any, mute_minutes: float, timers: Any = None,
+                   timer_minutes: Mapping[str, float] | None = None,
+                   quick: tuple[str, float] = ("Timer", QUICK_MINUTES_DEFAULT)) -> list[Message]:
     """Current state for every topic (availability excluded). Retained flag set
     for command-backed entities only."""
     n = Names.of(config)
@@ -389,6 +527,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         dash_id = dash.id if dash is not None else None
         mine = [m for m in live if m.matches(d, dash_id)]
         out.append((n.d_entity_state(d, "message"), mine[0].text[:255] if mine else "", True))
+    if timers is not None:
+        out += timer_messages(config, timers, timer_minutes or {}, quick)
     return out
 
 
@@ -421,9 +561,12 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
             return None
         entity = parts[2]
         valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "camera", "message"}
+    elif len(parts) == 4 and parts[0] == "timer":
+        return _parse_timer(config, parts[1], parts[2], parts[3], payload.strip())
     elif len(parts) == 1:
         entity = parts[0]
-        valid = {"ack_all", "mute", "mute_minutes", "flashing", "message", "clear_messages"}
+        valid = {"ack_all", "mute", "mute_minutes", "flashing", "message", "clear_messages",
+                 "quick_label", "quick_minutes", "quick_start"}
     else:
         return None
     if entity not in valid:
@@ -446,10 +589,16 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return Command(entity, display, p) if p in ("text", "graphics") else None
     if entity == "camera":
         return _parse_camera(display, p)
+    if entity == "quick_label":
+        return Command(entity, None, p[:60]) if p else None
+    if entity == "quick_start":
+        return Command(entity, None) if p.upper() == "PRESS" else None
     try:
         m = float(p)
     except ValueError:
         return None
+    if entity == "quick_minutes":
+        return Command(entity, None, m) if 1 <= m <= 1440 and m == m else None
     if not (MUTE_MIN <= m <= MUTE_MAX) or m != m:
         return None
     return Command("mute_minutes", None, m)
@@ -474,6 +623,25 @@ def _parse_message(display: str | None, payload: str) -> Command | None:
     if display is not None:
         doc["target"] = f"display:{display}"
     return Command("message", display, doc)
+
+
+def _parse_timer(config: Config, src: str, tid: str, entity: str, p: str) -> Command | None:
+    """``<instance>/timer/<source>/<id>/<entity>/set``: a button press, the minutes number or the label text."""
+    d = next((x for x in timer_defs(config) if x.source == src and x.id == tid), None)
+    if d is None or d.kind == "countdown":
+        return None
+    allowed = {"start", "pause", "resume", "cancel", "label"} | ({"minutes", "start_minutes"} if d.kind == "timer" else set())
+    if entity not in allowed:
+        return None
+    if entity == "label":
+        return Command("timer", None, (d.key, "label", p[:60])) if p else None
+    if entity == "minutes":
+        try:
+            m = float(p)
+        except ValueError:
+            return None
+        return Command("timer", None, (d.key, "minutes", m)) if 1 <= m <= 1440 else None
+    return Command("timer", None, (d.key, entity, None)) if p.upper() == "PRESS" else None
 
 
 def _parse_camera(display: str | None, p: str) -> Command | None:
@@ -554,6 +722,13 @@ class MqttBridge:
         data_dir = config.data_dir or (os.path.dirname(config.state_file) if config.state_file else None)
         self.client_id = load_client_id(self.names.instance, data_dir or None)
         self._last: dict[str, str] = {}
+        t = getattr(self.controller, "timers", None)
+        self.timers = t if hasattr(t, "add_listener") else None   # core.timers.TimerEngine (#105)
+        self.timer_minutes: dict[str, float] = {}   # the "Minutes" numbers (HA sets them, a button starts with them)
+        self.quick_label, self.quick_minutes = "Timer", QUICK_MINUTES_DEFAULT
+        self._timer_events: list[Any] = []
+        if self.timers is not None:
+            self.timers.add_listener(self._timer_events.append)
         self._client: aiomqtt.Client | None = None
         self.connected = False  # shown by the web interface (Settings > MQTT)
         self.last_error: str | None = None  # why the last connection attempt failed (shown on Settings > MQTT)
@@ -654,10 +829,13 @@ class MqttBridge:
                 self._dispatch(c, cmd, d, v)
         except Exception as e:  # noqa: BLE001
             from ttywall.core.camctl import CameraRefused
+            from ttywall.core.timers import TimerError
 
             from ttywall.core.messages import MessageRefused
 
-            if isinstance(e, CameraRefused):
+            if isinstance(e, TimerError):
+                log.warning("mqtt timer command refused: %s", e.message)
+            elif isinstance(e, CameraRefused):
                 log.warning("mqtt camera command refused: %s", e.message)
             elif isinstance(e, MessageRefused):
                 log.warning("mqtt message refused: %s", e.message)
@@ -697,6 +875,20 @@ class MqttBridge:
             c.post_message(doc.pop("text"), config=self.config, **doc)  # type: ignore[attr-defined]
         elif cmd.name == "clear_messages":
             c.clear_messages()  # type: ignore[attr-defined]
+        elif cmd.name == "timer":
+            key, action, val = v
+            if action == "minutes":
+                self.timer_minutes[key] = val
+            elif action == "start_minutes":
+                c.timer_command(key, "start", self.timer_minutes.get(key, self._default_minutes(key)) * 60)  # type: ignore[attr-defined]
+            else:
+                c.timer_command(key, action, val)  # type: ignore[attr-defined]
+        elif cmd.name == "quick_label":
+            self.quick_label = v
+        elif cmd.name == "quick_minutes":
+            self.quick_minutes = v
+        elif cmd.name == "quick_start":
+            c.quick_timer(self.quick_label, self.quick_minutes * 60)  # type: ignore[attr-defined]
         elif cmd.name == "ack_all":
             c.ack_all()
         elif cmd.name == "mute":
@@ -706,16 +898,36 @@ class MqttBridge:
         elif cmd.name == "flashing":
             c.set_flashing(v)
 
+    def _default_minutes(self, key: str) -> float:
+        d = next((x for x in timer_defs(self.config) if x.key == key), None)
+        return timer_minutes_default(d) if d is not None else 5.0
+
     # -- publishing --
 
     async def _publish_state(self, client: aiomqtt.Client, force: bool = False) -> None:
         if force:
             self._last.clear()
-        for topic, payload, retain in state_messages(self.config, self.store, self.registry, self.mute_minutes):
+        if self.timers is not None:
+            self.timers.tick()   # events of a timer that ended while nothing else ticked
+        for topic, payload, retain in state_messages(self.config, self.store, self.registry, self.mute_minutes,
+                                                     self.timers, self.timer_minutes,
+                                                     (self.quick_label, self.quick_minutes)):
             if self._last.get(topic) == payload:
                 continue
             self._last[topic] = payload
             await client.publish(topic, payload, qos=1 if retain else 0, retain=retain)
+        await self._publish_timer_events(client)
+
+    async def _publish_timer_events(self, client: aiomqtt.Client) -> None:
+        """A timer finished: an event for its Home Assistant event entity (configured timers) and one JSON message on
+        ``<instance>/timer_event`` for any automation. Not retained: an event is a moment, not a state."""
+        events, self._timer_events = self._timer_events, []
+        known = {d.key for d in timer_defs(self.config)}
+        for e in events:
+            doc = json.dumps(e.doc(), sort_keys=True)
+            if e.key in known:
+                await client.publish(self.names.t_event(e.source, e.id), doc, qos=1, retain=False)
+            await client.publish(self.names.timer_events, doc, qos=1, retain=False)
 
     async def _publish_discovery(self, client: aiomqtt.Client) -> None:
         self._cam_opts = camera_options(self.config, self.store)
@@ -805,7 +1017,8 @@ class MqttBridge:
                 self._connected.set(1)
             log.info("mqtt connected as %s", self.client_id)
             n = self.names
-            await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1)])
+            await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1),
+                                    (f"{n.instance}/timer/+/+/+/set", 1)])
             await client.publish(n.availability, "online", qos=1, retain=True)
             await self._announce(client)
             tasks = [asyncio.create_task(self._message_loop(client)), asyncio.create_task(self._state_loop(client)),

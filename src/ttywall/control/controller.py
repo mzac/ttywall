@@ -74,6 +74,7 @@ class StoreController:
         self.store = store
         self.viewers = viewers
         self.audit: Any = None  # (actor, action, target) -> None, set by the app: audit of posts made without the web
+        self.timers: Any = None  # core.timers.TimerEngine (the app sets it); None = no timers
 
     # ---- message board (#130, core/messages.py) -------------------------------------------------------------------
 
@@ -98,6 +99,24 @@ class StoreController:
         if n and audit and self.audit is not None:
             self.audit(self._by(by), "message_clear", f"{n} message(s)")
         return n
+
+    # ---- timers (#105): the same surface for MQTT, the web interface and the API ---------------------------------
+
+    def timer_command(self, key: str, action: str, value: Any = None, *, by: str | None = None) -> dict[str, Any]:
+        """``start`` / ``pause`` / ``resume`` / ``cancel`` / ``add`` / ``label`` on one timer (``<source>/<id>``). Raises
+        ``core.timers.TimerError``. Commands are applied in the order they arrive: the latest wins."""
+        from ttywall.core.timers import TimerError
+
+        if self.timers is None:
+            raise TimerError("unknown_timer", "timers are not available")
+        return self.timers.command(key, action, value, by=self._by(by))
+
+    def quick_timer(self, label: str, seconds: Any, *, source: str | None = None, by: str | None = None) -> dict[str, Any]:
+        from ttywall.core.timers import TimerError
+
+        if self.timers is None:
+            raise TimerError("unknown_timer", "timers are not available")
+        return self.timers.quick(label, seconds, source=source, by=self._by(by))
 
     @staticmethod
     def _by(by: str | None) -> str:

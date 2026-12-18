@@ -114,6 +114,9 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
     store.pages = new.pages
     store.timezone = new.timezone or "UTC"
     store.messages.timezone = store.timezone
+    from ttywall.core import timers as timer_core
+
+    timer_core.engine().default_tz = store.timezone
     if new.problems != old.problems:
         store.policy = new.problems
         if new.problems.flashing != old.problems.flashing:
@@ -260,7 +263,15 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     store.messages.timezone = store.timezone
     metrics = Metrics()
     registry = ViewerRegistry(store, config, metrics)
+    from ttywall.core import timers as timer_core
+    from ttywall.plugins import timer as timer_plugin
+
+    timer_engine = timer_core.TimerEngine(store.clock, state=store.timers_state, save=store.save_timers,
+                                          default_tz=store.timezone)
+    timer_core.install(timer_engine)
+    timer_plugin.set_store(store)
     controller = StoreController(store, registry)
+    controller.timers = timer_engine
     registry.controller = controller  # keyboard commands (17.8) go through the same controller
     if settings is not None:
         registry.audit = lambda actor, action, target: settings.audit(actor, action, target)
