@@ -37,7 +37,8 @@ from ttywall.render.gfx.geo import Proj
 from ttywall.render.gfx.map import (DEFAULT_TILES, OSM_ATTRIBUTION, RETRY_S, TileCache, TileJob, reach_of,
                                     render_tiles, render_vector)
 from ttywall.render.gfx.osmmap import area_for, render_detailed
-from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, WHITE, canon_lut, palette
+from ttywall.render.gfx import looks as looks_mod
+from ttywall.render.gfx.palette import AMBER, CYAN, RAMP, RED, WHITE, canon_lut
 from ttywall.render.gfx.scene import font
 from ttywall.render.widgets import hint_key_text
 
@@ -67,6 +68,37 @@ FOLLOW_SLACK = 0.02    # a followed aircraft may drift this fraction of the rang
 TRAIL_SEL = (95, 200)  # the selected flight's history line: oldest .. newest, well above the others
 PANEL_MIN_W, PANEL_MIN_H, LIST_MIN_H = 420, 300, 720
 SQ_LIST_MIN_H = 400         # the narrow panel keeps its list down to this height (720p with a key bar, 800x480)
+
+
+def atc_data(a: Aircraft, units: str) -> str:
+    """Line 2 of an ATC block: level in hundreds, trend arrow (a space when level) and speed in tens: ``340↓45``,
+    ``GND``, ``---`` for an unknown level."""
+    if a.alt == ALT_GROUND:
+        alt = "GND"
+    elif a.alt == ALT_UNKNOWN:
+        alt = "---"
+    else:
+        alt = f"{round(max(0, a.alt if units == 'aviation' else a.alt * FT_M) / 100):03d}"
+    spd = "--" if a.gs < 0 else f"{round((a.gs if units == 'aviation' else a.gs * NM_KM) / 10):02d}"
+    arrow = "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else " "
+    return f"{alt}{arrow}{spd}"
+
+
+def tracker_data(a: Aircraft, units: str) -> str:
+    """Line 2 of a tracker block: ``FL350\u2191 480kt`` (feet to the nearest 100 below the transition altitude,
+    metres to the nearest 100 in metric units)."""
+    aviation = units == "aviation"
+    if a.alt == ALT_GROUND:
+        alt = "GND"
+    elif a.alt == ALT_UNKNOWN:
+        alt = ""
+    elif aviation and a.alt >= 18000:
+        alt = f"FL{a.alt // 100:03d}"
+    else:
+        alt = str(round((a.alt if aviation else a.alt * FT_M) / 100) * 100)
+    arrow = "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else ""
+    spd = "" if a.gs < 0 else f"{fmt_speed(a.gs, units)}{'kt' if aviation else 'km/h'}"
+    return (f"{alt}{arrow} {spd}").strip()
 
 
 @lru_cache(maxsize=4)
@@ -222,7 +254,7 @@ class RadarScene:
                  kind: str = "p7", fmt: str | None = "rgb565", clutter: bool = False, seed: int = 7, tail: float = 2.4,
                  bg: int = 40, dither: bool = True, label_scale: float = 1.0, fast_deg: float = 20.0,
                  labels: bool = True, max_labels: int = 30, hide_ground: bool = False,
-                 data: str = "plain", icon: str = "plane", map: str = "none", map_style: str = "phosphor",
+                 data: str | None = None, icon: str = "plane", look: str = "atc", colour_by: str | None = None, map: str = "none", map_style: str = "phosphor",
                  map_tiles: str | None = None, map_attribution: str | None = None, map_airports: bool = True,
                  map_brightness: float = 0.7, tile_cache: str | None = None, sweep: bool = True,
                  map_detail: str = "normal", map_labels: bool = True, map_refresh_days: float = 30,
@@ -235,16 +267,24 @@ class RadarScene:
         self.period = float(period)
         self.range_opt = range_km
         self.kind = kind
-        self.pal = palette(kind)
+        self.look = looks_mod.get(look if look in looks_mod.LOOKS else "atc").name
+        lk = self.lk = looks_mod.get(self.look)
+        self.modern = lk.flat
+        self.pal = looks_mod.palette(lk, kind)
         self.fast_deg = fast_deg
         self.bg = bg
         self.labels_on, self.max_labels, self.hide_ground = labels, max_labels, hide_ground
-        self.data_style = "atc" if data == "atc" else "plain"   # line 2: "4,475 ft ↑ 243 kt" or the ATC "044^24"
+        # line 2 of a data block: plain "4,475 ft ↑ 243 kt"; atc "340↓45 A320" (level in hundreds, trend, speed in tens;
+        # on phosphor the old "044^24"); tracker "FL350↑ 480kt". No ``data`` option: the look's own.
+        ds_ = data if data in ("plain", "atc") else lk.data
+        self.data_style = "atc_old" if ds_ == "atc" and not lk.flat else ds_
+        # altitude colours: the tracker look's default; optional on atc; not on phosphor (no band colours in its palette)
+        self.bands = lk.flat and (colour_by == "altitude" or (colour_by is None and lk.colour_by == "altitude"))
         self.icon = "dot" if icon == "dot" else "plane"
         k0 = max(0.85, min(w, h) / 1080) * label_scale
         self.f_bar = font(max(11, round(20 * k0)))
         self.bar_h = round(self.f_bar.size * 1.75) + 8 if keybar else 0   # the key bar's strip (set_hints)
-        self.sweep_opt = bool(sweep)
+        self.sweep_opt = bool(sweep) and not lk.flat             # the sweep exists only in the phosphor look
         self.list_small = list_size != "normal"
         self.scope = "round" if scope == "round" else "square"
         self.layout = lay = plan_layout(w, h, self.bar_h, self.scope)
@@ -262,7 +302,11 @@ class RadarScene:
         self._r2: bytes | None = None
         self._r2_of: Any = None
         self.canon = canon_lut(self.pal, fmt)
-        self.emc = RED if kind != "amber" else CYAN            # emergency accent: must differ from the theme colour
+        amber_tint = kind == "amber" and not lk.flat
+        self.emc = RED if not amber_tint else CYAN            # emergency accent: must differ from the theme colour
+        self.hl = CYAN if lk.hl == "cyan" else AMBER           # header highlight (clock, key bar)
+        self.sel_acc = {"cyan": CYAN, "white": WHITE}.get(lk.sel, self.emc if amber_tint else AMBER)   # the selected flight
+        self.sq_h = 7                                          # atc symbol: half the square (set with R below)
         self.cx, self.cy = self.SW // 2, self.SH // 2
         if self.square:                                        # the range ring touches the top and bottom, almost
             self.R = max(20, S // 2 - round(20 * k))
@@ -274,11 +318,20 @@ class RadarScene:
         else:
             self.R = max(20, S // 2 - self.m - round(46 * k))  # margins for overscan and the compass rose
         c = self.canon
-        self.cv = (lambda v: c[int(v)]) if c else (lambda v: int(v))   # noqa: E731
-        self.clamp_lut = [self.cv(min(v, RAMP - 1)) for v in range(256)]
-        self.fold_lut = [self.cv(v) if v < RAMP else v for v in range(256)]
-        self.dim_lut = [self.cv(int(v * 0.45)) if v < RAMP else v for v in range(256)]
-        self.map_clamp = [min(MAP_TOP, round(MAP_TOP * (v / MAP_SRC) ** 0.5)) if v else 0 for v in range(256)]   # the map stays under the traffic
+        rn = lk.ramp_n
+        self.ci = (lambda i: c[int(i)]) if c else int                  # palette index -> the one that shows for it   # noqa: E731
+        self.cv = (lambda v: c[lk.scale(v)]) if c else lk.scale        # level 0..239 -> palette index   # noqa: E731
+        self.clamp_lut = [self.ci(min(v, rn - 1)) for v in range(256)]
+        self.fold_lut = [self.ci(v) if v < rn else v for v in range(256)]
+        self.dim_lut = [self.ci(int(v * 0.45)) if v < rn else v for v in range(256)]
+        self.sq_h = max(5, round(self.R / 75))
+        # levels of the static drawing (rings, ticks, labels); the flat looks keep the rings and ticks dimmer
+        self.q = dict(ring=46, ring_out=74, ring_txt=84, radial=30, tick=120, tick_minor=78, cmp=170, cmp_minor=112,
+                      cross=120, attr=100)
+        if lk.flat:
+            self.q.update(ring=22, ring_out=34, ring_txt=86, radial=16, tick=84, tick_minor=56, cmp=125, cmp_minor=95,
+                          cross=100, attr=90)
+        self.map_clamp = [lk.scale(min(MAP_TOP, round(MAP_TOP * (v / MAP_SRC) ** 0.5))) if v else 0 for v in range(256)]   # the map stays under the traffic
         # map (issue #153): ``map_style: color`` falls back to phosphor until the true-colour picture encoding exists
         self.map_mode = map if map in ("vector", "tiles", "detailed") else "none"
         self.osm_opts = dict(url=overpass_url, detail=map_detail if map_detail in ("low", "normal", "high") else "normal",
@@ -395,6 +448,8 @@ class RadarScene:
 
     @property
     def sweeping(self) -> bool:
+        if self.modern:                                  # the beam and afterglow exist only in the phosphor look
+            return False
         return self.sweep_opt if self.view_sweep is None else self.view_sweep
 
     def update(self, facts: Mapping[str, Any], at: float) -> None:
@@ -537,6 +592,7 @@ class RadarScene:
         self._static_key = key
         self._sig = None
         S, cx, cy, R = self.S, self.cx, self.cy, self.R
+        lv, Q = self.lk.scale, self.q
         SW, SH, sq = self.SW, self.SH, self.square
         st = Image.new("L", (SW, SH), 0)        # always visible (ramp index)
         ex = Image.new("L", (SW, SH), 0)        # reflectivity (encoded, 0..255)
@@ -569,7 +625,7 @@ class RadarScene:
             n_rings = max(rings, int(math.hypot(SW / 2, SH / 2) / R * rings) + 1)
         for i in range(1, n_rings + 1):
             r = R * i / rings
-            ds.ellipse((cx - r, cy - r, cx + r, cy + r), outline=46 if i != rings else 74, width=1 if i != rings else 2)
+            ds.ellipse((cx - r, cy - r, cx + r, cy + r), outline=lv(Q['ring']) if i != rings else lv(Q['ring_out']), width=1 if i != rings else 2)
             de.ellipse((cx - r, cy - r, cx + r, cy + r), outline=110, width=1)
             if i != rings:
                 txt = ring_text(disp * i / rings)
@@ -579,46 +635,64 @@ class RadarScene:
                     xy, anchor = (cx + r - 5, cy + 4), "ra"
                 else:
                     continue
-                ds.text(xy, txt, font=self.f_ring, fill=84, anchor=anchor)
+                ds.text(xy, txt, font=self.f_ring, fill=lv(Q['ring_txt']), anchor=anchor)
                 bb = ds.textbbox(xy, txt, font=self.f_ring, anchor=anchor)
                 self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
         far = math.hypot(SW, SH) if sq else R
         for b in range(0, 360, 30):              # faint radials
-            ds.line((*self._xy(b, R * 0.06), *self._xy(b, far)), fill=30)
+            ds.line((*self._xy(b, R * 0.06), *self._xy(b, far)), fill=lv(Q['radial']))
             de.line((*self._xy(b, R * 0.06), *self._xy(b, far)), fill=80)
         if sq:
             self._edge_marks(ds)
         else:
             for b in range(0, 360, 5):           # bearing ticks outside the rim
                 ln = 14 if b % 30 == 0 else 9 if b % 10 == 0 else 5
-                ds.line((*self._xy(b, R + 2), *self._xy(b, R + 2 + ln)), fill=120 if b % 10 == 0 else 78)
+                ds.line((*self._xy(b, R + 2), *self._xy(b, R + 2 + ln)), fill=lv(Q['tick'] if b % 10 == 0 else Q['tick_minor']))
             for b in range(0, 360, 30):
                 txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
                 f = self.f_cmp if b % 90 == 0 else self.f_ring
                 x, y = self._xy(b, R + 30 * self.k)
-                ds.text((x, y), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
+                ds.text((x, y), txt, font=f, fill=lv(Q['cmp'] if b % 90 == 0 else Q['cmp_minor']), anchor="mm")
         if (0 <= rx <= SW and 0 <= ry <= SH) if sq else math.hypot(rx - cx, ry - cy) < R:
-            ds.line((rx - 7, ry, rx + 7, ry), fill=120)
-            ds.line((rx, ry - 7, rx, ry + 7), fill=120)
+            ds.line((rx - 7, ry, rx + 7, ry), fill=lv(Q['cross']))
+            ds.line((rx, ry - 7, rx, ry + 7), fill=lv(Q['cross']))
         self.map_drawn = mp is not None
         att = self._attribution() if mp is not None and not (sq and self.layout.box) else None   # else the panel
         if att:
             xy = (self.m, SH - self.m - round(18 * self.k)) if sq else (self.m, S - self.m - round(18 * self.k))
-            ds.text(xy, att, font=self.f_small, fill=100)
+            ds.text(xy, att, font=self.f_small, fill=lv(Q['attr']))
             bb = ds.textbbox(xy, att, font=self.f_small)
             self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
+        if self.bands:
+            self._colour_key(ds, bool(att))
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
         self.fixed = self.static
+
+    def _colour_key(self, ds: ImageDraw.ImageDraw, above_credit: bool) -> None:
+        """The altitude colour key at the bottom left of the scope: eight swatches, the band limits under their joints.
+        It is an obstacle for the data blocks."""
+        k = self.k
+        f = self.f_ring
+        sw, sh = round(52 * k), max(5, round(6 * k))
+        x0 = max(8, round(12 * k))
+        lab = looks_mod.ALT_LABELS_FT if self.units == "aviation" else looks_mod.ALT_LABELS_M
+        y0 = self.SH - max(8, round(10 * k)) - sh - f.size - 4 - (round(self.f_small.size + 8) if above_credit else 0)
+        for i in range(8):
+            ds.rectangle((x0 + i * sw, y0, x0 + (i + 1) * sw - 1, y0 + sh - 1), fill=looks_mod.BAND0 + i * 4 + 3)
+        for i in range(7):
+            ds.text((x0 + (i + 1) * sw, y0 + sh + 3), lab[i], font=f, fill=self.lk.scale(150), anchor="ma")
+        self.obst_static.append((x0 - 3, y0 - 3, x0 + 8 * sw + 3, y0 + sh + 4 + f.size + 3))
 
     def _edge_marks(self, ds: ImageDraw.ImageDraw) -> None:
         """Bearing ticks along the edges of a square scope (every 5 degrees, longer at 10 and 30) with the labels of
         every 30 just inside them. The label boxes are obstacles for the data blocks."""
         k = self.k
+        lv, Q = self.lk.scale, self.q
         for b in range(0, 360, 5):
             x, y, nx, ny = self._edge_pt(b)
             ln = round((14 if b % 30 == 0 else 9 if b % 10 == 0 else 5) * k)
-            ds.line((x, y, x + nx * ln, y + ny * ln), fill=120 if b % 10 == 0 else 78)
+            ds.line((x, y, x + nx * ln, y + ny * ln), fill=lv(Q['tick'] if b % 10 == 0 else Q['tick_minor']))
         for b in range(0, 360, 30):
             txt = {0: "N", 90: "E", 180: "S", 270: "W"}.get(b, f"{b:03d}")
             f = self.f_cmp if b % 90 == 0 else self.f_ring
@@ -627,7 +701,7 @@ class RadarScene:
             gap = round(18 * k)
             cx_ = min(max(x + nx * (gap + (tw / 2 if nx else 0)), tw / 2 + 3), self.SW - tw / 2 - 3)
             cy_ = min(max(y + ny * (gap + (th / 2 if ny else 0) - (3 if ny else 0)), th / 2 + 3), self.SH - th / 2 - 3)
-            ds.text((cx_, cy_), txt, font=f, fill=170 if b % 90 == 0 else 112, anchor="mm")
+            ds.text((cx_, cy_), txt, font=f, fill=lv(Q['cmp'] if b % 90 == 0 else Q['cmp_minor']), anchor="mm")
             self.obst_static.append((cx_ - tw / 2 - 3, cy_ - th / 2 - 3, cx_ + tw / 2 + 3, cy_ + th / 2 + 3))
 
     # ---- map -------------------------------------------------------------------------------------------------------
@@ -842,11 +916,15 @@ class RadarScene:
             dots = self._history(tr, x, y) if tr.key != self.sel else []
             if not dots and tr.key != self.sel:      # no trail from the source: the beam's older hits
                 dots = [(px, py, 62 * 0.78 ** (k - 1)) for k, (px, py) in enumerate(pts[1:], 1)]
+            band = self._band(tr.ac) if self.bands and not tr.coasting(t) and not tr.ac.ground else None
             for px, py, lv in dots:
                 rr = (1.2 + 0.9 * lv / HIST_LEVELS[0]) * dot_k
-                d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=cv(lv * dm))
+                col = cv(lv * dm) if band is None else looks_mod.BAND0 + band * 4 + min(3, round(3 * lv / HIST_LEVELS[0]))
+                d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=col)
                 soft.append((px - 4, py - 4, px + 4, py + 4))
-            if self._plane_ok(tr.ac):
+            if self.modern:
+                self._symbol(d, tr, x, y, dm, band, t)
+            elif self._plane_ok(tr.ac):
                 self._plane(d, x, y, tr.ac.track, cv(icon * dm))
             else:
                 d.ellipse((x - 2.4, y - 2.4, x + 2.4, y + 2.4), fill=cv(icon * dm))
@@ -867,7 +945,7 @@ class RadarScene:
                 obst.append((x - r, y - r, x + r, y + r))
             if tr.key == self.sel:                 # the selection: a bright ring, clear of the aircraft icon
                 rr = max(16.0, self.R / 30)
-                d.ellipse((x - rr, y - rr, x + rr, y + rr), outline=AMBER + 3, width=3)
+                d.ellipse((x - rr, y - rr, x + rr, y + rr), outline=(self.sel_acc if self.modern else AMBER) + 3, width=3)
                 obst.append((x - rr - 2, y - rr - 2, x + rr + 2, y + rr + 2))
         self.labels = []
         if self.labels_on:
@@ -906,6 +984,8 @@ class RadarScene:
         px_per_km = self.R / self.range_km
         ln = min(a.gs * NM_KM / 60.0 * VECTOR_MIN * px_per_km, self.R * VECTOR_MAX)
         s0 = max(6.0, self.R / 52) * 1.2 if self._plane_ok(a) else 5.0
+        if self.lk.symbol == "atc":
+            s0 = self.sq_h + 3.0
         if ln < s0 + 6:
             return None
         vx, vy = math.sin(math.radians(a.track)), -math.cos(math.radians(a.track))
@@ -933,6 +1013,41 @@ class RadarScene:
     # a small aircraft seen from above, nose up, in units of its half-length (right half; mirrored)
     _PLANE_R = ((0.0, -1.0), (0.13, -0.78), (0.13, -0.28), (1.0, 0.16), (1.0, 0.32), (0.13, 0.12), (0.1, 0.62),
                 (0.42, 0.84), (0.42, 0.98), (0.0, 0.88))
+
+    def _band(self, a: Aircraft) -> int | None:
+        """The altitude band 0..7 of an aircraft, None without a known altitude (and on the ground)."""
+        if a.ground or a.alt in (ALT_GROUND, ALT_UNKNOWN):
+            return None
+        return looks_mod.band_of(a.alt)
+
+    def _symbol(self, d: ImageDraw.ImageDraw, tr: Track, x: float, y: float, dm: float, band: int | None, t: float) -> None:
+        """The aircraft symbol of the atc and tracker looks. atc: an open square with a centre dot (a diamond on the
+        ground); tracker: the plane icon with a dark outline (a diamond on the ground). Colour: grey on the ground and
+        while coasting, the altitude band's when colouring by altitude, else the look's white."""
+        a = tr.ac
+        cv = self.cv
+        if tr.coasting(t):
+            col = cv(135)
+        elif a.ground:
+            col = cv(150)
+        elif band is not None:
+            col = looks_mod.BAND0 + band * 4 + 3
+        elif self.bands:                       # no altitude known: grey
+            col = cv(150)
+        else:
+            col = cv(ICON * dm)
+        h = self.sq_h
+        if a.ground:
+            d.polygon([(x, y - h - 1), (x + h + 1, y), (x, y + h + 1), (x - h - 1, y)], fill=0, outline=col, width=2)
+        elif self.lk.symbol == "atc":
+            d.rectangle((x - h, y - h, x + h, y + h), fill=0, outline=col, width=2)
+            d.rectangle((x - 1, y - 1, x, y), fill=col)
+        elif self._plane_ok(a):
+            self._plane(d, x, y, a.track, 0, grow=1.28)
+            self._plane(d, x, y, a.track, col)
+        else:
+            d.ellipse((x - 4.2, y - 4.2, x + 4.2, y + 4.2), fill=0)
+            d.ellipse((x - 2.8, y - 2.8, x + 2.8, y + 2.8), fill=col)
 
     def _plane_ok(self, a: Aircraft) -> bool:
         return self.icon == "plane" and a.track >= 0 and not a.ground
@@ -964,9 +1079,12 @@ class RadarScene:
                 continue
             a = tr.ac
             l1 = sanitize(a.callsign)
-            l2 = sanitize(f"{label_data(a, self.units) if self.data_style == 'atc' else plain_data(a, self.units)} {a.type}".strip())
+            inv = self.modern and a.emergency      # inverse video: dark callsign (and the code) on a red bar
+            if inv and a.squawk in EMERGENCY_SQUAWKS:
+                l1 = f"{l1} {a.squawk:04d}".strip()
+            l2 = self._line2(a)
             l3 = self._sel_line(a, self._sel_pos[tr.key]) if is_sel else ""
-            w1, w2, w3 = d.textlength(l1, font=f1), d.textlength(l2, font=f2), d.textlength(l3, font=f2)
+            w1, w2, w3 = d.textlength(l1, font=f1) + (8 if inv else 0), d.textlength(l2, font=f2), d.textlength(l3, font=f2)
 
             def box(lead: int, di: int, lines: int):
                 dx, dy = DIRS[di]
@@ -1010,8 +1128,11 @@ class RadarScene:
             self.labels.append((tr.key, lines, b))
             ux, uy = DIRS[di]
             nn = math.hypot(ux, uy)
-            d.line((x + ux / nn * 6, y + uy / nn * 6, axp, ayp), fill=cv(150 * dm) if is_sel else cv(96 * dm))
-            if is_sel:                       # the full label: bright callsign, the rest in the accent's top level
+            d.line((x + ux / nn * 6, y + uy / nn * 6, axp, ayp),
+                   fill=(self.sel_acc + 1 if self.modern else cv(150 * dm)) if is_sel else cv(96 * dm))
+            if self.modern:
+                self._flat_text(im, d, b, a, (l1, l2, l3), lines, is_sel, dm, inv)
+            elif is_sel:                       # the full label: bright callsign, the rest in the accent's top level
                 col = self.emc if a.emergency else AMBER
                 self._accent(im, (b[0], b[1]), l1, f1, col, halo=True)
                 for i, ln in enumerate((l2, l3)[:lines - 1]):
@@ -1024,6 +1145,47 @@ class RadarScene:
                 self._text(im, (b[0], b[1]), l1, f1, cv((150 if a.ground else 220) * dm))
                 if lines == 2:
                     self._text(im, (b[0], b[1] + lh1), l2, f2, cv(175 * dm))
+
+    def _line2(self, a: Aircraft) -> str:
+        """Line 2 of a data block in the page's style (``data``, else the look's)."""
+        st = self.data_style
+        if st == "tracker":                      # FL350↑ 480kt  (feet below the transition altitude)
+            return tracker_data(a, self.units)
+        if st == "atc":                          # 340↓45 A320
+            return sanitize(f"{atc_data(a, self.units)} {a.type}".strip())
+        return sanitize(f"{label_data(a, self.units) if st == 'atc_old' else plain_data(a, self.units)} {a.type}".strip())
+
+    def _flat_text(self, im: Image.Image, d: ImageDraw.ImageDraw, b: tuple, a: Aircraft, ls: tuple, lines: int,
+                   is_sel: bool, dm: float, inv: bool) -> None:
+        """A data block in the atc or tracker look. Emergency: callsign and code in inverse video (dark on a red bar),
+        line 2 red. Selected: the look's selection colour. Else atc: bright callsign, grey data; tracker: the callsign
+        in the altitude band's colour, grey data."""
+        f1, f2 = self.f_cs, self.f_l2
+        lh1, lh2 = f1.size + 3, f2.size + 3
+        cv = self.cv
+        l1, l2, l3 = ls
+        band = self._band(a) if self.bands and dm >= 1.0 else None
+        rest = [l2, l3][:lines - 1]
+        if inv:
+            w = f1.getlength(l1) + 8
+            d.rectangle((b[0], b[1] - 1, b[0] + w, b[1] + lh1 - 3), fill=self.emc + 3)
+            dd = ImageDraw.Draw(im)
+            dd.fontmode = "1"                    # dark text on the bar: no anti-aliasing steps (they would be bar colours)
+            dd.text((b[0] + 4, b[1]), l1, font=f1, fill=0)
+            for i, ln in enumerate(rest):
+                self._accent(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, self.emc, halo=True)
+            return
+        if is_sel:
+            self._accent(im, (b[0], b[1]), l1, f1, self.sel_acc, halo=True)
+            for i, ln in enumerate(rest):
+                self._accent(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, self.sel_acc, halo=True)
+            return
+        if band is not None:
+            self._accent(im, (b[0], b[1]), l1, f1, looks_mod.BAND0 + band * 4, halo=True)
+        else:
+            self._text(im, (b[0], b[1]), l1, f1, cv((150 if a.ground else 225) * dm))
+        for i, ln in enumerate(rest):
+            self._text(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, cv(175 * dm))
 
     def _sel_line(self, a: Aircraft, pos: tuple[float, float]) -> str:
         """Third line of the selected flight's label: registration, squawk, distance and bearing from the receiver."""
@@ -1210,11 +1372,11 @@ class RadarScene:
         for (kind, text), sx in zip(segs, xs):
             ty = (hh - f.size) // 2 - 1
             if kind == "k":
-                self._accent(im, (sx, ty), text, f, AMBER)
+                self._accent(im, (sx, ty), text, f, self.hl)
             elif kind == "l":
                 ImageDraw.Draw(im).text((sx, ty), text, font=f, fill=self.cv(150))
             else:
-                self._accent(im, (sx, ty), text, f, self.emc if kind == "m" else AMBER)
+                self._accent(im, (sx, ty), text, f, self.emc if kind == "m" else self.hl)
         return (im.point(self.canon) if self.canon else im), left, self.h - self.bar_h + 2
 
     def _paste_hints(self, out: Image.Image) -> None:
@@ -1274,10 +1436,10 @@ class RadarScene:
             im = Image.new("L", (W, H), 0)
             d = ImageDraw.Draw(im)
             d.rectangle((0, 0, W - 1, H - 1), outline=self.cv(150), width=2)
-            self._accent(im, (24, 12), "KEYS", f, AMBER)
+            self._accent(im, (24, 12), "KEYS", f, self.hl)
             for i, (k_, t_) in enumerate(self._help):
                 y = 12 + lh * (i + 2)
-                self._accent(im, (24, y), k_, f, AMBER)
+                self._accent(im, (24, y), k_, f, self.hl)
                 d.text((24 + kw, y), t_, font=f, fill=self.cv(170))
             self._help_img = (key, im.point(self.canon) if self.canon else im)
         im = self._help_img[1]
@@ -1327,6 +1489,13 @@ class RadarScene:
         m = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
         ImageDraw.Draw(m).text((xy[0] - box[0], xy[1] - box[1]), text, font=font_, fill=255, anchor=anchor)
         im.paste(m.point([base + min(3, v // 64) for v in range(256)]), box[:2], m.point([255 if v >= 48 else 0 for v in range(256)]))
+
+    def _hval(self, im: Image.Image, xy, text: str, font_, anchor: str = "la") -> None:
+        """A value in a panel header: the accent on phosphor, light grey on the other looks."""
+        if self.modern:
+            ImageDraw.Draw(im).text(xy, text, font=font_, fill=self.cv(215), anchor=anchor)
+        else:
+            self._accent(im, xy, text, font_, AMBER, anchor)
 
     def _counts(self, p: Image.Image, x0: int, y: int, font_, step_k: float = 6.5) -> int:
         """Header counts of every page (CRIT n, WARN n, MUTED); returns the x after them."""
@@ -1389,7 +1558,7 @@ class RadarScene:
         d.line((0, 0, 0, H), fill=cv(46))                        # the edge to the scope
         y = max(6, round(fr.size * 0.7))
         d.text((x0, y), "ADS-B", font=fh, fill=cv(210))
-        self._accent(p, (right, y), time.strftime("%H:%M:%SZ" if self.sweeping else "%H:%MZ", time.gmtime(t)), fh, AMBER, "ra")
+        self._accent(p, (right, y), time.strftime("%H:%M:%SZ" if self.sweeping else "%H:%MZ", time.gmtime(t)), fh, self.hl, "ra")
         y += fh.size + round(fr.size * 0.6)
         far = max((math.hypot(h[0][1], h[0][2]) for _, h in shown), default=0.0)
         u = dist_unit(self.units).upper()
@@ -1400,7 +1569,7 @@ class RadarScene:
         cw = (right - x0) / len(stats)
         for i, (k_, v) in enumerate(stats):
             d.text((x0 + i * cw, y), k_, font=fs, fill=cv(100))
-            self._accent(p, (x0 + i * cw, y + fs.size + 2), v, fr, AMBER)
+            self._hval(p, (x0 + i * cw, y + fs.size + 2), v, fr)
         y += fs.size + fr.size + round(fr.size * 0.7)
         if self.no_data_since is not None:
             self._accent(p, (x0, y), f"NO DATA since {time.strftime('%H:%MZ', time.gmtime(self.no_data_since))}", fs, AMBER)
@@ -1411,7 +1580,7 @@ class RadarScene:
         y += fs.size + round(fr.size * 0.4)
         view = self.view_text()
         if view != "centred":                                    # a zoomed or panned view says so
-            self._accent(p, (x0, y), "VIEW " + view, fs, AMBER)
+            self._accent(p, (x0, y), "VIEW " + view, fs, self.hl)
             y += fs.size + round(fr.size * 0.4)
         foot = H - fc.size - round(fr.size * 0.6)                # the bottom line
         y += round(fr.size * 0.3)
@@ -1419,11 +1588,13 @@ class RadarScene:
             d.line((x0, y, right, y), fill=cv(46))
             y += round(fr.size * 0.5)
             cwd = fr.getlength("0")
+            chip = round(fr.size * 0.4) + 2 if self.bands else 0      # a colour chip in front of every row
+            xl = x0 + chip
             cols = (("FLIGHT", 0.0, "l"), ("TYPE", 8.4, "l"), ("FL" if self.units == "aviation" else "ALT", 17.0, "r"),
                     ("GS", 21.4, "r"), (u, 26.6, "r"))
-            fit = min(1.0, (right - x0) / (26.8 * cwd))
+            fit = min(1.0, (right - xl) / (26.8 * cwd))
             for name, c, al in cols:
-                d.text((x0 + c * cwd * fit, y), name, font=fs, fill=cv(115), anchor="la" if al == "l" else "ra")
+                d.text((xl + c * cwd * fit, y), name, font=fs, fill=cv(115), anchor="la" if al == "l" else "ra")
             y += fs.size + round(fr.size * 0.4)
             lst = self._ordered(shown)
             step = fr.size + max(2, round(fr.size * 0.22))
@@ -1437,7 +1608,7 @@ class RadarScene:
                 off = sel_i if sel_i < off else sel_i - rest_cap + 1 if sel_i >= off + rest_cap else off
             self._list_off = off
             listed = 0
-            sel_col = self.emc if self.kind == "amber" else AMBER
+            sel_col = self.sel_acc
             for tr, hits in lst[:npin] + lst[npin + off:]:
                 if y + step > foot - 2:
                     break
@@ -1460,8 +1631,12 @@ class RadarScene:
                 vals = (sanitize(ac.callsign), third, alt + arrow, fmt_speed(ac.gs, self.units),
                         fmt_dist(math.hypot(e, n), self.units))
                 dm = COAST_CEIL if tr.coasting(t) else 1.0
+                if chip and not ac.emergency:
+                    bd = self._band(ac)
+                    cc = looks_mod.BAND0 + bd * 4 + 3 if bd is not None and dm >= 1.0 else cv(110)
+                    d.rectangle((x0, y, x0 + chip - 3, y + step - 4), fill=cc)
                 for (name, c, al), v in zip(cols, vals):
-                    xy = (x0 + c * cwd * fit, y)
+                    xy = (xl + c * cwd * fit, y)
                     anc = "la" if al == "l" else "ra"
                     if ac.emergency:
                         self._accent(p, xy, v, fr, WHITE, anc)
@@ -1501,7 +1676,7 @@ class RadarScene:
         fs, fl_, fh = self.f_small, self.f_list, self.f_hdr
         x0, right = 24, W - 24
         d.text((x0, 10), "ADS-B  PPI", font=fh, fill=cv(210))
-        self._accent(p, (right, 10), time.strftime("%H:%M:%SZ" if self.sweeping else "%H:%MZ", time.gmtime(t)), fh, AMBER, "ra")
+        self._accent(p, (right, 10), time.strftime("%H:%M:%SZ" if self.sweeping else "%H:%MZ", time.gmtime(t)), fh, self.hl, "ra")
         hy = 10 + fh.size + 8
         self._counts(p, x0, hy, fl_)
         d.line((x0, hy + fl_.size + 10, right, hy + fl_.size + 10), fill=cv(70))
@@ -1522,10 +1697,10 @@ class RadarScene:
             cxp = x0 + (i % 3) * cw
             cyp = y + (i // 3) * (fs.size + fl_.size + 14)
             d.text((cxp, cyp), k_, font=fs, fill=cv(100))
-            self._accent(p, (cxp, cyp + fs.size + 3), v, fl_, AMBER)
+            self._hval(p, (cxp, cyp + fs.size + 3), v, fl_)
         y += 2 * (fs.size + fl_.size + 14) - 6
         d.text((x0, y), "VIEW", font=fs, fill=cv(100))
-        self._accent(p, (x0 + round(fs.size * 3.6), y - 3), self.view_text(), fl_, AMBER)
+        self._hval(p, (x0 + round(fs.size * 3.6), y - 3), self.view_text(), fl_)
         y += fl_.size + 12
         if lay.show_list:
             d.line((x0, y - 4, right, y - 4), fill=cv(70))
@@ -1571,5 +1746,5 @@ class RadarScene:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=cv(185 * dm))
                 y += step
             count = f"{npin + off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
-            self._accent(p, (right, hdr_y - 1), count, fs, AMBER, "ra")
+            self._accent(p, (right, hdr_y - 1), count, fs, self.hl, "ra")
         self._panel = p.point(self.canon) if self.canon else p

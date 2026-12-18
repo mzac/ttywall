@@ -639,6 +639,10 @@ class Keyboard:
 
     def _do_sweep(self, v, ks, now, a) -> None:
         pump = getattr(v, "gfx_pump", None)
+        can = pump.with_scene(lambda sc: getattr(sc, "look", "phosphor") == "phosphor") if pump is not None else True
+        if not can:                    # the atc and tracker looks have no beam
+            self._say(ks, "sweep: phosphor look only", now)
+            return
         page_on = pump.with_scene(lambda sc: sc.sweep_opt) if pump is not None else True
         g = self._gfx_touch(v, ks, now)
         cur = g.sweep if g.sweep is not None else page_on

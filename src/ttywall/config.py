@@ -394,7 +394,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "clutter": {"type": "boolean"},
                             "labels": {"type": "boolean"},
                             "ground": {"type": "boolean"},
-                            "data": {"enum": ["plain", "atc"]},
+                            "data": {"enum": ["plain", "atc"]},  # none: the look's own data block
+                            "look": {"enum": ["atc", "tracker", "phosphor"]},  # radar: atc (default), tracker, phosphor (sweep)
+                            "colour_by": {"enum": ["none", "altitude"]},  # radar: default altitude on tracker, none on atc
                             "icon": {"enum": ["plane", "dot"]},
                             "sweep": {"type": "boolean"},  # false: no beam and afterglow, steady blips, a picture only on change
                             "list_size": {"enum": ["small", "normal"]},  # the flight list on the right

@@ -16,7 +16,7 @@ from ttywall.render.term import XTERM  # noqa: E402
 from ttywall.transport.gfxpump import GfxPump  # noqa: E402
 from ttywall.transport.viewers import Viewer, ViewerRegistry  # noqa: E402
 
-RADAR = {"scene": "radar", "source": "sky"}
+RADAR = {"scene": "radar", "source": "sky", "look": "phosphor"}   # the tests of the sweep key and the pump use the sweeping look
 
 
 def cfg(mode=None, **dis):
