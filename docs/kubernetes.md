@@ -17,9 +17,15 @@ credentials, nothing else). `ttywall-admin` presets the first administrator (the
 ## Helm
 
 ```sh
-helm install ttywall charts/ttywall -n ttywall \
+helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z -n ttywall \
   --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin
 ```
+
+The chart is pushed to `oci://ghcr.io/mzac/charts/ttywall` by every release tag `vX.Y.Z`, with chart version and
+`appVersion` equal to the release (Helm 3.8 or later). `helm show values oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z`
+lists the values; `helm upgrade ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z -n ttywall --reuse-values`
+moves to another release. From a clone of the repository, `helm install ttywall charts/ttywall -n ttywall ...` (same
+`--set` flags) installs the chart of that checkout instead, for example from `main` between releases.
 
 Both `existingSecret` values are **required**: the chart refuses to render without them. Defaults worth knowing:
 

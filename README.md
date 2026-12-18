@@ -142,7 +142,7 @@ Built and tested:
 Not built yet (see the [architecture](docs/architecture.md), section 9):
 
 - **Sign-in options**: OIDC and a trusted reverse-proxy header (M13).
-- **Release work**: published and signed images, signed installer, chart in an OCI registry, `SECURITY.md` (M13).
+- **Release work**: signed images, signed installer, `SECURITY.md` (M13).
 - **More source plugins**: Proxmox, Longhorn, Argo CD, certificates, Docker, TrueNAS, Frigate, ADS-B, SNMP,
   ticketing (GitHub, GitLab, Jira, ServiceNow) and [many more in the issues](https://github.com/mzac/ttywall/issues?q=is%3Aissue+is%3Aopen+label%3Aplugins);
   external plugin types `exec` and `http_snapshot`.
@@ -180,13 +180,15 @@ port 8443 of the Home Assistant host. Details: [docs/home-assistant.md](docs/hom
 ### Kubernetes
 
 ```bash
-git clone https://github.com/mzac/ttywall && cd ttywall
 kubectl create namespace ttywall
 kubectl -n ttywall create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
 kubectl -n ttywall create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
-helm install ttywall charts/ttywall -n ttywall \
+helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z -n ttywall \
   --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin
 ```
+
+`X.Y.Z` is a [release](https://github.com/mzac/ttywall/releases) (chart and image share the version). From a clone,
+`helm install ttywall charts/ttywall ...` installs the chart of that checkout.
 
 One replica, a PVC for `/data`, a read-only ClusterRole with no access to Secrets, Pod Security `restricted`.
 Plain manifests are in [deploy/kubernetes](deploy/kubernetes). Details: [docs/kubernetes.md](docs/kubernetes.md).
