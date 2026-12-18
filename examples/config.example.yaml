@@ -45,6 +45,13 @@ plugins:
     token_file: /secrets/ha/token
     alert_label: ttywall-alert                         # entities with this Home Assistant label are problems
     thresholds: ["sensor.freezer_temperature > -12 crit"]
+  - id: ntp                                            # time servers and ttywall's own clock (docs/plugins/ntp.md)
+    type: ntp
+    targets:
+      - gps=ntp1.example.net expected_stratum=1 warn_ms=5
+      - router=192.0.2.1
+      - lab=ntp2.example.net
+    interval: 64s
 
 rules:
   - {match: {source: k8s, key: "pod/ci/*"}, action: ignore}
@@ -86,3 +93,22 @@ pages:
             - {fact: "entity/sensor.office_temperature/value", label: Office, unit: C, digits: 1}
             - {fact: "entity/sensor.grid_power/value", label: Grid, unit: W, format: compact}
             - {item: "entity/sensor.battery", label: Battery, unit: "%", thresholds: {warn: 30, crit: 15, direction: below}}
+  studio:                        # the full-screen studio clock (#164): a picture on displays in graphics mode, big digits as text elsewhere
+    graphics:
+      scene: clock
+      style: studio              # studio | analog (a dial with a sweeping second hand)
+      colour: blue               # red | amber | green | blue | white sets every colour at once ...
+      seconds_ring: red          # ... and these override one part: digits, seconds_ring, hour_markers, seconds_digits,
+      seconds_digits: red        # unlit (the dim ticks), background; each a name or #rrggbb ("off" hides the seconds digits)
+      seconds: ring              # ring | hand | off
+      face: round                # round | square
+      date: true
+      tz: Europe/Berlin          # default: general.timezone
+      zones:                     # up to four small clocks
+        - {label: NYC, tz: America/New_York}
+        - {label: TOK, tz: Asia/Tokyo}
+      lamps:                     # up to four lamps; a fact is lit when it equals `on`, an item when its severity is `on` or worse
+        - {label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}
+        - {label: ON AIR, source: ha, fact: "entity/binary_sensor.studio_mic/value", on: "true", colour: red}
+      countdown: {to: top-of-hour, label: NEXT HOUR}
+    boxes: []                    # empty: the text version is generated; boxes here replace it

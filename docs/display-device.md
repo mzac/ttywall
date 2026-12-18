@@ -182,6 +182,44 @@ back; no flicker or leftover text inside a box; text outside a box is never cove
 cover a box until the next text frame; the 5 minute full repaint does not flash the box visibly.
 The `clock` widget is a pixel box too (#157): large anti-aliased digits or an analog dial in the theme's colours, once per second (`pixels: off` keeps the text clock). What to check: the seconds tick without tearing and the box stays quiet between seconds.
 
+**Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
+framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
+ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds
+digits, the date, up to four zones (`zones: [{label, tz}]`), up to four indicator lamps and an optional countdown. It is
+fluid: the leading tick fades in over its second (the scene runs at the display's `fps`, so 10 fps gives about eight
+brightness steps), the elapsed ticks stay lit, and at the top of the minute the ring sweeps clear in half a second.
+Generic broadcast look; nothing in it is a vendor's. Options (all optional; the whole list with defaults is in
+`examples/config.example.yaml`):
+
+| Option | Values | Meaning |
+|---|---|---|
+| `style` | `studio` (default), `analog` | Digits, or a dial with hour and minute hands and a sweeping second hand (small digital time under the centre) |
+| `face` | `round` (default), `square` | The ring and the hour markers on a circle, or on a rounded square |
+| `colour` | `red` (default), `amber`, `green`, `blue`, `white` | Preset: sets every colour below at once |
+| `digits`, `seconds_ring`, `hour_markers`, `seconds_digits`, `unlit`, `background` | a name (`red amber orange yellow green cyan blue magenta white grey black`) or `#rrggbb` / `#rgb` | Override one part of the preset. `unlit` is the dim tick that is not lit yet (it follows `seconds_ring` when only that is set); `seconds_digits: off` hides them |
+| `seconds` | `ring` (default), `hand`, `off` | Ticks fill clockwise; `hand`: all ticks dark and a bright mark glides round the ring; `off`: no seconds at all |
+| `ghost` | `true`, `false` (default) | Show the unlit segments faintly, like a real LED display |
+| `glow` | `true` (default), `false` | The soft glow of lit parts |
+| `date` | `true` (default), `false` | The date under the seconds |
+| `tz`, `hour_format` | an IANA zone; `inherit` (default, follows `general.time_format`), `24h`, `12h` | |
+| `zones` | up to 4 `{label, tz}` | Small clocks: in a column at the right on a wide screen (16:9 and wider), in a row inside the face otherwise |
+| `lamps` | up to 4 `{label, source, fact` or `item, on, colour}` | Lit when the fact of the source equals `on` (default `true`; `on`, `yes`, `open` count as true), or when the item has severity `on` or worse (default `warn`). Left of the face on a wide screen, in a strip below it otherwise. A lamp whose source is stale or missing is shown unknown (dim). Read-only: it only reads |
+| `countdown` | `{to: top-of-hour or an ISO time, label}` | `-mm:ss` to the time, `+mm:ss` after it |
+| `alerts` | `true` (default) | A thin border in the alert colour while there are unacknowledged crit or warn problems |
+
+Example colours of the classic broadcast look: `colour: blue`, `seconds_ring: red`, `seconds_digits: red`. An NTP lock
+lamp is `{label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}` (source type `ntp`, docs/plugins/ntp.md).
+There is no colour picker in the web page editor yet (the editor keeps a page's `graphics` option as it is): edit the
+page in the YAML (Settings > Import/Export). The text version (text displays, the mirror, `/view`) is generated when the
+page has no boxes: big digits (`render/bignum.py`), a seconds bar, the date, the zones, the countdown and the lamps as
+coloured labels (`[NTP LOCK]`, dim when off); give the page boxes to replace it. Keys on the clock picture: page change,
+pause, mute and help only. **Cost** (measured by the tests' bench, 10 fps, a Pi is slower): at 1920x1080 about 7 kB/s on an
+RGB565 framebuffer and 22 kB/s on XRGB8888 (1 to 4 kB per frame: the leading tick, the colon, the seconds digits; the
+minute change and the ring sweep are the only bigger moments, about 60 kB over half a second on XRGB8888), 1280x720 about
+two thirds of that; about 0.3 ms to draw and 2 ms to encode a frame on a desktop CPU. The static face is drawn once and
+every moving part is a cached sprite. **What to check on the device** (not yet run on hardware): the leading tick fades
+without tearing, the colon breathes, the sweep at :00 looks like a wipe, the lamps follow their facts.
+
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
 page costs next to nothing). Limits per display (Displays > Settings, or `fps` and `bandwidth` in `displays.<id>`):

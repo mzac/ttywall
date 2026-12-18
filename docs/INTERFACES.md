@@ -1153,3 +1153,22 @@ box border follows the problems of the items read (`facts` have none) and `core/
   **Metric**: `ttywall_display_client_outdated{display}` (connected displays with a client hello).
 - Tests: `tests/core/test_clientver.py`, `tests/web/test_displays_api.py`, `tests/control/test_mqtt.py`,
   `tests/transport/test_viewers.py`, `tests/client/test_unit.py`, `tests/e2e/test_web_displays.py`.
+
+## 19. Studio clock scene and the ntp source (issues #164, #165)
+
+- `core/clockopts.py`: the `graphics: {scene: clock}` option. `normalise(g, default_tz, where)` returns the scene's options (colours as RGB
+  tuples, preset `colour` red|amber|green|blue|white overridden per key by `digits`, `seconds_ring`, `hour_markers`, `seconds_digits`
+  (`off` -> None), `unlit`, `background`; `zones` <= 4 `(label, tz)`; `lamps` <= 4 `(label, source, fact, item, on, colour)`;
+  `countdown` `(label, "top-of-hour"|"at", epoch|None)`); everything hashable (part of the pump's key). `build_config` calls it, so a bad
+  option is a `ConfigError` naming `pages.<name>.graphics.<option>`.
+- `core/lamps.py`: `lamp_state(store, source, fact, item, on) -> True|False|None` (None: source stale, failed or missing, or no such fact).
+  A fact lights when its text equals `on` (case ignored; `true` also matches on/yes/open/home/1), an item when its severity is `on` or worse.
+- `render/gfx/studioclock.py` `ClockScene` (true colour; `make_scene("clock", w, h, fmt=..., **normalise(...))`): `render(t)` is a closed form
+  of `t`, returns the same object while no slot changed; `set_alert`, `set_lamps(states)`. `transport/viewers.py` `clock_spec` /
+  `_graphics_clock` (pump key tag `studioclock`, so a source id `clock` is never mistaken for it) feed the alert counts and the lamp states
+  on every pass. `Keyboard.picture(v)` is `"clock"`; `core/keyboard.py` `clock_hints`, `gfx_key_help(..., clock=True)`.
+- Text version: `render/studiotext.py` `draw_clock_text`, used by `render_page` for a clock page without boxes (text displays, mirror, `/view`,
+  the web preview).
+- `ntp` source (`plugins/ntp.py`, `plugins/_sntp.py`; docs/plugins/ntp.md): facts `targets` (rows), `lock` (`locked|free-run|unknown`),
+  `offset_ms`, `stratum`, `refid`, `best`, `max_offset_ms`, `synced`, `reachable`, `total`, `summary`; items `target/<name>` and
+  `clock/ttywall`. The clock's lamps read `lock` (`{label: NTP LOCK, source: <ntp id>, fact: lock, on: locked}`).

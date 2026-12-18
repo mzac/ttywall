@@ -129,7 +129,8 @@ Built and tested:
 - **Optional graphics pages** (a display setting, text stays the default): the ADS-B radar can be drawn as pixels (rotating beam,
   phosphor afterglow, blips, data blocks) on displays with a framebuffer; the server renders and streams changed rectangles
   (about 450 kB/s at 15 fps, capped per display), the client stays one stdlib-only file, and every other viewer shows the
-  page's text layout.
+  page's text layout. A full-screen **studio clock** (ring of LED ticks, segment digits, zones, indicator lamps fed by any source,
+  colours per part) is a graphics page too, at a few kB/s ([docs](docs/display-device.md)).
 - **One image, three ways to run it** (amd64 and arm64): a Home Assistant app (sign-in through Home Assistant,
   MQTT broker taken from the Supervisor), Docker Compose, and Kubernetes (Helm chart and plain manifests). The image
   starts as root only to fix the ownership of `/data` and then runs as uid 10001; it also runs non-root with a
