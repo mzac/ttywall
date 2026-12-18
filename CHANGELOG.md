@@ -10,7 +10,8 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 - Radar page option `look: atc|tracker|phosphor` (default `atc`) and `colour_by: altitude|none`. `atc`: dark blue scope, aircraft as an
   open square with a centre dot (grey diamond on the ground), data block `340↓45 A320` (level in hundreds, trend, speed in tens, type),
   cyan selection. `tracker`: plane icons with a dark outline coloured by altitude band (eight bands, a colour key at the bottom left, a
-  colour chip per list row), callsign and history dots in the band colour, data block `FL350↑ 480kt`, white selection. `phosphor`: the
+  colour chip per list row; the key sits clear of the bearing labels, under the list on the round scope, and is left out on a scope too
+  narrow for it), callsign and history dots in the band colour, data block `FL350↑ 480kt` (metric `9800m 890km/h`), white selection. `phosphor`: the
   earlier green scope with the sweep. An emergency squawk is drawn in inverse video (callsign and code on a red bar) on atc and tracker.
   The beam and afterglow exist only on phosphor: atc and tracker never sweep and cost what `sweep: false` costs, the `s` key says
   `sweep: phosphor look only`. Each look is one 256-colour palette, so the display client and the wire format are unchanged.

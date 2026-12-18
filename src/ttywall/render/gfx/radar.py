@@ -80,13 +80,13 @@ def atc_data(a: Aircraft, units: str) -> str:
     else:
         alt = f"{round(max(0, a.alt if units == 'aviation' else a.alt * FT_M) / 100):03d}"
     spd = "--" if a.gs < 0 else f"{round((a.gs if units == 'aviation' else a.gs * NM_KM) / 10):02d}"
-    arrow = "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else " "
+    arrow = " " if a.alt == ALT_GROUND or a.ground else "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else " "
     return f"{alt}{arrow}{spd}"
 
 
 def tracker_data(a: Aircraft, units: str) -> str:
     """Line 2 of a tracker block: ``FL350\u2191 480kt`` (feet to the nearest 100 below the transition altitude,
-    metres to the nearest 100 in metric units)."""
+    metres to the nearest 100 in metric units: ``9800m 890km/h``)."""
     aviation = units == "aviation"
     if a.alt == ALT_GROUND:
         alt = "GND"
@@ -95,8 +95,8 @@ def tracker_data(a: Aircraft, units: str) -> str:
     elif aviation and a.alt >= 18000:
         alt = f"FL{a.alt // 100:03d}"
     else:
-        alt = str(round((a.alt if aviation else a.alt * FT_M) / 100) * 100)
-    arrow = "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else ""
+        alt = str(round((a.alt if aviation else a.alt * FT_M) / 100) * 100) + ("" if aviation else "m")
+    arrow = "" if a.alt == ALT_GROUND or a.ground else "\u2191" if a.vs > 250 else "\u2193" if a.vs < -250 else ""
     spd = "" if a.gs < 0 else f"{fmt_speed(a.gs, units)}{'kt' if aviation else 'km/h'}"
     return (f"{alt}{arrow} {spd}").strip()
 
@@ -307,6 +307,7 @@ class RadarScene:
         self.hl = CYAN if lk.hl == "cyan" else AMBER           # header highlight (clock, key bar)
         self.sel_acc = {"cyan": CYAN, "white": WHITE}.get(lk.sel, self.emc if amber_tint else AMBER)   # the selected flight
         self.sq_h = 7                                          # atc symbol: half the square (set with R below)
+        self.key_box: tuple | None = None                      # where the altitude colour key is on a square scope
         self.cx, self.cy = self.SW // 2, self.SH // 2
         if self.square:                                        # the range ring touches the top and bottom, almost
             self.R = max(20, S // 2 - round(20 * k))
@@ -663,26 +664,54 @@ class RadarScene:
             ds.text(xy, att, font=self.f_small, fill=lv(Q['attr']))
             bb = ds.textbbox(xy, att, font=self.f_small)
             self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
-        if self.bands:
-            self._colour_key(ds, bool(att))
+        if self.bands and sq:
+            self._colour_key(ds)
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
         self.fixed = self.static
 
-    def _colour_key(self, ds: ImageDraw.ImageDraw, above_credit: bool) -> None:
-        """The altitude colour key at the bottom left of the scope: eight swatches, the band limits under their joints.
-        It is an obstacle for the data blocks."""
+    def _key_geom(self, f) -> tuple[int, int, int, int, tuple, str]:
+        """Size of the altitude colour key in font ``f``: swatch width and height, total width and height, labels, unit."""
         k = self.k
-        f = self.f_ring
-        sw, sh = round(52 * k), max(5, round(6 * k))
-        x0 = max(8, round(12 * k))
         lab = looks_mod.ALT_LABELS_FT if self.units == "aviation" else looks_mod.ALT_LABELS_M
-        y0 = self.SH - max(8, round(10 * k)) - sh - f.size - 4 - (round(self.f_small.size + 8) if above_credit else 0)
+        unit = "" if self.units == "aviation" else "km"
+        sw = max(round(30 * k), max(round(f.getlength(s)) for s in lab[:7]) + max(6, round(8 * k)))
+        sh = max(5, round(6 * k))
+        uw = round(f.getlength(unit)) + round(6 * k) if unit else 0
+        return sw, sh, 8 * sw + uw, sh + 3 + f.size + 2, lab, unit
+
+    def _draw_key(self, d: ImageDraw.ImageDraw, x0: int, y0: int, f) -> None:
+        """Eight band swatches with the band limits under their joints (and the unit after them in metric units)."""
+        sw, sh, kw, kh, lab, unit = self._key_geom(f)
+        d.rectangle((x0 - 4, y0 - 4, x0 + kw + 4, y0 + kh + 2), fill=0)
         for i in range(8):
-            ds.rectangle((x0 + i * sw, y0, x0 + (i + 1) * sw - 1, y0 + sh - 1), fill=looks_mod.BAND0 + i * 4 + 3)
+            d.rectangle((x0 + i * sw, y0, x0 + (i + 1) * sw - 1, y0 + sh - 1), fill=looks_mod.BAND0 + i * 4 + 3)
         for i in range(7):
-            ds.text((x0 + (i + 1) * sw, y0 + sh + 3), lab[i], font=f, fill=self.lk.scale(150), anchor="ma")
-        self.obst_static.append((x0 - 3, y0 - 3, x0 + 8 * sw + 3, y0 + sh + 4 + f.size + 3))
+            d.text((x0 + (i + 1) * sw, y0 + sh + 3), lab[i], font=f, fill=self.cv(150), anchor="ma")
+        if unit:
+            d.text((x0 + kw, y0 + sh + 3), unit, font=f, fill=self.cv(150), anchor="ra")
+
+    def _colour_key(self, ds: ImageDraw.ImageDraw) -> None:
+        """The altitude colour key at the bottom left of a square scope, clear of the bearing labels, the credit line
+        and the receiver; none on a scope too small for it (the flight list's colour chips remain). It is an obstacle
+        for the data blocks."""
+        k, f, SW, SH = self.k, self.f_ring, self.SW, self.SH
+        _, _, kw, kh, _, _ = self._key_geom(f)
+        self.key_box = None
+        if kw > SW * 0.55:
+            return
+        m = max(8, round(12 * k))
+        obst = self.obst_static
+        # left edge: the margin, or just right of a bearing label there
+        xs = sorted({m} | {round(o[2]) + 4 for o in obst if o[0] < SW * 0.06 and o[3] > SH * 0.6})
+        for y0 in range(SH - round(14 * k) - 4 - kh, round(SH * 0.75), -2):    # above the bottom edge's ticks
+            for x0 in xs:
+                box = (x0 - 4, y0 - 4, x0 + kw + 4, y0 + kh + 2)
+                if box[2] < SW and not any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3] for o in obst):
+                    self._draw_key(ds, x0, y0, f)
+                    obst.append(box)
+                    self.key_box = box
+                    return
 
     def _edge_marks(self, ds: ImageDraw.ImageDraw) -> None:
         """Bearing ticks along the edges of a square scope (every 5 degrees, longer at 10 and 30) with the labels of
@@ -918,7 +947,7 @@ class RadarScene:
                 dots = [(px, py, 62 * 0.78 ** (k - 1)) for k, (px, py) in enumerate(pts[1:], 1)]
             band = self._band(tr.ac) if self.bands and not tr.coasting(t) and not tr.ac.ground else None
             for px, py, lv in dots:
-                rr = (1.2 + 0.9 * lv / HIST_LEVELS[0]) * dot_k
+                rr = (1.2 + 0.9 * lv / HIST_LEVELS[0]) * dot_k * (0.75 if self.lk.symbol == "atc" else 1.0)   # atc: small plots
                 col = cv(lv * dm) if band is None else looks_mod.BAND0 + band * 4 + min(3, round(3 * lv / HIST_LEVELS[0]))
                 d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=col)
                 soft.append((px - 4, py - 4, px + 4, py + 4))
@@ -934,7 +963,7 @@ class RadarScene:
             if vec:
                 seg = self._clip(*vec)
                 if seg:
-                    d.line(seg, fill=cv(170 * dm))
+                    d.line(seg, fill=self.sel_acc + 2 if self.modern and tr.key == self.sel else cv(170 * dm))
                     ln = math.hypot(seg[2] - seg[0], seg[3] - seg[1])
                     for s_ in range(1, int(ln // 9) + 1):
                         u = s_ * 9 / ln
@@ -1169,9 +1198,7 @@ class RadarScene:
         if inv:
             w = f1.getlength(l1) + 8
             d.rectangle((b[0], b[1] - 1, b[0] + w, b[1] + lh1 - 3), fill=self.emc + 3)
-            dd = ImageDraw.Draw(im)
-            dd.fontmode = "1"                    # dark text on the bar: no anti-aliasing steps (they would be bar colours)
-            dd.text((b[0] + 4, b[1]), l1, font=f1, fill=0)
+            self._inverse(im, (b[0] + 4, b[1]), l1, f1, self.emc)
             for i, ln in enumerate(rest):
                 self._accent(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, self.emc, halo=True)
             return
@@ -1186,6 +1213,18 @@ class RadarScene:
             self._text(im, (b[0], b[1]), l1, f1, cv((150 if a.ground else 225) * dm))
         for i, ln in enumerate(rest):
             self._text(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, cv(175 * dm))
+
+    def _inverse(self, im: Image.Image, xy, text: str, font_, acc: int) -> None:
+        """Dark text on a bar of accent ``acc`` (its top level), anti-aliased with the accent's lower levels."""
+        xy = (round(xy[0]), round(xy[1]))      # whole pixels (see _accent)
+        box = ImageDraw.Draw(im).textbbox(xy, text, font=font_)
+        box = (max(0, int(box[0]) - 1), max(0, int(box[1]) - 1), min(im.width, int(box[2]) + 2), min(im.height, int(box[3]) + 2))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            return
+        m = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+        ImageDraw.Draw(m).text((xy[0] - box[0], xy[1] - box[1]), text, font=font_, fill=255)
+        lut = [acc + 3 if v < 24 else acc + 2 if v < 64 else acc + 1 if v < 112 else acc if v < 160 else 0 for v in range(256)]
+        im.paste(m.point(lut), box[:2], m.point([255 if v >= 24 else 0 for v in range(256)]))
 
     def _sel_line(self, a: Aircraft, pos: tuple[float, float]) -> str:
         """Third line of the selected flight's label: registration, squawk, distance and bearing from the receiver."""
@@ -1713,7 +1752,13 @@ class RadarScene:
             lst = self._ordered(shown)
             fr_ = self.f_row
             step = fr_.size + self.row_pad
-            cap = max(1, int((H - fr_.size - 12 - y) // step) + 1)      # rows that fit
+            foot = H - fr_.size - 12
+            if self.bands:                       # the altitude colour key under the list (the round scope has no room)
+                kh = self._key_geom(fs)[3]
+                if self._key_geom(fs)[2] <= right - x0:
+                    foot -= kh + 12
+                    self._draw_key(d, x0, H - kh - 10, fs)
+            cap = max(1, int((foot - y) // step) + 1)      # rows that fit
             off = 0
             npin = sum(1 for tr, _ in lst if tr.ac.emergency)       # emergency rows stay at the top, never scrolled away
             rest_cap = max(1, cap - npin)
@@ -1724,7 +1769,7 @@ class RadarScene:
             self._list_off = off
             listed = 0
             for tr, hits in lst[:npin] + lst[npin + off:]:
-                if y > H - fr_.size - 12:
+                if y > foot:
                     break
                 listed += 1
                 rev = tr.key == self.sel

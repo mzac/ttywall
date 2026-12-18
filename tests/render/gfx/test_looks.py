@@ -215,3 +215,47 @@ def test_page_options_look_and_colour_by_are_checked():
     for bad in ({"look": "neon"}, {"colour_by": "speed"}):
         with pytest.raises(ConfigError):
             build_config(page(**bad))
+
+
+def _overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+@pytest.mark.parametrize("w,h", [(1920, 1080), (1280, 720), (1024, 768)])
+def test_the_colour_key_stays_clear_of_the_bearing_labels(w, h):
+    sc = scene("tracker", w, h, map="vector")
+    sc.set_home((52.31, 4.76))
+    im = sc.render(T + 1)
+    box = sc.key_box
+    assert box is not None and 0 <= box[0] and box[2] <= sc.SW and box[3] <= sc.SH
+    assert not any(_overlap(box, o) for o in sc.obst_static if o is not box)
+    assert any(looks.BAND0 <= i < looks.BAND0 + 32 for i in set(im.crop(tuple(int(v) for v in box)).tobytes()))
+
+
+def test_no_colour_key_on_a_small_scope_and_the_round_scope_has_it_in_the_panel():
+    small = scene("tracker", 320, 240)
+    small.render(T + 1)
+    assert small.key_box is None
+    rnd = scene("tracker", 1280, 720, scope="round")
+    im = rnd.render(T + 1)
+    x0 = rnd.layout.box[0]
+    foot = im.crop((x0, 720 - 60, 1280, 720))
+    assert {looks.BAND0 + 4 * b + 3 for b in range(8)} <= set(foot.tobytes())
+
+
+def test_no_trend_arrow_on_the_ground():
+    sc = RadarScene(640, 360, look="atc", fmt=None)
+    sc.update(facts(6, ground=(0, 1, 2, 3, 4, 5)), T)
+    for t in sc.tracks:
+        assert atc_data(t.ac, "aviation").startswith("GND ")
+        assert tracker_data(t.ac, "aviation").startswith("GND ")
+
+
+def test_inverse_text_keeps_the_glyph_top_at_a_fractional_position():
+    from PIL import Image
+    sc = scene("atc", n=1)
+    a, b = Image.new("L", (160, 40), sc.emc + 3), Image.new("L", (160, 40), sc.emc + 3)
+    sc._inverse(a, (4, 6), "EXA7298", sc.f_cs, sc.emc)
+    sc._inverse(b, (4.4, 5.6), "EXA7298", sc.f_cs, sc.emc)
+    assert a.tobytes() == b.tobytes()
+

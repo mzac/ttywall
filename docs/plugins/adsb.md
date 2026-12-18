@@ -334,11 +334,11 @@ look (the map layers differ in brightness, not in hue).
 | Scope | dark blue-black, map in blue-grey, rings and ticks dim | dark grey, map in warm grey | black with green (or `p7`, `amber`) glow |
 | Aircraft | open white square with a centre dot; a grey diamond on the ground; grey while coasting | plane icon with a dark outline, coloured by altitude band; grey diamond on the ground, grey while coasting | plane icon, bright with the sweep flare |
 | Colour by altitude | optional (`colour_by: altitude`: symbol, history dots and callsign) | default (`colour_by: none` turns it off) | not available |
-| History dots | grey, fading | in the altitude colour, fading | green, fading |
-| Data block | `TTW123` / `340↓45 A320` (level in hundreds, trend, speed in tens, type) | `FL350↑ 480kt` (`11000↑ 450kt` below the transition altitude 18 000 ft; metric: metres and km/h) | plain: `FL350 ↑ 480 kt A320` |
-| Selected flight | cyan symbol ring, block, leader and list row | white | amber |
-| Emergency (7500, 7600, 7700) | ring flashes at 1 Hz; callsign and code in inverse video (dark on a red bar), line 2 red; row pinned on top | the same | red ring and text |
-| Colour key, list chips | with `colour_by: altitude` | yes (bottom left of the scope; a chip in front of every list row) | no |
+| History dots | small, grey, fading | in the altitude colour, fading | green, fading |
+| Data block | `TTW123` / `340↓45 A320` (level in hundreds, trend, speed in tens, type) | `FL350↑ 480kt` (`11000↑ 450kt` below the transition altitude 18 000 ft; metric: `9800m 890km/h`; no trend arrow on the ground) | plain: `FL350 ↑ 480 kt A320` |
+| Selected flight | cyan ring, block, leader, speed vector and list row | white | amber |
+| Emergency (7500, 7600, 7700) | ring flashes at 1 Hz; callsign and code in inverse video (dark, anti-aliased text on a red bar), line 2 red; row pinned on top | the same | red ring and text |
+| Colour key, list chips | with `colour_by: altitude` | yes (a chip in front of every list row; the key at the bottom left of a square scope, clear of the bearing labels, or under the list of the round scope; no key on a scope too narrow for it, such as 800 x 480) | no |
 | Sweep | never (the `s` key says so) | never | yes, optional (`sweep: false`) |
 
 Altitude bands (feet, the same in metric units): under 1 000 orange, 5 000 amber, 10 000 yellow, FL180 green, FL260
