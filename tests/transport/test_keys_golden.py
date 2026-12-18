@@ -54,9 +54,10 @@ def check(name: str, g) -> None:
     assert got == path.read_text(encoding="utf-8")
 
 
-def rig(cols, rows, prof, mode="operate"):
+def rig(cols, rows, prof, mode="operate", keys=None):
     clock = FakeClock(1_800_000_000.0)
-    r = Rig(clock, {"mode": mode, "hints": "always", "dashboards": ["alt"]}, profile=PROFILES[prof], cols=cols, rows=rows)
+    kb = {"mode": mode, "hints": "always", "dashboards": ["alt"], **({"keys": keys} if keys else {})}
+    r = Rig(clock, kb, profile=PROFILES[prof], cols=cols, rows=rows)
     r.store.publish("nas", Snapshot(items=(
         Item("disk-volume1", "volume1 degraded", Severity.CRIT, "RAID: 1 of 4 disks failed; rebuild not started"),
         Item("fan", "fan 2 slow", Severity.WARN, "2100 rpm, expected 3000"))))
@@ -134,3 +135,21 @@ def test_stock_font_profile_only_uses_glyphs_the_console_has():
         text = "".join(g.text_lines())
         bad = {c for c in text if ord(c) > 0x7E and c not in STOCK_FONT_EXTRA}
         assert not bad, (state, bad)
+
+
+CUSTOM = {"k": "p2", "h": {"page": "p3"}, "x": {"screen": "toggle"}, "f6": {"identify": True}}
+
+
+@pytest.mark.parametrize("prof", sorted(PROFILES))
+@pytest.mark.parametrize("cols,rows", SIZES)
+@pytest.mark.parametrize("state", ["hints", "help"])
+def test_golden_custom_keys(state, cols, rows, prof):
+    """Custom keys (#155): after the built-in hints, ``? help`` last; a 'Custom keys' section in the help."""
+    r = rig(cols, rows, prof, keys=CUSTOM)
+    g = drive(r, state)
+    check(f"custom_{state}_{cols}x{rows}_{prof}", g)
+    if state == "hints" and cols >= 160:
+        foot = g.row_text(rows - 1)
+        assert foot.index("m mute") < foot.index("F6 identify") < foot.index("? help")
+    if state == "help" and cols >= 160:
+        assert "Custom keys" in "".join(g.text_lines())
