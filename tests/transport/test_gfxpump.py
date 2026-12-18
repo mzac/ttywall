@@ -296,7 +296,7 @@ async def test_radar_with_the_sweep_off_sends_nothing_between_updates():
     now = [t0]
     s = Session(w=320, h=200, scale=(1,))
     p = GfxPump(s, lambda w, h, f: RadarScene(w, h, fmt=f, sweep=False), clock=lambda: now[0], wall=lambda: now[0])
-    p.with_scene(lambda sc: sc.update(facts(20), t0))
+    p.with_scene(lambda sc: sc.update(facts(20, emergency=None), t0))
     assert await p.tick() is True and s.kinds() == "GP"
     sent = []
     for i in range(1, 20):                      # 20 ticks at 0.1 s: nothing changes, so nothing is sent
@@ -305,7 +305,7 @@ async def test_radar_with_the_sweep_off_sends_nothing_between_updates():
         sent.append(await p.tick())
     assert not any(sent) and s.kinds() == "GP" and p.frames == 1
     p.ack(p.inflight, 3)
-    p.with_scene(lambda sc: sc.update(facts(20, seed=3), now[0]))
+    p.with_scene(lambda sc: sc.update(facts(20, seed=3, emergency=None), now[0]))
     now[0] += 0.2
     assert await p.tick() is True               # new data: a delta
     assert s.kinds() == "GPP"

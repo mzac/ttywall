@@ -7,6 +7,11 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Changed
+- Radar: aircraft stand out from the map. The map is held to the dimmest levels of the ramp, icons are brighter (also with the sweep
+  off), each aircraft shows up to six fading history dots (newest brightest) instead of a trail line, a one-minute speed vector
+  (at most a third of the radius) replaces the short heading leader, data-block text has a dark halo, an emergency squawk (7500/7600/7700) draws a ring that flashes
+  at 1 Hz (text never flashes) and its row is pinned to the top of the list. The highlighted
+  (selected and emergency) callsigns no longer lose their top pixel row. No change to the display client or the wire format.
 - Radar `map: detailed` no more small artifacts: water and built-up areas are drawn as fills only (no outlines), water needs 60 px²
   and a thickness of 2 px at the zoom drawn, closed shapes under 9 px, loose lines under 14 px and runways under 7 px are dropped,
   helipads are never drawn, canals are their own layer (15 km), ways are joined end to end before they are simplified so the size
