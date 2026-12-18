@@ -34,7 +34,7 @@ STATIC = Path(__file__).parent / "static"
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
        ("sources", "Sources", "admin"),
        ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
-       ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
+       ("timers", "Timers", "read"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
 
@@ -266,6 +266,15 @@ async def schedules_page(request: web.Request) -> web.Response:
     return render(request, "schedules.html", title="Schedules", page="schedules", data=data)
 
 
+@require("read")
+async def timers_page(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    p = request[PRINCIPAL]
+    data = {"can_control": p.allows("control"), "can_admin": p.allows("admin"), "timezone": ctx.config_getter().timezone,
+            "readonly": ctx.readonly}
+    return render(request, "timers.html", title="Timers", page="timers", data=data)
+
+
 def _section(st, name: str, default: Any) -> tuple[Any, bool]:
     got = st.get_section(name)
     return (got[0], got[1] == "file") if got else (default, False)
@@ -405,6 +414,7 @@ def add_routes(app: web.Application) -> None:
     g("/view", view_page)
     g("/themes", themes_page)
     g("/schedules", schedules_page)
+    g("/timers", timers_page)
     g("/alerts", alerts_page)
     g("/settings", settings_page)
     g("/users", users_page)

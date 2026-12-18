@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from ttywall.web import api_auth, api_backup, api_cameras, api_config, api_displays, api_layout, api_messages, api_status, api_users, api_write, pages
+from ttywall.web import api_auth, api_backup, api_cameras, api_config, api_displays, api_layout, api_messages, api_status, api_timers, api_users, api_write, pages
 from ttywall.web.auth import error_middleware, make_auth_middleware
 from ttywall.web.context import CTX, JINJA, WebContext
 
@@ -48,7 +48,7 @@ def mount_web(app: web.Application, ctx: WebContext) -> None:
         ctx.closing.set()  # ends event streams, else aiohttp waits shutdown_timeout for each of them
 
     app.on_shutdown.append(_closing)
-    for mod in (api_auth, api_status, api_config, api_displays, api_write, api_layout, api_backup, api_users, api_cameras, api_messages):
+    for mod in (api_auth, api_status, api_config, api_displays, api_write, api_layout, api_backup, api_users, api_cameras, api_messages, api_timers):
         mod.add_routes(app, API)
     # the PoC's /api/state stays one release as an alias of /api/v1/state (now behind sign-in)
     app.router.add_get("/api/state", api_status.state)

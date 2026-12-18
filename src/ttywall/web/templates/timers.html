@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Timers</h1>
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<script type="application/json" id="timers-data">{{ data|tojson }}</script>
+
+<section>
+<h2>Now</h2>
+<p class="dim">Countdowns, timers and stopwatches. Start, pause and cancel here, from Home Assistant (MQTT) or with the API; the walls show them with the <code>timer.big</code>, <code>timer.list</code> and <code>timer.tile</code> boxes.</p>
+<table id="timers"><thead><tr><th>Name</th><th>Kind</th><th>State</th><th>Time</th><th>Progress</th><th>Last command</th><th></th></tr></thead><tbody></tbody></table>
+</section>
+
+<section id="quick-box">
+<h2>Quick timer</h2>
+<form id="quick-form" novalidate>
+<p class="actions"><label>Label <input id="quick-label" type="text" maxlength="60" size="20" value="Timer" aria-label="quick timer label"></label>
+<label>Minutes <input id="quick-minutes" type="number" min="1" max="1440" step="1" value="5" aria-label="quick timer minutes"></label>
+<button type="submit" class="cfg">Start</button></p>
+<p class="dim">A quick timer is kept until ten minutes after it finishes. Home Assistant can start one with the "Start quick timer" button.</p>
+</form>
+</section>
+
+<section id="defs-box" hidden>
+<h2>Definitions</h2>
+<p class="dim">Kept in the options of a <code>timer</code> source. A countdown needs a moment, a timer a duration. Moments are in the source's time zone (<span id="tz"></span>); a repeat keeps the wall-clock time across daylight saving changes.</p>
+<p class="actions"><label>Source <select id="def-source" aria-label="timer source"></select></label>
+<button type="button" id="def-new" class="cfg">New timer</button> <button type="button" id="src-new">New timer source</button></p>
+<table id="defs"><thead><tr><th>Id</th><th>Label</th><th>Kind</th><th>When or how long</th><th>Items</th><th></th></tr></thead><tbody></tbody></table>
+</section>
+
+<section id="def-edit" hidden>
+<h2 id="def-title">Timer</h2>
+<form id="def-form" novalidate>
+<p class="actions"><label>Id <input id="d-id" type="text" maxlength="40" size="14" aria-label="timer id"></label>
+<label>Label <input id="d-label" type="text" maxlength="60" size="24" aria-label="timer label"></label>
+<label>Kind <select id="d-kind" aria-label="kind"><option value="timer">timer (a duration)</option><option value="countdown">countdown (to a moment)</option><option value="stopwatch">stopwatch (counts up)</option></select></label></p>
+<p class="actions" data-for="timer"><label>Duration <input id="d-duration" type="text" size="10" placeholder="25m" aria-label="duration"></label></p>
+<p class="actions" data-for="countdown"><label>Moment <input id="d-target" type="text" size="20" placeholder="2026-12-24 18:00" aria-label="moment"></label>
+<label>Bar starts <input id="d-start" type="text" size="20" placeholder="optional" aria-label="bar starts"></label>
+<label>Repeat <select id="d-repeat" aria-label="repeat"><option value="none">no</option><option value="daily">daily (time only: 18:00)</option><option value="weekly">weekly (mon 18:00)</option></select></label></p>
+<p class="actions"><label>Colour <select id="d-role" aria-label="colour"><option>accent</option><option>ok</option><option>info</option><option>warn</option><option>crit</option></select></label>
+<label><input id="d-seconds" type="checkbox" checked> Show seconds</label></p>
+<fieldset><legend>Problems (off by default)</legend>
+<p class="actions"><label>When finished <select id="d-finish" aria-label="when finished"><option value="off">no item</option><option value="info">info</option><option value="warn">warning</option><option value="crit">critical</option></select></label>
+<label>stays for <input id="d-hold" type="number" min="0" step="1" value="10" aria-label="finished item minutes"> minutes (0 = until started again)</label></p>
+<p class="actions"><label>In the last <input id="d-last" type="number" min="0" step="1" value="0" aria-label="last minutes"> minutes (0 = off)</label>
+<label>raise <select id="d-last-sev" aria-label="last minutes severity"><option value="info">info</option><option value="warn">warning</option></select></label></p></fieldset>
+<p><button type="submit" class="cfg">Save timer</button> <button type="button" id="def-cancel">Cancel</button></p>
+</form>
+</section>
+{% endblock %}
