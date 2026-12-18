@@ -1,13 +1,10 @@
 # ttywall as a Home Assistant app
 
-Home Assistant calls add-ons "apps". The app is an entry in an app repository (`deploy/homeassistant/ttywall/` here
-is the copy to put into the owner's `mzac/ha-apps` repository). It builds nothing: it names the image
+Home Assistant calls add-ons "apps". The app is an entry in the app repository [mzac/ha-apps](https://github.com/mzac/ha-apps)
+(`deploy/homeassistant/ttywall/` here holds the same files). It builds nothing: it names the image
 `ghcr.io/mzac/ttywall`, and its `version` is the image tag.
 
 ## Install
-
-Not installable yet: the entry is on the `ttywall` branch of `mzac/ha-apps` and is merged once the first
-`ghcr.io/mzac/ttywall` image is published. The steps below apply from then on.
 
 1. Add the repository to Home Assistant (Settings > Apps > App store > menu > Repositories): `https://github.com/mzac/ha-apps`.
 2. Install **ttywall**, start it, open **ttywall** in the sidebar. You are signed in with your Home Assistant account.

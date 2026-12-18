@@ -149,15 +149,18 @@ Not built yet (see the [architecture](docs/architecture.md), section 9):
 
 ## Quick start
 
-No image is published yet, so every way below builds it from this repository first.
+Every release publishes the image `ghcr.io/mzac/ttywall` for amd64 and arm64 (tags `X.Y.Z`, `X.Y`, `latest`;
+`edge` follows `main`). The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
+and is also served by your server.
 
 ### Docker Compose
 
 ```bash
-git clone https://github.com/mzac/ttywall && cd ttywall
+mkdir ttywall && cd ttywall
+curl -fsSLO https://raw.githubusercontent.com/mzac/ttywall/main/compose.yml
 export TTYWALL_SECRET_KEY=$(openssl rand -base64 32)      # master key for stored secrets; keep a copy outside the volume
 export TTYWALL_ADMIN_PASSWORD='choose at least 10 characters'
-docker compose up -d --build
+docker compose up -d
 ```
 
 Open http://127.0.0.1:8080 and sign in as `admin` with that password. Add sources under **Sources** and displays
@@ -167,21 +170,21 @@ changed at once. Details: [docs/docker.md](docs/docker.md).
 
 ### Home Assistant app
 
-The app entry is in [`deploy/homeassistant/ttywall`](deploy/homeassistant/ttywall). It is on the `ttywall` branch of
-the [mzac/ha-apps](https://github.com/mzac/ha-apps) app repository and will be merged there once the image is public;
-until then it cannot be installed from the app store. When it is: add the repository in Home Assistant, install
-**ttywall** and open it from the sidebar (you are signed in with your Home Assistant account). Displays connect to
+[![Open your Home Assistant instance and install the ttywall app (adds the repository if needed).](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=3f6e2cf8_ttywall&repository_url=https%3A%2F%2Fgithub.com%2Fmzac%2Fha-apps)
+
+Or add the app repository `https://github.com/mzac/ha-apps` under **Settings > Apps > App store > Repositories**,
+install **ttywall** and open it from the sidebar (you are signed in with your Home Assistant account). The app entry's
+source is [`deploy/homeassistant/ttywall`](deploy/homeassistant/ttywall). Displays connect to
 port 8443 of the Home Assistant host. Details: [docs/home-assistant.md](docs/home-assistant.md).
 
 ### Kubernetes
 
 ```bash
-docker build -t <your registry>/ttywall:dev . && docker push <your registry>/ttywall:dev
+git clone https://github.com/mzac/ttywall && cd ttywall
 kubectl create namespace ttywall
 kubectl -n ttywall create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
 kubectl -n ttywall create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
 helm install ttywall charts/ttywall -n ttywall \
-  --set image.repository=<your registry>/ttywall --set image.tag=dev \
   --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin
 ```
 
