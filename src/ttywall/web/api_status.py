@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 from aiohttp import web
 
@@ -17,11 +18,24 @@ log = logging.getLogger("ttywall.web")
 MAX_MUTE_MINUTES = 7 * 24 * 60
 MAX_ACK_KEYS = 1000
 SSE_KEEPALIVE = 15.0
+SSE_SHARE_AGE = 1.0  # a state document encoded for a version is reused by the other streams this long
 SSE_MIN_GAP = 0.5  # at most two state events per second per stream
 
 
 def state_doc(ctx) -> dict:
     return build_state(ctx.config_getter(), ctx.store, ctx.registry)
+
+
+def state_payload(ctx) -> str:
+    """The encoded state document, built once per store version for all open event streams (the age limit keeps
+    ``now``, starting sources and the display status close to current)."""
+    mono, version = time.monotonic(), ctx.store.version
+    c = ctx.state_cache
+    if c is not None and c[0] == version and mono - c[1] < SSE_SHARE_AGE:
+        return c[2]
+    payload = json.dumps(state_doc(ctx), separators=(",", ":"))
+    ctx.state_cache = (version, mono, payload)
+    return payload
 
 
 @require("read")
@@ -113,7 +127,7 @@ async def events(request: web.Request) -> web.StreamResponse:
                 break
             if v != version:
                 version = v
-                payload = json.dumps(state_doc(ctx), separators=(",", ":"))
+                payload = state_payload(ctx)
                 await resp.write(f"event: state\ndata: {payload}\n\n".encode())
                 await asyncio.sleep(SSE_MIN_GAP)
             else:

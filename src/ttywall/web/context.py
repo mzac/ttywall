@@ -23,6 +23,8 @@ class WebContext:
     registry: Any = None  # transport.viewers.ViewerRegistry (live displays) or None
     plugin_registry: Any = None
     started: float = field(default_factory=time.time)
+    # (store version, time.monotonic(), encoded state document) shared by the event streams
+    state_cache: tuple[int, float, str] | None = None
     readonly: bool = False  # TTYWALL_CONFIG_READONLY
     listeners: dict[str, Any] = field(default_factory=dict)  # name -> "host:port" (informational)
     # set when the HTTP server shuts down (app.on_shutdown, which runs BEFORE aiohttp waits for running
