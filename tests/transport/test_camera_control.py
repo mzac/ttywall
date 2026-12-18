@@ -329,11 +329,12 @@ def test_a_rotated_tile_is_drawn_rotated():
 
 # ---- the camera command ---------------------------------------------------------------------------------------------
 
-def test_choices_pages_first_then_every_source_camera(rig):
+def test_choices_none_first_then_every_camera_alphabetically(rig):
     r = rig()
     names = camctl.options(r.reg.config, r.store, "d1")
     assert names[0] == "none"
-    assert names[1:5] == ["Front gate", "Server rack", "Porch", "Yard"] and names[-1] == "Spare"
+    assert set(names[1:]) >= {"Front gate", "Server rack", "Porch", "Yard", "Spare"}
+    assert names[1:] == sorted(names[1:], key=str.lower)
     assert camctl.resolve(r.reg.config, r.store, "d1", "front GATE").camera == "Gate"
     assert camctl.resolve(r.reg.config, r.store, "d1", "cams/Spare").name == "Spare"
     assert camctl.resolve(r.reg.config, r.store, "d1", "Spare").source == "cams"

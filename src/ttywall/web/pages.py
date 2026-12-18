@@ -265,7 +265,7 @@ async def alerts_page(request: web.Request) -> web.Response:
     cfg = ctx.config_getter()
     return render(request, "alerts.html", title="Alerts", page="alerts", problems=problems, rules=rules,
                   problems_locked=p_locked, rules_locked=r_locked, flashing=ctx.store.flashing_enabled, muted_until=ctx.store.muted_until,
-                  sources=[p.id for p in cfg.plugins], displays=sorted(cfg.displays))
+                  sources=sorted((p.id for p in cfg.plugins), key=str.lower), displays=sorted(cfg.displays, key=str.lower))
 
 
 def timezone_groups() -> list[tuple[str, list[str]]]:

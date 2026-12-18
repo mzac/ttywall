@@ -6,7 +6,7 @@
 <p class="error" id="form-error" role="alert"></p>
 <section id="add-source">
 <h2>Add a source</h2>
-<p class="actions"><label>Type <select id="new-type"><option value="">choose a type</option>{% for t in types %}<option value="{{ t.type }}">{{ t.title }} ({{ t.type }})</option>{% endfor %}</select></label>
+<p class="actions"><label>Type <select id="new-type"><option value="">choose a type</option>{% for t in types|sort(attribute="title") %}<option value="{{ t.type }}">{{ t.title }} ({{ t.type }})</option>{% endfor %}</select></label>
 <button type="button" id="new-source"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Add</button></p>
 </section>
 <section>

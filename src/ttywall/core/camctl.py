@@ -82,8 +82,8 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
 
 
 def options(config: Any, store: Any, display: str) -> list[str]:
-    """The MQTT select's options: ``none`` first, then the camera names."""
-    return [NONE] + [c.name for c in choices(config, store, display)]
+    """The MQTT select's options: ``none`` first, then the camera names in alphabetical order (case ignored)."""
+    return [NONE] + sorted((c.name for c in choices(config, store, display)), key=lambda n: (n.lower(), n))
 
 
 def resolve(config: Any, store: Any, display: str, text: Any) -> Choice:

@@ -41,7 +41,7 @@
         (groups[c.source] = groups[c.source] || []).push(c); shown++;
       });
       if (!shown) { box.appendChild(el('p', { 'class': 'dim', text: 'No camera matches "' + filter + '".' })); return; }
-      Object.keys(groups).sort().forEach(function (sid) {
+      Object.keys(groups).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base' }); }).forEach(function (sid) {
         var g = el('div', { 'class': 'cam-group', role: 'group', 'aria-label': 'cameras of source ' + sid }, [el('h4', { text: sid })]);
         groups[sid].forEach(function (c) {
           var on = sel.some(function (s) { return key(s) === key(c); });

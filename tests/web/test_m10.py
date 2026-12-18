@@ -809,3 +809,13 @@ async def test_mqtt_status_shows_the_state_and_last_error(wenv):
     assert "last error: [code:134] Bad user name or password" in html
     e.ctx.mqtt_status = lambda: {"configured": False, "connected": False, "host": None, "last_error": None}
     assert (await (await e.client.get("/api/v1/settings/mqtt/status")).json())["state"] == "not configured"
+
+
+async def test_add_source_type_list_is_sorted_by_the_title_shown(env):
+    """The Type dropdown shows titles ("Uptime Kuma (kuma)", "UPS (NUT) (nut)"): sorted by them, case ignored."""
+    import re
+    page = await (await env.client.get("/sources")).text()
+    sel = page[page.index('id="new-type"'):]
+    sel = sel[:sel.index("</select>")]
+    titles = [re.sub(r"\s*\([^()]*\)$", "", t) for t in re.findall(r'<option value="[^"]+">([^<]+)</option>', sel)]
+    assert len(titles) > 5 and titles == sorted(titles, key=str.lower)

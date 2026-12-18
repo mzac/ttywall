@@ -44,7 +44,7 @@ def camera_list(ctx) -> list[dict[str, Any]]:
                 if fr is not None:
                     state.update(last_picture_at=fr.t, width=fr.size[0], height=fr.size[1])
             out.append({"source": sid, "camera": cid, "label": name, "kind": kind, "state": state})
-    out.sort(key=lambda c: (c["source"], c["label"].lower()))
+    out.sort(key=lambda c: (c["source"].lower(), c["label"].lower(), c["camera"]))
     return out
 
 
