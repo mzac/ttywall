@@ -191,3 +191,17 @@ def test_unchanged_page_is_not_rendered_again(keys, clock):
     reg.request_repaint(v)                 # a repaint request is honoured
     reg.render_pass()
     assert len(renders) == n + 3
+
+
+def test_removed_display_loses_its_metric_series(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer()
+    reg.add(v)
+    reg.render_pass()
+    assert 'display="d1"' in reg.metrics.exposition()
+    cfg2 = make_config(keys)
+    cfg2.displays.pop("d1")
+    reg.reconfigure(cfg2)
+    text = "\n".join(l for l in reg.metrics.exposition().splitlines()
+                     if l.startswith(("ttywall_tx_bytes_total", "ttywall_full_repaints_total", "ttywall_display_screen_on")))
+    assert 'display="d1"' not in text

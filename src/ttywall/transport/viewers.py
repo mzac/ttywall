@@ -203,7 +203,7 @@ class ViewerRegistry:
                 self._m_conn.remove(display=v.display_id)
                 self._m_outdated.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
-                           self._m_gfx_on):
+                           self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen):
                     mm.remove(display=v.display_id)
                 touched.append(v.display_id)
                 if v.close:
