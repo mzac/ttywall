@@ -94,7 +94,7 @@ Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an
 
 ## Architecture (big picture)
 
-Target design (docs/architecture.md). One Python 3.13 asyncio process in ONE container does all collecting and
+Target design (docs/architecture.md). One Python asyncio process (3.13+, the image runs 3.15) in ONE container does all collecting and
 rendering; the same image runs as a Home Assistant app, in Docker, or on Kubernetes (amd64 + aarch64, 1 replica).
 A display device (Raspberry Pi, mini PC, any Linux console) only writes received bytes to its tty.
 
