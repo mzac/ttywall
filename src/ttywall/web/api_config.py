@@ -18,6 +18,7 @@ from aiohttp import web
 from ttywall import __version__
 from ttywall.plugin_api import API_VERSION
 from ttywall.plugins.base import Plugin as _Base
+from ttywall.settings.refs import missing_source_boxes
 from ttywall.web.auth import PRINCIPAL, ApiError, require  # noqa: F401
 from ttywall.web.context import CTX, redact, redact_urls
 
@@ -196,6 +197,8 @@ def system_doc(ctx) -> dict[str, Any]:
         "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {})},
         "secret_key": {"source": getattr(box, "source", None), "id": getattr(box, "key_id", None)},
         "data_dir_configured": bool(getattr(ctx.settings.process, "data_dir", None)),
+        "missing_sources": [{k: m[k] for k in ("id", "box", "box_index", "widget", "source", "link")}
+                            for m in missing_source_boxes(ctx.settings)],
     }
 
 

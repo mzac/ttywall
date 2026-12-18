@@ -560,16 +560,28 @@
       apply();
     })();
     // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where
-    function inUse(id, refs) {
+    function inUse(id, d, eid) {
+      var refs = d.references;
       var ul = el('ul', { 'class': 'refs', id: 'in-use-list' }, refs.map(function (r) {
         return el('li', {}, [el('a', { href: r.link, text: r.text })]);
       }));
-      var body = el('div', {}, [el('p', { text: id + ' cannot be deleted: it is still used by' }), ul,
-        el('p', { text: 'Remove those boxes and settings first, then delete the source.' })]);
+      var other = refs.some(function (r) { return !r.removable; });
+      var kids = [el('p', { text: id + ' cannot be deleted: it is still used by' }), ul];
       var close = el('button', { type: 'button', 'class': 'primary', text: 'Close' });
-      var foot = el('div', { 'class': 'modal-actions' }, [close]);
-      var m = M.open({ title: 'Source in use', body: body, footer: foot, small: true, alert: true, focus: close, dirty: function () { return false; } });
+      var acts = [close], rm = null;
+      if (d.can_remove_boxes) {
+        kids.push(el('p', { text: 'Either remove those boxes yourself in the page editor and then delete the source, or let ttywall remove them now. A page left without boxes stays as an empty page. This is one change in the history and can be reverted there.' }));
+        rm = el('button', { type: 'button', 'class': 'danger', id: 'src-del-boxes', text: 'Delete source and remove those ' + d.boxes + ' box' + (d.boxes === 1 ? '' : 'es') });
+        acts.push(rm);
+      } else {
+        kids.push(el('p', { text: other ? 'Rules, alert overrides and graphics settings that name the source are not removed for you: edit them, then delete the source.' : 'Remove those boxes and settings first, then delete the source.' }));
+      }
+      var m = M.open({ title: 'Source in use', body: el('div', {}, kids), footer: el('div', { 'class': 'modal-actions' }, acts), small: true, alert: true, focus: close, dirty: function () { return false; } });
       close.addEventListener('click', function () { M.close(m); });
+      if (rm) rm.addEventListener('click', function () {
+        rm.disabled = true;
+        api('DELETE', 'plugins/' + eid + '?remove_boxes=1').then(function () { M.close(m); reload(); }, function (e) { rm.disabled = false; M.close(m); err(e); });
+      });
     }
     document.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button.src');
@@ -581,7 +593,7 @@
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
       else if (act === 'delete') api('GET', 'plugins/' + eid + '/references').then(function (d) {
         if (!d.references.length) return ask('Delete source', 'Delete the source ' + id + ' and its stored secrets?', 'Delete source', function () { return api('DELETE', 'plugins/' + eid).then(reload, err); });
-        return inUse(id, d.references);
+        return inUse(id, d, eid);
       }, err);
     });
   }
@@ -1331,7 +1343,18 @@
       if (pstatusT) clearTimeout(pstatusT);
       pstatusT = setTimeout(function () { s.textContent = ''; }, 6000);
     }
-    function boxName(i) { return (i + 1) + ' ' + pbox[i].widget + (pbox[i].title ? ' "' + pbox[i].title + '"' : ''); }
+    function boxName(i) { return (i + 1) + ' ' + pbox[i].widget + (pbox[i].title ? ' "' + pbox[i].title + '"' : '') + (missingSource(pbox[i]) ? ' (source deleted)' : ''); }
+    // issue #140: a box whose source no longer exists (deleted with force, or by a file); '' when it is fine
+    function missingSource(b) {
+      var have = layout.sources || [], names = [];
+      if (b.widget === 'value') {
+        var o; try { o = b.opt ? JSON.parse(b.opt) : {}; } catch (e) { o = {}; }
+        var specs = o && Array.isArray(o.values) ? o.values : [o || {}];
+        specs.forEach(function (v) { var s = (v && v.source) || (o && o.source) || ''; if (s) names.push(String(s)); });
+      } else if (b.widget.indexOf('.') > 0) names.push(b.widget.split('.')[0]);
+      for (var i = 0; i < names.length; i++) if (have.indexOf(names[i]) < 0) return names[i];
+      return '';
+    }
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
@@ -1362,10 +1385,10 @@
       pbox.forEach(function (b, i) {
         var d = ov.children[i], lifted = pdrag && pdrag.i === i;
         if (!lifted) place(d, b.at);
-        d.className = 'pe-b' + (i === psel ? ' sel' : '') + (bad[i] ? ' bad' : '') + (lifted ? ' lift' : '') + (pageLocked ? ' locked' : '');
+        d.className = 'pe-b' + (i === psel ? ' sel' : '') + (bad[i] ? ' bad' : '') + (missingSource(b) ? ' missing' : '') + (lifted ? ' lift' : '') + (pageLocked ? ' locked' : '');
         d.setAttribute('aria-label', 'box ' + boxName(i) + ', ' + atText(b.at) + (bad[i] ? ', overlaps or leaves the grid' : '') + (i === psel ? ', selected' : ''));
         d.setAttribute('aria-pressed', i === psel ? 'true' : 'false');
-        d.firstChild.textContent = visible((i + 1) + ' ' + b.widget);
+        d.firstChild.textContent = visible((i + 1) + ' ' + b.widget + (missingSource(b) ? ' - source deleted' : ''));
         setHandles(d, i === psel && !pageLocked);
       });
       var n = Object.keys(bad).length;
@@ -1586,7 +1609,7 @@
     function renderTable() {
       var tb = $('page-boxes').querySelector('tbody'); tb.textContent = '';
       pbox.forEach(function (b, i) {
-        var row = el('tr', { 'class': 'box' });
+        var row = el('tr', { 'class': 'box' + (missingSource(b) ? ' missing' : '') });
         function num(k, label) {
           var inp = el('input', { type: 'number', min: 0, step: 1, 'aria-label': label }); inp.value = b.at[k];
           inp.addEventListener('blur', function () { inp._u = false; });
@@ -1616,6 +1639,9 @@
       var n = Object.keys(badBoxes()).length;
       $('prev-info').dataset.layout = n ? 'bad' : 'ok';
       if (n) $('prev-info').textContent = visible(n + ' box' + (n > 1 ? 'es overlap or leave' : ' overlaps or leaves') + ' the grid (shown in red): the page cannot be saved like this');
+      var m = pbox.filter(function (b) { return missingSource(b); }).length, mp = $('pe-missing');
+      mp.hidden = !m;
+      if (m) mp.textContent = visible(m + ' box' + (m > 1 ? 'es' : '') + ' point' + (m > 1 ? '' : 's') + ' at a source that was deleted (red, dashed): choose another widget or remove ' + (m > 1 ? 'them' : 'it'));
     }
     var pgfx = null, pkind = 'boxes', camUi = null, camSay = null;
     function camForm() {
@@ -1829,6 +1855,17 @@
       }, function (e) { b.disabled = false; err(e); });
     });
     renderDashList(); renderPageList();
+    // issue #140: /displays?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor
+    (function () {
+      var q = new URLSearchParams(location.search), want = q.get('page');
+      if (!want) return;
+      var o = layout.pages.filter(function (x) { return x.id === want; })[0];
+      if (!o) return;
+      if (location.hash !== '#pages') location.hash = 'pages';
+      editPage(o);
+      var n = parseInt(q.get('box') || '', 10);
+      if (n >= 1 && n <= pbox.length) selectBox(n - 1, true);
+    })();
   }
 
   // ================= themes (M11) =================

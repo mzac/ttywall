@@ -187,7 +187,8 @@ async def displays_page(request: web.Request) -> web.Response:
     cfg = ctx.config_getter()
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
-              "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules()}
+              "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
+              "sources": [r.id for r in ctx.settings.list_objects("plugins")]}
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),
@@ -362,6 +363,13 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
     pl = doc.get("plugins") or {}
     rows = [[n, "loaded"] for n in pl.get("loaded") or []] + [[n, f"refused: {why}"] for n, why in (pl.get("refused") or {}).items()]
     sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State"], "rows": rows}})
+    miss = doc.get("missing_sources") or []
+    if miss:  # issue #140: boxes left behind by a deleted source (forced, or by a file that went away)
+        n = sum(1 for m in miss if m.get("box_index") is not None)
+        what = f"{n} box{'' if n == 1 else 'es'}" + (f" and {len(miss) - n} graphics setting{'' if len(miss) - n == 1 else 's'}" if len(miss) > n else "")
+        sections.append({"title": f"{what} point at missing sources", "table": {
+            "head": ["Page", "Box", "Source that does not exist"],
+            "rows": [[{"href": m["link"], "text": m["id"]}, m.get("widget") or "-", m["source"]] for m in miss]}})
     return sections
 
 

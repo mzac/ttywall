@@ -176,6 +176,8 @@ button.primary { color:var(--on-accent); background:var(--green); }
 @media (prefers-reduced-motion:reduce) { .pe-b, .pe-ph { transition:none; } }
 .pe-b span { position:absolute; top:0; left:0; max-width:100%; padding:0 .3rem; background:rgba(0,0,0,.7); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
 .pe-b.sel { border:2px solid var(--green); background:rgba(61,220,104,.16); }
+.pe-b.missing { border:2px dashed var(--red); color:var(--red); font-weight:bold; }
+tr.box.missing td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .pe-b.bad { border-color:var(--red); background:rgba(255,82,82,.28); }
 .pe-b:focus-visible { outline:2px solid var(--cyan); outline-offset:1px; }
 .pe-side { overflow-y:auto; min-height:0; padding-right:.3rem; }

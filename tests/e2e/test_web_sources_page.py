@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 from tests.e2e.test_web_theme_view import PW  # noqa: E402
-NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo", "node10", "node2"]
+NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo", "node10", "node2", "yank", "xray"]
 
 
 @pytest.fixture(scope="module")
@@ -35,7 +35,14 @@ def base(tmp_path_factory):
     imp.write_text(yaml.safe_dump({
         "plugins": plugins,
         "pages": {"home": {"title": "Home", "grid": {"cols": 12, "rows": 12},
-                           "boxes": [{"widget": "zulu.clock", "title": "Time", "at": [0, 0, 6, 6]}]}},
+                           "boxes": [{"widget": "zulu.clock", "title": "Time", "at": [0, 0, 6, 6]}]},
+                  "yank-page": {"title": "Yank page", "grid": {"cols": 12, "rows": 12}, "boxes": [
+                      {"widget": "yank.clock", "title": "Y1", "at": [0, 0, 6, 6]}, {"widget": "yank.clock", "at": [6, 0, 6, 6]},
+                      {"widget": "problems", "at": [0, 6, 12, 6]}]},
+                  "xray-page": {"title": "Xray page", "grid": {"cols": 12, "rows": 12}, "boxes": [
+                      {"widget": "xray.clock", "title": "X1", "at": [0, 0, 12, 6]}, {"widget": "problems", "at": [0, 6, 12, 6]}]},
+                  "broken": {"title": "Broken", "grid": {"cols": 12, "rows": 12}, "boxes": [
+                      {"widget": "ghost.clock", "title": "Lost", "at": [0, 0, 12, 6]}, {"widget": "problems", "at": [0, 6, 12, 6]}]}},
     }))
     cfg = tmp / "cfg.yaml"
     cfg.write_text("{}\n")
@@ -80,7 +87,7 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             ctx, pg = login(br, base, size)
             pg.goto(base + "sources")
             # case-insensitive, natural order: node2 before node10
-            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "zulu"]
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "xray", "yank", "zulu"]
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "ascending"
             shot(pg, f"sources-default-{tag}")
             # click reverses, keyboard (Enter on the focused header button) sorts by another column
@@ -117,7 +124,7 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "descending"
             pg.fill("#src-filter", "")
             pg.click("th[data-sort=id] button")
-            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "zulu"]
+            assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "xray", "yank", "zulu"]
             assert pg.evaluate("location.hash") == ""
             assert pg.errors == []
             ctx.close()
@@ -137,7 +144,7 @@ def test_delete_of_used_source_lists_pages(base, size, request):
             pg.wait_for_selector("#in-use-list")
             txt = pg.inner_text("#in-use-list")
             assert 'page "Home"' in txt and 'box "Time"' in txt and "zulu.clock" in txt
-            assert pg.get_attribute("#in-use-list a", "href") == "/displays#pages"
+            assert pg.get_attribute("#in-use-list a", "href") == "/displays?page=home&box=1#pages"
             shot(pg, f"sources-in-use-{tag}")
             pg.click(".modal button.primary")
             pg.wait_for_selector(".modal", state="detached")
@@ -146,6 +153,60 @@ def test_delete_of_used_source_lists_pages(base, size, request):
             pg.click(f"#sources-body tr[data-id={gone}] button[data-act=delete]")
             pg.click(".modal button.danger")
             pg.wait_for_selector(f"#sources-body tr[data-id={gone}]", state="detached")
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_delete_source_and_remove_its_boxes(base, size, request):
+    tag = request.node.callspec.id
+    sid = "yank" if size["width"] > 800 else "xray"  # the server is shared by both sizes
+    n = 2 if sid == "yank" else 1
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "sources")
+            pg.click(f"#sources-body tr[data-id={sid}] button[data-act=delete]")
+            pg.wait_for_selector("#in-use-list")
+            btn = pg.locator("#src-del-boxes")
+            assert btn.inner_text() == f"Delete source and remove those {n} box{'' if n == 1 else 'es'}"
+            shot(pg, f"sources-remove-boxes-{tag}")
+            btn.click()
+            pg.wait_for_selector(f"#sources-body tr[data-id={sid}]", state="detached")
+            pg.goto(base + "displays?page=" + sid + "-page#pages")  # deep link: the editor of that page opens
+            pg.wait_for_selector("#page-box:visible")
+            assert pg.input_value("#page-id") == sid + "-page"
+            assert pg.locator("#page-boxes tbody tr.box").count() == 1  # only the problems box is left
+            shot(pg, f"page-after-remove-{tag}")
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, request):
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "displays?page=broken&box=1#pages")
+            pg.wait_for_selector("#page-box:visible")
+            assert pg.locator("#pe-overlay .pe-b.missing").count() == 1
+            assert "source deleted" in pg.inner_text("#pe-overlay .pe-b.missing")
+            assert pg.locator("#page-boxes tbody tr.box.missing").count() == 1
+            assert "deleted" in pg.inner_text("#pe-missing")
+            shot(pg, f"editor-missing-{tag}")
+            pg.goto(base + "about")
+            txt = pg.inner_text("main") if pg.locator("main").count() else pg.inner_text("body")
+            assert "point at missing sources" in txt and "ghost" in txt
+            pg.click("a[href^='/displays?page=broken']")
+            pg.wait_for_selector("#page-box:visible")
+            shot(pg, f"about-missing-{tag}")
             assert pg.errors == []
             ctx.close()
         finally:

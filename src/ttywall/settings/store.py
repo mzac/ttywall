@@ -385,16 +385,24 @@ class SettingsStore:
         self._notify(rev)
         return [f"{k}/{o.id}" for k, o, _ in changed]
 
-    def delete_object(self, kind: str, oid: str, *, actor: str = "system", force: bool = False) -> int:
+    def delete_object(self, kind: str, oid: str, *, actor: str = "system", force: bool = False,
+                      remove_boxes: bool = False) -> int:
         """Delete a ``ui`` object. A source that pages, dashboards or alert settings still use raises
-        ``SourceInUse`` (409 in the web interface) unless ``force``."""
+        ``SourceInUse`` (409 in the web interface) unless ``force``. ``remove_boxes`` (sources) first takes the page
+        boxes that name the source out of their pages, in the same transaction and revision (a page left without
+        boxes stays); anything else that names the source (rules, alert overrides, graphics) still refuses, and then
+        nothing changes. ``self.removed_boxes`` is set to how many boxes went (per call, under the lock)."""
         t = self._table(kind)
+        self.removed_boxes = 0
         with self.db.transaction():
             cur = self.get_object(kind, oid)
             if cur is None:
                 raise KeyError(f"{kind}/{oid}")
             if cur.locked:
                 raise LockedError(f"{kind}/{oid} is managed by the configuration file")
+            gone = 0
+            if kind == "plugins" and remove_boxes:
+                gone = self._strip_boxes(oid)
             if kind == "plugins" and not force:
                 refs = source_refs(self, oid)
                 if refs:
@@ -402,9 +410,30 @@ class SettingsStore:
             self.db.execute(f"DELETE FROM {t} WHERE id=?", (oid,))
             self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", (kind, oid))
             self._check()
-            rev = self._committed(f"delete {kind}/{oid}", actor)
+            rev = self._committed(f"delete {kind}/{oid}" + (f" and {gone} page box{'' if gone == 1 else 'es'} that used it"
+                                                          if gone else ""), actor)
+            self.removed_boxes = gone
         self._notify(rev)
         return rev
+
+    def _strip_boxes(self, sid: str) -> int:
+        """Inside a transaction: remove the page boxes that name source ``sid``. ``LockedError`` when such a page is
+        managed by the configuration file. Returns how many boxes went."""
+        from ttywall.settings.refs import box_sources
+
+        gone = 0
+        for row in self.list_objects("pages"):
+            doc = row.doc if isinstance(row.doc, dict) else {}
+            boxes = doc.get("boxes") or []
+            keep = [b for b in boxes if sid not in box_sources(b)]
+            if len(keep) == len(boxes):
+                continue
+            if row.locked:
+                raise LockedError(f"pages/{row.id} uses this source and is managed by the configuration file")
+            self.db.execute("UPDATE pages SET json=?, updated=? WHERE id=?",
+                            (_dumps(_norm(dict(doc, boxes=keep))), time.time(), row.id))
+            gone += len(boxes) - len(keep)
+        return gone
 
     def set_enabled(self, kind: str, oid: str, enabled: bool, *, actor: str = "system") -> int:
         """Enable or disable a ``ui`` object (a disabled source is kept but not run)."""

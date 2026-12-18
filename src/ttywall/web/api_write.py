@@ -313,7 +313,10 @@ async def plugin_references(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     pid = request.match_info["id"]
     _row_or_404(ctx, pid)
-    return web.json_response({"id": pid, "references": source_refs(ctx.settings, pid)})
+    refs = source_refs(ctx.settings, pid)
+    boxes = sum(1 for r in refs if r["kind"] == "page" and r.get("box_index") is not None)
+    return web.json_response({"id": pid, "references": refs, "boxes": boxes,
+                              "can_remove_boxes": bool(boxes) and all(r["removable"] for r in refs)})
 
 
 @require("admin")
@@ -323,13 +326,17 @@ async def plugin_delete(request: web.Request) -> web.Response:
     pid = request.match_info["id"]
     row = _row_or_404(ctx, pid)
     guard_locked(f"source {pid!r}", row.origin)
+    rb = request.query.get("remove_boxes", "")
+    if rb not in ("", "0", "1"):
+        raise ApiError(400, "bad_request", "remove_boxes is 0 or 1")
     try:
-        ctx.settings.delete_object("plugins", pid, actor=request[PRINCIPAL].actor)
+        ctx.settings.delete_object("plugins", pid, actor=request[PRINCIPAL].actor, remove_boxes=rb == "1")
     except (ConfigError, LockedError, KeyError) as e:
         raise _fail(e) from None
-    _audit(ctx, request, "source_delete", pid)
+    removed = ctx.settings.removed_boxes
+    _audit(ctx, request, "source_delete", f"{pid} (and {removed} boxes)" if removed else pid)
     await _changed(ctx)
-    return web.json_response({"deleted": pid})
+    return web.json_response({"deleted": pid, "removed_boxes": removed})
 
 
 @require("admin")

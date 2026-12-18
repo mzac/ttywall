@@ -78,3 +78,118 @@ def test_refs_graphics_default_source_and_alert_overrides():
     assert [x["kind"] for x in r] == ["page"] and "first ADS-B source" in r[0]["text"]
     r = source_refs(st, "planes2")  # not the default; a glob rule is not a reference to one source
     assert [(x["kind"], x["link"]) for x in r] == [("alert", "/alerts#overrides")]
+
+
+# ---- remove_boxes (second choice of the delete dialog) ---------------------------------------------
+
+
+def seed_boxes(e, extra_rule=False):
+    e.settings.put_object("plugins", "clk", {"id": "clk", "type": "clock"}, actor="t")
+    e.settings.put_object("pages", "home", {"title": "Home", "grid": {"cols": 12, "rows": 12}, "boxes": [
+        {"widget": "clk.clock", "title": "Time", "at": [0, 0, 6, 6]}, {"widget": "problems", "at": [6, 0, 6, 6]}]}, actor="t")
+    e.settings.put_object("pages", "solo", {"grid": {"cols": 12, "rows": 12}, "boxes": [
+        {"widget": "clk.clock", "at": [0, 0, 12, 12]}]}, actor="t")
+    e.settings.put_object("dashboards", "main", {"pages": ["home", "solo"]}, actor="t")
+    if extra_rule:
+        e.settings.set_section("rules", [{"match": {"source": "clk"}, "action": "ignore"}], actor="t")
+
+
+async def test_remove_boxes_is_one_transaction_audited_and_in_history(wenv):  # noqa: F811
+    e = wenv
+    seed_boxes(e)
+    r = await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())
+    d = await r.json()
+    assert d["boxes"] == 2 and d["can_remove_boxes"] is True
+    assert all(x["removable"] for x in d["references"])
+    assert any(x["link"] == "/displays?page=home&box=1#pages" for x in d["references"])
+    rev = e.settings.revision
+    r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
+    assert r.status == 200
+    assert (await r.json()) == {"deleted": "clk", "removed_boxes": 2}
+    assert e.settings.get_object("plugins", "clk") is None
+    assert [b["widget"] for b in e.settings.get_object("pages", "home").doc["boxes"]] == ["problems"]
+    assert e.settings.get_object("pages", "solo").doc["boxes"] == []  # an empty page stays
+    assert e.settings.revision == rev + 1  # one revision
+    assert "2 page boxes" in e.settings.history(1)[0]["summary"]
+    audit = [dict(x) for x in e.settings.db.query("SELECT action, target FROM audit WHERE action='source_delete'")]
+    assert audit and "2 boxes" in audit[-1]["target"]
+
+
+async def test_remove_boxes_refuses_rules_and_changes_nothing(wenv):  # noqa: F811
+    e = wenv
+    seed_boxes(e, extra_rule=True)
+    d = await (await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())).json()
+    assert d["can_remove_boxes"] is False and d["boxes"] == 2
+    r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
+    assert r.status == 409
+    err = (await r.json())["error"]
+    assert err["code"] == "in_use" and [x["kind"] for x in err["references"]] == ["rule"]
+    assert e.settings.get_object("plugins", "clk") is not None
+    assert len(e.settings.get_object("pages", "home").doc["boxes"]) == 2  # rolled back
+    r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=2", headers=e.hdr())
+    assert r.status == 400
+
+
+async def test_remove_boxes_refuses_a_page_managed_by_the_file(wenv):  # noqa: F811
+    e = wenv
+    e.settings.put_object("plugins", "clk", {"id": "clk", "type": "clock"}, actor="t")
+    e.settings.import_bootstrap({"pages": {"fp": {"grid": {"cols": 12, "rows": 12},
+                                                   "boxes": [{"widget": "clk.clock", "at": [0, 0, 12, 12]}]}}})
+    r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
+    assert r.status == 409 and (await r.json())["error"]["code"] == "managed_by_file"
+    assert e.settings.get_object("plugins", "clk") is not None
+
+
+async def test_remove_boxes_needs_admin(env):
+    env.add_user("viewer1", "viewer", "viewer-password-1")
+    env.settings.put_object("plugins", "clk", {"id": "clk", "type": "clock"}, actor="t")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    vc = TestClient(TestServer(env.app))
+    await vc.start_server()
+    try:
+        d = await env.login("viewer1", "viewer-password-1", client=vc)
+        r = await vc.delete("/api/v1/plugins/clk?remove_boxes=1", headers={"X-CSRF-Token": d["csrf_token"]})
+        assert r.status == 403
+    finally:
+        await vc.close()
+    assert env.settings.get_object("plugins", "clk") is not None
+
+
+# ---- other holders of a source id, broken references -----------------------------------------------
+
+
+async def test_value_boxes_and_camera_entries_count_as_references(wenv):  # noqa: F811
+    from ttywall.settings.refs import source_refs
+
+    e = wenv
+    e.settings.put_object("plugins", "clk", {"id": "clk", "type": "clock"}, actor="t")
+    e.settings.put_object("pages", "vals", {"grid": {"cols": 12, "rows": 12}, "boxes": [
+        {"widget": "value", "at": [0, 0, 12, 6], "options": {"values": [{"source": "clk", "fact": "x"}, {"source": "other", "fact": "y"}]}},
+        {"widget": "value", "at": [0, 6, 12, 6], "options": {"source": "other", "fact": "y"}}]}, actor="t")
+    refs = source_refs(e.settings, "clk")
+    assert [(r["id"], r["box_index"], r["widget"]) for r in refs] == [("vals", 0, "value")]
+    e.settings.put_object("pages", "cams", {"grid": {"cols": 12, "rows": 12}, "boxes": [],
+                                            "graphics": {"scene": "cameras", "cameras": ["clk/door", {"camera": "clk/back"}]}}, actor="t")
+    refs = source_refs(e.settings, "clk")
+    cam = [r for r in refs if r["id"] == "cams"]
+    assert cam and cam[0]["removable"] is False
+    d = await (await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())).json()
+    assert d["can_remove_boxes"] is False  # a camera entry is not a box: edit the page
+
+
+async def test_missing_sources_listed_in_system_info_and_about(wenv):  # noqa: F811
+    e = wenv
+    e.settings.put_object("pages", "p1", {"title": "P one", "grid": {"cols": 12, "rows": 12}, "boxes": [
+        {"widget": "gone.table", "title": "T", "at": [0, 0, 6, 6]}, {"widget": "problems", "at": [6, 0, 6, 6]}]}, actor="t")
+    d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()
+    assert [(m["id"], m["source"], m["box_index"]) for m in d["missing_sources"]] == [("p1", "gone", 0)]
+    html = await (await e.client.get("/about")).text()
+    assert "1 box point at missing sources" in html or "1 box" in html and "missing sources" in html
+    assert 'href="/displays?page=p1&amp;box=1#pages"' in html
+    r = await e.client.get("/readyz")
+    assert r.status in (200, 503)
+    e.settings.put_object("plugins", "gone", {"id": "gone", "type": "clock"}, actor="t")
+    d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()
+    assert d["missing_sources"] == []
+    assert "missing sources" not in await (await e.client.get("/about")).text()
