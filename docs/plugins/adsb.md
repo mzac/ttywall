@@ -319,7 +319,7 @@ More options of `graphics` for the radar:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state or the minute change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
+| `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state, the minute or an emergency ring (1 Hz) change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
 | `list_size` | `small` | `small`: smaller type and tighter rows in the flight list on the right, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope) |
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
