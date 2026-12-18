@@ -20,6 +20,7 @@ BORDER = 4
 RED, AMBER, GREY, GREEN = (235, 64, 52), (255, 176, 0), (110, 120, 110), (60, 200, 90)
 LAYOUTS = ("auto", "1", "2x2", "3x3", "1+3")
 MAX_TILES = 9
+HIGHLIGHT = 4
 
 
 def grid_for(n: int) -> tuple[int, int]:
@@ -61,17 +62,23 @@ class CameraScene:
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", cameras: Sequence[tuple[str, str, str]] = (),
                  layout: str = "auto", fit: str = "fit", sharpen: bool = False, captions: bool = True,
-                 tz: str = "UTC", title: str = "", **_ignored: Any) -> None:
+                 tz: str = "UTC", title: str = "", tile_opts: Sequence[tuple] = (), **_ignored: Any) -> None:
         self.size = (w, h)
         self.fmt = fmt
         self.cameras = list(cameras)[:MAX_TILES]
         self.layout, self.fit, self.sharpen, self.captions, self.tz, self.title = layout, fit, sharpen, captions, tz, title
+        # per camera (fit, rotate, crop, sharpen, caption); None = the page's value (core/camentry.py tile_opts)
+        self.tile_opts: list[tuple] = [tuple(o) for o in tile_opts][:len(self.cameras)]
+        self.tile_opts += [(None, 0, None, None, None)] * (len(self.cameras) - len(self.tile_opts))
         self.states: list[Any] = [None] * len(self.cameras)
         self.alert = (0, 0, False, 0)
         self.flash = False
         self._hints: tuple = ((), "", "")
         self._help: tuple | None = None          # key help drawn over the tiles while ? is open (set_help)
-        self._tiles: list[tuple | None] = [None] * len(self.cameras)
+        self.sel: int | None = None              # highlighted camera (index into ``cameras``)
+        self.full = False                        # ``sel`` shown on the whole picture area
+        self._shown: list[int] = list(range(len(self.cameras)))   # camera index per rect
+        self._tiles: dict[int, tuple] = {}
         self._canvas = Image.new("RGB", self.size, (0, 0, 0))
         self._sig: tuple | None = None
         self._out: Image.Image | None = None
@@ -81,16 +88,30 @@ class CameraScene:
         self.rects: list[tuple[int, int, int, int]] = []
         self._layout_for(False)
 
+    def _full_index(self) -> int | None:
+        return self.sel if self.full and self.sel is not None and 0 <= self.sel < len(self.cameras) else None
+
     def _layout_for(self, hints: bool) -> None:
         x, y, w, h = self._area
         if hints:
             h -= self._foot
+        fi = self._full_index()
+        if fi is not None:
+            self._shown, self.rects = [fi], [(x, y, w, h)]
+            return
+        self._shown = list(range(len(self.cameras)))
         self.rects = tile_rects(self.layout, len(self.cameras), x, y, w, h)
+        self._shown = self._shown[:len(self.rects)]
 
     # ---- inputs (called under the pump lock, from the event loop) -------------------------------------------------
     def feed(self, states: Sequence[Any]) -> None:
         """The hub's shared ``CameraState`` per camera (read live at every render)."""
         self.states = list(states) + [None] * (len(self.cameras) - len(states))
+
+    def set_view(self, sel: int | None, full: bool = False) -> None:
+        """The keyboard's choice: the highlighted tile and whether it fills the picture."""
+        self.sel = sel if sel is None or 0 <= sel < len(self.cameras) else None
+        self.full = bool(full) and self.sel is not None
 
     def set_alert(self, crit: int, warn: int, muted: bool = False, *, flash: bool = True, unknown: int = 0) -> None:
         self.alert = (int(crit), int(warn), bool(muted), int(unknown))
@@ -115,39 +136,54 @@ class CameraScene:
             return (col[0] // 4, col[1] // 4, col[2] // 4)
         return col
 
+    def _tile_args(self, ci: int) -> dict[str, Any]:
+        fit, rot, crop, sharp, cap = self.tile_opts[ci]
+        return {"fit": fit or self.fit, "sharpen": self.sharpen if sharp is None else sharp,
+                "caption": self.captions if cap is None else cap, "tz": self.tz, "rotate": rot, "crop": crop}
+
+    def _keys(self, t: float) -> list[tuple]:
+        return [camview.tile_key(self.states[ci], self.cameras[ci][2], r[2], r[3], now=t, **self._tile_args(ci))
+                for ci, r in zip(self._shown, self.rects)]
+
     def render(self, t: float) -> Image.Image:
         has_hints = any(self._hints)
-        keys = []
-        for i, (rect, st) in enumerate(zip(self.rects, self.states)):
-            keys.append(camview.tile_key(st, self.cameras[i][2], rect[2], rect[3], now=t, fit=self.fit,
-                                         sharpen=self.sharpen, caption=self.captions, tz=self.tz))
-        clock = int(t)
-        sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
-               self.title, self._help)
-        if sig == self._sig and self._out is not None:
-            return self._out
-        relayout = self._sig is None or self._sig[0] != has_hints
-        if relayout:
+        layout_key = (has_hints, self._full_index())
+        if self._sig is None or self._sig[0] != layout_key:
             self._layout_for(has_hints)
             self._canvas.paste((0, 0, 0), (0, 0, *self.size))
-            self._tiles = [None] * len(self.cameras)
-            keys = [camview.tile_key(st, self.cameras[i][2], r[2], r[3], now=t, fit=self.fit, sharpen=self.sharpen,
-                                     caption=self.captions, tz=self.tz)
-                    for i, (r, st) in enumerate(zip(self.rects, self.states))]
-            sig = (has_hints, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
-                   self.title, self._help)
-        for i, (rect, st) in enumerate(zip(self.rects, self.states)):
-            if self._tiles[i] != keys[i]:
-                img = camview.tile(st, self.cameras[i][2], rect[2], rect[3], now=t, fit=self.fit, sharpen=self.sharpen,
-                                   caption=self.captions, tz=self.tz)
+            self._tiles = {}
+            self._sig = None
+        keys = self._keys(t)
+        clock = int(t)
+        sel = self.sel if not self.full else None
+        sig = (layout_key, self._hints if has_hints else None, tuple(keys), self.alert, self._border_colour(t), clock,
+               self.title, self._help, sel)
+        if sig == self._sig and self._out is not None:
+            return self._out
+        for ci, rect, key in zip(self._shown, self.rects, keys):
+            if self._tiles.get(ci) != key:
+                img = camview.tile(self.states[ci], self.cameras[ci][2], rect[2], rect[3], now=t, **self._tile_args(ci))
                 self._canvas.paste(img, rect[:2])
-                self._tiles[i] = keys[i]
+                self._tiles[ci] = key
         self._draw_chrome(t, has_hints)
         self._sig = sig
         self._out = self._canvas.copy()
+        if sel is not None and len(self._shown) > 1:
+            self._draw_highlight(self._out, self.rects[self._shown.index(sel)])   # on the copy: the canvas stays clean
         if self._help:
             self._draw_help(self._out)                  # on the copy: the canvas keeps the tiles under it
         return self._out
+
+    @staticmethod
+    def _draw_highlight(out: Image.Image, rect: tuple[int, int, int, int]) -> None:
+        """A frame on the chosen tile: amber (as the radar's selection) with a dark line inside it, so it shows on
+        any picture, light or dark, and in every theme (the colour is not a theme colour)."""
+        x, y, w, h = rect
+        d = ImageDraw.Draw(out)
+        for k in range(HIGHLIGHT):
+            d.rectangle([x + k, y + k, x + w - 1 - k, y + h - 1 - k], outline=AMBER)
+        k = HIGHLIGHT
+        d.rectangle([x + k, y + k, x + w - 1 - k, y + h - 1 - k], outline=(0, 0, 0))
 
     def _draw_help(self, out: Image.Image) -> None:
         """The key list as a framed box in the middle of the picture (a picture has no text layer)."""

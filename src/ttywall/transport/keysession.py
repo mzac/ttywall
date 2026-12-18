@@ -94,6 +94,19 @@ class GfxView:
 
 
 @dataclass
+class CamView:
+    """View state of a camera page on one display: the highlighted tile and whether it fills the picture. Never saved,
+    gone on page change and after the keyboard's idle time."""
+
+    sel: int | None = None  # index of the camera in the page's list
+    full: bool = False
+    at: float = 0.0
+
+    def is_default(self) -> bool:
+        return self.sel is None and not self.full
+
+
+@dataclass
 class KeyState:
     cfg: KeyboardConfig
     sent: frozenset[str] = frozenset()  # the names the client was asked for
@@ -118,6 +131,7 @@ class KeyState:
     active_seen: bool = False
     counts: dict[str, int] = field(default_factory=lambda: {r: 0 for r in WAKE_RESULTS})
     gfx: GfxView = field(default_factory=GfxView)
+    cam: CamView = field(default_factory=CamView)
 
     def active(self, now: float) -> bool:
         return self.last_key is not None and now - self.last_key < self.cfg.idle
@@ -268,6 +282,7 @@ class Keyboard:
                 return
         self._sync_view(v, ks)
         self.gfx_view(v, now)
+        self.cam_view(v, now)
         if ks.last_key is not None and now - ks.last_key >= ks.cfg.idle and (ks.has_view() or ks.message):
             ks.clear_view()
             ks.message = ""
@@ -296,6 +311,7 @@ class Keyboard:
             if ks.page_seen or ks.dashboard_seen:
                 ks.clear_view()
                 ks.gfx = GfxView()
+                ks.cam = CamView()
             ks.page_seen, ks.dashboard_seen = v.page, did
 
     def keyboard_active(self, v: "Viewer | None") -> bool:
@@ -335,6 +351,7 @@ class Keyboard:
         gfx = pic is not None
         radar = pic == "radar"
         ctl = radar and self.gfx_view(v, now).control
+        cam = self.cam_state(v, now) if pic == "cameras" else None
         if ctl:
             ks.gfx.at = now  # any key in radar control keeps it (GFX_VIEW_IDLE counts from the last key)
         if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
@@ -349,7 +366,7 @@ class Keyboard:
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx, graphics=radar, control=ctl)
+            action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam)
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -423,6 +440,75 @@ class Keyboard:
                 self._go(v, pages[n - 1])
         else:
             self._say(ks, f"no page {n}", now)
+
+    # -- camera pages: pick a tile, full screen
+    def cam_view(self, v: "Viewer", now: float) -> CamView:
+        """The camera view of ``v`` (a default one when there is none or it timed out)."""
+        ks = v.keys
+        if ks is None:
+            return CamView()
+        if not ks.cam.is_default() and now - ks.cam.at >= ks.cfg.idle:
+            ks.cam = CamView()
+        n = int(getattr(v, "cam_count", 0) or 0)
+        if ks.cam.sel is not None and ks.cam.sel >= n:  # the page lost cameras (a config change)
+            ks.cam = CamView()
+        return ks.cam
+
+    def cam_state(self, v: "Viewer", now: float) -> str:
+        """"override" | "full" | "sel" | "grid" (see ``keyboard.resolve``)."""
+        if getattr(v, "cam_override", None) is not None:
+            return "override"
+        c = self.cam_view(v, now)
+        return "full" if c.full else "sel" if c.sel is not None else "grid"
+
+    def _cam_touch(self, v, ks, now) -> CamView:
+        self.cam_view(v, now)
+        ks.cam.at = now
+        return ks.cam
+
+    def _cam_move(self, v, ks, now, d: int) -> None:
+        n = int(getattr(v, "cam_count", 0) or 0)
+        tiles = int(getattr(v, "cam_tiles", n) or n)
+        if n <= 0:
+            return
+        c = self._cam_touch(v, ks, now)
+        if c.sel is None:
+            c.sel = 0  # the first press highlights the first tile, whichever key it was
+        elif c.full:
+            c.sel = (c.sel + d) % n
+        else:
+            c.sel = max(0, min(min(n, tiles) - 1, c.sel + d))
+
+    def _do_cam_up(self, v, ks, now, a) -> None:
+        self._cam_move(v, ks, now, -1)
+
+    def _do_cam_down(self, v, ks, now, a) -> None:
+        self._cam_move(v, ks, now, 1)
+
+    def _do_cam_enter(self, v, ks, now, a) -> None:
+        c = self._cam_touch(v, ks, now)
+        if c.sel is None:
+            self._say(ks, "Up/Down picks a camera", now)
+        else:
+            c.full = not c.full
+
+    def _do_cam_back(self, v, ks, now, a) -> None:
+        if getattr(v, "cam_override", None) is not None:
+            self.reg.command_by_keyboard(lambda c: c.clear_camera(v.display_id, by=self.origin(v)))
+            self._audit(v, "camera_clear", v.display_id)
+            return
+        c = self._cam_touch(v, ks, now)
+        if c.full:
+            c.full = False
+        else:
+            ks.cam = CamView()
+
+    def cam_scene_view(self, v: "Viewer", now: float) -> tuple[int | None, bool]:
+        """(highlighted camera, full screen) for the scene."""
+        if v.keys is None:
+            return None, False
+        c = self.cam_view(v, now)
+        return c.sel, c.full
 
     # -- graphics radar view
     def _gfx_touch(self, v, ks, now):
@@ -855,7 +941,7 @@ class Keyboard:
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
         radar = graphics and self.picture(v) != "cameras"
         if show and graphics and not radar:
-            hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode), K.custom_hints(self.bindings(v, ks.cfg))))
+            hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now)), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
@@ -870,6 +956,11 @@ class Keyboard:
         elif now < ks.hold_until and v.rotating:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
+        if not radar and graphics:
+            st = self.cam_state(v, now)
+            if st in ("full", "override"):
+                hold = f"{'FULL SCREEN' if st == 'full' else 'CAMERA'}  PAUSED" if ks.paused(now) else (
+                    "FULL SCREEN" if st == "full" else "CAMERA")
         if radar and ks.gfx.control:
             ctl = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
             hold = f"{ctl}  PAUSED" if ks.paused(now) else ctl  # a rotation hold count-down gives way

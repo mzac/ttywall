@@ -21,6 +21,7 @@ from typing import Any, Callable
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
+from ttywall.core.camentry import CamEntry, parse_entry
 from ttywall.plugins._adsb import home_of
 from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
@@ -37,6 +38,21 @@ FULL_REPAINT_EVERY = 300.0  # seconds
 MAX_LAYER_BOXES = 16  # pixel boxes per page (docs/wire.md 5.5)
 IDENTIFY_SECONDS = 5.0
 FONT_WAIT = 2.0  # seconds a viewer is not painted while its client loads a new console font (17.4)
+
+
+FULL_INTERVAL = 1.0  # a camera shown full screen (by key or command) refreshes this often unless it has its own
+
+
+@dataclass
+class CamOverride:
+    """A camera command is showing one camera full screen on this display (memory only; the latest command wins)."""
+
+    source: str
+    camera: str
+    name: str
+    until: float  # clock time it ends; 0 = until cleared
+    by: str = ""
+    at: float = 0.0
 
 
 @dataclass(eq=False)
@@ -81,6 +97,9 @@ class Viewer:
     gfx_fed: tuple | None = None  # (source state, last_ok) of the facts the scene has
     mirror_grid: Grid | None = None  # the text version of a graphics page, kept for the text mirror (never sent)
     mirror_at: float = 0.0
+    cam_override: Any = None  # CamOverride: a camera command is showing one camera on every page (docs/plugins/camera.md)
+    cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
+    cam_tiles: int = 0  # ... of which the grid shows
     gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
     gfx_seen: dict = field(default_factory=dict)  # pump counters already exported to the metrics
     # keyboard (17.8): the view state (None while the keyboard is off or the client has no ``keys``), the boxes of
@@ -364,6 +383,7 @@ class ViewerRegistry:
         v.next_rotate = now + self._rotate_interval(v.display_id, page)
         if manual:  # a command shows the page and pauses rotation for one period (17.2)
             v.pause_until = v.next_rotate
+            v.cam_override = None  # the latest command wins: a page ends a shown camera
         self._wake.set()
 
     def select_page_index(self, v: Viewer, index: int) -> bool:
@@ -398,6 +418,51 @@ class ViewerRegistry:
             v.last_grid = None
         self._wake.set()
         return True
+
+    # ---- the camera command (docs/plugins/camera.md "Showing a camera by command") -------------------------------
+
+    def command_camera(self, display: str, camera: str, seconds: float | None = None, *, by: str = "",
+                       at: float | None = None) -> str:
+        """Show ``camera`` (a name as shown, or ``<source>/<camera>``) full screen on ``display`` for ``seconds``
+        (None = 2 min, 0 = until cleared). Raises ``CameraRefused``; returns the name shown."""
+        from ttywall.core import camctl
+
+        v = self._viewers.get(display)
+        if v is None:
+            raise camctl.CameraRefused("not_connected", "the display is not connected")
+        secs = camctl.check_seconds(seconds)
+        if dash.effective_mode(self.config, self.store.display_state(display), display) != "graphics" or v.gfx is None:
+            raise camctl.CameraRefused("not_graphics", "this display shows text pages: set its mode to graphics (and use "
+                                       "a client with a framebuffer) to show a camera picture")
+        from ttywall.render.gfx.truecolour import truecolour_format
+
+        name = truecolour_format(v.gfx["fmt"])
+        if name is None or name not in v.gfx.get("enc", ()):
+            raise camctl.CameraRefused("no_truecolour", "this display's client cannot show true-colour pictures")
+        if self.cameras is None or not self._gfx_available():
+            raise camctl.CameraRefused("not_graphics", "camera pictures are not available on this server")
+        c = camctl.resolve(self.config, self.store, display, camera)
+        now = self.clock()
+        v.cam_override = CamOverride(c.source, c.camera, c.name, now + secs if secs else 0.0, by, at if at is not None else time.time())
+        if v.keys is not None:
+            v.keys.cam = type(v.keys.cam)()
+        v.last_grid = None
+        self._wake.set()
+        return c.name
+
+    def clear_camera(self, display: str, *, by: str = "") -> bool:
+        v = self._viewers.get(display)
+        if v is None or v.cam_override is None:
+            return False
+        v.cam_override = None
+        v.last_grid = None
+        self._wake.set()
+        return True
+
+    def camera_of(self, display: str) -> str | None:
+        """The name of the camera a command is showing on ``display`` now, or None."""
+        v = self._viewers.get(display)
+        return v.cam_override.name if v is not None and v.cam_override is not None else None
 
     def command_by_keyboard(self, fn: Callable[[Any], Any]) -> None:
         """Run a controller call as a keyboard command (origin ``keyboard``, 17.8): the latest command wins like
@@ -550,6 +615,8 @@ class ViewerRegistry:
             if not v.rotating or now < v.pause_until:
                 continue
             ks = v.keys
+            if v.cam_override is not None or (ks is not None and not ks.cam.is_default() and ks.cam.full):
+                continue  # a camera is open full screen (by key or command): the page holds
             if ks is not None and ks.active(now):
                 continue  # someone is at the keyboard: nothing moves under their hands, a new crit included (17.8)
             kb_held = ks is not None and ks.held(now)
@@ -588,6 +655,9 @@ class ViewerRegistry:
         self._rotate_due(now)
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
+            ov = v.cam_override
+            if ov is not None and ov.until and now >= ov.until:
+                v.cam_override, v.last_grid = None, None  # the camera command ran out: the page shows again
             if v.keys is not None:
                 try:
                     self.keyboard.tick(v, now)
@@ -737,7 +807,7 @@ class ViewerRegistry:
     def _graphics(self, v: Viewer, now: float, *, no_flash: bool = False) -> bool:
         """Keep the picture stream of ``v`` in step with what it should show. True = the page is drawn as pixels
         (no text paint); False = text (a running pump is stopped by the caller after the text paint)."""
-        spec = self.graphics_spec(v)
+        spec = self.graphics_spec(v) if v.cam_override is None else None
         if spec is None:
             return self._graphics_cameras(v, now, no_flash)
         src, opts = spec
@@ -781,23 +851,35 @@ class ViewerRegistry:
     def camera_spec(self, v: Viewer) -> dict[str, Any] | None:
         """The scene options of a camera page when ``v`` should show it as pixels now, else None (text): display in
         graphics mode, the page's ``graphics`` option has ``scene: cameras``, the client offers a true-colour encoding
-        for its framebuffer, Pillow and the camera hub are here."""
+        for its framebuffer, Pillow and the camera hub are here. A camera command (``v.cam_override``) shows its one
+        camera full screen on ANY page of such a display."""
         if v.gfx is None or v.gfx_start is None or self.cameras is None:
             return None
         if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
             return None
+        ov = v.cam_override
         g = dash.page_graphics(self.config, v.page)
-        if g is None or g.get("scene") != "cameras" or not self._gfx_available():
+        if (ov is None and (g is None or g.get("scene") != "cameras")) or not self._gfx_available():
             return None
         from ttywall.render.gfx.truecolour import truecolour_format
 
         name = truecolour_format(v.gfx["fmt"])
         if name is None or name not in v.gfx.get("enc", ()):
             return None
+        if ov is not None:
+            if ov.source not in self.store.source_ids():
+                return None
+            e = CamEntry(ov.source, ov.camera, ov.name)
+            return {"cameras": [e], "layout": "1", "fit": "fit", "interval": FULL_INTERVAL, "captions": True,
+                    "sharpen": False, "resolution": "auto", "tolerance": 8, "title": ov.name[:40], "override": True}
         cams = []
-        for c in g.get("cameras") or []:
-            if c["source"] in self.store.source_ids():
-                cams.append((c["source"], c["camera"], c.get("label") or ""))
+        for raw in g.get("cameras") or []:
+            try:
+                e = parse_entry(raw)
+            except ValueError:
+                continue
+            if e.source in self.store.source_ids():
+                cams.append(e)
         if not cams:
             return None
         return {"cameras": cams, "layout": g.get("layout", "auto"), "fit": g.get("fit", "fit"),
@@ -830,9 +912,11 @@ class ViewerRegistry:
         if opts["resolution"] == "half" or (opts["resolution"] == "auto" and kbs and 2 in v.gfx["scale"]
                                             and v.gfx["w"] * v.gfx["h"] * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
             scale = 2 if 2 in v.gfx["scale"] else 1
-        labels = tuple((s, cam, self._camera_label(s, cam, lab)) for s, cam, lab in opts["cameras"])
+        entries: list[CamEntry] = opts["cameras"]
+        labels = tuple((e.source, e.camera, self._camera_label(e.source, e.camera, e.label)) for e in entries)
         scene_opts = {"cameras": labels, "layout": opts["layout"], "fit": opts["fit"], "captions": opts["captions"],
-                      "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"]}
+                      "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"],
+                      "tile_opts": tuple(e.tile_opts() for e in entries)}
         key = ("cameras", tuple(sorted(scene_opts.items(), key=lambda kv: kv[0])), fps, kbs, scale, opts["tolerance"])
         if v.gfx_pump is not None and v.gfx_key != key:
             self._gfx_export(v)
@@ -854,12 +938,30 @@ class ViewerRegistry:
                 return False
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             self._m_gfx_on.set(1, display=v.display_id)
-        states = [self.cameras.want(s, cam, interval) for s, cam, _l in opts["cameras"]]
-        self._gfx_feed_cameras(v, states, now, no_flash)
+        sel, full = (0, True) if opts.get("override") else self.keyboard.cam_scene_view(v, now)
+        if opts.get("override"):
+            v.cam_count = v.cam_tiles = 1
+        else:
+            from ttywall.render.gfx.cameras import tile_rects
+
+            v.cam_count = len(entries)
+            v.cam_tiles = len(tile_rects(opts["layout"], len(entries), 0, 0, 100, 100))
+        # only the cameras on screen are asked for (the hub lets the others lapse): all of the grid's tiles, or the
+        # one shown full screen at its own interval, else one second (docs/plugins/camera.md)
+        states: list[Any] = [None] * len(entries)
+        for i, e in enumerate(entries):
+            if full and i != sel:
+                continue
+            if not full and i >= v.cam_tiles:
+                continue
+            own = e.interval if e.interval is not None else (None if full else interval)
+            states[i] = self.cameras.want(e.source, e.camera, own if own is not None else FULL_INTERVAL)
+        self._gfx_feed_cameras(v, states, now, no_flash, sel, full)
         self._gfx_export(v)
         return True
 
-    def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool) -> None:
+    def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool, sel: int | None = None,
+                          full: bool = False) -> None:
         probs = self.store.problems()
         crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
         warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
@@ -873,6 +975,7 @@ class ViewerRegistry:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
+            scene.set_view(sel, full)
             scene.feed(states)
 
         v.gfx_pump.with_scene(apply)

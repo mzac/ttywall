@@ -27,6 +27,7 @@ MAX_KEY_BYTES = 64  # a K payload is at most this long
 
 PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
+CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
 GFX_OUT = "gfx_out"  # a radar picture outside radar control: the arrows change the page as on every page
 SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", "pgdn": "scroll_pgdn",
                "home": "scroll_home", "end": "scroll_end"}
@@ -54,6 +55,7 @@ _TABLE: dict[str, dict[str, str]] = {
           "up": "gfx_sel_up", "down": "gfx_sel_down", "enter": "gfx_follow", "esc": "gfx_clear"},
     # a radar picture outside radar control: only keys that clash with nothing, and Enter to take control
     GFX_OUT: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep", "enter": "gfx_control"},
+    CAM: {"up": "cam_up", "down": "cam_down", "enter": "cam_enter", "esc": "cam_back"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
@@ -74,10 +76,20 @@ def allowed(mode: str, action: str) -> bool:
     return _RANK.get(mode, 0) >= _RANK[needs(action)] and _RANK.get(mode, 0) > 0
 
 
-def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False) -> str | None:
+def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
+            cam: str | None = None) -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
-    follow only in radar ``control`` (Enter), so the arrows change the page until then."""
+    follow only in radar ``control`` (Enter), so the arrows change the page until then. ``cam``: the page is a camera
+    picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) | "override" (a
+    camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
+    something to step back from; an override ends with Esc alone)."""
+    if cam and context == PAGE and key in _TABLE[CAM]:
+        if cam == "override":
+            if key == "esc":
+                return "cam_back"
+        elif key != "esc" or cam != "grid":
+            return _TABLE[CAM][key]
     if graphics and context == PAGE:
         own = _TABLE[GFX] if control else _TABLE[GFX_OUT]
         if key in own:
@@ -111,7 +123,8 @@ ACTION_LABELS = {
     "zoom_out": "radar zoom out", "gfx_centre": "radar centre", "sweep": "radar sweep", "pan_left": "radar pan",
     "pan_right": "radar pan", "pan_up": "radar pan", "pan_down": "radar pan", "gfx_sel_up": "radar select",
     "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
-    "gfx_control": "radar control", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
+    "gfx_control": "radar control", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
+    "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
 }
@@ -259,11 +272,17 @@ GFX_ACTIONS = frozenset({"gfx_control", "zoom_in", "zoom_out", "gfx_centre", "sw
                          "gfx_sel_up", "gfx_sel_down", "gfx_follow", "gfx_clear"})
 
 
-def picture_hints(mode: str) -> list[Hint]:
-    """Keys on a picture that is not a radar (a camera page): page change, pause, help; mute in operate."""
-    out: list[Hint] = [("< >", "page", 1), ("1-9", "page", 3), ("Space", "pause", 2)]
+def picture_hints(mode: str, cam: str = "grid") -> list[Hint]:
+    """Keys on a picture that is not a radar (a camera page): pick a camera, full screen, back, page change, pause,
+    help; mute in operate. ``cam`` is the camera state (see ``resolve``): an override shows one camera only."""
+    out: list[Hint] = [("Esc", "back", 1), ("< >", "page", 3), ("Space", "pause", 4)]
+    if cam != "override":
+        out = [("^v", "camera", 1), ("Enter", "shrink" if cam == "full" else "full screen", 2), ("Esc", "back", 5),
+               ("< >", "page", 3), ("Space", "pause", 4)]
+    if cam == "grid":
+        out.append(("1-9", "page", 7))
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
-        out.append(("m", "mute", 4))
+        out.append(("m", "mute", 6))
     return out + [("?", "help", 0)]
 
 
@@ -314,7 +333,10 @@ _WAKE_ROW = ("b", "screen off (any key turns it back on)")
 def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page."""
     if not radar:
-        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
+        rows = [("Up Down", "camera pages: pick a camera (a frame shows the pick); in full screen the previous / next"),
+                ("Enter", "camera pages: show the picked camera full screen, again to go back"),
+                ("Esc", "camera pages: back to the grid (also ends a camera shown by a command)"),
+                ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
                 ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:

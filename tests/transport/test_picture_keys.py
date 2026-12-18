@@ -23,4 +23,4 @@ def test_camera_page_hints_have_no_radar_keys():
     labels = {label for _k, label, _r in hints}
     assert {"page", "pause", "help"} <= labels
     assert not labels & {"zoom", "pan", "sweep", "radar control", "centre", "select"}
-    assert ("m", "mute", 4) in K.picture_hints(K.OPERATE)
+    assert ("m", "mute", 6) in K.picture_hints(K.OPERATE)
