@@ -994,7 +994,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   the same key (`norm_key`; a letter keeps its case, `f` is not `F`); a key bound twice is refused. Shown as `F6` in hints
   and help, letters first, function keys in number order. Every key that has
   an action in any context of the key table (`core.keyboard._TABLE`) is reserved, with the reason in the error
-  (`n is built in (next page)`): `a A m b d p n q r s 0-9 + - = < >`, arrows, Tab, Enter, Esc, Space, F1, F5.
+  (`n is built in (next page)`): `a A m b d p n q s 1-9 0 + - = < >` (`0` recentres a radar picture; `r` is free), arrows, Tab, Enter, Esc, Space, F1, F5.
   `core.keyboard.key_rules()` hands the same list to the web forms.
 - Validation is part of `build_config`, so it runs on every settings write (web, CLI, import, backup restore):
   reserved or unbindable key, bad shape, unknown page or dashboard, a page not among the pages shown (the dashboard's

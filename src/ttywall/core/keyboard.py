@@ -32,9 +32,9 @@ SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", 
                "home": "scroll_home", "end": "scroll_end"}
 _CLOSE = {"esc": "close", "q": "close"}
 _HELP = {"?": "help", "f1": "help"}
-_REPAINT = {"r": "repaint", "f5": "repaint"}
+_REPAINT = {"f5": "repaint"}  # "r" is free for custom keys (#155)
 
-_DIGITS = {c: f"page_{(int(c) or 10)}" for c in "0123456789"}
+_DIGITS = {c: f"page_{c}" for c in "123456789"}  # 1-9; "0" recentres a radar picture
 
 _TABLE: dict[str, dict[str, str]] = {
     PAGE: {
@@ -319,7 +319,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = ()) -> list[tupl
             ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
-            ("r  F5", "repaint this display"), ("?  Esc", "this help / close")]
+            ("F5", "repaint this display"), ("?  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         rows.append(("m  b", "mute / screen off"))
     if custom:
@@ -342,7 +342,7 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
         ("Home End", "first / last row"),
         ("Enter", "details of the row or box"),
         ("Space", "pause / resume rotation"),
-        ("r  F5", "repaint this display"),
+        ("F5", "repaint this display"),
         ("?  F1", "this help"),
         ("Esc  q", "close, clear selection, clear focus"),
     ]
