@@ -7,11 +7,22 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 ## [Unreleased]
 
 ### Added
+- Radar page option `look: atc|tracker|phosphor` (default `atc`) and `colour_by: altitude|none`. `atc`: dark blue scope, aircraft as an
+  open square with a centre dot (grey diamond on the ground), data block `340↓45 A320` (level in hundreds, trend, speed in tens, type),
+  cyan selection. `tracker`: plane icons with a dark outline coloured by altitude band (eight bands, a colour key at the bottom left, a
+  colour chip per list row), callsign and history dots in the band colour, data block `FL350↑ 480kt`, white selection. `phosphor`: the
+  earlier green scope with the sweep. An emergency squawk is drawn in inverse video (callsign and code on a red bar) on atc and tracker.
+  The beam and afterglow exist only on phosphor: atc and tracker never sweep and cost what `sweep: false` costs, the `s` key says
+  `sweep: phosphor look only`. Each look is one 256-colour palette, so the display client and the wire format are unchanged.
+  `docs/plugins/adsb.md` has a table of the looks.
 - Radar page option `scope: round|square` (default `square`). The square scope is the whole area left of a narrow panel: the map,
   the range rings (to the corners, clipped) and the aircraft fill the rectangle (1657 x 1080 at 1920 x 1080 instead of a
   1080 px circle), with bearing ticks and labels along the edges. `round` keeps the circular scope and its wide panel.
 
 ### Changed
+- Radar default look is `atc` (was the green phosphor scope with a sweep): a radar page without `look` now shows the atc look and
+  no longer sweeps. Pages that must stay as they were set `look: phosphor`. The `data` option has no default any more: each look has
+  its own block (`data: plain` and `data: atc` still force one). The README radar picture is the new default.
 - Radar panel next to a square scope is condensed: 263 px at 1920 (206 px at 1280) instead of 840, two header lines (TRK, RNG,
   FAR, MSG/S and the counts) and five columns FLIGHT, TYPE, FL with a climb/descent arrow, GS and distance (the bearing is
   gone); selected and emergency rows are bars (the emergency row is pinned to the top and shows the squawk). Pages that

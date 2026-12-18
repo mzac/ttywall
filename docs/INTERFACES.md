@@ -249,7 +249,7 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
 ## 6-gfx-pages. Graphics pages (D26, step 3: `transport/viewers.py`)
 
 - `DisplayConfig.mode` (`text` default | `graphics`), `fps` (5-20, 15), `bandwidth` (kB/s, 500); the page option
-  `pages.<name>.graphics: {scene: radar, source, period, range, phosphor, clutter, labels, ground}`;
+  `pages.<name>.graphics: {scene: radar, source, look, colour_by, period, range, phosphor, clutter, labels, ground}` (`look` atc|tracker|phosphor, default atc; the radar scene's looks are `render/gfx/looks.py`: atc and tracker have a 208-step ramp + 8 altitude bands x 4 levels + 16 accents, phosphor the original 240 + 16; atc and tracker never sweep: `RadarScene.sweeping` is False, `sweep_opt` False, and the `s` key answers `sweep: phosphor look only`);
   `core.dashboards.effective_mode(config, state, display)` (override > display setting) and `page_graphics(config, page)`.
 - Override: `Controller.set_mode(display, "text"|"graphics"|None)` (display state `mode`; MQTT select `mode`, web command
   `mode`). Settings: `PUT /api/v1/displays/<id>/assignment` accepts `mode`, `fps`, `bandwidth`; `GET displays/<id>` has

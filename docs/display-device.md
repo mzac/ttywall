@@ -75,6 +75,7 @@ parsing); a smaller configuration costs less. What to expect:
 - **The radar sweep is visibly slower** than with the server on a PC: a Pi core renders a sweep frame several times
   slower, so the beam updates less often. Turn the sweep off on that page (`sweep: false`, or `s` on the keyboard):
   blips are drawn steady, and the cost drops to that of a text page. A lower `fps` for the display helps too.
+  The default radar look (`atc`) and the `tracker` look have no sweep at all, so they cost like "sweep off"; only the `phosphor` look sweeps.
 - **Memory**: 2 GB is enough; 1 GB boards (Pi 3, Zero 2 W) are not tested.
 - **Raspberry Pi 5**: not measured yet (it should have more headroom, especially for the radar sweep). Numbers from
   other boards are welcome in an issue.

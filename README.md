@@ -54,7 +54,7 @@ Displays in the optional graphics mode (framebuffer, no X11) can also show pictu
 pages and a studio clock (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
 
 <p align="center">
-  <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: phosphor scope with aircraft, trails and a flight list">
+  <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: the atc look with a map, aircraft squares with data blocks, history dots and a flight list">
   <img src="docs/images/cameras.jpg" width="49%" alt="Camera page in graphics mode: four cameras in a 2x2 grid">
 </p>
 <p align="center">

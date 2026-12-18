@@ -284,9 +284,11 @@ inside the box when it is at least 110 wide and 20 high; `right`; `off`).
 ### Graphics radar (optional, D26)
 
 On a display whose mode is `graphics` (Displays > Settings; text is the default) and whose client has a framebuffer,
-a page with a `graphics` option shows the same scope as pixels: a PPI scope with a rotating beam, phosphor afterglow,
-blips that jump once per sweep, data blocks that stay readable, a flight list panel, and an alert border and counts in
-the header. Every other viewer (browser view, text mirror, a display in text mode) shows the page's text layout, so the
+a page with a `graphics` option shows the same scope as pixels: a square scope with the map, aircraft symbols, history
+dots and speed vectors, data blocks that stay readable, a narrow flight list panel, and an alert border and counts in
+the header. Three looks (`look`, below) change how it is drawn: `atc` (the default, like an air traffic controller's
+screen), `tracker` (coloured by altitude, like the hobby trackers) and `phosphor` (the green PPI scope with a rotating
+beam and afterglow). Every other viewer (browser view, text mirror, a display in text mode) shows the page's text layout, so the
 page keeps its boxes.
 
 ```yaml
@@ -295,15 +297,18 @@ pages:
     grid: {cols: 12, rows: 12}
     boxes:
       - {widget: sky.radar, at: [0, 0, 12, 12], options: {range: auto, rings: 4, labels: full, list: right}}
-    graphics: {scene: radar, source: sky, period: 10, phosphor: p7}     # p7 | green | amber
+    graphics: {scene: radar, source: sky, look: atc}     # atc (default) | tracker | phosphor
 ```
 
-Options of `graphics`: `scene` (`radar`), `source` (the adsb source id; default the first `adsb` source), `period`
-(seconds per sweep, 5 to 12; default 10), `range` (`auto` or kilometres), `phosphor` (`p7`, `green`, `amber`),
+Options of `graphics`: `scene` (`radar`), `source` (the adsb source id; default the first `adsb` source), `look` (`atc`,
+`tracker`, `phosphor`; below), `colour_by` (`altitude` or `none`), `period`
+(seconds per sweep, 5 to 12; default 10; phosphor only), `range` (`auto` or kilometres), `phosphor` (the tint of the
+phosphor look: `p7`, `green`, `amber`),
 `clutter` (faint ground clutter, default off), `labels` (default on), `ground` (show aircraft on the ground, default
-on), `icon` (`plane`: a small aircraft pointing along its track, the default; `dot`: a dot with a heading line) and
-`map`, `map_style`, `map_airports`, `map_brightness`, `map_tiles`, `map_attribution` (below) and `data` (second line of a label: `plain`, e.g. `11,000 ft ↑ 320 kt A320` or `FL350 ↓ 450 kt`, the default; `atc`: the
-compact controller's block `110^32`, altitude in hundreds, climb mark, speed in tens). Traffic is drawn above the map: the map is held at the
+on), `icon` (`plane`: a small aircraft pointing along its track, the default; `dot`: a dot with a heading line; the atc look
+always draws its square) and
+`map`, `map_style`, `map_airports`, `map_brightness`, `map_tiles`, `map_attribution` (below) and `data` (second line of a label; without the option each look has its own block, see Looks; `plain`: `11,000 ft ↑ 320 kt A320` or
+`FL350 ↓ 450 kt` on every look; `atc`: the controller's block `110↓32 A320`, altitude in hundreds, trend, speed in tens, on the phosphor look the older `110^32`). Traffic is drawn above the map: the map is held at the
 dimmest levels of the ramp (never brighter than about a quarter of it) and the aircraft icons, vectors and labels at the brightest.
 Each aircraft shows up to six history dots behind it, newest brightest, picked evenly from the source's trail (its length is
 `trail_points` x `trail_step`, default 6 x 10 s = 1 min; without trail points the beam's older hits are shown), and a speed
@@ -313,16 +318,41 @@ it can and crosses them rather than being dropped. The selected flight keeps its
 history line. An emergency squawk (7500, 7600, 7700) draws a ring that flashes once a second between bright and dim; the
 text never flashes. The row of such an aircraft is pinned to the top of the list, also while the list scrolls. Emergency
 squawks are red (cyan on the amber phosphor). When the source is stale or failed the scope dims, the
-sweep slows and `NO DATA since HH:MM` is shown. Cost: about 450 kB/s at 15 fps while the page shows
-(docs/display-device.md, "Graphics mode"). The square scope is larger than the circle, so a sweeping picture costs more (measured on a desktop CPU
+sweep slows (phosphor) and `NO DATA since HH:MM` is shown. Cost with the phosphor look's sweep: about 450 kB/s at 15 fps while the page shows
+(docs/display-device.md, "Graphics mode"); the atc and tracker looks have no sweep and cost like `sweep: false` (table at the end of this section). The square scope is larger than the circle, so a sweeping picture costs more (measured on a desktop CPU
 at 1920 x 1080: about 12 ms to render and encode a frame and 1.2 MB/s with the sweep on, 1.3 ms and about 10 kB/s with `sweep: false`,
 which is what a Raspberry Pi display should use; the round scope is about 8 ms and 0.75 MB/s).
+
+#### Looks (`look`)
+
+`look: atc | tracker | phosphor` (default `atc`). Every look is one 256-colour palette of the same indexed picture, so the
+display client and the wire format are unchanged and the picture costs what `sweep: false` costs. The map keeps one tint per
+look (the map layers differ in brightness, not in hue).
+
+| | `atc` (default) | `tracker` | `phosphor` |
+| --- | --- | --- | --- |
+| Scope | dark blue-black, map in blue-grey, rings and ticks dim | dark grey, map in warm grey | black with green (or `p7`, `amber`) glow |
+| Aircraft | open white square with a centre dot; a grey diamond on the ground; grey while coasting | plane icon with a dark outline, coloured by altitude band; grey diamond on the ground, grey while coasting | plane icon, bright with the sweep flare |
+| Colour by altitude | optional (`colour_by: altitude`: symbol, history dots and callsign) | default (`colour_by: none` turns it off) | not available |
+| History dots | grey, fading | in the altitude colour, fading | green, fading |
+| Data block | `TTW123` / `340↓45 A320` (level in hundreds, trend, speed in tens, type) | `FL350↑ 480kt` (`11000↑ 450kt` below the transition altitude 18 000 ft; metric: metres and km/h) | plain: `FL350 ↑ 480 kt A320` |
+| Selected flight | cyan symbol ring, block, leader and list row | white | amber |
+| Emergency (7500, 7600, 7700) | ring flashes at 1 Hz; callsign and code in inverse video (dark on a red bar), line 2 red; row pinned on top | the same | red ring and text |
+| Colour key, list chips | with `colour_by: altitude` | yes (bottom left of the scope; a chip in front of every list row) | no |
+| Sweep | never (the `s` key says so) | never | yes, optional (`sweep: false`) |
+
+Altitude bands (feet, the same in metric units): under 1 000 orange, 5 000 amber, 10 000 yellow, FL180 green, FL260
+green-teal, FL340 cyan, FL400 blue, above purple; aircraft on the ground or without an altitude are grey.
+
+![atc look](../images/radar.png)
+![tracker look](../images/radar-tracker.png)
+![phosphor look](../images/radar-phosphor.png)
 
 More options of `graphics` for the radar:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `sweep` | `true` | `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state, the minute or an emergency ring (1 Hz) change, so the display gets nothing in between. The key `s` switches this for one display (see below) |
+| `sweep` | `true` | Phosphor look only (atc and tracker never sweep, whatever this says). `false`: no beam and no afterglow. Blips are drawn steady at their latest reported position and the picture changes only when the source's data, the alert state, the minute or an emergency ring (1 Hz) change, so the display gets nothing in between. The key `s` switches this for one display (see below; on atc and tracker it answers `sweep: phosphor look only`) |
 | `scope` | `square` | `square`: the map fills the whole area left of a narrow panel (1657 x 1080 of a 1920 x 1080 picture); the range rings continue to the corners and are clipped, the bearing ticks and labels run along the edges and aircraft show everywhere in the rectangle (the range is what the ring touching the top and bottom stands for; the map and tile area are fetched out to the corners). `round`: the earlier circular scope with the wide panel beside it |
 | `list_size` | `small` | The flight list of the `round` scope: `small`: smaller type and tighter rows, so about 40 % more flights fit; `normal`: the larger list. The list header shows `N of M` (rows shown of flights on the scope). The narrow panel of the square scope has one size |
 
@@ -375,6 +405,17 @@ Cost of the sweep, server side at 1920x1080 with 60 synthetic aircraft, 15 ticks
 | sweep on | 11.3 ms (about 17 % of a core) | 440 kB/s, 15 pictures/s |
 | sweep off, data changing every second | 1.2 ms on average (one full render and encode per second) | 48 kB/s, 1 picture/s |
 | sweep off, data unchanged | 0.1 ms (the same image object comes back; no diff, no frame) | about 1 kB/s (a picture only when an aircraft goes stale or the minute changes) |
+
+Per look, the same machine, 60 synthetic aircraft, one data update a second (render + encode of the picture; rgb565):
+
+| Look, size | Render + encode per update | Bytes per update | Key picture |
+| --- | --- | --- | --- |
+| atc 1920x1080 | 7.9 + 3.7 ms | 24 kB | 123 kB |
+| tracker 1920x1080 | 11.3 + 4.4 ms | 24 kB | 119 kB |
+| phosphor, sweep off, 1920x1080 | 9.0 + 4.6 ms | 28.5 kB | 124 kB |
+| phosphor, sweep on, 1920x1080 | 5.7 + 8.3 ms per frame, 15 frames/s | 839 kB/s | 147 kB |
+| atc 1280x720 | 7.5 + 2.2 ms | 14 kB | 67 kB |
+| tracker 1280x720 | 10.0 + 2.6 ms | 16.5 kB | 67 kB |
 
 #### Map under the scope (`map`)
 

@@ -35,25 +35,27 @@ PHOTOS = [("camera-driveway.jpg", "Driveway"), ("camera-front-yard.jpg", "Front 
 
 
 def radar(out: Path) -> None:
+    """radar.png: the default look (atc, square scope); radar-tracker.png and radar-phosphor.png: the other looks."""
     f = synth.facts(n=34, seed=11, range_nm=90, emergency=None)
     stride = len(f["tracks"]) // f["count"]
     trails = []
     for i in range(f["count"]):           # a short history behind each aircraft, along its track
         e, n, _alt, gs, trk = f["tracks"][i * stride:i * stride + 5]
         rad, step = math.radians(trk), max(1.5, gs / 120)
-        for k in range(1, 12):
+        for k in range(11, 0, -1):      # oldest first, as the source's trails are
             trails += [i, round(e - math.sin(rad) * step * k, 2), round(n - math.cos(rad) * step * k, 2)]
     f["trails"] = trails
-    sc = RadarScene(1920, 1080, range_km=170, map="vector")
-    sc.set_home(AIRPORT)
-    sc.update(f, T)
-    sc.set_alert(0, 0, False)
-    sc.render(T + 0.4)
-    im = sc.render(T + 2.6)
-    if im.mode in ("L", "P"):             # the display applies the palette; here it is applied to the file
-        im = im.convert("L").convert("P")
-        im.putpalette(sc.palette())
-    im.convert("RGB").save(out / "radar.png", optimize=True)
+    for look, name in (("atc", "radar.png"), ("tracker", "radar-tracker.png"), ("phosphor", "radar-phosphor.png")):
+        sc = RadarScene(1920, 1080, range_km=170, map="vector", look=look)
+        sc.set_home(AIRPORT)
+        sc.update(f, T)
+        sc.set_alert(0, 0, False)
+        sc.render(T + 0.4)
+        im = sc.render(T + 2.6)
+        if im.mode in ("L", "P"):             # the display applies the palette; here it is applied to the file
+            im = im.convert("L").convert("P")
+            im.putpalette(sc.palette())
+        im.convert("RGB").save(out / name, optimize=True)
 
 
 def cameras(out: Path) -> None:
@@ -101,7 +103,7 @@ def main() -> None:
     radar(out)
     cameras(out)
     studio(out)
-    print(f"wrote {out}/radar.png, {out}/cameras.jpg and {out}/studio-clock.png")
+    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png")
 
 
 if __name__ == "__main__":

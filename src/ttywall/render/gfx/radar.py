@@ -1737,6 +1737,10 @@ class RadarScene:
                         f"{brg:03.0f}", fmt_dist(math.hypot(e, n), self.units))
                 extra = ((f"SQK {ac.squawk}" if ac.squawk in EMERGENCY_SQUAWKS else "EMRG"),) if ac.emergency else ()
                 dm = COAST_CEIL if tr.coasting(t) else 1.0
+                if self.bands and not ac.emergency:          # the colour chip of the altitude band
+                    bd = self._band(ac)
+                    d.rectangle((x0 - 14, y, x0 - 10, y + step - 4),
+                                fill=looks_mod.BAND0 + bd * 4 + 3 if bd is not None and dm >= 1.0 else cv(110))
                 for f_, v in zip(fr, vals + extra):
                     if rev:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=0)
