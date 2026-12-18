@@ -633,6 +633,16 @@ def test_a_ring_in_pieces_is_one_filled_area_even_when_larger_than_a_cell():
     assert len(rings) == 1 and rings[0][0][0] == rings[0][0][-1]
 
 
+def test_two_lakes_that_share_a_way_both_stay_filled():
+    """Each area's rings are closed within its own feature: across the layer the shared way would leave four ends in one
+    point and neither lake would close."""
+    shared = [(4, -4), (4, 4)]
+    st = km_store([("water", [[(-4, 4), (-4, -4), (4, -4)], shared, [(4, 4), (-4, 4)]]),
+                   ("water", [[(4, -4), (12, -4), (12, 4), (4, 4)], shared])])
+    rings = list(om._rings(st, "water", 0, -20000, -20000, 20000, 20000))
+    assert len(rings) == 2 and all(xs[0] == xs[-1] and ys[0] == ys[-1] for xs, ys in rings)
+
+
 def test_keep_shape_size_cuts():
     keep = om.keep_shape
     mpx = 10.0
@@ -677,7 +687,7 @@ def test_drawing_water_and_built_are_fills_without_outlines():
     area = km_area([("water", [pond]), ("built", [square(-1, 1, 1)])])
     im = picture(area, 20)
     lvl_w = om.LAYERS["water"][1]
-    vals = set(im.getdata())
+    vals = set(im.tobytes())
     assert lvl_w in vals and max(vals) <= lvl_w               # nothing brighter than the fill: no outline
     # the fill covers the inside of the ring and the ring's edge pixels hold the same level
     R = 240

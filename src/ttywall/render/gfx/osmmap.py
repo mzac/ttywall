@@ -75,6 +75,7 @@ MIN_WATER_AREA_PX = 60            # a water body needs this many square pixels .
 MIN_WATER_THICK_PX = 2.0          # ... and a thickness (2 * area / perimeter) of this many pixels
 ISOLATED_EXEMPT = ("coast", "runway", "built", "water")
 NE_BEYOND = {"coast": "coast", "water": "lakes", "river": "rivers"}   # bundled stand-in past the layer's reach
+NE_LEVEL = {"water": LAYERS["river"][1]}  # the bundled lakes are lines: at the river level, not the faint water fill
 PLACE_REACH = {"city": 400.0, "town": 60.0, "suburb": 12.0, "village": 12.0, "hamlet": 0.0}   # hamlets: never
 PLACE_RANK = {"city": 0, "town": 1, "suburb": 2, "village": 3, "hamlet": 4}
 MAX_LABELS = 22                   # place names per picture (the biggest first); cities are drawn in capitals
@@ -408,6 +409,7 @@ class Builder:
         for layer, lines in feats:
             if layer not in self.layers:
                 continue
+            proj: list[list[tuple[int, int]]] = []
             for ln in lines:
                 pts: list[tuple[int, int]] = []
                 for la, lo in ln:
@@ -415,6 +417,13 @@ class Builder:
                     p = (round(e * 1000), round(n * 1000))
                     if not pts or pts[-1] != p:
                         pts.append(p)
+                if len(pts) >= 2:
+                    proj.append(pts)
+            if layer in AREA_LAYERS and len(proj) > 1:
+                # the rings of one area (a relation's member ways) are closed within the feature: two lakes that share a
+                # way would leave four ends in one point and neither would close if joined across the whole layer
+                proj = [r for r in join_points(proj) if len(r) >= 4 and r[0] == r[-1]]
+            for pts in proj:
                 pts = dp(pts, TOLS[0])
                 if len(pts) >= 2:
                     self.layers[layer].append(array.array("i", itertools.chain.from_iterable(pts)))
@@ -913,12 +922,15 @@ def assemble(chunks) -> list[tuple[list[int], list[int]]]:
 
 def keep_shape(layer: str, xs: list[int], ys: list[int], mpx: float, ends, q: float) -> bool:
     """The size cuts (pixels at the zoom drawn): what is too small to read is not drawn at all."""
-    ext = max(max(xs) - min(xs), max(ys) - min(ys)) / mpx
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    ext = max(w, h) / mpx
     closed = xs[0] == xs[-1] and ys[0] == ys[-1] and len(xs) >= 4
     if layer in AREA_LAYERS:
         if not closed or ext < MIN_RING_PX:
             return False
         if layer == "water":
+            if w * h < MIN_WATER_AREA_PX * mpx * mpx:
+                return False                          # a ring never covers more than its box: no need to measure it
             area = abs(sum(xs[i] * ys[i + 1] - xs[i + 1] * ys[i] for i in range(len(xs) - 1))) / 2 / (mpx * mpx)
             per = sum(math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) for i in range(len(xs) - 1)) / mpx
             return area >= MIN_WATER_AREA_PX and 2 * area / max(per, 1e-9) >= MIN_WATER_THICK_PX
@@ -978,7 +990,8 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
             ne = NE_BEYOND.get(layer)     # beyond the downloaded area: the bundled line, same brightness
             if ne:
                 for pts in world().lines(ne, proj, range_km):
-                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(level))
+                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts],
+                           fill=lv(NE_LEVEL.get(layer, level)))
             continue
         fill = lv(level)
         w = width if layer != "runway" or range_km > 30 else 3
