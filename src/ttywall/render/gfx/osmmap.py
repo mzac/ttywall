@@ -3,9 +3,14 @@ downloaded once from an Overpass server (or read from a file you made) and kept 
 file under ``<data dir>/cache/osm``. It is drawn into the radar's static layer as phosphor lines: roads, railways,
 water, built-up areas, runways and place names, with detail chosen by the view range.
 
-Privacy: the area query sends a bounding box around the receiver (rounded to 0.05 degrees) to the Overpass server; the
-cache holds coordinates relative to that rounded centre only, and no position is ever logged. Data: (c) OpenStreetMap
-contributors, ODbL (the scope draws the attribution)."""
+Volume: OpenStreetMap is dense (measured: motorway + trunk + primary roads of a 50 x 50 km box around a large city
+are 30 MB of Overpass JSON, residential streets ~300 points per km2), so each layer is downloaded only as far as it is
+drawn (``LAYERS`` reach), the larger areas in a few tiles, and beyond its reach a layer gives way to the bundled
+Natural Earth lines (coast, lakes, rivers).
+
+Privacy: the area queries send bounding boxes around the receiver (centre rounded to 0.05 degrees) to the Overpass
+server; the cache holds coordinates relative to that rounded centre only, and no position is ever logged. Data: (c)
+OpenStreetMap contributors, ODbL (the scope draws the attribution)."""
 from __future__ import annotations
 
 import array
@@ -30,50 +35,66 @@ from ttywall.render.gfx.map import KM_DEG, OSM_ATTRIBUTION, airports_near, user_
 
 log = logging.getLogger("ttywall.osm")
 
-MAGIC = b"TTOSM1\n"
+MAGIC = b"TTOSM2\n"
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
 MAX_AREA_KM = 400.0               # the area is never larger than this radius around the receiver
-CELL_M = 25_000                   # spatial cells of the file (blocks are decoded per cell)
 TOLS = (6.0, 30.0, 150.0)         # Douglas-Peucker tolerance in metres per level of detail (0 = finest)
+CELLS = (5_000, 20_000, 50_000)   # spatial cell (m) per level of detail: blocks are decoded and drawn per cell
 DETAIL = {"low": 0.5, "normal": 1.0, "high": 1.5}
-RETRY_S = 900.0                   # a failed build is tried again after this long
+RETRY_S = 900.0                   # a failed build is tried again after this long, doubled per failure ...
+RETRY_MAX_S = 6 * 3600.0          # ... up to this
 REQUEST_GAP_S = 5.0               # pause between the queries of one build (Overpass usage policy: be gentle)
-BACKOFF_S = (10.0, 30.0, 90.0)    # waits before the retries of one query
-QUERY_TIMEOUT_S = 120
+BACKOFF_S = (30.0, 90.0, 240.0)   # waits before the retries of one query (server busy: 429/502/503/504, network)
+RETRY_AFTER_MAX_S = 900.0
+QUERY_TIMEOUT_S = 180
+MAX_SPLIT = 2                     # a tile the server cannot answer in time is split in four, at most twice
+READ_LIMIT = 256 << 20
 
-# layer -> (reach km: drawn when the view range is at most this, phosphor level at brightness 1.0, width)
+# layer -> (reach km: drawn, and downloaded, when the view range is at most this; phosphor level at brightness 1.0;
+# width). Reach is scaled by ``map_detail``.
 LAYERS: dict[str, tuple[float, int, int]] = {
-    "built": (60.0, 40, 1), "street": (25.0, 70, 1), "rail": (150.0, 95, 1), "secondary": (120.0, 105, 1),
-    "water": (250.0, 150, 1), "river": (250.0, 110, 1), "primary": (400.0, 135, 1), "motorway": (400.0, 180, 2),
-    "coast": (400.0, 200, 1), "taxi": (60.0, 125, 1), "runway": (60.0, 225, 2),
+    "built": (40.0, 38, 1), "street": (20.0, 62, 1), "rail": (150.0, 88, 1), "secondary": (80.0, 82, 1),
+    "water": (60.0, 150, 1), "river": (150.0, 105, 1), "primary": (150.0, 112, 1), "trunk": (250.0, 140, 1),
+    "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (60.0, 110, 1), "runway": (60.0, 225, 2),
 }
-DRAW_ORDER = ("built", "street", "rail", "secondary", "water", "river", "primary", "motorway", "coast", "taxi", "runway")
-FILL_LEVEL = 10                   # faint fill of built-up areas
-PLACE_REACH = {"city": 400.0, "town": 400.0, "suburb": 40.0, "village": 40.0, "hamlet": 20.0}
+DRAW_ORDER = ("built", "street", "secondary", "rail", "water", "river", "primary", "trunk", "motorway", "coast",
+              "taxi", "runway")
+NE_BEYOND = {"coast": "coast", "water": "lakes", "river": "rivers"}   # bundled stand-in past the layer's reach
+FILL_LEVEL = 9                    # faint fill of built-up areas
+PLACE_REACH = {"city": 400.0, "town": 120.0, "suburb": 40.0, "village": 40.0, "hamlet": 15.0}
 PLACE_RANK = {"city": 0, "town": 1, "suburb": 2, "village": 3, "hamlet": 4}
-PLACE_LEVEL = {"city": 150, "town": 135, "suburb": 100, "village": 100, "hamlet": 85}
+MAX_LABELS = 60                   # place names per picture (the biggest first)
+PLACE_LEVEL = {"city": 150, "town": 130, "suburb": 95, "village": 95, "hamlet": 80}
 
-# Overpass: (group, [(statement, radius km)]); the radius is scaled by ``map_detail`` and capped at MAX_AREA_KM
+# Overpass groups: (name, grid n: the area is asked for in n x n tiles (a city's primary roads in a 75 km tile are
+# ~30 MB of JSON, ~150 MB while parsed), [(statement, layer whose reach is its radius)])
 _HW = 'way["highway"~"^({})$"]'
-GROUPS: list[tuple[str, list[tuple[str, float]]]] = [
-    ("roads", [(_HW.format("motorway|trunk|primary"), 400.0)]),
-    ("roads2", [(_HW.format("secondary|tertiary"), 120.0)]),
-    ("streets", [(_HW.format("residential|unclassified|living_street"), 25.0)]),
-    ("rail", [('way["railway"="rail"]', 150.0)]),
-    ("water", [('way["waterway"="river"]', 250.0), ('way["waterway"="canal"]', 120.0),
-               ('way["natural"="coastline"]', 400.0), ('way["natural"="water"]', 250.0),
-               ('rel["natural"="water"]', 250.0)]),
-    ("urban", [('way["landuse"="residential"]', 60.0), ('node["place"~"^(city|town)$"]', 400.0),
-               ('node["place"~"^(village|suburb|hamlet)$"]', 40.0)]),
-    ("aero", [('way["aeroway"~"^(runway|taxiway|apron|helipad)$"]', 60.0)]),
+GROUPS: list[tuple[str, int, list[tuple[str, str]]]] = [
+    ("major", 3, [('way["highway"="motorway"]', "motorway"), ('way["highway"="trunk"]', "trunk")]),
+    ("primary", 4, [('way["highway"="primary"]', "primary")]),
+    ("secondary", 4, [(_HW.format("secondary|tertiary"), "secondary")]),
+    ("streets", 2, [(_HW.format("residential|unclassified|living_street"), "street")]),
+    ("water", 2, [('way["railway"="rail"]', "rail"), ('way["waterway"="river"]', "river"),
+                  ('way["natural"="coastline"]', "coast"), ('way["waterway"="canal"]', "water"),
+                  ('way["natural"="water"]', "water"), ('way["landuse"="reservoir"]', "water"),
+                  ('rel["natural"="water"]', "water")]),
+    ("urban", 1, [('way["landuse"="residential"]', "built"), ('node["place"="city"]', "@city"),
+                  ('node["place"="town"]', "@town"), ('node["place"~"^(village|suburb)$"]', "@village")]),
+    ("aero", 1, [('way["aeroway"~"^(runway|taxiway|apron|helipad)$"]', "runway")]),
 ]
+
+
+def reach(layer: str) -> float:
+    if layer.startswith("@"):
+        return PLACE_REACH[layer[1:]]
+    return LAYERS[layer][0]
 
 
 # ---- classification and parsing of OSM data ----------------------------------------------------------------------
 def classify(tags: dict[str, str]) -> str | None:
     hw = tags.get("highway")
     if hw:
-        return {"motorway": "motorway", "trunk": "motorway", "primary": "primary", "secondary": "secondary",
+        return {"motorway": "motorway", "trunk": "trunk", "primary": "primary", "secondary": "secondary",
                 "tertiary": "secondary", "residential": "street", "unclassified": "street",
                 "living_street": "street"}.get(hw)
     if tags.get("railway") == "rail":
@@ -106,24 +127,39 @@ Feature = tuple[str, list[list[tuple[float, float]]]]        # (layer, polylines
 Place = tuple[str, str, float, float]                         # (kind, name, lat, lon)
 
 
-def parse_osm(data: bytes) -> tuple[list[Feature], list[Place]]:
+def parse_osm(data: bytes, seen: set | None = None) -> tuple[list[Feature], list[Place]]:
     """Overpass JSON (``out geom``) or plain ``.osm`` XML. Raises ValueError for anything else (a ``.osm.pbf`` needs
-    converting first, see docs/plugins/adsb.md)."""
+    converting first, see docs/plugins/adsb.md). ``seen`` (JSON only): ids of elements already taken (a way that
+    crosses two tiles comes twice)."""
     head = data[:64].lstrip()
     if head[:1] == b"{":
-        return _parse_json(data)
+        return _parse_json(data, seen)
     if head[:1] == b"<":
         return _parse_xml(data)
     raise ValueError("not Overpass JSON or .osm XML (convert a .osm.pbf with osmium first)")
 
 
-def _parse_json(data: bytes) -> tuple[list[Feature], list[Place]]:
-    doc = json.loads(data)
+def _pt(d: dict) -> Any:
+    """json object hook: geometry points become (lat, lon) tuples as they are parsed (a third of the memory)."""
+    if len(d) == 2 and "lat" in d and "lon" in d:
+        return (float(d["lat"]), float(d["lon"]))
+    return d
+
+
+def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], list[Place]]:
+    doc = json.loads(data, object_hook=_pt)
     feats: list[Feature] = []
     places: list[Place] = []
     for el in doc.get("elements", ()):
+        if not isinstance(el, dict):
+            continue
         tags = el.get("tags") or {}
         typ = el.get("type")
+        if seen is not None and "id" in el:
+            oid = (typ, el["id"])
+            if oid in seen:
+                continue
+            seen.add(oid)
         if typ == "node":
             kind = tags.get("place")
             name = place_name(tags)
@@ -133,16 +169,28 @@ def _parse_json(data: bytes) -> tuple[list[Feature], list[Place]]:
         layer = classify(tags)
         if layer is None:
             continue
-        lines: list[list[tuple[float, float]]] = []
         if typ == "way":
             geoms = [el.get("geometry")]
         elif typ == "relation":
-            geoms = [m.get("geometry") for m in el.get("members", ()) if m.get("type") == "way"]
+            geoms = [m.get("geometry") for m in el.get("members", ()) if isinstance(m, dict) and m.get("type") == "way"]
         else:
             continue
+        lines: list[list[tuple[float, float]]] = []
         for g in geoms:
-            if g and len(g) >= 2:
-                lines.append([(float(p["lat"]), float(p["lon"])) for p in g if p])
+            if not g:
+                continue
+            run: list[tuple[float, float]] = []
+            for p in g:                       # a null (point outside a clipped geometry) breaks the line
+                if isinstance(p, tuple):
+                    run.append(p)
+                elif isinstance(p, dict) and "lat" in p and "lon" in p:
+                    run.append((float(p["lat"]), float(p["lon"])))
+                else:
+                    if len(run) >= 2:
+                        lines.append(run)
+                    run = []
+            if len(run) >= 2:
+                lines.append(run)
         if lines:
             feats.append((layer, lines))
     return feats, places
@@ -230,7 +278,8 @@ def dp(pts: list[tuple[int, int]], tol: float) -> list[tuple[int, int]]:
 
 
 def _subdivide(pts: list[tuple[int, int]], step: int) -> list[tuple[int, int]]:
-    """No segment longer than ``step`` (so a chunk filed under its first point's cell reaches at most one cell on)."""
+    """No segment longer than ``step`` (so a chunk filed under its first point's cell reaches at most half a cell
+    beyond it)."""
     out = [pts[0]]
     for p in pts[1:]:
         q = out[-1]
@@ -263,13 +312,16 @@ def _tobytes(arr: array.array) -> bytes:
 
 
 class Builder:
-    """Collects polylines (projected to metres around ``frame``'s centre) and places, then writes the file."""
+    """Collects polylines (projected to metres around ``frame``'s centre, kept as flat int arrays: 8 bytes a point)
+    and places, then writes the file."""
 
     def __init__(self, frame: Proj) -> None:
         self.frame = frame
-        self.layers: dict[str, list[list[tuple[int, int]]]] = {k: [] for k in LAYERS}
+        self.layers: dict[str, list[array.array]] = {k: [] for k in LAYERS}
         self.places: list[list[Any]] = []
+        self.points = 0
         self._seen: set[tuple[str, int, int]] = set()
+        self.ids: set = set()             # elements taken so far (tiles overlap at their edges)
 
     def add_features(self, feats: Iterable[Feature]) -> None:
         fwd = self.frame.fwd
@@ -285,7 +337,8 @@ class Builder:
                         pts.append(p)
                 pts = dp(pts, TOLS[0])
                 if len(pts) >= 2:
-                    self.layers[layer].append(pts)
+                    self.layers[layer].append(array.array("i", itertools.chain.from_iterable(pts)))
+                    self.points += len(pts)
 
     def add_places(self, places: Iterable[Place]) -> None:
         for kind, name, la, lo in places:
@@ -298,36 +351,37 @@ class Builder:
     def finish(self) -> bytes:
         blocks: dict[str, array.array] = {}
         for layer, lines in self.layers.items():
-            cur = lines
-            for lod, tol in enumerate(TOLS):
-                if lod:
-                    nxt = []
-                    for pts in cur:
-                        q = dp(pts, tol)
-                        xs, ys = [p[0] for p in q], [p[1] for p in q]
-                        if len(q) >= 2 and max(max(xs) - min(xs), max(ys) - min(ys)) >= 2 * tol:
-                            nxt.append(q)
-                    cur = nxt
-                for pts in cur:
-                    pts = _subdivide(pts, CELL_M // 2)
-                    chunk = [pts[0]]
-                    cell = (pts[0][0] // CELL_M, pts[0][1] // CELL_M)
-                    for p in pts[1:]:
-                        c = (p[0] // CELL_M, p[1] // CELL_M)
-                        chunk.append(p)
-                        if c != cell:
-                            self._emit(blocks, layer, lod, cell, chunk)
-                            chunk, cell = [p], c
-                    self._emit(blocks, layer, lod, cell, chunk)
+            for flat in lines:
+                cur = list(zip(flat[0::2], flat[1::2]))
+                for lod, tol in enumerate(TOLS):
+                    if lod:
+                        cur = dp(cur, tol)
+                        xs, ys = [p[0] for p in cur], [p[1] for p in cur]
+                        if len(cur) < 2 or max(max(xs) - min(xs), max(ys) - min(ys)) < 2 * tol:
+                            break                 # too small for this level (and the coarser ones)
+                    self._file(blocks, layer, lod, cur)
         body = bytearray()
         index: dict[str, list[int]] = {}
         for key in sorted(blocks):
             z = zlib.compress(_tobytes(blocks[key]), 6)
             index[key] = [len(body), len(z)]
             body += z
-        head = zlib.compress(json.dumps({"v": 1, "built": time.time(), "tols": TOLS, "cell": CELL_M, "index": index,
+        head = zlib.compress(json.dumps({"v": 2, "built": time.time(), "tols": TOLS, "cells": CELLS, "index": index,
                                          "places": self.places}, separators=(",", ":")).encode())
         return MAGIC + struct.pack("<I", len(head)) + head + bytes(body)
+
+    def _file(self, blocks: dict[str, array.array], layer: str, lod: int, pts: list[tuple[int, int]]) -> None:
+        c = CELLS[lod]
+        pts = _subdivide(pts, c // 2)
+        chunk = [pts[0]]
+        cell = (pts[0][0] // c, pts[0][1] // c)
+        for p in pts[1:]:
+            q = (p[0] // c, p[1] // c)
+            chunk.append(p)
+            if q != cell:
+                self._emit(blocks, layer, lod, cell, chunk)
+                chunk, cell = [p], q
+        self._emit(blocks, layer, lod, cell, chunk)
 
     @staticmethod
     def _emit(blocks: dict[str, array.array], layer: str, lod: int, cell: tuple[int, int],
@@ -347,13 +401,14 @@ class OsmStore:
         head = json.loads(zlib.decompress(raw[s:s + n]))
         self.raw, self.base = raw, s + n
         self.built = float(head["built"])
-        self.cell = int(head["cell"])
+        self.cells = tuple(int(c) for c in head["cells"])
         self.places: list[tuple[str, str, int, int]] = [tuple(p) for p in head["places"]]   # type: ignore[misc]
         self.index: dict[tuple[str, int], dict[tuple[int, int], tuple[int, int]]] = {}
         for key, (off, ln) in head["index"].items():
             layer, lod, cx, cy = key.split(":")
             self.index.setdefault((layer, int(lod)), {})[(int(cx), int(cy))] = (off, ln)
         self._cache: dict[tuple, list[tuple[list[int], list[int]]]] = {}
+        self._lock = threading.Lock()
 
     def block(self, layer: str, lod: int, cx: int, cy: int) -> list[tuple[list[int], list[int]]]:
         key = (layer, lod, cx, cy)
@@ -374,25 +429,33 @@ class OsmStore:
                 d = a[pos + 3:pos + 3 + 2 * (n - 1)]
                 out.append((list(acc(d[0::2], initial=a[pos + 1])), list(acc(d[1::2], initial=a[pos + 2]))))
                 pos += 3 + 2 * (n - 1)
-        if len(self._cache) > 1500:
-            self._cache.clear()
-        self._cache[key] = out
+        with self._lock:                  # displays render in a thread pool
+            if len(self._cache) > 1500:
+                self._cache.clear()
+            self._cache[key] = out
         return out
 
     def lines(self, layer: str, lod: int, x0: float, y0: float, x1: float, y1: float):
-        """Polylines (xs, ys in metres) of the cells that touch the box (and one cell around it)."""
-        c = self.cell
+        """Polylines (xs, ys in metres) of the cells whose chunks can reach into the box (a chunk lies in its cell
+        plus at most half a cell around it)."""
+        c = self.cells[lod]
         cells = self.index.get((layer, lod))
         if not cells:
             return
-        for cx in range(int(x0 // c) - 1, int(x1 // c) + 2):
-            for cy in range(int(y0 // c) - 1, int(y1 // c) + 2):
+        h = c / 2
+        for cx in range(int((x0 - h) // c), int((x1 + h) // c) + 1):
+            for cy in range(int((y0 - h) // c), int((y1 + h) // c) + 1):
                 if (cx, cy) in cells:
                     yield from self.block(layer, lod, cx, cy)
 
 
 # ---- the area: download or read a file, build in a background thread, refresh -------------------------------------------
 _NET = threading.Lock()                  # one Overpass request at a time in the whole process
+_sleep = time.sleep
+
+
+class _TooBig(Exception):
+    """The server could not answer this tile in time or memory: ask for it in four parts."""
 
 
 def _round_centre(home: tuple[float, float]) -> tuple[float, float]:
@@ -407,18 +470,50 @@ def bbox(centre: tuple[float, float], radius_km: float) -> tuple[float, float, f
             min(90.0, centre[0] + dlat), min(180.0, centre[1] + dlon))
 
 
-def queries(centre: tuple[float, float], detail: str) -> list[tuple[str, str]]:
-    """The bounded Overpass queries (one per group) for the area."""
+Box = tuple[float, float, float, float]
+
+
+def _inter(a: Box, b: Box) -> Box | None:
+    s, w, n, e = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (s, w, n, e) if s < n and w < e else None
+
+
+def _split(b: Box, n: int) -> list[Box]:
+    s, w, no, e = b
+    dl, dw = (no - s) / n, (e - w) / n
+    return [(s + i * dl, w + j * dw, s + (i + 1) * dl, w + (j + 1) * dw) for i in range(n) for j in range(n)]
+
+
+def _query(stmts: list[tuple[str, Box]], tile: Box) -> str | None:
+    body = []
+    for st, sb in stmts:
+        x = _inter(sb, tile)
+        if x:
+            body.append(f"  {st}({x[0]:.4f},{x[1]:.4f},{x[2]:.4f},{x[3]:.4f});")
+    if not body:
+        return None
+    return (f"[out:json][timeout:{QUERY_TIMEOUT_S}][maxsize:{READ_LIMIT}];\n(\n" + "\n".join(body)
+            + "\n);\nout tags geom qt;")
+
+
+def plan(centre: tuple[float, float], detail: str) -> list[tuple[str, list[tuple[str, Box]], Box]]:
+    """The download: (tile id, statements with their own boxes, tile box) per bounded query. Each statement's radius
+    is its layer's reach (times ``map_detail``, at most MAX_AREA_KM); a group's area is cut into n x n tiles."""
     f = DETAIL.get(detail, 1.0)
     out = []
-    for name, stmts in GROUPS:
-        body = []
-        for st, r in stmts:
-            s, w, n, e = bbox(centre, r * f)
-            body.append(f"  {st}({s:.4f},{w:.4f},{n:.4f},{e:.4f});")
-        out.append((name, f"[out:json][timeout:{QUERY_TIMEOUT_S}][maxsize:536870912];\n(\n" + "\n".join(body)
-                    + "\n);\nout geom qt;"))
+    for name, grid, stmts in GROUPS:
+        sts = [(st, bbox(centre, reach(layer) * f)) for st, layer in stmts]
+        whole = (min(b[0] for _, b in sts), min(b[1] for _, b in sts), max(b[2] for _, b in sts),
+                 max(b[3] for _, b in sts))
+        for i, tile in enumerate(_split(whole, grid)):
+            if _query(sts, tile):
+                out.append((f"{name}.{i}", sts, tile))
     return out
+
+
+def queries(centre: tuple[float, float], detail: str) -> list[tuple[str, str]]:
+    """The bounded Overpass queries of a download (tile id, query text)."""
+    return [(tid, q) for tid, sts, tile in plan(centre, detail) if (q := _query(sts, tile))]
 
 
 class OsmArea:
@@ -430,7 +525,10 @@ class OsmArea:
         self.store: OsmStore | None = None
         self.state = "idle"               # idle | building | ready | failed
         self.failed_at = 0.0
+        self.fails = 0                    # builds failed in a row (the wait before the next one doubles)
+        self.requests = 0                 # Overpass requests made (tests, metrics)
         self.thread: threading.Thread | None = None
+        self._partial: tuple[Builder, set[str]] | None = None   # a failed build resumes at the tile it stopped at
         self.path = Path(cache_dir) / f"{self.key()}.bin" if cache_dir else None
         self._load_cache()
 
@@ -443,7 +541,7 @@ class OsmArea:
                 st = f"{s.st_size}:{s.st_mtime_ns}"
             except OSError:
                 pass
-        raw = f"v1|{self.centre[0]:.2f},{self.centre[1]:.2f}|{src}|{self.detail}|{st}"
+        raw = f"v2|{self.centre[0]:.2f},{self.centre[1]:.2f}|{src}|{self.detail}|{st}"
         return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
     @property
@@ -455,18 +553,22 @@ class OsmArea:
             try:
                 self.store = OsmStore(self.path.read_bytes())
                 self.state = "ready"
+                os.utime(self.path)        # in use (old unused files are removed after a build)
             except (OSError, ValueError, KeyError, zlib.error):
                 self.store = None
 
+    def retry_wait(self) -> float:
+        return min(RETRY_MAX_S, RETRY_S * 2 ** max(0, self.fails - 1))
+
     def poll(self, now: float | None = None) -> None:
-        """Called whenever the map is wanted: starts the first build, a refresh after ``map_refresh_days``, or a retry."""
+        """Called whenever the map is wanted (cheap): starts the first build, a refresh after ``map_refresh_days``, or a
+        retry after a failure (15 min, doubling up to 6 h). Zooming and panning never ask the server anything."""
         now = time.time() if now is None else now
         if self.state == "building":
             return
-        if self.store is None:
-            if self.state != "failed" or now - self.failed_at > RETRY_S:
-                self._start()
-        elif not self.file and now - self.store.built > self.refresh_s and now - self.failed_at > RETRY_S:
+        if self.fails and now - self.failed_at <= self.retry_wait():
+            return
+        if self.store is None or (not self.file and now - self.store.built > self.refresh_s):
             self._start()
 
     def _start(self) -> None:
@@ -484,50 +586,108 @@ class OsmArea:
                     tmp = self.path.with_suffix(".tmp")
                     tmp.write_bytes(raw)
                     os.replace(tmp, self.path)
+                    self._prune()
                 except OSError:
                     pass
-            self.store, self.state = store, "ready"
+            self.store, self.state, self.fails, self._partial = store, "ready", 0, None
             log.info("detailed map ready (%d kB)", len(raw) // 1024)
         except Exception as e:      # noqa: BLE001
             self.failed_at = time.time()
+            self.fails += 1
             self.state = "ready" if self.store is not None else "failed"
-            log.warning("detailed map could not be built (%s); %s", type(e).__name__,
-                        "the old extract stays" if self.store is not None else "the vector map is used")
+            log.warning("detailed map could not be built (%s); %s; next try in %d min", type(e).__name__,
+                        "the old extract stays" if self.store is not None else "the vector map is used",
+                        self.retry_wait() // 60)
+
+    def _prune(self) -> None:
+        """Cache files no page has used for two refresh periods (an old area or detail) are removed."""
+        if self.path is None:
+            return
+        limit = time.time() - 2 * self.refresh_s
+        for p in self.path.parent.glob("*.bin"):
+            try:
+                if p != self.path and p.stat().st_mtime < limit:
+                    p.unlink()
+            except OSError:
+                pass
 
     def build(self) -> bytes:
-        b = Builder(self.frame)
         if self.file:
+            b = Builder(self.frame)
             feats, places = parse_osm(Path(self.file).read_bytes())
             b.add_features(feats)
             b.add_places(places)
-        else:
-            for i, (_, q) in enumerate(queries(self.centre, self.detail)):
-                if i:
-                    time.sleep(REQUEST_GAP_S)
-                feats, places = parse_osm(self.fetch(q))
-                b.add_features(feats)
-                b.add_places(places)
+            return b.finish()
+        if self._partial is None:
+            self._partial = (Builder(self.frame), set())
+        b, done = self._partial
+        first = True
+        for tid, sts, tile in plan(self.centre, self.detail):
+            if tid in done:
+                continue
+            first = self._tile(b, done, tid, sts, tile, 0, first)
         return b.finish()
+
+    def _tile(self, b: Builder, done: set[str], tid: str, sts, tile: Box, depth: int, first: bool) -> bool:
+        if tid in done:
+            return first
+        q = _query(sts, tile)
+        if q is None:
+            done.add(tid)
+            return first
+        if not first:
+            _sleep(REQUEST_GAP_S)
+        try:
+            data = self.fetch(q)
+        except _TooBig:
+            if depth >= MAX_SPLIT:
+                raise
+            for i, sub in enumerate(_split(tile, 2)):
+                self._tile(b, done, f"{tid}.{i}", sts, sub, depth + 1, False)
+            done.add(tid)
+            return False
+        feats, places = parse_osm(data, b.ids)
+        del data
+        b.add_features(feats)
+        b.add_places(places)
+        done.add(tid)
+        return False
 
     def fetch(self, query: str) -> bytes:
         import urllib.error
         import urllib.request
         req = urllib.request.Request(self.url, data=urlencode({"data": query}).encode(), method="POST",
-                                     headers={"User-Agent": user_agent(), "Accept": "application/json"})
+                                     headers={"User-Agent": user_agent(), "Accept": "application/json",
+                                              "Accept-Encoding": "gzip"})
         last: Exception | None = None
+        wait = 0.0
         for attempt in range(len(BACKOFF_S) + 1):
             if attempt:
-                time.sleep(BACKOFF_S[attempt - 1])
+                _sleep(max(wait, BACKOFF_S[attempt - 1]))
+            wait = 0.0
             try:
-                with _NET, urllib.request.urlopen(req, timeout=QUERY_TIMEOUT_S + 30) as r:
-                    data = r.read(512 << 20)
-                if b'"remark"' in data[-600:] and b"error" in data[-600:]:
-                    raise OSError("overpass remark")           # a runtime error answered with 200: try again
+                with _NET:
+                    self.requests += 1
+                    with urllib.request.urlopen(req, timeout=QUERY_TIMEOUT_S + 30) as r:
+                        data = r.read(READ_LIMIT)
+                        if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                            data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, READ_LIMIT)
+                tail = data[-1000:]
+                if b'"remark"' in tail:
+                    if any(w in tail for w in (b"timed out", b"out of memory", b"exceeded")):
+                        raise _TooBig()
+                    if b"error" in tail:
+                        raise OSError("overpass remark")       # another runtime error answered with 200: try again
                 return data
             except urllib.error.HTTPError as e:
                 last = e
                 if e.code not in (429, 500, 502, 503, 504):
                     break
+                ra = (e.headers.get("Retry-After") or "").strip() if e.headers else ""
+                if ra.isdigit():
+                    wait = min(RETRY_AFTER_MAX_S, float(ra))
+            except _TooBig:
+                raise
             except Exception as e:      # noqa: BLE001
                 last = e
         raise last or OSError("fetch failed")
@@ -615,6 +775,10 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
     for layer in DRAW_ORDER:
         reach, level, width = LAYERS[layer]
         if range_km > reach * f:
+            ne = NE_BEYOND.get(layer)     # beyond the downloaded area: the bundled line, same brightness
+            if ne:
+                for pts in world().lines(ne, proj, range_km):
+                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(level))
             continue
         fill = lv(level)
         w = width if layer != "runway" or range_km > 30 else 3
@@ -665,6 +829,8 @@ def _place_labels(d, store: OsmStore, font, box, oe: float, on: float, cx: int, 
     cand.sort(key=lambda p: PLACE_RANK[p[0]])
     taken: list[tuple[float, float, float, float]] = []
     for kind, name, e, n in cand[:400]:
+        if len(taken) >= MAX_LABELS:
+            break
         x, y = cx + (e - oe) * s, cy - (n - on) * s
         if (x - cx) ** 2 + (y - cy) ** 2 > (R - 6) ** 2:
             continue

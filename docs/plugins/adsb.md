@@ -373,7 +373,7 @@ frame, so frame time and bandwidth do not change.
 | `map_brightness` | `0.7` | 0 to 1: scales the map's levels |
 | `map_tiles` | OpenStreetMap | `tiles` only: an XYZ URL with `{z}`, `{x}` and `{y}`, e.g. a self-hosted tile server. Put a key-protected URL in the page only if you accept it in the configuration (it is not a secret store) |
 | `map_detail` | `normal` | `detailed` only: `low` (half the ranges at which each layer appears), `normal`, `high` (1.5 times; larger area downloaded, a bigger cache) |
-| `map_labels` | `true` | `detailed` only: place names (cities and towns at any range, villages and suburbs within about 40 km) |
+| `map_labels` | `true` | `detailed` only: place names (cities to 400 km, towns to 120 km, villages and suburbs to 40 km) |
 | `map_refresh_days` | `30` | `detailed` only: the extract is downloaded again in the background after this many days (the old one is drawn meanwhile) |
 | `overpass_url` | public Overpass instance | `detailed` only: another Overpass API endpoint, e.g. your own |
 | `map_file` | | `detailed` only: a file you made instead of the download: Overpass JSON or plain `.osm` XML (see below) |
@@ -397,33 +397,54 @@ does not. Use a self-hosted tile server if that matters. The public OpenStreetMa
 needs a few dozen tiles per range, then none until the cache expires.
 
 **`detailed`** is the vector map with the detail of OpenStreetMap. The first time (and every `map_refresh_days`) the
-server asks an Overpass server for the area around the receiver in seven small queries (road classes, rail, water, built-up areas
-and places, aeroways), one at a time with a pause between them, with the User-Agent
-`ttywall/<version> (+https://github.com/mzac/ttywall)`, a timeout and retries with back-off. It does this in a
-background thread; until the extract is built the scope shows the `vector` map, and it stays on `vector` if the
-download fails (one warning in the log, a new try after 15 minutes). The result is cut to what the scope can show, simplified
-at three levels of detail and kept as one compact file in `<data dir>/cache/osm/<hash>.bin` (not in the database, so never in a
-backup or export; about 100 bytes per street, so 5 to 15 MB for a big city, below 30 MB for the whole 400 km area; delete
-it to force a download). The scope picks the level of detail from its range and draws only the layers that make sense at
-that range (radius around the receiver, times the `map_detail` factor): motorways, trunk and primary roads, the
-coastline, and city and town names to 400 km; rivers and lakes to 250 km; railways to 150 km; secondary and tertiary roads to
-120 km; built-up areas (faint fill), runways, taxiways and aprons to 60 km; village and suburb names to 40 km;
-residential streets to 25 km. Rail is dashed, motorways are two pixels wide, names are dim and drawn under the flight labels.
-The map is part of the static layer, so frame cost and bandwidth do not change (rebuilding the static layer at 1920x1080 takes
-about 10 to 30 ms). Names are shown in ASCII (the bundled font has no more). The lower left corner shows
+server downloads the area around the receiver from an Overpass server. OpenStreetMap is dense (the motorways, trunk and
+primary roads of a 50 x 50 km box around a large city are about 30 MB of Overpass JSON), so each layer is asked for only as
+far as it is drawn, and the larger areas in tiles: about 50 bounded queries (each with a server timeout and a size limit),
+one at a time with a pause between them, gzip-compressed, with the User-Agent `ttywall/<version> (+https://github.com/mzac/ttywall)`.
+A busy server (429, 502, 503, 504) is tried again after 30 s, 90 s and 240 s (or the `Retry-After` it sends); a tile it
+cannot answer in time is asked again in four parts. All of this runs in a background thread; until the extract is built
+the scope shows the `vector` map, and it stays on `vector` if the download fails (one warning in the log, without any
+position; the next try waits 15 minutes, doubling per failure up to 6 hours, and goes on from the tile it stopped at).
+Zooming and panning never ask the server anything.
+
+The result is simplified at three levels of detail and kept as one compact file in `<data dir>/cache/osm/<hash>.bin` (not in
+the database, so never in a backup or export; delete it to force a download; files no page has used for two refresh
+periods are removed). It takes about 6 bytes per point: 1 MB for the main roads of 50 x 50 km plus the streets of 500 km² of a
+dense city; for a whole area around a big city we estimate 10 to 15 MB, well below 30 MB.
+
+The scope picks the level of detail from its range and draws a layer only up to its reach (the radius it is downloaded to
+as well, times the `map_detail` factor; past it, coast, lakes and rivers come from the bundled `vector` data):
+
+| Layer | Reach | Look |
+| --- | --- | --- |
+| motorways | 400 km | brightest roads, 2 px |
+| trunk roads, city names | 250 / 400 km | bright |
+| primary roads, railways (dashed), rivers, coastline | 150 km | medium |
+| secondary and tertiary roads | 80 km | dim |
+| lakes, reservoirs, canals; runways (2 px), taxiways, aprons | 60 km | lakes bright, runways brightest |
+| built-up areas (faint fill), village and suburb names | 40 km | very dim |
+| residential and unclassified streets | 20 km | dim |
+| town names | 120 km | dim |
+
+Place names are dim, avoid each other (at most 60, larger places first) and are drawn under the flight labels. The map is
+part of the static layer, so frame cost and bandwidth do not change (rebuilding the static layer at 1920x1080 with real city
+density takes about 10 to 90 ms). Names are shown in ASCII (the bundled font has no more). The lower left corner shows
 `© OpenStreetMap contributors` (the data is ODbL).
 
 *Using a file:* set `map_file` to a path and nothing is downloaded. Make the file with Overpass turbo (Export > raw OSM data,
 `out geom;` JSON) or, from a `.osm.pbf` extract, with osmium:
-`osmium extract -b W,S,E,N region.osm.pbf -o area.osm` (plain XML; a `.pbf` itself is not read). Only highways, railways,
-rivers, canals, water, coastline, residential land use, runways, taxiways, aprons, helipads and `place` nodes are used.
-The file is read again when it changes.
+`osmium extract -b W,S,E,N region.osm.pbf -o area.osm` (plain XML; a `.pbf` itself is not read; filter it first with
+`osmium tags-filter` to keep it small, the whole file is read into memory). Only highways, railways, rivers, canals, water,
+coastline, residential land use, runways, taxiways, aprons, helipads and `place` nodes are used. The file is read again when it
+changes.
 
-**Privacy of `detailed`:** the area queries tell the Overpass server a bounding box around the receiver (centre
+**Privacy of `detailed`:** the area queries tell the Overpass server bounding boxes around the receiver (centre
 rounded to 0.05 degrees, about 5 km, radius up to 400 km) and your IP address, like tiles tell a tile server the tile
 numbers; use `overpass_url` with your own server or `map_file` to avoid that. The cache file holds metres relative to
-that rounded centre, no coordinates, and the position is never logged. Please respect the Overpass usage policy: the
-refresh period is a month on purpose, and one scope makes one set of seven queries per refresh.
+that rounded centre, no coordinates, and the position is never logged. The public Overpass instance is shared and often
+busy, and asks heavy automated users to run their own: the refresh period is a month on purpose, and a download is one set of
+queries per area (all pages and displays share it). If it keeps failing, use `overpass_url` with another instance or
+`map_file`.
 
 The map needs the receiver's position: the `location` secret, or the decoder's `receiver.json`, or the Flightradar24
 box's GPS. A decoder that reports only distances and bearings and has no `receiver.json` gives no position, so no map.
