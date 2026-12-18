@@ -380,3 +380,21 @@ def test_radar_decay_image_matches_the_reference_lut() -> None:
     for a16 in (0, 1, 777, 32768, 65535):
         lut = list(bytes(reversed(sc.D[:a16 + 1])) + bytes(reversed(sc.D[a16 + 1:])))
         assert sc._decay_image(a16).tobytes() == sc.theta.point(lut, "L").tobytes()
+
+
+def test_radar_hits_cache_agrees_with_a_fresh_solve() -> None:
+    from ttywall.render.gfx.radar import NHITS
+    sc = scene(n=6)
+    P = sc.period
+    for tr in sc.tracks:
+        for i in range(60):
+            t = T + i * 0.7
+            m0, hits = sc._hits(tr, t, P)
+            fresh = type(tr)(tr.ac, tr.t_fix, tr.key)
+            m0f, hf = sc._hits(fresh, t, P)
+            assert m0 == m0f and len(hits) == NHITS
+            for a, b in zip(hits, hf):
+                assert all(abs(x - y) < 1e-3 for x, y in zip(a, b))
+        assert len(tr.hit_cache[1]) <= NHITS + 1
+        tr2 = type(tr)(tr.ac, tr.t_fix, tr.key)
+        assert tr2.hit_cache is None                      # a new fix starts empty

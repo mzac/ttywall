@@ -143,12 +143,14 @@ def _clip_circle(ax: float, ay: float, bx: float, by: float, cx: float, cy: floa
 
 class Track:
     """One aircraft as of its latest fix; positions at other times are dead-reckoned from it."""
-    __slots__ = ("ac", "t_fix", "key", "slot", "trail")
+    __slots__ = ("ac", "t_fix", "key", "slot", "trail", "hit_cache")
 
     def __init__(self, ac: Aircraft, t_fix: float, key: str, slot: tuple[int, int, int] | None = None,
                  trail: list[tuple[float, float]] | None = None) -> None:
         self.ac, self.t_fix, self.key, self.slot = ac, t_fix, key, slot
         self.trail = trail or []  # the source's past positions (east, north km), oldest first
+        # beam crossings already solved: (view_de, view_dn, period) and {m: (tau, e, n)} (a new fix is a new Track)
+        self.hit_cache: tuple[tuple[float, float, float], dict[int, tuple[float, float, float]]] | None = None
 
     def pos(self, tau: float) -> tuple[float, float]:
         a = self.ac
@@ -654,11 +656,21 @@ class RadarScene:
         m0 = math.floor(t / P - brg(t))
         if cross(m0) > t:
             m0 -= 1
+        vk = (self.view_de, self.view_dn, P)
+        hc = tr.hit_cache
+        if hc is None or hc[0] != vk:
+            hc = tr.hit_cache = (vk, {})
+        solved = hc[1]
+        for m in [m for m in solved if m <= m0 - NHITS]:       # crossings older than the window
+            del solved[m]
         out = []
         for m in range(m0, m0 - NHITS, -1):
-            tau = cross(m)
-            e, n = tr.pos(tau)
-            out.append((tau, e, n))
+            hit = solved.get(m)
+            if hit is None:
+                tau = cross(m)
+                e, n = tr.pos(tau)
+                hit = solved[m] = (tau, e, n)
+            out.append(hit)
         return m0, out
 
     def _layout(self, t: float, shown: list) -> None:
