@@ -297,6 +297,19 @@ async def test_display_layout_settings_and_commands(wenv):
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "theme", "theme": None})
     assert st == 200 and "theme" not in e.store.display_state(row.id)
     assert (await call(e, "post", f"displays/{row.id}/command", {"command": "dashboard", "dashboard": "nope"}))[0] == 422
+    # a page the display would ignore (not in its dashboard) is refused instead of answered ok
+    from types import SimpleNamespace
+    e.ctx.registry.add(row.id)  # connected
+    real_connected = e.ctx.hub.connected
+    e.ctx.hub.connected = lambda d: True
+    e.ctx.registry.pages_for = lambda d: ["main"]
+    e.ctx.registry.dashboard_for = lambda d: SimpleNamespace(id="day")
+    st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "page", "page": "net"})
+    assert st == 409 and 'dashboard "day"' in str(d)
+    assert (await call(e, "post", f"displays/{row.id}/command", {"command": "page", "page": "main"}))[0] == 200
+    del e.ctx.registry.pages_for, e.ctx.registry.dashboard_for
+    del e.ctx.registry.v[row.id]
+    e.ctx.hub.connected = real_connected
     assert (await call(e, "post", f"displays/{row.id}/command", {"command": "dashboard", "dashboard": 5}))[0] == 400
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "schedules", "on": False})
     assert st == 200 and e.store.display_state(row.id)["schedules"] is False

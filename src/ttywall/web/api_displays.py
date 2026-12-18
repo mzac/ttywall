@@ -257,6 +257,15 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
     elif cmd == "page":
         if not isinstance(body.get("page"), str):
             raise ApiError(400, "bad_request", 'send {"command": "page", "page": "<name>"}')
+        reg = getattr(ctx, "registry", None)
+        if reg is not None and hasattr(reg, "pages_for"):
+            allowed = reg.pages_for(row.id)
+            if body["page"] not in allowed:  # the display would ignore it: say so instead of answering ok
+                eff = reg.dashboard_for(row.id) if hasattr(reg, "dashboard_for") else None
+                where = f'dashboard "{eff.id}"' if eff is not None else "its pages"
+                raise ApiError(409, "page_not_available",
+                               f'page "{body["page"]}" is not in {where} of display {row.id}: '
+                               f'add it there or switch the dashboard first')
         c.set_page(row.id, body["page"])
     elif cmd == "next_page":
         c.next_page(row.id)
