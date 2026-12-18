@@ -18,7 +18,7 @@
   <a href="charts/ttywall"><img src="https://img.shields.io/badge/helm-chart-0F1689?logo=helm&logoColor=white" alt="Helm chart"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-app%20%C2%B7%20MQTT-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant app and MQTT">
   <img src="https://img.shields.io/badge/client-Raspberry%20Pi%20%C2%B7%20any%20Linux%20console-C51A4A?logo=raspberrypi&logoColor=white" alt="Client: Raspberry Pi or any Linux console">
-  <img src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
+  <img src="https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white" alt="Python 3.13+">
 </p>
 
 <p align="center">
@@ -205,7 +205,7 @@ One Raspberry Pi 4 can also run the server and the display together; measured lo
 
 ### From source, for development
 
-You need Python 3.13.
+You need Python 3.13 or newer (the image and CI use 3.15).
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio

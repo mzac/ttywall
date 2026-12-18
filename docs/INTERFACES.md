@@ -1,7 +1,7 @@
 # ttywall internal interfaces
 
 Contracts between modules written independently. Code against these; use fakes
-in tests. Python 3.13, asyncio, type hints everywhere. The authoritative design
+in tests. Python 3.13+ (the image runs 3.15), asyncio, type hints everywhere. The authoritative design
 is `docs/architecture.md`; this file only pins signatures and behaviour.
 
 Already implemented (read the source, do not change signatures without telling

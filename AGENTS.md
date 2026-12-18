@@ -4,7 +4,7 @@ Instructions for AI coding agents (and people) working in this repository. Tool-
 same rule set plus what is specific to Claude Code; the "Public-repo rules" block below is identical in both
 files and `tests/test_docs_rules.py` fails when they differ. Change one, change the other.
 
-ttywall is a Python 3.13 asyncio text-mode status wall for a home lab: one server process collects from sources
+ttywall is a Python 3.13+ asyncio text-mode status wall for a home lab: one server process collects from sources
 (plugins), renders full-screen text dashboards and sends them to display devices. The design is
 `docs/architecture.md` (read section 0 first; decisions marked "O" are the owner's and are not reopened).
 
