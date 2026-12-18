@@ -81,8 +81,9 @@
     }, err);
   }
   function summary(t) {
-    if (t.kind === 'timer') return String(t.duration);
-    if (t.kind === 'countdown') return (t.target || '') + (t.repeat && t.repeat !== 'none' ? ' (' + t.repeat + ')' : '');
+    var kind = t.kind || 'timer';  // kind is optional in the options: a timer
+    if (kind === 'timer') return String(t.duration);
+    if (kind === 'countdown') return (t.target || '') + (t.repeat && t.repeat !== 'none' ? ' (' + t.repeat + ')' : '');
     return 'counts up';
   }
   function items(t) { var o = []; if (t.finish_item && t.finish_item !== 'off') o.push('finished: ' + t.finish_item); if (t.last_minutes) o.push('last ' + t.last_minutes + ' min'); return o.join(', '); }
@@ -96,6 +97,7 @@
     var src = current && sources[current];
     $('def-new').disabled = !src || src.locked || data.readonly;
     if (!src) { tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no timer source yet' })])); return; }
+    $('tz').textContent = visible((src.config || {}).timezone || data.timezone);
     var list = timersOf(src);
     if (!list.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no timers defined' })]));
     list.forEach(function (t, i) {
@@ -134,7 +136,7 @@
     if ($('d-finish').value !== 'off') { t.finish_item = $('d-finish').value; t.finish_hold = Number($('d-hold').value); }
     if (Number($('d-last').value) > 0) { t.last_minutes = Number($('d-last').value); t.last_severity = $('d-last-sev').value; }
     if (editing == null) { if (list.some(function (x) { return x.id === t.id; })) return err(new Error('there is a timer with this id already')); list.push(t); }
-    else list[editing] = t;
+    else { if (list[editing].timezone) t.timezone = list[editing].timezone; list[editing] = t; }  // a zone set in YAML stays
     save(src, list).then(function (ok) { if (ok) $('def-edit').hidden = true; });
   });
   $('src-new').addEventListener('click', function () {

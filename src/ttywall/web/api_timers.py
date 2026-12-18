@@ -70,7 +70,8 @@ async def timer_action(request: web.Request) -> web.Response:
     body = await read_json(request) if request.can_read_body else {}
     value = body.get("label") if action == "label" else body.get("seconds")
     if action == "start" and value is None and body.get("minutes") is not None:
-        value = float(body["minutes"]) * 60 if isinstance(body["minutes"], (int, float)) else "x"
+        m = body["minutes"]
+        value = float(m) * 60 if isinstance(m, (int, float)) and not isinstance(m, bool) else "x"
     try:
         with command_source(f"web ({p.actor})"):
             row = ctx.controller.timer_command(key, action, value)
@@ -88,12 +89,12 @@ async def timer_quick(request: web.Request) -> web.Response:
     secs = body.get("seconds")
     if secs is None and isinstance(body.get("minutes"), (int, float)) and not isinstance(body["minutes"], bool):
         secs = body["minutes"] * 60
-    label = body.get("label", "Timer")
-    if secs is None or not isinstance(label, str):
+    label, source = body.get("label", "Timer"), body.get("source")
+    if secs is None or not isinstance(label, str) or not (source is None or isinstance(source, str)):
         raise ApiError(400, "bad_request", 'send {"label": "...", "minutes": 5} (or "seconds")')
     try:
         with command_source(f"web ({p.actor})"):
-            row = ctx.controller.quick_timer(label, secs, source=body.get("source"))
+            row = ctx.controller.quick_timer(label, secs, source=source)
     except T.TimerError as e:
         raise _error(e) from None
     ctx.settings.audit(p.actor, "timer_quick", row["key"], ctx.auth.client_ip(request))

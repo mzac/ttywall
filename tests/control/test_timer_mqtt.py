@@ -148,3 +148,16 @@ async def test_finished_event_is_published(world):
     sent.clear()
     await b._publish_state(C())
     assert not [1 for t, *_ in sent if t.endswith("event")]                           # once
+
+
+def test_quick_timer_entities_with_an_empty_timer_source():
+    """Quick timers need a timer source, not a defined timer: an empty source still gets them; no source, none."""
+    base = {"pages": {"main": {"boxes": []}}, "mqtt": {"host": "192.0.2.10", "instance": "ttywall"}}
+    empty = build_config({**base, "plugins": [{"id": "tm", "type": "timer"}]})
+    e = uids(empty)
+    assert {"ttywall_quick_label", "ttywall_quick_minutes", "ttywall_quick_start"} <= set(e)
+    assert not any(k.startswith("ttywall_timer_") for k in e)
+    assert not any("quick" in k for k in uids(build_config(base)))
+    eng = T.TimerEngine(FakeClock())
+    topics = {t for t, _, _ in timer_messages(empty, eng, {}, ("Timer", 5.0))}
+    assert topics == {"ttywall/quick_label/state", "ttywall/quick_minutes/state"}

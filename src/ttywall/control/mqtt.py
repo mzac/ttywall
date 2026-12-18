@@ -162,6 +162,11 @@ def timer_defs(config: Config) -> list[Any]:
     return out
 
 
+def has_timer_source(config: Config) -> bool:
+    """A ``timer`` source exists, so quick timers can be started (they need one even with no timers defined)."""
+    return any(p.type == "timer" for p in config.plugins)
+
+
 def timer_minutes_default(d: Any) -> float:
     return float(min(1440, max(1, round(d.duration / 60)))) if getattr(d, "duration", 0) else 5.0
 
@@ -276,7 +281,7 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
     add("switch", sdev, server_device, "flashing", "Flashing", sa, command_topic=n.entity_set("flashing"),
         state_topic=n.entity_state("flashing"), payload_on="ON", payload_off="OFF", icon="mdi:flash-alert")
 
-    if timer_defs(config):   # the quick timer: label + minutes + button on the server device
+    if has_timer_source(config):   # the quick timer: label + minutes + button on the server device
         add("text", sdev, server_device, "quick_label", "Quick timer label", sa,
             command_topic=n.entity_set("quick_label"), state_topic=n.entity_state("quick_label"), max=60,
             icon="mdi:label-outline")
@@ -425,7 +430,7 @@ def timer_messages(config: Config, engine: Any, minutes: Mapping[str, float], qu
     out: list[Message] = []
     now = engine.clock()
     defs = timer_defs(config)
-    if defs:
+    if has_timer_source(config):
         out.append((n.entity_state("quick_label"), quick[0], True))
         out.append((n.entity_state("quick_minutes"), f"{quick[1]:g}", True))
     for d in defs:
@@ -728,7 +733,7 @@ class MqttBridge:
         self.quick_label, self.quick_minutes = "Timer", QUICK_MINUTES_DEFAULT
         self._timer_events: list[Any] = []
         if self.timers is not None:
-            self.timers.add_listener(self._timer_events.append)
+            self.timers.add_listener(self._timer_event)
         self._client: aiomqtt.Client | None = None
         self.connected = False  # shown by the web interface (Settings > MQTT)
         self.last_error: str | None = None  # why the last connection attempt failed (shown on Settings > MQTT)
@@ -897,6 +902,10 @@ class MqttBridge:
             self.mute_minutes = v
         elif cmd.name == "flashing":
             c.set_flashing(v)
+
+    def _timer_event(self, e: Any) -> None:
+        # kept until the next publish; while the broker is away only the last few wait (an event is a moment)
+        self._timer_events = (self._timer_events + [e])[-20:]
 
     def _default_minutes(self, key: str) -> float:
         d = next((x for x in timer_defs(self.config) if x.key == key), None)
