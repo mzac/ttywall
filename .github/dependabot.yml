@@ -1,0 +1,22 @@
+# Weekly update pull requests: the pinned GitHub Actions (by commit SHA), the Python dependencies and the Docker base
+# images (python:3.13-slim by digest, talosctl). Each ecosystem's updates come grouped in one pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+    commit-message: {prefix: "Actions"}
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      python: {patterns: ["*"]}
+    commit-message: {prefix: "Python"}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      images: {patterns: ["*"]}
+    commit-message: {prefix: "Image"}
