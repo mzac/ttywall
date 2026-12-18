@@ -1,0 +1,26 @@
+ TTYWALL  page 1/3 P1       C0 W1 U0 A0 
+ Maintenance: Change window 22… +1 more 
+┌─ PROBLEMS ────────────────── 1 open ─┐
+│SEV   SOURCE  OBJECT            AGE   │
+│WARN  nas     volume1 degraded   0s   │
+│                                      │
+└──────────────────────────────────────┘
+ display d1 (40x8)      ←→ page  ? help 
+--- style
+aaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbb
+cddddddddddddddddddddddddddddddddddddddc
+eeffffffffffeeeeeeeeeeeeeeeeeeffffffffee
+eggggbbggggggbbggggggggggggggggbbgggbbbe
+effffbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbe
+ebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbe
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+bbbbbbbbbbbbbbbbbbbbbbbbhhbbbbbhhhbbbbbb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,1,0
+d = 15,1,1
+e = 11,0,0
+f = 11,0,1
+g = 8,0,1
+h = 15,0,1

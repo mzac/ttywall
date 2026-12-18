@@ -598,7 +598,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
-| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/messages`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
 **Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
@@ -1176,3 +1176,38 @@ box border follows the problems of the items read (`facts` have none) and `core/
 - `ntp` source (`plugins/ntp.py`, `plugins/_sntp.py`; docs/plugins/ntp.md): facts `targets` (rows), `lock` (`locked|free-run|unknown`),
   `offset_ms`, `stratum`, `refid`, `best`, `max_offset_ms`, `synced`, `reachable`, `total`, `summary`; items `target/<name>` and
   `clock/ttywall`. The clock's lamps read `lock` (`{label: NTP LOCK, source: <ntp id>, fact: lock, on: locked}`).
+
+## 20. Message board (issue #130; user documentation in `docs/messages.md`)
+
+- **`core/messages.py`**: `Message` (frozen: `id`, `text`, `title`, `severity` info|warn|crit, `created`, `expires`, `target`
+  `all|display:<id>|dashboard:<id>`, `flash`, `by`, `origin` web|api|mqtt; `matches(display, dashboard)`, `flashing(now)`,
+  `public()` for the API), `MessageBoard` (`post`, `delete`, `clear`, `active(now)` newest first, `prune`, `to_doc`/`load`;
+  `on_change` saves and wakes the render loop), `MessageRefused(code, message, status)` (422 `invalid`, 409 `board_full`,
+  429 `rate_limited`), `banner_for(messages, now, flash_ok)` -> the hashable tuple `(severity, title, text, flash, more, id)` or `()`.
+  Limits: text 300, title 40, default ttl 1 h, max 30 d, 100 on the board, 20 posts per minute per `origin:by`, a message stops
+  flashing after 300 s. `Store.messages` is the board; `Store.save()` writes it as `messages` in the runtime state, `_load` reads it
+  (a broken entry is skipped). Posting is not a configuration write (no `managed_by_file`, works read-only).
+- **Controller**: `post_message(text, *, by, origin, config, audit, **fields)`, `delete_message(id)`, `clear_messages()`; the
+  controller's `audit` hook (set by `app.py`) audits what comes in without the web (`message_post`, `message_delete`,
+  `message_clear`); the web/API handlers audit themselves with the client address.
+- **API** (`web/api_messages.py`): `GET /messages` (read), `POST /messages`, `DELETE /messages/{id}`, `DELETE /messages`
+  (control). Unknown body fields are 422. Page `/messages` (nav entry for read; the form for control).
+- **MQTT** (`control/mqtt.py`): `text` entities `message` on the server device and every display (`<instance>/message/set`,
+  `<instance>/display/<id>/message/set`, state topics `.../message/state` = newest matching text), button `clear_messages`,
+  sensor `messages`, `messages` in the state JSON. Command payload: plain text or a JSON object with `text` and optionally
+  `title`, `severity`, `ttl`, `until`, `target`, `flash` (other keys: refused). A display topic forces its own display as target.
+- **Display**: `displays.<id>.messages` = `banner` (default) | `widget-only` | `off` (also in the assignment API/form).
+  `ViewerRegistry._messages(v, now, no_flash)` returns `(messages, banner)` for a viewer: targets by display and the
+  display's effective dashboard, per-viewer `msg_dismissed` (ids, memory only), `Viewer.msg_banner` (the tuple shown now).
+  `HeaderInfo.banner` and `.messages` carry them into `render_page`, which draws the banner (`render/messages.py`
+  `banner_height`, `draw_banner`; 1 to 3 rows, never when the area has fewer than 5 rows or the screen fewer than 20 columns)
+  and shrinks the page area; the `messages` box is drawn by `_draw_messages_box` (options: `limit` 1-50). Graphics scenes get
+  `set_banner(tuple)` (radar and camera scenes draw a bar across the top, two flash phases); the layer scene's text carries
+  it. Flash: banner flash is on only when the message flashes, flashing is enabled, the store is not muted and the display
+  does not have flash off; two phases of the page's phase.
+- **Keys**: `x` is built in (`msg_dismiss`, PAGE context, navigate mode) and Esc resolves to it while a banner is shown
+  (`resolve(..., banner=True)` is tried before everything else); a keyboard page change (`Keyboard._go`) dismisses all of
+  the display's messages. `x` is no longer free for custom keys (validated through `key_error`).
+- Tests: `tests/core/test_messages.py`, `tests/web/test_messages_api.py`, `tests/control/test_messages_mqtt.py`,
+  `tests/transport/test_messages_display.py` (goldens `tests/golden/keys/banner_*`, `widget_*`),
+  `tests/render/gfx/test_banner.py`, `tests/e2e/test_web_messages.py`.

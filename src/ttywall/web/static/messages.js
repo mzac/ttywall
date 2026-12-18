@@ -38,7 +38,7 @@
     tb.textContent = '';
     if (!list.length) {
       var tr = document.createElement('tr'), td = document.createElement('td');
-      td.colSpan = 7; td.className = 'empty'; td.textContent = 'no messages'; tr.appendChild(td); tb.appendChild(tr);
+      td.colSpan = 7; td.className = 'empty'; td.textContent = 'no messages'; tr.className = 'none'; tr.appendChild(td); tb.appendChild(tr);
     }
     list.forEach(function (m) {
       var tr = document.createElement('tr');
@@ -50,7 +50,7 @@
       c(when(m.created), 'Posted');
       c('in ' + left(m.expires, now), 'Ends');
       c(m.by || m.origin, 'By');
-      var td = document.createElement('td');
+      var td = document.createElement('td'); td.className = 'acts-cell';
       if (data.can_post) {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'cfg'; b.textContent = 'Delete';
         b.addEventListener('click', function () { api('DELETE', 'messages/' + encodeURIComponent(m.id)).then(load, err); });

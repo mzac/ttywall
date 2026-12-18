@@ -302,6 +302,11 @@ over a hold. While the keyboard is in use a new critical problem does not pull t
 signal still show it. The MQTT entity "Keyboard active" is on from a key until idle. Acknowledge, mute, screen and
 dashboard actions are audited as `display <name> keyboard`; navigation is not.
 
+**Messages** (#130, docs/messages.md): while a message banner is on screen, `x` or Esc puts it away on this display (the next
+one shows) and a page change by key puts all of them away; nothing is deleted and the rotation does not dismiss. `x` is a
+built-in key, so it cannot be a custom key. Navigate mode is enough. The client needs nothing new: the banner is text on a
+text page and part of the picture on a radar or camera page.
+
 **Custom keys** (#155): an administrator can bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or
 identify, in the dashboard editor or in the display's Keyboard settings; `keys: {k: kubernetes, h: {dashboard: home}}` in
 the bootstrap file (`dashboards.<id>.keys`, `displays.<id>.keyboard.keys`, the display wins per key). Built-in keys

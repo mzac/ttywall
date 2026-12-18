@@ -110,7 +110,7 @@ def test_custom_keys_in_the_browser(server, size):
             _key_row(pg, "dash-keys", 0, "k", "page", "second")
             assert pg.inner_text("#dash-keys .kerr") == ""
             pg.click("#dash-keys-add")
-            _key_row(pg, "dash-keys", 1, "x", "screen", "toggle")
+            _key_row(pg, "dash-keys", 1, "j", "screen", "toggle")
             pg.click("#dash-keys-add")
             _key_row(pg, "dash-keys", 2, "F1", "identify")  # F1 = f1: built in
             assert "f1 is built in (help)" in pg.inner_text("#dash-keys tbody tr >> nth=2")
@@ -129,7 +129,7 @@ def test_custom_keys_in_the_browser(server, size):
             # reopen: the keys are there
             pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
             pg.wait_for_selector("#dash-keys tbody tr >> nth=2")
-            assert pg.locator("#dash-keys input.key").evaluate_all("els => els.map(e => e.value)") == ["f6", "k", "x"]
+            assert pg.locator("#dash-keys input.key").evaluate_all("els => els.map(e => e.value)") == ["f6", "j", "k"]
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             pg.click("#dash-cancel")
 
