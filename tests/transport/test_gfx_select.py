@@ -24,6 +24,7 @@ def _rig(clock, n=12):
     _publish(r, facts(n))
     r.reg.render_pass()
     _scene(r).render(clock())
+    _press(r, clock, "enter")                     # radar control: the keys below act on the radar
     return r
 
 

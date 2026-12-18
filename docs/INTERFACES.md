@@ -922,10 +922,14 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   bright + bold, label `C_GREY`; `GlyphSet.arrows` (xterm and linux-blocks) turns the key texts `</>` and `^v` into
   `← →` and `↑ ↓` (`widgets.hint_key_text`), the stock linux console keeps ASCII.
 - **Graphics radar keys**: the names `+ - = < >` joined the closed set (`CHARS`; client `KEY_NAMES`); `<` `>` are
-  `page_prev`/`page_next` in the `page` context everywhere. Context `gfx` (`core.keyboard.GFX`, tried first by
-  `resolve(key, "page", graphics=True)` while the viewer has a graphics pump): `+`/`=` `zoom_in`, `-` `zoom_out`, `0`
+  `page_prev`/`page_next` in the `page` context everywhere. Two contexts, tried first by
+  `resolve(key, "page", graphics=True, control=...)` while the viewer has a graphics pump: `gfx_out` (`core.keyboard.GFX_OUT`,
+  outside radar control) has only `+`/`=` `zoom_in`, `-` `zoom_out`, `0` `gfx_centre`, `s` `sweep` and Enter `gfx_control`,
+  so Left/Right and the other page keys act as on every page; `gfx` (`GFX`, in control: `GfxView.control`, set by Enter,
+  cleared by Esc after the follow and the selection, by `GFX_VIEW_IDLE`, and by page or dashboard change since
+  `is_default()` includes it) adds the rest: `+`/`=` `zoom_in`, `-` `zoom_out`, `0`
   `gfx_centre`, `s` `sweep`, Left/Right/Shift+arrows (`sleft` `sright` `sup` `sdown`) and PgUp/PgDn `pan_*` (so the arrows do not
-  change page on a picture; digits `1`-`9` still do); Up/Down `gfx_sel_up`/`gfx_sel_down`, Enter `gfx_follow`, Esc `gfx_clear`.
+  change page in control; digits `1`-`9` still do); Up/Down `gfx_sel_up`/`gfx_sel_down`, Enter `gfx_follow`, Esc `gfx_clear`.
   The names `sleft sright sup sdown` joined the closed set (`SPECIAL`, client `KEY_SEQUENCES`: `ESC [ 1 ; 2 A..D`, rxvt
   `ESC [ a..d`; docs/wire.md 4.2); the Linux console sends plain arrows for Shift+arrows, so there PgUp/PgDn are the
   vertical pan.
@@ -947,7 +951,8 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   current range (limit 1500 km). `_gfx_feed` passes `scene.set_view(range_km, de, dn, sweep)`, `scene.set_help(rows)`
   and the hints on every pass (all optional scene methods). The help overlay is the one overlay a picture may keep:
   `RadarScene._paste_help` draws `keyboard.gfx_key_help(mode)` as a framed box over the scope.
-- **Key bar on graphics pages**: `keyboard.hints_for(..., graphics=True)` = `^v select`, `+/- zoom`, `</> pan`, `0 centre`, `s sweep`,
+- **Key bar on graphics pages**: outside control (`control=False`) `Enter radar control`, `< > page`, `+/- zoom`, `Space pause`,
+  `? help`; in control (the footer's hold text is then `RADAR CONTROL`): `keyboard.hints_for(..., graphics=True, control=True)` = `^v select`, `+/- zoom`, `</> pan`, `0 centre`, `s sweep`,
   `< > page`, (`m mute` in operate), `Space pause`, `? help`; with a flight selected (`flight=True`) it starts `^v select`,
   `Enter follow`, `Esc clear` and the footer's third value is `FOLLOW <callsign>` while following; `KeyboardSession.footer(v, now, graphics=True)` gives
   `(hints, message, hold)` by the same `hints` setting and idle rule as the text footer. The scene option `keybar`

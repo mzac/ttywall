@@ -84,12 +84,13 @@ class GfxView:
     at: float = 0.0  # time of the last key that changed it
     sel: str = ""  # the selected flight's hex (survives a re-sorted list)
     sel_cs: str = ""  # its callsign as last seen, for the "lost" note
+    control: bool = False  # radar control (Enter): the arrows select and pan; off, they change the page
     follow: bool = False  # the view's centre is the selected flight (the scene moves it)
     pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
 
     def is_default(self) -> bool:
         return (self.range_km is None and not self.de and not self.dn and self.sweep is None and not self.sel
-                and not self.follow)
+                and not self.follow and not self.control)
 
 
 @dataclass
@@ -305,6 +306,7 @@ class Keyboard:
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
         gfx = getattr(v, "gfx_pump", None) is not None
+        ctl = gfx and self.gfx_view(v, now).control
         if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
             ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
@@ -312,7 +314,7 @@ class Keyboard:
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx, graphics=gfx)
+            action = K.resolve(name, ctx, graphics=gfx, control=ctl)
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if ctx == K.PAGE and action in K.TEXT_ONLY and gfx:
@@ -444,6 +446,9 @@ class Keyboard:
     def _do_gfx_sel_down(self, v, ks, now, a) -> None:
         self._sel_move(v, ks, now, 1)
 
+    def _do_gfx_control(self, v, ks, now, a) -> None:
+        self._gfx_touch(v, ks, now).control = True
+
     def _do_gfx_follow(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
         if not g.sel:
@@ -466,7 +471,7 @@ class Keyboard:
             self._end_follow(v, g, restore=True)
             g.sel, g.sel_cs = "", ""
         else:
-            self._do_close(v, ks, now, a)
+            g.control = False  # one level per press: follow, selection, control
 
     def _do_sweep(self, v, ks, now, a) -> None:
         pump = getattr(v, "gfx_pump", None)
@@ -492,7 +497,7 @@ class Keyboard:
             elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
                 self._say(ks, f"lost {g.sel_cs or g.sel}", now)
                 ks.message_until = now + LOST_NOTE_S
-                ks.gfx = g = GfxView(sweep=g.sweep, at=g.at) if g.follow else dataclasses.replace(g, sel="", sel_cs="")
+                ks.gfx = g = GfxView(sweep=g.sweep, at=g.at, control=g.control) if g.follow else dataclasses.replace(g, sel="", sel_cs="")
         return g
 
     def _do_chooser(self, v, ks, now, action) -> None:
@@ -780,7 +785,8 @@ class Keyboard:
         if show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
-                                      graphics=graphics, flight=graphics and bool(ks.gfx.sel)))
+                                      graphics=graphics, flight=graphics and bool(ks.gfx.sel),
+                                      control=graphics and ks.gfx.control))
         msg = ks.message if now < ks.message_until else ""
         hold = ""
         if ks.paused(now):
@@ -788,8 +794,8 @@ class Keyboard:
         elif now < ks.hold_until and v.rotating:
             left = int(ks.hold_until - now + 0.99)
             hold = f"HOLD {left // 60}:{left % 60:02d}"
-        if graphics and not hold and ks.gfx.follow:
-            hold = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}"
+        if graphics and ks.gfx.control:
+            hold = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
         return hints, msg, hold
 
     def gfx_help(self, v: "Viewer") -> list[tuple[str, str]] | None:

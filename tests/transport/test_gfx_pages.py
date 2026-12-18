@@ -300,8 +300,8 @@ def test_hints_always_reach_the_scene_with_the_graphics_subset(clock):
     r = _kb_rig(clock)
     items, note, msg = _shown(r)
     keys = [i[0] for i in items]
-    assert {"+/-", "^v", "</>", "0", "s", "< >", "m", "Space", "?"} <= set(keys)
-    assert not {"Tab", "Enter", "d", "a"} & set(keys)  # keys that need a text layer are not offered
+    assert {"+/-", "< >", "Enter", "Space", "?"} <= set(keys)  # outside radar control
+    assert not {"Tab", "d", "a", "^v"} & set(keys)  # keys that need a text layer are not offered
     assert (note, msg) == ("", "")
 
 
@@ -372,13 +372,13 @@ def test_zoom_pan_and_centre_reach_the_scene(clock):
     assert sc.view_range == pytest.approx(25 * 1.852)
     _press(r, clock, "-")
     assert sc.view_range == pytest.approx(50 * 1.852)
-    _press(r, clock, "right", "sup")
+    _press(r, clock, "enter", "right", "sup")      # Enter takes radar control: the arrows pan
     assert (sc.view_de, sc.view_dn) == pytest.approx((50 * 1.852 / 4,) * 2)
     _press(r, clock, "left", "sleft", "pgdn")
     assert (sc.view_de, sc.view_dn) == pytest.approx((-50 * 1.852 / 4, 0.0))
     _press(r, clock, "0")
     assert sc.view_range is None and sc.range_km == base and (sc.view_de, sc.view_dn) == (0.0, 0.0)
-    assert r.v.keys.gfx.is_default()
+    assert r.v.keys.gfx.control and not r.v.keys.gfx.sel
 
 
 def test_zoom_stops_at_the_ends_of_the_table(clock):
@@ -392,9 +392,9 @@ def test_zoom_stops_at_the_ends_of_the_table(clock):
 
 def test_arrows_pan_not_page_on_a_picture_but_page_on_text(clock):
     r = _kb_rig(clock)
-    _press(r, clock, "right", "left", "pgup", "pgdn", "sup", "sdown")
-    assert r.v.page == "radar"
-    _press(r, clock, ">")                         # next page: the text page (wraps)
+    _press(r, clock, "enter", "right", "left", "pgup", "pgdn", "sup", "sdown")
+    assert r.v.page == "radar" and r.v.keys.gfx.control
+    _press(r, clock, ">")                         # next page: the text page (wraps); leaves radar control
     assert r.v.page == "text"
     _press(r, clock, "right")                     # text page: the arrow changes the page again
     assert r.v.page == "radar"
@@ -403,9 +403,53 @@ def test_arrows_pan_not_page_on_a_picture_but_page_on_text(clock):
     assert r.v.keys.gfx.is_default()
 
 
+def test_arrows_change_the_page_on_arriving_at_the_radar_until_enter(clock):
+    r = _kb_rig(clock)
+    r.go("text")
+    _press(r, clock, "right")
+    assert r.v.page == "radar" and not r.v.keys.gfx.control
+    _press(r, clock, "right")                     # the arrow did not pan: it went on to the next page
+    assert r.v.page == "text" and r.v.keys.gfx.is_default()
+    _press(r, clock, "left")
+    assert r.v.page == "radar"
+    _press(r, clock, "up", "down", "pgup")        # nothing harmful: no selection, no pan
+    assert r.v.page == "radar" and r.v.keys.gfx.is_default()
+    _press(r, clock, "+", "s")                    # zoom and sweep need no control
+    assert r.v.keys.gfx.range_km is not None and r.v.keys.gfx.sweep is not None and not r.v.keys.gfx.control
+
+
+def test_enter_takes_control_and_esc_steps_back_one_level_per_press(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "enter")
+    g = r.v.keys.gfx
+    assert g.control and _shown(r)[1] == "RADAR CONTROL"
+    _press(r, clock, "esc")
+    assert not r.v.keys.gfx.control and r.v.page == "radar"
+
+
+def test_key_bar_outside_and_inside_control(clock):
+    r = _kb_rig(clock)
+    out = [i[:2] for i in _shown(r)[0]]
+    assert out[0] == ("Enter", "radar control") and ("< >", "page") in out and ("+/-", "zoom") in out
+    assert ("^v", "select") not in out
+    _press(r, clock, "enter")
+    assert ("^v", "select") in [i[:2] for i in _shown(r)[0]]
+
+
+def test_radar_control_ends_after_two_idle_minutes(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "enter")
+    clock.advance(119)
+    r.reg.render_pass()
+    assert r.v.keys.gfx.control
+    clock.advance(2)
+    r.reg.render_pass()
+    assert not r.v.keys.gfx.control and r.v.keys.gfx.is_default()
+
+
 def test_the_view_resets_after_two_minutes_and_on_page_change(clock):
     r = _kb_rig(clock)
-    _press(r, clock, "+", "right")
+    _press(r, clock, "enter", "+", "right")
     assert not r.v.keys.gfx.is_default() and _scene(r).view_range
     clock.advance(119)
     r.reg.render_pass()
