@@ -20,7 +20,7 @@ EGLL = (51.4706, -0.4619)
 def cfg(g, data_dir=None):
     return build_config({
         "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
-        "pages": {"radar": {"boxes": [], "graphics": {"scene": "radar", "source": "sky", **g}}},
+        "pages": {"radar": {"boxes": [], "graphics": {"scene": "radar", "source": "sky", "look": "phosphor", **g}}},
         "displays": {"d1": {"pages": ["radar"], "mode": "graphics"}},
     }, data_dir=data_dir)
 

@@ -16,7 +16,7 @@ from ttywall.render.term import XTERM  # noqa: E402
 from ttywall.transport.gfxpump import GfxPump  # noqa: E402
 from ttywall.transport.viewers import Viewer, ViewerRegistry  # noqa: E402
 
-RADAR = {"scene": "radar", "source": "sky"}
+RADAR = {"scene": "radar", "source": "sky", "look": "phosphor"}   # the tests of the sweep key and the pump use the sweeping look
 
 
 def cfg(mode=None, **dis):
@@ -480,6 +480,23 @@ def test_sweep_key_toggles_per_display_and_resets(clock):
     clock.advance(130)
     r.reg.render_pass()
     assert sc.sweeping
+
+
+def test_sweep_key_says_phosphor_only_on_the_other_looks(clock):
+    config = build_config({
+        "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
+        "pages": {"text": {"boxes": []}, "radar": {"boxes": [], "graphics": {"scene": "radar", "source": "sky"}}},
+        "displays": {"d1": {"pages": ["text", "radar"], "mode": "graphics", "keyboard": {"mode": "navigate"}}},
+    })
+    r = Rig(clock, config)
+    r.v.caps = ("keys",)
+    r.sky()
+    r.reg.add(r.v)
+    r.go("radar")
+    sc = _scene(r)
+    assert sc.look == "atc" and not sc.sweeping           # the page names no look: atc, the default
+    _press(r, clock, "s")
+    assert not sc.sweeping and r.v.keys.gfx.sweep is None and "phosphor" in r.v.keys.message
 
 
 def test_help_opens_in_the_picture_and_closes(clock):

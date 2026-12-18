@@ -1,6 +1,6 @@
 # Private design doc with Appendix A (owner network). Public copy: docs/architecture.md.
 /ARCHITECTURE.private.md
-.venv/
+.venv
 .dev/
 __pycache__/
 *.egg-info/
