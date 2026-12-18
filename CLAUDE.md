@@ -69,7 +69,7 @@ real cluster is still open everywhere):
 - Timers (#105): `core/timers.py` (engine: countdowns with daily/weekly repeat, timers, stopwatches, quick timers; END times kept in the runtime state), source `timer` (`plugins/timer.py`, widgets `big`/`list`/`tile`, optional finished/last-minutes items), Home Assistant `timer.*` and timestamps as read-only rows (`from:`), MQTT entities per timer + quick timer + finished event, `controller.timer_command`/`quick_timer`, `/api/v1/timers` + Timers page, keys `s`/`p`/`c`/`+` in a timer box's details (operate); docs/plugins/timer.md, INTERFACES 21.
 
 Not built: M13 (OIDC, trusted proxy header, signed images/installer, chart in an OCI registry), S3 plugins, M0
-(device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. No image is published yet.
+(device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. Released: 1.0.0 (image `ghcr.io/mzac/ttywall`, GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by

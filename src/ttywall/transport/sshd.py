@@ -10,9 +10,14 @@ from __future__ import annotations
 
 import logging
 import time
+import warnings
 from typing import Any, Callable
 
-import asyncssh
+with warnings.catch_warnings():
+    # asyncssh registers DSA keys at import time and cryptography warns about each of them (about 8 lines on every
+    # start). ttywall never offers or accepts DSA: host keys are Ed25519 and viewer keys are checked by type.
+    warnings.filterwarnings("ignore", message=r"DSA is deprecated")
+    import asyncssh
 
 from ttywall.config import Config
 from ttywall.core.state import Store
