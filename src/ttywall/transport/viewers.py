@@ -612,7 +612,7 @@ class ViewerRegistry:
                 if gfx_on and v.mirror_grid is not None and now < v.mirror_at + 1.0:
                     v.last_grid = None
                     continue
-                penv = None if gfx_on else self._layer_env(v, now)     # pixel boxes over the text (#149)
+                penv = None if gfx_on else self._layer_env(v, now, theme)     # pixel boxes over the text (#149)
                 if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
                     self._gfx_stop(v)
                     v.last_grid = None
@@ -904,7 +904,7 @@ class ViewerRegistry:
     def _is_layer(v: Viewer) -> bool:
         return v.gfx_pump is not None and bool(v.gfx_key) and v.gfx_key[0] == "layer"
 
-    def _layer_env(self, v: Viewer, now: float) -> Any:
+    def _layer_env(self, v: Viewer, now: float, theme: Any = None) -> Any:
         """The ``PixelEnv`` to render ``v``'s page with when the display can show pixel boxes now, else None (every
         widget draws its text): graphics mode, a client that offered a layer (true-colour encoding, cell size, the
         text grid fits the framebuffer), Pillow, and no pump that failed lately."""
@@ -923,7 +923,13 @@ class ViewerRegistry:
             return None
         from ttywall.plugins.base import PixelEnv
 
-        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone)
+        kw: dict[str, Any] = {}
+        if theme is not None:  # colours that fit the display's text (#157): foreground, background, cyan accent
+            def rgb(i: int) -> tuple[int, int, int]:
+                hx = theme.palette[i].lstrip("#")
+                return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+            kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6)}
+        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, **kw)
 
     @staticmethod
     def _blank(grid: Grid, m: Any) -> bool:

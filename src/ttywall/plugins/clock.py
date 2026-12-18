@@ -59,6 +59,8 @@ def clock_facts(now: float, tz: str = "UTC", hour_format: str = "24h") -> dict[s
 
 
 BIG_STYLES = ("auto", "bold", "thin", "line", "double", "solid")  # render.bignum.STYLES
+FACES = ("digital", "analog")   # the pixel faces (#157); the text clock treats both as ``auto``
+PIXELS = ("auto", "off")
 
 
 class ClockWidget:
@@ -83,7 +85,10 @@ class ClockWidget:
         size = str(o.get("size", "auto"))
         self.size = size if size in ("auto", "small", "large") else "auto"
         style = str(o.get("style", "auto"))
-        self.style = style if style in BIG_STYLES else "auto"
+        self.face = "analog" if style == "analog" else "digital"   # pixel face (graphics displays only)
+        self.style = style if style in BIG_STYLES else "auto"      # text style: digital/analog mean ``auto`` there
+        px = str(o.get("pixels", "auto"))
+        self.pixels = px if px in PIXELS else "auto"
         hf = str(o.get("hour_format", "inherit"))
         self.hour_format = hf if hf in ("inherit", *HOUR_FORMATS) else "inherit"
 
@@ -98,6 +103,39 @@ class ClockWidget:
         if len(t12) < len(t24):
             t12 = " " + t12  # 9:59 -> 10:00 keeps the minutes where they are
         return t12, t12[:-3], ampm
+
+    # -- pixels (#157): a PixelBox on graphics displays; everywhere else ``render`` above is used
+    def pixel_state(self, view: SourceView, env: Any, now: float) -> Any:
+        f = view.facts
+        if self.pixels == "off" or "time" not in f:
+            return None
+        full, hm, ampm = self._times(f)
+        t = full if self.seconds else hm
+        # the picture is a function of this token alone (the second shown, the date, the options and the colours)
+        return (self.face, t, ampm, self.date, f.get("date"), f.get("weekday"), f.get("tz_abbr"), env.fg, env.bg, env.accent)
+
+    def render_pixels(self, view: SourceView, env: Any, w: int, h: int, now: float) -> Any:
+        from ttywall.render.gfx import clockface
+
+        f = view.facts
+        full, hm, ampm = self._times(f)
+        t24 = str(f.get("time_24") or f["time"])
+        fg, bg, accent = env.fg, env.bg, env.accent
+        dim = clockface.mix(fg, bg, 0.45)
+        lines = [f"{f['weekday']} {f['date']}", str(f["tz_abbr"])] if self.date else []
+        if self.face == "analog":
+            try:
+                hh, mm, ss = int(t24[0:2]), int(t24[3:5]), int(t24[6:8])
+            except ValueError:
+                hh = mm = ss = 0
+            shown = full if self.seconds else hm
+            txt = f"{shown.strip()} {ampm}".strip()
+            return clockface.analog(w, h, hh, mm, ss, txt, lines[0] if lines else "", fg, bg, dim, accent)
+        if self.seconds:
+            main, secs = full[:-3], full[-3:]
+        else:
+            main, secs = hm, ""
+        return clockface.digital(w, h, main, secs, ampm, lines, fg, bg, dim, accent)
 
     def _scale(self, t_full: str, t_hm: str, canvas: Canvas, caps: TermProfile,
                mark: int = 0) -> tuple[str, int, str]:
