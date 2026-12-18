@@ -50,6 +50,14 @@ All screenshots come from a throwaway instance with synthetic data (`scripts/scr
   <img src="docs/images/settings.png" width="72%" alt="Settings, MQTT tab">
 </p>
 
+Displays in the optional graphics mode (framebuffer, no X11) can also show pictures: an ADS-B radar and live camera
+pages (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
+
+<p align="center">
+  <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: phosphor scope with aircraft, trails and a flight list">
+  <img src="docs/images/cameras.jpg" width="49%" alt="Camera page in graphics mode: four cameras in a 2x2 grid">
+</p>
+
 ---
 
 ## Why
