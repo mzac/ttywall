@@ -34,7 +34,7 @@ from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
-                                     ProblemsWidget, bar, draw_table, fmt_age, meter_row, notice, plan_columns)
+                                     ProblemsWidget, bar, draw_table, fmt_age, notice, plan_columns)
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"  # module level so tests can point it elsewhere
 MIN_PUBLISH = 0.25
@@ -918,6 +918,7 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         status = ("Ready" if ready else "NotReady") + (",SchedulingDisabled" if cordon else "")
         std = [r for r in (meta(n).get("roles") or []) if r in STANDARD_ROLES]  # not every label is a role
         roles = ",".join(std) or "worker"
+        tags = ",".join(r for r in (meta(n).get("roles") or []) if r not in STANDARD_ROLES)
         p = f"node/{name}/"
         nst = n.get("status") or {}
         alloc, cap = nst.get("allocatable") or {}, nst.get("capacity") or {}
@@ -934,7 +935,7 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
         kub = (metrics.get("kubelet") or {}).get(name) if (metrics.get("status") or {}).get("kubelet") == "ok" else None
         for fk, val in (kub or {}).items():
             facts[p + fk] = val
-        facts.update({p + "status": status, p + "roles": roles, p + "ready": int(ready), p + "maint": int(maint(n)),
+        facts.update({p + "status": status, p + "roles": roles, p + "tags": tags, p + "ready": int(ready), p + "maint": int(maint(n)),
                       p + "version": str((n.get("status") or {}).get("nodeInfo", {}).get("kubeletVersion", "")),
                       p + "created": ts(meta(n).get("creationTimestamp")) or 0.0})
         add(f"node/{name}", name, sev, detail, n, since, {"kind": "Node"})
@@ -1218,6 +1219,18 @@ def _metric_hints(view: SourceView, cpu: bool = True, kubelet: bool = True) -> l
     return out
 
 
+ROLE_LABELS_SCHEMA = {"type": "array", "items": {"type": "string"}, "default": []}
+
+
+def _role_text(view: SourceView, node: str, labels: Sequence[str]) -> str:
+    """The standard roles of a node, then those of its other ``node-role.kubernetes.io/<x>`` labels that the
+    widget option ``role_labels`` names."""
+    roles = str(view.facts.get(f"node/{node}/roles") or "")
+    tags = set(str(view.facts.get(f"node/{node}/tags") or "").split(","))
+    extra = [t for t in labels if t in tags]
+    return ",".join([roles, *extra]) if roles and extra else roles
+
+
 @dataclass(frozen=True)
 class Meter:
     fraction: float
@@ -1260,11 +1273,13 @@ class NodeUsageWidget:
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "warn": {"type": "number", "default": 75},
-        "roles": {"type": "boolean", "default": True}, "crit": {"type": "number", "default": 90}}}
+        "roles": {"type": "boolean", "default": True}, "crit": {"type": "number", "default": 90},
+        "role_labels": ROLE_LABELS_SCHEMA}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.roles = bool(o.get("roles", True))
+        self.role_labels = [str(x) for x in o.get("role_labels") or []]
         self.max = int(o["max"]) if o.get("max") else None
         self.warn, self.crit = float(o.get("warn", 75)), float(o.get("crit", 90))
 
@@ -1319,7 +1334,7 @@ class NodeUsageWidget:
             return str(g(n, "version") or "-")
 
         def role(n: str) -> str:
-            return str(g(n, "roles") or "")
+            return _role_text(view, n, w.role_labels)
 
         def status(n: str) -> Cell:
             t, fg, bold = _node_status(view, n)
@@ -1331,7 +1346,7 @@ class NodeUsageWidget:
             (Column("STATUS", 6, 9, max_width=34), status),
         ]
         if self.roles:
-            spec.append((Column("ROLES", 6, 5, max_width=14), role))
+            spec.append((Column("ROLES", 6, 5, max_width=18), role))
         if have("cpu"):
             spec.append((Column("CPU", 9, 8, max_width=26), cpu))
         if have("mem"):
@@ -1392,12 +1407,13 @@ class NodesWidget:
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "long": {"type": "boolean", "default": False},
-        "roles": {"type": "boolean", "default": True},
+        "roles": {"type": "boolean", "default": True}, "role_labels": ROLE_LABELS_SCHEMA,
         "warn": {"type": "number", "default": 75}, "crit": {"type": "number", "default": 90}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.roles = bool(o.get("roles", True))
+        self.role_labels = [str(x) for x in o.get("role_labels") or []]
         self.max = int(o["max"]) if o.get("max") else None
         self.long = NodeUsageWidget(o) if o.get("long") else None
 
@@ -1416,7 +1432,7 @@ class NodesWidget:
             g = lambda f, d="": view.facts.get(f"node/{n}/{f}", d)  # noqa: E731
             status, fg, bold = _node_status(view, n)
             created = float(g("created", 0) or 0)
-            rows.append((Cell(n, C_WHITE), Cell(status, fg, bold), str(g("roles")), str(g("version")),
+            rows.append((Cell(n, C_WHITE), Cell(status, fg, bold), _role_text(view, n, self.role_labels), str(g("version")),
                          fmt_age(view.now - created) if created else "-"))
         cols = (Column("NAME", 6, 10, max_width=28), Column("STATUS", 6, 9, max_width=34), Column("ROLES", 6, 4, max_width=20),
                 Column("VERSION", 7, 3), Column("AGE", 3, 5, "r"))
@@ -1486,6 +1502,42 @@ class PodsUnhealthyWidget:
         draw_table(canvas.sub(0, top, canvas.w, canvas.h - top), cols, rows)
 
 
+BAR_CAP = 48  # widest bar of top_pods / pods_summary: on a wide box a longer one only looks striped
+
+
+def _mid_cut(text: str, w: int) -> str:
+    """``text`` in ``w`` cells, cut in the middle (``ns/pod…suffix``) so the end, with the pod hash, stays."""
+    if w <= 0:
+        return ""
+    if len(text) <= w:
+        return text
+    if w < 5:
+        return text[:w]
+    tail = (w - 1) // 2
+    return text[: w - 1 - tail] + "\u2026" + text[len(text) - tail:]
+
+
+def _k8s_meter_row(canvas: Canvas, y: int, name: str, fraction: float, text: str, fg: int, name_w: int,
+                   val_w: int) -> None:
+    """``name  ████░░░░  value``: the value column is reserved first (it is never cut), then the bar (at least
+    4 cells, at most ``BAR_CAP``), then the name, which gives way in the middle."""
+    if y < 0 or y >= canvas.h or canvas.w <= 0:
+        return
+    vw = min(max(len(text), val_w), max(1, canvas.w - 6))
+    avail = canvas.w - vw - 1  # what the name and the bar share
+    if avail >= 13:
+        nw = min(name_w, avail - 7)  # the bar keeps 6 cells, the name gives way
+        bw = min(BAR_CAP, avail - nw - 1)
+    else:
+        nw, bw = avail, 0
+    canvas.text(0, y, _mid_cut(name, nw), C_WHITE, max_w=nw)
+    x = nw + 1
+    if bw:
+        bar(canvas, x, y, bw, fraction, fg)
+        x += bw + 1
+    canvas.text_ellipsis(x, y, text.rjust(vw), vw, fg, bold=fg in (C_RED, C_YELLOW))
+
+
 class TopPodsWidget:
     """The pods using most CPU or memory (metrics.k8s.io), bars and values. Options: ``by`` (``cpu`` or
     ``memory``), ``max``, ``namespaces``, ``exclude_namespaces``."""
@@ -1529,12 +1581,12 @@ class TopPodsWidget:
             y = 1
         top = pods[0][0] or 1.0
         label = (lambda v: _hb(v)) if self.mem else (lambda v: f"{v * 1000:.0f}m" if v < 1 else f"{v:.2f}")
-        name_w = min(max(len(f"{ns}/{n}") for _, ns, n in pods), max(8, canvas.w // 2))
+        name_w = max(len(f"{ns}/{n}") for _, ns, n in pods)
         val_w = max(len(label(v)) for v, _, _ in pods)
         for v, ns, n in pods:
             if y >= canvas.h:
                 break
-            meter_row(canvas, y, f"{ns}/{n}", v / top, label(v), C_CYAN, name_w, val_w)
+            _k8s_meter_row(canvas, y, f"{ns}/{n}", v / top, label(v), C_CYAN, name_w, val_w)
             y += 1
 
 
@@ -1575,10 +1627,10 @@ class PodsSummaryWidget:
             return
         top = nss[0][0] or 1
         shown = nss[: min(self.max, canvas.h - 2)]
-        name_w = min(max(len(n) for _, n in shown), max(8, canvas.w // 3))
+        name_w = max(len(n) for _, n in shown)
         val_w = max(len(str(c)) for c, _ in shown)
         for y, (c, n) in enumerate(shown, 2):
-            meter_row(canvas, y, n, c / top, str(c), C_CYAN, name_w, val_w)
+            _k8s_meter_row(canvas, y, n, c / top, str(c), C_CYAN, name_w, val_w)
 
 
 class WorkloadsWidget:
