@@ -106,6 +106,18 @@ more; with the default 500 kB/s the page picks half resolution by itself (`resol
 rather than queueing. Pictures are never stored on the device or the server (memory only) and anyone who can see the
 display sees them.
 
+**Pixel boxes on text pages (#149).** A text page can contain boxes that are pixels (a camera box, `<source>.camera`, in
+a page's `boxes`). The kernel console still draws the text and the client writes the pixels of the boxes into the
+framebuffer over it; the VT never leaves text mode. The client offers this (`layer`, with the console font's cell size)
+only when it has a true-colour framebuffer, the text grid fits inside it (`cols x cell width <= width`, same for the
+height: the margin is to the right and below), and the console is not rotated (`/sys/class/graphics/fbcon/rotate`).
+It keeps a copy of the box pixels (4 to 8 MB) and puts them back after every text frame. Other displays, text-mode
+displays, the web mirror and `/view` show a text line in the box (`[camera Driveway] 12:03:04 640x360`). Nothing is sent
+while a box's picture does not change. Details: docs/wire.md 5.5. **What to check on the device** (not yet run on
+hardware): the box appears after the page is shown and again after a screen off/on, a font change and `chvt` away and
+back; no flicker or leftover text inside a box; text outside a box is never covered; kernel messages on the console can
+cover a box until the next text frame; the 5 minute full repaint does not flash the box visibly.
+
 **Bandwidth.** A picture costs what changes: the radar at 1080p sends about 30 kB per picture, **about 450 kB/s at 15
 fps, which is about 38 GB a day per display while the radar shows** (nothing is sent while a text page shows, and a text
 page costs next to nothing). Limits per display (Displays > Settings, or `fps` and `bandwidth` in `displays.<id>`):

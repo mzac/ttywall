@@ -126,7 +126,8 @@ picture every interval of the page (at least 1 s: a 4K camera needs about half a
 entity ids `camera.<name>` are accepted. Pictures follow the rules of [camera.md](camera.md#privacy-in-one-place): in
 memory only, fetched only while a display shows them, never in the web interface. The camera's friendly name is the
 caption when the entity is selected by the label or `entities` (otherwise the id is used; the page's `label` overrides
-both). No new option.
+both). No new option. A camera can also be a **box** on an ordinary text page: widget `<source>.camera` with
+option `camera: camera.driveway` ([camera.md](camera.md#a-camera-box-on-a-text-page)).
 
 ## Privacy and rate
 

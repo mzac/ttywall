@@ -995,8 +995,8 @@ its details (members with age and detail), `a` asks "Acknowledge N problems (lab
 
 ## 17. Camera pictures (issue #150; design in `docs/design/cameras.md`)
 
-Built (step 1): camera inputs, true-colour pictures, camera pages. Step 2 (pixel boxes on text pages, `PixelBox`) is
-not built.
+Built: camera inputs, true-colour pictures, camera pages (step 1) and pixel boxes on text pages with the camera box
+widget (step 2, section 17.1).
 
 - **Plugin API 1.4** (`plugins/base.py`): `Plugin.frames(ctx, camera, *, interval)` (optional async generator of
   encoded JPEG/PNG/PPM bytes; `has_frames()`), `Plugin.check_config(options) -> (path, rule) | None` (an extra
@@ -1022,3 +1022,32 @@ not built.
   `tests/plugins/test_camera.py` / `test_protect.py` / `test_homeassistant.py` (camera part) with the fakes
   `fakes/camera_http.py`, `fakes/ffmpeg`, `fakes/protect.py`, `tests/transport/test_camera_pages.py`,
   `tests/client/test_camera_e2e.py`, `tests/test_camera_secrets.py`; synthetic pictures from `tests/camfakes.py`.
+
+### 17.1 Pixel boxes (issue #149; docs/wire.md 5.5)
+
+- **Plugin API 1.4** (`plugins/base.py`, exported by `ttywall.plugin_api`): `PixelBox` (protocol: `render` for the text
+  version, `pixel_state(view, env, now) -> token | None`, `render_pixels(view, env, w, h, now) -> PIL RGB image`, optional
+  `bind(env)`) and `PixelEnv(source, cameras, timezone, fg, bg, accent)`. A widget class that has `pixel_state` is a pixel
+  box. `pixel_state` runs on the event loop (no I/O); a token that changes means "draw again"; None means "text now".
+  `render_pixels` runs in the gfx worker thread and must return exactly `w` x `h`. Without a display that can show
+  pixels `render` is used, so it must always work (never an error).
+- **`render/cells.py`**: `PixelMark(index, widget, view, env, token, x, y, w, h)` (interior in cells) and
+  `Grid.pixel_marks` (copied by `Grid.copy`). **`render/layout.py`**: `render_page(..., pixels: PixelEnv | None)`: with it a
+  pixel box whose widget returns a token leaves its interior blank and appends a mark; interiors smaller than 4x2 cells
+  stay text.
+- **`render/gfx/layer.py`**: `LayerScene(w, h, fmt, boxes)` (`make_scene("layer")`): `set(items)` with
+  `(widget, view, env, token)` per box, `render(t)` redraws only boxes whose token changed and returns the same object
+  while nothing changed. `TrueColourEncoder(clip=boxes)` sends only inside the boxes (`clip_rects`).
+- **`transport/gfxpump.py`**: `GfxPump(layer=boxes, cell=(cw, ch))` sends its `G` in `start()` (S2) and not again at
+  the first tick; `encoder.g_on(..., layer=, cell=)`. **`displayws.py`**: `_clean_gfx` keeps `cell`/`layer`, `S.cell` updates
+  them, `start_graphics(layer=, cell=)`.
+- **`transport/viewers.py`**: `_layer_env` (graphics mode, client offered a layer, the grid fits the framebuffer, no failed
+  pump: else None, text), `_layer` (S1, boxes in pixels, pump start/replace/stop, `LayerScene.set`, mirror), `_is_layer`
+  (`gfx_key[0] == "layer"`). The end-of-pass "stop the pump when text was painted" does not apply to a layer.
+- **`plugins/_camera.py`** `CameraWidget`, registered as `camera` in `homeassistant`, `camera`, `protect`: options
+  `camera`, `fit`, `interval` (default 5 s), `caption`, `sharpen`; text `[camera Driveway] 12:03:04 640x360`,
+  `... no picture yet`, `... text display`; a text display never causes a fetch (only `pixel_state` calls `hub.want`).
+- **Client**: `Graphics.cell_size/layer_cell/hello(cols, rows)/on_g_layer/reblit/end_session`, `class Layer` (shadow,
+  `put`, `reblit`), `Client` calls `reblit` after every `D` and on VT acquire, `status()` carries `cell`.
+- Tests: `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
+  `tests/client/test_layer.py`, `tests/client/test_layer_e2e.py`, goldens `tests/plugins/golden/*_camera.txt`.

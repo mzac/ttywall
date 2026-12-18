@@ -110,6 +110,27 @@ display, in the text mirror and in `/view` the page shows one placeholder line p
 a fetch. A display whose framebuffer is not RGB565 or XRGB8888 (24 bit, odd channel orders, big endian) shows camera
 pages as text.
 
+## A camera box on a text page
+
+Any page can hold one or more camera boxes next to the usual widgets (a **pixel box**, [wire.md 5.5](../wire.md)):
+
+```yaml
+pages:
+  front:
+    boxes:
+      - {widget: problems, at: [0, 0, 6, 12]}
+      - {widget: cams.camera, at: [6, 0, 6, 6], title: DRIVEWAY, options: {camera: Driveway, interval: 5}}
+      - {widget: ha.camera,   at: [6, 6, 6, 6], options: {camera: camera.front_door, fit: fill, caption: false}}
+```
+
+Options: `camera` (the camera as for a camera page), `fit` (`fit` | `fill`), `interval` (seconds, default 5), `caption`,
+`sharpen`. The widget is `<source>.camera` for the `camera`, `homeassistant` and `protect` sources. On a display in
+graphics mode whose client offers pixel boxes the box shows the picture (the border and title stay text); everywhere
+else (text displays, the text mirror, `/view`, a client without a true-colour framebuffer, a box smaller than 4x2
+cells) it shows `[camera Driveway] 12:03:04 640x360`, `... no picture yet` or `... text display`, never an error. A text
+display never causes a fetch. A menu or help window drawn over a box takes the picture away until it is closed.
+Boxes and camera pages share the fetch of a camera.
+
 ## What counts as a problem
 
 With `monitor: false` (the default) the source makes no problems of its own. A camera shows `STALE m:ss` (picture dimmed) when its last good picture is older than `max(10 s, 5 x interval)`, and

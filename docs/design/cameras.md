@@ -4,6 +4,13 @@ Status: design for two build steps. Step 1 = camera sources + true-colour encodi
 box layer + camera box widget. Everything here is inside D26: graphics is an option per display, text is the default
 and the fallback, the client stays one stdlib-only file, the server never runs anything on the device.
 
+Both steps are built. Where step 2 differs from the text below (as built): the layer's layer-pump stores its key in
+`Viewer.gfx_key[0] == "layer"` instead of a separate `gfx_layer` field; `PixelEnv` is filled by the layout (`render_page`
+builds one for every page, `pixels=` only switches pixel boxes on); a screen off drops the client's shadow (rule 6),
+so there is no reblit on "screen on", the key picture follows instead; a VT release keeps the layer and only marks
+`r_pending`; the client's `cell` check uses `Graphics.cell_fn` in tests (the ioctl is `KDFONTOP`); the camera box
+options are in `plugins/_camera.py` `CameraWidget.options_schema` (no picker for `camera` yet). Wire: docs/wire.md 5.5.
+
 Rules that hold for every part:
 
 - **Read-only.** HTTP `GET` and RTSP `DESCRIBE/SETUP/PLAY` only. Never PTZ, never a setting, never "create stream".

@@ -457,3 +457,64 @@ measurement 64 ms).
 - A write error on the framebuffer ends graphics for this run: text, `gfx_error` in the next hello, no `gfx`
   capability after the reconnect.
 - The text size (`cols`, `rows`, font) and the picture size are independent; `S` is unchanged.
+
+### 5.5 Pixel boxes (a layer over a text page, #149)
+
+A graphics-mode display can show an ordinary **text page** in which some boxes are pixel boxes (a camera picture now,
+the clock later): the console draws the text as always, the client writes the box pixels into the framebuffer on top.
+The VT stays in `KD_TEXT`; nothing in 5.3 about entering graphics applies. True-colour encodings only (5.2.1).
+
+**Capability.** `J.gfx` gains `"cell": [cw, ch]` (pixels per character cell, from `KDFONTOP` `KD_FONT_OP_GET`) and
+`"layer": 1`, and `S` carries `cell` too (it changes with the console font; `S` without `cell` means "no layer now").
+The client offers them only when it offers a true-colour encoding, `cols * cw <= fb.w`, `rows * ch <= fb.h` (fbcon
+puts cell (0,0) at pixel (0,0); what is left to the right and below is a margin) and `/sys/class/graphics/fbcon/rotate`
+is `0` or missing. The server validates `cell` (4 to 64) and keeps `layer` only with a true-colour encoding.
+
+**`G` for a layer:**
+
+```json
+{"on": true, "layer": true, "w": 1920, "h": 1080, "scale": 1, "enc": "rgb565z", "cell": [8, 16],
+ "boxes": [[16, 32, 640, 352], [960, 32, 640, 352]]}
+```
+
+`w` and `h` equal the framebuffer, `scale` is 1, there are 1 to 16 boxes (`x, y, w, h` in pixels, inside the picture),
+`enc` is an encoding the client offered. `P` rectangles each lie inside ONE box; the key picture covers every box.
+A `cell` that is not the client's current one (the font changed while the frame was on the way) is **not an error**:
+the client ignores the frame and the pictures that follow (it still acknowledges them), sends `S` and `R`, and the
+server answers with a `G` for the new size.
+
+**Client rules** (`class Layer` in `client/ttywall-tty`):
+
+1. `G layer`: if the VT is in `KD_GRAPHICS`, `KD_TEXT` first. The same boxes as the running layer keep the shadow, other
+   boxes drop it; either way pictures are dropped until the key picture arrives.
+2. The client keeps a **shadow** (one buffer the size of the framebuffer in its pixel format, 4 MB at 1080p/16 bpp)
+   while a layer is on. A `P` rectangle is written to the shadow and, when drawing is allowed, to the framebuffer.
+3. Drawing is allowed when the screen is on, no local screen (identify) is showing and the VT is on screen. Pictures
+   are always acknowledged; while another VT is on screen the shadow still follows them.
+4. **After every `D` frame written to the tty the client copies every box from the shadow again** (`reblit`, row
+   copies, about 1 ms per MB). The console's write is finished when `write` returns, so text never stays on top of a
+   box, and the 5 minute full repaint is healed too.
+5. Also reblit on VT acquire (`SIGUSR2`: the kernel redrew the text), then `R` as for any picture. A VT release keeps
+   the layer (nothing to give back: the VT is in text mode).
+6. Screen off, identify, a font change, a disconnect, `G off` and a non-layer `G on` end the layer (the shadow is
+   freed). The client never clears box pixels itself: the **server sends a full text paint after every `G` that
+   ends or changes a layer**, which writes blanks over the old pixels.
+7. The text stream hides the cursor and addresses cells absolutely, so the console never scrolls and never draws a
+   cursor into a box.
+
+**Server rules** (`transport/viewers.py`):
+
+- **S1.** A box is a pixel box only while the cells of its interior are blank in the final grid (after the keyboard's
+  overlays). An overlay over a box takes the pixels away until it is gone.
+- **S2.** On any change of the box list (page change, overlay, resize or font change, a box added or removed,
+  leaving) the order is: `G` (the new layer, or `G off`) **first**, then a full text paint in the same render pass,
+  then the key picture at the pump's next tick. Stale pixels therefore live for one network burst.
+- **S3.** Full-screen graphics page to a text page with boxes: the layer pump replaces the full-screen pump (its `G`
+  puts the client in `KD_TEXT`); the other way round the new `G on` ends the layer.
+- **S4.** Screen off: the pump idles. On: `G` and a key picture.
+- Only boxes whose widget implements `PixelBox` (`ttywall.plugin_api`) become pixel boxes; the others are text. The
+  text mirror, `/view` and text displays always get the text version (placeholders).
+- Differences are found per 16x16 tile and clipped to the boxes; a quiet page sends nothing. The pump runs at most
+  10 pictures per second for a layer.
+
+Compatibility: an old client never sends `layer` (text placeholders); an old server ignores `cell` and `layer`.
