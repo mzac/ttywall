@@ -345,3 +345,19 @@ def test_analog_hands_follow_the_time():
     assert off.slots["analog"].key[2] == 0 and lit(off) == [0] * 60
     img = s.render(BASE + 3600 * 3 + 15 * 60 + 30.5)
     assert img.getbbox() is not None
+
+
+def test_message_banner_on_the_clock():
+    """The message board's banner (#130) is drawn over the top of the clock; without one the picture is unchanged."""
+    from ttywall.render.gfx.studioclock import ClockScene
+
+    sc = ClockScene(1280, 720, fmt="rgb565", tz="UTC")
+    t = 1_700_000_000.25
+    plain = sc.render(t).copy()
+    sc.set_banner(("crit", "Rack", "UPS on battery", False, 1, "m1"))
+    with_banner = sc.render(t)
+    assert with_banner.getpixel((40, 20)) == (235, 64, 52)
+    assert plain.getpixel((40, 20)) != (235, 64, 52)
+    assert sc.render(t) is with_banner  # nothing changed: the same picture
+    sc.set_banner(())
+    assert sc.render(t).getpixel((40, 20)) == plain.getpixel((40, 20))

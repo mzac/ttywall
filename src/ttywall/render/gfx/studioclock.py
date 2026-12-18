@@ -240,6 +240,8 @@ class ClockScene:
         self._sec_cache: tuple[int, tuple] | None = None
         self._out: Image.Image | None = None
         self._dirty = True
+        self._banner: tuple = ()                  # the message board's banner (#130), drawn over the top edge
+        self._out_bkey: Any = None
         self._layout()
         self._static = Image.new("RGB", self.size, self.c_bg)
         self._build()
@@ -258,6 +260,10 @@ class ClockScene:
 
     def set_help(self, rows: Any = None) -> None:
         pass
+
+    def set_banner(self, banner: tuple = ()) -> None:
+        """The message board's banner of this display: ``(severity, title, text, flash, more, id)`` or ``()`` (#130)."""
+        self._banner = tuple(banner) if banner else ()
 
     def set_lamps(self, states: Sequence[bool | None]) -> None:
         """Lit (True), off (False) or unknown (None) per lamp, in the order of the ``lamps`` option."""
@@ -779,10 +785,34 @@ class ClockScene:
             col = self._border_colour(t)
             for nm in ("bt", "bb", "bl", "br"):
                 self._set(nm, col)
-        if self._out is None or self._dirty:
+        bkey = (self._banner[:5], int(t) % 2 if self._banner[3] else 0) if self._banner else None
+        if self._out is None or self._dirty or bkey != self._out_bkey:
             self._out = self._canvas.copy()
+            if bkey is not None:
+                self._draw_banner(self._out, bkey[1])
+            self._out_bkey = bkey
             self._dirty = False
         return self._out
+
+    def _draw_banner(self, out: Image.Image, phase: int) -> None:
+        """A bar across the top, as on the radar and camera pages: filled, or (flash phase 1) outlined."""
+        from ttywall.render.messages import picture_line
+
+        w, h = self.size
+        sev = self._banner[0]
+        f = font(max(12, min(30, h // 28)), True)
+        bh = f.size + 14
+        m = max(2, h // 160) + 4
+        col = {"crit": (235, 64, 52), "warn": (255, 176, 0)}.get(sev, (90, 140, 220))
+        line = picture_line(self._banner, lambda s_: f.getlength(s_) <= w - 2 * m - 24)
+        d = ImageDraw.Draw(out)
+        box = [m, m, w - m - 1, m + bh - 1]
+        if phase:
+            d.rectangle(box, fill=(0, 0, 0), outline=col, width=3)
+            d.text((m + 12, m + 7), line, font=f, fill=col)
+        else:
+            d.rectangle(box, fill=col)
+            d.text((m + 12, m + 7), line, font=f, fill=(0, 0, 0) if sev != "info" else (255, 255, 255))
 
     def _border_colour(self, t: float) -> RGB | None:
         crit, warn, muted, unknown = self.alert

@@ -133,7 +133,8 @@ ACTION_LABELS = {
     "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
-    "msg_dismiss": "dismiss message",
+    "msg_dismiss": "dismiss message", "timer_start": "start timer", "timer_pause": "pause / resume timer",
+    "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
     f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))
@@ -350,7 +351,8 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
     if clock:
         rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"),
-                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("?  F1  Esc", "this help / close")]
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
+                ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
         if custom:

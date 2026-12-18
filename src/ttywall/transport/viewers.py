@@ -1098,12 +1098,14 @@ class ViewerRegistry:
         muted = self.store.is_muted
         flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
         lamps = [lamp_state(self.store, lp[1], lp[2], lp[3], lp[4]) for lp in opts["lamps"]]
+        banner = v.msg_banner
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             scene.set_lamps(lamps)
+            scene.set_banner(banner)
 
-        v.gfx_pump.with_scene(apply)
+        self._feed_scene(v, apply)
         self._gfx_export(v)
         return True
 

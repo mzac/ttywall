@@ -834,9 +834,8 @@ class MqttBridge:
                 self._dispatch(c, cmd, d, v)
         except Exception as e:  # noqa: BLE001
             from ttywall.core.camctl import CameraRefused
-            from ttywall.core.timers import TimerError
-
             from ttywall.core.messages import MessageRefused
+            from ttywall.core.timers import TimerError
 
             if isinstance(e, TimerError):
                 log.warning("mqtt timer command refused: %s", e.message)

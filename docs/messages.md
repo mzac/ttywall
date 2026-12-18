@@ -111,7 +111,7 @@ Option `displays.<id>.messages` (Displays > Edit display > Messages):
 **The banner.** Under the header row, above the page, which gets the remaining rows (nothing is shown when the page area
 has fewer than 5 rows or the screen is narrower than 20 columns). It shows the most severe active message of the display
 (the newest of equals); `+N more` says how many others wait. Title on its own row, the text wrapped over up to three rows
-(one on a small screen, title in front). On graphics pages (radar, cameras) the same banner is drawn inside the picture,
+(one on a small screen, title in front). On graphics pages (radar, cameras, studio clock) the same banner is drawn inside the picture,
 as a bar across the top (on the radar it covers the header row with the title and clock while it is shown). Text
 displays, the text mirror in Displays and `/view?display=` show it (the mirror of a graphics page shows the text
 version, banner included). `/view?dashboard=` shows what every display of that dashboard gets: messages for all
@@ -136,7 +136,7 @@ editor it is *Messages (the message board)*; its preview lists every active mess
 
 `core/messages.py` (board, checks, expiry, rate limit; saved by `core/state.py` in the runtime state), `control/controller.py`
 (`post_message`, `delete_message`, `clear_messages`), `web/api_messages.py`, `control/mqtt.py`, `render/messages.py` (banner
-and box), `render/gfx/radar.py` / `cameras.py` (`set_banner`), `transport/viewers.py` (`_messages`: what each display gets),
+and box), `render/gfx/radar.py` / `cameras.py` / `studioclock.py` (`set_banner`), `transport/viewers.py` (`_messages`: what each display gets),
 `transport/keysession.py` (`msg_dismiss`). Interfaces: INTERFACES section 20.
 
 Not built: the bell (#135, a sound or a flash when a message arrives; `Message` is the place to add a `bell` field and

@@ -67,6 +67,7 @@ def test_schema_and_semantic_checks():
 
 def test_page_option_reaches_the_scene_and_lamps_follow_the_sources(rig):
     r = rig(cfg(fps=10, bandwidth=1000))
+    r.reg.want_mirror(r.v)  # the text mirror is only rendered while somebody looks at it
     r.go("studio")
     assert r.starts == [{"fps": 10.0, "kbs": 1000.0, "scale": 1, "tolerance": 8}]
     sc = r.pumps[0].scene
