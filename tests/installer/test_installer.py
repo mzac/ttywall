@@ -139,6 +139,10 @@ def test_install_idempotent_and_uninstall_restores_every_byte(script, tmp_path):
     assert oct((r / "var/lib/ttywall").stat().st_mode & 0o777) == "0o700"
     from ttywall.web.clientpack import build_id
     assert (r / "var/lib/ttywall/build").read_text().strip() == build_id(REPO / "client")   # #154: reported in the hello
+    # the installed file hashes to what the server compares a hello with: an installed client is "up to date"
+    import hashlib
+    from ttywall.web.clientpack import ClientPack
+    assert hashlib.sha256((r / "usr/local/bin/ttywall-tty").read_bytes()).hexdigest() == ClientPack(REPO / "client").info()["sha256"]
 
     # a second run changes nothing at all
     res2 = sh(script, r, *COMMON)

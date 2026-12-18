@@ -265,6 +265,7 @@ table.cards details.menu > summary { padding:.1rem .5rem; margin:.1rem; }
 table.cards details.upgrade { margin-top:.3rem; font-size:.85rem; }
 table.cards details.upgrade summary { cursor:pointer; color:var(--dim); }
 table.cards details.upgrade pre.cmd { white-space:pre-wrap; overflow-wrap:anywhere; margin:.3rem 0; max-width:30rem; }
+table.cards details.upgrade pre.cmd .cl { display:block; margin-bottom:.35rem; }
 table.cards details.upgrade ul.changes { margin:.3rem 0; padding-left:1.1rem; }
 td.health { white-space:nowrap; }
 td.health .hv { display:block; font-size:.85rem; line-height:1.5; }

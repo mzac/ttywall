@@ -301,7 +301,8 @@ class ViewerRegistry:
         from ttywall.core import clientver
         from ttywall.web.clientpack import server_info
 
-        return clientver.assess(v.client_hello, server_info())
+        return clientver.assess(v.client_hello, server_info(), clientver.wanted(
+            self.config.displays.get(display), dash.effective_mode(self.config, self.store.display_state(display), display)))
 
     def get(self, display_id: str) -> Viewer | None:
         return self._viewers.get(display_id)

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import re
 
+import markupsafe
 import pytest
 
 from tests.web.conftest import build_env
@@ -224,6 +225,32 @@ async def test_hello_tracking_fields_reach_the_api_and_the_page(denv):
         assert page.count('data-status="unknown"') == 2 and "&lt;script&gt;" not in page and "<script>" not in page.split("<tbody>")[1].split("</tbody>")[0]
         assert "sudo sh ttywall-client-install.sh --upgrade" in page and "/client/install.sh" in page
         assert "up to date" in page and "update available" in page and "unknown (old client)" in page
+        sha = denv.ctx.client_pack.installer_sha256()
+        assert str(markupsafe.escape(f'echo "{sha}  ttywall-client-install.sh" | sha256sum -c')) in page
     finally:
         for w in (ws1, ws2, ws3, ws4):
             await w.close()
+
+
+async def test_features_missing_follows_the_display_mode(denv):
+    """A current client on a console without a framebuffer is "up to date" in text mode and "features missing" (with
+    the client's own reason) once the display is switched to graphics."""
+    info = denv.ctx.client_pack.info()
+    ws = await _connect(denv, "nofb", {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"],
+                                       "build": info["build"], "caps": ["blank", "keys"], "gfx_error": "no /dev/fb0"})
+    try:
+        async def status():
+            docs = {d["name"]: d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]}
+            return docs["nofb"]["id"], docs["nofb"]["client_status"]
+
+        did, st = await status()
+        assert st["status"] == "up_to_date" and st["missing"] == []
+        r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "mode", "mode": "graphics"},
+                                   headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        _, st = await status()
+        assert st["status"] == "features_missing" and st["missing"] == ["gfx"] and "no /dev/fb0" in st["changes"][0]
+        page = await (await denv.client.get("/displays", headers=HTTPS)).text()
+        assert 'data-status="features_missing"' in page and "an upgrade does not change this" in page
+    finally:
+        await ws.close()

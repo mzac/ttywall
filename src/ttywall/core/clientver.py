@@ -37,40 +37,60 @@ def clean_hello(hello: dict) -> dict[str, str]:
     return out
 
 
-def missing_features(hello: dict) -> list[str]:
-    """Capabilities this server can use that the client lacks. Only what an update could bring: no graphics is not
-    listed when the client said why (``gfx_error``: no framebuffer)."""
-    caps = hello.get("caps") or []
-    out = []
-    if "keys" not in caps:
-        out.append("keys")
-    g = hello.get("gfx") if isinstance(hello.get("gfx"), dict) else None
-    if g is None:
-        if not hello.get("gfx_error") and "gfx" not in caps:
-            out.append("gfx")
-    else:
-        if not g.get("tc"):
-            out.append("truecolour")
-        if not g.get("layer"):
-            out.append("layer")
+def wanted(display: Any, mode: str | None = None) -> set[str]:
+    """What a display's settings ask of its client: ``keys`` while the keyboard is not off, ``gfx`` in graphics mode.
+    ``mode``: the effective mode (a command can override the setting); default the configured one."""
+    out: set[str] = set()
+    if display is None:
+        return out
+    if getattr(getattr(display, "keyboard", None), "mode", "off") != "off":
+        out.add("keys")
+    if (mode or getattr(display, "mode", "text")) == "graphics":
+        out.add("gfx")
     return out
 
 
-def assess(hello: dict, server: dict[str, str] | None) -> dict[str, Any]:
-    """Status of one display: ``{"status", "label", "client", "server", "missing", "changes"}``."""
+def missing_features(hello: dict, wants: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """Capabilities the display's settings ask for (``wants``, see ``wanted``) that the client did not offer. True
+    colour and the layer count only in graphics mode, and only when the client offered graphics at all."""
+    caps = hello.get("caps") or []
+    out = []
+    if "keys" in wants and "keys" not in caps:
+        out.append("keys")
+    if "gfx" in wants:
+        g = hello.get("gfx") if isinstance(hello.get("gfx"), dict) else None
+        if g is None:
+            out.append("gfx")
+        else:
+            if not g.get("tc"):
+                out.append("truecolour")
+            if not g.get("layer"):
+                out.append("layer")
+    return out
+
+
+def _why(feature: str, hello: dict) -> str:
+    if feature == "keys":
+        return "the client has no key input (started without a keyboard, or with --no-keys)" if hello.get("caps") \
+            else "the client does not own its console (a --view client)"
+    if feature == "gfx":
+        why = hello.get("gfx_error")
+        return f"the client reported: {why}" if isinstance(why, str) and why else "the client offered no framebuffer"
+    return "the framebuffer or console of this device does not allow it"
+
+
+def assess(hello: dict, server: dict[str, str] | None, wants: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Status of one display: ``{"status", "label", "outdated", "client_*", "server_*", "missing", "changes"}``.
+    ``wants``: what the display's settings ask for (``wanted``); features outside it are never "missing"."""
     client_ver = parse_version(hello.get("client"))
-    missing = missing_features(hello) if hello else []
+    missing = missing_features(hello, wants) if hello else []
     sha = hello.get("sha256")
     doc: dict[str, Any] = {"client_version": ".".join(map(str, client_ver)) if client_ver else None,
                            "client_sha256": sha, "client_build": hello.get("build"),
                            "server_version": server["version"] if server else None,
                            "server_build": server["build"] if server else None,
                            "missing": missing, "changes": []}
-    if server is None:
-        status = UNKNOWN
-    elif not hello:
-        status = UNKNOWN
-    elif not isinstance(sha, str):
+    if server is None or not hello or not isinstance(sha, str):
         status = UNKNOWN
     elif sha == server["sha256"]:
         status = FEATURES if missing else UP_TO_DATE
@@ -78,21 +98,23 @@ def assess(hello: dict, server: dict[str, str] | None) -> dict[str, Any]:
         sv = parse_version(server["version"])
         status = NEWER if client_ver and sv and client_ver > sv else UPDATE
     doc["status"], doc["label"] = status, LABELS[status]
-    doc["outdated"] = status in (UPDATE, UNKNOWN) and bool(hello)
-    if status in (UPDATE, UNKNOWN, FEATURES) and server is not None:
+    doc["outdated"] = status in (UPDATE, UNKNOWN) and bool(hello) and server is not None
+    if server is not None and hello:
         if status == UPDATE:
-            doc["changes"].append(f"client {doc['client_version'] or '?'} -> {server['version']}")
-        doc["changes"] += [f"adds {FEATURE_TEXT[m]}" for m in missing if status != FEATURES]
-        if status == FEATURES:
-            doc["changes"] += [f"lacks {FEATURE_TEXT[m]} (needs a console with that support, or a newer client)" for m in missing]
-        if status == UNKNOWN and hello:
-            doc["changes"].append("this client does not report its version file: upgrade to see tracking")
+            was = doc["client_build"] or f"{doc['client_version'] or '?'}+{sha[:12]}"
+            doc["changes"].append(f"client build {was} → {server['build']}")
+        elif status == UNKNOWN:
+            doc["changes"].append(f"client {doc['client_version'] or '?'} → {server['build']} (this client is too old "
+                                  "to report its build)")
+        doc["changes"] += [f"lacks {FEATURE_TEXT[m]}: {_why(m, hello)}" for m in missing]
     return doc
 
 
-def upgrade_command(url: str | None, pin: str | None = None) -> str | None:
-    """The copy-paste upgrade, with this server's own URL. Config and key stay (``--upgrade``)."""
+def upgrade_command(url: str | None, installer_sha256: str | None = None) -> str | None:
+    """The copy-paste upgrade, with this server's own URL (one line per step). ``curl -k`` skips the certificate
+    check, so the checksum line (as in the Add display command) verifies the download. Config, key and pin stay."""
     if not url:
         return None
-    return (f"curl -fsSLk -o ttywall-client-install.sh {url}/client/install.sh\n"
+    check = f'echo "{installer_sha256}  ttywall-client-install.sh" | sha256sum -c\n' if installer_sha256 else ""
+    return (f"curl -fsSLk -o ttywall-client-install.sh {url}/client/install.sh\n{check}"
             f"sudo sh ttywall-client-install.sh --upgrade")

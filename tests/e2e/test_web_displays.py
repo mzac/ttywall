@@ -120,11 +120,13 @@ def test_client_update_badge(server, size):  # noqa: F811
                 assert badge.get_attribute("data-status") == "update_available"
                 assert badge.inner_text() == "update available"
                 row.locator("details.upgrade summary").click()
-                
                 cmd = row.locator("details.upgrade").inner_text()
-                assert "/client/install.sh" in cmd and "--upgrade" in cmd
-                assert pg.evaluate(NOSCROLL)
+                assert "/client/install.sh" in cmd and "--upgrade" in cmd and "| sha256sum -c" in cmd
+                assert "client build 0.1.0+cccccccccccc → " in cmd
+                lines = row.locator("pre.cmd").inner_text().splitlines()  # copy-paste gives three separate commands
+                assert len(lines) == 3 and lines[0].startswith("curl ") and lines[2].endswith("--upgrade")
                 shot(pg, f"client-update-{size['width']}")
+                assert pg.evaluate(NOSCROLL)
             finally:
                 stop.set()
         finally:

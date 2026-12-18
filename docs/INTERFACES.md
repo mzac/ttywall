@@ -1098,9 +1098,12 @@ widget (step 2, section 17.1).
   (`clientver.clean_hello`, malformed values dropped); `hello.gfx` also keeps `tc` (true colour) and `layer`. `Viewer.client_hello`.
 - **Server side**: `web/clientpack.py` `build_id(root)`, `ClientPack.info()` -> `{version, sha256, build}`, `default_pack()`,
   `server_info()` (None without client files); the installer carries `BUILD=`.
-- **`core/clientver.py`**: `assess(hello, server_info)` -> `{status, label, outdated, client_version, client_sha256, client_build,
-  server_version, server_build, missing, changes}`; status `up_to_date | update_available | newer | unknown | features_missing`;
-  `outdated` = update_available or unknown (a hello exists); `upgrade_command(url)`.
+- **`core/clientver.py`**: `assess(hello, server_info, wants)` -> `{status, label, outdated, client_version, client_sha256,
+  client_build, server_version, server_build, missing, changes}`; status `up_to_date | update_available | newer | unknown |
+  features_missing`; `outdated` = update_available or unknown (a hello exists). `wanted(display_cfg, effective_mode)` is what
+  the display's settings ask for: `keys` unless its keyboard is `off`, `gfx` in graphics mode (then also true colour and the
+  layer); only those can be "missing", each with the reason (`gfx_error`, no key input, `--view`). `changes` holds the build
+  change and the reasons. `upgrade_command(url, installer_sha256)`: curl, `sha256sum -c` (as Add display), `--upgrade`.
 - **API**: each display of `GET /api/v1/displays` has `client_status` (None until the display has connected);
   `_server_urls` gives `upgrade_command` and `client_build`.
 - **MQTT**: per display binary_sensor `update_available` (`device_class: update`, diagnostic, `value_json.update_available`).
