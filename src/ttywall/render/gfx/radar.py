@@ -224,6 +224,7 @@ class RadarScene:
         self._jobs: dict[tuple, Any] = {}
         self._tile_want: tuple[tuple, float] | None = None  # (view key, since): the tiles job waits for it to settle
         self._map_img: tuple[tuple, Any] | None = None
+        self._stand: tuple[tuple, Any] | None = None   # _stand_in's last picture
         self._map_gen = 0
         self.map_drawn = False
         self.dither_img = None
@@ -534,7 +535,7 @@ class RadarScene:
                 if self._tile_want is None or self._tile_want[0] != key:
                     self._tile_want = (key, time.monotonic())
                 if time.monotonic() - self._tile_want[1] < TILE_SETTLE_S:
-                    return have
+                    return have if cached else self._stand_in(key)
             if job is None:
                 for k_, j_ in list(self._jobs.items()):   # unfinished jobs of other views: stop their downloads
                     if not j_.done.is_set():
@@ -554,13 +555,36 @@ class RadarScene:
                     self._tc, proj, rk, self.R, self.S,
                     lambda p, r, R, S, z, got: render_tiles(p, r, R, S, z, got, brightness=br))
             if not job.done.is_set():
-                return have            # not ready: no map (or the previous try's) until it is; asked again next frame
+                # not ready: the previous try's picture, or the last view's moved to this centre (a pan or a follow
+                # step keeps its map instead of blinking off), or no map until it is; asked again next frame
+                return have if cached else self._stand_in(key)
             img = job.result if job.result is not None else have
             if job.failed:
                 self._warn_once("map tiles could not be fetched; the scope has no map")
         if img is not have or not cached:
             self._map_gen += 1          # a new picture (e.g. a retry filled the gaps): the static layer is redrawn
         self._map_img = (key, img)
+        return img
+
+    def _stand_in(self, key: tuple):
+        """The last tile picture moved to the view's new centre while that one is fetched (same range only), or None.
+        Not stored: the real picture replaces it as soon as its job is done."""
+        if self._map_img is None or self._map_img[1] is None or self._map_img[0][:5] != key[:5]:
+            return None
+        old = self._map_img[0]
+        if self._stand is not None and self._stand[0] == (old, key):
+            return self._stand[1]
+        k = self.R / self.range_km
+        dx, dy = round((old[5] - key[5]) * k), round((key[6] - old[6]) * k)
+        if math.hypot(dx, dy) >= self.R:
+            return None
+        img = Image.new("L", (self.S, self.S), 0)
+        img.paste(self._map_img[1], (dx, dy))
+        mask = Image.new("L", (self.S, self.S), 0)
+        ImageDraw.Draw(mask).ellipse((self.cx - self.R, self.cy - self.R, self.cx + self.R, self.cy + self.R), fill=255)
+        img = ImageChops.multiply(img, mask)
+        self._stand = ((old, key), img)
+        self._map_gen += 1          # the static layer is redrawn with it (and again when the real picture comes)
         return img
 
     def _warn_once(self, msg: str) -> None:

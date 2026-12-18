@@ -140,3 +140,33 @@ def test_follow_text_in_the_view_row_and_the_no_panel_hud():
     sc.render(T)
     assert sc.view_text().startswith("following ")
     assert sc.layout.panel == "none" and sc._panel is not None
+
+
+def test_a_tile_map_moves_with_a_follow_step_instead_of_blinking_off():
+    """While the tiles of the new centre are fetched, the last picture is shown moved to it (same range only)."""
+    import threading
+
+    from PIL import Image
+
+    sc = RadarScene(640, 640, fmt=None, dither=False, sweep=False, range_km=50, map="tiles",
+                    map_tiles="https://tiles.example.net/{z}/{x}/{y}.png")
+    sc._home = (51.0, -1.0)
+    rk = round(sc.range_km, 3)
+    base = ("tiles", rk, sc._home, sc.map_brightness, sc.map_airports)
+    pic = Image.new("L", (sc.S, sc.S), 0)
+    pic.paste(90, (sc.cx - 5, sc.cy - 5, sc.cx + 5, sc.cy + 5))         # a mark at the old centre
+    sc._map_img = ((*base, 0.0, 0.0), pic)
+
+    class Pending:
+        done = threading.Event()
+    sc.view_de, sc.view_dn = 2.0, 0.0                                    # the view moved 2 km east
+    sc._jobs[(*base, 2.0, 0.0)] = Pending()
+    img = sc._map_layer()
+    assert img is not None
+    k = sc.R / sc.range_km
+    assert img.getpixel((round(sc.cx - 2.0 * k), sc.cy)) == 90           # the mark moved west on the picture
+    assert img.getpixel((sc.cx + 3, sc.cy)) == 0
+    assert sc._map_layer() is img                                        # computed once per view
+    sc._map_img = ((base[0], rk * 2, *base[2:], 0.0, 0.0), pic)          # another range: no stand-in
+    sc._stand = None
+    assert sc._map_layer() is None

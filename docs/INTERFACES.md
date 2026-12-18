@@ -937,7 +937,8 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and resets the view (a follow) or only the selection; `_gfx_feed`
   checks again right after new facts. `set_view(range, de, dn, sweep, sel, follow)`: while following, the scene keeps its own
   centre. Scene look: ring (`AMBER + 3`), three-line label (`_sel_line`), trail `TRAIL_SEL`, the list row in reverse, the list
-  scrolled by `_list_off`.
+  scrolled by `_list_off`. A `tiles` map whose new centre is still being fetched shows the last picture of the same range
+  moved to it (`RadarScene._stand_in`), so a follow step or a pan does not blink the map off.
   `keysession.GfxView` (in `KeyState.gfx`: `range_km` or None = the page's, `de`/`dn` km east/north of the receiver,
   `sweep` or None, `at`) is the view state: memory only, reset by `Keyboard.gfx_view`/`tick` after `GFX_VIEW_IDLE` = 120 s
   without a view key and by `_sync_view` on page or dashboard change. Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`

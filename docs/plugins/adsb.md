@@ -287,7 +287,7 @@ key and on page change; the panel shows the range and `VIEW centred` or `VIEW of
 1024x768 or under 720 px of height, a line under the counts shows `RANGE 50 NM  offset 12 NM NE` while the view is
 not the page's). The ring labels, the map (`vector` is redrawn at once; `tiles` are fetched in the background once the
 view has stayed for a second, so a run of zoom or pan keys does not fetch the views passed through, and a fetch for a
-view that was left stops; the scope has no tiles until they arrive) and the blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
+view that was left stops; after a zoom the scope has no tiles until they arrive, after a pan the last picture is shown moved until then) and the blips follow the view. A full-width key bar at the bottom of the picture lists the keys (colours: key bright, label
 grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
 bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
 
@@ -300,7 +300,8 @@ the display like the zoom: never saved, gone on page change. Enter follows the s
 (25 km in metric units), or keeps the current range if that is closer, and the scope's centre moves with the aircraft
 (a dead-reckoned position with the sweep on; its latest report with the sweep off, so a moving aircraft updates the
 picture at the data rate). The centre moves only once the aircraft has drifted 2 % of the range from it, so the map is
-not rebuilt every frame (a `tiles` map is fetched again by the usual settle rule); the view row reads
+not rebuilt every frame (a `tiles` map is fetched again by the usual settle rule; meanwhile the last tile picture is
+shown moved to the new centre, so the map does not blink off on each step, and the same holds for a pan); the view row reads
 `following TTW5082`. Esc clears the selection and the follow and returns to the view before the follow; Enter again
 stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
 selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
