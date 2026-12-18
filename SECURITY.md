@@ -29,6 +29,7 @@ Only the latest release gets security fixes. Upgrade the server image and the di
   Its only writes are its own MQTT topics and its own acknowledge and mute state.
 - **Untrusted text** from sources reaches the screen only as printable characters.
 
+How to run ttywall safely (master key, first start, displays, metrics, backups): [docs/security.md](docs/security.md).
 The design and the authorisation model are in [docs/architecture.md](docs/architecture.md) and
 [docs/INTERFACES.md](docs/INTERFACES.md) (section 12).
 

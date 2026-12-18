@@ -1,0 +1,101 @@
+# Security for operators
+
+What to set up, and what to leave alone, when you run ttywall. To report a vulnerability, or to see what is not defended
+against, read [SECURITY.md](../SECURITY.md). The full table this page is taken from is section 8 of
+[architecture.md](architecture.md).
+
+## Short checklist
+
+1. Keep the master key outside the data volume (`TTYWALL_SECRET_KEY` or `TTYWALL_SECRET_KEY_FILE`).
+2. Preset the first administrator password (`TTYWALL_ADMIN_PASSWORD[_FILE]`) and open the port only after the first login.
+3. Put a reverse proxy with TLS in front of the web interface if it leaves your own network.
+4. Use read-only accounts for every source.
+5. Back up with a passphrase and keep the backup apart from the key.
+
+## The master key
+
+Source credentials are stored in the settings database (`ttywall.db`) encrypted with AES-256-GCM. The key comes from, in
+this order: `TTYWALL_SECRET_KEY`, the file named by `TTYWALL_SECRET_KEY_FILE`, or else `secret.key` in the data directory,
+which ttywall generates (mode 0600) on first start.
+
+- The generated file sits next to the database: anyone who gets a copy of the data volume or a volume snapshot gets
+  both. Where you can, supply the key from outside: a Docker or Kubernetes secret, or an environment variable. The Helm
+  chart takes it from `secretKey.existingSecret`.
+- Lose the key and the stored credentials cannot be read: the sources say "needs re-entry" and you type them again.
+  Nothing else is lost.
+- `ttywall secrets rekey` re-encrypts everything under a new key (see [docker.md](docker.md)).
+- Secrets are write-only in the web interface and API, and are not in logs, metrics, exports or unencrypted backups.
+- Secrets can also be given as `*_file` / `*_env` references in the bootstrap file; web users cannot add those.
+
+## First start and the default administrator
+
+A new instance accepts `admin` / `admin` and forces a new password at the first sign-in. Until it is changed, pairing and
+the API are off and the log warns on every start. Set `TTYWALL_ADMIN_PASSWORD` (or `_FILE`) to skip the default; the Helm
+chart requires it. `TTYWALL_ALLOWED_HOSTS` (a list of host names) restricts the default login, while the password is
+still unchanged, to requests carrying those names in the `Host` header. Do not publish the port before the first login.
+
+Sign-in uses scrypt password hashes, server-side sessions, CSRF and cross-site checks, login throttling, and two roles:
+admin and viewer. API tokens have a scope (`read`, `control`, `admin`); see [INTERFACES.md](INTERFACES.md) section 12.
+Every change and sign-in is in the audit log.
+
+## Displays, pairing and TLS
+
+- A display pairs through a window an administrator opens (10 minutes) and approves with a code shown on its screen.
+  Each display gets its own API key, stored hashed on the server. Revoke or rotate it in **Displays**.
+- Displays connect over TLS. The server makes a self-signed certificate; the client pins its SHA-256 at pairing and
+  refuses a different certificate. The pin is on the About page and in the installer command. Behind a proxy with a
+  public certificate, no pin is needed.
+- Plain `ws://` / `http://` is refused unless you switch on `general.allow_plaintext_displays` (Settings > General). Leave
+  it off: the API key would cross the network in clear. A switched-on option is shown as a warning.
+- The server cannot run commands on a display or update it. The display accepts a closed set of server commands. Anyone
+  with the device can read the key it stores: revoke it if the device is lost.
+- A keyboard on a display has no login. The per-display mode `off`, `navigate` (default) or `operate` (acknowledge, mute,
+  screen off) decides what a person at the device may do; use `operate` only where the device is in a place you trust.
+
+## The web interface and the proxy
+
+Everything except the probes is behind login. Terminate TLS at a reverse proxy (or the ingress) and pass the WebSocket
+for the display stream ([docker.md](docker.md), [kubernetes.md](kubernetes.md)). Source text shown on screen and in the
+browser is treated as untrusted (printable characters only; templates escape; a strict Content-Security-Policy).
+
+An administrator can point a source at any URL the server can reach. That is by design: give the administrator role to
+people you trust with that.
+
+## Metrics and probes
+
+`/livez`, `/readyz` and `/metrics` need no sign-in. `/metrics` lists source ids, display ids and counts, no secrets, and
+today it is open to anyone who can reach the port. A bearer-token option for `/metrics` is coming (Settings > General);
+until then, limit it with the network or the proxy (for example, only answer `/metrics` to your Prometheus).
+
+## The SSH viewer
+
+An optional pty viewer, off unless `server.ssh.listen` is set. It takes public keys only (Settings > Users, viewer keys),
+refuses shell, exec, forwarding and file transfer, and shows the dashboard read-only. Displays do not use it. Leave it
+off unless you want it; if you enable it, it is one more open port.
+
+## Home Assistant app mode
+
+In app mode ttywall trusts the user name headers sent by Home Assistant's ingress, but only from the Supervisor's address
+(`172.30.32.2`), judged by the TCP peer. A forged header on the direct port (8443) is ignored and signs nobody in. Roles
+come from the `ha_admins` option (empty: every Home Assistant administrator who reaches the panel is an administrator,
+others are viewers). The Supervisor token is held in memory, never
+stored. The display port is on your network: pairing and the pin protect it as in any deployment. Details: [home-assistant.md](home-assistant.md).
+
+## Backups
+
+A backup holds the whole configuration, password hashes and display key hashes. Credentials inside stay encrypted.
+Settings > Backup (and `ttywall backup create`):
+
+- Without a passphrase the master key is not included: restoring needs the key you keep elsewhere.
+- With a passphrase (`--passphrase-env` / `--passphrase-file`, or the field in the web interface) the master key, the TLS
+  key pair and the SSH host key are included, encrypted with a key derived by scrypt from the passphrase (AES-256-GCM).
+  A restore on a fresh instance then needs only the passphrase, and displays reconnect without pairing.
+- Downloading needs the password again. Keep passphrase and backup in different places: together they are the key to
+  everything.
+
+## Sources and Kubernetes
+
+Every source plugin is read-only toward its source, but give it a read-only account anyway. The Helm chart's ClusterRole
+only has get/list/watch on named resources, never Secrets, and CI fails if that changes. Plugins run in the server
+process with every credential: they come only from the image or from directories you name in the process settings, not
+from the web interface.
