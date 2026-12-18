@@ -182,6 +182,13 @@ over a hold. While the keyboard is in use a new critical problem does not pull t
 signal still show it. The MQTT entity "Keyboard active" is on from a key until idle. Acknowledge, mute, screen and
 dashboard actions are audited as `display <name> keyboard`; navigation is not.
 
+**Custom keys** (#155): an administrator can bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or
+identify, in the dashboard editor or in the display's Keyboard settings; `keys: {k: kubernetes, h: {dashboard: home}}` in
+the bootstrap file (`dashboards.<id>.keys`, `displays.<id>.keyboard.keys`, the display wins per key). Built-in keys
+cannot be bound (the settings say which: `n is built in (next page)`). The hint bar shows them after the built-in ones
+and `?` lists them under "Custom keys". They work in `navigate` and `operate`; each press is audited. A client older
+than this change does not know F2-F12: letters work, update the client for the function keys.
+
 The client sends only the keys the server asked for (the `navigate` list has no `a` or `m`), at most 20 a second, and
 never forwards bytes. `keys = no` in `client.conf` or `--no-keys` makes a client passive. `--view` uses the same keys
 in a terminal window (`q` and Ctrl-C quit and the terminal is restored).

@@ -985,6 +985,34 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   (parser fuzz, wire, VT lock, pty, `--view`), `tests/render/test_keys_widgets.py`, `tests/web/test_keyboard_settings.py`,
   `tests/installer/test_installer.py` (console keys).
 
+### 16.y Custom keys (issue #155)
+
+`keys:` on a dashboard and `displays.<id>.keyboard.keys` (the display wins per key) bind a key to an action:
+a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|rotate: toggle|on|off}`, `{identify: true}`.
+
+- Bindable: `a`-`z`, `A`-`Z` and `f2`-`f4`, `f6`-`f12` (`core.keyboard.BINDABLE`); at most 32 per object. Every key that has
+  an action in any context of the key table (`core.keyboard._TABLE`) is reserved, with the reason in the error
+  (`n is built in (next page)`): `a A m b d p n q r s 0-9 + - = < >`, arrows, Tab, Enter, Esc, Space, F1, F5.
+  `core.keyboard.key_rules()` hands the same list to the web forms.
+- Validation is part of `build_config`, so it runs on every settings write (web, CLI, import, backup restore):
+  reserved or unbindable key, bad shape, unknown page or dashboard, a page not among the pages shown (the dashboard's
+  pages; for a display: its assigned dashboard's, else its own `pages`, else all). Renaming a page rewrites the
+  bindings that name it. A file-managed object with a bad binding fails like any other bad setting (no softer
+  "warn" mode).
+- Run time (`transport/keysession.py`): `Keyboard.bindings(v)` = dashboard in force + display keys; the client is asked
+  (`C {"keys": {"send": [...]}}`) for the built-in names plus those, resent when the dashboard changes (`tick`). A bound key
+  acts in the page context (not inside help, problem, box, chooser or confirm overlays) in `navigate` and `operate`,
+  never in `off`; it calls the controller with origin `keyboard at <display>` (latest command wins, the hold timer
+  runs as for any key) and is audited as `display <name> keyboard`, action `key <k>`, target `<kind> <arg>`. A page
+  that is not in the display's current pages or does not fit the screen answers with a message in the footer.
+- Hint bar: `core.keyboard.custom_hints` after the built-ins at rank 20+ (dropped first on a narrow screen), `? help`
+  last; text pages, radar and camera pictures. The help (text overlay and the picture help) ends with a "Custom keys"
+  section. `GET /api/v1/displays` keyboard document has `keys` (the display's own bindings).
+- Web: a key/action/target table in the dashboard editor and in Display settings > Keyboard (`KeyTable` in
+  `static/config.js`), inline validation, the browser refuses to send an invalid table.
+- Tests: `tests/test_custom_keys_config.py`, `tests/transport/test_custom_keys.py`, `tests/web/test_custom_keys_web.py`,
+  `tests/e2e/test_web_custom_keys.py`, goldens `tests/golden/keys/custom_*`.
+
 ### 16.x Grouped rows in the problems list (issue #160)
 
 The core `problems` box takes two options in its page definition: `group: auto|off` (default `auto`) and `columns: 1|2`.

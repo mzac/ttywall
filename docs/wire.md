@@ -293,6 +293,7 @@ Key names (the closed set; a client never sends anything else):
 | `esc` | Escape | 0x1B followed by no byte within 50 ms |
 | `space` | Space | 0x20 |
 | `f1`, `f5` | F1, F5 | `ESC [ [ A`, `ESC [ [ E` (Linux console); `ESC O P`, `ESC [ 1 1 ~`; `ESC [ 1 5 ~` |
+| `f2`-`f4`, `f6`-`f12` | F2-F4, F6-F12 (custom keys, #155) | `ESC [ [ B`, `C`, `D` (Linux console F2-F4); `ESC O Q`, `R`, `S`, `ESC [ 1 2 ~`, `1 3 ~`, `1 4 ~` (xterm F2-F4); `ESC [ 1 7 ~`, `1 8 ~`, `1 9 ~`, `2 0 ~`, `2 1 ~` (F6-F10); `ESC [ 2 3 ~` (F11); `ESC [ 2 4 ~` (F12) |
 | the character itself | `0`-`9`, `a`-`z`, `A`-`Z`, `?`, `+`, `-`, `=`, `<`, `>` | The single byte |
 
 Shift-Tab on the Linux console depends on the console keymap (**VERIFY (M14)**: the default keymaps of the
