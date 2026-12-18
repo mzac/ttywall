@@ -18,6 +18,7 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
+from ttywall.core import clientver
 from ttywall.core.dashboards import FONT_NAME
 from ttywall.render.term import profile_for_term
 from ttywall.transport import wire
@@ -298,6 +299,7 @@ class DisplaySession:
         caps = hello.get("caps")
         self.caps = [c for c in caps if isinstance(c, str)][:16] if isinstance(caps, list) else []
         self.hello = {k: hello[k] for k in ("client", "cols", "rows", "term", "hostname") if k in hello}
+        self.hello.update(clientver.clean_hello(hello))   # sha256 + build id of the client (#154)
         if hello.get("glyphs") in ("blocks", "basic"):
             self.hello["glyphs"] = hello["glyphs"]
         if isinstance(hello.get("font"), str) and FONT_NAME.match(hello["font"]):
@@ -315,6 +317,8 @@ class DisplaySession:
                 self.hello["gfx_error"] = "".join(ch for ch in why if ch.isprintable())[:100]
         else:
             self.hello["gfx"] = {k: self.gfx[k] for k in ("w", "h", "bpp", "fmt")}
+            self.hello["gfx"]["tc"] = len(self.gfx["enc"]) > 1
+            self.hello["gfx"]["layer"] = bool(self.gfx.get("layer"))
         if self.caps:
             self.hello["caps"] = list(self.caps)
         ctx = self.ctx
@@ -338,7 +342,7 @@ class DisplaySession:
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
                    gfx_stop=self.stop_graphics, label=self.row.name,
-                   client=str(self.hello.get("client", ""))[:40])
+                   client=str(self.hello.get("client", ""))[:40], client_hello=dict(self.hello))
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
             self.close(CLOSE_OVERLOAD, "too many viewers")

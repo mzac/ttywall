@@ -137,6 +137,8 @@ def test_install_idempotent_and_uninstall_restores_every_byte(script, tmp_path):
     assert (r / "etc/systemd/journald.conf.d/ttywall.conf").read_text().strip().endswith("Storage=volatile")
     assert (r / "var/lib/ttywall/install-manifest").exists()
     assert oct((r / "var/lib/ttywall").stat().st_mode & 0o777) == "0o700"
+    from ttywall.web.clientpack import build_id
+    assert (r / "var/lib/ttywall/build").read_text().strip() == build_id(REPO / "client")   # #154: reported in the hello
 
     # a second run changes nothing at all
     res2 = sh(script, r, *COMMON)

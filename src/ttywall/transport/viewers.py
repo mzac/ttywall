@@ -90,6 +90,7 @@ class Viewer:
     sent_keys: tuple[str, ...] = ()
     label: str = ""
     client: str = ""
+    client_hello: dict = field(default_factory=dict)  # the hello as kept (sha256, build, caps, gfx): update tracking (#154)
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -143,6 +144,8 @@ class ViewerRegistry:
         self._m_full = m.counter("ttywall_full_repaints_total", "Full repaints", ["display"])
         self._m_conn = m.gauge("ttywall_display_connected", "Display has a live session", ["display"])
         self._m_screen = m.gauge("ttywall_display_screen_on", "Display screen state", ["display"])
+        self._m_outdated = m.gauge("ttywall_display_client_outdated",
+                                   "The connected display's client differs from the one this server serves (1) or not (0)", ["display"])
         self._m_gfx_frames = m.counter("ttywall_gfx_frames_total", "Graphics pictures sent", ["display"])
         self._m_gfx_skipped = m.counter("ttywall_gfx_skipped_total", "Graphics ticks skipped (window, queue or cap)",
                                         ["display"])
@@ -176,6 +179,7 @@ class ViewerRegistry:
             if v.display_id not in config.displays and not v.display_id.startswith("viewer:"):
                 self.remove(v)
                 self._m_conn.remove(display=v.display_id)
+                self._m_outdated.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
                            self._m_gfx_on):
                     mm.remove(display=v.display_id)
@@ -270,6 +274,9 @@ class ViewerRegistry:
         self.sync_font(v)
         self._m_viewers.set(len(self._viewers))
         self._m_conn.set(1, display=v.display_id)
+        upd = self.client_update(v.display_id)
+        if upd is not None:
+            self._m_outdated.set(1 if upd["outdated"] else 0, display=v.display_id)
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
         self._wake.set()
         return True
@@ -284,6 +291,17 @@ class ViewerRegistry:
             del self._viewers[v.display_id]
             self._m_viewers.set(len(self._viewers))
             self._m_conn.set(0, display=v.display_id)
+            self._m_outdated.remove(display=v.display_id)
+
+    def client_update(self, display: str) -> dict | None:
+        """Update tracking of the connected display's client (``core.clientver.assess``); None without a client hello."""
+        v = self._viewers.get(display)
+        if v is None or not v.client_hello:
+            return None
+        from ttywall.core import clientver
+        from ttywall.web.clientpack import server_info
+
+        return clientver.assess(v.client_hello, server_info())
 
     def get(self, display_id: str) -> Viewer | None:
         return self._viewers.get(display_id)

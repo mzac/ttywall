@@ -57,9 +57,9 @@ class WebContext:
         if self.pairing is None:
             self.pairing = Pairing(self.displays, clock=self.auth.clock)
         if self.client_pack is None:
-            from ttywall.web.clientpack import ClientPack
+            from ttywall.web.clientpack import default_pack
 
-            self.client_pack = ClientPack()
+            self.client_pack = default_pack()
         if self.hub is None:
             self.hub = DisplayHub()
 

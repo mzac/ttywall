@@ -36,6 +36,11 @@ def client_dir() -> Path:
     raise ClientFilesMissing("the display client files (client/) are not installed with this server")
 
 
+def build_id(root: Path, version: str = __version__) -> str:
+    """``<version>+<first 12 hex of the client file's sha256>``: names one exact client (#154)."""
+    return f"{version}+{hashlib.sha256((root / 'ttywall-tty').read_bytes()).hexdigest()[:12]}"
+
+
 def build_installer(root: Path, version: str = __version__) -> bytes:
     template = (root / "install" / "install.sh.in").read_text(encoding="utf-8")
 
@@ -49,8 +54,8 @@ def build_installer(root: Path, version: str = __version__) -> bytes:
             raise ValueError(f"{name} contains the heredoc delimiter {MARKER}")
         return body.rstrip("\n")
 
-    out = EMBED.sub(embed, template).replace("@@VERSION@@", version)
-    if "@@" in out.replace("@@VERSION@@", ""):
+    out = EMBED.sub(embed, template).replace("@@VERSION@@", version).replace("@@BUILD@@", build_id(root, version))
+    if "@@" in out:
         left = re.search(r"@@[A-Za-z]+[^@\n]*@@", out)
         if left:
             raise ValueError(f"unresolved placeholder {left.group(0)!r}")
@@ -79,5 +84,30 @@ class ClientPack:
             self._cache = (stamp, {"install.sh": installer, "ttywall-tty": tty, "SHA256SUMS": sums})
         return self._cache[1]
 
+    def info(self) -> dict[str, str]:
+        """What this server serves: version, sha256 of ``ttywall-tty`` and the build id (compared with a display's hello)."""
+        f = self.files()
+        sha = hashlib.sha256(f["ttywall-tty"]).hexdigest()
+        return {"version": __version__, "sha256": sha, "build": f"{__version__}+{sha[:12]}"}
+
     def installer_sha256(self) -> str:
         return hashlib.sha256(self.files()["install.sh"]).hexdigest()
+
+
+_default: ClientPack | None = None
+
+
+def default_pack() -> ClientPack:
+    """The one pack of this process (the web context, MQTT and the metrics share its cache)."""
+    global _default
+    if _default is None:
+        _default = ClientPack()
+    return _default
+
+
+def server_info() -> dict[str, str] | None:
+    """``ClientPack.info()`` of the default pack; None when this server has no client files."""
+    try:
+        return default_pack().info()
+    except (ClientFilesMissing, OSError):
+        return None

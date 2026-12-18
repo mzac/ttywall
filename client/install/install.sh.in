@@ -22,6 +22,7 @@
 # Nothing runs until the last line: a cut-off download does nothing at all.
 
 VERSION="@@VERSION@@"
+BUILD="@@BUILD@@"
 MARK="# ttywall"
 
 say() { printf '%s\n' "$*"; }
@@ -332,6 +333,7 @@ step_files() {
   [ "$DRY" = 1 ] || chmod 0700 "$STATE"
   manifest_add "$(printf 'keep\t%s' "$CONF_DIR")"
   manifest_add "$(printf 'keep\t%s' "$STATE")"
+  printf '%s\n' "$BUILD" | put "$STATE/build" 0644   # the build id the client reports in its hello (#154)
   # configuration: written when missing; server, pin and tty are updated when given (re-runs stay quiet)
   if [ -f "$CONF" ]; then cp "$CONF" "$WORK/conf.cur"; else
     printf '# ttywall display client (written by the installer; kept on upgrade)\n' > "$WORK/conf.cur"
@@ -620,7 +622,8 @@ console_keys_status() {
 do_status() {
   say "ttywall display client: status${ROOT:+ (under $ROOT)}"
   inst=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$BIN" 2>/dev/null | head -n1)
-  note "installer version   $VERSION"
+  note "installer version   $VERSION ($BUILD)"
+  note "installed build     $(cat "$STATE/build" 2>/dev/null || echo unknown)"
   note "installed client    ${inst:-not installed}"
   if [ -z "$inst" ]; then say "Not installed."; return 0; fi
   note "server              $(kv_get "$CONF" server)"

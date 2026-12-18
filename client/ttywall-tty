@@ -603,6 +603,31 @@ class Credentials:
     name: str = ""
 
 
+_IDENT: dict[str, str] | None = None
+
+
+def identity(state_dir: str) -> dict[str, str]:
+    """``sha256`` of this very file and ``build`` (the id the installer wrote to ``<state dir>/build``), for the hello
+    (#154). Missing parts are left out; never an error. Read once."""
+    global _IDENT
+    if _IDENT is None:
+        out: dict[str, str] = {}
+        try:
+            with open(os.path.abspath(__file__), "rb") as fh:
+                out["sha256"] = hashlib.sha256(fh.read()).hexdigest()
+        except OSError:
+            pass
+        try:
+            with open(os.path.join(state_dir, "build"), encoding="utf-8") as fh:
+                b = fh.read(60).strip()
+            if re.match(r"^[0-9A-Za-z.+_-]{1,40}$", b):
+                out["build"] = b
+        except OSError:
+            pass
+        _IDENT = out
+    return dict(_IDENT)
+
+
 def credentials_path(state_dir: str) -> str:
     return os.path.join(state_dir, "credentials.json")
 
@@ -2195,6 +2220,7 @@ class Client:
         term = self.s.term or os.environ.get("TERM") or "linux"
         h: dict[str, Any] = {"proto": PROTO, "client": f"ttywall-tty/{VERSION}", "cols": self.cols,
                              "rows": self.rows, "term": term, "caps": [], "hostname": socket.gethostname()}
+        h.update(identity(self.s.state_dir))   # sha256 of this file and the installer's build id (#154)
         if self.tty.owned:
             h["caps"] = ["blank", "font", "rekey"]
             if self.keys_capable:

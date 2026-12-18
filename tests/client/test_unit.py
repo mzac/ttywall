@@ -278,3 +278,18 @@ def test_report_health_off_sends_no_health(tt, tmp_path, monkeypatch):
     s.report_health = True
     st = c.status()
     assert st["temp_c"] == 50.0 and st["throttled"] == 1 and st["cores"] >= 1
+
+
+def test_identity_reports_the_file_hash_and_the_installers_build_id(tt, tmp_path, monkeypatch):
+    import hashlib
+
+    (tmp_path / "build").write_text("0.2.0+0123456789ab\n")
+    monkeypatch.setattr(tt, "_IDENT", None)
+    got = tt.identity(str(tmp_path))
+    assert got == {"sha256": hashlib.sha256((CLIENT / "ttywall-tty").read_bytes()).hexdigest(), "build": "0.2.0+0123456789ab"}
+    monkeypatch.setattr(tt, "_IDENT", None)
+    (tmp_path / "build").write_text("<b>\n")   # not a build id: left out
+    assert "build" not in tt.identity(str(tmp_path))
+    monkeypatch.setattr(tt, "_IDENT", None)
+    assert "build" not in tt.identity(str(tmp_path / "none"))
+    monkeypatch.setattr(tt, "_IDENT", None)
