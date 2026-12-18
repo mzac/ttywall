@@ -6,6 +6,15 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 
 ## [Unreleased]
 
+### Changed
+- Radar `map: detailed` no more small artifacts: water and built-up areas are drawn as fills only (no outlines), water needs 60 px²
+  and a thickness of 2 px at the zoom drawn, closed shapes under 9 px, loose lines under 14 px and runways under 7 px are dropped,
+  helipads are never drawn, canals are their own layer (15 km), ways are joined end to end before they are simplified so the size
+  cuts apply to the road, new reaches (streets 8 km, secondary roads 30 km, built-up areas 25 km, railways 60 km, primary roads
+  80 km, taxiways and aprons 15 km), about 22 place names a picture (cities in capitals, towns to 60 km, villages and suburbs to
+  12 km). The rings of one water or built-up area are closed within that area, so two lakes that share a shore are both
+  filled; past the water reach the bundled lakes stay lines at the river level. The cache file format is v3: each area is downloaded once more after the upgrade and the old files are removed.
+
 ## [1.0.0] - 2026-12-18
 
 The first public release: the repository, the multi-arch image and the Home Assistant app.

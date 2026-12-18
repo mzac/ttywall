@@ -14,6 +14,7 @@ OpenStreetMap contributors, ODbL (the scope draws the attribution)."""
 from __future__ import annotations
 
 import array
+import collections
 import hashlib
 import itertools
 import json
@@ -35,7 +36,8 @@ from ttywall.render.gfx.map import KM_DEG, OSM_ATTRIBUTION, airports_near, user_
 
 log = logging.getLogger("ttywall.osm")
 
-MAGIC = b"TTOSM2\n"
+MAGIC = b"TTOSM3\n"           # v3: ways joined per layer, canals their own layer, new reaches (v2 files are ignored)
+FORMAT = 3
 DEFAULT_OVERPASS = "https://overpass-api.de/api/interpreter"
 # public instances tried in turn when the default is busy (502/503/429) or unreachable; an own overpass_url is used alone
 OVERPASS_MIRRORS = (DEFAULT_OVERPASS, "https://overpass.openstreetmap.fr/api/interpreter",
@@ -54,19 +56,29 @@ MAX_SPLIT = 2                     # a tile the server cannot answer in time is s
 READ_LIMIT = 256 << 20
 
 # layer -> (reach km: drawn, and downloaded, when the view range is at most this; phosphor level at brightness 1.0;
-# width). Reach is scaled by ``map_detail``.
+# width). Reach is scaled by ``map_detail``. ``built`` and ``water`` are areas: the level is the fill, they never get
+# an outline (a thin ring round every pond and field was the "small artifacts" of the old map).
 LAYERS: dict[str, tuple[float, int, int]] = {
-    "built": (40.0, 38, 1), "street": (20.0, 62, 1), "rail": (150.0, 88, 1), "secondary": (80.0, 82, 1),
-    "water": (60.0, 150, 1), "river": (150.0, 105, 1), "primary": (150.0, 112, 1), "trunk": (250.0, 140, 1),
-    "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (60.0, 110, 1), "runway": (60.0, 225, 2),
+    "built": (25.0, 12, 1), "street": (8.0, 62, 1), "rail": (60.0, 88, 1), "secondary": (30.0, 82, 1),
+    "water": (60.0, 32, 1), "river": (150.0, 105, 1), "canal": (15.0, 84, 1), "primary": (80.0, 112, 1),
+    "trunk": (250.0, 140, 1), "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (15.0, 110, 1),
+    "runway": (60.0, 225, 2),
 }
-DRAW_ORDER = ("built", "street", "secondary", "rail", "water", "river", "primary", "trunk", "motorway", "coast",
-              "taxi", "runway")
+DRAW_ORDER = ("built", "water", "street", "secondary", "rail", "canal", "river", "primary", "trunk", "motorway",
+              "coast", "taxi", "runway")
+AREA_LAYERS = ("built", "water")  # drawn as fills of closed rings only
+# size cuts, in pixels at the zoom drawn (see ``_keep``)
+MIN_RING_PX = 9                   # a closed shape smaller than this (extent) is not drawn
+MIN_LINE_PX = 14                  # a line that touches nothing else and is shorter than this is not drawn
+MIN_RUNWAY_PX = 7
+MIN_WATER_AREA_PX = 60            # a water body needs this many square pixels ...
+MIN_WATER_THICK_PX = 2.0          # ... and a thickness (2 * area / perimeter) of this many pixels
+ISOLATED_EXEMPT = ("coast", "runway", "built", "water")
 NE_BEYOND = {"coast": "coast", "water": "lakes", "river": "rivers"}   # bundled stand-in past the layer's reach
-FILL_LEVEL = 9                    # faint fill of built-up areas
-PLACE_REACH = {"city": 400.0, "town": 120.0, "suburb": 40.0, "village": 40.0, "hamlet": 15.0}
+NE_LEVEL = {"water": LAYERS["river"][1]}  # the bundled lakes are lines: at the river level, not the faint water fill
+PLACE_REACH = {"city": 400.0, "town": 60.0, "suburb": 12.0, "village": 12.0, "hamlet": 0.0}   # hamlets: never
 PLACE_RANK = {"city": 0, "town": 1, "suburb": 2, "village": 3, "hamlet": 4}
-MAX_LABELS = 60                   # place names per picture (the biggest first)
+MAX_LABELS = 22                   # place names per picture (the biggest first); cities are drawn in capitals
 PLACE_LEVEL = {"city": 150, "town": 130, "suburb": 95, "village": 95, "hamlet": 80}
 
 # Overpass groups: (name, grid n: the area is asked for in n x n tiles (a city's primary roads in a 75 km tile are
@@ -78,12 +90,12 @@ GROUPS: list[tuple[str, int, list[tuple[str, str]]]] = [
     ("secondary", 4, [(_HW.format("secondary|tertiary"), "secondary")]),
     ("streets", 2, [(_HW.format("residential|unclassified|living_street"), "street")]),
     ("water", 2, [('way["railway"="rail"]', "rail"), ('way["waterway"="river"]', "river"),
-                  ('way["natural"="coastline"]', "coast"), ('way["waterway"="canal"]', "water"),
+                  ('way["natural"="coastline"]', "coast"), ('way["waterway"="canal"]', "canal"),
                   ('way["natural"="water"]', "water"), ('way["landuse"="reservoir"]', "water"),
                   ('rel["natural"="water"]', "water")]),
     ("urban", 1, [('way["landuse"="residential"]', "built"), ('node["place"="city"]', "@city"),
                   ('node["place"="town"]', "@town"), ('node["place"~"^(village|suburb)$"]', "@village")]),
-    ("aero", 1, [('way["aeroway"~"^(runway|taxiway|apron|helipad)$"]', "runway")]),
+    ("aero", 1, [('way["aeroway"="runway"]', "runway"), ('way["aeroway"~"^(taxiway|apron)$"]', "taxi")]),
 ]
 
 
@@ -102,8 +114,10 @@ def classify(tags: dict[str, str]) -> str | None:
                 "living_street": "street"}.get(hw)
     if tags.get("railway") == "rail":
         return "rail"
-    if tags.get("waterway") in ("river", "canal"):
+    if tags.get("waterway") == "river":
         return "river"
+    if tags.get("waterway") == "canal":
+        return "canal"
     nat = tags.get("natural")
     if nat == "coastline":
         return "coast"
@@ -114,7 +128,7 @@ def classify(tags: dict[str, str]) -> str | None:
     aw = tags.get("aeroway")
     if aw == "runway":
         return "runway"
-    if aw in ("taxiway", "apron", "helipad"):
+    if aw in ("taxiway", "apron"):                  # helipads are never drawn
         return "taxi"
     return None
 
@@ -280,6 +294,70 @@ def dp(pts: list[tuple[int, int]], tol: float) -> list[tuple[int, int]]:
     return [p for p, k in zip(pts, keep) if k]
 
 
+def join_chains(ends: list[tuple[Any, Any]]) -> list[list[tuple[int, bool]]]:
+    """Which lines continue one another. ``ends`` holds (first point, last point) per line; two lines are joined where
+    exactly two line ends meet in one point (a junction of three or more is left alone, so is a closed line). Returns
+    chains of (line index, reversed): the lines of a chain are laid end to end, a ring closes when its ends meet."""
+    at: dict[Any, list[int]] = {}
+    for i, (p, q) in enumerate(ends):
+        if p != q:
+            at.setdefault(p, []).append(i)
+            at.setdefault(q, []).append(i)
+    used = bytearray(len(ends))
+
+    def first(i: int, rev: bool) -> Any:
+        return ends[i][1] if rev else ends[i][0]
+
+    def last(i: int, rev: bool) -> Any:
+        return ends[i][0] if rev else ends[i][1]
+
+    def other(pt: Any, i: int) -> int | None:
+        near = at.get(pt, ())
+        if len(near) != 2:
+            return None
+        j = near[0] if near[1] == i else near[1]
+        return None if used[j] else j
+
+    out: list[list[tuple[int, bool]]] = []
+    for i in range(len(ends)):
+        if used[i]:
+            continue
+        used[i] = 1
+        chain = [(i, False)]
+        out.append(chain)
+        if ends[i][0] == ends[i][1]:
+            continue
+        while True:                               # at the tail
+            pt = last(*chain[-1])
+            j = other(pt, chain[-1][0])
+            if j is None:
+                break
+            used[j] = 1
+            chain.append((j, ends[j][1] == pt))
+            if last(*chain[-1]) == first(*chain[0]):
+                break                             # the ring is closed
+        while first(*chain[0]) != last(*chain[-1]):   # at the head
+            pt = first(*chain[0])
+            j = other(pt, chain[0][0])
+            if j is None:
+                break
+            used[j] = 1
+            chain.insert(0, (j, ends[j][0] == pt))
+    return out
+
+
+def join_points(lines: list[list[tuple[int, int]]]) -> list[list[tuple[int, int]]]:
+    """``join_chains`` on point lists (first and last point decide); the joint point is kept once."""
+    out = []
+    for chain in join_chains([(ln[0], ln[-1]) for ln in lines]):
+        pts: list[tuple[int, int]] = []
+        for i, rev in chain:
+            ln = lines[i][::-1] if rev else lines[i]
+            pts.extend(ln if not pts else ln[1:])
+        out.append(pts)
+    return out
+
+
 def _subdivide(pts: list[tuple[int, int]], step: int) -> list[tuple[int, int]]:
     """No segment longer than ``step`` (so a chunk filed under its first point's cell reaches at most half a cell
     beyond it)."""
@@ -331,6 +409,7 @@ class Builder:
         for layer, lines in feats:
             if layer not in self.layers:
                 continue
+            proj: list[list[tuple[int, int]]] = []
             for ln in lines:
                 pts: list[tuple[int, int]] = []
                 for la, lo in ln:
@@ -338,6 +417,13 @@ class Builder:
                     p = (round(e * 1000), round(n * 1000))
                     if not pts or pts[-1] != p:
                         pts.append(p)
+                if len(pts) >= 2:
+                    proj.append(pts)
+            if layer in AREA_LAYERS and len(proj) > 1:
+                # the rings of one area (a relation's member ways) are closed within the feature: two lakes that share a
+                # way would leave four ends in one point and neither would close if joined across the whole layer
+                proj = [r for r in join_points(proj) if len(r) >= 4 and r[0] == r[-1]]
+            for pts in proj:
                 pts = dp(pts, TOLS[0])
                 if len(pts) >= 2:
                     self.layers[layer].append(array.array("i", itertools.chain.from_iterable(pts)))
@@ -354,24 +440,52 @@ class Builder:
     def finish(self) -> bytes:
         blocks: dict[str, array.array] = {}
         for layer, lines in self.layers.items():
-            for flat in lines:
-                cur = list(zip(flat[0::2], flat[1::2]))
+            # ways are joined end to end first: the size cuts of the finer levels apply to the road, not to its fragments
+            chains = join_chains([((f[0], f[1]), (f[-2], f[-1])) for f in lines])
+            area = layer in AREA_LAYERS
+            for chain in chains:
+                cur: list[tuple[int, int]] = []
+                for i, rev in chain:
+                    flat = lines[i]
+                    pts = list(zip(flat[0::2], flat[1::2]))
+                    if rev:
+                        pts.reverse()
+                    cur.extend(pts if not cur else pts[1:])
+                if area and (len(cur) < 4 or cur[0] != cur[-1]):
+                    continue                      # an area is a closed ring; open pieces are never drawn as lines
                 for lod, tol in enumerate(TOLS):
                     if lod:
                         cur = dp(cur, tol)
                         xs, ys = [p[0] for p in cur], [p[1] for p in cur]
                         if len(cur) < 2 or max(max(xs) - min(xs), max(ys) - min(ys)) < 2 * tol:
                             break                 # too small for this level (and the coarser ones)
-                    self._file(blocks, layer, lod, cur)
+                    if area:
+                        if len(cur) < 4:
+                            break
+                        self._file_ring(blocks, layer, lod, cur)
+                    else:
+                        self._file(blocks, layer, lod, cur)
         body = bytearray()
         index: dict[str, list[int]] = {}
         for key in sorted(blocks):
             z = zlib.compress(_tobytes(blocks[key]), 6)
             index[key] = [len(body), len(z)]
             body += z
-        head = zlib.compress(json.dumps({"v": 2, "built": time.time(), "tols": TOLS, "cells": CELLS, "index": index,
+        head = zlib.compress(json.dumps({"v": FORMAT, "built": time.time(), "tols": TOLS, "cells": CELLS, "index": index,
                                          "places": self.places}, separators=(",", ":")).encode())
         return MAGIC + struct.pack("<I", len(head)) + head + bytes(body)
+
+    @staticmethod
+    def _file_ring(blocks: dict[str, array.array], layer: str, lod: int, pts: list[tuple[int, int]]) -> None:
+        """An area is filed whole (a ring cut at cell edges cannot be filled): in the cell of its first point when it is
+        no larger than a cell, else in the ``<layer>+`` block that every view reads."""
+        c = CELLS[lod]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        if max(max(xs) - min(xs), max(ys) - min(ys)) <= c:
+            key = f"{layer}:{lod}:{pts[0][0] // c}:{pts[0][1] // c}"
+        else:
+            key = f"{layer}+:{lod}:0:0"
+        _put(blocks.setdefault(key, array.array("i")), pts)
 
     def _file(self, blocks: dict[str, array.array], layer: str, lod: int, pts: list[tuple[int, int]]) -> None:
         c = CELLS[lod]
@@ -450,6 +564,19 @@ class OsmStore:
             for cy in range(int((y0 - h) // c), int((y1 + h) // c) + 1):
                 if (cx, cy) in cells:
                     yield from self.block(layer, lod, cx, cy)
+
+
+def _rings(store: "OsmStore", layer: str, lod: int, x0: float, y0: float, x1: float, y1: float):
+    """Closed rings (xs, ys in metres) of an area layer that may reach into the box."""
+    c = store.cells[lod]
+    cells = store.index.get((layer, lod))
+    if cells:
+        for cx in range(int(x0 // c) - 1, int(x1 // c) + 2):
+            for cy in range(int(y0 // c) - 1, int(y1 // c) + 2):
+                if (cx, cy) in cells:
+                    yield from store.block(layer, lod, cx, cy)
+    if (layer + "+", lod) in store.index:
+        yield from store.block(layer + "+", lod, 0, 0)
 
 
 # ---- the area: download or read a file, build in a background thread, refresh -------------------------------------------
@@ -546,7 +673,7 @@ class OsmArea:
                 st = f"{s.st_size}:{s.st_mtime_ns}"
             except OSError:
                 pass
-        raw = f"v2|{self.centre[0]:.2f},{self.centre[1]:.2f}|{src}|{self.detail}|{st}"
+        raw = f"v{FORMAT}|{self.centre[0]:.2f},{self.centre[1]:.2f}|{src}|{self.detail}|{st}"
         return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
     @property
@@ -611,7 +738,11 @@ class OsmArea:
         limit = time.time() - 2 * self.refresh_s
         for p in self.path.parent.glob("*.bin"):
             try:
-                if p != self.path and p.stat().st_mtime < limit:
+                if p == self.path:
+                    continue
+                with open(p, "rb") as fh:
+                    old_format = fh.read(len(MAGIC)) != MAGIC      # an older file format is never read again
+                if old_format or p.stat().st_mtime < limit:
                     p.unlink()
             except OSError:
                 pass
@@ -768,6 +899,54 @@ def _dashes(flat: list[float], on: float, off: float):
                 pen, drawing = 0.0, not drawing
 
 
+def assemble(chunks) -> list[tuple[list[int], list[int]]]:
+    """Chunks of a layer (cut at cell edges) laid end to end again, so the size cuts see the whole road."""
+    chunks = list(chunks)
+    out: list[tuple[list[int], list[int]]] = []
+    chains = join_chains([((xs[0], ys[0]), (xs[-1], ys[-1])) for xs, ys in chunks])
+    for chain in chains:
+        if len(chain) == 1:
+            out.append(chunks[chain[0][0]])
+            continue
+        gx: list[int] = []
+        gy: list[int] = []
+        for i, rev in chain:
+            xs, ys = chunks[i]
+            if rev:
+                xs, ys = xs[::-1], ys[::-1]
+            gx.extend(xs if not gx else xs[1:])
+            gy.extend(ys if not gy else ys[1:])
+        out.append((gx, gy))
+    return out
+
+
+def keep_shape(layer: str, xs: list[int], ys: list[int], mpx: float, ends, q: float) -> bool:
+    """The size cuts (pixels at the zoom drawn): what is too small to read is not drawn at all."""
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    ext = max(w, h) / mpx
+    closed = xs[0] == xs[-1] and ys[0] == ys[-1] and len(xs) >= 4
+    if layer in AREA_LAYERS:
+        if not closed or ext < MIN_RING_PX:
+            return False
+        if layer == "water":
+            if w * h < MIN_WATER_AREA_PX * mpx * mpx:
+                return False                          # a ring never covers more than its box: no need to measure it
+            area = abs(sum(xs[i] * ys[i + 1] - xs[i + 1] * ys[i] for i in range(len(xs) - 1))) / 2 / (mpx * mpx)
+            per = sum(math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) for i in range(len(xs) - 1)) / mpx
+            return area >= MIN_WATER_AREA_PX and 2 * area / max(per, 1e-9) >= MIN_WATER_THICK_PX
+        return True
+    if closed and ext < MIN_RING_PX:
+        return False
+    if layer == "runway":
+        return ext >= MIN_RUNWAY_PX
+    if ext < MIN_LINE_PX and not closed and layer not in ISOLATED_EXEMPT:
+        a = ends[(round(xs[0] / q), round(ys[0] / q))]
+        b = ends[(round(xs[-1] / q), round(ys[-1] / q))]
+        if a == 1 and b == 1:
+            return False                              # touches nothing: a speck
+    return True
+
+
 def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj, range_km: float, *,
                     brightness: float = 0.7, labels: bool = True, label_font=None, airports_on: bool = True,
                     k: float = 1.0):
@@ -790,24 +969,41 @@ def render_detailed(area: OsmArea, S: int, cx: int, cy: int, R: int, proj: Proj,
     for layer, lvl in (("admin1", 80), ("border", 130)):
         for pts in world().lines(layer, proj, range_km):
             d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(lvl))
+    mpx = 1.0 / s                                   # metres per pixel
+    q = max(1.0, 1.5 * mpx)
+    shapes: dict[str, list[tuple[list[int], list[int]]]] = {}
+    ends: collections.Counter = collections.Counter()
+    for layer in DRAW_ORDER:
+        if range_km > LAYERS[layer][0] * f:
+            continue
+        if layer in AREA_LAYERS:
+            shapes[layer] = list(_rings(store, layer, lod, *box))
+            continue
+        shapes[layer] = assemble(store.lines(layer, lod, *box))
+        if layer not in ISOLATED_EXEMPT:
+            for xs, ys in shapes[layer]:
+                ends[(round(xs[0] / q), round(ys[0] / q))] += 1
+                ends[(round(xs[-1] / q), round(ys[-1] / q))] += 1
     for layer in DRAW_ORDER:
         reach, level, width = LAYERS[layer]
-        if range_km > reach * f:
+        if layer not in shapes:
             ne = NE_BEYOND.get(layer)     # beyond the downloaded area: the bundled line, same brightness
             if ne:
                 for pts in world().lines(ne, proj, range_km):
-                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts], fill=lv(level))
+                    d.line([(cx + e / range_km * R, cy - n / range_km * R) for e, n in pts],
+                           fill=lv(NE_LEVEL.get(layer, level)))
             continue
         fill = lv(level)
         w = width if layer != "runway" or range_km > 30 else 3
-        for xs, ys in store.lines(layer, lod, *box):
+        for xs, ys in shapes[layer]:
             if len(xs) < 2:
                 continue
+            kind = keep_shape(layer, xs, ys, mpx, ends, q)
+            if not kind:
+                continue
             flat = _flat(xs, ys, oe, on, cx, cy, s)
-            if layer == "built":
-                if xs[0] == xs[-1] and ys[0] == ys[-1] and len(xs) >= 4:
-                    d.polygon(flat, fill=max(1, round(FILL_LEVEL * brightness)))
-                d.line(flat, fill=fill, width=1)
+            if layer in AREA_LAYERS:
+                d.polygon(flat, fill=fill)                  # a fill, never an outline
             elif layer == "rail":
                 for seg in _dashes(flat, 7 * k, 4 * k):
                     d.line(seg, fill=fill, width=1)
@@ -852,11 +1048,12 @@ def _place_labels(d, store: OsmStore, font, box, oe: float, on: float, cx: int, 
         x, y = cx + (e - oe) * s, cy - (n - on) * s
         if (x - cx) ** 2 + (y - cy) ** 2 > (R - 6) ** 2:
             continue
-        bb = d.textbbox((x + 5 * k, y - 8 * k), name, font=font)
-        rect = (bb[0] - 3, bb[1] - 2, bb[2] + 3, bb[3] + 2)
+        txt = name.upper() if kind == "city" else name
+        bb = d.textbbox((x + 5 * k, y - 8 * k), txt, font=font)
+        rect = (bb[0] - 12 * k, bb[1] - 6 * k, bb[2] + 12 * k, bb[3] + 6 * k)      # room round a name: ~22 a picture
         if any(rect[0] < t[2] and t[0] < rect[2] and rect[1] < t[3] and t[1] < rect[3] for t in taken):
             continue
         taken.append(rect)
         lvl = lv(PLACE_LEVEL[kind])
         d.rectangle((x - 1, y - 1, x + 1, y + 1), fill=lvl)
-        d.text((x + 5 * k, y - 8 * k), name, font=font, fill=lvl)
+        d.text((x + 5 * k, y - 8 * k), txt, font=font, fill=lvl)

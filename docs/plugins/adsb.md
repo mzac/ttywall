@@ -367,13 +367,13 @@ frame, so frame time and bandwidth do not change.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `map` | `none` | `none`: the plain scope. `vector`: built-in lines, no network. `tiles`: raster tiles from a tile server. `detailed`: a local OpenStreetMap extract of your area drawn as lines (roads, rail, water, built-up areas, runways, place names) |
+| `map` | `none` | `none`: the plain scope. `vector`: built-in lines, no network. `tiles`: raster tiles from a tile server. `detailed`: a local OpenStreetMap extract of your area drawn as lines and fills (roads, rail, water and built-up areas as fills, runways, place names) |
 | `map_style` | `phosphor` | `phosphor`: the map is drawn at low phosphor levels under rings, labels and blips. `color` is accepted but draws phosphor until the true-colour picture encoding (#149) exists |
 | `map_airports` | `true` | `vector` only: airports as runway strokes (large airports at ranges up to 250 km, medium ones up to 100 km) with their ICAO code at close range (large up to 95 km, so still on a 50 NM scope; medium up to 50 km) |
 | `map_brightness` | `0.7` | 0 to 1: scales the map's levels |
 | `map_tiles` | OpenStreetMap | `tiles` only: an XYZ URL with `{z}`, `{x}` and `{y}`, e.g. a self-hosted tile server. Put a key-protected URL in the page only if you accept it in the configuration (it is not a secret store) |
 | `map_detail` | `normal` | `detailed` only: `low` (half the ranges at which each layer appears), `normal`, `high` (1.5 times; larger area downloaded, a bigger cache) |
-| `map_labels` | `true` | `detailed` only: place names (cities to 400 km, towns to 120 km, villages and suburbs to 40 km) |
+| `map_labels` | `true` | `detailed` only: place names (about 22 a picture: cities to 400 km, in capitals, towns to 60 km, villages and suburbs to 12 km) |
 | `map_refresh_days` | `30` | `detailed` only: the extract is downloaded again in the background after this many days (the old one is drawn meanwhile) |
 | `overpass_url` | public Overpass instances (overpass-api.de, then the openstreetmap.fr, kumi.systems and private.coffee instances when it is busy) | `detailed` only: another Overpass API endpoint, e.g. your own |
 | `map_file` | | `detailed` only: a file you made instead of the download: Overpass JSON or plain `.osm` XML (see below) |
@@ -409,7 +409,7 @@ Zooming and panning never ask the server anything.
 
 The result is simplified at three levels of detail and kept as one compact file in `<data dir>/cache/osm/<hash>.bin` (not in
 the database, so never in a backup or export; delete it to force a download; files no page has used for two refresh
-periods are removed). It takes about 6 bytes per point: 1 MB for the main roads of 50 x 50 km plus the streets of 500 km² of a
+periods and files of an older format are removed; after an upgrade that changes the format the extract is downloaded once more). It takes about 6 bytes per point: 1 MB for the main roads of 50 x 50 km plus the streets of 500 km² of a
 dense city; for a whole area around a big city we estimate 10 to 15 MB, well below 30 MB.
 
 The scope picks the level of detail from its range and draws a layer only up to its reach (the radius it is downloaded to
@@ -419,14 +419,26 @@ as well, times the `map_detail` factor; past it, coast, lakes and rivers come fr
 | --- | --- | --- |
 | motorways | 400 km | brightest roads, 2 px |
 | trunk roads, city names | 250 / 400 km | bright |
-| primary roads, railways (dashed), rivers, coastline | 150 km | medium |
-| secondary and tertiary roads | 80 km | dim |
-| lakes, reservoirs, canals; runways (2 px), taxiways, aprons | 60 km | lakes bright, runways brightest |
-| built-up areas (faint fill), village and suburb names | 40 km | very dim |
-| residential and unclassified streets | 20 km | dim |
-| town names | 120 km | dim |
+| primary roads | 80 km | medium |
+| railways (dashed) | 60 km | medium |
+| rivers, coastline | 150 km | medium |
+| secondary and tertiary roads | 30 km | dim |
+| canals | 15 km | dim |
+| lakes and reservoirs (fill only) | 60 km | faint fill |
+| runways (2 px) | 60 km | brightest |
+| taxiways, aprons | 15 km | medium |
+| built-up areas (faint fill only) | 25 km | very dim |
+| residential and unclassified streets | 8 km | dim |
+| town names / village and suburb names | 60 / 12 km | dim |
 
-Place names are dim, avoid each other (at most 60, larger places first) and are drawn under the flight labels. The map is
+The map is cleaned so that nothing too small to read is drawn. Water and built-up areas are only ever fills, never
+outlines, and open pieces of them are not drawn. Water needs at least 60 square pixels and a thickness (twice the area over
+the perimeter) of 2 px at the zoom drawn, so ponds, ditches and reservoir slivers disappear when you zoom out and come back
+when you zoom in; a closed shape smaller than 9 px, a line shorter than 14 px that touches no other road, and a runway
+shorter than 7 px are dropped. The ways of one road are joined end to end before they are simplified, so these cuts apply to
+the road and not to a fragment of it. Helipads are never drawn. Cities are written in capitals.
+
+Place names are dim, avoid each other (at most 22, larger places first) and are drawn under the flight labels. The map is
 part of the static layer, so frame cost and bandwidth do not change (rebuilding the static layer at 1920x1080 with real city
 density takes about 10 to 90 ms). Names are shown in ASCII (the bundled font has no more). The lower left corner shows
 `© OpenStreetMap contributors` (the data is ODbL).
@@ -435,7 +447,7 @@ density takes about 10 to 90 ms). Names are shown in ASCII (the bundled font has
 `out geom;` JSON) or, from a `.osm.pbf` extract, with osmium:
 `osmium extract -b W,S,E,N region.osm.pbf -o area.osm` (plain XML; a `.pbf` itself is not read; filter it first with
 `osmium tags-filter` to keep it small, the whole file is read into memory). Only highways, railways, rivers, canals, water,
-coastline, residential land use, runways, taxiways, aprons, helipads and `place` nodes are used. The file is read again when it
+coastline, residential land use, runways, taxiways, aprons and `place` nodes are used. The file is read again when it
 changes.
 
 **Privacy of `detailed`:** the area queries tell the Overpass server bounding boxes around the receiver (centre
