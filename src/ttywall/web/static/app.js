@@ -267,6 +267,7 @@
         });
         sl.appendChild(sel); bar.appendChild(sl);
       }
+      if (!inp) bar.className = 'actions sortonly';  // only the phone's Sort by: no empty row on a wide screen
       tbl.parentNode.insertBefore(bar, tbl);
     }
     function rows() { return Array.prototype.slice.call((tbl.tBodies[0] || tbl).querySelectorAll('tr[data-id]')); }
@@ -308,7 +309,7 @@
         apply();
       });
     });
-    window.addEventListener('hashchange', function () { if (fromHash()) apply(); });
+    window.addEventListener('hashchange', function () { if (fromHash() || active()) apply(); });  // back on this tab: its sort shows in the URL again
     if (inp) inp.addEventListener('input', function () { view.filter = inp.value; apply(); });
     sel.addEventListener('change', function () { var v = this.value.split(':'); view.sort = v[0]; view.dir = v[1] === 'descending' ? 'descending' : 'ascending'; apply(); });
     apply();

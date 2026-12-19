@@ -133,6 +133,11 @@ def test_pages_sorted_sortable_remembered(base, size, request):
             assert pg.get_attribute("#pages th[data-sort=title]", "aria-sort") == "ascending"
             assert order(pg, "pages")[0] == "mid"
             shot(pg, f"pages-title-{tag}")
+            # to another tab and back: the remembered sort shows in the hash again
+            pg.evaluate("location.hash = 'dashboards'")
+            pg.wait_for_function("location.hash === '#dashboards'")
+            pg.evaluate("location.hash = 'pages'")
+            pg.wait_for_function("location.hash.startsWith('#pages&') && location.hash.includes('sort=title')")
             # a link wins over the remembered view
             pg.goto(base + "displays#pages&sort=boxes&dir=descending")
             pg.wait_for_selector("#pages tbody tr[data-id]")
@@ -155,7 +160,7 @@ def test_other_lists_sorted(base, size, request):
             ctx, pg = login(br, base, size)
             pg.goto(base + "displays#dashboards")
             pg.wait_for_selector("#dashboards tbody tr[data-id]")
-            assert order(pg, "dashboards") == ["dash2", "dash10", "Day", "night"] or order(pg, "dashboards") == ["Day", "dash2", "dash10", "night"]
+            assert order(pg, "dashboards") == ["dash2", "dash10", "Day", "night"]
             sort(pg, "#tab-dashboards", "dashboards", "every")
             assert order(pg, "dashboards")[-1] == "night"
             shot(pg, f"dashboards-{tag}")
@@ -169,8 +174,10 @@ def test_other_lists_sorted(base, size, request):
             pg.goto(base + "themes")
             pg.wait_for_selector("#themes tbody tr[data-id]")
             names = order(pg, "themes")
-            assert names == sorted(names, key=lambda s: s.lower()) or len(names) > 1
+            assert len(names) > 1 and names == sorted(names, key=lambda s: s.lower())
             assert pg.get_attribute("#themes th[data-sort=id]", "aria-sort") == "ascending"
+            # no empty sort row on a wide screen (it holds only the phone's Sort by)
+            assert pg.is_visible("main .sortonly") == (size["width"] < 700)
             shot(pg, f"themes-{tag}")
             assert pg.errors == []
             ctx.close()

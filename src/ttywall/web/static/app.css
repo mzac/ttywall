@@ -395,6 +395,7 @@ button.chip { width:auto; margin:0 .25rem .25rem 0; padding:.25rem .7rem; border
 button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); }
 .actions label.sortsel { display:none; }
 @media (max-width:640px) { .actions label.sortsel { display:block; margin:.4rem 0; } }
+@media (min-width:641px) { p.actions.sortonly { display:none; } }
 
 /* custom keys table (#155) */
 .keytable table.form td { vertical-align:top; }
