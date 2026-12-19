@@ -72,7 +72,19 @@ def _assign_field(e: Exception, did: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _fail(e: Exception, field: str | None = None) -> ApiError:
+def _path_field(e: Exception, skip: int) -> str | None:
+    """The refused setting's path inside its object or section: the segments a ConfigError carries without the
+    first ``skip`` ones (``plugins.0.`` / ``pages.<id>.`` / ``problems.``). None when it names nothing deeper."""
+    path = getattr(e, "path", None)
+    if not path or len(path) <= skip:
+        return None
+    return ".".join(str(p) for p in path[skip:])[:120]
+
+
+def _fail(e: Exception, field: str | None = None, skip: int | None = None) -> ApiError:
+    """``skip``: how many leading path segments of a ConfigError are the object itself (the field is the rest)."""
+    if field is None and skip is not None and isinstance(e, ConfigError):
+        field = _path_field(e, skip)
     if isinstance(e, SourceInUse):
         return _in_use(e)
     if isinstance(e, LockedError):
@@ -262,7 +274,7 @@ async def plugin_create(request: web.Request) -> web.Response:
             ctx.settings.delete_object("plugins", pid, actor=p.actor)
             raise
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e) from None
+        raise _fail(e, skip=2) from None
     _audit(ctx, request, "source_add", pid)
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid), status=201)
@@ -297,7 +309,7 @@ async def plugin_put(request: web.Request) -> web.Response:
         for name, value in secrets.items():
             ctx.settings.set_secret("plugins", pid, name, value, actor=p.actor)
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e) from None
+        raise _fail(e, skip=2) from None
     _audit(ctx, request, "source_edit", pid)
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid))
@@ -429,7 +441,9 @@ async def plugin_contexts(request: web.Request) -> web.Response:
 
 
 class _BadOptions(Exception):
-    pass
+    def __init__(self, message: str, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 async def _probe_setup(request: web.Request, body: dict[str, Any]):
@@ -469,7 +483,8 @@ async def _probe_setup(request: web.Request, body: dict[str, Any]):
     except jsonschema.ValidationError as e:
         from ttywall.plugins.base import describe_invalid
 
-        raise _BadOptions(f"invalid option {describe_invalid(e)}") from None
+        raise _BadOptions(f"invalid option {describe_invalid(e)}",
+                          ".".join(str(p) for p in e.absolute_path)[:120] or None) from None
     store_lookup = ctx.settings.secret_lookup("plugins", pid) if row is not None else None
 
     def lookup(config: Mapping[str, Any], name: str) -> str | None:
@@ -563,7 +578,7 @@ async def plugin_choices(request: web.Request) -> web.Response:
     try:
         pid, cls, doc, lookup = await _probe_setup(request, body)
     except _BadOptions as e:
-        raise ApiError(422, "invalid", str(e)) from None
+        raise ApiError(422, "invalid", str(e), field=e.field) from None
     if not isinstance(field, str) or field not in _choice_names(cls):
         raise ApiError(404, "not_found", "this source type has no such list")
     plugin = cls()
@@ -727,7 +742,7 @@ async def section_put(request: web.Request) -> web.Response:
         for sname, value in secrets.items():
             ctx.settings.set_secret("settings", name, sname, value, actor=p.actor)
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e) from None
+        raise _fail(e, skip=1) from None
     _audit(ctx, request, "settings_edit", name)
     await _changed(ctx)
     return web.json_response(section_doc(ctx, name))

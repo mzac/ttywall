@@ -33,16 +33,20 @@
   }
   // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
   // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
+  function markEl(f) {
+    if (!f) return;
+    for (var d = f.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;   // an option in a folded group
+    f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
+    f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
+    try { f.focus(); } catch (x) { /* hidden */ }
+  }
   function markField(e) {
     var n = e && e.field, M0 = window.TTYModal, t = M0 && M0.isOpen() && M0.top(), root = (t && t.body) || document, f = null;
     if (!n || typeof n !== 'string') return;
     var key = n.split('.')[0].replace(/[^A-Za-z0-9_-]/g, '');
     if (!key) return;
-    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('#' + p + key); return f; });
-    if (!f) return;
-    f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
-    f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
-    try { f.focus(); } catch (x) { /* hidden */ }
+    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('[id="' + p + key + '"]'); return f; });
+    markEl(f);
   }
   function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); } }
   // only the marks set from error.field: a form's own checks keep theirs
@@ -677,6 +681,12 @@
       if (sel.value === 'calm_after') { var n = Number(mins.value); if (!(n > 0)) throw Object.assign(new Error('give the minutes for "then solid after"'), { field: field || mins.id }); return { calm_after: durMinutes(n) }; }
       return sel.value || undefined;
     }
+    // the server names a setting of the problems section (ack_ttl, flash.crit): the id of its input on this form
+    function alertsId(field) {
+      var seg = String(field || '').split('.'), id = seg[0] === 'flash' && seg[1] ? 'flash-' + seg[1]
+        : ({ mute_breakthrough: 'mute-break', flashing: 'flashing-default' }[seg[0]] || seg[0].replace(/_/g, '-'));
+      return $(id) ? id : field;
+    }
     function toField(e) {   // a validation error on another tab: switch to it and focus the field
       var f = e.field && $(e.field);
       if (f) {
@@ -706,7 +716,7 @@
         if (mb) out.mute_breakthrough = durMinutes(mb); else delete out.mute_breakthrough;
         delete out.flash_decay;   // sources/displays overrides pass through untouched (they save in their own dialogs)
       } catch (e) { toField(e); return; }
-      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; setDirty(false); }, err);
+      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; setDirty(false); }, function (e) { e.field = alertsId(e.field); toField(e); });
     });
     $('flash-now').addEventListener('click', function () {
       var on = this.dataset.on !== 'yes';
@@ -880,9 +890,14 @@
       $('rule-add').disabled = rulesRo;
       $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length; tabInView();
     }
+    // the server names the rule's setting as <index>.<path> (0.cap, 0.match.source): the id of its input in the dialog
+    function ruleId(field) {
+      var p = String(field || '').replace(/^\d+\.?/, ''), id = { 'match.source': 'rule-source', 'match.key': 'rule-key', 'match.labels': 'rule-labels', action: 'rule-ignore' }[p] || 'rule-' + p.split('.')[0];
+      return p && $(id) ? id : field;
+    }
     function storeRules(list, msg) {
       var p = list.length ? api('PUT', 'settings/rules', { settings: list }) : api('DELETE', 'settings/rules').catch(function (e) { if (e.status !== 404) throw e; });
-      return p.then(function () { rules = list; renderRules(); M.close($('rule-box'), true); note('save-result', msg); }, err);
+      return p.then(function () { rules = list; renderRules(); M.close($('rule-box'), true); note('save-result', msg); }, function (e) { e.field = ruleId(e.field); err(e); });
     }
     // "ignore" makes the other effects moot (core/rules.py returns at once)
     function syncIgnore() {
@@ -2182,11 +2197,22 @@
     $('prev-size').addEventListener('change', function () { syncPvSize(); schedulePreview(); });
     $('prev-theme').addEventListener('change', schedulePreview);
     $('prev-go').addEventListener('click', preview);
+    // the server names the refused setting as boxes.<n from 0>[.at|widget|title|options...]: select that box and mark its
+    // input in the Advanced table (the x/y/width/height numbers, the widget, the title or the options JSON)
+    function pageErr(e) {
+      var m = /^boxes\.(\d+)(?:\.(\w+))?/.exec(String((e && e.field) || '')), row = m && $('page-boxes').querySelectorAll('tbody tr.box')[Number(m[1])];
+      err(e);
+      if (!row) return;
+      selectBox(Number(m[1]), true);
+      var det = $('page-boxes').closest('details'); if (det) det.open = true;
+      var ins = row.querySelectorAll('input, select'), k = m[2];
+      markEl(k === 'at' ? ins[1] : k === 'widget' ? ins[0] : k === 'title' ? ins[5] : k === 'options' ? ins[6] : ins[0]);
+    }
     $('page-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
       var doc; try { doc = collectPage(); } catch (e) { return err(e); }
-      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(reload, err);
+      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(reload, pageErr);
     });
     // Apply: save and keep editing (the dialog stays open; the page list behind it is brought up to date)
     $('page-apply').addEventListener('click', function () {
@@ -2200,7 +2226,7 @@
         if (o) o.doc = doc; else layout.pages.push({ id: id, doc: doc, locked: false, origin: 'ui' });
         renderPageList(); M.rebase($('page-box'));
         say('saved ' + new Date().toLocaleTimeString() + ': the displays show it now');
-      }, function (e) { b.disabled = false; err(e); });
+      }, function (e) { b.disabled = false; pageErr(e); });
     });
     renderDashList(); renderPageList(); hashEdit(hashAtLoad);
     // issue #140: /displays?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor

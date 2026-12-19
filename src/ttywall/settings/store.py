@@ -292,11 +292,14 @@ class SettingsStore:
         widget. Source instances come from the store, then ``plugins`` (what an import declares)."""
         from ttywall.core.pageoptions import check_pages, plugin_types_of
 
+        from ttywall.core.pageoptions import option_errors
+
         types = plugin_types_of([o.doc for o in self.list_objects("plugins")])
         types.update(plugin_types_of(plugins))
         bad = check_pages(pages, types, self.process.plugin_dirs or ())
         if bad:
-            raise ConfigError("; ".join(bad)[:600])
+            first = option_errors(pages, types, self.process.plugin_dirs or ())[0]
+            raise ConfigError("; ".join(bad)[:600], path=("pages", first[0], "boxes", first[1] - 1, "options") + tuple(first[2]))
 
     def list_objects(self, kind: str, *, only_enabled: bool = False) -> list[ObjectRow]:
         t = self._table(kind)
