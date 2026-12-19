@@ -1,0 +1,22 @@
+# Example: a quiet evening page. A big clock and one line per source, the problem list only as a small box, no
+# alert flashing wanted at night: pair it with a schedule that switches to this dashboard (docs/examples.md).
+plugins:
+  - {id: clock, type: clock}
+  - {id: k8s, type: kubernetes}
+  - {id: icinga, type: icinga, url: "https://icinga.example.com:5665", username: ttywall}
+
+pages:
+  example-quiet:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: clock.big, at: [4, 1, 16, 6]}
+      - widget: note
+        at: [4, 7, 16, 2]
+        options: {text: "All quiet.", align: center, colour: dim}
+      - {widget: strip, at: [0, 9, 17, 3], title: Sources}
+      - {widget: problems, at: [17, 9, 7, 3]}
+
+dashboards:
+  example-quiet:
+    pages: [example-quiet]
+    theme: dark16

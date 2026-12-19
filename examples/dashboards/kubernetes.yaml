@@ -1,0 +1,19 @@
+# Example: Kubernetes detail page (docs/architecture.md 7.2): cluster summary, nodes with meters, workloads,
+# unhealthy pods and the problem list. Needs the kubernetes source (docs/plugins/kubernetes.md; in a cluster the
+# service account is used, elsewhere add a kubeconfig or token in the web interface).
+plugins:
+  - {id: k8s, type: kubernetes}
+
+pages:
+  example-kubernetes:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: k8s.summary, at: [0, 0, 24, 2]}
+      - {widget: k8s.nodes, at: [0, 2, 14, 5]}
+      - {widget: k8s.workloads, at: [14, 2, 10, 5]}
+      - {widget: k8s.pods_unhealthy, at: [0, 7, 14, 5]}
+      - {widget: problems, at: [14, 7, 10, 5]}
+
+dashboards:
+  example-kubernetes:
+    pages: [example-kubernetes]

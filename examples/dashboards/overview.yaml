@@ -1,0 +1,24 @@
+# Example: overview page and dashboard (docs/architecture.md 7.1, docs/examples.md).
+# Sources use placeholder addresses and carry no secrets: after importing, open Sources and enter each token or
+# password (or drop the sources you do not have: the boxes of a missing source say so).
+plugins:
+  - {id: clock, type: clock}
+  - {id: k8s, type: kubernetes}
+  - {id: icinga, type: icinga, url: "https://icinga.example.com:5665", username: ttywall}
+  - {id: ts, type: tailscale, client_id: example-client, tailnet: example.net}
+  - {id: ntp, type: ntp, targets: ["router=192.0.2.1", "lab=ntp2.example.net"], interval: 64s}
+
+pages:
+  example-overview:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: strip, at: [0, 0, 24, 1], title: Sources}              # one line per source: ok / 2c 1w / stale
+      - {widget: problems, at: [0, 1, 14, 11]}                          # unacknowledged first
+      - {widget: clock.clock, at: [14, 1, 10, 3]}
+      - {widget: k8s.summary, at: [14, 4, 10, 3]}
+      - {widget: icinga.summary, at: [14, 7, 10, 2]}
+      - {widget: ts.summary, at: [14, 9, 10, 3]}
+
+dashboards:
+  example-overview:
+    pages: [example-overview]
