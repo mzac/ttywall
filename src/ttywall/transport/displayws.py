@@ -482,8 +482,14 @@ class DisplaySession:
         reg, ctx = self.ctx.registry, self.ctx
         st = _clean_status(st)
         t = st.pop("time", None)  # the device's clock (#278): kept as its difference to ours at receipt
+        hb = st.pop("hb", None)
         if t is not None:
-            st["clock_skew"] = round(t - time.time(), 1)
+            now = time.time()
+            rtt = _round_trip(hb, now)
+            if rtt is not None:  # the status frame travelled half the round trip: take that off (#391)
+                now -= rtt / 2
+                st["rtt_ms"] = round(rtt * 1000)
+            st["clock_skew"] = round(t - now, 1)
         reg.set_status(v, st)
         if v.gfx is not None and v.gfx.get("layer"):    # the cell size changes with the console font (#149)
             cell = _clean_cell(st.get("cell"))
@@ -504,7 +510,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", "rtt_ms", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -579,12 +585,29 @@ def _clean_health(st: dict[str, Any]) -> None:
             del st["throttled"]
 
 
+def _round_trip(hb: Any, now: float) -> float | None:
+    """Seconds from our heartbeat to the status frame that echoes it, less the time the client held it; None when
+    there is no echo (an older client) or it is not credible (older than a minute, or from the future)."""
+    if not isinstance(hb, dict):
+        return None
+    rtt = now - hb["t"] - hb["held"]
+    return rtt if 0 <= rtt <= 60 else None
+
+
 def _clean_net(n: Any) -> dict[str, Any] | None:
     """The ``net`` object of a status frame (#310): ``clock``/``gateway``/``dns`` booleans and a printable ``link``
     text up to 80 characters; anything else is dropped. None when nothing usable is left."""
     if not isinstance(n, dict):
         return None
     out: dict[str, Any] = {k: n[k] for k in ("clock", "gateway", "dns") if isinstance(n.get(k), bool)}
+    src = n.get("clock_source")
+    if isinstance(src, str):
+        src = "".join(ch for ch in src if ch.isprintable())[:40].strip()
+        if src:
+            out["clock_source"] = src
+    ago = n.get("clock_synced_ago")
+    if isinstance(ago, (int, float)) and not isinstance(ago, bool) and 0 <= ago <= 1e9:
+        out["clock_synced_ago"] = int(ago)
     link = n.get("link")
     if isinstance(link, str):
         link = "".join(ch for ch in link if ch.isprintable())[:80].strip()
@@ -612,6 +635,12 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         else:
             st["time"] = float(t)
     st.pop("clock_skew", None)  # only the server sets it
+    st.pop("rtt_ms", None)
+    hb = st.pop("hb", None)  # the echo of our heartbeat (#391): {"t": server time sent, "held": seconds kept by the client}
+    if isinstance(hb, dict):
+        t, held = hb.get("t"), hb.get("held")
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x for x in (t, held)):
+            st["hb"] = {"t": float(t), "held": float(held)}
     if "net" in st:
         net = _clean_net(st["net"])
         if net is None:
