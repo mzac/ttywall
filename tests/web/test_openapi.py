@@ -48,8 +48,6 @@ async def test_every_route_has_a_response_schema_or_is_pending(env):  # noqa: F8
     for key in typed:
         content = [r for c, r in ops[key]["responses"].items() if c[0] == "2"][0]["content"]
         assert content["application/json"]["schema"]
-    for name in d["components"]["schemas"]:
-        assert name
 
 
 def test_refs_resolve():
