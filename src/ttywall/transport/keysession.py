@@ -734,9 +734,11 @@ class Keyboard:
     def _do_goto_end(self, v, ks, now, a) -> None:
         self._goto_move(ks, 10 ** 6)
 
-    @staticmethod
-    def _goto_room(v) -> int:
-        """Rows the list shows at once on a picture (a page step moves this far)."""
+    def _goto_room(self, v) -> int:
+        """Rows the list shows at once (a page step moves this far): the overlay's rows on a text page, at most 20
+        on a picture."""
+        if self.picture(v) is None:
+            return max(1, O.overlay_rect(v.cols, v.rows)[3] - 2)
         return max(3, min(v.rows - 6, 20))
 
     def _goto_page(self, v, ks, now, index: int) -> None:

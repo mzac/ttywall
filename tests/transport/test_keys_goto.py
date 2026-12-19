@@ -116,6 +116,14 @@ def test_list_scrolls_to_keep_the_cursor_visible(clock):
     assert "pg1 " in r.screen_text() or "pg1" in r.screen_text()
 
 
+def test_page_step_moves_by_the_rows_shown(clock):
+    r = rig(clock, n=60, rows=24, cols=80)  # a small grid: the overlay is the whole area, 20 rows of pages
+    r.key("G", "pgdn")
+    assert r.v.keys.overlay.index == 20
+    r.key("pgup")
+    assert r.v.keys.overlay.index == 0
+
+
 def test_picture_help_channel_carries_the_list(clock):
     r = rig(clock)
     r.key("G", "down")
