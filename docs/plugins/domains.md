@@ -1,0 +1,70 @@
+# Domain registration plugin (`domains`)
+
+Watches when your domain names expire. It asks the registry's RDAP server (the JSON successor of WHOIS) for each
+domain you list, finds the right server through IANA's RDAP bootstrap file, and shows the expiry date, the registrar
+and the days left. It complements a certificate source (TLS expiry): a lapsed domain takes the certificate and
+everything else with it. Read-only, no account and no credentials, no WHOIS scraping.
+
+## The account to create
+
+None. RDAP is public and needs no account, key or permission; nothing secret is configured or sent.
+
+## How it asks
+
+1. `GET https://data.iana.org/rdap/dns.json` once a day (cached): which RDAP server serves which top-level domain.
+2. `GET <registry RDAP server>/domain/<name>` for each domain, one request at a time per registry server with a
+   pause between two (registries rate-limit RDAP). The default interval is one day; each next poll starts up to
+   10 % of the interval (at most an hour) later, at random, so several servers do not ask at the same moment.
+
+If the daily refresh of the bootstrap file fails, the copy already fetched keeps being used.
+
+Top-level domains without an RDAP server in the bootstrap file (some country-code domains) are shown as `unknown`
+with that reason. Registries that do not publish an expiry date (some ccTLDs) are `unknown`: "no expiry date
+published". A domain the registry does not know (expired and deleted, or a typo) is critical.
+
+If a registry fails for one domain (rate limit, outage), the earlier answer of that domain is shown for up to three
+days, marked "earlier answer"; after that the domain is `unknown`. When no domain can be looked up at all the source
+is `failed`, not "all fine".
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `domains` * | list of text |  | **Domains.** Registered domain names to watch, e.g. example.com (not sub-domains) |
+| `warn_days` | integer | `30` | **Warn within.** Expiry within this many days is a warning (days) |
+| `crit_days` | integer | `7` | **Critical within.** Expiry within this many days (or already expired) is critical (days) |
+| `warn_on_hold` | boolean | `true` | **Warn on hold status.** clientHold or serverHold at the registry (the domain does not resolve) |
+| `warn_on_ns_change` | boolean | `true` | **Warn when nameservers change.** Compared with the previous lookup since ttywall started |
+| `ns_change_days` | integer | `7` | **Keep the change visible.** How long a nameserver change stays a warning (days) *Advanced.* |
+| `bootstrap_url` | string (uri) | `"https://data.iana.org/rdap/dns.json"` | **RDAP bootstrap file.** IANA's list of the RDAP server of each top-level domain *Advanced.* |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+<!-- END GENERATED:options -->
+
+## What counts as a problem
+
+| Condition | Severity |
+|---|---|
+| Expires within `crit_days` (default 7), or already expired | crit |
+| Expires within `warn_days` (default 30) | warn |
+| `clientHold` or `serverHold` at the registry (option `warn_on_hold`) | warn |
+| Nameservers differ from the previous lookup (option `warn_on_ns_change`), for `ns_change_days` (default 7) | warn |
+| Domain not found at the registry | crit |
+| No RDAP server for the top-level domain, no expiry published, lookup failed for days | unknown |
+| IANA not reachable at the first lookup, every registry not reachable, malformed answer | the source is `failed`; the last data stays on screen with its age |
+
+The nameserver comparison starts when ttywall starts: the first lookup is the baseline, nothing is stored on disk.
+A change is a warning for `ns_change_days` and then becomes the new normal.
+
+## Widgets
+
+| Widget | Shows |
+|---|---|
+| `list` | Table: domain, registrar, expiry date, days left (`HOLD` when on hold), soonest expiry first. Box options `max` and `only_problems`. Renders from 40x8 |
+| `problems` | The problems of this source |
+
+## Request rate
+
+One bootstrap file a day and one RDAP request per domain per poll (default once a day, plus jitter). Do not set a
+short interval.
