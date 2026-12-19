@@ -1,0 +1,24 @@
+ TTYWALL  page 1/12 PG1     C0 W0 U0 A0 
+┌─ GO TO PAGE ─────────────────────────┐
+│    1  pg1  (shown)                   │
+│    2  pg2                            │
+│    3  pg3                            │
+│ >  4  pg4                            │
+└────────────────────────────── 1-4/12 ┘
+ display d1 (40x8)  Enter go  Esc close 
+--- style
+aaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbb
+bbccccccccccccbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bdeeeeeeeeeddddddddddddddddddddddddddddb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbffffffffb
+bbbbbbbbbbbbbbbbbbbbcccccbbbcccccbbbbbbb
+--- legend (fg,bg,bold)
+a = 7,0,1
+b = 7,0,0
+c = 15,0,1
+d = 0,7,0
+e = 0,7,1
+f = 8,0,0
