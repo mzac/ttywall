@@ -316,7 +316,7 @@ def test_selecting_and_dragging_never_resizes_the_preview(desk):
     pg.locator("#pe-overlay .pe-b").nth(4).click()
     settle(pg)
     assert pg.evaluate(STAGE) == before
-    # every overlay box lies exactly over the cells the preview text gives it
+    # every overlay box stays inside the preview
     ok = pg.evaluate("""() => { const s = document.querySelector('#pe-stage').getBoundingClientRect(), g = [+document.querySelector('#page-cols').value, +document.querySelector('#page-rows').value];
       return Array.from(document.querySelectorAll('#pe-overlay .pe-b')).every(b => { const r = b.getBoundingClientRect();
         return r.x >= s.x - 1 && r.y >= s.y - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1; }); }""")

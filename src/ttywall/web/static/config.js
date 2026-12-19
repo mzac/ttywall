@@ -1811,7 +1811,7 @@
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
         return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
       });
-      pundo = []; predo = []; psel = -1; pdrag = null; $('pe-status').textContent = '';
+      pundo = []; predo = []; psel = -1; pdrag = null; fitLate = false; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67'); syncPvSize();
       fillSelect($('prev-theme'), themeOpts(true), '');
       fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
