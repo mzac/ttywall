@@ -149,7 +149,8 @@ def test_network_checks_line(server, size):  # noqa: F811
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))
             stop = threading.Event()
-            net = {"clock": True, "gateway": False, "dns": True, "link": "eth0 up, ethernet 1000 Mb/s"}
+            net = {"clock": True, "gateway": False, "dns": True, "link": "eth0 up, ethernet 1000 Mb/s",
+                   "clock_source": "systemd-timesyncd", "clock_synced_ago": 125}
             fake_display(server["https"], key, stop, status={"screen": "on", "net": net})
             try:
                 line = None
@@ -163,6 +164,7 @@ def test_network_checks_line(server, size):  # noqa: F811
                 assert text.startswith("eth0 up, ethernet 1000 Mb/s")
                 assert "clock ok" in text and "gateway FAILED" in text and "dns ok" in text
                 assert line.locator(".warn-text").inner_text() == "gateway FAILED"
+                assert "time by systemd-timesyncd, synced 2m ago" in text  # #391
                 shot(pg, f"net-checks-{size['width']}")
                 assert pg.evaluate(NOSCROLL)
             finally:

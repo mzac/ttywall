@@ -1027,6 +1027,26 @@ def clock_synced(flag: str = "/run/systemd/timesync/synchronized") -> bool | Non
         return None
 
 
+def clock_source(root: str = "/") -> dict[str, Any]:
+    """The time service of this device and the age of its last sync, from files only (#391): ``{"source":
+    "systemd-timesyncd"|"chrony"|"ntpd", "synced_ago": seconds}``; keys are left out when unknown."""
+    def p(x: str) -> str:
+        return os.path.join(root, x.lstrip("/"))
+    out: dict[str, Any] = {}
+    flag = p("/run/systemd/timesync/synchronized")
+    if os.path.exists(flag):
+        out["source"] = "systemd-timesyncd"
+        try:
+            out["synced_ago"] = max(int(time.time() - os.stat(flag).st_mtime), 0)
+        except OSError:
+            pass
+    elif any(os.path.exists(p(x)) for x in ("/run/chrony/chronyd.pid", "/run/chronyd.pid", "/var/run/chrony/chronyd.pid")):
+        out["source"] = "chrony"
+    elif os.path.exists(p("/run/ntpd.pid")) or os.path.exists(p("/var/run/ntpd.pid")):
+        out["source"] = "ntpd"
+    return out
+
+
 def default_route_iface(route: str = "/proc/net/route") -> str:
     text = _read_first(route) or ""
     for line in text.splitlines()[1:]:
@@ -2306,6 +2326,8 @@ class Client:
         self._cpu_prev: tuple[int, int] | None = None
         self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
         self.started = clock()
+        self._hb_t: float | None = None  # the server's time in its last H frame, and when it came (#391)
+        self._hb_at = 0.0
         self.cols, self.rows = tty.size()
         self.creds = load_credentials(settings.state_dir)
         self.name = self.creds.name or settings.name or socket.gethostname()
@@ -2415,7 +2437,9 @@ class Client:
             net = self._poll_net_report()
             if net:
                 st["net"] = net
-        st["time"] = round(time.time(), 1)  # for the server's clock check (#278)
+        st["time"] = round(time.time(), 3)  # for the server's clock check (#278)
+        if self._hb_t is not None:  # the server's heartbeat time and how long we held it: it measures the round trip (#391)
+            st["hb"] = {"t": self._hb_t, "held": round(max(self._clock() - self._hb_at, 0.0), 3)}
         return st
 
     def _poll_net_report(self) -> dict[str, Any]:
@@ -2442,6 +2466,14 @@ class Client:
             def run() -> dict[str, Any]:
                 out: dict[str, Any] = dict(net_checks(host))
                 out["link"] = link_state()
+                try:
+                    cs = clock_source()
+                    if "source" in cs:
+                        out["clock_source"] = cs["source"]
+                    if "synced_ago" in cs:
+                        out["clock_synced_ago"] = cs["synced_ago"]
+                except Exception:
+                    pass
                 return out
             self._net_report_fut = loop.run_in_executor(None, run)
         return self._net_report
@@ -2728,6 +2760,7 @@ class Client:
         self.last_error = ""
         self.fatal: tuple[str, str] | None = None
         self._reconnect = False
+        self._hb_t = None  # an echo belongs to this session's heartbeats only (#391)
         try:
             trust = self.trust()
             conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
@@ -2876,6 +2909,12 @@ class Client:
             await self._on_graphics(ftype, payload)
         elif ftype == b"H":
             self.tty.flow_on()  # Scroll Lock must not freeze the picture
+            try:  # echoed in the next S frame so the server can measure the round trip (#391)
+                t = json.loads(payload.decode("utf-8")).get("t")
+                if isinstance(t, (int, float)) and not isinstance(t, bool):
+                    self._hb_t, self._hb_at = float(t), self._clock()
+            except (ValueError, AttributeError, UnicodeDecodeError):
+                pass
         # J/S/R/A/K are client->server only
 
     async def _status_loop(self) -> None:
