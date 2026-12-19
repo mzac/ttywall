@@ -53,15 +53,11 @@ The same objects without Helm: namespace (with the `restricted` label), ServiceA
 Deployment, the two Services. `ingress.yaml` and `service-ssh.yaml` are optional (uncomment them in `kustomization.yaml`
 after editing). Change the image tag in `kustomization.yaml`.
 
-For the Gateway API instead of an Ingress there is an optional component, `components/httproute` (the same route as the
-chart's `httpRoute`; not in the default build). Edit `components/httproute/httproute.yaml` (the Gateway in `parentRefs`,
-the host name), then add to `kustomization.yaml`:
-
-```yaml
-components:
-  - components/httproute
-```
-
+`httproute.yaml` is the Gateway API alternative to `ingress.yaml` (the same route as the chart's `httpRoute`; needs the
+Gateway API CRDs and a Gateway): set the Gateway in `parentRefs` and the host name, then uncomment it in
+`kustomization.yaml`. It turns the request timeout off (`timeouts: {request: 0s}`) for live updates and the display
+WebSocket; remove that block if your Gateway does not support timeouts. Add the Gateway's addresses to
+`TTYWALL_TRUSTED_PROXIES`.
 
 ## Pulling backups with a CronJob
 

@@ -16,7 +16,7 @@ resources:
   - service-http.yaml
   - service-display.yaml
 # - ingress.yaml          # optional: a web interface host name (copy and edit it first)
-# - components/httproute   (a `components:` entry, not a resource: Gateway API HTTPRoute instead of ingress, see docs)
+# - httproute.yaml        # optional: Gateway API HTTPRoute instead of ingress.yaml (copy and edit it first)
 # - service-ssh.yaml      # optional: the SSH pty viewer (off by default; needs a host key Secret)
 # - rbac-kubelet-stats.yaml  # opt-in: node disk/network/uptime (nodes/proxy get; read its warning first)
 labels:

@@ -83,6 +83,11 @@ jobs:
         with:
           persist-credentials: false
       - run: kubectl kustomize deploy/kubernetes > /dev/null
+      # The optional manifests build too (uncommented in a copy).
+      - run: |
+          cp -r deploy/kubernetes "$RUNNER_TEMP/k"
+          sed -i -E 's/^# - (ingress|httproute)\.yaml/  - \1.yaml/' "$RUNNER_TEMP/k/kustomization.yaml"
+          kubectl kustomize "$RUNNER_TEMP/k" | grep -q '^kind: HTTPRoute'
 
   homeassistant:
     name: Home Assistant app entry

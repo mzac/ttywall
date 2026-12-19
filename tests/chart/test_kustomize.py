@@ -50,15 +50,16 @@ def test_deployment_meets_pod_security_restricted():
     assert any("persistentVolumeClaim" in v for v in pod["volumes"])
 
 
-def test_httproute_component_is_optional_and_matches_the_chart():
-    k = yaml.safe_load((K / "kustomization.yaml").read_text())
-    assert not k.get("components") and "components/httproute" not in k["resources"]
-    c = K / "components" / "httproute"
-    comp = yaml.safe_load((c / "kustomization.yaml").read_text())
-    assert comp["kind"] == "Component" and comp["resources"] == ["httproute.yaml"]
-    route = next(d for d in yaml.safe_load_all((c / "httproute.yaml").read_text()) if d)
+def test_httproute_is_optional_and_matches_the_chart():
+    text = (K / "kustomization.yaml").read_text()
+    k = yaml.safe_load(text)
+    assert "httproute.yaml" not in k["resources"] and "# - httproute.yaml" in text
+    route = docs("httproute.yaml")[0]
     assert route["kind"] == "HTTPRoute" and route["apiVersion"] == "gateway.networking.k8s.io/v1"
-    assert route["spec"]["parentRefs"]
-    ref = route["spec"]["rules"][0]["backendRefs"][0]
+    assert route["spec"]["parentRefs"] and route["spec"]["hostnames"] == ["ttywall.example.com"]
+    rule = route["spec"]["rules"][0]
+    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
+    assert rule["timeouts"] == {"request": "0s"}
+    ref = rule["backendRefs"][0]
     svc = docs("service-http.yaml")[0]
     assert ref["name"] == svc["metadata"]["name"] and ref["port"] == svc["spec"]["ports"][0]["port"]
