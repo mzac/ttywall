@@ -3,6 +3,10 @@
 Reads the public Atlassian Statuspage summary (``GET <page>/api/v2/summary.json``) of every page listed, with ETag
 revalidation, at most once a minute. Read-only, no credentials: these pages are public.
 
+A page address ending in ``.rss``, ``.atom`` or ``.xml`` (or an answer that is an RSS/Atom feed) is read as a feed: every
+entry younger than ``feed_days`` whose latest update is not resolved becomes a warn item. Documents with a DOCTYPE or
+entity declaration are refused (no entity expansion, no external entities).
+
 Facts: ``pages`` (one ``{name, state, text, incident, since, problems, components}`` per page, worst first; ``state``
 is ``ok | maintenance | degraded | outage | unreachable``, ``since`` epoch seconds or null), ``upcoming``, ``next_name``, ``next_at`` (announced maintenance in the look-ahead window), ``total``, ``ok``,
 ``problems``.
@@ -13,7 +17,11 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import json
+import re
 import time
+from datetime import timezone
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
@@ -38,6 +46,12 @@ MAX_COMPONENTS = 200
 MAX_UPCOMING = 5
 MAX_BODY = 4 * 1024 * 1024
 MIN_INTERVAL = 60.0
+MAX_FEED_ENTRIES = 50
+FEED_SUFFIXES = (".rss", ".atom", ".xml")
+FEED_DONE = ("resolved", "completed", "postmortem", "post-mortem", "cancelled", "canceled")
+FEED_OPEN = ("investigating", "identified", "monitoring", "in progress", "update", "scheduled", "verifying")
+_TAG = re.compile(r"<[^>]*>")
+_WORD = re.compile(r"[a-z][a-z-]*(?: [a-z]+)?")
 
 
 def parse_pages(lines: Any) -> list[tuple[str, str]]:
@@ -73,6 +87,9 @@ def parse_pages(lines: Any) -> list[tuple[str, str]]:
             raise ValueError(f"option pages, entry {n}: names must be unique")
         names.add(name)
         path = parts.path.rstrip("/")
+        if path.lower().endswith(FEED_SUFFIXES):
+            out.append((name, parts._replace(query="", fragment="").geturl()))
+            continue
         if not path.endswith(".json"):
             path += "/api/v2/summary.json"
         out.append((name, parts._replace(path=path, query="", fragment="").geturl()))
@@ -85,6 +102,69 @@ def _since(*texts: Any) -> float | None:
         if dt is not None:
             return dt.timestamp()
     return None
+
+
+def _local(tag: str) -> str:
+    return tag.rpartition("}")[2].lower()
+
+
+def _text(el: ET.Element | None) -> str:
+    if el is None:
+        return ""
+    return " ".join(_TAG.sub(" ", "".join(el.itertext())).split())
+
+
+def _stamp(text: str) -> float | None:
+    if not text:
+        return None
+    dt = parse_iso(text) if text[:1].isdigit() else None
+    if dt is None:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp() if dt else None
+
+
+def feed_resolved(text: str) -> bool:
+    """Whether the latest update in an entry's text says it is over. Feeds list the newest update first, so the first
+    status word wins; an entry with no known word counts as unresolved (a warn is better than a missed incident)."""
+    low = text.lower()
+    best: tuple[int, bool] | None = None
+    for words, done in ((FEED_DONE, True), (FEED_OPEN, False)):
+        for w in words:
+            m = re.search(r"\b" + re.escape(w) + r"\b", low)
+            if m and (best is None or m.start() < best[0]):
+                best = (m.start(), done)
+    return bool(best and best[1])
+
+
+def parse_feed(raw: bytes) -> dict[str, Any]:
+    """RSS 2.0 or Atom -> ``{"_feed": [{id, title, text, at}]}``. Refuses DOCTYPE/entities before the parser runs."""
+    head = raw.lower()
+    if b"<!doctype" in head or b"<!entity" in head:
+        raise ValueError("the status feed carries a DOCTYPE or entity declaration; refused")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        raise ValueError("the status page answered neither JSON nor a valid feed") from None
+    kind = _local(root.tag)
+    if kind not in ("rss", "feed", "rdf"):
+        raise ValueError("not an Atlassian Statuspage summary or an RSS/Atom feed")
+    entries = [e for e in root.iter() if _local(e.tag) in ("item", "entry")][:MAX_FEED_ENTRIES]
+    out = []
+    for e in entries:
+        f = {_local(c.tag): c for c in e if isinstance(c.tag, str)}
+        title = _text(f.get("title"))[:120] or "incident"
+        body = " ".join(_text(f[k]) for k in ("content", "summary", "description", "encoded") if k in f)
+        when = next((_stamp(_text(f[k])) for k in ("updated", "pubdate", "published", "date") if k in f
+                     and _stamp(_text(f[k])) is not None), None)
+        ident = _text(f.get("id")) or _text(f.get("guid")) or title
+        out.append({"id": ident[:80], "title": title, "text": f"{title} {body}"[:4000], "body": body[:4000],
+                    "at": when})
+    return {"_feed": out}
 
 
 class StatuspagePlugin(Plugin):
@@ -107,7 +187,7 @@ class StatuspagePlugin(Plugin):
                                           "url": {"type": "string", "maxLength": 300, "title": "URL",
                                                   "description": "https://status.example.com"}}}]},
                       "maxItems": MAX_PAGES, "title": "Status pages",
-                      "description": "A name and the address of an Atlassian Statuspage; the name is optional "
+                      "description": "A name and the address of an Atlassian Statuspage or of an RSS/Atom status feed (.rss, .atom, .xml); the name is optional "
                                      "(default: the host). In a file, 'Name | https://status.example.com' also works",
                       "x-ttywall": {"order": 1, "string_fields": ["name", "url"]}},
             "components": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 50,
@@ -124,6 +204,10 @@ class StatuspagePlugin(Plugin):
                              "maintenance": {"enum": SEV_CHOICES, "default": "info",
                                              "title": "maintenance in progress"}},
                          "x-ttywall": {"order": 3, "advanced": True}},
+            "feed_days": {"type": "number", "minimum": 0.1, "maximum": 90, "default": 3,
+                          "title": "Feed entries (days)",
+                          "description": "RSS/Atom pages: entries older than this many days are ignored",
+                          "x-ttywall": {"order": 5, "advanced": True}},
             "upcoming_hours": {"type": "number", "minimum": 0, "maximum": 720, "default": 24,
                                "title": "Upcoming maintenance (hours)",
                                "description": "Show scheduled maintenance that starts within this many hours as "
@@ -136,7 +220,7 @@ class StatuspagePlugin(Plugin):
         self._cache: dict[str, tuple[str, Mapping[str, Any]]] = {}  # url -> (ETag, parsed answer)
 
     async def _summary(self, ctx: Context, url: str) -> Mapping[str, Any]:
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json, application/atom+xml, application/rss+xml;q=0.9"}
         cached = self._cache.get(url)
         if cached:
             headers["If-None-Match"] = cached[0]
@@ -152,7 +236,14 @@ class StatuspagePlugin(Plugin):
         try:
             body = json.loads(raw)
         except ValueError:
-            raise ValueError("the status page answered non-JSON") from None
+            if raw.lstrip()[:1] != b"<":
+                raise ValueError("the status page answered non-JSON") from None
+            body = parse_feed(raw)
+            if etag:
+                self._cache[url] = (etag, body)
+            else:
+                self._cache.pop(url, None)
+            return body
         if not isinstance(body, dict) or not isinstance(body.get("components"), list):
             raise ValueError("not an Atlassian Statuspage summary")
         if etag:
@@ -161,8 +252,34 @@ class StatuspagePlugin(Plugin):
             self._cache.pop(url, None)
         return body
 
+    @staticmethod
+    def _feed_page(page: str, body: Mapping[str, Any], patterns: list[str], days: float,
+                   now: float) -> tuple[list[Item], dict[str, Any]]:
+        items: list[Item] = []
+        seen: set[str] = set()
+        for e in body["_feed"]:
+            if e["at"] is not None and now - e["at"] > days * 86400:
+                continue
+            if feed_resolved(e["text"]):
+                continue
+            if patterns and not any(fnmatch.fnmatchcase(e["title"].lower(), p) for p in patterns):
+                continue
+            key = f"{page}/{e['id']}"[:150]
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(Item(key, f"{page}/{e['title']}"[:150], Severity.WARN, e["title"][:120], since=e["at"],
+                              labels={"kind": "statuspage", "state": "incident"}))
+        sinces = [i.since for i in items if i.since]
+        row = {"name": page, "state": "degraded" if items else "ok", "components": 0, "problems": len(items),
+               "text": "", "incident": items[0].detail[:60] if items else "",
+               "since": min(sinces) if sinces else None, "upcoming": 0, "next_name": "", "next_at": None}
+        return items, row
+
     def _page(self, page: str, body: Mapping[str, Any], sev: Mapping[str, str], patterns: list[str],
-              look_ahead: float = 0.0, now: float = 0.0) -> tuple[list[Item], dict[str, Any]]:
+              look_ahead: float = 0.0, now: float = 0.0, feed_days: float = 3.0) -> tuple[list[Item], dict[str, Any]]:
+        if "_feed" in body:
+            return self._feed_page(page, body, patterns, feed_days, now)
         incidents = [i for i in body.get("incidents") or [] if isinstance(i, dict)]
         by_comp: dict[str, Mapping[str, Any]] = {}
         for inc in incidents:
@@ -267,7 +384,8 @@ class StatuspagePlugin(Plugin):
                 raise res
             if not isinstance(res, BaseException):
                 try:
-                    its, row = self._page(name, res, sev, patterns, look_ahead, now)
+                    its, row = self._page(name, res, sev, patterns, look_ahead, now,
+                                         float(ctx.config.get("feed_days") or 3))
                 except (KeyError, TypeError, AttributeError, ValueError) as err:
                     # one page with a malformed answer is that page's problem, not the whole source's
                     res = ValueError(f"unexpected answer ({type(err).__name__})")

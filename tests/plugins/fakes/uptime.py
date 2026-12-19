@@ -144,3 +144,18 @@ class FakeStatuspage(FakeBase):
 
         return web.Response(text=self.raw if self.raw is not None else json.dumps(self.body()),
                             content_type="application/json", headers={"ETag": self.etag})
+
+
+class FakeStatusFeed(FakeBase):
+    """An RSS or Atom status feed at ``/history.rss`` / ``/history.atom`` (synthetic, GET only)."""
+
+    def __init__(self, name: str = "Example Feed") -> None:
+        super().__init__()
+        self.name = name
+        self.raw = ""
+        self.content_type = "application/rss+xml"
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.path not in ("/history.rss", "/history.atom"):
+            return web.Response(status=404)
+        return web.Response(text=self.raw, content_type=self.content_type)
