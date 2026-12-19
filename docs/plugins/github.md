@@ -13,7 +13,8 @@ token at all (the search limit is then 10 requests a minute instead of 30). Give
 
 Do not use a classic token for private repositories: its `repo` scope is read **and write**.
 
-When GitHub reports the token's expiry (header `github-authentication-token-expiration`), the item `token/expiry`
+When GitHub reports the token's expiry (header `github-authentication-token-expiration`, read as
+`YYYY-MM-DD HH:MM:SS UTC`, with a `+hhmm` offset, or ISO 8601), the item `token/expiry`
 turns warn 14 days before it ends. Not supported: GitHub App installation tokens, Projects fields, Dependabot and
 code scanning alerts.
 
@@ -79,8 +80,10 @@ not flash) unless `acked_when` is `never`. GitHub has no SLA: use `oldest=` and 
 `actions` lines: `owner/repo [branch] [workflow file]` (branch defaults to `main`). The latest completed run per
 workflow on that branch (from the newest 100 runs): `failure`, `timed_out` and `startup_failure` are `ci_failed` (warn),
 `cancelled` is `ci_cancelled` (info), a run still in progress does not hide the last result. Items
-`run/<owner>/<repo>/<file>@<branch>`; facts `runs_failed` and `runs_total`. A repository that cannot be read (404) gives
-an unknown item for that line only.
+`run/<owner>/<repo>/<file>@<branch>`; facts `runs_failed` (failed runs, whatever severity they map to) and
+`runs_total`. A repository that cannot be read (404, or 403 when the token lacks Actions: read for it) gives an unknown
+item for that line only. A line naming a workflow file with no completed run among the newest 100 on the branch gives
+an info item with the result `none`.
 
 ## What counts as a problem
 
@@ -94,7 +97,7 @@ an unknown item for that line only.
 | Last Actions run failed / cancelled | warn (`ci_failed`) / info (`ci_cancelled`) |
 | Token expires within 14 days | warn (`token_expiry`) |
 | A search query GitHub rejects (422) | that queue is unknown, the others keep working |
-| Token rejected (401, or 403 that is not a rate limit) | `auth failed`, not retried quickly |
+| Token rejected (401, or a 403 on search, `/user` or `/rate_limit` that is not a rate limit) | `auth failed`, not retried quickly |
 | Rate limit (403/429 with `retry-after`, or no requests left) | not an error: the last picture stays (marked by fact `rate_limited`) for 3 intervals, then the source fails |
 
 ## Privacy
@@ -121,4 +124,5 @@ Per poll (default every 60 seconds): one `GET /search/issues` per queue (GitHub 
 token, 10 without one) and one `GET /repos/{owner}/{repo}/actions/runs` per `actions` line (5000 requests an hour,
 sent with `If-None-Match`: a 304 does not count). The source refuses to poll when the queues need more than 20 search
 requests a minute (8 without a token): raise the interval or drop queues. The `retry-after` and `x-ratelimit-reset`
-headers are honoured. Test uses `GET /user` and `GET /rate_limit`.
+headers are honoured. Test uses `GET /user` and `GET /rate_limit` (GitHub Enterprise Server with rate limiting off answers 404 there: Test
+then says "no rate limit reported").

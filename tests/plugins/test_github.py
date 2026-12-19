@@ -13,7 +13,7 @@ from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 import ttywall.plugins._tickets as T
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.github import GitHubPlugin, parse_actions
+from ttywall.plugins.github import GitHubPlugin, parse_actions, parse_expiry
 
 NOW = 1_800_000_000.0
 
@@ -78,6 +78,7 @@ def test_schema_and_check_config():
            {**ok, "queues": [f"q{n} | | is:issue" for n in range(21)]},
            {**ok, "actions": ["not a repo"]},
            {**ok, "actions": ["o/r main other"]},
+           {**ok, "actions": ["../.."]},
            {**ok, "priority_map": ["label = p9"]},
            {**ok, "unassigned_after": "soon"},
            {**ok, "show": "everything"}, {**ok, "bogus": 1}]
@@ -195,6 +196,21 @@ async def test_actions_latest_completed_run_per_workflow(gh):
     assert by_key(crit)["run/example-org/app/ci.yml@main"].severity is Severity.CRIT
     nope = await poll(plugin(), gh, actions=["example-org/missing"])
     assert nope.items[0].severity is Severity.UNKNOWN
+    info = await poll(plugin(), gh, actions=["example-org/app"], severity={"ci_failed": "info"})
+    assert info.facts["runs_failed"] == 1  # a failed run counts whatever severity it maps to
+    none = await poll(plugin(), gh, actions=["example-org/app main release.yml"])
+    assert [(i.key, i.severity, i.labels["result"]) for i in none.items] == [
+        ("run/example-org/app/release.yml@main", Severity.INFO, "none")]
+
+
+async def test_actions_forbidden_for_one_repo_is_not_auth_failed(gh):
+    gh.forbidden.add("example-org/secret")
+    gh.runs["example-org/secret"] = []
+    snap = await poll(plugin(), gh, queues=QUEUES, actions=["example-org/app", "example-org/secret"])
+    k = by_key(snap)
+    assert k["run/example-org/secret/*@main/error"].severity is Severity.UNKNOWN
+    assert "HTTP 403" in k["run/example-org/secret/*@main/error"].detail
+    assert k["run/example-org/app/ci.yml@main"].severity is Severity.WARN and "queue/incidents" in k
 
 
 async def test_actions_etag_304_keeps_the_answer(gh):
@@ -273,6 +289,11 @@ async def test_token_expiry_item(gh):
     assert by_key(snap)["token/expiry"].severity is Severity.WARN
     gh.expiry = "2027-06-20 10:00:00 UTC"
     assert by_key(await poll(plugin(), gh, queues=QUEUES))["token/expiry"].severity is Severity.OK
+    gh.expiry = "2027-01-20 02:00:00 -0800"  # the header with an offset
+    assert by_key(await poll(plugin(), gh, queues=QUEUES))["token/expiry"].severity is Severity.WARN
+    assert parse_expiry("2027-01-20 02:00:00 -0800") == datetime(2027, 1, 20, 10, 0, tzinfo=timezone.utc)
+    assert parse_expiry("2027-01-20T10:00:00Z") == datetime(2027, 1, 20, 10, 0, tzinfo=timezone.utc)
+    assert parse_expiry("soon") is None
     gh.expiry = None
     assert "token/expiry" not in by_key(await poll(plugin(), gh, queues=QUEUES))
 

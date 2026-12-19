@@ -51,7 +51,8 @@ def parse_actions(lines: Any) -> list[dict[str, str]]:
     for n, line in enumerate(lines or [], 1):
         where = f"actions line {n}"
         parts = str(line).split()
-        if not 1 <= len(parts) <= 3 or not ACTION_RE.match(parts[0]):
+        if not 1 <= len(parts) <= 3 or not ACTION_RE.match(parts[0]) or any(
+                set(x) <= {"."} for x in parts[0].split("/")):
             raise ValueError(f"{where}: expected 'owner/repo [branch] [workflow.yml]'")
         branch, wf = "", ""
         for p in parts[1:]:
@@ -64,6 +65,18 @@ def parse_actions(lines: Any) -> list[dict[str, str]]:
         branch = branch or "main"
         out.append({"repo": parts[0], "branch": branch, "workflow": wf})
     return out
+
+
+def parse_expiry(text: str) -> datetime | None:
+    """The token-expiry header: ``2026-03-01 12:00:00 UTC``, ``2026-03-01 12:00:00 -0800`` or ISO 8601."""
+    t = " ".join(str(text).split())
+    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z", "%Y-%m-%d %H:%M %z", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(t, fmt)
+        except ValueError:
+            continue
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return parse_iso(t)
 
 
 class RateLimited(Exception):
@@ -172,7 +185,7 @@ class GitHubPlugin(Plugin):
     # ---- requests ---------------------------------------------------------------------------------------------
 
     async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None,
-                   cache: bool = False) -> tuple[int, Any]:
+                   cache: bool = False, soft403: bool = False) -> tuple[int, Any]:
         if not any(p.match(path) for p in ALLOWED):  # read-only: nothing else is ever requested
             raise RuntimeError("request outside the read-only allow-list")
         now = self.now()
@@ -208,6 +221,8 @@ class GitHubPlugin(Plugin):
                         wait = float(reset) - now
                     self._not_before = now + min(3600.0, max(5.0, wait))
                     raise RateLimited(self._not_before)
+                if soft403:  # e.g. a token without Actions: read for this repository: only that line fails
+                    return r.status, None
                 raise AuthError(f"GitHub refused the token (HTTP {r.status})")
             if r.status == 401:
                 raise AuthError("GitHub rejected the token (HTTP 401)")
@@ -274,10 +289,11 @@ class GitHubPlugin(Plugin):
         repo, branch, wf = line["repo"], line["branch"], line["workflow"]
         path = f"/repos/{quote(repo, safe='/')}/actions/runs"
         status, body = await self._get(ctx, path, {"branch": branch, "status": "completed", "per_page": "100",
-                                                   "exclude_pull_requests": "true"}, cache=True)
+                                                   "exclude_pull_requests": "true"}, cache=True,
+                                     soft403=True)
         key = f"run/{repo}/{wf or '*'}@{branch}/error"
         if status != 200:
-            return [Item(key, f"{repo} {branch}", Severity.UNKNOWN, "not found or not permitted",
+            return [Item(key, f"{repo} {branch}", Severity.UNKNOWN, f"not found or not permitted (HTTP {status})",
                          labels={"kind": "run", "repo": repo, "workflow": wf, "branch": branch, "result": "?"})]
         try:
             runs = body["workflow_runs"]
@@ -303,6 +319,9 @@ class GitHubPlugin(Plugin):
                                           "result": result}))
         except (KeyError, TypeError, AttributeError):
             raise ValueError("unexpected answer from GitHub (runs)") from None
+        if wf and not items:  # a named workflow with no completed run among the newest 100 on the branch
+            items.append(Item(f"run/{repo}/{wf}@{branch}", f"{repo} {wf}", Severity.INFO, "no completed run",
+                              labels={"kind": "run", "repo": repo, "workflow": wf, "branch": branch, "result": "none"}))
         return items
 
     # ---- the poll -------------------------------------------------------------------------------------------
@@ -310,7 +329,7 @@ class GitHubPlugin(Plugin):
     def _expiry_item(self, o: T.Options, now: float) -> Item | None:
         if not self._expiry:
             return None
-        dt = parse_iso(self._expiry.replace(" UTC", "Z").replace(" ", "T", 1)) if self._expiry else None
+        dt = parse_expiry(self._expiry)
         if dt is None:
             return None
         left = dt.timestamp() - now
@@ -359,7 +378,7 @@ class GitHubPlugin(Plugin):
         items += runs
         if actions:
             facts["runs_total"] = len(runs)
-            facts["runs_failed"] = sum(1 for i in runs if i.severity >= Severity.WARN and i.labels.get("result") in FAILED)
+            facts["runs_failed"] = sum(1 for i in runs if i.labels.get("result") in FAILED)
         exp = self._expiry_item(o, now)
         if exp:
             items.append(exp)
@@ -377,9 +396,12 @@ class GitHubPlugin(Plugin):
         else:
             parts.append("no token: public data only")
         status, body = await self._get(ctx, "/rate_limit")
+        if status != 200:  # GitHub Enterprise Server with rate limiting off answers 404
+            body = {"resources": {"search": {"remaining": 0, "limit": 0}}} if status == 404 else None
         try:
             s = body["resources"]["search"]
-            parts.append(f"search limit {int(s['remaining'])}/{int(s['limit'])} left")
+            parts.append(f"search limit {int(s['remaining'])}/{int(s['limit'])} left" if int(s["limit"])
+                         else "no rate limit reported")
         except (KeyError, TypeError, ValueError):
             raise ValueError("unexpected answer from GitHub (rate limit)") from None
         if self._expiry:

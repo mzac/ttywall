@@ -43,6 +43,7 @@ class FakeGitHub(FakeBase):
         self.bad_queries: set[str] = set()
         self.raw: str | None = None
         self.search_remaining = 29
+        self.forbidden: set[str] = set()  # repos whose Actions the token may not read
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path in ("/search/issues", "/user", "/rate_limit")
@@ -86,6 +87,9 @@ class FakeGitHub(FakeBase):
             return web.json_response({"total_count": 0, "items": []}, headers=h)
         parts = p.split("/")  # /repos/o/r/actions/runs
         repo = "/".join(parts[2:4])
+        if repo in self.forbidden:
+            return web.json_response({"message": "Resource not accessible by personal access token"}, status=403,
+                                     headers=h)
         if repo not in self.runs:
             return web.json_response({"message": "Not Found"}, status=404, headers=h)
         runs = [r for r in self.runs[repo] if r["head_branch"] == request.query.get("branch", r["head_branch"])
