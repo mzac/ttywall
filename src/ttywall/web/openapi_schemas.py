@@ -166,6 +166,7 @@ PENDING: frozenset[str] = frozenset({
     "POST /pages/delete",
     "POST /pages/layout",
     "POST /pages/preview",
+    "POST /pages/template-preview",
     "POST /pages/{id}/rename",
     "POST /pair/poll",
     "POST /pair/start",
