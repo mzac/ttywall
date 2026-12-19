@@ -245,6 +245,8 @@ class ClockScene:
         self._banner: tuple = ()                  # the message board's banner (#130), drawn over the top edge
         self._out_bkey: Any = None
         self._help: tuple | None = None
+        self._hints: tuple = ((), "", "")
+        self._out_hints: tuple = ((), "", "")
         self._out_help: tuple | None = None
         self._layout()
         self._static = Image.new("RGB", self.size, self.c_bg)
@@ -259,8 +261,11 @@ class ClockScene:
         self.alert = (int(crit), int(warn), bool(muted), int(unknown))
         self.flash = bool(flash)
 
-    def set_hints(self, *a: Any, **k: Any) -> None:   # the clock draws no key bar
-        pass
+    def set_hints(self, items: Any = (), note: str = "", message: str = "") -> None:
+        """The keyboard hints ``(key, label, rank)``, the state note and the answer to the last key (#369). Drawn as a
+        strip over the bottom edge; the clock's own layout does not move. The server passes nothing while the hints
+        are hidden (``hints: off``, or ``auto`` before a key)."""
+        self._hints = (tuple(items), str(note), str(message))
 
     def set_help(self, rows: Any = None) -> None:
         """Key help rows ``(keys, what)`` (the help, or the go-to page list, #273) drawn as a box over the clock."""
@@ -814,15 +819,59 @@ class ClockScene:
             for nm in ("bt", "bb", "bl", "br"):
                 self._set(nm, col)
         bkey = (self._banner[:5], int(t) % 2 if self._banner[3] else 0) if self._banner else None
-        if self._out is None or self._dirty or bkey != self._out_bkey or self._help != self._out_help:
+        if self._out is None or self._dirty or bkey != self._out_bkey or self._help != self._out_help \
+                or self._hints != self._out_hints:
             self._out = self._canvas.copy()
             if bkey is not None:
                 self._draw_banner(self._out, bkey[1])
             if self._help:
                 self._draw_help(self._out)
-            self._out_bkey, self._out_help = bkey, self._help
+            if any(self._hints):
+                self._draw_hints(self._out)
+            self._out_bkey, self._out_help, self._out_hints = bkey, self._help, self._hints
             self._dirty = False
         return self._out
+
+    def _draw_hints(self, out: Image.Image) -> None:
+        """The key bar: keys bright, labels grey, in a black strip across the bottom; the least important hints are
+        dropped until the line fits."""
+        from ttywall.render.widgets import hint_key_text
+
+        w, h = self.size
+        f = font(max(13, min(26, round(h / 40))), False)
+        fb = font(f.size, True)
+        bh = round(f.size * 1.75) + 6
+        items, note, message = self._hints
+        gap, chosen = f.size * 2, list(items)
+        while True:
+            segs: list[tuple[str, str]] = []
+            if note:
+                segs.append(("n", note))
+            if message:
+                segs.append(("m", message))
+            else:
+                for key, label, _r in chosen:
+                    segs.append(("k", hint_key_text(key.replace("<^v>", "\u2190\u2191\u2193\u2192"), True)))
+                    if label:
+                        segs.append(("l", label))
+            xs, x = [], 0
+            for i, (kind, text) in enumerate(segs):
+                if i:
+                    x += gap if kind in ("k", "n", "m") or segs[i - 1][0] in ("n", "m") else f.size // 2
+                xs.append(x)
+                x += round((fb if kind != "l" else f).getlength(text))
+            drop = [it for it in chosen if it[2] > 0]
+            if x <= w - 2 * f.size or message or not drop:
+                break
+            chosen.remove(max(drop, key=lambda it: it[2]))
+        bt = max(2, h // 160) if self.alerts else 0   # inside the alert border: the frame stays whole while hints show
+        d = ImageDraw.Draw(out)
+        d.rectangle([bt, h - bh - bt, w - 1 - bt, h - 1 - bt], fill=(0, 0, 0))
+        d.line([bt, h - bh - bt, w - 1 - bt, h - bh - bt], fill=(60, 70, 60), width=1)
+        ty = h - bh - bt + (bh - f.size) // 2 - 1
+        cols = {"k": (255, 255, 255), "l": (150, 170, 150), "n": (255, 176, 0), "m": (255, 176, 0)}
+        for (kind, text), sx in zip(segs, xs):
+            d.text((f.size + sx, ty), text, font=f if kind == "l" else fb, fill=cols[kind])
 
     def _draw_help(self, out: Image.Image) -> None:
         """The key list as a framed box in the middle of the picture (a picture has no text layer)."""

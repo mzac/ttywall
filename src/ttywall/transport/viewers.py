@@ -1261,11 +1261,15 @@ class ViewerRegistry:
         flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
         lamps = [lamp_state(self.store, lp[1], lp[2], lp[3], lp[4]) for lp in opts["lamps"]]
         banner = v.msg_banner
+        hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
+        help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
             scene.set_lamps(lamps)
             scene.set_banner(banner)
+            scene.set_hints(hints[0], hints[2], hints[1])   # the key bar (#369) and the help / go-to list (#273)
+            scene.set_help(help_rows)
 
         self._feed_scene(v, apply)
         self._gfx_export(v)
