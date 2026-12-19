@@ -46,6 +46,7 @@ class FakeHA:
         app = web.Application()
         app.router.add_get("/api/websocket", self._ws)
         app.router.add_route("*", "/api/camera_proxy/{entity}", self._camera)
+        app.router.add_route("*", "/api/states/{entity}", self._state)
         self.server = TestServer(app)
         await self.server.start_server()
         return f"http://127.0.0.1:{self.server.port}"
@@ -63,6 +64,19 @@ class FakeHA:
         if request.match_info["entity"] == "camera.missing":
             return web.Response(status=404)
         return web.Response(body=jpeg(card(160, 90, "H")), content_type="image/jpeg")
+
+    async def _state(self, request: web.Request) -> web.StreamResponse:
+        """REST state of one entity (GET only), as Home Assistant answers it."""
+        if request.method != "GET":
+            self.violations.append(f"{request.method} {request.path}")
+            return web.Response(status=405)
+        if request.headers.get("Authorization") != f"Bearer {self.token}":
+            return web.Response(status=401)
+        st = self.states.get(request.match_info["entity"])
+        if st is None:
+            return web.Response(status=404)
+        return web.json_response({"entity_id": request.match_info["entity"], "state": st["s"],
+                                  "attributes": st.get("a", {})})
 
     async def stop(self) -> None:
         await self.drop()

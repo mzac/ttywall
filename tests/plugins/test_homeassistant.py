@@ -506,6 +506,24 @@ async def test_camera_captions_fall_back_to_states_without_registry_access():
         await f.stop()
 
 
+async def test_camera_without_registry_entry_gets_its_friendly_name(ha):
+    """A camera shown by a page, with no registry entry and not selected, is captioned from its own state
+    (one targeted read, no get_states)."""
+    ha.states["camera.yaml_cam"] = {"s": "idle", "a": {"friendly_name": "Yard cam"}}
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert "camera/camera.yaml_cam/name" not in h.last.facts
+        gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
+        await gen.__anext__()
+        await gen.aclose()
+        await h.until(lambda: h.last.facts.get("camera/camera.yaml_cam/name") == "Yard cam")
+        assert ha.sent("get_states") == []
+    finally:
+        await h.stop()
+
+
 def test_dropping_unselected_entities_also_drops_their_history(ha):
     p = HomeAssistantPlugin(now=ha.clock)
     p._states["sensor.a"], p._states["sensor.b"] = object(), object()
