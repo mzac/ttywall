@@ -272,13 +272,14 @@
     }
     function rows() { return Array.prototype.slice.call((tbl.tBodies[0] || tbl).querySelectorAll('tr[data-id]')); }
     function val(tr, k) { return k === 'id' ? (tr.dataset.id || '') : (tr.dataset[k] || ''); }
-    function cmp(k, x, y) {
-      var own = Object.prototype.hasOwnProperty;  // k is always a header's data-sort, but never dispatch on an inherited name
-      var f = own.call(CMP, k) ? CMP[k] : null;
-      if (typeof f === 'function') return f(x, y);
-      if (own.call(NUM, k) && NUM[k]) return Number(x) - Number(y);
-      return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
-    }
+    // one compare function per column, fixed when the helper is attached: a column name from the URL only picks from this map
+    function natural(x, y) { return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }); }
+    function numeric(x, y) { return Number(x) - Number(y); }
+    var cmps = new Map(), own = Object.prototype.hasOwnProperty;
+    ths.map(function (t) { return t.dataset.sort; }).concat([DEF, 'id']).forEach(function (c) {
+      cmps.set(c, own.call(CMP, c) && typeof CMP[c] === 'function' ? CMP[c] : own.call(NUM, c) && NUM[c] ? numeric : natural);
+    });
+    function cmp(k, x, y) { return (cmps.get(k) || natural)(x, y); }
     function visible(tr, q) {
       if (o.visible) return o.visible(tr, view, q);
       return !q || ths.some(function (t) { return val(tr, t.dataset.sort).toLowerCase().indexOf(q) >= 0; });
