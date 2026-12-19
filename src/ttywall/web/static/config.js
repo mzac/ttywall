@@ -1787,7 +1787,9 @@
     // a click on an empty part of the preview deselects
     $('pe-overlay').addEventListener('pointerdown', function (ev) { if (ev.target === $('pe-overlay') && psel >= 0) selectBox(-1, true); });
     $('pe-widget').addEventListener('change', function () {
-      if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value; renderBoxes(); schedulePreview();
+      if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
+      if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
+      renderBoxes(); schedulePreview();
     });
     $('pe-title').addEventListener('input', function () {
       if (psel < 0) return; pbox[psel].title = $('pe-title').value;
@@ -1812,7 +1814,7 @@
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var widget = $('pe-newwidget').value || 'problems';
       api('POST', 'pages/layout', { op: 'add', page: doc, widget: widget }).then(function (d) {
-        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: '' });
+        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : '' });
         psel = pbox.length - 1; renderBoxes(); schedulePreview();
         say('added ' + boxName(psel) + ' at ' + atText(pbox[psel].at));
         var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();

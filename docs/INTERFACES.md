@@ -1146,6 +1146,13 @@ Assistant), else up to ten minutes of samples per `(source, key)` kept in memory
 box border follows the problems of the items read (`facts` have none) and `core/dashboards.holding_pages` counts a
 `value` box for the sources it reads. Tests: `tests/render/test_value_widget.py`, goldens `tests/golden/value_*.txt`.
 
+### 16.z Core `note` widget (issue #131)
+
+`render/notewidget.py` draws the core box `note` (handled in `render/layout.py` `_draw_note_box`, no source prefix, a dim
+single border). `OPTIONS_SCHEMA` (`text` required, `align`, `valign`, `colour`, `bold`, `big`) is checked by
+`core/pageoptions.py` (`widget == "note"`). `big` uses `render/bignum.py` `fit_best` for a text of digits and `: . -` only.
+`GET /api/v1/widgets` lists it with `source: null`. Tests: `tests/render/test_note_widget.py`.
+
 ## 18. Client update tracking (issue #154, part 1)
 
 - **Hello**: `sha256` (client file) and `build` (`<state dir>/build`, written by the installer) kept by `transport/displayws.py`

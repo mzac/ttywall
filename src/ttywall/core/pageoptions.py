@@ -32,6 +32,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.valuewidget import OPTIONS_SCHEMA
 
         return OPTIONS_SCHEMA
+    if widget == "note":  # the core static text widget (#131)
+        from ttywall.render.notewidget import OPTIONS_SCHEMA as NOTE_SCHEMA
+
+        return NOTE_SCHEMA
     inst, _, wname = widget.partition(".")
     ptype = types.get(inst)
     if not ptype or not wname:

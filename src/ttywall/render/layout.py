@@ -234,6 +234,20 @@ def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: i
         _draw_notice(inner, ["value: render error"], W.C_RED)
 
 
+def _draw_note_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], scroll: Mapping[int, int]) -> None:
+    """The core ``note`` widget (#131, render/notewidget.py): static text; a quiet border, no source."""
+    from ttywall.render import notewidget as N
+
+    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    _mark(marks, canvas, inner, box, index, box.title or "note", "", scroll)
+    try:
+        N.draw_note(inner, box.options)
+    except Exception:
+        log.exception("note widget failed")
+        inner.fill()
+        _draw_notice(inner, ["note: render error"], W.C_RED)
+
+
 def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> None:
     """The core ``messages`` widget (#130, render/messages.py): the messages this display gets, newest first."""
     from ttywall.render import messages as M
@@ -284,6 +298,10 @@ def _draw_box(
 
     if box.widget == "value":
         _draw_value_box(store, canvas, box, phase, index, marks, scroll, now)
+        return
+
+    if box.widget == "note":
+        _draw_note_box(canvas, box, index, marks, scroll)
         return
 
     if box.widget == "messages":
