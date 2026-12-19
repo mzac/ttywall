@@ -19,6 +19,9 @@ class FakeMqtt:
         self.violations: list[str] = []
         self.logins: list[tuple[str | None, str | None]] = []
         self.refuse_code = 0
+        self.wq: dict[int, int] = {}      # id(writer) -> QoS requested in its SUBSCRIBE
+        self.requested: list[int] = []    # every QoS byte seen in a SUBSCRIBE
+        self._pid = 0
         self.garbage = False
         self.server: asyncio.AbstractServer | None = None
         self.host, self.port = "127.0.0.1", 0
@@ -35,9 +38,11 @@ class FakeMqtt:
             await self.server.wait_closed()
             self.server = None
 
-    @staticmethod
-    def _pub(topic: str, payload: bytes, retain: bool = False) -> bytes:
-        return packet(3, 1 if retain else 0, _str(topic) + payload)
+    def _pub(self, topic: str, payload: bytes, retain: bool = False, qos: int = 0) -> bytes:
+        if not qos:
+            return packet(3, 1 if retain else 0, _str(topic) + payload)
+        self._pid = self._pid % 65535 + 1
+        return packet(3, (1 if retain else 0) | (qos << 1), _str(topic) + self._pid.to_bytes(2, "big") + payload)
 
     async def publish(self, topic: str, payload: bytes | str, retain: bool = False) -> None:
         """The test (acting as a device) publishes to every matching subscription."""
@@ -49,7 +54,7 @@ class FakeMqtt:
                 self.retained.pop(topic, None)
         for w, filters in list(self.subs):
             if any(topic_matches(f, topic) for f in filters):
-                w.write(self._pub(topic, data))
+                w.write(self._pub(topic, data, qos=self.wq.get(id(w), 0)))
                 await w.drain()
 
     async def _client(self, r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
@@ -94,16 +99,19 @@ class FakeMqtt:
                     while pos < len(body):
                         ln = int.from_bytes(body[pos:pos + 2], "big")
                         f = body[pos + 2:pos + 2 + ln].decode()
+                        q = body[pos + 2 + ln]
                         pos += 2 + ln + 1
+                        self.requested.append(q)
                         if f in self.deny:
                             codes.append(0x80)
                         else:
                             filters.append(f)
-                            codes.append(0)
+                            codes.append(min(q, 1))
+                            self.wq[id(w)] = min(q, 1)
                     w.write(packet(9, 0, pid + bytes(codes)))
                     for topic, data in list(self.retained.items()):
                         if any(topic_matches(f, topic) for f in filters):
-                            w.write(self._pub(topic, data, True))
+                            w.write(self._pub(topic, data, True, self.wq.get(id(w), 0)))
                     if self.garbage:
                         w.write(b"\xf0\xff\xff\xff\xff\xff")
                     self.subs.append((w, filters))
