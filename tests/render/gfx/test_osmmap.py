@@ -778,3 +778,58 @@ def test_cache_format_is_v4_and_older_files_are_ignored(tmp_path):
     a.path.write_bytes(b"TTOSM2\n" + raw[len(om.MAGIC):])                   # an old file at the path: not loaded
     b = om.OsmArea(CENTRE, url=None, detail="normal", file=None, cache_dir=str(tmp_path), refresh_days=30)
     assert not b.ready
+
+
+def test_progress_is_logged_and_the_partial_is_removed(overpass, tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="ttywall.osm")
+    a = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
+    wait(a)
+    assert a.ready
+    total = len(om.queries(om._round_centre(EGLL), "normal"))
+    lines = [r.getMessage() for r in caplog.records if "detailed map: tile" in r.getMessage()]
+    assert lines and lines[0] == f"detailed map: tile {om.PROGRESS_EVERY}/{total}"
+    assert all(re.fullmatch(r"detailed map: tile \d+/\d+", l) for l in lines)       # no coordinates
+    assert list(tmp_path.glob("*.partial")) == [] and list(tmp_path.glob("*.bin"))
+
+
+def test_an_interrupted_build_resumes_in_a_new_process(overpass, tmp_path, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="ttywall.osm")
+    overpass["fail_at"] = 5
+    a = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
+    wait(a)
+    assert a.state == "failed" and list(tmp_path.glob("*.partial")) and not list(tmp_path.glob("*.bin"))
+    full = len(om.queries(om._round_centre(EGLL), "normal"))
+    # a restart: a fresh object (nothing in memory) picks the checkpoint up
+    overpass["fail_at"] = None
+    before = len(overpass["queries"])
+    om._AREAS.clear()
+    caplog.clear()
+    b = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
+    wait(b)
+    assert b.ready and len(overpass["queries"]) - before == full - 5
+    msgs = [r.getMessage() for r in caplog.records]
+    assert f"detailed map: resuming an interrupted build (5/{full} tiles done)" in msgs
+    tiles = [int(m.split()[3].split("/")[0]) for m in msgs if m.startswith("detailed map: tile")]
+    assert tiles and min(tiles) > 5            # no progress lines for the tiles done before
+    assert list(tmp_path.glob("*.partial")) == []
+    # the resumed map equals an uninterrupted one
+    om._AREAS.clear()
+    c_dir = tmp_path / "c"
+    c = om.area_for(EGLL, url=overpass["url"], cache_dir=str(c_dir))
+    wait(c)
+    assert {k: v for k, v in b.store.index.items()} == {k: v for k, v in c.store.index.items()}
+
+
+def test_a_corrupt_or_old_partial_is_ignored(overpass, tmp_path):
+    a = om.OsmArea(om._round_centre(EGLL), url=overpass["url"], detail="normal", file=None, cache_dir=str(tmp_path),
+                   refresh_days=30)
+    a.partial_path.write_bytes(b"garbage")
+    assert a._resume() is None and not a.partial_path.exists()
+    b = om.Builder(a.frame)
+    a.partial_path.write_bytes(b.dump({"x.0"}))
+    assert a._resume() is not None
+    old = time.time() - om.PARTIAL_MAX_AGE_S - 10
+    os.utime(a.partial_path, (old, old))
+    assert a._resume() is None and not a.partial_path.exists()

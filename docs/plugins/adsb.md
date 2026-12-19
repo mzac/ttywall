@@ -469,6 +469,10 @@ the scope shows the `vector` map, and it stays on `vector` if the download fails
 position; the next try waits 15 minutes, doubling per failure up to 6 hours, and goes on from the tile it stopped at).
 Zooming and panning never ask the server anything.
 
+A long build logs `detailed map: tile 6/24` at INFO every few tiles (never a position) and saves each finished tile in
+`<hash>.partial` next to the `.bin`; after a restart the build goes on from there (the file is removed when the map is
+ready and ignored after two days).
+
 The result is simplified at three levels of detail and kept as one compact file in `<data dir>/cache/osm/<hash>.bin` (not in
 the database, so never in a backup or export; delete it to force a download; files no page has used for two refresh
 periods and files of an older format are removed; after an upgrade that changes the format the extract is downloaded once more). It takes about 6 bytes per point: 1 MB for the main roads of 50 x 50 km plus the streets of 500 km² of a
