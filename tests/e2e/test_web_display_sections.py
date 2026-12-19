@@ -4,6 +4,7 @@ remembered section and the deep link. ``TTYWALL_E2E_SCREENS=<dir>`` keeps the sc
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -61,8 +62,9 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert "Frames per second" in pg.inner_text("#form-error")
             shot(pg, f"display-sections-error-{tag}")
             pg.fill("#assign-fps", "")
-            with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
-                pg.click("#assign-form button[type=submit]")
+            with pg.expect_navigation():  # a saved dialog reloads the page: wait for it, or the next goto is aborted
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200 and '"bell":"once"' in resp.value.request.post_data.replace(" ", "")
             # the last section is remembered, and a deep link opens a display at a section
             _open_settings(pg, base, name, phone)
@@ -77,6 +79,27 @@ def test_display_settings_sections(server, size):  # noqa: F811
             pg.goto(base + f"displays#display={name}&section=alerts")
             pg.wait_for_selector("#assign-box:not([hidden])")
             assert pg.is_visible("#asec-alerts") and pg.input_value("#assign-bell") == "once"
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            # the link in the Displays table opens the Keyboard section
+            pg.goto(base + "displays#displays")
+            pg.click(f"#displays tr[data-id='{name}'] a.seclink")
+            pg.wait_for_selector("#assign-box:not([hidden])")
+            assert pg.is_visible("#asec-keyboard")
+            shot(pg, f"display-sections-link-{tag}")
+            # the server names the field of a refused value: a keyboard value the form lets through marks Keyboard
+            def _bad_idle(route):  # a keyboard value the form lets through but the server refuses
+                if route.request.method != "PUT":
+                    return route.continue_()
+                doc = json.loads(route.request.post_data)
+                doc["keyboard"] = {**(doc.get("keyboard") or {}), "idle": 5}
+                route.continue_(post_data=json.dumps(doc))
+            pg.route("**/assignment", _bad_idle)
+            pg.click("#asec-tab-content")
+            pg.click("#assign-form button[type=submit]")
+            pg.wait_for_selector("#asec-tab-keyboard.bad")
+            assert pg.is_visible("#asec-keyboard")
+            pg.unroute("**/assignment")
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
             pg.goto(base + f"displays#display={name}&section=keyboard")
