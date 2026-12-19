@@ -170,8 +170,8 @@ def _reflow(rects: list[tuple[Box, int, int, int, int]], collapsed: set[int]) ->
     """Shrink the collapsed boxes (indexes into ``rects``) to one row and give the rows to a neighbour in the same
     column: the boxes below it grow upwards, else the boxes above grow downwards and the strip moves to the
     bottom. A neighbour may overlap the strip's columns only partly (#261) if the rows it grows into, in its own
-    columns, are free of other boxes; otherwise it stays as it is. Without such a neighbour the strip stays where it is. Boxes are handled in
-    page order, so the result is stable."""
+    columns, are free of other boxes; otherwise it stays as it is. Without such a neighbour the strip stays where
+    it is. Boxes are handled in page order, so the result is stable."""
     out = [list(r[1:]) for r in rects]
     for i in sorted(collapsed):
         x, y, w, h = out[i]
