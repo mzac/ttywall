@@ -41,8 +41,10 @@ Start from [examples/plugin-template/](examples/plugin-template/) and read [docs
 
 ## Pull requests
 
-- One topic per pull request, with tests, and docs for anything a user sees (README, `docs/`, CHANGELOG under
-  `Unreleased`).
+- One topic per pull request, with tests, and docs for anything a user sees (README, `docs/`).
+- Changelog: don't edit `CHANGELOG.md`. Add a fragment `changelog.d/<issue>.<type>.md` (type `added`, `changed`,
+  `deprecated`, `removed`, `fixed` or `security`; the pull request number when there is no issue), see
+  [`changelog.d/README.md`](changelog.d/README.md). Releases collect them with `scripts/changelog.py release X.Y.Z`.
 - `scripts/dev.sh test` passes.
 - Commit messages: a short subject, a blank line, then what changed and why.
 - If you don't want your email address public, commit with your GitHub noreply address.
