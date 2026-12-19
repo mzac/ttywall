@@ -1548,6 +1548,9 @@ class Tty:
     def _ioctl_blank(self, off: bool) -> None:
         if off:
             fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([10, 3]))  # vesa powerdown mode
+            # unblank first: after a restart the kernel may still think the console is blanked while
+            # the output is lit again, and then "blank now" does nothing (monitor stays on, black)
+            fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([4]))
             fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([14]))  # blank now
         else:
             fcntl.ioctl(self.fd, termios.TIOCLINUX, bytes([4]))  # unblank (poke)
@@ -1555,9 +1558,9 @@ class Tty:
     def _setterm_blank(self, off: bool) -> None:
         import subprocess
 
-        arg = "force" if off else "poke"
-        subprocess.run(["setterm", "--term", "linux", "--blank", arg], stdin=self.fd,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
+        for arg in (["poke", "force"] if off else ["poke"]):  # poke first: see _ioctl_blank
+            subprocess.run(["setterm", "--term", "linux", "--blank", arg], stdin=self.fd,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
 
     @staticmethod
     def _fb_blank(off: bool, path: str = "/sys/class/graphics/fb0/blank") -> None:
