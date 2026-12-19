@@ -33,6 +33,7 @@ BURST = 60.0
 MESSAGE_SECONDS = 3.0
 PAUSE_MAX = 3600.0  # a forgotten pause ends by itself
 REPAINT_GAP = 2.0
+GOTO_TYPE_GAP = 0.8  # go-to list: seconds a typed digit waits for a second one (#232)
 WAKE_RESULTS = ("accepted", "ignored", "rate_limited")
 
 
@@ -50,6 +51,8 @@ class Overlay:
     ack_keys: tuple[str, ...] = ()  # confirmation of a group: the problems to acknowledge (empty: all unacked)
     what: str = ""  # confirmation of a group: its label
     group: ProblemGroup | None = None  # details of a grouped row: the last version seen
+    typed: str = ""  # go-to list: the digits typed so far
+    typed_at: float = 0.0  # ... and when the last one came
 
 
 GFX_VIEW_IDLE = 120.0  # a zoomed, panned or sweep-toggled radar view is gone after this long without a key
@@ -284,6 +287,7 @@ class Keyboard:
         self._sync_view(v, ks)
         self.gfx_view(v, now)
         self.cam_view(v, now)
+        self._goto_tick(v, ks, now)
         if ks.last_key is not None and now - ks.last_key >= ks.cfg.idle and (ks.has_view() or ks.message):
             ks.clear_view()
             ks.message = ""
@@ -355,7 +359,7 @@ class Keyboard:
         cam = self.cam_state(v, now) if pic == "cameras" else None
         if ctl:
             ks.gfx.at = now  # any key in radar control keeps it (GFX_VIEW_IDLE counts from the last key)
-        if ks.overlay is not None and gfx and ks.overlay.kind != K.HELP:
+        if ks.overlay is not None and gfx and ks.overlay.kind not in (K.HELP, K.GOTO):
             ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
@@ -375,6 +379,9 @@ class Keyboard:
             return
         if ctx == K.PAGE and action in K.TEXT_ONLY and gfx:
             self._say(ks, "text pages only", now)  # a picture has no selection, boxes or details layer
+            return
+        if action.startswith("goto_digit_"):
+            self._goto_digit(v, ks, now, action[-1])
             return
         getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
                                 else "page_n"))(v, ks, now, action)
@@ -695,6 +702,94 @@ class Keyboard:
             return
         cur = self.reg.dashboard_for(v.display_id)
         ks.overlay = Overlay(K.CHOOSER, choices=names, index=names.index(cur.id) if cur and cur.id in names else 0)
+
+    # -- the go-to page list (#232)
+    def _do_goto(self, v, ks, now, action) -> None:
+        pages = self.reg.pages_for(v.display_id)
+        if not pages:
+            return
+        ks.overlay = Overlay(K.GOTO, choices=tuple(pages), index=pages.index(v.page) if v.page in pages else 0)
+
+    def _goto_move(self, ks, to: int) -> None:
+        ov = ks.overlay
+        if ov is not None and ov.choices:
+            ov.index = min(len(ov.choices) - 1, max(0, to))
+            ov.typed = ""
+
+    def _do_goto_up(self, v, ks, now, a) -> None:
+        self._goto_move(ks, ks.overlay.index - 1 if ks.overlay else 0)
+
+    def _do_goto_down(self, v, ks, now, a) -> None:
+        self._goto_move(ks, ks.overlay.index + 1 if ks.overlay else 0)
+
+    def _do_goto_pgup(self, v, ks, now, a) -> None:
+        self._goto_move(ks, ks.overlay.index - self._goto_room(v) if ks.overlay else 0)
+
+    def _do_goto_pgdn(self, v, ks, now, a) -> None:
+        self._goto_move(ks, ks.overlay.index + self._goto_room(v) if ks.overlay else 0)
+
+    def _do_goto_home(self, v, ks, now, a) -> None:
+        self._goto_move(ks, 0)
+
+    def _do_goto_end(self, v, ks, now, a) -> None:
+        self._goto_move(ks, 10 ** 6)
+
+    @staticmethod
+    def _goto_room(v) -> int:
+        """Rows the list shows at once on a picture (a page step moves this far)."""
+        return max(3, min(v.rows - 6, 20))
+
+    def _goto_page(self, v, ks, now, index: int) -> None:
+        ov, ks.overlay = ks.overlay, None
+        if ov is not None and 0 <= index < len(ov.choices) and ov.choices[index] != v.page:
+            self._go(v, ov.choices[index])
+
+    def _do_goto_go(self, v, ks, now, a) -> None:
+        if ks.overlay is not None and ks.overlay.choices:
+            self._goto_page(v, ks, now, ks.overlay.index)
+        else:
+            ks.overlay = None
+
+    def _goto_digit(self, v, ks, now, digit: str) -> None:
+        """Digits typed in the list: ``1`` then ``2`` within GOTO_TYPE_GAP is page 12. The match is highlighted as
+        you type; the jump comes at once when no page number can continue the digits, else after the pause (tick)."""
+        ov = ks.overlay
+        if ov is None or not ov.choices:
+            return
+        typed = (ov.typed + digit) if ov.typed and now - ov.typed_at <= GOTO_TYPE_GAP else digit
+        n = int(typed)
+        count = len(ov.choices)
+        if n < 1 or n > count:
+            ov.typed = ""
+            self._say(ks, f"no page {n}" if n else "pages start at 1", now)
+            return
+        ov.typed, ov.typed_at, ov.index = typed, now, n - 1
+        if n * 10 > count:
+            self._goto_page(v, ks, now, n - 1)
+
+    def _goto_tick(self, v, ks, now) -> None:
+        ov = ks.overlay
+        if ov is not None and ov.kind == K.GOTO and ov.typed and now - ov.typed_at >= GOTO_TYPE_GAP:
+            self._goto_page(v, ks, now, ov.index)
+
+    def goto_lines(self, v, ov: Overlay) -> list[str]:
+        """One line per page: the cursor, the number, the name, and ``(shown)`` on the page on screen. Never colour
+        alone: the cursor line starts with ``>`` and is drawn in reverse."""
+        w = len(str(len(ov.choices)))
+        return [f"{'>' if i == ov.index else ' '} {i + 1:>{w}}  {name}" + ("  (shown)" if name == v.page else "")
+                for i, name in enumerate(ov.choices)]
+
+    def goto_picture(self, v, ov: Overlay) -> list[tuple[str, str]]:
+        """The list as key rows for a picture (the help channel): a window of ``_goto_room`` pages around the cursor."""
+        room = self._goto_room(v)
+        top = min(max(0, ov.index - room // 2), max(0, len(ov.choices) - room))
+        rows: list[tuple[str, str]] = [("Go to page", "Enter jumps, digits type a number, Esc closes")]
+        for i in range(top, min(len(ov.choices), top + room)):
+            rows.append((f"{'>' if i == ov.index else ' '} {i + 1}",
+                         ov.choices[i] + ("  (shown)" if ov.choices[i] == v.page else "")))
+        if top + room < len(ov.choices):
+            rows.append(("...", f"{len(ov.choices) - top - room} more"))
+        return rows
 
     # -- focus and selection
     def _do_focus_next(self, v, ks, now, action) -> None:
@@ -1033,6 +1128,7 @@ class Keyboard:
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
+                                      pages=len(self.reg.pages_for(v.display_id)),
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
                                       control=graphics and ks.gfx.control, focus=ks.gfx.focus))
             if ctx == K.PAGE:  # custom keys after the built-ins, before "? help" (#155)
@@ -1057,6 +1153,8 @@ class Keyboard:
     def gfx_help(self, v: "Viewer") -> list[tuple[str, str]] | None:
         """The key list to draw into a radar picture while the help is open, else None."""
         ks = v.keys
+        if ks is not None and ks.overlay is not None and ks.overlay.kind == K.GOTO:
+            return self.goto_picture(v, ks.overlay)
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
         return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock")
@@ -1138,6 +1236,13 @@ class Keyboard:
             title = "DASHBOARD"
             lines = [(("> " if i == ov.index else "  ") + c) for i, c in enumerate(ov.choices)]  # never colour alone
             selected = ov.index
+        elif ov.kind == K.GOTO:
+            title = "GO TO PAGE"
+            right = ov.typed
+            lines = self.goto_lines(v, ov)
+            selected = ov.index
+            room = max(1, O.overlay_rect(out.cols, out.rows)[3] - 2)
+            ov.scroll = min(max(ov.scroll, ov.index - room + 1), ov.index)  # keep the cursor in view
         elif ov.kind == K.CONFIRM:
             title = "CONFIRM"
             what = f" ({ov.what})" if ov.what else ""

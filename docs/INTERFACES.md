@@ -1028,7 +1028,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   the same key (`norm_key`; a letter keeps its case, `f` is not `F`); a key bound twice is refused. Shown as `F6` in hints
   and help, letters first, function keys in number order. Every key that has
   an action where custom keys act (a page, a radar or camera picture) or in every overlay is reserved, with the reason in
-  the error (`n is built in (next page)`): `a A m b d p n q s x 1-9 0 + - = < >` (`0` recentres a radar picture; `r` is
+  the error (`n is built in (next page)`): `a A m b d p n q s x G 1-9 0 + - = < >` (`0` recentres a radar picture; `r` is
   free), arrows, Tab, Enter, Esc, Space, F1, F5. Keys that act only inside an opened overlay (`c` in a timer box) stay
   free: custom keys never act while an overlay is open.
   `core.keyboard.key_rules()` hands the same list to the web forms.
@@ -1050,6 +1050,23 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   `static/config.js`), inline validation, the browser refuses to send an invalid table.
 - Tests: `tests/test_custom_keys_config.py`, `tests/transport/test_custom_keys.py`, `tests/web/test_custom_keys_web.py`,
   `tests/e2e/test_web_custom_keys.py`, goldens `tests/golden/keys/custom_*`.
+
+### 16.g Go-to page list (issue #232)
+
+- `G` (page context, `navigate` mode; `core.keyboard.GOTO` is the overlay context) opens the list of every page of the
+  display's dashboard (`ViewerRegistry.pages_for`, including pages that do not fit the screen: the digits reach them too),
+  the cursor on the page shown. `g` stays free for custom keys; `G` is reserved (not bindable, `key_error`). The key is
+  not configurable. Names are the page names; `(shown)` marks the current page, `>` and reverse video the cursor.
+- In the list: Up/Down, PgUp/PgDn, Home/End move; Enter jumps; Esc/`q` closes; `?` opens help; F5 repaints. Digits
+  jump by number: `1` then `2` within `keysession.GOTO_TYPE_GAP` (0.8 s) is page 12; the cursor follows the typed
+  number and the typed digits show at the right of the title. A digit jumps at once when no page number can continue it
+  (`n * 10 > pages`), else after the pause (`Keyboard.tick`). A number beyond the last page says `no page N`, `0`
+  says `pages start at 1`. Outside the list digits 1-9 are unchanged (immediate).
+- On a graphics page (radar, cameras, clock) the list is drawn by the picture like the help: `Keyboard.gfx_help` returns
+  `goto_picture` rows (a window of at most 20 pages around the cursor). Any other overlay is still dropped there.
+- The hint bar shows `G pages` when the dashboard has more than 9 pages (`hints_for(..., pages=N)`, rank 7); the help
+  overlay (`?`) always lists `G`. The client already knows `G` (uppercase letters are in the key set), nothing changes there.
+- Tests: `tests/transport/test_keys_goto.py`, goldens `tests/golden/keys/goto_*`.
 
 ### 16.z Camera pages: pick, full screen, command (issue #150 follow-up)
 
