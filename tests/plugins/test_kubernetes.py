@@ -1162,3 +1162,18 @@ async def test_problem_start_time_survives_a_restart(k8s):
         await h2.until(lambda: "pod/apps/web-crash" not in ((h2.ctx.load_state() or {}).get("since") or {}))
     finally:
         await h2.stop()
+
+
+def test_node_usage_age_of_1000_days_is_not_cut(rich_view):
+    from dataclasses import replace
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+
+    facts = dict(rich_view.facts)
+    for n in ("node1", "node2", "node3"):
+        facts[f"node/{n}/created"] = rich_view.now - 1400 * 86400
+    old = replace(rich_view, facts=facts)
+    for name in ("node_usage", "nodes"):
+        for w in (80, 100, 120, 160, 240):
+            rows = render(KubernetesPlugin.widgets[name]({}), old, w, 8, LINUX_BLOCKS).splitlines()
+            assert "1400d" in rows[1], (name, w, rows[1])

@@ -1395,7 +1395,7 @@ class NodeUsageWidget:
         spec.append((Column("VER" if short else "VERSION", 7, 2, max_width=VERSION_WANT), ver))
         if have("started"):
             spec.append((Column("UP" if short else "UPTIME", 4 if short else 6, 3, "r"), up))  # 4: "400d" stays whole
-        spec.append((Column("AGE", 3, 3, "r"), age))
+        spec.append((Column("AGE", 5, 3, "r"), age))  # 5: "1400d" stays whole
         cols = tuple(c for c, _ in spec)
         cells = [[fn(n) for _, fn in spec] for n in names]
         text_rows = [[" " * (BAR_WANT + 1 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
@@ -1472,7 +1472,7 @@ class NodesWidget:
             rows.append((Cell(n, C_WHITE), Cell(status, fg, bold), _role_text(view, n, self.role_labels), str(g("version")),
                          fmt_age(view.now - created) if created else "-"))
         cols = (Column("NAME", 6, 10, max_width=28), Column("STATUS", 6, 9, max_width=34), Column("ROLES", 6, 4, max_width=20),
-                Column("VERSION", 7, 3), Column("AGE", 3, 5, "r"))
+                Column("VERSION", 7, 3), Column("AGE", 5, 5, "r"))
         if not self.roles:
             cols = tuple(c for c in cols if c.title != "ROLES")
             rows = [r[:2] + r[3:] for r in rows]
