@@ -27,6 +27,7 @@ def test_vt_lock_setting_in_the_browser(server, size):  # noqa: F811
             pg.fill("#new-name", name); pg.click("#create-key")
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-keyboard")
             assert not pg.is_checked("#assign-lockvt")  # switching allowed by default
             assert "login prompt" in pg.inner_text("#assign-lockvt-info")
             pg.check("#assign-lockvt")

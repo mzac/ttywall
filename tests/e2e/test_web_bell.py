@@ -36,6 +36,7 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             pg.fill("#new-name", name); pg.click("#create-key")
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-alerts")
             assert pg.input_value("#assign-bell") == "off"  # off by default
             pg.select_option("#assign-bell", "repeat")
             pg.locator("#assign-bell").scroll_into_view_if_needed()
@@ -45,7 +46,8 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
                 pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200
-            _open_settings(pg, base, name, phone)
+            _open_settings(pg, base, name, phone)  # the dialog reopens on the section last used
+            assert pg.is_visible("#assign-bell")
             assert pg.input_value("#assign-bell") == "repeat"
         finally:
             br.close()

@@ -255,9 +255,12 @@ def _run(br, server) -> None:
         assert did, "the fake display did not connect"
         row.locator("button[data-act=assign]").click()
         pg.wait_for_selector("#assign-box:not([hidden])")
+        pg.click("#asec-tab-screen")
         opts = pg.eval_on_selector_all("#assign-font option", "o => o.map(x => x.textContent)")
         assert any("Uni2-Terminus24x12 -> 160x45" in o for o in opts) and any("Uni2-Terminus32x16 -> 120x33" in o for o in opts)
+        pg.click("#asec-tab-content")
         pg.select_option("#assign-dashboard", "ops"); pg.select_option("#assign-theme", "mine")
+        pg.click("#asec-tab-screen")
         pg.select_option("#assign-font", "Uni2-Terminus24x12")
         def until(js, tries=50):  # the page's CSP forbids wait_for_function's eval, so poll with evaluate
             for _ in range(tries):
@@ -310,6 +313,7 @@ def _run(br, server) -> None:
         pg.goto(base + "displays")
         # "right now": a theme command that does not change the assignment
         pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=assign]").click()
+        pg.click("#asec-tab-now")
         pg.select_option("#now-theme", "amber")
         with pg.expect_navigation():
             pg.click("#now-theme-set")

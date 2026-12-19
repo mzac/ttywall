@@ -153,6 +153,7 @@ def test_custom_keys_in_the_browser(server, size):
                 row.locator("button[data-act=assign]").click()
                 pg.wait_for_selector("#assign-box:not([hidden])")
                 pg.select_option("#assign-dashboard", dash)
+                pg.click("#asec-tab-keyboard")
                 pg.click("#kb-keys-add")
                 r = _key_row(pg, "kb-keys", 0, "q", "page", "main")
                 assert "q is built in (close)" in r.inner_text()
@@ -177,6 +178,7 @@ def test_custom_keys_in_the_browser(server, size):
                     row.locator("details.menu summary").click()
                 row.locator("button[data-act=assign]").click()
                 pg.wait_for_selector("#assign-box:not([hidden])")
+                pg.click("#asec-tab-keyboard")
                 assert pg.locator("#kb-keys input.key").evaluate_all("els => els.map(e => e.value)") == ["h", "k", "z"]
                 assert pg.locator("#kb-keys tbody tr").nth(0).locator("select").nth(1).input_value() == "main"
             finally:

@@ -331,6 +331,7 @@ def _run(br, base: str, server) -> None:
         shot(vp, "displays-open")
         vp.close()
         row.locator("button[data-act=assign]").click()
+        pg.click("#asec-tab-content")
         pg.check("#assign-pages input[value=spare]")
         pg.fill("#assign-rotate", "30")
         with pg.expect_navigation():

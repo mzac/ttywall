@@ -57,6 +57,16 @@
 <section id="assign-box" hidden>
 <h2 id="assign-title">Display settings</h2>
 <form id="assign-form" class="stack" novalidate>
+<div class="sidenav-layout dlg-layout">
+<nav class="subtabs" id="assign-menu" role="tablist" aria-orientation="vertical" aria-label="Display settings sections">
+<a href="#content" role="tab" id="asec-tab-content" aria-controls="asec-content" data-sec="content">Content</a>
+<a href="#screen" role="tab" id="asec-tab-screen" aria-controls="asec-screen" data-sec="screen">Screen</a>
+<a href="#alerts" role="tab" id="asec-tab-alerts" aria-controls="asec-alerts" data-sec="alerts">Alerts and messages</a>
+<a href="#keyboard" role="tab" id="asec-tab-keyboard" aria-controls="asec-keyboard" data-sec="keyboard">Keyboard</a>
+<a href="#now" role="tab" id="asec-tab-now" aria-controls="asec-now" data-sec="now">Right now</a>
+</nav>
+<div class="dlg-panels">
+<div id="asec-content" data-dsec="content" role="tabpanel" aria-labelledby="asec-tab-content" tabindex="-1">
 <fieldset><legend>What it shows</legend>
 <div class="grid2">
 <label>Dashboard <select id="assign-dashboard" aria-label="dashboard of this display"></select><span class="field-help">A dashboard replaces the pages below.</span></label>
@@ -64,6 +74,13 @@
 </div>
 <label class="inline"><input type="checkbox" id="assign-schedules"> time schedules act on this display</label>
 </fieldset>
+<fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
+<p class="field-help" id="assign-own-note" hidden>Not used while a dashboard is chosen above.</p>
+<div id="assign-pages" class="checks"></div>
+<label>Rotate through the pages every (seconds) <input id="assign-rotate" type="number" min="0" step="1" placeholder="e.g. 30"><span class="field-help">Empty or 0: the page changes only on a command or a schedule.</span></label>
+</fieldset>
+</div>
+<div id="asec-screen" data-dsec="screen" role="tabpanel" aria-labelledby="asec-tab-screen" tabindex="-1" hidden>
 <fieldset><legend>Console font</legend>
 <div class="now-row"><select id="assign-font" aria-label="console font"></select><button type="button" id="font-try" title="show this font on the display for 10 seconds, then go back">Try it for 10 s</button></div>
 <span class="field-help" id="assign-font-info"></span>
@@ -76,13 +93,21 @@
 <fieldset id="assign-gfx"><legend>Graphics (an option: text is the default)</legend>
 <div class="grid2">
 <label>Mode <select id="assign-mode" aria-label="display mode"><option value="text">text</option><option value="graphics">graphics (pages with a graphics option)</option></select></label>
-<label>Messages <select id="assign-messages" aria-label="message board on this display"><option value="banner">banner and box</option><option value="widget-only">box only</option><option value="off">off</option></select></label>
-<label>Bell on critical <select id="assign-bell" aria-label="console bell when a problem turns critical"><option value="off">off</option><option value="once">once per new critical</option><option value="repeat">repeat until ack</option></select></label>
 <label>Frames per second (at most) <input id="assign-fps" type="number" min="5" max="20" step="1" placeholder="15"></label>
 <label>Bandwidth cap (kB/s) <input id="assign-bw" type="number" min="50" step="50" placeholder="500"></label>
 </div>
 <span class="field-help" id="assign-gfx-info"></span>
 </fieldset>
+</div>
+<div id="asec-alerts" data-dsec="alerts" role="tabpanel" aria-labelledby="asec-tab-alerts" tabindex="-1" hidden>
+<fieldset><legend>Messages and bell</legend>
+<div class="grid2">
+<label>Messages <select id="assign-messages" aria-label="message board on this display"><option value="banner">banner and box</option><option value="widget-only">box only</option><option value="off">off</option></select></label>
+<label>Bell on critical <select id="assign-bell" aria-label="console bell when a problem turns critical"><option value="off">off</option><option value="once">once per new critical</option><option value="repeat">repeat until ack</option></select></label>
+</div>
+</fieldset>
+</div>
+<div id="asec-keyboard" data-dsec="keyboard" role="tabpanel" aria-labelledby="asec-tab-keyboard" tabindex="-1" hidden>
 <fieldset id="assign-kb"><legend>Keyboard on the device</legend>
 <div class="grid2">
 <label>What a keyboard may do <select id="kb-mode" aria-label="keyboard mode"><option value="navigate">navigate (pages, select, details, help)</option><option value="operate">operate (also acknowledge, mute, screen off)</option><option value="off">off (keys are ignored)</option></select></label>
@@ -100,21 +125,21 @@
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>
 </fieldset>
-<fieldset id="assign-own"><legend>Without a dashboard: its own pages</legend>
-<p class="field-help" id="assign-own-note" hidden>Not used while a dashboard is chosen above.</p>
-<div id="assign-pages" class="checks"></div>
-<label>Rotate through the pages every (seconds) <input id="assign-rotate" type="number" min="0" step="1" placeholder="e.g. 30"><span class="field-help">Empty or 0: the page changes only on a command or a schedule.</span></label>
-</fieldset>
-<p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
-</form>
+</div>
+<div id="asec-now" data-dsec="now" role="tabpanel" aria-labelledby="asec-tab-now" tabindex="-1" hidden>
 <fieldset class="stack now-box"><legend>Right now</legend>
-<p class="field-help">Takes effect at once and does not change the settings above. Choose "as assigned" to go back to them.</p>
+<p class="field-help">Takes effect at once and does not change the settings in the other sections. Choose "as assigned" to go back to them.</p>
 <div class="grid2">
 <div class="now-row"><label>Dashboard <select id="now-dashboard" aria-label="dashboard now"></select></label><button type="button" id="now-dashboard-set">Show it</button></div>
 <div class="now-row"><label>Theme <select id="now-theme" aria-label="theme now"></select></label><button type="button" id="now-theme-set">Use it</button></div>
 </div>
 <div class="now-row"><label>Mode <select id="now-mode" aria-label="mode now"><option value="">(as assigned)</option><option value="text">text</option><option value="graphics">graphics</option></select></label><button type="button" id="now-mode-set">Use it</button></div>
 </fieldset>
+</div>
+</div>
+</div>
+<p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
+</form>
 </section>
 
 <section id="tab-add" data-tabpanel="add" role="tabpanel" aria-labelledby="tabl-add" hidden>
