@@ -54,6 +54,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `adguard` | [AdGuard Home](plugins/adguard.md) | AdGuard Home protection, queries and blocked share. |
 | `dns` | [DNS resolvers](plugins/dns.md) | Resolve names against chosen DNS servers and check answers. |
+| `domains` | [Domain registration](plugins/domains.md) | Registration expiry of your domain names, read over RDAP. |
 | `pihole` | [Pi-hole](plugins/pihole.md) | Pi-hole status, queries and blocked share. |
 
 **Containers**

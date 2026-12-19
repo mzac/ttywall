@@ -50,7 +50,7 @@ def test_picker(base, size, request):  # noqa: F811
             # a category filter
             pg.fill(".sp-search", "")
             pg.click(".sp-cat[data-cat=dns]")
-            assert set(shown(pg)) == {"adguard", "dns", "pihole"}
+            assert set(shown(pg)) == {"adguard", "dns", "domains", "pihole"}
             assert pg.get_attribute(".sp-cat[data-cat=dns]", "aria-pressed") == "true"
             shot(pg, f"picker-dns-{tag}")
             pg.click(".sp-cat[data-cat='']")
