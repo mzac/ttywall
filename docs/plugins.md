@@ -558,6 +558,12 @@ search text against `title`, `name`, the category, `summary` and `keywords`. Cat
 `summary` of one line (at most 100 characters). A plugin written for 1.4 or older without them is still
 loaded and shown under "Generic" with its title only.
 
+### Required programs (API 1.6)
+
+A plugin that runs a program outside ttywall lists it: `requires = ("talosctl",)`. The server checks each with
+`shutil.which` and the "Add a source" picker shows a "needs talosctl" badge (and the form a note) while it is missing;
+the type can still be added. Names only, no paths.
+
 ## 14. Versioning
 
 `API_VERSION = (major, minor)`. Minor versions only add (new optional attributes, canvas helpers, context

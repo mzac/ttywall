@@ -256,6 +256,9 @@ def _type_of(s: dict[str, Any]) -> str:
 
 
 def gen_options(cls: Any) -> str:
+    rq = getattr(cls, "requires", ())
+    if not isinstance(rq, tuple) or not all(isinstance(x, str) and x and "/" not in x and " " not in x for x in rq):
+        problems.append("requires must be a tuple of program names (no path, no spaces; plugin API 1.6)")
     schema = cls.config_schema
     props = schema.get("properties") or {}
     req = set(schema.get("required") or [])

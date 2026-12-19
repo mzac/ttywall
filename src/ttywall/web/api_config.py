@@ -9,6 +9,7 @@ M10 adds the write routes next to these (same URLs, other methods) and enforces 
 from __future__ import annotations
 
 import platform
+import shutil
 import sys
 import time
 from typing import Any
@@ -33,6 +34,11 @@ def _limit(request: web.Request, default: int = 50) -> int:
     return max(1, min(n, PAGE_LIMIT))
 
 
+def missing_programs(cls) -> list[dict[str, Any]]:
+    """``[{"name", "present"}]`` for the programs a plugin type declares in ``requires`` (plugin API 1.6)."""
+    return [{"name": str(n), "present": shutil.which(str(n)) is not None} for n in (getattr(cls, "requires", ()) or ())]
+
+
 def plugin_type_docs(ctx) -> list[dict[str, Any]]:
     reg = ctx.plugin_registry
     out = []
@@ -46,6 +52,7 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
         out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
                     "category": cat, "category_label": CATEGORIES[cat], "summary": getattr(cls, "summary", "") or "",
                     "keywords": list(getattr(cls, "keywords", ()) or ()),
+                    "requires": missing_programs(cls),
                     "external": (getattr(reg, "origins", {}) or {}).get(name, "built-in") != "built-in",
                     "config_schema": getattr(cls, "config_schema", {}),
                     "secrets": dict(getattr(cls, "secrets", {}) or {}),

@@ -512,6 +512,13 @@ not built in). Refused types are listed in `refused` (type -> reason). `scripts/
 unknown category and a missing or over-long summary. The picker is `web/static/sourcepicker.js`; "recently used"
 types are kept in the browser (`localStorage`, key `ttywall.recentSources`).
 
+### 11.1b Required programs (plugin API 1.6)
+
+`Plugin.requires`: tuple of program names outside ttywall (`("talosctl",)`; `talos` and `camera` (ffmpeg, RTSP only) declare it).
+`GET /api/v1/plugin-types` adds `requires: [{name, present}]`, `present` from `shutil.which` on the server. The picker shows a
+"needs <program>" badge for a missing one and the add/edit form a note; the type can still be added. `scripts/plugin-check`
+validates the attribute. Additive: plugins without it are unchanged.
+
 ### 11.2 Settings store (`ttywall.settings`, stdlib sqlite3, no ORM)
 
 ```python

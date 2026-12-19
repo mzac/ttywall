@@ -1,7 +1,7 @@
 // ttywall web: the "Add a source" picker (issue #93). A searchable, grouped list of source types in one dialog.
 //
 //   TTYSourcePicker.open({types, refused, counts, onPick(type)})
-//     types    [{type, title, category, category_label, summary, keywords, external}]   (GET /api/v1/plugin-types)
+//     types    [{type, title, category, category_label, summary, keywords, requires: [{name, present}], external}]   (GET /api/v1/plugin-types)
 //     refused  {type: reason}   types that could not be loaded: shown greyed, not pickable
 //     counts   {type: n}        instances already configured
 //   The search box has the focus on open and matches title, type, category, summary and keywords (every word must
@@ -32,11 +32,11 @@
     var counts = o.counts || {}, refused = o.refused || {};
     var items = (o.types || []).map(function (t) {
       return { type: t.type, title: t.title || t.type, cat: t.category || 'generic', catLabel: t.category_label || 'Generic',
-               summary: t.summary || '', external: !!t.external, off: null,
+               summary: t.summary || '', requires: t.requires || [], external: !!t.external, off: null,
                hay: [t.title, t.type, t.category_label, t.category, t.summary].concat(t.keywords || []).join(' ').toLowerCase() };
     });
     Object.keys(refused).forEach(function (n) {
-      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', summary: '', external: false, off: String(refused[n]),
+      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', summary: '', external: false, requires: [], off: String(refused[n]),
                    hay: (n + ' unavailable ' + refused[n]).toLowerCase() });
     });
     items.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : a.title.toLowerCase() > b.title.toLowerCase() ? 1 : 0; });
@@ -89,6 +89,12 @@
       var badges = el('span', 'sp-badges');
       if (i.off) badges.appendChild(el('span', 'sp-badge sp-badge-off', 'unavailable: ' + i.off));
       if (counts[i.type]) badges.appendChild(el('span', 'sp-badge', 'added: ' + counts[i.type]));
+      i.requires.forEach(function (r) {
+        if (r.present) return;
+        var bd = el('span', 'sp-badge sp-badge-need', 'needs ' + r.name);
+        bd.title = r.name + ' was not found on the server; you can still add the source';
+        badges.appendChild(bd);
+      });
       if (i.external) badges.appendChild(el('span', 'sp-badge', 'external plugin'));
       if (badges.childNodes.length) b.appendChild(badges);
       b.addEventListener('click', function () { pick(i); });
