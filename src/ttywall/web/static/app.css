@@ -481,5 +481,3 @@ input.cam-crop { width:4.5rem; min-width:0; }
 .pe-b.cam-b .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
 .pe-b.cam-b .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
 /* #321: a display's keyboard / console-lock state in the Displays table opens its Keyboard settings */
-a.seclink { color:var(--cyan); text-decoration:underline dotted; text-underline-offset:2px; }
-a.seclink:hover, a.seclink:focus-visible { color:var(--green); text-decoration-style:solid; }
