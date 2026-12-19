@@ -4,6 +4,7 @@ those (or PUBACK/DISCONNECT) is a violation, so a PUBLISH from the plugin under 
 from __future__ import annotations
 
 import asyncio
+import ssl
 
 from ttywall.plugins._mqtt import _str, _varint, packet, topic_matches
 
@@ -28,8 +29,9 @@ class FakeMqtt:
         self.server: asyncio.AbstractServer | None = None
         self.host, self.port = "127.0.0.1", 0
 
-    async def start(self) -> None:
-        self.server = await asyncio.start_server(self._client, self.host, 0)
+    async def start(self, tls: ssl.SSLContext | None = None) -> None:
+        """Listen on an ephemeral port; ``tls`` makes it a TLS listener (the tests make a throwaway certificate)."""
+        self.server = await asyncio.start_server(self._client, self.host, 0, ssl=tls)
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
