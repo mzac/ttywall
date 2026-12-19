@@ -70,7 +70,7 @@ by default it is open to anyone who can reach the port. To close it, set a token
 /metrics", 16 or more characters without spaces; stored encrypted, never shown again): `/metrics` then answers 401
 unless the scraper sends `Authorization: Bearer <token>`. Failed attempts count in
 `ttywall_auth_failures_total{kind="metrics_token"}`; there is no throttle, so use a long random token (for example
-`openssl rand -hex 24`). The probes stay open either way. Removing the token opens `/metrics` again.
+`openssl rand -hex 24`). The token can also come from `TTYWALL_METRICS_TOKEN` / `TTYWALL_METRICS_TOKEN_FILE` (or `general.metrics_token_file` in the bootstrap file), which win over the stored one; Settings > General then names the variable or option the token comes from (never the value). The probes stay open either way. Removing the token opens `/metrics` again.
 
 ## The SSH viewer
 

@@ -962,7 +962,8 @@
     ['session_idle_days', 'session_absolute_days'].forEach(function (k) { $('g-' + k).value = g[k] == null ? '' : g[k]; });
     var gsec = attrJson(gf, 'secrets') || [];
     var tokStored = gsec.filter(function (x) { return x.name === 'metrics_token'; })[0];
-    $('g-metrics_token-state').textContent = tokStored ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
+    var tokFrom = gf.getAttribute('data-metrics-from') || '';
+    $('g-metrics_token-state').textContent = tokFrom ? 'The token for /metrics comes from ' + tokFrom + ' on the server: /metrics needs "Authorization: Bearer <token>"' + (tokStored ? ' (the token stored here is not used while that is set).' : '.') : tokStored ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
     $('g-metrics-clear').hidden = !tokStored;
     lockAll(gf);
     $('g-metrics-clear').addEventListener('click', function () {
@@ -971,11 +972,13 @@
     gf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       var out = JSON.parse(JSON.stringify(g));
+      Object.keys(out).forEach(function (k) { if (/_(file|env)$/.test(k)) delete out[k]; });  // shown redacted; the server keeps them
       ['instance', 'timezone', 'time_format'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
       if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
       ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });
       var tok = $('g-metrics_token').value;
-      var p = (Object.keys(out).length || tok || tokStored) ? api('PUT', 'settings/general', tok ? { settings: out, secrets: { metrics_token: tok } } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
+      var keepRefs = Object.keys(g).some(function (k) { return /_(file|env)$/.test(k); });
+      var p = (Object.keys(out).length || tok || tokStored || keepRefs) ? api('PUT', 'settings/general', tok ? { settings: out, secrets: { metrics_token: tok } } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
       p.then(function () { note('save-result', 'General settings saved.'); g = out; if (tok) { $('g-metrics_token').value = ''; reload(); } }, err);
     });
   }

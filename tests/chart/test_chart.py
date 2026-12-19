@@ -247,3 +247,28 @@ def test_httproute_static():
     assert "if .Values.httpRoute.enabled" in text and "gateway.networking.k8s.io/v1" in text
     assert "-http" in text and "fail" in text
     assert load("values.yaml")["httpRoute"]["enabled"] is False
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_metrics_token_from_an_existing_secret():
+    docs = helm_render("ci/ci-values.yaml")
+    dep = next(d for d in docs if d["kind"] == "Deployment")
+    env = {e["name"]: e for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["TTYWALL_METRICS_TOKEN"]["valueFrom"]["secretKeyRef"] == {"name": "ttywall-metrics", "key": "token"}
+    sm = next(d for d in docs if d["kind"] == "ServiceMonitor")
+    assert sm["spec"]["endpoints"][0]["authorization"] == {
+        "type": "Bearer", "credentials": {"name": "ttywall-metrics", "key": "token"}}
+    vm = next(d for d in docs if d["kind"] == "VMServiceScrape")
+    assert vm["spec"]["endpoints"][0]["bearerTokenSecret"] == {"name": "ttywall-metrics", "key": "token"}
+    assert not any(d["kind"] == "Secret" for d in docs)
+    # off by default
+    plain = helm_render()
+    dep = next(d for d in plain if d["kind"] == "Deployment")
+    assert "TTYWALL_METRICS_TOKEN" not in {e["name"] for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+
+def test_metrics_token_values_default_and_schema():
+    v = load("values.yaml")
+    assert v["metricsAuth"] == {"existingSecret": "", "key": "token"}
+    assert load("ci/ci-values.yaml")["metricsAuth"]["existingSecret"]
+    jsonschema.validate(v, json.loads((CHART / "values.schema.json").read_text()))

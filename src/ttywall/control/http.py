@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 from typing import Any, Callable
 
 from aiohttp import web
@@ -161,9 +162,50 @@ def _refresh_web_metrics(web_ctx: Any, metrics: Metrics) -> None:
         log.debug("could not collect the settings metrics", exc_info=True)
 
 
+def _read_token_file(path: str) -> str | None:
+    """The token in ``path`` (surrounding whitespace stripped), or the closed marker when unreadable or empty."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip() or "\x00empty"
+    except (OSError, UnicodeError):
+        return "\x00unreadable"  # a configured but unreadable file keeps /metrics closed
+
+
+def _general_token_file(web_ctx: Any) -> str:
+    """``general.metrics_token_file`` of the stored settings (only the bootstrap file or the CLI can set it: web
+    writes cannot add ``*_file`` references), or ''."""
+    if web_ctx is None:
+        return ""
+    sec = web_ctx.settings.get_section("general")
+    gen = sec[0] if sec else None
+    return str(gen.get("metrics_token_file") or "").strip() if isinstance(gen, dict) else ""
+
+
+def metrics_token_source(web_ctx: Any) -> str | None:
+    """Where a token that wins over Settings > General comes from (the name of the variable or option), or None
+    when the stored secret (if any) is the one in use. Shown in the web interface; never the value."""
+    env = os.environ.get("TTYWALL_METRICS_TOKEN")
+    if env is not None and env.strip():
+        return "TTYWALL_METRICS_TOKEN"
+    if os.environ.get("TTYWALL_METRICS_TOKEN_FILE", "").strip():
+        return "TTYWALL_METRICS_TOKEN_FILE"
+    if _general_token_file(web_ctx):
+        return "general.metrics_token_file"
+    return None
+
+
 def metrics_token(web_ctx: Any) -> str | None:
-    """The bearer token /metrics requires, or None (open). A stored token that cannot be decrypted keeps
-    /metrics closed (the string is never matched) rather than opening it."""
+    """The bearer token /metrics requires, or None (open). Order: ``TTYWALL_METRICS_TOKEN``,
+    ``TTYWALL_METRICS_TOKEN_FILE``, ``general.metrics_token_file`` of the bootstrap file, then the secret stored
+    under Settings > General. A token that cannot be read or decrypted keeps /metrics closed (the string is never
+    matched) rather than opening it. The value is never logged."""
+    src = metrics_token_source(web_ctx)
+    if src == "TTYWALL_METRICS_TOKEN":
+        return os.environ["TTYWALL_METRICS_TOKEN"].strip()
+    if src == "TTYWALL_METRICS_TOKEN_FILE":
+        return _read_token_file(os.environ["TTYWALL_METRICS_TOKEN_FILE"].strip())
+    if src == "general.metrics_token_file":
+        return _read_token_file(_general_token_file(web_ctx))
     if web_ctx is None:
         return None
     from ttywall.settings.secrets import NeedsReentry
@@ -204,7 +246,8 @@ def make_app(config: Config, store: Store, registry: Any, metrics: Metrics,
         if token is not None:
             sent = request.headers.get("Authorization", "")
             if not (sent[:7].lower() == "bearer " and hmac.compare_digest(sent[7:].strip().encode(), token.encode())):
-                web_ctx.auth.count_failure("metrics_token")
+                if web_ctx is not None:
+                    web_ctx.auth.count_failure("metrics_token")
                 return web.Response(status=401, text="metrics need a bearer token\n",
                                     headers={"WWW-Authenticate": 'Bearer realm="ttywall metrics"'})
         _refresh_metrics(store, metrics)

@@ -703,7 +703,7 @@ async def section_put(request: web.Request) -> web.Response:
         _no_url_creds(name, doc)
         if name == "general" and "timezone" in doc:
             _check_timezone(doc["timezone"])
-        if name == "mqtt":
+        if name in ("mqtt", "general"):
             doc = _keep_refs(cur[0] if cur else None, doc)
         _no_new_refs(f"the {name!r} settings", doc, cur[0] if cur and isinstance(cur[0], dict) else None,
                      SECTION_LEGIT.get(name, set()))
