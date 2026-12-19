@@ -4,7 +4,7 @@ Any source can offer it: ``Plugin.widgets["graph"] = GraphWidget``. Options (``o
 ``hours`` (range shown, default 24), the series names ``down``, ``up``, ``down_peak``, ``up_peak``, ``latency``,
 ``latency_max``, ``loss`` (defaults ``wan.rx`` ... as the ``unifi`` source publishes them; an empty name turns a part
 off), ``ip`` (fact keys of the WAN addresses shown in the header, comma separated, default ``wan/ip,wan2/ip``; empty =
-none), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
+none), ``link`` (the name before the address in the subtitle, default ``WAN``), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
 
 On a graphics display whose client shows pixel boxes it is a ``PixelBox``: the picture of ``render.gfx.graphpic``,
 redrawn only when the data changes or the minute ticks. Everywhere else (text displays, the mirror, ``/view``) it
@@ -37,6 +37,8 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strip": {"type": "boolean", "default": True, "title": "Latency strip"},
         "pixels": {"enum": list(PIXELS), "default": "auto", "title": "Pixels",
                    "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
+        "link": {"type": "string", "maxLength": 20, "default": "WAN", "title": "Link name",
+                 "description": "the name before the address in the subtitle (WAN, Fibre, Backup line); empty = none"},
         "ip": {"type": "string", "maxLength": 128, "default": DEFAULT_IP, "title": "WAN address facts",
                "description": "fact keys of the source shown as the WAN address in the header, comma separated; empty = none"},
         **{p: {"type": "string", "maxLength": 64, "default": DEFAULT_SERIES[p], "title": f"Series: {p.replace('_', ' ')}",
@@ -60,6 +62,7 @@ class GraphWidget:
         px = o.get("pixels", "auto")
         px = "off" if px is False else str(px)  # YAML reads an unquoted ``off`` as false
         self.pixels = px if px in PIXELS else "auto"
+        self.link = "".join(ch for ch in str(o.get("link", "WAN") or "") if ch.isprintable())[:20].strip()
         self.names = {p: str(o.get(p, DEFAULT_SERIES[p])) for p in PARTS}
         ip = o.get("ip", DEFAULT_IP)
         self.ip_facts = tuple(k.strip() for k in str(ip or "").split(",") if k.strip())[:4]
@@ -97,7 +100,8 @@ class GraphWidget:
         span = f"{hrs:g} h"
         ip = self._ips(view)
         d.span = span
-        d.subtitle = f"WAN{'  ' + ip if ip else ''}  ·  last {span}  ·  {max(1, round(d.step / 60))} min averages"
+        head = "  ".join(x for x in (self.link, ip) if x)
+        d.subtitle = f"{head + '  ·  ' if head else ''}last {span}  ·  {max(1, round(d.step / 60))} min averages"
         d.updated = "updated " + W.format_hhmm(view.now, view.tz)
         return d
 
@@ -110,7 +114,7 @@ class GraphWidget:
             return None
         last = tuple((self.names[p], len(pts), pts[-1][0] if pts else 0, pts[-1][1] if pts else 0)
                      for p in PARTS for pts in (self._pts(view, p),))
-        return (last, self._ips(view), int(view.now // 60), env.timezone, self.title, self.hours, self.stats, self.strip, env.colours)
+        return (last, self._ips(view), int(view.now // 60), env.timezone, self.title, self.link, self.hours, self.stats, self.strip, env.colours)
 
     def render_pixels(self, view: SourceView, env: Any, w: int, h: int, now: float) -> Any:
         from ttywall.render.gfx import graphpic as G
@@ -170,14 +174,74 @@ class GraphWidget:
         strip = 1 if (self.strip and h - y >= 6 and d.latency) else 0
         gh = h - y - strip
         if gh >= 2:
-            self._cells_graph(canvas, caps, d, 0, y, w, gh, s)
+            labels = gh >= 8 and w >= 30
+            self._cells_graph(canvas, caps, d, 0, y, w, gh - 1 if labels else gh, s)
+            if labels:
+                self._cells_time_axis(canvas, d, y + gh - 1, w)
         if strip:
-            lat = [v for _t, v in d.latency]
             lw = max(1, w - 30)
-            W.spark(canvas, 0, h - 1, min(lw, w), lat[-lw:], W.C_LIGHTGREEN)
-            txt = f"{min(lat):.0f}-{max(lat):.0f} ms"
+            lat, ticks = self._strip_columns(d, min(lw, w), G.LOSS_MIN)
+            W.spark(canvas, 0, h - 1, len(lat), lat, W.C_LIGHTGREEN)
+            for i in ticks:
+                canvas.text(i, h - 1, "!", W.C_RED, bold=True)
+            raw = [v for _t, v in d.latency]
+            txt = f"{min(raw):.0f}-{max(raw):.0f} ms" + (" ! = loss" if ticks else "")
             if w > lw + 4:
                 canvas.text(lw + 1, h - 1, txt, W.C_DIM, max_w=w - lw - 1)
+
+    @staticmethod
+    def _strip_columns(d: Any, n: int, loss_min: float) -> tuple[list[float], list[int]]:
+        """The latency strip over the whole range in ``n`` columns (the highest value of each column, as the picture
+        has it) and the columns with packet loss (a loss point at or above ``loss_min`` falls in that column)."""
+        pts = list(d.latency)
+        ta, tb = pts[0][0], pts[-1][0]
+        if len(pts) <= n or tb <= ta:
+            pts, half = pts[-n:], d.step / 2               # one point per column
+            lost = [t for t, v in d.loss if v >= loss_min]
+            return [v for _t, v in pts], [i for i, (t, _v) in enumerate(pts) if any(abs(t - lt) <= half for lt in lost)]
+
+        def at(t: float) -> int:
+            return min(n - 1, max(0, int((t - ta) / (tb - ta) * n)))
+        out: list[float | None] = [None] * n
+        for t, v in pts:
+            c = at(t)
+            out[c] = v if out[c] is None else max(out[c], v)
+        prev = pts[0][1]
+        for c in range(n):                                   # a column without a point keeps the one before it
+            prev = out[c] if out[c] is not None else prev
+            out[c] = prev
+        half = d.step / 2
+        ticks = sorted({at(t) for t, v in d.loss if v >= loss_min and ta - half <= t <= tb + half})
+        return [float(v) for v in out if v is not None], ticks
+
+    @staticmethod
+    def _cells_time_axis(canvas: Canvas, d: Any, y: int, w: int) -> None:
+        """A time label (HH:MM, local time) at every third hour under the graph, as the picture has them."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        pts = [p for sr in (d.down, d.down_peak, d.up, d.up_peak) for p in sr]
+        if not pts:
+            return
+        t0, t1 = min(t for t, _ in pts), max(t for t, _ in pts)
+        if t1 <= t0:
+            return
+        try:
+            tz = ZoneInfo(d.tz)
+        except Exception:  # noqa: BLE001 - an unknown zone name: UTC
+            tz = ZoneInfo("UTC")
+        gw = max(1, w - 6) if w > 20 else w
+        end = -1
+        for t in range((int(t0 // 3600) + 1) * 3600, int(t1) + 1, 3600):
+            hr = datetime.fromtimestamp(t, tz)
+            if hr.hour % 3:
+                continue
+            x = round((t - t0) / (t1 - t0) * (gw - 1)) - 2
+            x = max(0, min(x, gw - 5))
+            if x <= end:  # a label needs the room of the one before it
+                continue
+            canvas.text(x, y, hr.strftime("%H:%M"), W.C_DIM, max_w=5)
+            end = x + 5
 
     @staticmethod
     def _cells_graph(canvas: Canvas, caps: TermProfile, d: Any, x: int, y: int, w: int, h: int, s: Mapping[str, Any]) -> None:

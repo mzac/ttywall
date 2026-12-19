@@ -118,3 +118,43 @@ def test_wan_address_in_the_header():
     env = PixelEnv(timezone="UTC")
     assert w.pixel_state(view(), env, NOW) != w.pixel_state(view(facts={"wan/ip": "203.0.113.8"}), env, NOW)
     assert GraphWidget({"hours": 12}).data(view()).span == "12 h"
+
+
+def test_link_name_in_the_subtitle():
+    assert GraphWidget({"link": "Backup line"}).data(view()).subtitle.startswith("Backup line  203.0.113.7  ·  last 24 h")
+    assert GraphWidget({"link": ""}).data(view()).subtitle.startswith("203.0.113.7  ·  last 24 h")
+    assert GraphWidget({"link": "", "ip": ""}).data(view()).subtitle.startswith("last 24 h")
+    assert GraphWidget({"link": "Fibre\x1b"}).link == "Fibre"
+    env = PixelEnv(timezone="UTC")
+    assert GraphWidget({}).pixel_state(view(), env, NOW) != GraphWidget({"link": "X"}).pixel_state(view(), env, NOW)
+
+
+def _frame(w: int, h: int) -> list[str]:
+    from tests.plugins.harness import LINUX_BLOCKS
+    from ttywall.render.cells import Canvas, Grid
+
+    g = Grid(w, h)
+    GraphWidget({}).render(view(), Canvas(g, 0, 0, w, h, LINUX_BLOCKS.glyphs), LINUX_BLOCKS)
+    return g.text_lines()
+
+
+def test_text_version_has_time_labels_and_loss_ticks():
+    lines = _frame(80, 24)
+    axis = next(ln for ln in lines if "03:00" in ln)
+    assert "00:00" in axis and "21:00" in axis
+    strip = lines[-1]
+    assert "!" in strip and "! = loss" in strip
+    small = _frame(40, 8)                                   # too small for the axis labels: none
+    assert not any(":00" in ln for ln in small)
+
+
+def test_text_strip_covers_the_whole_range():
+    from types import SimpleNamespace
+
+    lat = tuple((i * 300.0, 10.0 + (30.0 if i == 5 else 0.0)) for i in range(288))    # 24 h of 5 min points
+    loss = ((5 * 300.0, 2.0), (280 * 300.0, 1.0), (100 * 300.0, 0.1))                    # 0.1 % is under the tick limit
+    vals, ticks = GraphWidget._strip_columns(SimpleNamespace(latency=lat, loss=loss, step=300.0), 48, 0.5)
+    assert len(vals) == 48 and max(vals) == 40.0 and vals[0] == 40.0                     # the early spike is not cut off
+    assert ticks == [0, 46]
+    vals, ticks = GraphWidget._strip_columns(SimpleNamespace(latency=lat[:10], loss=loss, step=300.0), 48, 0.5)
+    assert len(vals) == 10 and ticks == [5]

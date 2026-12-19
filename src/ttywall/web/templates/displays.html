@@ -229,6 +229,23 @@
 <p class="actions"><label>Password <input id="pe-qr-pw" type="password" size="24" maxlength="200" autocomplete="new-password" aria-label="Wi-Fi password (write-only)"></label>
 <button type="button" id="pe-qr-set">Store password</button> <button type="button" id="pe-qr-clear">Remove password</button>
 <span class="dim" id="pe-qr-state"></span></p></fieldset>
+<fieldset class="pe-note" id="pe-graph" hidden><legend>Graph</legend>
+<p class="actions"><label>Title <input type="text" id="pe-graph-title" size="16" maxlength="40" aria-label="graph title"></label>
+<label>Link name <input type="text" id="pe-graph-link" size="10" maxlength="20" aria-label="graph link name" title="shown before the address in the subtitle; empty = none"></label>
+<label>Range (hours) <input type="number" id="pe-graph-hours" min="0.5" max="168" step="0.5" size="5" aria-label="graph range in hours"></label>
+<label>Pixels <select id="pe-graph-pixels" aria-label="graph pixels"><option value="">auto</option><option value="off">off (always text)</option></select></label></p>
+<p class="actions"><label><input type="checkbox" id="pe-graph-stats"> Big numbers</label>
+<label><input type="checkbox" id="pe-graph-strip"> Latency strip</label>
+<label>WAN address facts <input type="text" id="pe-graph-ip" size="22" maxlength="128" aria-label="graph address facts" title="fact keys of the source, comma separated; empty = none"></label></p>
+<details><summary>Series names</summary>
+<p class="actions"><label>down <input type="text" id="pe-graph-down" size="14" maxlength="64" aria-label="graph series down"></label>
+<label>up <input type="text" id="pe-graph-up" size="14" maxlength="64" aria-label="graph series up"></label>
+<label>down peak <input type="text" id="pe-graph-down_peak" size="14" maxlength="64" aria-label="graph series down peak"></label>
+<label>up peak <input type="text" id="pe-graph-up_peak" size="14" maxlength="64" aria-label="graph series up peak"></label>
+<label>latency <input type="text" id="pe-graph-latency" size="14" maxlength="64" aria-label="graph series latency"></label>
+<label>latency max <input type="text" id="pe-graph-latency_max" size="14" maxlength="64" aria-label="graph series latency max"></label>
+<label>loss <input type="text" id="pe-graph-loss" size="14" maxlength="64" aria-label="graph series loss"></label>
+</p><p class="dim">The names of the series the source published; empty = not shown.</p></details></fieldset>
 <div class="pe-pad" role="group" aria-label="move the selected box">
 <span class="dim">Move</span>
 <button type="button" id="pe-up" aria-label="move up">&#8593;</button><button type="button" id="pe-left" aria-label="move left">&#8592;</button><button type="button" id="pe-down" aria-label="move down">&#8595;</button><button type="button" id="pe-right" aria-label="move right">&#8594;</button>

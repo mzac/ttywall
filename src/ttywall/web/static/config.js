@@ -1584,6 +1584,38 @@
     });
     var noteTyping = false;
     $('pe-note-text').addEventListener('blur', function () { noteTyping = false; });
+    // #330: the graph widget's options as a form (a text field holds its default until changed; the default is not written)
+    var GRAPH_F = [['title', 'title', 's', 'INTERNET'], ['link', 'link', 's', 'WAN'], ['hours', 'hours', 'n', 24], ['pixels', 'pixels', 'p', 'auto'],
+      ['stats', 'stats', 'b', true], ['strip', 'strip', 'b', true], ['ip', 'ip', 's', 'wan/ip,wan2/ip'],
+      ['down', 'down', 's', 'wan.rx'], ['up', 'up', 's', 'wan.tx'], ['down_peak', 'down_peak', 's', 'wan.rx_max'], ['up_peak', 'up_peak', 's', 'wan.tx_max'],
+      ['latency', 'latency', 's', 'wan.latency'], ['latency_max', 'latency_max', 's', 'wan.latency_max'], ['loss', 'loss', 's', 'wan.loss']];
+    function isGraph(b) { return !!b && /(^|\.)graph$/.test(b.widget); }
+    function syncGraph() {
+      var b = psel >= 0 ? pbox[psel] : null, ok = isGraph(b), o = ok ? optObject(b) : null;
+      $('pe-graph').hidden = !ok; if (!ok) return;
+      GRAPH_F.forEach(function (f) {
+        var n = $('pe-graph-' + f[0]), v = o ? o[f[1]] : undefined;
+        if (f[2] === 'b') n.checked = v === undefined || v === null ? f[3] : v !== false;
+        else if (f[2] === 'p') n.value = v === false || v === 'off' ? 'off' : '';
+        else n.value = v === undefined || v === null ? String(f[3]) : String(v);
+        n.disabled = o === null || pageLocked;
+      });
+      $('pe-graph').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
+    }
+    GRAPH_F.forEach(function (f) {
+      $('pe-graph-' + f[0]).addEventListener('change', function () {
+        if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+        var n = $('pe-graph-' + f[0]), v;
+        if (f[2] === 'b') v = n.checked;
+        else if (f[2] === 'n') { v = parseFloat(n.value); if (!isFinite(v)) v = f[3]; v = Math.min(168, Math.max(0.5, v)); n.value = String(v); }
+        else v = n.value;
+        pushUndo();
+        if (v === f[3] || (f[2] === 'p' && v === '')) delete o[f[1]]; else o[f[1]] = v;
+        pbox[psel].opt = JSON.stringify(o);
+        var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+        schedulePreview();
+      });
+    });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
@@ -1828,7 +1860,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncQr(); syncOverlay();
+      syncCollapse(); syncNote(); syncQr(); syncGraph(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -1859,7 +1891,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); } schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); syncGraph(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -2025,7 +2057,7 @@
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote(); syncQr();
+      renderBoxes(); schedulePreview(); syncNote(); syncQr(); syncGraph();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;
