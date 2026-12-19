@@ -84,6 +84,17 @@ def test_publish_builds_both_architectures():
     assert set(build["with"]["platforms"].split(",")) == {"linux/amd64", "linux/arm64"}
 
 
+def test_publish_pushes_the_chart_on_release_tags_only():
+    doc = yaml.safe_load((WF / "publish.yml").read_text())
+    job = doc["jobs"]["chart"]
+    assert job["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    assert job["needs"] == "test"
+    runs = "\n".join(s.get("run", "") for s in job["steps"])
+    assert "appVersion" in runs and "${TAG#v}" in runs  # Chart.yaml must match the tag
+    assert 'helm push .dist/ttywall-*.tgz "oci://ghcr.io/$owner/charts"' in runs
+    assert "--password-stdin" in runs
+
+
 def test_app_yaml_fits_the_app_repository_yamllint():
     # mzac/ha-apps lints with line-length max 200 (its .yamllint.yml)
     for p in list(APP.glob("*.yaml")) + list((APP / "translations").glob("*.yaml")):
