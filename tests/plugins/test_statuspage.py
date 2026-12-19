@@ -277,3 +277,89 @@ def test_pages_accept_name_url_objects():
         validate_options(StatuspagePlugin, {"id": "a", "type": "statuspage", "pages": [{"name": "A"}]})
     with pytest.raises(ValueError):
         parse_pages([{"name": "A", "url": "nope"}])
+
+
+# --- RSS / Atom feeds ---------------------------------------------------------------------------------------------
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from tests.plugins.fakes.uptime import FakeStatusFeed  # noqa: E402
+from ttywall.plugins.statuspage import feed_resolved, parse_feed  # noqa: E402
+
+
+def _rss(items):
+    body = "".join(f"<item><title>{t}</title><guid>{g}</guid><pubDate>{d}</pubDate>"
+                   f"<description><![CDATA[{x}]]></description></item>" for g, t, d, x in items)
+    return f'<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>{body}</channel></rss>'
+
+
+def _rfc(delta_h):
+    return (datetime.now(timezone.utc) - timedelta(hours=delta_h)).strftime("%a, %d %b %Y %H:%M:%S +0000")
+
+
+@pytest.fixture
+async def feed():
+    f = FakeStatusFeed()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def test_parse_pages_keeps_feed_urls():
+    assert parse_pages(["F | https://status.example.com/history.rss?x=1"]) == [
+        ("F", "https://status.example.com/history.rss")]
+
+
+def test_feed_resolved_words():
+    assert feed_resolved("<strong>Resolved</strong> - fixed. <strong>Investigating</strong> - looking")
+    assert not feed_resolved("<strong>Monitoring</strong> - watching. <strong>Resolved</strong>".replace("<strong>", ""))
+    assert not feed_resolved("Something odd happened")
+
+
+async def test_rss_unresolved_entry_is_warn(feed):
+    feed.raw = _rss([("a", "API errors", _rfc(1), "<p><strong>Investigating</strong> - we look</p>"),
+                     ("b", "Old thing", _rfc(2), "<strong>Resolved</strong> - fixed"),
+                     ("c", "Ancient", _rfc(24 * 10), "<strong>Investigating</strong>")])
+    snap = await poll(StatuspagePlugin(), feed, pages=[f"F | {feed.url}/history.rss"])
+    assert [(i.key, i.severity) for i in snap.items] == [("F/a", Severity.WARN)]
+    assert snap.facts["pages"][0]["state"] == "degraded" and snap.facts["pages"][0]["since"]
+    feed.raw = _rss([("a", "API errors", _rfc(1), "Resolved")])
+    assert (await poll(StatuspagePlugin(), feed, pages=[f"F | {feed.url}/history.rss"])).facts["pages"][0]["state"] == "ok"
+    assert feed.violations == []
+
+
+async def test_atom_feed_and_sniffed_content(feed):
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    feed.raw = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:e,1</id><title>DB slow</title>'
+                f'<updated>{ts}</updated><content type="html">&lt;b&gt;Identified&lt;/b&gt; - cause found</content>'
+                '</entry></feed>')
+    feed.content_type = "application/atom+xml"
+    snap = await poll(StatuspagePlugin(), feed, pages=[f"F | {feed.url}/history.atom"])
+    assert snap.items[0].severity is Severity.WARN and snap.items[0].detail == "DB slow"
+
+
+async def test_feed_refuses_entities_and_garbage(feed):
+    evil = ('<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
+            '<rss version="2.0"><channel><item><title>&x;</title></item></channel></rss>')
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        parse_feed(evil.encode())
+    for bad in ("<rss><channel>", "<html><body>x</body></html>"):
+        feed.raw = bad
+        with pytest.raises(ValueError):
+            await poll(StatuspagePlugin(), feed, pages=[f"F | {feed.url}/history.rss"])
+
+
+def test_feed_refuses_dtd_in_any_encoding_and_names_html():
+    evil = '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE rss [<!ENTITY x "y">]><rss version="2.0"/>'
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        parse_feed(evil.encode("utf-16"))
+    with pytest.raises(ValueError, match="HTML"):
+        parse_feed(b"<!DOCTYPE html><html><body>status</body></html>")
+
+
+def test_feed_text_decides_before_title():
+    assert feed_resolved("<strong>Resolved</strong> - fixed", "Monitoring service slow")
+    assert not feed_resolved("<strong>Investigating</strong>", "[Resolved] earlier report")
+    assert feed_resolved("no status word here", "[Resolved] API errors")
+    doc = _rss([("m", "Monitoring stack slow", _rfc(1), "<strong>Resolved</strong> - fine again")]).encode()
+    assert parse_feed(doc)["_feed"][0]["title"] == "Monitoring stack slow"

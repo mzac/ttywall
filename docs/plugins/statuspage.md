@@ -20,7 +20,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `pages` * | list of rows |  | **Status pages.** A name and the address of an Atlassian Statuspage; the name is optional (default: the host). In a file, 'Name / https://status.example.com' also works |
+| `pages` * | list of rows |  | **Status pages.** A name and the address of an Atlassian Statuspage or of an RSS/Atom status feed (.rss, .atom, .xml); the name is optional (default: the host). In a file, 'Name / https://status.example.com' also works |
 | `components` | list of text |  | **Components.** Only components with these names (patterns with * allowed, any page); empty: all |
 | `severity` | group |  | **Severity mapping.** What each component state means here *Advanced.* |
 | `severity.degraded` | `ok` / `info` / `warn` / `crit` | `"warn"` | **degraded performance.** |
@@ -28,6 +28,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 | `severity.major` | `ok` / `info` / `warn` / `crit` | `"crit"` | **major outage.** |
 | `severity.maintenance` | `ok` / `info` / `warn` / `crit` | `"info"` | **maintenance in progress.** |
 | `upcoming_hours` | number | `24` | **Upcoming maintenance (hours).** Show scheduled maintenance that starts within this many hours as info items; 0 = off |
+| `feed_days` | number | `3` | **Feed entries (days).** RSS/Atom pages: entries older than this many days are ignored *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
@@ -53,6 +54,16 @@ patterns allowed, not case-sensitive, on every page); with a filter, incidents t
 
 Items are named `page/component`. The detail of a failing component is the title of the unresolved incident that
 lists it (else the state), and `since` is the incident's start.
+
+## RSS and Atom feeds
+
+An address ending in `.rss`, `.atom` or `.xml` (for example `https://status.example.com/history.rss`) is read as a
+feed, for pages that offer no Atlassian JSON. Every entry younger than `feed_days` (default 3) whose newest update is
+not resolved (the first status word in the text decides: Resolved/Completed against Investigating/Identified/
+Monitoring/Update; no word counts as unresolved) becomes a warn item; the page is `degraded` while one exists.
+The title decides only when the text has no status word; an entry without a date counts as recent. Feeds carry no
+components, so the `components` filter matches the entry title. A feed with a DOCTYPE or entity
+declaration is refused. instatus, Better Stack and status.io JSON are not read yet.
 
 ## Widgets
 
