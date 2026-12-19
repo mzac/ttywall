@@ -11,12 +11,12 @@ None: this plugin reads nothing from outside ttywall.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `events` | list of groups |  |  |
-| `fail` | list of groups |  |  |
-| `flaps` | list of groups |  |  |
-| `items` | list of groups |  |  |
+| `events` | list of rows |  |  |
+| `fail` | list of rows |  |  |
+| `flaps` | list of rows |  |  |
+| `items` | list of rows |  |  |
 | `loop` | any |  |  |
-| `stale` | list of groups |  |  |
+| `stale` | list of rows |  |  |
 | `wan_series` | boolean | `false` | **Synthetic WAN series.** Also publish 24 h of made-up WAN traffic and latency as series (wan.rx ...) and a WAN address fact (wan/ip, 203.0.113.7), for the graph widget (demo and screenshots) |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.

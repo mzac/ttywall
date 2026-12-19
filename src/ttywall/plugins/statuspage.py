@@ -45,7 +45,15 @@ def parse_pages(lines: Any) -> list[tuple[str, str]]:
     Errors name the line number, never the value."""
     out: list[tuple[str, str]] = []
     names: set[str] = set()
-    entries = [str(x).strip() for x in (lines or []) if str(x).strip()]
+    entries: list[str] = []
+    for x in lines or []:
+        if isinstance(x, Mapping):  # {name, url}: what the web form saves
+            nm, u = str(x.get("name") or "").strip(), str(x.get("url") or "").strip()
+            text = f"{nm} | {u}" if nm and u else u
+        else:
+            text = str(x).strip()
+        if text:
+            entries.append(text)
     if not entries:
         raise ValueError("option pages needs at least one entry")
     if len(entries) > MAX_PAGES:
@@ -90,11 +98,18 @@ class StatuspagePlugin(Plugin):
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["pages"],
         "properties": {
-            "pages": {"type": "array", "items": {"type": "string", "maxLength": 300}, "minItems": 1,
+            "pages": {"type": "array", "minItems": 1,
+                      "items": {"anyOf": [
+                          {"type": "string", "maxLength": 300},
+                          {"type": "object", "additionalProperties": False, "required": ["url"],
+                           "properties": {"name": {"type": "string", "maxLength": 60, "title": "Name",
+                                                   "description": "default: the host"},
+                                          "url": {"type": "string", "maxLength": 300, "title": "URL",
+                                                  "description": "https://status.example.com"}}}]},
                       "maxItems": MAX_PAGES, "title": "Status pages",
-                      "description": "One per line: 'Name | https://status.example.com' (Atlassian Statuspage); "
-                                     "the name is optional (default: the host)",
-                      "x-ttywall": {"order": 1}},
+                      "description": "A name and the address of an Atlassian Statuspage; the name is optional "
+                                     "(default: the host). In a file, 'Name | https://status.example.com' also works",
+                      "x-ttywall": {"order": 1, "string_fields": ["name", "url"]}},
             "components": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 50,
                            "title": "Components",
                            "description": "Only components with these names (patterns with * allowed, any page); "

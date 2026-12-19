@@ -265,3 +265,15 @@ async def test_upcoming_maintenance(sp):
     assert [x for x in k if "/upcoming/" in x] == ["Example Cloud/upcoming/Other"]
     assert not any("upcoming" in x for x in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=0)))
     assert "Example Cloud/upcoming/Far" in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=100))
+
+
+def test_pages_accept_name_url_objects():
+    got = parse_pages([{"name": "Example", "url": "https://status.example.com"}, {"url": "https://status.example.net/"},
+                       "Third | https://status.example.org"])
+    assert [n for n, _ in got] == ["Example", "status.example.net", "Third"]
+    assert got[0][1] == "https://status.example.com/api/v2/summary.json"
+    validate_options(StatuspagePlugin, {"id": "a", "type": "statuspage", "pages": [{"name": "A", "url": "https://x.example.com"}]})
+    with pytest.raises(Exception):
+        validate_options(StatuspagePlugin, {"id": "a", "type": "statuspage", "pages": [{"name": "A"}]})
+    with pytest.raises(ValueError):
+        parse_pages([{"name": "A", "url": "nope"}])
