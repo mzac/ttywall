@@ -2,6 +2,7 @@
 settings change (apply_config). Synthetic data; the brokers are fakes on ephemeral local ports."""
 from __future__ import annotations
 
+import asyncio
 import shutil
 import ssl
 import subprocess
@@ -155,11 +156,13 @@ async def test_apply_config_reconnects_when_the_broker_changes(wenv):
         assert (await _put(e, "settings/mqtt", {"settings": {"host": b2.host, "port": b2.port}}))[0] == 200
         await wait_for(lambda: [i.key for i in e.store.view("mq1").items] == ["topic/srv/y"])
         assert b2.violations == [] and b1.violations == []
-        # an unrelated change does not reconnect
-        n = len(b2.logins)
+        # saving the same broker again does not restart the source (same task) nor reconnect
+        sch = next(x for x in e.extra if hasattr(x, "restart_server_mqtt_users"))
+        task, n = sch._instances["mq1"].task, len(b2.logins)
         assert (await _put(e, "settings/mqtt", {"settings": {"host": b2.host, "port": b2.port}}))[0] == 200
         await e.ctx.reapply("t")
-        assert len(b2.logins) == n
+        await asyncio.sleep(0.3)
+        assert sch._instances["mq1"].task is task and len(b2.logins) == n
     finally:
         await b1.stop()
         await b2.stop()
