@@ -58,7 +58,9 @@ The installer is idempotent. It records what it changes in `/var/lib/ttywall/ins
 copies of every file it edits, so `--uninstall` restores them byte for byte (a file changed since is left alone). It sets up:
 
 - the client, the `ttywall` user (groups `video`, `tty`) and `ttywall-display.service`;
-- `getty@tty1` masked and `NAutoVTs=0`, so nothing else owns the console;
+- `getty@tty1` masked, so nothing else owns the display's console; `NAutoVTs=2` keeps one login console on tty2 for
+  recovery (Ctrl-Alt-F2, back with Ctrl-Alt-F1, unless the display's console lock is on), `--no-login-console` sets
+  `NAutoVTs=0` (no login prompt on any VT);
 - the console font (console-setup, Terminus 8x16 by default);
 - a quiet console: kernel arguments `quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0` (Raspberry Pi
   `cmdline.txt`, or a GRUB drop-in), `console=tty1` moved to tty3;
@@ -340,7 +342,8 @@ Whatever the setting, a keyboard can press keys the kernel or systemd act on. Th
 `CtrlAltDelBurstAction=none` (`/etc/systemd/system.conf.d/ttywall-keys.conf`), `HandlePowerKey`, `HandleSuspendKey`,
 `HandleHibernateKey` and `HandleRebootKey` set to `ignore` (`/etc/systemd/logind.conf.d/ttywall-keys.conf`);
 `--keep-console-keys` skips all of it, `--uninstall` removes every file. SysRq and Ctrl-Alt-Del are closed at once; the power keys after the next reboot (or `systemctl restart systemd-logind`), and after `--uninstall` the running system keeps SysRq off until it reboots. **Console switching** is allowed by
-default: Ctrl-Alt-F2 gives a login prompt and Ctrl-Alt-F1 brings the dashboard back, so a device whose network is down
+default: Ctrl-Alt-F2 gives a login prompt (the installer keeps one login console on tty2, `NAutoVTs=2`;
+`--no-login-console` turns it off) and Ctrl-Alt-F1 brings the dashboard back, so a device whose network is down
 can still be recovered at the keyboard (there is no special key combination). To refuse switching on a kiosk, turn on
 "lock console switching" in Displays > Settings, section "Keyboard on the device" (or the MQTT switch "Lock console switching"); it applies at once, without a
 restart. `lock_vt = yes|no` in `/etc/ttywall/client.conf` is the device owner's choice and wins over the server;

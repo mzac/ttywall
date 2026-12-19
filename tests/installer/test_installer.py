@@ -226,6 +226,26 @@ def test_console_keys_are_closed_by_default_and_reported(script, tmp_path):
     assert "wrote" not in sh(script, r, *COMMON).stdout and snapshot(r) == after  # idempotent
 
 
+LOGIND = "etc/systemd/logind.conf.d/ttywall.conf"
+
+
+def test_login_console_on_tty2_by_default(script, tmp_path):
+    r = make_root(tmp_path)
+    out = sh(script, r, *COMMON).stdout
+    conf = (r / LOGIND).read_text()
+    assert "NAutoVTs=2" in conf and "ReserveVT=0" in conf
+    assert "login console      tty2" in out
+
+
+def test_no_login_console_and_other_tty(script, tmp_path):
+    r = make_root(tmp_path)
+    assert "--no-login-console" in sh(script, r, *COMMON, "--no-login-console").stdout
+    assert "NAutoVTs=0" in (r / LOGIND).read_text()
+    r2 = make_root(tmp_path / "b")
+    sh(script, r2, *COMMON, "--tty", "/dev/tty2")
+    assert "NAutoVTs=0" in (r2 / LOGIND).read_text()  # tty2 is the display itself: no login console
+
+
 def test_keep_console_keys_changes_none_of_them(script, tmp_path):
     r = make_root(tmp_path)
     res = sh(script, r, *COMMON, "--keep-console-keys")

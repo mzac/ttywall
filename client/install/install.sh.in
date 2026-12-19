@@ -14,7 +14,7 @@
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --keep-console-keys  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --keep-console-keys  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -44,6 +44,7 @@ ttywall-client-install $VERSION
   device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --allow-plaintext
   skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
                      --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
+                     --no-login-console   (no login prompt on tty2 for recovery)
   automation         --yes  --non-interactive  (exit 6 = reboot required)
   testing            --dry-run  --root DIR
 
@@ -181,7 +182,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  PIN_GIVEN=0 KEEPKEYS=0
+  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -207,6 +208,7 @@ parse_args() {
       --no-boot-config) BOOTCFG=0; shift ;;
       --no-low-write) LOWWRITE=0; shift ;;
       --keep-console-keys) KEEPKEYS=1; shift ;;
+      --no-login-console) LOGINCONSOLE=0; shift ;;
       --no-pair) PAIR=0; shift ;;
       --no-start) START=0; shift ;;
       --firewall) FIREWALL=1; shift ;;
@@ -374,7 +376,14 @@ step_console() {
       note "masked     getty@$n"
     fi
   fi
-  printf '[Login]\nNAutoVTs=0\nReserveVT=0\n' | put "$ROOT/etc/systemd/logind.conf.d/ttywall.conf" 0644
+  # One login console for recovery (#272): with the display on tty1, NAutoVTs=2 starts a login prompt on tty2 when
+  # someone switches there (Ctrl-Alt-F2); kernel messages stay on tty3. --no-login-console: no prompt on any VT.
+  nauto=0
+  if [ "$LOGINCONSOLE" = 1 ] && [ "$n" = tty1 ]; then nauto=2; fi
+  printf '[Login]\nNAutoVTs=%s\nReserveVT=0\n' "$nauto" | put "$ROOT/etc/systemd/logind.conf.d/ttywall.conf" 0644
+  if [ "$nauto" = 2 ]; then note "login console      tty2 (Ctrl-Alt-F2; --no-login-console turns it off)"
+  elif [ "$LOGINCONSOLE" = 1 ]; then note "login console      none (the display is on $n, not tty1)"
+  else note "login console      none (--no-login-console)"; fi
 }
 
 step_font() {
