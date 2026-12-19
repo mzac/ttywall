@@ -36,6 +36,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.notewidget import OPTIONS_SCHEMA as NOTE_SCHEMA
 
         return NOTE_SCHEMA
+    if widget == "strip":  # the core status strip (#159)
+        from ttywall.render.stripwidget import OPTIONS_SCHEMA as STRIP
+
+        return STRIP
     inst, _, wname = widget.partition(".")
     ptype = types.get(inst)
     if not ptype or not wname:

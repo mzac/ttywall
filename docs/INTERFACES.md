@@ -1153,6 +1153,13 @@ single border). `OPTIONS_SCHEMA` (`text` required, `align`, `valign`, `colour`, 
 `core/pageoptions.py` (`widget == "note"`). `big` uses `render/bignum.py` `fit_best` for a text of digits and `: . -` only.
 `GET /api/v1/widgets` lists it with `source: null`. Tests: `tests/render/test_note_widget.py`.
 
+### 16.z2 Core `strip` widget (issue #159)
+
+`render/stripwidget.py` draws the core box `strip` (handled in `render/layout.py` `_draw_strip_box`, no border, exempt from
+`MIN_BOX_H`). `OPTIONS_SCHEMA` is checked by `core/pageoptions.py`; `sources` are references like those of a `value` box
+(`settings/refs.py` `box_sources`, `core/dashboards.holding_pages`). A source may publish the fact `strip` (short text) as
+its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, goldens `tests/golden/strip_*.txt`.
+
 ## 18. Client update tracking (issue #154, part 1)
 
 - **Hello**: `sha256` (client file) and `build` (`<state dir>/build`, written by the installer) kept by `transport/displayws.py`
