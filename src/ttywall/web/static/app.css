@@ -441,6 +441,8 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 .keytable [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 .keytable .kerr { color:var(--red); font-size:.85rem; display:block; min-height:1.1em; }
 .keytable .kerr:empty { display:none; }
+.kerr.warn { color:var(--amber); font-size:.85rem; display:block; }
+.kerr.warn:empty { display:none; }
 @media (max-width: 600px) {
   .keytable table, .keytable tbody, .keytable tr, .keytable td { display:block; width:100%; box-sizing:border-box; }
   .keytable thead { display:none; }

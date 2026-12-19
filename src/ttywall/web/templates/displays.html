@@ -129,6 +129,7 @@
 <span class="field-help" id="assign-lockvt-info">Off (the default): Ctrl-Alt-F2 gives a login prompt for recovery at the device, Ctrl-Alt-F1 brings the dashboard back.</span>
 <label>Go-to key <input id="kb-goto" maxlength="3" size="4" placeholder="G" autocomplete="off" aria-label="extra key for the page list"></label>
 <span class="field-help">Another key that opens the list of all pages (a letter or F2-F4, F6-F12). G always works. Empty: the dashboard's choice.</span>
+<span class="kerr warn" id="kb-goto-warn" role="status"></span>
 <h3>Custom keys</h3>
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>
@@ -189,6 +190,7 @@
 <p class="actions"><select id="dash-addpage" aria-label="page to add"></select> <button type="button" id="dash-addbtn">Add page</button></p>
 <label>Go-to key <input id="dash-goto" maxlength="3" size="4" placeholder="G" autocomplete="off" aria-label="extra key for the page list"></label>
 <span class="field-help">Another key that opens the list of all pages (a letter or F2-F4, F6-F12; G always works). A display can choose its own.</span>
+<span class="kerr warn" id="dash-goto-warn" role="status"></span>
 <h3>Custom keys</h3>
 <p class="field-help">On a display with a keyboard, a key can go to one of this dashboard's pages, switch the dashboard, toggle the screen or rotation, or identify. Built-in keys (a, A, b, d, m, n, p, q, r, s, 0-9, arrows, F1, F5) cannot be bound; F6 and f6 are the same key.</p>
 <div id="dash-keys" class="keytable"></div>

@@ -257,8 +257,23 @@
         rows.forEach(function (r) { var p = problem(r); if (p) throw new Error('custom key: ' + p); out[r.key] = keyDocOf(r); });
         return Object.keys(out).length ? out : null;
       },
-      refresh: render
+      refresh: render,
+      keys: function () { return rows.map(function (r) { return r.key; }).filter(Boolean); }
     };
+  }
+  // issue #388: a go-to key that is also a custom key of a display is not the go-to key there (the display wins): warn, never block
+  function clashText(key, names) {
+    return 'Key ' + key + ' is also a custom key on ' + (names.length === 1 ? 'display ' : 'displays ') + names.join(', ') + ': there it does that, not open the page list (G still does).';
+  }
+  function dashGotoClash(key, dashId) {
+    var d = typeof dd !== 'undefined' && dd ? dd.displays || {} : {}, out = [];
+    key = normKey(key || '');
+    if (!key || !dashId) return out;
+    Object.keys(d).forEach(function (id) {
+      var i = d[id], kb = i.keyboard || {};
+      if (i.dashboard === dashId && !kb.goto_key && Object.keys(kb.keys || {}).some(function (k) { return normKey(k) === key; })) out.push(i.name || id);
+    });
+    return out;
   }
   function saved(what) { note('save-result', what + ' saved.'); clearErr(); }
   function pretty(o) { return JSON.stringify(o); }
@@ -1334,12 +1349,18 @@
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
-      $('dash-goto').value = d.goto_key || '';
+      $('dash-goto').value = d.goto_key || ''; dashGotoWarn();
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
       M.openBox($('dash-box'));
     }
+    function dashGotoWarn() {
+      var n = dashGotoClash($('dash-goto').value.trim(), $('dash-id').value.trim());
+      $('dash-goto-warn').textContent = visible(n.length ? clashText(normKey($('dash-goto').value.trim()), n) : '');
+    }
+    $('dash-goto').addEventListener('input', dashGotoWarn);
+    $('dash-id').addEventListener('input', dashGotoWarn);
     function toSeconds(v) { return v === '' || v == null ? 0 : Number(v); }
     $('dash-new').addEventListener('click', function () { editDash(null); });
     $('dash-cancel').addEventListener('click', function () { M.close($('dash-box')); });
@@ -2613,7 +2634,7 @@
         fillSelect($('kb-dashboards'), dd.dashboards.map(function (n) { return { value: n, label: n }; }), '');
         Array.prototype.forEach.call($('kb-dashboards').options, function (o) { o.selected = (kb.dashboards || []).indexOf(o.value) >= 0; });
         $('kb-goto').value = kb.goto_key || '';
-        kbKeys = KeyTable($('kb-keys'), kb.keys, { pages: kbPages, dashboards: dd.dashboards });
+        kbKeys = KeyTable($('kb-keys'), kb.keys, { pages: kbPages, dashboards: dd.dashboards }); kbGotoWarn();
         $('kb-info').textContent = visible(
           (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
           + (kb.last_key ? ' Last key received ' + new Date(kb.last_key * 1000).toLocaleString() + '.' : ' No key received in this session.'));
@@ -2640,6 +2661,20 @@
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
     var kbKeys = null;
+    // the key that opens the page list here: this display's own, else its dashboard's
+    function kbGotoWarn() {
+      var dash = $('assign-dashboard').value, o = dash ? layout.dashboards.filter(function (x) { return x.id === dash; })[0] : null;
+      var own = normKey($('kb-goto').value.trim()), g = own || normKey((o && o.doc.goto_key) || '');
+      var clash = g && g !== 'G' && kbKeys && kbKeys.keys().some(function (k) { return normKey(k) === g; });
+      // the display's own go-to key on its own custom key is refused when saving; the dashboard's loses to it (keysession.goto_key)
+      $('kb-goto-warn').textContent = visible(!clash ? '' : own
+        ? 'Key ' + g + ' is also a custom key here: saving is refused, pick another go-to key or custom key.'
+        : 'Key ' + g + ' (the go-to key of dashboard ' + dash + ') is also a custom key here: the custom key wins, so it does not open the page list (G still does).');
+    }
+    $('kb-goto').addEventListener('input', kbGotoWarn);
+    $('kb-keys').addEventListener('input', kbGotoWarn);
+    $('kb-keys').addEventListener('click', function () { setTimeout(kbGotoWarn, 0); });
+    $('assign-dashboard').addEventListener('change', kbGotoWarn);
     // the pages a key of this display may name: those of its dashboard, else its own pages, else all
     function kbPages() {
       var d = $('assign-dashboard').value;
