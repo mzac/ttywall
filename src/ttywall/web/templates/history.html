@@ -6,8 +6,8 @@
 <section>
 <h2>Configuration revisions</h2>
 <p class="dim">Restoring a revision brings back the web-managed settings, sources and pages of that time (a new revision is made, nothing is lost). Secrets are not part of history: a source deleted since then comes back needing its secrets entered again.</p>
-<table id="revisions"><thead><tr><th>Revision</th><th>When</th><th>Who</th><th>What</th><th></th></tr></thead>
-<tbody>{% for h in history %}<tr data-rev="{{ h.revision }}"><td>{{ h.revision }}</td><td>{{ h.at|ts }}</td><td>{{ h.actor }}</td><td>{{ h.summary }}</td>
+<table id="revisions"><thead><tr><th data-sort="id">Revision</th><th data-sort="when">When</th><th data-sort="who">Who</th><th data-sort="what">What</th><th></th></tr></thead>
+<tbody>{% for h in history %}<tr data-rev="{{ h.revision }}" data-id="{{ h.revision }}" data-when="{{ h.at }}" data-who="{{ h.actor }}" data-what="{{ h.summary }}"><td>{{ h.revision }}</td><td>{{ h.at|ts }}</td><td>{{ h.actor }}</td><td>{{ h.summary }}</td>
 <td>{% if loop.first %}current{% else %}<button type="button" class="rev" data-act="preview">Preview</button>
 <button type="button" class="rev" data-act="revert"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Restore</button>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
@@ -15,8 +15,8 @@
 </section>
 <section>
 <h2>Audit log</h2>
-<table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Address</th></tr></thead>
-<tbody>{% for r in audit %}<tr><td>{{ r.at|ts }}</td><td>{{ r.actor }}</td><td>{{ r.action }}</td><td>{{ r.target or "" }}</td><td>{{ r.address or "" }}</td></tr>
+<table id="audit"><thead><tr><th data-sort="when">When</th><th data-sort="who">Who</th><th data-sort="action">Action</th><th data-sort="target">Target</th><th data-sort="address">Address</th></tr></thead>
+<tbody>{% for r in audit %}<tr data-id="{{ loop.index }}" data-when="{{ r.at }}" data-who="{{ r.actor }}" data-action="{{ r.action }}" data-target="{{ r.target or '' }}" data-address="{{ r.address or '' }}"><td>{{ r.at|ts }}</td><td>{{ r.actor }}</td><td>{{ r.action }}</td><td>{{ r.target or "" }}</td><td>{{ r.address or "" }}</td></tr>
 {% else %}<tr><td colspan="5" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
 </section>
 {% endblock %}

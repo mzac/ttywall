@@ -46,7 +46,7 @@
     return m;
   }
 
-  var me = null;
+  var me = null, usersSort = null;
   function load() {
     api('GET', 'auth/me').then(function (d) { me = d.user && d.user.name; }, function () {}).then(function () {
       return Promise.all([api('GET', 'users'), api('GET', 'sessions'), api('GET', 'tokens'), api('GET', 'viewer-keys')]);
@@ -54,6 +54,7 @@
       var sessions = r[1].sessions;
       rows('users-table', r[0].users, function (u) {
         var tr = el('tr'), self = u.name === me;
+        tr.dataset.id = u.name; tr.dataset.role = u.role; tr.dataset.status = (u.disabled ? 'disabled' : 'active') + (u.must_change ? ', must change password' : ''); tr.dataset.login = u.last_login == null ? 0 : u.last_login;
         td(tr, u.name + (self ? ' (you)' : ''));
         td(tr, u.role);
         td(tr, (u.disabled ? 'disabled' : 'active') + (u.must_change ? ', must change password' : ''));
@@ -66,6 +67,11 @@
         if (!self) { a.appendChild(document.createTextNode(' ')); a.appendChild(btn('Delete', function () { delUser(u); }, 'danger')); }
         return tr;
       }, 5);
+      if (window.TTYSort) {
+        if (usersSort) usersSort.apply();
+        else usersSort = window.TTYSort.attach({ table: $('users-table'), key: 'users', tab: 'users', filter: true, num: { login: 1 },
+          visible: function (tr, view, q) { return !q || tr.textContent.toLowerCase().indexOf(q) >= 0; } });
+      }
       rows('sessions-table', sessions, function (s) {
         var tr = el('tr'); td(tr, s.user); td(tr, s.address || '-'); td(tr, ts(s.created));
         var a = td(tr, s.current ? 'this session' : '');

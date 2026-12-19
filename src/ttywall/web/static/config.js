@@ -97,6 +97,7 @@
   // issues #199, #229: lists sorted by name by default, sortable by header; rows carry their sort values
   function mark(row, o, vals) { row.dataset.id = o.id; Object.keys(vals).forEach(function (k) { row.dataset[k] = String(vals[k]); }); return row; }
   var listSorts = {};
+  function rowText(tr, view, q) { return !q || tr.textContent.toLowerCase().indexOf(q) >= 0; }  // a list's filter field looks at the whole row
   function sortList(name, tbl, opts) {
     if (listSorts[name]) listSorts[name].apply();
     else { opts.table = tbl; opts.key = name; opts.tab = opts.tab || ''; listSorts[name] = window.TTYSort.attach(opts); }
@@ -853,9 +854,10 @@
       rules.forEach(function (r, i) {
         var acts = [btn(rulesRo ? 'View' : 'Edit', function () { editRule(i); }, 'act')];
         if (!rulesRo) acts.push(btn('Delete', function () { ask('Delete rule', 'Delete the rule for ' + visible(ruleMatch(r)) + '?', 'Delete rule', function () { return storeRules(rules.filter(function (_, j) { return j !== i; }), 'Rule deleted.'); }); }, 'act'));
-        tb.appendChild(el('tr', {}, [cell('#', [String(i + 1)]), cell('When', [visible(ruleMatch(r))]), cell('Then', [visible(ruleEffect(r))]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]));
+        tb.appendChild(mark(el('tr', {}, [cell('#', [String(i + 1)]), cell('When', [visible(ruleMatch(r))]), cell('Then', [visible(ruleEffect(r))]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]), { id: i + 1 }, { when: ruleMatch(r), then: ruleEffect(r) }));
       });
       if (!rules.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 4, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
+      sortList('rules', $('rule-rows'), { tab: 'rules', num: { id: 1 }, filter: true, visible: rowText });
       $('rule-add').disabled = rulesRo;
       $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length; tabInView();
     }
@@ -1227,7 +1229,7 @@
       });
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
       asCards($('dashboards'), layout.dashboards, 'dashboards');
-      sortList('dashboards', $('dashboards'), { tab: 'dashboards', num: { pages: 1, every: 1 } });
+      sortList('dashboards', $('dashboards'), { tab: 'dashboards', num: { pages: 1, every: 1 }, filter: true, visible: rowText });
     }
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
@@ -2087,7 +2089,7 @@
           el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]),
           o, { lines: o.doc.lines || 'default' }));
       });
-      sortList('themes', $('themes'), {});
+      sortList('themes', $('themes'), { filter: true, visible: rowText });
     }
     function delTheme(o) { ask('Delete theme', 'Delete ' + o.id + '?', 'Delete theme', function () { return api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }); }
     function paletteInputs() { return Array.prototype.slice.call($('theme-palette').querySelectorAll('input[type=color]')); }
@@ -2172,7 +2174,7 @@
           o, { displays: (d.displays || []).join(', ') || 'all', start: d.start || '', end: d.end || '' }));
       });
       if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
-      sortList('schedules', $('schedules'), {});
+      sortList('schedules', $('schedules'), { filter: true, visible: rowText });
     }
     function checks(box, names, labelOf, chosen) {
       box.textContent = '';

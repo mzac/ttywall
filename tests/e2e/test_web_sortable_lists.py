@@ -176,8 +176,9 @@ def test_other_lists_sorted(base, size, request):
             names = order(pg, "themes")
             assert len(names) > 1 and names == sorted(names, key=lambda s: s.lower())
             assert pg.get_attribute("#themes th[data-sort=id]", "aria-sort") == "ascending"
-            # no empty sort row on a wide screen (it holds only the phone's Sort by)
-            assert pg.is_visible("main .sortonly") == (size["width"] < 700)
+            # a filter field now (issue #199); the Sort by select shows on phones only
+            assert pg.is_visible("main input[type=search]")
+            assert pg.is_visible("main .sortsel select") == (size["width"] < 700)
             shot(pg, f"themes-{tag}")
             assert pg.errors == []
             ctx.close()
