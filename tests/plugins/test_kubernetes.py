@@ -1193,3 +1193,36 @@ def test_unhealthy_pods_age_of_1000_days_is_not_cut(rich_view):
     for w, h in ((40, 8), (44, 8), (52, 8), (60, 8), (80, 24), (160, 45), (240, 67)):
         text = render(KubernetesPlugin.widgets["pods_unhealthy"]({}), old, w, h, LINUX_BLOCKS)
         assert "1400d" in text and "14…" not in text, (w, text)
+
+
+async def test_restart_window_survives_a_restart(k8s):
+    k8s.add("pods", rpod("flappy", restarts=1))
+    clock = Clock(ts_of(NOW))
+    cfg = {"restart_threshold": 4, "restart_window": 600}
+    h = mk(k8s, clock, cfg)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "pods/total" in h.last.facts)
+        k8s.modify("pods", "apps", "flappy", lambda o: o["status"]["containerStatuses"][0].update(restartCount=5))
+        await h.until(lambda: h.item("pod/apps/flappy"))
+        await h.until(lambda: "pod/apps/flappy" in ((h.ctx.load_state() or {}).get("restarts") or {}))
+        saved = h.ctx.load_state()
+    finally:
+        await h.stop()
+    assert "ttywall" not in str(saved).lower() and "token" not in str(saved).lower()
+    clock.t += 60  # ttywall restarted a minute later: the four restarts are still inside the window
+    h2 = mk(k8s, clock, cfg)
+    h2.ctx.save_state(saved)
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and h2.item("pod/apps/flappy"))
+        assert "4 restarts" in h2.item("pod/apps/flappy").detail
+    finally:
+        await h2.stop()
+    h3 = mk(k8s, clock, cfg)  # without the saved state the count starts again
+    h3.start()
+    try:
+        await h3.until(lambda: h3.snaps and "pods/total" in h3.last.facts)
+        assert h3.item("pod/apps/flappy") is None
+    finally:
+        await h3.stop()

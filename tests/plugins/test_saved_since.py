@@ -49,3 +49,11 @@ def test_a_large_map_keeps_the_oldest_under_the_budget():
     assert 0 < len(back) < len(since)
     assert len(json.dumps(ctx.state)) < 64 * 1024
     assert min(t for _, t in back.values()) == 1000.0  # the oldest are the ones kept
+
+
+def test_other_saved_fields_are_kept():
+    """A caller that keeps more than the since times in the same state (kubernetes: restart history, #366)."""
+    ctx, saved = Ctx(), {"restarts": {"pod/apps/a": [[10.0, 1], [20.0, 3]]}}
+    write_since(ctx, {"node/n1": (Severity.WARN, 5.0)}, saved)
+    assert ctx.state["restarts"] == {"pod/apps/a": [[10.0, 1], [20.0, 3]]}
+    assert read_since(ctx) == {"node/n1": (Severity.WARN, 5.0)}

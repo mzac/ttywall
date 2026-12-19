@@ -209,7 +209,9 @@ pod that has been `Pending` longer than `pending_after`, running but not Ready f
 (300 s), `Terminating` for longer than that past its deletion grace period, phase `Unknown` (node lost) for longer than
 that, `Failed` pods such as `Evicted` (pods of a Job are left to the Job's own
 item), and `restart_threshold` (5) or more container restarts within `restart_window` (3600 s; counted from what
-ttywall has seen since it started, and a restart that finished inside the window always counts as one).
+ttywall has seen; the history of a pod that restarted inside the window is kept in the runtime state, so a ttywall
+restart does not reset its count and restarts during the downtime count from the next poll; for other pods the count
+starts again, and a restart that finished inside the window always counts as one).
 An item without a start time from Kubernetes takes the time ttywall first saw its severity; those times are kept in
 the runtime state, so a ttywall restart does not restart them.
 `pod_namespaces` / `pod_exclude_namespaces` limit which pods are looked at; a pod inside its grace period (Pending

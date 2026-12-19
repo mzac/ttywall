@@ -51,7 +51,7 @@ def write_since(ctx: Any, since: Mapping[str, tuple[Severity, float]], saved: di
     doc = dict(sorted(doc.items()))
     if doc != saved.get(field):
         saved[field] = doc
-        ctx.save_state({field: doc})
+        ctx.save_state(dict(saved))  # every field the caller keeps, not only this one
 
 
 C_RED, C_GREEN, C_YELLOW, C_BLUE, C_CYAN, C_GREY, C_DIM, C_WHITE = 1, 2, 3, 4, 6, 7, 8, 15
