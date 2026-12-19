@@ -379,6 +379,10 @@ monitor: `vcgencmd display_power` does not work with KMS, and HDMI-CEC does not 
 
 `--view` draws the display stream on your own terminal with a key issued by `ttywall config display add`. Tests: `pytest tests/client tests/installer`.
 
+## Display settings sections
+
+Displays > Settings has a menu on the left (tabs on a phone) with the sections Content, Screen, Alerts and messages, Keyboard and Right now. One Save covers all sections except Right now (those act at once). A dot in the menu marks unsaved changes, a red mark an error. The last section is remembered, and `/displays#display=<id>&section=keyboard` opens a display straight at a section (`content`, `screen`, `alerts`, `keyboard`, `now`).
+
 ## Console font preview
 
 Display settings > Console font shows a sample dashboard on the cell grid of the selected font (1:1 or 2:1), the grid each

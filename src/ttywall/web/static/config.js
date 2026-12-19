@@ -2223,7 +2223,9 @@
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
         $('assign-title').textContent = visible('Settings - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
-        M.openBox($('assign-box'), { wide: true });
+        dlgOpen(id);
+        M.openBox($('assign-box'), { wide: true, onClose: dlgClosed });
+        dlgBase();
       }
     }, true);
     // the own pages count only without a dashboard: say so and dim them (they stay editable and are saved)
@@ -2234,7 +2236,7 @@
     $('assign-dashboard').addEventListener('change', ownPagesState);
     function nowCmd(cmd, field, id) {
       var body = { command: cmd }; body[field] = $(id).value || null;
-      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); location.reload(); }, err);
+      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     }
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
@@ -2258,10 +2260,96 @@
       kb.keys = kbKeys ? kbKeys.get() : null;
       return kb;
     }
+    // ---- sections of the settings dialog (issue #298): one form, one Save, a left menu; marks for unsaved changes and errors
+    var SECS = ['content', 'screen', 'alerts', 'keyboard', 'now'], SEC_LABEL = { content: 'Content', screen: 'Screen', alerts: 'Alerts and messages', keyboard: 'Keyboard', now: 'Right now' };
+    var secBase = {}, secBad = {}, secCur = 'content', secWant = null;
+    function secPanel(n) { return $('asec-' + n); }
+    function secFinger(n) {
+      var out = [];
+      secPanel(n).querySelectorAll('input, select, textarea').forEach(function (c) {
+        out.push(c.type === 'checkbox' || c.type === 'radio' ? (c.checked ? '1' : '0') : c.value);
+      });
+      return out.join('\u0001');
+    }
+    function secMarks() {
+      SECS.forEach(function (n) {
+        var a = $('asec-tab-' + n), dirty = n !== 'now' && secBase[n] !== undefined && secFinger(n) !== secBase[n], bad = !!secBad[n];
+        a.classList.toggle('dirty', dirty); a.classList.toggle('bad', bad);
+        var m = a.querySelector('.sec-mark'); if (m) m.remove();
+        if (dirty || bad) { m = el('span', { class: 'sec-mark', text: bad ? ' (has an error)' : ' (unsaved changes)' }); a.appendChild(m); }
+        a.title = bad ? 'this section has an error' : dirty ? 'this section has unsaved changes' : '';
+      });
+    }
+    function dlgBase() { SECS.forEach(function (n) { secBase[n] = secFinger(n); }); secBad = {}; secMarks(); }
+    function secShow(n, focusTab) {
+      if (SECS.indexOf(n) < 0) n = 'content';
+      secCur = n;
+      SECS.forEach(function (x) {
+        var on = x === n, a = $('asec-tab-' + x);
+        secPanel(x).hidden = !on; a.classList.toggle('on', on); a.setAttribute('aria-selected', on ? 'true' : 'false'); a.tabIndex = on ? 0 : -1;
+      });
+      try { localStorage.setItem('ttywall.displaySection', n); } catch (e) { /* private mode */ }
+      if (assignFor) history.replaceState(null, '', '#display=' + encodeURIComponent(assignFor) + '&section=' + n);
+      if (focusTab) $('asec-tab-' + n).focus();
+      var a = $('asec-tab-' + n);   // phones: the tab row never scrolls the page sideways, it wraps
+      if (a.scrollIntoView && $('assign-menu').scrollWidth > $('assign-menu').clientWidth) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    function dlgOpen(id) {
+      var s = secWant; secWant = null;
+      if (!s) { try { s = localStorage.getItem('ttywall.displaySection'); } catch (e) { s = null; } }
+      history.replaceState(null, '', '#display=' + encodeURIComponent(id) + '&section=' + (SECS.indexOf(s) >= 0 ? s : 'content'));
+      secShow(SECS.indexOf(s) >= 0 ? s : 'content');
+    }
+    function dlgClosed() { history.replaceState(null, '', '#displays'); }
+    $('assign-menu').addEventListener('click', function (ev) {
+      var a = ev.target.closest('a[data-sec]'); if (!a) return;
+      ev.preventDefault(); secShow(a.getAttribute('data-sec'), true);
+    });
+    $('assign-menu').addEventListener('keydown', function (ev) {
+      var i = SECS.indexOf(document.activeElement && document.activeElement.getAttribute('data-sec'));
+      if (i < 0) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {   // focus moves into the section
+        ev.preventDefault(); var f = secPanel(SECS[i]).querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])'); (f || secPanel(SECS[i])).focus(); return;
+      }
+      if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(ev.key) < 0) return;
+      var n = ev.key === 'Home' ? 0 : ev.key === 'End' ? SECS.length - 1 : (i + (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : SECS.length - 1)) % SECS.length;
+      ev.preventDefault(); ev.stopPropagation(); secShow(SECS[n], true);
+    });
+    ['input', 'change'].forEach(function (t) { $('assign-form').addEventListener(t, secMarks); });
+    $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
+    // which section a failed save belongs to (the server names the field in its message)
+    function secOfError(msg) {
+      msg = String(msg || '').toLowerCase();
+      if (/keyboard|\bkeys?\b|hint|idle|hold|wake|lock_vt|console switching/.test(msg)) return 'keyboard';
+      if (/messages|bell/.test(msg)) return 'alerts';
+      if (/\bfps\b|bandwidth|font|\bmode\b|graphics/.test(msg)) return 'screen';
+      return 'content';
+    }
+    function secFail(sec, msg) {
+      secBad = {}; secBad[sec] = true; secMarks(); secShow(sec); err(msg);
+    }
+    // client-side range checks per field, so the error is marked on the section that holds it
+    function secValidate() {
+      for (var i = 0; i < SECS.length; i++) {
+        var bad = Array.prototype.filter.call(secPanel(SECS[i]).querySelectorAll('input[type=number]'), function (c) { return c.validity.rangeUnderflow || c.validity.rangeOverflow || c.validity.badInput; })[0];
+        if (bad) {
+          var lab = bad.closest('label'), name = lab ? lab.textContent.replace(/\s+/g, ' ').trim() : bad.id;
+          secFail(SECS[i], name + ': ' + (bad.validationMessage || 'not a valid number')); bad.focus(); return false;
+        }
+      }
+      secBad = {}; secMarks(); return true;
+    }
+    function hashLink() {   // #display=<id>&section=<name>: open that display's settings straight at a section
+      var m = /^#display=([^&]+)(?:&section=(\w+))?/.exec(location.hash || ''); if (!m) return;
+      var id = decodeURIComponent(m[1]), b = document.querySelector('#displays tr[data-id="' + id.replace(/"/g, '\\"') + '"] button[data-act=assign]');
+      if (b && !b.disabled) { secWant = m[2]; b.click(); }
+    }
+    window.addEventListener('load', function () { setTimeout(hashLink, 0); });
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
-      var kbd; try { kbd = kbDoc(); } catch (e) { return err(e); }
+      if (!secValidate()) return;
+      var kbd; try { kbd = kbDoc(); } catch (e) { return secFail('keyboard', e.message || e); }
       var pages = Array.prototype.slice.call($('assign-pages').querySelectorAll('input:checked')).map(function (c) { return c.value; });
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
@@ -2270,7 +2358,7 @@
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
-        keyboard: kbd }).then(reload, err);
+        keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e.message), e); });
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

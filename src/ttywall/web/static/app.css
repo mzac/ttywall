@@ -274,6 +274,18 @@ tr.row-off td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
   /* the first heading of a panel starts level with the first menu entry */
   .sidenav-layout [data-tabpanel] > :first-child, .sidenav-layout [data-tabpanel] > h2:first-of-type, .sidenav-layout [data-tabpanel] > div:first-child > :first-child { margin-top:0; }
 }
+.dlg-layout > .dlg-panels { min-width:0; }
+.dlg-panels > [data-dsec] > fieldset:first-child { margin-top:0; }
+.dlg-panels > [data-dsec]:focus { outline:none; }
+/* the menu of the display settings dialog: marks for unsaved changes (dot) and errors (red bar); on phones the tabs wrap instead of scrolling */
+.dlg-layout > nav.subtabs a .sec-mark { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.dlg-layout > nav.subtabs a.dirty::after { content:"\25CF"; color:var(--amber); margin-left:.4rem; }
+.dlg-layout > nav.subtabs a.bad::after { content:"!"; color:var(--red); font-weight:bold; margin-left:.4rem; }
+.dlg-layout > nav.subtabs a.bad { border-left-color:var(--red); }
+@media (max-width:899px) {
+  .dlg-layout > nav.subtabs { flex-wrap:wrap; overflow-x:visible; }
+  .dlg-layout > nav.subtabs a { white-space:normal; border-bottom:1px solid var(--line); border-radius:4px; }
+}
 .subtabs .count { color:var(--dim); font-size:.8rem; border:1px solid var(--line); border-radius:9px; padding:0 .4rem; margin-left:.2rem; }
 table.cards { table-layout:auto; }
 table.cards td { vertical-align:top; padding:.55rem .6rem; }
