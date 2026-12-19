@@ -220,14 +220,17 @@ def _fingerprint(text: str) -> str | None:
         return None
 
 
+_VIEWER_MODES = ("off", "navigate", "operate")  # core/keyboard.py MODES; off = view only
+
+
 @require("admin")
 async def viewer_keys_list(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     out = []
-    for r in ctx.settings.db.query("SELECT id, name, public_key, created FROM viewer_keys ORDER BY id"):
+    for r in ctx.settings.db.query("SELECT id, name, public_key, created, keyboard FROM viewer_keys ORDER BY id"):
         parts = r["public_key"].split()
         out.append({"id": r["id"], "name": r["name"], "type": parts[0] if parts else "", "created": r["created"],
-                    "fingerprint": _fingerprint(r["public_key"])})
+                    "keyboard": r["keyboard"], "fingerprint": _fingerprint(r["public_key"])})
     return web.json_response({"viewer_keys": out,
                               "ssh_enabled": bool(getattr(ctx.config_getter(), "ssh_enabled", False))})
 
@@ -241,17 +244,36 @@ async def viewer_key_create(request: web.Request) -> web.Response:
         raise ApiError(422, "invalid", "name: 1-40 letters, digits, '.', '_' or '-'")
     if not isinstance(text, str) or len(text) > 8192 or "\n" in text.strip():
         raise ApiError(422, "invalid", "public_key: one line, 'ssh-ed25519 AAAA... comment'")
+    mode = body.get("keyboard", "off")
+    if mode not in _VIEWER_MODES:
+        raise ApiError(422, "invalid", "keyboard: off (view only), navigate or operate")
     text = text.strip()
     fp = _fingerprint(text)
     if fp is None:
         raise ApiError(422, "invalid", "that is not an SSH public key (one line: 'ssh-ed25519 AAAA... comment')")
     try:
-        cur = ctx.settings.db.execute("INSERT INTO viewer_keys (name, public_key, created) VALUES (?,?,?)",
-                                      (name, text, ctx.auth.clock()))
+        cur = ctx.settings.db.execute("INSERT INTO viewer_keys (name, public_key, created, keyboard) VALUES (?,?,?,?)",
+                                      (name, text, ctx.auth.clock(), mode))
     except sqlite3.IntegrityError:
         raise ApiError(409, "exists", "a viewer key with this name exists") from None
-    _audit(ctx, request, "viewer_key_added", name)
-    return web.json_response({"id": cur.lastrowid, "name": name, "fingerprint": fp}, status=201)
+    _audit(ctx, request, "viewer_key_added", f"{name}={mode}")
+    return web.json_response({"id": cur.lastrowid, "name": name, "fingerprint": fp, "keyboard": mode}, status=201)
+
+
+@require("admin")
+async def viewer_key_patch(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    kid = _int(request)
+    row = ctx.settings.db.one("SELECT name FROM viewer_keys WHERE id=?", (kid,))
+    if row is None:
+        raise ApiError(404, "not_found", "no such viewer key")
+    body = await read_json(request)
+    mode = body.get("keyboard") if isinstance(body, dict) and set(body) == {"keyboard"} else None
+    if mode not in _VIEWER_MODES:
+        raise ApiError(422, "invalid", "send keyboard: off (view only), navigate or operate")
+    ctx.settings.db.execute("UPDATE viewer_keys SET keyboard=? WHERE id=?", (mode, kid))
+    _audit(ctx, request, "viewer_key_keyboard", f"{row['name']}={mode}")
+    return web.json_response({"ok": True, "keyboard": mode})
 
 
 @require("admin")
@@ -277,5 +299,6 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_post(prefix + "/tokens", token_create)
     r.add_delete(prefix + "/tokens/{id}", token_delete)
     r.add_get(prefix + "/viewer-keys", viewer_keys_list)
+    r.add_patch(prefix + "/viewer-keys/{id}", viewer_key_patch)
     r.add_post(prefix + "/viewer-keys", viewer_key_create)
     r.add_delete(prefix + "/viewer-keys/{id}", viewer_key_delete)

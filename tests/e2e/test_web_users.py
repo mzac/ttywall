@@ -102,8 +102,22 @@ def test_users_page(tmp_path):
                     page.click("#vk-add")
                     page.fill(".modal input[type=text]", f"laptop{n}")
                     page.fill(".modal textarea", KEY)
+                    page.select_option(".modal select", "navigate")
                     page.click(".modal button:has-text('Add')")
                     page.wait_for_selector(f"#vk-table tbody tr:has-text('laptop{n}') td:has-text('SHA256:')")
+                    vsel = f"#vk-table tbody tr:has-text('laptop{n}') select"
+                    assert page.input_value(vsel) == "navigate"
+                    # the keyboard mode (#192) changes in place and stays after a reload
+                    page.select_option(vsel, "operate")
+                    page.wait_for_function(
+                        "() => fetch('/api/v1/viewer-keys').then(r => r.json())"
+                        ".then(j => j.viewer_keys.some(k => k.keyboard === 'operate'))")
+                    page.reload()
+                    page.click("#tabl-viewer-keys")
+                    page.wait_for_selector(vsel)
+                    assert page.input_value(vsel) == "operate"
+                    if shots:
+                        page.screenshot(path=f"{shots}/viewer-keys-{size['width']}.png", full_page=True)
                     page.click(f"#vk-table tbody tr:has-text('laptop{n}') button:has-text('Remove')")
                     page.wait_for_selector(f"#vk-table tbody tr:has-text('laptop{n}')", state="detached")
                     page.click("#tabl-users")

@@ -88,12 +88,14 @@ async def env(keys, clock):
     )
     registry.min_pass_interval = 0.01
     keymap = {keys[n][0].get_fingerprint(): n for n in ("d1", "d2")}  # the viewer keys: fingerprint -> name
-    ctx = sshd.SshContext(cfg, registry, store, keys=lambda: keymap)
+    modes = {"d1": "operate", "d2": "operate"}  # key name -> keyboard mode; a test changes it in place
+    ctx = sshd.SshContext(cfg, registry, store, keys=lambda: keymap, modes=lambda: modes)
     server = await sshd.start_ssh_server(cfg, registry, store, ctx)
     import asyncio
 
     task = asyncio.ensure_future(registry.run())
     e = Env(store, cfg, registry, server, ctx)
+    e.modes = modes
     yield e
     task.cancel()
     server.close()

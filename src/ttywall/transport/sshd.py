@@ -20,6 +20,7 @@ with warnings.catch_warnings():
     import asyncssh
 
 from ttywall.config import Config
+from ttywall.core import keyboard
 from ttywall.core.state import Store
 from ttywall.render.term import profile_for_term
 from ttywall.transport.viewers import Viewer, ViewerRegistry
@@ -56,6 +57,14 @@ def viewer_keys(db: Any) -> dict[str, str]:
             log.error("viewer key %s: unusable public key (%s)", r["name"], type(e).__name__)
             continue
         out.setdefault(fp, r["name"])
+    return out
+
+
+def viewer_modes(db: Any) -> dict[str, str]:
+    """Viewer key name -> keyboard mode (off = view only, navigate, operate). Unknown values count as ``off``."""
+    out: dict[str, str] = {}
+    for r in db.query("SELECT name, keyboard FROM viewer_keys"):
+        out[r["name"]] = r["keyboard"] if r["keyboard"] in keyboard.MODES else keyboard.OFF
     return out
 
 
@@ -118,11 +127,15 @@ class SshContext:
     (a callable, asked at every login, so a key added or removed applies at once)."""
 
     def __init__(self, config: Config, registry: ViewerRegistry, store: Store,
-                 keys: Callable[[], dict[str, str]] | None = None) -> None:
+                 keys: Callable[[], dict[str, str]] | None = None,
+                 modes: Callable[[], dict[str, str]] | None = None) -> None:
         self.config = config
         self.registry = registry
         self.store = store
         self.keys: Callable[[], dict[str, str]] = keys or (lambda: {})
+        # key name -> keyboard mode, asked at every key press so a change applies at once; a key without an entry
+        # is view only
+        self.modes: Callable[[], dict[str, str]] = modes or (lambda: {})
 
     def reconfigure(self, config: Config) -> None:
         """Listen address and host key need a restart."""
@@ -262,6 +275,7 @@ class _Session(asyncssh.SSHServerSession):
         v = self.viewer
         if v is None:
             return
+        mode = self.ctx.modes().get(self.display_id[len(VIEWER_PREFIX):], keyboard.OFF)
         for b in data:
             # skip escape sequences wholesale so arrow keys etc. never act as digits
             if self._esc:
@@ -283,11 +297,12 @@ class _Session(asyncssh.SSHServerSession):
             if ch in "qQ":
                 self._quit()
                 return
-            if ch in "123456789":
+            # the same key table and modes as a display keyboard (core/keyboard.py): a view-only key acts on nothing
+            if ch in "123456789" and keyboard.allowed(mode, "page_" + ch):
                 reg.select_page_index(v, int(ch) - 1)
-            elif ch == "n":
+            elif ch == "n" and keyboard.allowed(mode, "page_next"):
                 reg.next_page(v)
-            elif ch == "a":
+            elif ch == "a" and keyboard.allowed(mode, "ack_all"):
                 self.ctx.store.ack_all()
             # everything else is ignored
 

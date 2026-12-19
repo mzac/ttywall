@@ -96,6 +96,7 @@ SUMMARIES: dict[str, str] = {
     "DELETE /tokens/{id}": "Revoke an API token",
     "GET /viewer-keys": "SSH viewer keys",
     "POST /viewer-keys": "Add an SSH viewer key",
+    "PATCH /viewer-keys/{id}": "Set the keyboard mode of a viewer key",
     "DELETE /viewer-keys/{id}": "Remove an SSH viewer key",
     "GET /displays": "Displays",
     "POST /displays": "Create a display and its key",

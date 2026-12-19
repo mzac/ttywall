@@ -262,7 +262,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     from ttywall.core.rules import RuleSet
     from ttywall.core.scheduler import Scheduler
     from ttywall.plugins.base import load_registry
-    from ttywall.transport.sshd import SshContext, start_ssh_server, viewer_keys
+    from ttywall.transport.sshd import SshContext, start_ssh_server, viewer_keys, viewer_modes
     from ttywall.transport.viewers import ViewerRegistry
 
     store = Store(runtime=settings, policy=config.problems) if settings is not None \
@@ -301,7 +301,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
 
     log.info("ffmpeg for RTSP cameras: %s", "found" if find_ffmpeg() else "not installed (snapshot cameras still work)")
     store.cameras = cameras  # the text version of a camera page asks it what it has (never causes a fetch)
-    ssh_ctx = SshContext(config, registry, store, keys=(lambda: viewer_keys(settings.db)) if settings else None) \
+    ssh_ctx = SshContext(config, registry, store, keys=(lambda: viewer_keys(settings.db)) if settings else None,
+                         modes=(lambda: viewer_modes(settings.db)) if settings else None) \
         if config.ssh_enabled else None
     bridge = MqttBridge(config, store, registry, controller, metrics=metrics)
 

@@ -83,10 +83,14 @@
       }, 7);
       $('vk-note').dataset.enabled = r[3].ssh_enabled ? '1' : '0';
       rows('vk-table', r[3].viewer_keys, function (k) {
-        var tr = el('tr'); td(tr, k.name); td(tr, k.type); td(tr, k.fingerprint || 'unusable key'); td(tr, ts(k.created));
+        var tr = el('tr'); td(tr, k.name); td(tr, k.type); td(tr, k.fingerprint || 'unusable key').className = 'vk-fp'; td(tr, ts(k.created));
+        var km = select(['off', 'navigate', 'operate'], k.keyboard); km.setAttribute('aria-label', 'Keyboard mode of ' + k.name);
+        km.title = 'off = view only, navigate = change page, operate = also acknowledge';
+        km.addEventListener('change', function () { api('PATCH', 'viewer-keys/' + k.id, { keyboard: km.value }).then(load, fail); });
+        var kc = td(tr, ''); kc.className = 'vk-mode'; kc.appendChild(km);
         td(tr, '').appendChild(btn('Remove', function () { api('DELETE', 'viewer-keys/' + k.id).then(load, fail); }, 'danger'));
         return tr;
-      }, 5);
+      }, 6);
     }, fail);
   }
 
@@ -126,9 +130,9 @@
     });
   });
   $('vk-add').addEventListener('click', function () {
-    var name = input('text'), key = el('textarea'); name.maxLength = 40; key.rows = 4; key.placeholder = 'ssh-ed25519 AAAA... comment';
-    form('Add a viewer key', [field('Name', name), field('Public key', key)], function () {
-      return api('POST', 'viewer-keys', { name: name.value, public_key: key.value });
+    var name = input('text'), key = el('textarea'), mode = select(['off', 'navigate', 'operate'], 'off'); name.maxLength = 40; key.rows = 4; key.placeholder = 'ssh-ed25519 AAAA... comment';
+    form('Add a viewer key', [field('Name', name), field('Public key', key), field('Keyboard (off = view only)', mode)], function () {
+      return api('POST', 'viewer-keys', { name: name.value, public_key: key.value, keyboard: mode.value });
     }, 'Add');
   });
   load();

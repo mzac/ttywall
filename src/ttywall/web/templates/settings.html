@@ -122,9 +122,9 @@
 
 <section id="tab-viewer-keys" data-tabpanel="viewer-keys" role="tabpanel" aria-labelledby="tabl-viewer-keys" hidden>
 <h2>SSH viewer keys</h2>
-  <p class="muted" id="vk-note">Public keys allowed to watch the dashboard over SSH (the optional viewer, off unless <code>server.ssh.listen</code> is set).</p>
+  <p class="muted" id="vk-note">Public keys allowed to watch the dashboard over SSH (the optional viewer, off unless <code>server.ssh.listen</code> is set). A key is view only unless you give it a keyboard: <code>navigate</code> changes pages, <code>operate</code> also acknowledges problems.</p>
   <p><button type="button" id="vk-add">Add a viewer key</button></p>
-  <table id="vk-table"><thead><tr><th>Name</th><th>Type</th><th>Fingerprint</th><th>Added</th><th></th></tr></thead><tbody></tbody></table>
+  <table id="vk-table"><thead><tr><th>Name</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Keyboard</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 </div>
 {% endblock %}

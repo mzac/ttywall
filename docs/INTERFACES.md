@@ -236,14 +236,20 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
 ```python
 async def start_ssh_server(config, registry, store, ctx: SshContext | None = None, host_key_file: str | None = None) -> asyncssh.SSHAcceptor: ...
 def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_keys table
+def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|operate), column viewer_keys.keyboard
 ```
 
 - Started only when `server.ssh.listen` (or `TTYWALL_SSH_LISTEN`) is given; off by default. Public-key auth only; the key
-  must be in `viewer_keys` (`ttywall config viewer-key add|list|delete`). Registry ids are `viewer:<name>`; one session per
+  must be in `viewer_keys` (`ttywall config viewer-key add|list|delete|set-keyboard`). Registry ids are `viewer:<name>`; one session per
   viewer name replaces the older. Host key: `server.ssh.host_key_file`, else `<data>/ssh_host_key` (made once, 0600).
 - Always refused: exec, SFTP/SCP, agent/X11/port forwarding, every subsystem (the old `ttywall` framed subsystem included),
   shell without a pty.
-- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges.
+- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges. The
+  keys act by the key's **keyboard mode** (#192, schema 2: `viewer_keys.keyboard`, default and migration value `off` = view
+  only), asked from `SshContext.modes` at every key press and checked with `core/keyboard.allowed` (digits and `n`:
+  `page_*` needs `navigate`; `a`: `ack_all` needs `operate`). A key with no entry or an unknown value is `off`; `q` always
+  quits. Set with `ttywall config viewer-key add --keyboard M` / `set-keyboard NAME M`, `POST /viewer-keys` `{keyboard}`,
+  `PATCH /viewer-keys/{id}` `{keyboard}` (audit `viewer_key_keyboard`), and the Settings table.
 - Non-blocking sends: a write buffer over 256 kB drops the viewer.
 
 ## 6-gfx-pages. Graphics pages (D26, step 3: `transport/viewers.py`)
@@ -616,7 +622,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_status.py` | `/state`, `/problems`, `/problems/ack`, `/mute` (POST, DELETE), `/events` (SSE) |
 | `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` (`plugins.origins`, `data_usage`), `/system/log` (last 200 log lines, redacted as written: `{lines}`) |
 | `api_write.py` | M10 writes, admin (section 12.1) |
-| `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/DELETE /viewer-keys` (section 12.3) |
+| `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/PATCH/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
 | `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/messages`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
@@ -646,8 +652,9 @@ does not force a change); deleting a user deletes its sessions and tokens. `GET 
 `forbidden`); managing tokens, users and keys needs `admin`. A token created by a user never has more than that user's
 role allows now (a viewer's caps it at read+control) and stops working while the user is disabled; tokens from the CLI
 have no owner. CLI: `ttywall tokens create <name> [--scope S] [--expires-days N]` (prints
-the token once), `list`, `revoke <id|name>`. Viewer keys: `POST /viewer-keys` `{name, public_key}` (validated with asyncssh, answers the
-fingerprint), `GET` never returns the key text. The "Users and access" tab of Settings (`templates/settings.html`, `static/users.js`; `/users` redirects there) uses these routes.
+the token once), `list`, `revoke <id|name>`. Viewer keys: `POST /viewer-keys` `{name, public_key, keyboard?}` (validated with asyncssh, answers the
+fingerprint; `keyboard` off|navigate|operate, default off), `PATCH /viewer-keys/{id}` `{keyboard}` (only that field; 422
+otherwise), `GET` returns the mode and never the key text. The "Users and access" tab of Settings (`templates/settings.html`, `static/users.js`; `/users` redirects there) uses these routes.
 
 **First run (14.2).** `AuthService.bootstrap()`: no user -> `admin` (password from `TTYWALL_ADMIN_PASSWORD[_FILE]`, else
 `admin` with `must_change` and the `meta.default_admin_pending` row). While pending (`auth.setup_pending`): the login page

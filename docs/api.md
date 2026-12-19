@@ -286,6 +286,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/viewer-keys` | admin | SSH viewer keys |
 | POST | `/viewer-keys` | admin | Add an SSH viewer key |
+| PATCH | `/viewer-keys/{id}` | admin | Set the keyboard mode of a viewer key |
 | DELETE | `/viewer-keys/{id}` | admin | Remove an SSH viewer key |
 
 ## widgets

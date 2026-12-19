@@ -191,3 +191,75 @@ async def test_pty_ack_all(env):
 
 
 
+
+
+async def test_view_only_key_changes_nothing(env):
+    from ttywall.core.severity import Severity
+    from ttywall.core.state import Item, Snapshot
+
+    env.modes["d1"] = "off"
+    env.store.publish("src", Snapshot(items=[Item("k", "t", Severity.CRIT)]))
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        page = v.page
+        chan.write(b"2na")
+        await asyncio.sleep(0.3)
+        assert v.page == page and env.store.counts()["unacked"] == 1
+        chan.write(b"q")  # quitting is not a key action
+        await asyncio.wait_for(s.closed.wait(), 3)
+
+
+async def test_navigate_key_changes_pages_but_cannot_ack(env):
+    from ttywall.core.severity import Severity
+    from ttywall.core.state import Item, Snapshot
+
+    env.modes["d1"] = "navigate"
+    env.store.publish("src", Snapshot(items=[Item("k", "t", Severity.CRIT)]))
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"2")
+        await settle(lambda: v.page == "p2")
+        chan.write(b"a")
+        await asyncio.sleep(0.3)
+        assert env.store.counts()["unacked"] == 1
+
+
+async def test_mode_change_applies_to_open_session(env):
+    from ttywall.core.severity import Severity
+    from ttywall.core.state import Item, Snapshot
+
+    env.modes["d1"] = "off"
+    env.store.publish("src", Snapshot(items=[Item("k", "t", Severity.CRIT)]))
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        chan.write(b"a")
+        await asyncio.sleep(0.2)
+        assert env.store.counts()["unacked"] == 1
+        env.modes["d1"] = "operate"
+        chan.write(b"a")
+        await settle(lambda: env.store.counts()["unacked"] == 0)
+
+
+def test_viewer_modes_from_db_default_view_only(tmp_path):
+    import sqlite3
+    from ttywall.settings.db import Database
+    from ttywall.transport.sshd import viewer_modes
+
+    path = str(tmp_path / "t.db")
+    c = sqlite3.connect(path)
+    c.executescript(
+        "CREATE TABLE viewer_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, "
+        "public_key TEXT NOT NULL, created REAL NOT NULL);"
+        "INSERT INTO viewer_keys (name, public_key, created) VALUES ('old', 'x', 0);"
+        "PRAGMA user_version = 1;")
+    c.commit()
+    c.close()
+    db = Database(path)  # migrates schema 1 -> 2: an existing key keeps working as view only
+    assert viewer_modes(db) == {"old": "off"}
+    db.execute("UPDATE viewer_keys SET keyboard='bogus'")
+    assert viewer_modes(db) == {"old": "off"}
