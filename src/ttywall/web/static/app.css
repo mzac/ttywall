@@ -110,6 +110,9 @@ textarea.secret-text { font-family:ui-monospace,monospace; font-size:.85rem; whi
 button.read-contexts { margin-top:.4rem; margin-right:.5rem; }
 /* issue #50: the list picker of a source field (config.js showPicker) */
 button.pick-choices { margin-top:.4rem; }
+.pick-extra-row { display:block; margin-bottom:.6rem; }
+.pick [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
+.pick-extra-err { color:var(--red); }
 .pick-bar { display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:.6rem; }
 .pick-bar input[type=search] { flex:1 1 14rem; min-width:0; width:auto; }
 .pick-bar select { flex:0 1 11rem; width:auto; min-width:0; }

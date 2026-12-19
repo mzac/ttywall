@@ -453,13 +453,16 @@
             opts.push({ value: src.source + '.' + f.key, label: f.key, detail: f.value, group: src.source + ' (' + src.type + ')', facets: { source: [src.source] } });
           });
         });
-        var prod = el('input', { type: 'text', 'class': 'pick-extra', placeholder: 'product, e.g. kubernetes', autocomplete: 'off', 'aria-label': 'product name', maxlength: 80 });
+        var prodErr = el('span', { 'class': 'field-help pick-extra-err', id: 'pick-extra-err', text: 'Type the product name: letters, digits, . _ + - (as in endoflife.date/<product>).' });
+        prodErr.hidden = true;
+        var prod = el('input', { type: 'text', 'class': 'pick-extra', placeholder: 'product, e.g. kubernetes', autocomplete: 'off', 'aria-label': 'product name', 'aria-describedby': 'pick-extra-err', maxlength: 64 });
+        prod.addEventListener('input', function () { prod.removeAttribute('aria-invalid'); prodErr.hidden = true; });
         showPicker(input, false, btn.dataset.title, opts, false, {
-          node: el('label', {}, ['Product name (as on endoflife.date) ', prod]),
+          node: el('label', { 'class': 'pick-extra-row' }, ['Product name (as on endoflife.date) ', prod, prodErr]),
           apply: function (vals) {
             var p = prod.value.trim().toLowerCase();
             if (!vals.length) return true;
-            if (!/^[a-z0-9._-]+$/.test(p)) { prod.setAttribute('aria-invalid', 'true'); prod.focus(); return false; }
+            if (!/^[a-z0-9][a-z0-9._+-]{0,63}$/.test(p)) { prod.setAttribute('aria-invalid', 'true'); prodErr.hidden = false; prod.focus(); return false; }
             var line = btn.dataset.template.replace('{product}', p).replace('{ref}', vals[0]);
             var lines = input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
             if (lines.indexOf(line) < 0) lines.push(line);
@@ -484,7 +487,8 @@
     function showPicker(input, multi, title, options, truncated, extra) {
       var chosen = {}, order = [];
       function setVals(list) { chosen = {}; order = []; list.forEach(function (v) { if (!chosen[v]) { chosen[v] = true; order.push(v); } }); }
-      var cur = multi ? input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) : (input.value.trim() ? [input.value.trim()] : []);
+      // with an extra step (the fact picker) the field's lines are not choices of the list: nothing is preselected
+      var cur = extra ? [] : multi ? input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) : (input.value.trim() ? [input.value.trim()] : []);
       setVals(cur);
       var known = {}; options.forEach(function (o) { known[o.value] = true; });
       var unknown = cur.filter(function (v) { return !known[v]; });  // saved values the source does not list (globs, removed entities): kept

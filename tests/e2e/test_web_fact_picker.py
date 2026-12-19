@@ -33,12 +33,16 @@ def test_pick_fact(base, size, request):
             pg.wait_for_selector("#f-products")
             pg.click("button.pick-facts")
             pg.wait_for_selector(".pick-row")
+            # the field's own lines are not choices: nothing preselected, no "Saved, not in the list" group
+            assert pg.locator(".pick-row input:checked").count() == 0
+            assert "Saved, not in the list" not in pg.locator(".pick-list").inner_text()
             pg.fill(".pick-search", "zulu")
             pg.locator(".pick-row").first.click()
             label = pg.locator(".pick-row input:checked + .pick-name").inner_text()
             # a missing product name keeps the dialog open
             pg.click(".pick-apply")
             assert pg.locator(".pick-extra[aria-invalid=true]").count() == 1
+            assert pg.locator(".pick-extra-err").is_visible()
             shot(pg, f"fact-picker-{tag}")
             pg.fill(".pick-extra", "Python")
             pg.click(".pick-apply")

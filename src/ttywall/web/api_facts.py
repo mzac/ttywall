@@ -1,7 +1,8 @@
 """``GET /api/v1/facts``: the facts the configured sources publish now, for the fact picker in source forms (#408).
 
-Read-only view of what ``/api/state`` already shows: per source its id, type and fact keys with a short text of the
-value (bounded). Nothing is stored; sources not yet collected answer an empty list."""
+Read-only view of the store: per source its id, type and the keys of its single-value facts (text, number, true/false)
+with a short text of the value (bounded); lists and mappings are left out (a reference needs one value, and their text
+could be large). Nothing is stored; a source not yet collected lists no facts."""
 from __future__ import annotations
 
 from typing import Any
@@ -25,10 +26,11 @@ def fact_list(ctx) -> list[dict[str, Any]]:
         facts = store.view(p.id).facts
         keys = []
         for k in sorted(facts, key=str):
+            v = facts[k]
             k = str(k)
-            if len(k) > MAX_KEY or any(c.isspace() for c in k):
+            if len(k) > MAX_KEY or any(c.isspace() for c in k) or not isinstance(v, (str, int, float, bool)):
                 continue
-            keys.append({"key": k, "value": visible(str(facts[k]))[:60]})
+            keys.append({"key": k, "value": visible(str(v)[:200])[:60]})
             if len(keys) >= MAX_KEYS:
                 break
         out.append({"source": p.id, "type": p.type, "facts": keys})
