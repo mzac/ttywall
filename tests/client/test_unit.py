@@ -293,3 +293,21 @@ def test_identity_reports_the_file_hash_and_the_installers_build_id(tt, tmp_path
     monkeypatch.setattr(tt, "_IDENT", None)
     assert "build" not in tt.identity(str(tmp_path / "none"))
     monkeypatch.setattr(tt, "_IDENT", None)
+
+
+def test_net_checks_and_disconnected_lines(tt, tmp_path):
+    assert tt.clock_synced(str(tmp_path)) is True  # the flag exists
+    route = tmp_path / "route"
+    route.write_text("Iface\tDestination\tGateway\tFlags\n"
+                     "eth0\t00000000\t010000C0\t0003\n")
+    assert tt.default_gateway(str(route)) == "192.0.0.1"
+    assert tt.default_gateway(str(tmp_path / "none")) == ""
+    assert tt.gateway_ok("") is None
+    assert tt.dns_ok("192.0.2.1") is None and tt.dns_ok("") is None
+    assert tt.dns_ok("nonexistent.invalid") is False
+    info = tt.DisconnectInfo(since=0.0, net={"clock": False, "gateway": True, "dns": False})
+    text = plain(tt.render_disconnected(info, 5.0, 100, 30))
+    assert "clock not synchronised" in text and "gateway ok" in text and "dns FAILED" in text
+    assert "1970" not in text
+    ok = plain(tt.render_disconnected(tt.DisconnectInfo(since=0.0, net={"clock": True}), 5.0, 100, 30))
+    assert "1970" in ok and "network" not in ok
