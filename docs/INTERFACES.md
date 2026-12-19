@@ -859,7 +859,8 @@ Design: architecture.md sections 9 (M11) and 17.
   Roles `acked`, `flash_a`, `flash_a_bg`, `flash_b`, `flash_b_bg`, `bar`, `bar_empty`, `spark` are slots 16-23 (`render.term` `V_*`,
   defaults `VIRTUAL_DEFAULTS` = today's colours): widgets draw them, `render_page` resolves them unless the profile is a theme's
   (`TermProfile.virtual`, set by `apply_profile`), which the viewer/preview then recolours; a role set in a theme is final, an unset one
-  follows the other roles. `bar`/`spark` apply where the widget passes no colour of its own.
+  follows the other roles. `bar`/`spark` apply where the widget passes no colour of its own; the source plugins' helpers (`plugins/_common.py` `bar`/`spark`) default to them
+  and draw `C_GREEN` bars as `V_BAR` (state colours red/yellow stay), `ntp`/`ping`/`speedtest` sparklines use `V_SPARK` unless the row is down/failed.
   `render/diff.py: palette_sequence(profile, reset=False)`; `attach_sequence` sends the palette, `detach_sequence` resets it.
 - **`transport/viewers.py`**: per-viewer `font/fonts/caps/theme_key/pause_until`; `Registry.refresh/_reselect/sync_font/_retheme`; rotation is
   dashboard aware (`dwell`, pages with `min_size` bigger than the display skipped, hold on crit pauses; a manual page command pauses for one dwell).

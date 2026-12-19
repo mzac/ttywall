@@ -12,8 +12,8 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, ProblemsWidget, Tile,
-                                     draw_tiles, fmt_age, notice, spark)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, ProblemsWidget,
+                                     Tile, draw_tiles, fmt_age, notice, spark)
 
 SEVERITY_DEFAULTS = {"slow": "warn", "failed": "info"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -211,7 +211,7 @@ class HistoryWidget:
         if not f.get("history_down"):
             notice(canvas, view, "no results" if view.items else "no data")
             return
-        lines = [("down", f["history_down"], f"{f['down']:g} Mbit/s", C_CYAN),
+        lines = [("down", f["history_down"], f"{f['down']:g} Mbit/s", V_SPARK),
                  ("up", f["history_up"], "-" if f.get("up") is None else f"{f['up']:g} Mbit/s", C_GREEN),
                  ("ping", f["history_ping"], "-" if f.get("ping") is None else f"{f['ping']:g} ms", C_YELLOW)]
         val_w = max(len(t) for _, _, t, _ in lines)
