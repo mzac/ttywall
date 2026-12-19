@@ -1208,6 +1208,7 @@ Per display device ("ttywall desk-1"):
 | Rotate pages | `switch` | Auto-rotation on/off. |
 | Schedules | `switch` | Off = ttywall's own schedules do nothing for this display (Home Assistant drives it alone). |
 | Identify | `button` | Shows the display's name full-screen for 5 s. |
+| Reset radar view | `button` | Forgets the remembered radar zoom, pan and sweep of the display on every radar page (#365). |
 | Size | `sensor` (diagnostic) | "240x67". |
 | Temperature | `sensor` (diagnostic) | From the client's status frames, when the device reports one. |
 | Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |

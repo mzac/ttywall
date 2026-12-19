@@ -299,7 +299,7 @@ command (`CAMERA` in the footer) Esc ends it. Navigate mode is enough for all of
 
 On a radar picture the arrows behave as on every page (Left / Right change the page) until you press **Enter**, which
 takes **radar control** (the key bar and the footer show `RADAR CONTROL`; zoom, pan and sweep belong to this display and the page and are remembered until reset with `0` (or
-Esc outside control), also across idle time, page changes, reconnects and server restarts; control, the selection and a follow end after 2 minutes without a key and on page change). `+` or `=` zoom in,
+Esc outside control, or the Reset radar view command: a button on the Displays page under More, the API command `reset_radar_view` and an MQTT button; the Displays page shows each remembered view), also across idle time, page changes, reconnects and server restarts; control, the selection and a follow end after 2 minutes without a key and on page change). `+` or `=` zoom in,
 `-` zoom out (steps of 10, 25, 50, 100, 150, 200, 300, 400 km, or 5 to 250 NM with aviation units), `0` recentres on the
 receiver and `s` switches the sweep off and on; these four also work outside control (they clash with nothing). In
 control the focus starts on the map and **Tab** (or Shift+Tab) switches it between the map and the flight list, shown by a thin

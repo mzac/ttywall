@@ -1125,7 +1125,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 - Command: `Controller.set_camera(display, camera, seconds, by=, at=)` / `clear_camera` -> `ViewerRegistry.command_camera`
   (`CamOverride`, memory only, expiry in `render_pass`, ended by a manual page command, Esc, `camera_clear`); names and
   refusals in `core/camctl.py` (`CameraRefused.code`: `not_connected`, `not_graphics`, `no_truecolour`, `unknown_camera`,
-  `ambiguous_camera`, `invalid`). API commands `camera` (`camera`, `seconds`) and `camera_clear`; MQTT select `camera`
+  `ambiguous_camera`, `invalid`). API commands `camera` (`camera`, `seconds`) and `camera_clear`; `reset_radar_view` (optional `page`; no page = all; also for an offline display; #365: `Controller.reset_radar_view`, `ViewerRegistry.reset_radar_view`, MQTT button `reset_radar_view`; the display documents carry `radar_views` = `[{page, range, offset, sweep}]` as text; the view is written to the database at most about once a second while keys change it); MQTT select `camera`
   (`mqtt.camera_options`, discovery republished when the options change; JSON payload `{"camera", "seconds"}`).
 - Tests: `tests/transport/test_camera_control.py`.
 - **Web editor** (`web/api_cameras.py`, `static/camerapage.js`): `GET /api/v1/cameras` (viewer role, read only) answers

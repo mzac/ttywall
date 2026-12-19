@@ -25,7 +25,7 @@ from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
-            "font_test", "mode", "camera", "camera_clear")
+            "font_test", "mode", "camera", "camera_clear", "reset_radar_view")
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -46,6 +46,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         doc = {"id": did, "paired": row is not None, "pages": list(d.pages) or list(cfg.pages), "rotate": d.rotate,
                "connected": lv["connected"], "size": lv["size"], "page": lv["page"], "screen_on": lv["screen_on"]}
         doc.update(_layout_doc(ctx, cfg, did, d, row, lv))
+        doc["radar_views"] = radar_views_doc(ctx, cfg, did)
         if row is not None:
             doc.update(row.public())
             doc["client_status"] = (clientver.assess(dict(row.hello), server_info, clientver.wanted(d, (doc.get("effective") or {}).get("mode")))
@@ -67,10 +68,39 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                                       "lock_vt": False, "rotating": None},
                         "console_lock": _console_lock_doc(dict(row.hello), dict(row.status), False),
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
-                        "too_small_pages": [], **row.public(),
+                        "too_small_pages": [], "radar_views": [], **row.public(),
                         "client_status": clientver.assess(dict(row.hello), server_info, clientver.wanted(
                             DisplayConfig(id=did), effective_mode(cfg, ctx.store.display_state(did), did)))
                         if row.hello else None})  # a new display gets the default settings
+    return out
+
+
+def radar_views_doc(ctx, cfg, did: str) -> list[dict[str, Any]]:
+    """#365: the remembered radar views of a display, one per radar page (pages that are gone are skipped):
+    ``{page, range, offset, sweep}`` as text (``range`` None = the page's own; ``offset`` None = centred)."""
+    import math
+
+    from ttywall.core import dashboards as dash
+
+    out: list[dict[str, Any]] = []
+    r = ctx.store.display_state(did).get("radar")
+    for page in (r if isinstance(r, dict) else {}):
+        view = ctx.store.radar_view(did, page)
+        g = dash.page_graphics(cfg, page) if page in cfg.pages else None
+        if view is None or g is None or g.get("scene") != "radar":
+            continue
+        src = g.get("source") or next((p.id for p in cfg.plugins if p.type == "adsb"), None)
+        nm = ctx.store.fact(src, "units", "aviation") != "metric" if src else True
+        k = 1.852 if nm else 1.0
+        unit = "NM" if nm else "km"
+        rng, de, dn, sweep = view
+        off = None
+        dist = math.hypot(de, dn) / k
+        if dist >= 0.5:
+            ang = (math.degrees(math.atan2(de, dn)) + 360.0) % 360.0
+            off = f"{dist:.0f} {unit} {('N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW')[int((ang + 22.5) // 45) % 8]}"
+        out.append({"page": page, "range": None if rng is None else f"{rng / k:.0f} {unit}", "offset": off,
+                    "sweep": None if sweep is None else ("on" if sweep else "off")})
     return out
 
 
@@ -352,7 +382,7 @@ async def display_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
-    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear") and not ctx.hub.connected(row.id):
+    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear", "reset_radar_view") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
     with command_source(f"web ({p.actor})"):
@@ -414,6 +444,11 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
             raise ApiError(e.status, e.code, e.message) from None
     elif cmd == "camera_clear":
         c.clear_camera(row.id)
+    elif cmd == "reset_radar_view":
+        page = body.get("page")
+        if page is not None and not isinstance(page, str):
+            raise ApiError(400, "bad_request", 'send {"command": "reset_radar_view", "page": "<name>" (optional: all pages)}')
+        c.reset_radar_view(row.id, page)
     elif cmd == "font_test":
         f, secs = body.get("font"), body.get("seconds", 10)
         if not isinstance(f, str) or not FONT_NAME.match(f) or isinstance(secs, bool) \

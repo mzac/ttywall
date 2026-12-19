@@ -887,8 +887,10 @@ class Store:
         e = r.get(page) if isinstance(r, dict) else None
         return (e[0], e[1], e[2], e[3]) if isinstance(e, list) and len(e) == 4 else None
 
-    def set_radar_view(self, display_id: str, page: str, view: tuple[float | None, float, float, bool | None] | None) -> None:
-        """Remember (or, with ``None``, forget) the radar view of a display's page. Kept in the runtime state."""
+    def set_radar_view(self, display_id: str, page: str, view: tuple[float | None, float, float, bool | None] | None,
+                       *, save: bool = True) -> None:
+        """Remember (or, with ``None``, forget) the radar view of a display's page. Kept in the runtime state;
+        ``save=False`` changes it in memory only (the caller saves later with ``flush_radar_views``)."""
         cur = self.radar_view(display_id, page)
         if cur == (tuple(view) if view is not None else None):
             return
@@ -903,7 +905,29 @@ class Store:
             r[page] = list(view)
             while len(r) > self.RADAR_VIEWS_MAX:
                 del r[next(iter(r))]
-        self._dirty_save()
+        if save:
+            self._dirty_save()
+        else:
+            self._radar_unsaved = True
+
+    def flush_radar_views(self) -> None:
+        """Write view changes made with ``save=False``."""
+        if getattr(self, "_radar_unsaved", False):
+            self._radar_unsaved = False
+            self._dirty_save()
+
+    def reset_radar_views(self, display_id: str, page: str | None = None) -> list[str]:
+        """Forget the remembered radar view of one page (or all pages) of a display; returns the pages that had one."""
+        r = self._display.get(display_id, {}).get("radar")
+        if not isinstance(r, dict):
+            return []
+        gone = [p for p in r if page is None or p == page]
+        for p in gone:
+            self.set_radar_view(display_id, p, None, save=False)
+        if gone:
+            self.flush_radar_views()
+            self._bump()
+        return gone
 
     def prune_radar_views(self, display_id: str, pages: Any) -> None:
         """Drop remembered radar views of pages that no longer exist."""
