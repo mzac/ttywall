@@ -62,8 +62,9 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert "Frames per second" in pg.inner_text("#form-error")
             shot(pg, f"display-sections-error-{tag}")
             pg.fill("#assign-fps", "")
-            with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
-                pg.click("#assign-form button[type=submit]")
+            with pg.expect_navigation():  # a saved dialog reloads the page: wait for it, or the next goto is aborted
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200 and '"bell":"once"' in resp.value.request.post_data.replace(" ", "")
             # the last section is remembered, and a deep link opens a display at a section
             _open_settings(pg, base, name, phone)

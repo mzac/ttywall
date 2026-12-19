@@ -66,3 +66,16 @@ async def test_assignment_errors_name_the_field(wenv):
                         ({"keyboard": {"surprise": 1}}, "keyboard")):
         st, d = await put(e, f"displays/{row.id}/assignment", body)
         assert st == 422 and d["error"]["field"] == field, (body, d)
+
+
+async def test_displays_table_links_keyboard_state_to_its_section(wenv):
+    """#321: the keyboard mode and a locked console in the Displays table open the Keyboard section."""
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-l", actor="t")
+    await e.ctx.reapply("t")
+    st, _d = await put(e, f"displays/{row.id}/assignment", {"lock_vt": True, "keyboard": {"mode": "operate"}})
+    assert st == 200
+    page = await (await e.client.get("/displays")).text()
+    link = f'href="#display={row.id}&amp;section=keyboard"'
+    assert f'{link} title="open the Keyboard section of this display\'s settings">keyboard operate</a>' in page
+    assert "console locked</a>" in page
