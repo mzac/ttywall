@@ -410,8 +410,8 @@ def test_integrity_check_names_newest_backup(tmp_path):
     assert "20260301" in str(e.value)
 
 
-def test_network_fs_warning(tmp_path, caplog):
-    from ttywall.settings.db import Database, network_fs_of
+def test_network_fs_of(tmp_path):
+    from ttywall.settings.db import network_fs_of
     mounts = tmp_path / "mounts"
     mounts.write_text("overlay / overlay rw 0 0\n192.0.2.5:/export /srv/my\\040data nfs4 rw 0 0\n"
                       "tmpfs /srv/my\\040data/local tmpfs rw 0 0\n")
@@ -419,3 +419,12 @@ def test_network_fs_warning(tmp_path, caplog):
     assert network_fs_of("/srv/my data/local/x", str(mounts)) is None
     assert network_fs_of("/etc", str(mounts)) is None
     assert network_fs_of("/etc", str(tmp_path / "missing")) is None
+
+
+def test_network_fs_warning_logged_at_open(tmp_path, monkeypatch, caplog):
+    import logging
+    from ttywall.settings import db as dbmod
+    monkeypatch.setattr(dbmod, "network_fs_of", lambda p, mounts_file="/proc/mounts": "nfs4")
+    with caplog.at_level(logging.WARNING, logger=dbmod.log.name):
+        dbmod.Database(tmp_path / "ttywall.db").close()
+    assert any("network file system (nfs4)" in r.getMessage() for r in caplog.records)
