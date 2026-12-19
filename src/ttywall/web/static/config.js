@@ -1400,7 +1400,7 @@
     function syncCollapse() {
       var b = psel >= 0 ? pbox[psel] : null, o = b ? optObject(b) : null, sel = $('pe-collapse');
       var ok = !!b && collapseApplies(b.widget);
-      $('pe-collapse-l').hidden = !ok;
+      $('pe-collapse-l').classList.toggle('pe-invis', !ok);  // keeps its room: showing it must not re-wrap the tools and resize the preview (#242)
       sel.value = o && String(o.collapse).toLowerCase() === 'auto' ? 'auto' : 'off';
       sel.disabled = !ok || o === null || pageLocked;
       sel.title = ok && o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
@@ -1615,6 +1615,7 @@
       pdrag = null;
       try { P.d.releasePointerCapture(P.id); } catch (e) { /* not captured */ }
       $('pe-stage').classList.remove('dragging', 'blocked'); phEl().hidden = true;
+      if (fitLate) { fitLate = false; fit(); }
       var now = allAt();
       if (!commit) { setAll(P.base, true); say('move cancelled'); return; }
       if (now.join('|') === P.base.join('|')) { syncOverlay(); return; }  // nothing changed: no undo step, no request
@@ -1796,7 +1797,9 @@
       }, function (e) { if (seq === previewSeq) $('prev-info').textContent = visible(e.message); });
     }
     // the preview takes the room there is: the biggest font that keeps the whole page inside the box (no scroll bars)
+    var fitLate = false;
     function fit() {
+      if (pdrag) { fitLate = true; return; }  // the stage must not change size under a drag (the lifted box is placed in pixels); refitted at the drop
       var area = $('pe-fit'), pre = $('preview'), stage = $('pe-stage');
       var narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
       var pad = 2 * parseFloat(getComputedStyle(area).paddingLeft || 0), aw = area.clientWidth - pad, ah = (narrow ? Math.round(window.innerHeight * 0.6) : area.clientHeight) - pad;  // room for the handles
@@ -1834,7 +1837,7 @@
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
         return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
       });
-      pundo = []; predo = []; psel = -1; pdrag = null; $('pe-status').textContent = '';
+      pundo = []; predo = []; psel = -1; pdrag = null; fitLate = false; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67'); syncPvSize();
       fillSelect($('prev-theme'), themeOpts(true), '');
       fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
