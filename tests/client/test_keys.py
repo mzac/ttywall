@@ -797,3 +797,15 @@ async def test_unlocking_keeps_the_graphics_vt_process_mode(tt, tmp_path):
     assert G.vt.refuse is True and c.vt_lock is G.vt
     await c.handle_control(b'{"vt_lock": false}')
     assert G.vt.refuse is False and c.vt_lock is None and G.vt.watching is True
+
+
+async def test_status_reports_network_checks_when_probes_are_on(tt, tmp_path, monkeypatch):
+    """#310: S carries net {clock, gateway, dns, link} from a thread, refreshed rarely; None checks are left out."""
+    monkeypatch.setattr(tt, "net_checks", lambda host: {"clock": True, "gateway": None, "dns": False})
+    monkeypatch.setattr(tt, "link_state", lambda *a: "eth0 up, ethernet 1000 Mb/s")
+    c, _ = mk_client(tt, tmp_path)
+    c._probes = True
+    assert "net" not in c.status()  # first call starts the check
+    await c._net_report_fut
+    assert c.status()["net"] == {"clock": True, "dns": False, "link": "eth0 up, ethernet 1000 Mb/s"}
+    assert c._net_report_fut is None  # the next check waits NET_REPORT_EVERY

@@ -89,8 +89,10 @@ def server(tmp_path_factory):
         assert s not in text, "a secret reached the log"
 
 
-def fake_display(https_port: int, key: str, stop: threading.Event, hello: dict | None = None) -> threading.Thread:
-    """A display (wire v2) that sends hello and drains the stream until ``stop``."""
+def fake_display(https_port: int, key: str, stop: threading.Event, hello: dict | None = None,
+                 status: dict | None = None) -> threading.Thread:
+    """A display (wire v2) that sends hello (and one ``S`` frame when ``status`` is given) and drains the stream
+    until ``stop``."""
 
     def run() -> None:
         import asyncio
@@ -106,6 +108,8 @@ def fake_display(https_port: int, key: str, stop: threading.Event, hello: dict |
                 await ws.send_bytes(b"J" + json.dumps({"proto": 2, "client": "e2e/0", "cols": 100, "rows": 30,
                                                        "term": "xterm", "caps": [], "hostname": "e2e",
                                                        **(hello or {})}).encode())
+                if status is not None:
+                    await ws.send_bytes(b"S" + json.dumps(status).encode())
                 while not stop.is_set():
                     try:
                         await asyncio.wait_for(ws.receive(), 0.5)

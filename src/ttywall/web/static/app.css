@@ -294,7 +294,7 @@ table.cards { table-layout:auto; }
 table.cards td { vertical-align:top; padding:.55rem .6rem; }
 table.cards .sub { display:block; color:var(--dim); font-size:.82rem; overflow-wrap:anywhere; }
 table.cards .what { display:block; }
-table.cards .sub.nw { white-space:nowrap; }
+table.cards .sub.nw, table.cards .sub.net .nw { white-space:nowrap; }
 table.cards .sub.warn-text { color:var(--amber); }
 table.cards details.menu > summary { padding:.1rem .5rem; margin:.1rem; }
 .dname { color:var(--fg); }
