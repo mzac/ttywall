@@ -81,9 +81,12 @@ async def test_bulk_delete_unused_pages(wenv):  # noqa: F811
     r = await e.client.post("/api/v1/pages/delete", json={"ids": ["x1", "x2"]}, headers=e.hdr())
     assert (await r.json())["deleted"] == ["x1", "x2"] and e.settings.revision == rev + 1
     assert e.settings.history(1)[0]["summary"].startswith("delete 2 pages")
+    e.settings.revert(rev, actor="t")  # one revert brings both back
+    assert e.settings.get_object("pages", "x1") is not None and e.settings.get_object("pages", "x2") is not None
+    rev = e.settings.revision
     # nothing deleted: no new revision
     r = await e.client.post("/api/v1/pages/delete", json={"ids": ["night"]}, headers=e.hdr())
-    assert (await r.json())["deleted"] == [] and e.settings.revision == rev + 1
+    assert (await r.json())["deleted"] == [] and e.settings.revision == rev
     for bad in ({}, {"ids": []}, {"ids": [1]}, {"ids": "x"}):
         r = await e.client.post("/api/v1/pages/delete", json=bad, headers=e.hdr())
         assert r.status == 422

@@ -37,6 +37,13 @@ def test_chips_open_the_object(base, size, request):  # noqa: F811
             shot(pg, f"chip-dashboard-{tag}")
             pg.click("#dash-cancel")
             assert pg.evaluate("location.hash") == "#dashboards"
+            # the same links opened cold (a new tab, a pasted URL): the list sort must not eat them first
+            pg.goto(base + "displays#dashboards&edit=dash2")
+            pg.wait_for_selector("#dash-box:not([hidden])")
+            assert pg.input_value("#dash-id") == "dash2"
+            pg.goto(base + "schedules#schedule=sched2")
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            assert pg.evaluate("location.hash") == ""
             ctx.close()
         finally:
             br.close()

@@ -1300,10 +1300,11 @@
         return el('a', { 'class': 'badge used used-' + r.kind, href: usedHref(r), title: 'Open ' + r.detail, text: r.detail });
       }));
     }
-    function hashEdit() {   // #dashboards&edit=<id>: open that dashboard's editor
-      var segs = (location.hash || '').replace(/^#/, '').split('&');
-      if (segs[0] !== 'dashboards') return;
-      var m = /(?:^|&)edit=([^&]+)/.exec((location.hash || '').replace(/^#[^&]*/, '').replace(/^&/, '')); if (!m) return;
+    var hashAtLoad = location.hash || '';   // the list sort rewrites the hash while the lists render: read the link first
+    function hashEdit(h) {   // #dashboards&edit=<id>: open that dashboard's editor
+      h = typeof h === 'string' ? h : (location.hash || '');
+      if (h.replace(/^#/, '').split('&')[0] !== 'dashboards') return;
+      var m = /&edit=([^&]+)/.exec(h); if (!m) return;
       var id; try { id = decodeURIComponent(m[1]); } catch (e) { return; }
       var o = layout.dashboards.filter(function (x) { return x.id === id; })[0];
       history.replaceState(null, '', location.pathname + location.search + '#dashboards');
@@ -2023,7 +2024,7 @@
         say('saved ' + new Date().toLocaleTimeString() + ': the displays show it now');
       }, function (e) { b.disabled = false; err(e); });
     });
-    renderDashList(); renderPageList(); hashEdit();
+    renderDashList(); renderPageList(); hashEdit(hashAtLoad);
     // issue #140: /displays?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor
     (function () {
       var q = new URLSearchParams(location.search), want = q.get('page');
