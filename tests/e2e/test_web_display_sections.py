@@ -81,9 +81,11 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert pg.is_visible("#asec-alerts") and pg.input_value("#assign-bell") == "once"
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
-            # the link in the Displays table opens the Keyboard section
+            # the Displays table shows the keyboard state as plain text, not a link
             pg.goto(base + "displays#displays")
-            pg.click(f"#displays tr[data-id='{name}'] a.seclink")
+            row = f"#displays tr[data-id='{name}']"
+            assert "keyboard" in pg.inner_text(row) and pg.locator(row + " a.seclink").count() == 0
+            pg.goto(base + f"displays#display={name}&section=keyboard")
             pg.wait_for_selector("#assign-box:not([hidden])")
             assert pg.is_visible("#asec-keyboard")
             shot(pg, f"display-sections-link-{tag}")
