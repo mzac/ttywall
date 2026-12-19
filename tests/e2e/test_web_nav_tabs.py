@@ -64,6 +64,12 @@ def test_four_tabs(base, size, request):  # noqa: F811
                 for b in pg.locator(f"#{t} tbody tr[data-id]").first.locator("button, a.button").all():
                     box = b.bounding_box()
                     assert box and box["x"] + box["width"] <= size["width"], (t, b.inner_text())
+            # the New page buttons sit above the list and are on screen without scrolling the page far
+            nb = pg.locator("#page-new").bounding_box(); tb = pg.locator("#pages").bounding_box()
+            assert nb["y"] < tb["y"] and nb["y"] < 600
+            for i in ("page-new", "page-newcam", "page-newclock"):
+                bb = pg.locator("#" + i).bounding_box()
+                assert bb["x"] + bb["width"] <= size["width"], i
             # a modal opens above the tab bar and closes back into the Pages tab
             pg.click("#page-new")
             pg.wait_for_selector(".modal.modal-editor #page-form")
