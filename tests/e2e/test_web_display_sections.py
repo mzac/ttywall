@@ -69,10 +69,19 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert pg.is_visible("#asec-screen")
             pg.click("#asec-tab-keyboard")
             assert "section=keyboard" in pg.url
-            pg.goto(base + "displays")
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            assert "display=" not in pg.url  # closing gives the page its own hash back
+            # a deep link followed on the page (hashchange) and one loaded fresh both open the display at the section
+            pg.goto(base + "displays#displays")
             pg.goto(base + f"displays#display={name}&section=alerts")
-            pg.reload()
             pg.wait_for_selector("#assign-box:not([hidden])")
             assert pg.is_visible("#asec-alerts") and pg.input_value("#assign-bell") == "once"
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            pg.goto(base + f"displays#display={name}&section=keyboard")
+            pg.reload()
+            pg.wait_for_selector("#assign-box:not([hidden])")
+            assert pg.is_visible("#asec-keyboard")
         finally:
             br.close()

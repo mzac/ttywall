@@ -2294,13 +2294,16 @@
       var a = $('asec-tab-' + n);   // phones: the tab row never scrolls the page sideways, it wraps
       if (a.scrollIntoView && $('assign-menu').scrollWidth > $('assign-menu').clientWidth) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    var dlgPrevHash = '#displays';
     function dlgOpen(id) {
+      var h = location.hash || '';   // the hash before the dialog (a tab with its sort) comes back on close
+      dlgPrevHash = /^#display=/.test(h) || !h ? '#displays' : h;
       var s = secWant; secWant = null;
       if (!s) { try { s = localStorage.getItem('ttywall.displaySection'); } catch (e) { s = null; } }
       history.replaceState(null, '', '#display=' + encodeURIComponent(id) + '&section=' + (SECS.indexOf(s) >= 0 ? s : 'content'));
       secShow(SECS.indexOf(s) >= 0 ? s : 'content');
     }
-    function dlgClosed() { history.replaceState(null, '', '#displays'); }
+    function dlgClosed() { history.replaceState(null, '', dlgPrevHash); }
     $('assign-menu').addEventListener('click', function (ev) {
       var a = ev.target.closest('a[data-sec]'); if (!a) return;
       ev.preventDefault(); secShow(a.getAttribute('data-sec'), true);
@@ -2345,6 +2348,7 @@
       if (b && !b.disabled) { secWant = m[2]; b.click(); }
     }
     window.addEventListener('load', function () { setTimeout(hashLink, 0); });
+    window.addEventListener('hashchange', function () { if (!M.isOpen()) hashLink(); });   // a link followed on this page
     var asf = $('assign-form');
     asf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
