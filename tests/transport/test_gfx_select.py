@@ -24,7 +24,7 @@ def _rig(clock, n=12):
     _publish(r, facts(n))
     r.reg.render_pass()
     _scene(r).render(clock())
-    _press(r, clock, "enter")                     # radar control: the keys below act on the radar
+    _press(r, clock, "enter", "tab")              # radar control, focus on the flight list: Up/Down select
     return r
 
 
@@ -87,6 +87,7 @@ def test_selection_is_keyed_by_hex_and_survives_a_re_sort(clock):
 
 def test_pan_keys_shift_arrows_and_the_linux_fallback(clock):
     r = _rig(clock)
+    _press(r, clock, "tab")                       # back to the map
     sc = _scene(r)
     step = sc.range_km / 4
     pos = [0.0, 0.0]
@@ -184,7 +185,7 @@ def test_full_flow_arrive_take_control_select_follow_and_step_back(clock):
     sc.render(clock())
     _press(r, clock, "enter")
     assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == "RADAR CONTROL"
-    _press(r, clock, "down", "down")
+    _press(r, clock, "tab", "down", "down")
     assert r.v.keys.gfx.sel == sc.flight_order()[1][0]
     _press(r, clock, "enter")
     assert r.v.keys.gfx.follow
@@ -289,11 +290,53 @@ def test_selection_and_follow_end_after_two_minutes_without_a_key_and_on_page_ch
 def test_key_bar_with_a_selection(clock):
     r = _rig(clock)
     items = [h[:2] for h in _scene(r)._hints[0]]
-    assert ("^v", "select") in items and ("Enter", "follow") not in items
+    assert ("^v", "select") in items and ("Enter", "follow") not in items   # the rig is in list focus
     _press(r, clock, "down")
     items = [h[:2] for h in _scene(r)._hints[0]]
-    assert items[:3] == [("^v", "select"), ("Enter", "follow"), ("Esc", "clear")]
+    assert items[:4] == [("Tab", "map"), ("^v", "select"), ("Enter", "follow"), ("Esc", "clear")]
     _press(r, clock, "enter")
     assert _scene(r)._hints[1].startswith("FOLLOW ")
     _press(r, clock, "esc", "esc")                # the follow, then the selection
     assert ("Enter", "follow") not in [h[:2] for h in _scene(r)._hints[0]]
+
+
+def test_tab_switches_the_focus_and_the_arrows_follow_it(clock):
+    r = _rig(clock)
+    sc = _scene(r)
+    g = r.v.keys.gfx
+    assert g.focus == "list" and sc.focus == "list"
+    _press(r, clock, "tab")                       # map: all four arrows pan, nothing is selected
+    assert g.focus == "map" and sc.focus == "map"
+    step = sc.range_km / 4
+    _press(r, clock, "up", "up", "left")
+    assert (sc.view_de, sc.view_dn) == pytest.approx((-step, 2 * step)) and g.sel == ""
+    _press(r, clock, "down")
+    assert sc.view_dn == pytest.approx(step)
+    _press(r, clock, "btab")                      # Shift+Tab also switches
+    assert g.focus == "list"
+    _press(r, clock, "down", "down")              # list: Up/Down select and do not pan
+    assert g.sel == _order(r)[1][0] and sc.view_dn == pytest.approx(step)
+    _press(r, clock, "pgdn")
+    assert g.sel == _order(r)[-1][0] or _order(r).index((g.sel, g.sel_cs)) > 1
+    _press(r, clock, "pgup", "pgup", "pgup")
+    assert g.sel == _order(r)[0][0]
+    assert (sc.view_de, sc.view_dn) == pytest.approx((-step, step))   # PgUp/PgDn do not pan in list focus
+
+
+def test_control_starts_on_the_map_and_esc_leaves_it(clock):
+    r = _rig(clock)
+    _press(r, clock, "esc", "esc")                # selection (none) then control: the focus is gone
+    g = r.v.keys.gfx
+    assert not g.control and _scene(r).focus == ""
+    _press(r, clock, "enter")
+    assert g.control and g.focus == "map" and _scene(r).focus == "map"
+
+
+def test_hints_name_the_keys_of_each_focus():
+    from ttywall.core import keyboard as K
+    m = K.hints_for(K.PAGE, "navigate", graphics=True, control=True, focus="map")
+    assert [h[1] for h in m][:4] == ["list", "pan", "zoom", "centre"]
+    ls = K.hints_for(K.PAGE, "navigate", graphics=True, control=True, focus="list", flight=True)
+    assert [(h[0], h[1]) for h in ls][:3] == [("Tab", "map"), ("^v", "select"), ("Enter", "follow")]
+    assert K.resolve("up", K.PAGE, graphics=True, control=True) == "pan_up"
+    assert K.resolve("up", K.PAGE, graphics=True, control=True, focus="list") == "gfx_sel_up"

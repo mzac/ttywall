@@ -279,16 +279,16 @@ takes **radar control** (the key bar and the footer show `RADAR CONTROL`; the vi
 saved, and is gone after 2 minutes without a key in control or a view key, and on page change; control ends with it). `+` or `=` zoom in,
 `-` zoom out (steps of 10, 25, 50, 100, 150, 200, 300, 400 km, or 5 to 250 NM with aviation units), `0` recentres on the
 receiver and `s` switches the sweep off and on; these four also work outside control (they clash with nothing). In
-control: Left / Right and Shift+arrows pan by a quarter of the range (on the Linux console Shift+arrows arrive as plain
-arrows, so PgUp / PgDn pan up and down there and every direction is reachable), Up / Down select a flight in the list,
-Enter follows the selected flight (close range, kept centred), and **Esc steps back one level per press**: it clears
+control the focus starts on the map and **Tab** (or Shift+Tab) switches it between the map and the flight list, shown by a thin
+frame round the scope or the list. Map focus: all four arrows pan by a quarter of the range (also Shift+arrows and PgUp / PgDn);
+list focus: Up / Down select a flight, PgUp / PgDn page through the list. Enter follows the selected flight (close range, kept centred), and **Esc steps back one level per press**: it clears
 the follow (the view returns to where it was), then the selection, then leaves radar control; the footer reads
 `RADAR CONTROL`, or `FOLLOW <callsign>` while following (a selection and a follow also end after 2 minutes without a
 key, or when the aircraft disappears, with a short `lost <callsign>` note). `<` and `>` (or `p`, `n`) change page
 everywhere, `?` opens the key list in the picture. A strip at the bottom of the picture (full width, outside the scope)
 shows `Enter radar control  left/right page  +/- zoom  Space pause  ? help` outside control, and in control
-`up/down select  +/- zoom  left/right pan  0 centre  s sweep  Esc back  < > page  Space pause  ? help` (with a flight
-selected it starts `up/down select  Enter follow  Esc clear`)
+`Tab list  arrows pan  +/- zoom  0 centre  Esc back  s sweep  < > page  Space pause  ? help` on the map and
+`Tab map  up/down select  Esc back  +/- zoom ...` in the list (with a flight selected it adds `Enter follow` and `Esc clear`)
 under the same `hints` setting and idle time; with `hints: off` or `mode: off` the scope uses the strip.
 
 The console's keyboard layout decides which character a key sends: ttywall sees `?`, `<` or `+` only where the

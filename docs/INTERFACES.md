@@ -931,8 +931,12 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   so Left/Right and the other page keys act as on every page; `gfx` (`GFX`, in control: `GfxView.control`, set by Enter,
   cleared by Esc after the follow and the selection (one level per press), by `GFX_VIEW_IDLE`, and by page or dashboard change since
   `is_default()` includes it) adds the rest: `+`/`=` `zoom_in`, `-` `zoom_out`, `0`
-  `gfx_centre`, `s` `sweep`, Left/Right/Shift+arrows (`sleft` `sright` `sup` `sdown`) and PgUp/PgDn `pan_*` (so the arrows do not
-  change page in control; digits `1`-`9` still do); Up/Down `gfx_sel_up`/`gfx_sel_down`, Enter `gfx_follow`, Esc `gfx_clear`.
+  `gfx_centre`, `s` `sweep`, all four arrows, Shift+arrows (`sleft` `sright` `sup` `sdown`) and PgUp/PgDn `pan_*` (so the arrows do not
+  change page in control; digits `1`-`9` still do), Tab/Shift+Tab `gfx_focus`, Enter `gfx_follow`, Esc `gfx_clear` (#185). The focus
+  (`GfxView.focus`, "map" at Enter and after leaving control, or "list") picks the table: with `focus="list"` `resolve` uses
+  `GFX_LIST`, where Up/Down are `gfx_sel_up`/`gfx_sel_down`, PgUp/PgDn `gfx_sel_pgup`/`gfx_sel_pgdn` (a page = the rows the
+  list shows, `RadarScene.list_rows`, minus one) and Left/Right/Shift+arrows still pan. `set_view(..., focus)` takes "map" | "list" | "" (no
+  control); the scene draws a thin frame (`_draw_focus`, `hl + 3`) round the scope or the flight panel.
   The names `sleft sright sup sdown` joined the closed set (`SPECIAL`, client `KEY_SEQUENCES`: `ESC [ 1 ; 2 A..D`, rxvt
   `ESC [ a..d`; docs/wire.md 4.2); the Linux console sends plain arrows for Shift+arrows, so there PgUp/PgDn are the
   vertical pan.
@@ -955,9 +959,9 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   and the hints on every pass (all optional scene methods). The help overlay is the one overlay a picture may keep:
   `RadarScene._paste_help` draws `keyboard.gfx_key_help(mode)` as a framed box over the scope.
 - **Key bar on graphics pages**: outside control (`control=False`) `Enter radar control`, `</> page` (drawn as arrows), `+/- zoom`, `Space pause`,
-  `? help`; in control (the footer's hold text is then `RADAR CONTROL`, with `  PAUSED` appended while rotation is paused): `keyboard.hints_for(..., graphics=True, control=True)` = `^v select`, `+/- zoom`, `</> pan`, `0 centre`, `s sweep`,
-  `< > page`, (`m mute` in operate), `Space pause`, `? help`; with a flight selected (`flight=True`) it starts `^v select`,
-  `Enter follow`, `Esc clear` and the footer's third value is `FOLLOW <callsign>` while following; `KeyboardSession.footer(v, now, graphics=True)` gives
+  `? help`; in control (the footer's hold text is then `RADAR CONTROL`, with `  PAUSED` appended while rotation is paused): `keyboard.hints_for(..., graphics=True, control=True, focus=...)` = on the map (`focus="map"`) `Tab list`, `<^v> pan`, `+/- zoom`,
+  `0 centre`, `Esc back`, `s sweep`, `< > page`, (`m mute` in operate), `Space pause`, `? help`; in the list `Tab map`, `^v select`, then the same;
+  with a flight selected (`flight=True`) `Enter follow` is added and `Esc` reads `clear`, and the footer's third value is `FOLLOW <callsign>` while following; `KeyboardSession.footer(v, now, graphics=True)` gives
   `(hints, message, hold)` by the same `hints` setting and idle rule as the text footer. The scene option `keybar`
   (set by `graphics_spec` when the display has a keyboard and `hints` is not `off`) reserves a strip of `bar_h` pixels at
   the bottom (`plan_layout(w, h, bar_h)`: scope and panel are planned above it, so the scope does not resize with the

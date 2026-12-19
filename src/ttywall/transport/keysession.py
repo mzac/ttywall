@@ -85,6 +85,7 @@ class GfxView:
     sel: str = ""  # the selected flight's hex (survives a re-sorted list)
     sel_cs: str = ""  # its callsign as last seen, for the "lost" note
     control: bool = False  # radar control (Enter): the arrows select and pan; off, they change the page
+    focus: str = "map"  # in radar control: "map" (all arrows pan) or "list" (Up/Down select); Tab switches (#185)
     follow: bool = False  # the view's centre is the selected flight (the scene moves it)
     pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
 
@@ -366,7 +367,8 @@ class Keyboard:
         if ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
-            action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner))
+            action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner),
+                               focus=ks.gfx.focus if ctl else "map")
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -603,6 +605,19 @@ class Keyboard:
             self._end_follow(v, g, restore=True)
         g.sel, g.sel_cs = order[i]
 
+    def _do_gfx_sel_pgup(self, v, ks, now, a) -> None:
+        self._sel_move(v, ks, now, -self._list_page(v))
+
+    def _do_gfx_sel_pgdn(self, v, ks, now, a) -> None:
+        self._sel_move(v, ks, now, self._list_page(v))
+
+    @staticmethod
+    def _list_page(v) -> int:
+        """Rows of the flight list on screen (a page step), at least 1."""
+        pump = getattr(v, "gfx_pump", None)
+        n = pump.with_scene(lambda sc: getattr(sc, "list_rows", 0)) if pump is not None else 0
+        return max(1, int(n) - 1) if n else 8
+
     def _do_gfx_sel_up(self, v, ks, now, a) -> None:
         self._sel_move(v, ks, now, -1)
 
@@ -610,7 +625,12 @@ class Keyboard:
         self._sel_move(v, ks, now, 1)
 
     def _do_gfx_control(self, v, ks, now, a) -> None:
-        self._gfx_touch(v, ks, now).control = True
+        g = self._gfx_touch(v, ks, now)
+        g.control, g.focus = True, "map"  # the focus starts on the map
+
+    def _do_gfx_focus(self, v, ks, now, a) -> None:
+        g = self._gfx_touch(v, ks, now)
+        g.focus = "map" if g.focus == "list" else "list"
 
     def _do_gfx_follow(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
@@ -635,7 +655,7 @@ class Keyboard:
         elif g.sel:
             g.sel, g.sel_cs = "", ""
         else:
-            g.control = False
+            g.control, g.focus = False, "map"
 
     def _do_sweep(self, v, ks, now, a) -> None:
         pump = getattr(v, "gfx_pump", None)
@@ -665,7 +685,8 @@ class Keyboard:
             elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
                 self._say(ks, f"lost {g.sel_cs or g.sel}", now)
                 ks.message_until = now + LOST_NOTE_S
-                ks.gfx = g = GfxView(sweep=g.sweep, at=g.at, control=g.control) if g.follow else dataclasses.replace(g, sel="", sel_cs="")
+                ks.gfx = g = (GfxView(sweep=g.sweep, at=g.at, control=g.control, focus=g.focus) if g.follow
+                              else dataclasses.replace(g, sel="", sel_cs=""))
         return g
 
     def _do_chooser(self, v, ks, now, action) -> None:
@@ -1014,7 +1035,7 @@ class Keyboard:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
-                                      control=graphics and ks.gfx.control))
+                                      control=graphics and ks.gfx.control, focus=ks.gfx.focus))
             if ctx == K.PAGE:  # custom keys after the built-ins, before "? help" (#155)
                 hints = tuple(K.with_custom(hints, K.custom_hints(self.bindings(v, ks.cfg))))
         msg = ks.message if now < ks.message_until else ""

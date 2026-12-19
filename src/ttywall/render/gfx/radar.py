@@ -388,6 +388,8 @@ class RadarScene:
         self._steady: tuple[tuple, Image.Image] | None = None
         self.sel = ""                                        # the selected flight's hex (set_view); follow: it is the centre
         self.follow = False
+        self.focus = ""                                      # radar control's focus (set_view): "map" | "list" | ""
+        self.list_rows = 0                                   # rows the flight list shows (a PgUp/PgDn step)
         self._primed = False
         self._list_off = 0                                   # first listed row while a selection scrolls the list
         self._last_t: float | None = None
@@ -426,11 +428,15 @@ class RadarScene:
         self._help = tuple(rows) if rows else None
 
     def set_view(self, range_km: float | None = None, de: float = 0.0, dn: float = 0.0,
-                 sweep: bool | None = None, sel: str = "", follow: bool = False) -> None:
+                 sweep: bool | None = None, sel: str = "", follow: bool = False, focus: str = "") -> None:
         """The attached display's view (docs/INTERFACES.md 16): a range other than the page's, the centre of the
         scope ``de`` / ``dn`` km east / north of the receiver, a sweep choice, the selected flight (its hex) and
         whether the view follows it. While following, the scene moves the centre itself (``de`` / ``dn`` are only the
-        start). Never saved; the static layer, the map and the blips follow."""
+        start). ``focus``: "map" | "list" in radar control (a thin frame shows it), "" outside it. Never saved; the
+        static layer, the map and the blips follow."""
+        focus = focus if focus in ("map", "list") else ""
+        if focus != self.focus:
+            self.focus, self._steady = focus, None
         rk = float(range_km) if range_km else None
         follow = bool(follow and sel)
         if follow and self.follow:
@@ -1327,7 +1333,8 @@ class RadarScene:
                     shown.append((tr, [(tr.t_fix, tr.ac.e, tr.ac.n)]))
         crit, warn = self.alert[:2]
         phase = (int(t) % 2 if self.flash else 1) if (crit or warn) else 0
-        key = (self._static_key, self._gen, self.sel, tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.no_data_since,
+        key = (self._static_key, self._gen, self.sel, self.focus, tuple((tr.key, tr.coasting(t)) for tr, _ in shown),
+               self.no_data_since,
                self.alert, phase, self._hints, int(t) // 60, self._help,
                self._banner[:5], (int(t) % 2 if self._banner and self._banner[3] else 0), self._emg_phase(t, shown))
         if self._steady is not None and self._steady[0] == key:
@@ -1359,6 +1366,7 @@ class RadarScene:
         else:
             hud = self._hud(t)
             out.paste(hud, (self.m, self.m))
+        self._draw_focus(out, scope.size)
         self._paste_help(out)
         self._paste_hints(out)
         self._paste_banner(out, t)
@@ -1368,6 +1376,21 @@ class RadarScene:
             col = (self.emc if crit else AMBER) + (3 if ph else 1)
             ImageDraw.Draw(out).rectangle((0, 0, self.w - 1, self.h - 1), outline=col, width=max(4, self.m // 6))
         return out
+
+    def _draw_focus(self, out: Image.Image, scope_size: tuple[int, int]) -> None:
+        """Radar control's focus (Tab): a thin frame in the look's highlight colour round the scope (map) or round the
+        flight panel (list), so the arrows' job is visible in every look."""
+        if not self.focus:
+            return
+        lay = self.layout
+        if self.focus == "list" and lay.box and lay.show_list:
+            x, y, w, h = lay.box
+        elif self.focus == "map":
+            x, y, (w, h) = self.ox, 0, scope_size
+        else:
+            return
+        wd = max(2, self.w // 640)
+        ImageDraw.Draw(out).rectangle((x, y, x + w - 1, y + h - 1), outline=self.hl + 3, width=wd)
 
     # ---- key bar and help --------------------------------------------------------------------------------------------
     def _hint_strip(self, items: tuple, note: str, message: str) -> tuple[Image.Image, int, int] | None:
@@ -1646,6 +1669,7 @@ class RadarScene:
                 off = min(self._list_off, max(0, len(lst) - npin - rest_cap))
                 off = sel_i if sel_i < off else sel_i - rest_cap + 1 if sel_i >= off + rest_cap else off
             self._list_off = off
+            self.list_rows = cap
             listed = 0
             sel_col = self.sel_acc
             for tr, hits in lst[:npin] + lst[npin + off:]:
@@ -1767,6 +1791,7 @@ class RadarScene:
                 off = min(self._list_off, max(0, len(lst) - npin - rest_cap))
                 off = sel_i if sel_i < off else sel_i - rest_cap + 1 if sel_i >= off + rest_cap else off
             self._list_off = off
+            self.list_rows = cap
             listed = 0
             for tr, hits in lst[:npin] + lst[npin + off:]:
                 if y > foot:
