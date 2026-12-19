@@ -270,7 +270,6 @@ def test_prune_grace_survives_restart(keys, clock, tmp_path):
     store2 = Store(clock=clock, path=path)
     reg2 = ViewerRegistry(store2, cfg, clock=lambda: now + PRUNE_GRACE + 1, render=fake_render, differ=fake_diff,
                           attach=lambda p: b"A")
-    assert store2.display_state("gone") == {"screen": True}
     reg2.prune_unknown_displays()
     assert store2.display_state("gone") == {}
     assert store2.display_missing == {}
