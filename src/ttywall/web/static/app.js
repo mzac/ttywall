@@ -272,11 +272,14 @@
     }
     function rows() { return Array.prototype.slice.call((tbl.tBodies[0] || tbl).querySelectorAll('tr[data-id]')); }
     function val(tr, k) { return k === 'id' ? (tr.dataset.id || '') : (tr.dataset[k] || ''); }
-    function cmp(k, x, y) {
-      if (CMP[k]) return CMP[k](x, y);
-      if (NUM[k]) return Number(x) - Number(y);
-      return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
-    }
+    // one compare function per column, fixed when the helper is attached: a column name from the URL only picks from this map
+    function natural(x, y) { return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }); }
+    function numeric(x, y) { return Number(x) - Number(y); }
+    var own = Object.prototype.hasOwnProperty;
+    var cols = ths.map(function (t) { return t.dataset.sort; }).concat([DEF, 'id']).map(function (c) {
+      return { name: c, f: own.call(CMP, c) && typeof CMP[c] === 'function' ? CMP[c] : own.call(NUM, c) && NUM[c] ? numeric : natural };
+    });
+    function cmp(k, x, y) { var c = cols.filter(function (e) { return e.name === k; })[0]; return (c ? c.f : natural)(x, y); }
     function visible(tr, q) {
       if (o.visible) return o.visible(tr, view, q);
       return !q || ths.some(function (t) { return val(tr, t.dataset.sort).toLowerCase().indexOf(q) >= 0; });
