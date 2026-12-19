@@ -149,7 +149,7 @@ def test_editor_desktop(base):
             _, _, b = centre(pg, 1)
             sx, sy = b["x"] + b["width"] - 3, b["y"] + b["height"] - 3
             before = pg.evaluate(BOXES)[1]
-            pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + cw * 0.9, sy + ch * 0.9, steps=5); pg.mouse.up()
+            pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + cw, sy + ch, steps=5); pg.mouse.up()
             after = pg.evaluate(BOXES)[1]
             assert after[2] == before[2] + 1 and after[3] == before[3] + 1, (before, after)
             # the server renders the preview of what is on the screen

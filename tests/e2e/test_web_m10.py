@@ -326,6 +326,8 @@ def _run(br, base: str, server) -> None:
         vp = pg.context.new_page()
         vp.goto(base + href)
         vp.wait_for_selector("#view-info:has-text('100x30')", timeout=10000)
+        # the info line is set before the first picture arrives: wait for the picture, not for a time
+        vp.wait_for_function("() => document.querySelector('#view-screen').textContent.includes('renamed')", timeout=10000)
         mirror = vp.inner_text("#view-screen")
         assert "renamed" in mirror and "\x1b" not in mirror  # the rule saved above renamed the problem
         shot(vp, "displays-open")
