@@ -348,7 +348,8 @@ The box has a quiet grey border and the box title. A `template` widget (text wit
 and `compact` (two spaces instead of the dot between cells). The text of a cell is the source's **fact `strip`** when it
 publishes one (an optional convention of a plugin: a short string of at most 40 characters, no API change), else the
 state and open problems (`ok`, `4c 8w`: crit, warn, `u` unknown; `1c(ack)` for acknowledged ones; `stale`, `failed`,
-`auth failed`). The colour follows the worst severity: green, amber, red; a stale or failed source is dim. When the cells
+`auth failed`). The colour follows the worst severity: green, amber, red (not bold when every open problem is acknowledged); a stale or
+failed source is dim. When the cells
 do not fit in two lines the rest becomes `+N`. A page holds on a crit when a strip shows a source that has one.
 
 | Rule | |

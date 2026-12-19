@@ -65,6 +65,17 @@ def test_default_text_counts_and_ack():
     assert S.cell(s, "nope") == ("missing", W.C_DIM, True)
 
 
+def test_acknowledged_only_keeps_its_severity_colour():
+    s = mk_store()
+    s.publish("net", Snapshot(items=(Item("wan", "WAN", Severity.WARN, "slow"),)))
+    s.tick()
+    s.ack(next(p.key for p in s.problems() if p.source_id == "net"))
+    assert S.cell(s, "net") == ("1w(ack)", W.C_AMBER, True)
+    for p in [p for p in s.problems() if p.source_id == "icinga"]:
+        s.ack(p.key)
+    assert S.cell(s, "icinga") == ("4c(ack) 8w(ack)", W.C_RED, True)
+
+
 def test_stale_source_is_dim_amber():
     s = mk_store()
     s.clock.advance(600)

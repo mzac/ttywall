@@ -66,13 +66,15 @@ def specs(store: Store, options: Mapping[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def cell(store: Store, sid: str) -> tuple[str, int, bool]:
-    """(text, colour, dim) of one source."""
+def cell(store: Store, sid: str, problems: list[Any] | None = None) -> tuple[str, int, bool]:
+    """(text, colour, dim) of one source; ``problems`` is ``store.problems()`` when the caller has it."""
     if sid not in store.source_ids():
         return "missing", W.C_DIM, True
     view = store.view(sid)
     st = view.status.state
-    probs = [p for p in store.problems() if p.source_id == sid and not p.synthetic]
+    if problems is None:
+        problems = store.problems()
+    probs = [p for p in problems if p.source_id == sid and not p.synthetic]
     unacked = [p for p in probs if not p.acked]
     n_crit = sum(1 for p in unacked if p.severity is Severity.CRIT)
     n_unk = sum(1 for p in unacked if p.severity is Severity.UNKNOWN)
@@ -97,8 +99,9 @@ def cell(store: Store, sid: str) -> tuple[str, int, bool]:
         return text, W.C_RED, False
     if n_warn or n_unk:
         return text, W.C_AMBER, False
-    if len(probs) > len(unacked):
-        return text, W.C_RED, False  # everything open is acknowledged
+    if probs:  # everything open is acknowledged: the colour of the worst one, not bold
+        worst = max(p.severity for p in probs)
+        return text, (W.C_RED if worst is Severity.CRIT else W.C_AMBER), True
     return text, W.C_LIGHTGREEN, False
 
 
@@ -110,7 +113,8 @@ def draw_strip(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> None
     sep = "  " if compact else " \u00b7 "
     if canvas.glyphs.ellipsis != "\u2026" and not compact:
         sep = " | "  # ASCII profile: no middle dot
-    cells = [(label, *cell(store, sid)) for sid, label in specs(store, options)]
+    problems = store.problems()
+    cells = [(label, *cell(store, sid, problems)) for sid, label in specs(store, options)]
     if not cells:
         canvas.text_ellipsis(0, 0, "strip: no sources", canvas.w, W.C_DIM)
         return
