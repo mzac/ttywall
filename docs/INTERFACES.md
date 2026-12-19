@@ -1224,7 +1224,11 @@ widget (step 2, section 17.1).
   and `pixels: auto|off`; the token is `(face, time shown, AM/PM, date, colours)`, so an unchanged second costs nothing;
   `render/gfx/clockface.py` draws it; the widget has an `options_schema`. `PixelEnv.fg/bg/accent` now come from the display's
   theme, slots 15/0/6 through `Theme.remap()` (`_layer_env(v, now, theme)`).
-- Tests: `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
+- **Core `qr` box** is a pixel box (#367): `render/qrwidget.py` `QrPixels` (made by `layout._draw_qr_box` when the page is
+  rendered with `pixels` and the option `pixels` is not `off`/`false`; `view` is None), token `("qr", sha256 of the modules,
+  caption, invert)` (never the payload), `render/gfx/qrpic.py` draws whole-pixel modules as large as the box allows; a
+  notice (`qr: set ...`) is text.
+- Tests: `tests/render/test_qr_pixels.py`, `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
   `tests/client/test_layer.py`, `tests/client/test_layer_e2e.py`, goldens `tests/plugins/golden/*_camera.txt`.
 
 ### 16.y Core `value` widget (issue #158)

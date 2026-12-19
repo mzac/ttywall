@@ -1600,7 +1600,7 @@
     function syncQr() {
       var b = psel >= 0 ? pbox[psel] : null, o = b && b.widget === 'qr' ? optObject(b) : null;
       $('pe-qrscale').hidden = !b || b.widget !== 'qr';
-      if (b && b.widget === 'qr') { $('pe-qr-scale').value = o && o.scale != null && o.scale !== '' ? String(o.scale) : ''; $('pe-qr-scale').disabled = o === null || pageLocked; }
+      if (b && b.widget === 'qr') { $('pe-qr-scale').value = o && o.scale != null && o.scale !== '' ? String(o.scale) : ''; $('pe-qr-scale').disabled = $('pe-qr-pixels').disabled = o === null || pageLocked; $('pe-qr-pixels').value = o && (o.pixels === 'off' || o.pixels === false) ? 'off' : ''; }
       var ok = !!o && (!o.type || o.type === 'wifi') && o.security !== 'nopass';
       $('pe-qr').hidden = !ok; if (!ok) return;
       var has = !!o.password_secret, ext = !!(o.password_file || o.password_env);
@@ -1618,6 +1618,10 @@
     $('pe-qr-scale').addEventListener('change', function () {
       var v = $('pe-qr-scale').value; pushUndo();
       qrOptions(function (oo) { if (v === '') delete oo.scale; else oo.scale = v === 'auto' ? 'auto' : parseInt(v, 10); });
+    });
+    $('pe-qr-pixels').addEventListener('change', function () {
+      var v = $('pe-qr-pixels').value; pushUndo();
+      qrOptions(function (oo) { if (v === '') delete oo.pixels; else oo.pixels = 'off'; });
     });
     $('pe-qr-set').addEventListener('click', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]), v = $('pe-qr-pw').value;

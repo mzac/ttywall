@@ -232,7 +232,8 @@
 <label><input type="checkbox" id="pe-note-bold"> Bold</label>
 <label title="a short text of digits only (a phone number) is drawn in big digits"><input type="checkbox" id="pe-note-big"> Big digits</label></p></div></fieldset>
 <fieldset class="pe-note" id="pe-qrscale" hidden><legend>QR code</legend>
-<p class="actions"><label>Scale <select id="pe-qr-scale" aria-label="qr scale" title="modules per side of one code module; auto = the largest that fits the box"><option value="">default (1)</option><option value="auto">auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label></p></fieldset>
+<p class="actions"><label>Scale <select id="pe-qr-scale" aria-label="qr scale" title="text displays: each module is drawn N x N (half-block) cells; auto = the largest that fits the box"><option value="">default (1)</option><option value="auto">auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+<label>Graphics displays <select id="pe-qr-pixels" aria-label="qr pixels" title="auto: drawn in pixels, as large as the box allows, on graphics displays that support it; off: always text"><option value="">pixels (auto)</option><option value="off">text (off)</option></select></label></p></fieldset>
 <fieldset class="pe-note" id="pe-qr" hidden><legend>Wi-Fi password</legend>
 <p class="actions"><label>Password <input id="pe-qr-pw" type="password" size="24" maxlength="200" autocomplete="new-password" aria-label="Wi-Fi password (write-only)"></label>
 <button type="button" id="pe-qr-set">Store password</button> <button type="button" id="pe-qr-clear">Remove password</button>
