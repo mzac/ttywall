@@ -111,6 +111,9 @@ class HttpJsonPlugin(Plugin):
     api = 1
     name = "http_json"
     title = "HTTP JSON"
+    category = "generic"
+    summary = "Any JSON HTTP endpoint turned into items and facts."
+    keywords = ('rest', 'api', 'json', 'custom')
     default_interval = 60.0
     secrets = {"token": "Token for bearer authentication, or the value of the custom header (optional)",
                "password": "Password for basic authentication, when a username is set (optional)"}

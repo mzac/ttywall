@@ -23,6 +23,9 @@ class PiholePlugin(Plugin):
     api = 1
     name = "pihole"
     title = "Pi-hole"
+    category = "dns"
+    summary = "Pi-hole status, queries and blocked share."
+    keywords = ('dns', 'ad blocker', 'filter')
     default_interval = 30.0
     secrets = {"password": "Application password (v6) or API key (v5) of Pi-hole; empty when Pi-hole has none"}
     config_schema = {

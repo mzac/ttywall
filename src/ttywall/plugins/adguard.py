@@ -19,6 +19,9 @@ class AdGuardPlugin(Plugin):
     api = 1
     name = "adguard"
     title = "AdGuard Home"
+    category = "dns"
+    summary = "AdGuard Home protection, queries and blocked share."
+    keywords = ('dns', 'ad blocker', 'filter')
     default_interval = 30.0
     secrets = {"password": "Password of the AdGuard Home user (AdGuard has no read-only role: use a dedicated user)"}
     config_schema = {

@@ -6,8 +6,8 @@
 <p class="error" id="form-error" role="alert"></p>
 <section id="add-source">
 <h2>Add a source</h2>
-<p class="actions"><label>Type <select id="new-type"><option value="">choose a type</option>{% for t in types|sort(attribute="title") %}<option value="{{ t.type }}">{{ t.title }} ({{ t.type }})</option>{% endfor %}</select></label>
-<button type="button" id="new-source"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Add</button></p>
+<p class="actions"><button type="button" id="new-source" aria-haspopup="dialog"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Add a source...</button>
+<span class="note">{{ types|length }} source types: search by name, kind or what you want to watch</span></p>
 </section>
 <section>
 <h2>Configured sources</h2>
@@ -36,6 +36,7 @@
 <h2 id="source-form-title">Source</h2>
 <form id="source-form" autocomplete="off" novalidate></form>
 </section>
+<script type="application/json" id="plugin-refused">{{ refused|tojson }}</script>
 <script type="application/json" id="plugin-types">{{ types|tojson }}</script>
 <template id="tz-template"><select>{% for region, zones in timezone_groups %}<optgroup label="{{ region }}">{% for z in zones %}<option value="{{ z }}">{{ z }}</option>{% endfor %}</optgroup>{% endfor %}</select></template>
 {% endblock %}

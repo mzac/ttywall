@@ -219,6 +219,9 @@ class ItemsWidget:
 class SelfTestPlugin(Plugin):
     api = 1
     name = "selftest"
+    category = "builtin"
+    summary = "Synthetic items to try ttywall out."
+    keywords = ('demo', 'test', 'fake')
     default_interval = 5.0
     config_schema = {
         "type": "object",

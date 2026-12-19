@@ -49,6 +49,9 @@ class KumaPlugin(Plugin):
     api = 1
     name = "kuma"
     title = "Uptime Kuma"
+    category = "monitoring"
+    summary = "Monitors from an Uptime Kuma status page."
+    keywords = ('uptime', 'status page')
     default_interval = 30.0
     secrets = {"api_key": "Uptime Kuma API key (Settings, API Keys); it can only read /metrics. Leave unset when "
                           "metrics authentication is disabled"}

@@ -21,6 +21,9 @@ class HealthchecksPlugin(Plugin):
     api = 1
     name = "healthchecks"
     title = "Healthchecks"
+    category = "monitoring"
+    summary = "Cron and job check-ins from Healthchecks."
+    keywords = ('cron', 'heartbeat', 'dead man')
     default_interval = 60.0
     secrets = {"api_key": "Read-only API key (project Settings, API Access, read-only key)"}
     config_schema = {

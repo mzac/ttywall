@@ -45,6 +45,9 @@ class GlancesPlugin(Plugin):
     api = 1
     name = "glances"
     title = "Glances"
+    category = "servers"
+    summary = "CPU, memory, disk and load of a host running Glances."
+    keywords = ('cpu', 'memory', 'load', 'host metrics')
     default_interval = 30.0
     secrets = {"password": "Password for the Glances web server (only when it was started with --password)"}
     config_schema = {

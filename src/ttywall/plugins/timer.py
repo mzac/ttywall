@@ -297,6 +297,9 @@ class TimerPlugin(Plugin):
     api = 1
     name = "timer"
     title = "Timers and countdowns"
+    category = "builtin"
+    summary = "Countdowns, timers and stopwatches."
+    keywords = ('countdown', 'stopwatch', 'alarm')
     default_interval = 10.0
     config_schema = {
         "type": "object", "additionalProperties": False,

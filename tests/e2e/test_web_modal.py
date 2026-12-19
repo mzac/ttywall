@@ -14,7 +14,7 @@ import urllib.request
 
 import pytest
 
-from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port
+from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, add_source, free_port
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
@@ -77,8 +77,7 @@ def test_modal_behaviour(base, size):
             ctx, pg = login(br, base, size)
             phone = size["width"] < 640
             pg.goto(base + "sources")
-            pg.select_option("#new-type", "homeassistant")
-            pg.click("#new-source")
+            add_source(pg, "homeassistant")
             pg.wait_for_selector(".modal [id=src-id]")
             m = pg.locator(".modal")
             assert m.get_attribute("role") == "dialog" and m.get_attribute("aria-modal") == "true"
@@ -107,7 +106,7 @@ def test_modal_behaviour(base, size):
             assert pg.evaluate("document.activeElement.id") == "new-source"
             assert pg.evaluate("document.querySelector('main').inert") is False
             # changed form: Esc asks; "Keep editing" keeps the typed text; "Discard changes" closes
-            pg.click("#new-source")
+            add_source(pg, "homeassistant")
             pg.fill("#src-id", "typed-name")
             pg.keyboard.press("Escape")
             pg.wait_for_selector(".modal:has-text('Discard changes?')")
@@ -121,7 +120,7 @@ def test_modal_behaviour(base, size):
             pg.wait_for_selector(".modal", state="detached")
             assert pg.evaluate("document.activeElement.id") == "new-source"
             # the close button and the page's error line inside the dialog
-            pg.click("#new-source")
+            add_source(pg, "homeassistant")
             pg.click("#source-form button[type=submit]")
             pg.wait_for_selector(".modal #form-error:not(:empty)")
             pg.click(".modal-x")
@@ -129,12 +128,11 @@ def test_modal_behaviour(base, size):
             assert pg.evaluate("document.querySelector('main').contains(document.getElementById('form-error'))")
 
             # a source is added, then deleted through a confirm modal
-            pg.click("#new-source")
+            add_source(pg, "homeassistant")
             pg.fill("#src-id", "clk")
             pg.click(".modal-x")
             pg.click("button:has-text('Discard changes')")
-            pg.select_option("#new-type", "clock")
-            pg.click("#new-source")
+            add_source(pg, "clock")
             pg.fill("#src-id", "clk")
             pg.click("#source-form button[type=submit]")
             pg.wait_for_selector("#sources-admin tbody tr:has-text('clk')")

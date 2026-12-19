@@ -464,13 +464,14 @@ class Scheduler:
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
 `tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
 
-### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 4))
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 5))
 
 ```python
 # The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
 #   API_VERSION, Plugin, Context, Snapshot, Item, Severity, AuthError, SourceView, Canvas, TermProfile, Column,
 #   big_number, big_size, fit_scale (1.1: big block digits, render/bignum.py),
 #   PixelCanvas (1.3: vector drawing flushed to cells, render/raster.py)
+#   CATEGORIES, Plugin.category / summary / keywords (1.5: source picker metadata, section 11.1a)
 #   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
@@ -495,6 +496,15 @@ class Context:
 # Loading: PluginRegistry.register refuses another major -> registry.refused[type] = reason (log + web UI, M7),
 #   registry.get(type) raises KeyError(reason); the source shows "failed", everything else runs.
 ```
+
+### 11.1a Source picker metadata (plugin API 1.5)
+
+`Plugin.category` (a key of `plugin_api.CATEGORIES`; empty or unknown = `generic`), `Plugin.summary` (one line,
+at most 100 characters) and `Plugin.keywords` (tuple of search words). `GET /api/v1/plugin-types` and the Sources
+page carry, per type, `category`, `category_label`, `summary`, `keywords` and `external` (true for a plugin that is
+not built in). Refused types are listed in `refused` (type -> reason). `scripts/plugin-check` fails a missing or
+unknown category and a missing or over-long summary. The picker is `web/static/sourcepicker.js`; "recently used"
+types are kept in the browser (`localStorage`, key `ttywall.recentSources`).
 
 ### 11.2 Settings store (`ttywall.settings`, stdlib sqlite3, no ORM)
 

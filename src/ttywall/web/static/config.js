@@ -464,8 +464,10 @@
       if (reading) reading.then(function () { M.rebase(box); });
     }
     $('new-source').addEventListener('click', function () {
-      var t = $('new-type').value; if (!t) { err(new Error('choose a type first')); return; }
-      clearErr(); open('add', t, null);
+      var counts = {};
+      document.querySelectorAll('#sources-body tr[data-type]').forEach(function (r) { counts[r.dataset.type] = (counts[r.dataset.type] || 0) + 1; });
+      clearErr();
+      window.TTYSourcePicker.open({ types: types, refused: json('plugin-refused') || {}, counts: counts, onPick: function (t) { open('add', t, null); } });
     });
     form.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();

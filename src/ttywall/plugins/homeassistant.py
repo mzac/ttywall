@@ -264,6 +264,9 @@ class HomeAssistantPlugin(Plugin):
     api = 1
     name = "homeassistant"
     title = "Home Assistant"
+    category = "home"
+    summary = "Entities and problems from Home Assistant."
+    keywords = ('hass', 'sensors', 'smart home', 'automation')
     default_interval = 30.0
     REG_DEBOUNCE = 2.0  # seconds: a burst of registry edits is read once
     secrets = {"token": "Long-lived access token of a dedicated user"}

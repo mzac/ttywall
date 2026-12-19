@@ -69,6 +69,9 @@ class IcingaPlugin(Plugin):
     api = 1
     name = "icinga"
     title = "Icinga 2"
+    category = "monitoring"
+    summary = "Host and service problems from Icinga 2."
+    keywords = ('nagios', 'hosts', 'services')
     default_interval = 30.0
     secrets = {"password": "Password of the Icinga ApiUser (read-only permissions, see the docs page)"}
     config_schema = {

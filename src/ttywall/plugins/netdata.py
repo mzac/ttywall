@@ -31,6 +31,9 @@ class NetdataPlugin(Plugin):
     api = 1
     name = "netdata"
     title = "Netdata"
+    category = "servers"
+    summary = "Alarms and key metrics from Netdata."
+    keywords = ('metrics', 'alarms', 'host')
     default_interval = 30.0
     secrets = {"token": "Bearer token, only when a proxy or Netdata requires one (leave empty on a plain LAN agent)"}
     config_schema = {

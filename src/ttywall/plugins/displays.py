@@ -34,6 +34,9 @@ class DisplaysPlugin(Plugin):
     api = 1
     name = "displays"
     title = "Display health"
+    category = "builtin"
+    summary = "Health of ttywall's own displays."
+    keywords = ('screens', 'client', 'connected')
     default_interval = 15.0
     config_schema = {
         "type": "object",

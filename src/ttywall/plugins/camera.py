@@ -68,6 +68,9 @@ class CameraPlugin(Plugin):
     api = 1
     name = "camera"
     title = "Camera (snapshot URL or RTSP)"
+    category = "media"
+    summary = "Camera pictures from a snapshot URL or an RTSP stream."
+    keywords = ('cctv', 'rtsp', 'snapshot', 'video')
     default_interval = 60.0
     secrets = {"password": "Camera password (used for {password} and for basic/digest authentication)",
                "token": "Bearer token (auth: bearer; also {token} in a URL)"}

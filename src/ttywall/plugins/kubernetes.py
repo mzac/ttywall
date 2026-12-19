@@ -544,6 +544,9 @@ class KubernetesPlugin(Plugin):
     api = 1
     name = "kubernetes"
     title = "Kubernetes"
+    category = "containers"
+    summary = "Nodes, pods and workloads of a Kubernetes cluster."
+    keywords = ('k8s', 'pods', 'nodes', 'cluster')
     default_interval = 30.0
     secrets = {"token": "Bearer token (only with api_server; in a cluster the ServiceAccount token is used)",
                "kubeconfig_data": "Pasted kubeconfig (YAML; replaces the in-cluster default)"}

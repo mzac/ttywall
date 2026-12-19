@@ -158,6 +158,9 @@ class DnsPlugin(Plugin):
     api = 1
     name = "dns"
     title = "DNS resolvers"
+    category = "dns"
+    summary = "Resolve names against chosen DNS servers and check answers."
+    keywords = ('resolver', 'lookup', 'dig')
     default_interval = 60.0
     secrets: Mapping[str, str] = {}
     config_schema = {

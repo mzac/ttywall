@@ -39,6 +39,9 @@ class SpeedtestPlugin(Plugin):
     api = 1
     name = "speedtest"
     title = "Speedtest Tracker"
+    category = "network"
+    summary = "Download, upload and latency from Speedtest Tracker."
+    keywords = ('internet', 'bandwidth', 'isp')
     default_interval = 600.0
     secrets = {"token": "API token of Speedtest Tracker (Settings > API tokens) with only the 'results:read' ability"}
     config_schema = {

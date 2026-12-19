@@ -38,6 +38,9 @@ class TailscalePlugin(Plugin):
     api = 1
     name = "tailscale"
     title = "Tailscale"
+    category = "network"
+    summary = "Devices and keys of a tailnet."
+    keywords = ('vpn', 'tailnet', 'mesh')
     default_interval = 60.0
     secrets = {"client_secret": "Secret of an OAuth client with the read-only scope devices:core:read"}
     config_schema = {

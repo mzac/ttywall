@@ -811,11 +811,17 @@ async def test_mqtt_status_shows_the_state_and_last_error(wenv):
     assert (await (await e.client.get("/api/v1/settings/mqtt/status")).json())["state"] == "not configured"
 
 
-async def test_add_source_type_list_is_sorted_by_the_title_shown(env):
-    """The Type dropdown shows titles ("Uptime Kuma (kuma)", "UPS (NUT) (nut)"): sorted by them, case ignored."""
-    import re
+async def test_source_types_carry_picker_metadata(env):
+    """The picker's data (#93): every type has a known category, a one-line summary and keywords; the page embeds them."""
+    from ttywall.plugin_api import CATEGORIES
+    d = await (await env.client.get("/api/v1/plugin-types")).json()
+    types = d["types"] if isinstance(d, dict) else d
+    assert len(types) > 20
+    for t in types:
+        assert t["category"] in CATEGORIES and t["category_label"] == CATEGORIES[t["category"]], t["type"]
+        assert t["summary"] and len(t["summary"]) <= 100, t["type"]
+        assert isinstance(t["keywords"], list) and t["external"] is False
+    by = {t["type"]: t for t in types}
+    assert by["nut"]["category"] == "servers" and "ups" in by["nut"]["keywords"]
     page = await (await env.client.get("/sources")).text()
-    sel = page[page.index('id="new-type"'):]
-    sel = sel[:sel.index("</select>")]
-    titles = [re.sub(r"\s*\([^()]*\)$", "", t) for t in re.findall(r'<option value="[^"]+">([^<]+)</option>', sel)]
-    assert len(titles) > 5 and titles == sorted(titles, key=str.lower)
+    assert 'id="plugin-types"' in page and 'id="plugin-refused"' in page and 'id="new-type"' not in page

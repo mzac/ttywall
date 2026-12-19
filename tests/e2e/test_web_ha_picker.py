@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from tests.e2e.test_web_m10 import CHROMIUM, NEW_PW, server, shot  # noqa: F401 - the server fixture
+from tests.e2e.test_web_m10 import CHROMIUM, NEW_PW, add_source, server, shot  # noqa: F401 - the server fixture
 from tests.plugins.fakes.ha import FakeHA
 
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
@@ -61,7 +61,7 @@ def test_pick_entities_labels_and_weather(server, fake_ha):
             pg = br.new_context(viewport={"width": 1280, "height": 900}).new_page()
             _login(pg, base)
             pg.goto(base + "sources")
-            pg.select_option("#new-type", "homeassistant"); pg.click("#new-source")
+            add_source(pg, "homeassistant")
             pg.wait_for_selector("#f-entities")
             pg.fill("#src-id", "hapick")
             pg.fill("#f-url", url)
