@@ -159,6 +159,14 @@ while they are a problem; nodes always have an item. Item keys: `node/<name>`, `
 
 The source publishes the fact `strip` for the core `strip` widget, such as `8/8` (ready nodes).
 
+## Cluster version
+
+The source publishes the fact `version`, the API server's version from `GET /version` (for example `v1.33.2`; a
+distribution suffix such as `+k3s1` is kept). `/version` is open to every client through the built-in
+`system:public-info-viewer` role, so the ClusterRole needs no extra rule. The fact is missing until the call has
+worked, and a failed call keeps the last value. Source `endoflife` can use it as the running version of the control
+plane: `kubernetes:fact:<instance>.version`.
+
 ## Widgets
 
 | Widget | Shows | Options |
