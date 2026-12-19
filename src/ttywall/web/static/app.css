@@ -215,6 +215,7 @@ tr.box.missing td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .pe-group { margin:0; padding:.3rem .7rem .5rem; border:1px solid var(--line); min-width:0; }
 .pe-group legend { color:var(--cyan); padding:0 .3rem; }
 .pe-group p { margin:.35rem 0; }
+@media (min-width:901px) { .pe-tools { height:15.5rem; } .pe-tools > .pe-group { overflow-y:auto; } }  /* fixed: a form in the selected-box panel (note, QR) scrolls inside it and never takes the room of the preview (#317) */
 #pe-status { height:2.6em; overflow:hidden; }  /* fixed: a message must not resize the preview under a drag */
 .pe-gap { margin-left:.6rem; }
 #pe-remove { margin-left:.6rem; }
