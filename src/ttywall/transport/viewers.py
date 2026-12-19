@@ -196,7 +196,7 @@ class ViewerRegistry:
         self.audit: Callable[[str, str, str | None], None] | None = None  # (actor, action, target)
         self._by_keyboard = False
         self.keyboard = Keyboard(self)
-        self._missing_since: dict[str, float] = {}
+        self._missing_since: dict[str, float] = dict(getattr(self.store, "display_missing", {}))  # kept across restarts
         self._next_prune = 0.0
         self._init_display_metrics()
         self.prune_unknown_displays()
@@ -210,6 +210,8 @@ class ViewerRegistry:
         for d in seen:
             if d not in known and d not in self._viewers:
                 self.forget_metrics(d)
+        # a display settings object that is switched off keeps its runtime state (its metric series still go)
+        known |= set(getattr(self.config, "disabled_displays", ()))
         now = self.clock()
         gone = {d for d in self.store.display_ids() if d not in known and d not in self._viewers}
         for d in list(self._missing_since):
@@ -220,6 +222,7 @@ class ViewerRegistry:
             if now - since >= PRUNE_GRACE:
                 self.store.forget_display(d)
                 self._missing_since.pop(d, None)
+        self.store.set_display_missing(self._missing_since)
 
     def _init_display_metrics(self) -> None:
         """Every configured display gets a ``ttywall_display_connected`` series

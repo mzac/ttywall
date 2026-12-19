@@ -619,6 +619,7 @@ class Config:
     data_dir: str | None = None
     revision: int = 0  # settings store revision this snapshot was built from
     displays_revision: int = 0  # revision of the paired-displays table this snapshot was built from
+    disabled_displays: frozenset[str] = frozenset()  # display settings objects switched off (their runtime state is kept)
     # (kind, owner) -> lookup(config_section, name) for secrets (settings store); None = file/env only
     secret_lookup_factory: Any = None
 

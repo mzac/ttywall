@@ -226,6 +226,7 @@ class Store:
         # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
         self._prov: dict[str, dict[str, dict[str, Any]]] = {}
         self.plugin_state: dict[str, Any] = {}  # source id -> what the instance keeps (plugin API 1.6 ``save_state``)
+        self.display_missing: dict[str, float] = {}  # display id -> when it was first missing from the config (prune grace)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
@@ -830,6 +831,12 @@ class Store:
             self._bump()
             self._dirty_save()
 
+    def set_display_missing(self, missing: dict[str, float]) -> None:
+        """Persist when each display was first seen missing from the config (the prune grace survives a restart)."""
+        if missing != self.display_missing:
+            self.display_missing = dict(missing)
+            self._dirty_save()
+
     def display_ids(self) -> set[str]:
         """Ids that have runtime state or provenance."""
         return set(self._display) | set(self._prov)
@@ -869,6 +876,7 @@ class Store:
             "provenance": self._prov,
             "messages": self.messages.to_doc(),
             "timers": self.timers_state,
+            "display_missing": self.display_missing,
             "plugins": self.plugin_state,
         }
         if self._runtime is not None:
@@ -903,6 +911,10 @@ class Store:
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt")
                 }
             self.messages.load(data.get("messages"))
+            if isinstance(data.get("display_missing"), dict):
+                for k, v in data["display_missing"].items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace
+                        self.display_missing[str(k)] = float(v)
             if isinstance(data.get("timers"), dict):
                 self.timers_state = data["timers"]
             if isinstance(data.get("plugins"), dict):
@@ -918,6 +930,7 @@ class Store:
             self._acks.clear()
             self._muted_until = self._muted_at = None
             self._display.clear()
+            self.display_missing.clear()
             self._prov.clear()
 
 

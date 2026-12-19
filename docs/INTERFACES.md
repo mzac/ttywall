@@ -301,7 +301,9 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   `POST /pair/poll`, `GET /display/ws`; `@public_open` `GET /client/{install.sh,ttywall-tty,SHA256SUMS}`.
 - `DELETE /displays/{id}` closes the session, then drops the display's runtime state and provenance (`Store.forget_display`) and
   every metric series labelled with it (`ViewerRegistry.forget_metrics`, which detaches a viewer still attached). A display that is
-  only missing from a reloaded config keeps its state.
+  only missing from a reloaded config keeps its state for `PRUNE_GRACE` (1 h, `ViewerRegistry.prune_unknown_displays`); the time it
+  was first missing is kept in the runtime state (`display_missing`), so the grace survives a restart. A display settings object that
+  is switched off (`Config.disabled_displays`) keeps its state; its metric series are dropped.
 - TLS: `ensure_certificate(data_dir, cert_file, key_file)` makes an ECDSA P-256 certificate (10 years) in `<data>/tls/` once;
   `TlsMaterial.pin` is `sha256:<hex of DER>`. The listener is `server.https.listen` (default 8443, `""` disables). Displays over plain HTTP are
   refused unless `general.allow_plaintext_displays` or a trusted proxy says `X-Forwarded-Proto: https`.
