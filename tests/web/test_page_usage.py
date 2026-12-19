@@ -54,3 +54,39 @@ async def test_api_pages_used_by(wenv):  # noqa: F811
     assert by["lonely"] == []
     assert {"kind": "schedule", "id": "eve", "detail": "schedule eve"} in by["night"]
     assert by["keyed"] and all(set(x) == {"kind", "id", "detail"} for x in by["keyed"])
+
+
+async def test_bulk_delete_unused_pages(wenv):  # noqa: F811
+    """Issue #299: unused pages go as ONE change; a page in use, missing or managed by the file is kept and says why."""
+    e = wenv
+    seed(e.settings)
+    r = await e.client.post("/api/v1/pages/delete", json={"ids": ["lonely", "lonely"]}, headers=e.hdr())
+    body = await r.json()
+    assert r.status == 200, body
+    assert body["deleted"] == [] and body["skipped"]["lonely"] == "still in the page list of display pi1"
+    e.settings.put_object("pages", "spare1", PAGE, actor="t")
+    rev = e.settings.revision
+    r = await e.client.post("/api/v1/pages/delete", json={"ids": ["spare1", "night", "ghost", "off"]}, headers=e.hdr())
+    body = await r.json()
+    assert body["deleted"] == ["spare1"]
+    assert body["skipped"]["night"] == "used by schedule eve"
+    assert body["skipped"]["ghost"] == "no such page"
+    assert body["skipped"]["off"].startswith("used by dashboard old")
+    assert e.settings.get_object("pages", "spare1") is None and e.settings.get_object("pages", "night") is not None
+    assert e.settings.revision == rev + 1
+    # several at once: one revision, one history row
+    e.settings.put_object("pages", "x1", PAGE, actor="t")
+    e.settings.put_object("pages", "x2", PAGE, actor="t")
+    rev = e.settings.revision
+    r = await e.client.post("/api/v1/pages/delete", json={"ids": ["x1", "x2"]}, headers=e.hdr())
+    assert (await r.json())["deleted"] == ["x1", "x2"] and e.settings.revision == rev + 1
+    assert e.settings.history(1)[0]["summary"].startswith("delete 2 pages")
+    e.settings.revert(rev, actor="t")  # one revert brings both back
+    assert e.settings.get_object("pages", "x1") is not None and e.settings.get_object("pages", "x2") is not None
+    rev = e.settings.revision
+    # nothing deleted: no new revision
+    r = await e.client.post("/api/v1/pages/delete", json={"ids": ["night"]}, headers=e.hdr())
+    assert (await r.json())["deleted"] == [] and e.settings.revision == rev
+    for bad in ({}, {"ids": []}, {"ids": [1]}, {"ids": "x"}):
+        r = await e.client.post("/api/v1/pages/delete", json=bad, headers=e.hdr())
+        assert r.status == 422

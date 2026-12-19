@@ -44,6 +44,7 @@ SUMMARIES: dict[str, str] = {
     "PUT /pages/{id}": "Create or replace a page",
     "POST /pages/{id}/rename": "Rename a page and every reference to it",
     "DELETE /pages/{id}": "Delete a page",
+    "POST /pages/delete": "Delete several unused pages as one change (ids; pages in use or managed by the file are skipped)",
     "POST /pages/preview": "Server-rendered preview of a page document",
     "POST /pages/clock-preview": "Studio clock picture for the page editor",
     "POST /pages/layout": "Layout rules of the page editor",
