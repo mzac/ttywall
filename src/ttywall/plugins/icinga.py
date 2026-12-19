@@ -28,8 +28,10 @@ STREAM_LOST_AFTER = 60.0  # seconds without an event stream before the source is
 STREAM_CONNECT_WAIT = 2.0  # seconds the resync waits for the new subscription (an event between the two is not lost)
 RETRY_START = 1.0  # first back-off of the event stream (seconds), doubling up to 15
 MIN_PUBLISH = 0.25  # at most 4 snapshots a second
-ATTRS = ["name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
-         "last_check_result", "host_name"]
+HOST_ATTRS = ["name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
+              "last_check_result"]
+# host_name exists on services only: asked of a host, Icinga 2 answers one "Invalid field" error row per host
+SERVICE_ATTRS = HOST_ATTRS + ["host_name"]
 
 
 @dataclass
@@ -143,11 +145,16 @@ class IcingaPlugin(Plugin):
         return res
 
     async def _resync(self, ctx: Context) -> None:
-        attrs = [("attrs", a) for a in ATTRS]
         # no spaces in filters: a query string encodes them as "+", which Icinga 2 does not decode, so a filter with
         # spaces silently matches nothing ("No objects found." although services are critical)
-        hosts = await self._get(ctx, "/v1/objects/hosts", attrs + [("filter", "host.state!=0")])
-        services = await self._get(ctx, "/v1/objects/services", attrs + [("filter", "service.state!=0")])
+        hosts = await self._get(ctx, "/v1/objects/hosts",
+                                [("attrs", a) for a in HOST_ATTRS] + [("filter", "host.state!=0")])
+        services = await self._get(ctx, "/v1/objects/services",
+                                   [("attrs", a) for a in SERVICE_ATTRS] + [("filter", "service.state!=0")])
+        for kind, rows in (("host", hosts), ("service", services)):
+            for row in rows:
+                if isinstance(row, Mapping) and "attrs" not in row and "code" in row:  # an error row, not an object
+                    raise ValueError(f"Icinga refused the {kind} query: {_oneline(row.get('status'))[:120]}")
         cib = await self._get(ctx, "/v1/status/CIB")
         try:
             objs: dict[str, Obj] = {}

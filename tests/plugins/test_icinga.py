@@ -393,3 +393,20 @@ async def test_a_404_for_a_wrong_url_is_still_an_error(ic):
     h = Harness(IcingaPlugin(), {"url": ic.url + "/wrong", "username": "ttywall-ro"}, {"password": PASSWORD})
     with pytest.raises(ConnectionError, match="404"):
         await h.plugin.run(h.ctx)
+
+
+async def test_a_host_down_reads_without_service_only_fields(ic):
+    """host_name exists on services only; asked of hosts, Icinga 2 answers an error row per host (the fake does too)."""
+    ic.set_state(CORE, None, 1, output="PING CRITICAL", event=False)
+    async with Run(ic) as r:
+        assert any(i.key.endswith(CORE) or CORE in i.key for i in r.h.last.items)
+    q = [p for m, p in ic.requests if p.startswith("/v1/objects/hosts?")]
+    assert q and all("host_name" not in p for p in q)
+
+
+async def test_an_error_row_is_reported_with_icingas_reason(ic):
+    ic.raw = json.dumps({"results": [{"code": 400, "name": "x", "status": "Invalid field specified: foo", "type": "Host"}]})
+    h = Harness(IcingaPlugin(), {"url": ic.url, "username": "ttywall-ro"}, {"password": PASSWORD}, interval=0.2)
+    with pytest.raises(ValueError, match="Invalid field specified: foo"):
+        await asyncio.wait_for(h.plugin.run(h.ctx), 5)
+    await h.sessions.close()
