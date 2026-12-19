@@ -60,6 +60,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
     "domains": "ttywall.plugins.domains:DomainsPlugin",
+    "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
@@ -91,6 +92,43 @@ def plugin_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> dict[str, Any
     refs = {f"{n}{s}" for n in names for s in ("_file", "_env")}
     declared = set((cls.config_schema or {}).get("properties") or {})
     return {k: v for k, v in raw.items() if k not in RUNTIME_OPTIONS and (k not in refs or k in declared)}
+
+
+def inherits_server_mqtt(cls: type["Plugin"], raw: Mapping[str, Any]) -> bool:
+    """True for a plugin that sets ``inherits_server_mqtt = True`` (``mqtt_topic``) when the instance names no ``host``:
+    it then connects to the broker ttywall itself uses."""
+    return bool(getattr(cls, "inherits_server_mqtt", False)) and not raw.get("host")
+
+
+def inherit_server_mqtt(cls: type["Plugin"], raw: Mapping[str, Any], lookup: Any,
+                        server: tuple[Mapping[str, Any] | None, Any] | None) -> tuple[Mapping[str, Any], Any]:
+    """``(raw, lookup)`` with the server's broker filled in (host, port, tls, ca_file, user name) for an instance
+    that names none, and a lookup that falls back to the server's MQTT password. The instance's own values win.
+    Unchanged when the plugin does not inherit or the server has no MQTT configured."""
+    if not inherits_server_mqtt(cls, raw) or server is None or not server[0]:
+        return raw, lookup
+    from ttywall.control.mqtt import resolve_credentials
+
+    mqtt, mqtt_lookup = server
+    out = dict(raw)
+    out["host"] = str(mqtt["host"])
+    for k in ("port", "tls"):
+        if k not in out and k in mqtt:
+            out[k] = mqtt[k]
+    if "ca_file" not in out and mqtt.get("ca_file"):
+        out["ca_file"] = mqtt["ca_file"]
+    if "username" not in out and "username_file" not in out and "username_env" not in out:
+        user, _pw = resolve_credentials(mqtt, mqtt_lookup)
+        if user:
+            out["username"] = user
+
+    def merged(config: Mapping[str, Any], name: str) -> str | None:
+        own = lookup(config, name) if lookup is not None else get_secret(config, name)
+        if own is not None or name != "password" or "username" in raw:
+            return own     # an instance with its own user name never gets the server's password
+        return resolve_credentials(mqtt, mqtt_lookup)[1]
+
+    return out, merged
 
 
 _VALIDATORS: dict[int, tuple[Any, Any]] = {}
