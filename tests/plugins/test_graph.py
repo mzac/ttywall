@@ -118,3 +118,31 @@ def test_wan_address_in_the_header():
     env = PixelEnv(timezone="UTC")
     assert w.pixel_state(view(), env, NOW) != w.pixel_state(view(facts={"wan/ip": "203.0.113.8"}), env, NOW)
     assert GraphWidget({"hours": 12}).data(view()).span == "12 h"
+
+
+def test_link_name_in_the_subtitle():
+    assert GraphWidget({"link": "Backup line"}).data(view()).subtitle.startswith("Backup line  203.0.113.7  ·  last 24 h")
+    assert GraphWidget({"link": ""}).data(view()).subtitle.startswith("203.0.113.7  ·  last 24 h")
+    assert GraphWidget({"link": "", "ip": ""}).data(view()).subtitle.startswith("last 24 h")
+    assert GraphWidget({"link": "Fibre\x1b"}).link == "Fibre"
+    env = PixelEnv(timezone="UTC")
+    assert GraphWidget({}).pixel_state(view(), env, NOW) != GraphWidget({"link": "X"}).pixel_state(view(), env, NOW)
+
+
+def _frame(w: int, h: int) -> list[str]:
+    from tests.plugins.harness import LINUX_BLOCKS
+    from ttywall.render.cells import Canvas, Grid
+
+    g = Grid(w, h)
+    GraphWidget({}).render(view(), Canvas(g, 0, 0, w, h, LINUX_BLOCKS.glyphs), LINUX_BLOCKS)
+    return g.text_lines()
+
+
+def test_text_version_has_time_labels_and_loss_ticks():
+    lines = _frame(80, 24)
+    axis = next(ln for ln in lines if "03:00" in ln)
+    assert "00:00" in axis and "21:00" in axis
+    strip = lines[-1]
+    assert "!" in strip and "! = loss" in strip
+    small = _frame(40, 8)                                   # too small for the axis labels: none
+    assert not any(":00" in ln for ln in small)

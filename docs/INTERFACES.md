@@ -1398,7 +1398,7 @@ like any plugin widget). It is a `PixelBox`: `pixel_state` is a token of the ser
 zone, the options and `PixelEnv.colours`, so a quiet page redraws nothing and a minute tick redraws once;
 `render/gfx/graphpic.py` `draw(w, h, GraphData)` is the picture (the owner-approved look, scaled by `min(w/1920, h/1080)`).
 Text displays, the mirror and `/view` use `GraphWidget.render` (cells: big digits from 26 rows and 56 columns, a half-block
-mirrored graph from `PixelCanvas`, a latency line; from 40x8). Theme pixel roles `graph_down`, `graph_up`, `graph_latency`,
+mirrored graph from `PixelCanvas`, a time axis under it from 8 graph rows, a latency line with `!` ticks for loss; from 40x8). Option `link` names the link in the subtitle; the page editor has a form for the options (#330). Theme pixel roles `graph_down`, `graph_up`, `graph_latency`,
 `graph_loss` (`render/themes.py` `PIXEL_ROLE_DEFAULTS`, no console slot; `Theme.pixel_colours()` -> `PixelEnv.colours`).
 `unifi` (classic API, option `wan_history`, default on) publishes `wan.rx`, `wan.rx_max`, `wan.tx`, `wan.tx_max` (bit/s),
 `wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
