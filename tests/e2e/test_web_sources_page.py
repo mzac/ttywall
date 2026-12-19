@@ -85,6 +85,15 @@ def _server(tmp_path_factory, extra):
         proc.kill()
 
 
+def sort_click(pg, key):
+    """Click a column header; on phones the headers are hidden (cards), so the Sort by select does the same."""
+    if pg.is_visible(f"th[data-sort={key}] button"):
+        pg.click(f"th[data-sort={key}] button")
+        return
+    cur = pg.get_attribute(f"th[data-sort={key}]", "aria-sort")
+    pg.select_option("#src-sortsel", f"{key}:{'descending' if cur == 'ascending' else 'ascending'}")
+
+
 def order(pg):
     return pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden])", "e => e.map(x => x.dataset.id)")
 
@@ -102,16 +111,19 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "ascending"
             shot(pg, f"sources-default-{tag}")
             # click reverses, keyboard (Enter on the focused header button) sorts by another column
-            pg.click("th[data-sort=id] button")
+            sort_click(pg, "id")
             assert order(pg)[0] == "zulu" and pg.get_attribute("th[data-sort=id]", "aria-sort") == "descending"
-            pg.focus("th[data-sort=state] button")
-            pg.keyboard.press("Enter")
+            if pg.is_visible("th[data-sort=state] button"):
+                pg.focus("th[data-sort=state] button")
+                pg.keyboard.press("Enter")
+            else:
+                sort_click(pg, "state")
             assert pg.get_attribute("th[data-sort=state]", "aria-sort") == "ascending"
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "none"
             assert order(pg)[0] == "node-clock"  # by meaning: "disabled" before "fresh"
-            pg.click("th[data-sort=state] button")
+            sort_click(pg, "state")
             assert order(pg)[-1] == "node-clock"
-            pg.click("th[data-sort=state] button")
+            sort_click(pg, "state")
             # filter by name, type and state
             pg.fill("#src-filter", "selftest")
             assert order(pg) == ["alpha"]
@@ -151,7 +163,7 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             assert order(pg) == ["node10", "node2", "node-clock"]
             assert pg.get_attribute("th[data-sort=id]", "aria-sort") == "descending"
             pg.fill("#src-filter", "")
-            pg.click("th[data-sort=id] button")
+            sort_click(pg, "id")
             assert order(pg) == ["alpha", "bravo", "Mike", "node-clock", "node2", "node10", "xray", "yank", "zulu"]
             assert pg.evaluate("location.hash") == ""
             assert pg.errors == []
@@ -270,12 +282,40 @@ def test_sources_category_chips(base_cats, size, request):
             pg.click("[data-catchip=all]")
             assert len(order(pg)) == len(NAMES) + 2
             # the Category column sorts (by label, then by name)
-            pg.click("th[data-sort=category] button")
+            sort_click(pg, "category")
             assert pg.get_attribute("th[data-sort=category]", "aria-sort") == "ascending"
             assert order(pg)[:2] == ["alpha", "bravo"] and order(pg)[-2:] == ["ntp-a", "ntp-b"]
-            pg.click("th[data-sort=category] button")
+            sort_click(pg, "category")
             assert order(pg)[:2] == ["ntp-a", "ntp-b"]
             assert pg.errors == []
             ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_sources_cards_on_phone(base, size, request):
+    """#198: a card per source at 640px or narrower (no sideways scrolling, actions reachable), the table above."""
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "sources")
+            phone = pg.viewport_size["width"] <= 640
+            assert pg.evaluate("getComputedStyle(document.querySelector('#sources-body tr[data-id]')).display") == ("grid" if phone else "table-row")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            if phone:
+                assert pg.evaluate("getComputedStyle(document.querySelector('#sources-admin thead')).display") == "none"
+                row = pg.locator("#sources-body tr[data-id=alpha]")
+                for act in ("edit", "test", "disable", "delete"):
+                    b = row.locator(f"button[data-act={act}]")
+                    assert b.is_visible()
+                    assert pg.evaluate("e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth }", b.element_handle())
+                pg.click("[data-chip=disabled]")
+                assert order(pg) == ["node-clock"]
+                pg.fill("#src-filter", "zzz")
+                assert order(pg) == []
+            shot(pg, f"sources-cards-{tag}")
         finally:
             br.close()
