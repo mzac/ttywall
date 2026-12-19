@@ -65,10 +65,20 @@ def test_wanted_follows_the_display_settings():
     from ttywall.config import DisplayConfig, KeyboardConfig
 
     assert cv.wanted(None) == set()
-    assert cv.wanted(DisplayConfig(id="d")) == {"keys"}  # keyboard navigate is the default, text mode
-    assert cv.wanted(DisplayConfig(id="d", keyboard=KeyboardConfig(mode="off"))) == set()
-    assert cv.wanted(DisplayConfig(id="d", mode="graphics")) == {"keys", "gfx"}
-    assert cv.wanted(DisplayConfig(id="d"), "graphics") == {"keys", "gfx"}  # the effective mode wins
+    # keyboard navigate is the default, text mode, console switching allowed (#272)
+    assert cv.wanted(DisplayConfig(id="d")) == {"keys", "vtlock"}
+    assert cv.wanted(DisplayConfig(id="d", lock_vt=True)) == {"keys"}
+    assert cv.wanted(DisplayConfig(id="d", keyboard=KeyboardConfig(mode="off"))) == {"vtlock"}
+    assert cv.wanted(DisplayConfig(id="d", mode="graphics")) == {"keys", "gfx", "vtlock"}
+    assert cv.wanted(DisplayConfig(id="d"), "graphics") == {"keys", "gfx", "vtlock"}  # the effective mode wins
+
+
+def test_a_client_older_than_the_console_lock_setting_is_named():
+    # #272: switching allowed by the server, but an older client (no vtlock) still locks by its own default
+    a = cv.assess({**FULL, "sha256": "e" * 64, "caps": ["blank", "font", "keys"]}, SERVER, {"vtlock"})
+    assert a["missing"] == ["vtlock"] and any("lock_vt = no" in c for c in a["changes"])
+    assert cv.assess({**FULL, "caps": ["blank", "vtlock"]}, SERVER, {"vtlock"})["missing"] == []
+    assert cv.assess({**FULL, "caps": []}, SERVER, {"vtlock"})["missing"] == []  # --view: no console of its own
 
 
 def test_no_client_files_on_the_server_is_unknown():

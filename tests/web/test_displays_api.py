@@ -211,7 +211,7 @@ async def test_hello_tracking_fields_reach_the_api_and_the_page(denv):
     gfx = {"w": 1280, "h": 720, "bpp": 32, "fmt": "xrgb8888", "enc": ["idx8z", "xrgb8888z"], "scale": [1], "fps": 20,
            "cell": [8, 16], "layer": 1}
     ws1 = await _connect(denv, "current", {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"],
-                                          "build": info["build"], "caps": ["blank", "keys", "gfx"], "gfx": gfx})
+                                          "build": info["build"], "caps": ["blank", "keys", "gfx", "vtlock"], "gfx": gfx})
     # a client of another file, an old client without the fields, and a hostile one
     ws2 = await _connect(denv, "stale", {"client": "ttywall-tty/0.1.0", "sha256": "b" * 64, "caps": ["blank", "keys"]})
     ws3 = await _connect(denv, "ancient", {"client": "ttywall-tty/0.0.9", "caps": ["blank"]})
@@ -240,7 +240,7 @@ async def test_features_missing_follows_the_display_mode(denv):
     the client's own reason) once the display is switched to graphics."""
     info = denv.ctx.client_pack.info()
     ws = await _connect(denv, "nofb", {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"],
-                                       "build": info["build"], "caps": ["blank", "keys"], "gfx_error": "no /dev/fb0"})
+                                       "build": info["build"], "caps": ["blank", "keys", "vtlock"], "gfx_error": "no /dev/fb0"})
     try:
         async def status():
             docs = {d["name"]: d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]}

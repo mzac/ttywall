@@ -159,7 +159,7 @@ def test_client_update_metric_and_status(keys, clock):
     reg.remove(a)
     assert 'ttywall_display_client_outdated{display="d1"}' not in reg.metrics.exposition()
     b, _ = viewer("d1")
-    b.client_hello = {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"], "caps": ["blank", "keys"],
+    b.client_hello = {"client": "ttywall-tty/" + info["version"], "sha256": info["sha256"], "caps": ["blank", "keys", "vtlock"],
                       "gfx_error": "no framebuffer"}
     reg.add(b)
     assert reg.client_update("d1")["status"] == "up_to_date"

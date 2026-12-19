@@ -616,7 +616,11 @@ console_keys_status() {
     note "console keys        power, suspend and reboot keys ignored"
   else note "console keys        power, suspend and reboot keys not ignored by ttywall"; fi
   lv=$(kv_get "$CONF" lock_vt)
-  case "$lv" in no|false|0|off) note "console keys        VT switching allowed (lock_vt = $lv)" ;; *) note "console keys        VT switching locked by the client" ;; esac
+  case "$lv" in
+    no|false|0|off) note "console keys        VT switching allowed (lock_vt = $lv in client.conf)" ;;
+    yes|true|1|on) note "console keys        VT switching locked by the client (lock_vt = $lv in client.conf)" ;;
+    *) note "console keys        VT switching allowed unless the server's display setting locks it (lock_vt not set here)" ;;
+  esac
 }
 
 do_status() {

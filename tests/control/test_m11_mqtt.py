@@ -144,3 +144,19 @@ def test_display_mode_entity_text_is_the_default(world):
     assert store.display_prov("desk-1")["mode"]["by"] == "MQTT command"
     m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/mode/state"] == "graphics"
+
+
+def test_lock_vt_switch_per_display(world):
+    """#272: a switch per display; ON refuses console switching; the state is the effective value."""
+    cfg, store, reg = world
+    e = by_uid(cfg)["ttywall_desk-1_lock_vt"]
+    assert e["payload_on"] == "ON" and e["name"] == "Lock console switching"
+    m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/lock_vt/state"] == "OFF"
+    assert parse_command(cfg, "ttywall/display/desk-1/lock_vt/set", "ON") is not None
+    assert parse_command(cfg, "ttywall/display/desk-1/lock_vt/set", "maybe") is None
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message("ttywall/display/desk-1/lock_vt/set", b"ON")
+    assert store.display_state("desk-1")["lock_vt"] is True
+    m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/lock_vt/state"] == "ON"

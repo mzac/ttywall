@@ -220,7 +220,7 @@ def test_console_keys_are_closed_by_default_and_reported(script, tmp_path):
     assert os.readlink(r / "etc/systemd/system/ctrl-alt-del.target") == "/dev/null"
     st = sh(script, r, "--status").stdout
     for line in ("SysRq off", "Ctrl-Alt-Del masked", "burst (7 presses) ignored", "power, suspend and reboot keys ignored",
-                 "VT switching locked"):
+                 "VT switching allowed unless the server"):
         assert line in st
     after = snapshot(r)
     assert "wrote" not in sh(script, r, *COMMON).stdout and snapshot(r) == after  # idempotent

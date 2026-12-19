@@ -145,7 +145,7 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `client` | 1, 2 | Client name and version. |
 | `cols`, `rows` | 1, 2 | tty size. |
 | `term` | 1, 2 | `linux` or an xterm name; selects the terminal profile. |
-| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5), `bell` (v2: ring the console bell, 2.5). The server sends `C {"bell"}` only to a client that lists `bell`. A `--view` client in a terminal window sends none. |
+| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5), `bell` (v2: ring the console bell, 2.5), `vtlock` (v2: lock or unlock console switching, 2.5). The server sends `C {"bell"}` only to a client that lists `bell`. A `--view` client in a terminal window sends none. |
 | `gfx` | 2 | Present with the `gfx` capability: the framebuffer, see section 5.1. A server that finds it unusable drops the capability and shows text. |
 | `gfx_error` | 2 | Without the capability: why this client has none (no `/dev/fb0`, unsupported depth, `graphics = off`); a short printable text for the Displays page. |
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
@@ -170,6 +170,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"rekey": {"api_key": "ttw_..."}}` | 2 | Stores the new key in place of the old one (atomic replace), then sends `S` with `key_id` set to the new key's id. |
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. The server sends it for a staged certificate (`POST /api/v1/tls/next`) to every connected display and again to each display that connects while it is staged. After the switch, the first successful connection that presented an extra pin makes it the pin and drops the rest. |
 | `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
+| `{"vt_lock": true}` | 2 | #272: refuse (`true`) or allow (`false`) switching away from the console (section 4.4), applied at once. Sent at attach and on every change of the display's effective setting, only to a client listing `vtlock` in `caps` (an older client would only log the unknown key). A `lock_vt` in `client.conf` wins; the client then reports `vt_lock_local: true` in `S`. `S` carries `vt_lock` (bool): what is in force. |
 | `{"bell": {"count": 3}}` | 2 | Rings the console bell: writes BEL (`0x07`) to the tty `count` times (an integer 1 to 5, default 1, 0.3 s apart; the Linux console turns BEL into a beep). The client rings at most once per 2 s whatever it is sent and ignores `{"bell": true}`. The server decides when (see below); the client has no timers of its own and nothing to stop: an acknowledge or a mute just stops the server sending. |
 
 **Bell (#135).** Display setting `bell` (`displays.<id>.bell`): `off` (default), `once` (one ring, `count` 3, when a problem
@@ -343,13 +344,16 @@ path, a setting or text: the set above is all there is, and what each name means
 
 ### 4.4 Console keys the kernel acts on (client and installer)
 
-Not part of the stream, but part of what the client does with a keyboard: with `lock_vt = yes` (the default in
-`client.conf`) the client takes its console in `VT_PROCESS` mode and answers every request to switch away with
+Not part of the stream, but part of what the client does with a keyboard: with the lock on (the display setting
+`lock_vt`, off by default, sent as `C {"vt_lock": true|false}`, or `lock_vt = yes` in `client.conf`, which wins over the
+server) the client takes its console in `VT_PROCESS` mode and answers every request to switch away with
 "refused" (`VT_RELDISP` 0), so Alt-F2, Ctrl-Alt-Fn and `chvt` leave the dashboard where it is; with graphics on, the
 same mode serves the picture's own switching rule (the lock refuses before it would go back to text). With every
 heartbeat (`H`) the client restarts console output (`tcflow(TCOON)`), so Scroll Lock cannot freeze the picture. The
 installer closes SysRq, Ctrl-Alt-Del (also the seven-press burst) and the power, suspend and reboot keys
-(`--keep-console-keys` leaves them). `lock_vt = no` gives VT switching back.
+(`--keep-console-keys` leaves them). With the lock off (the default) Ctrl-Alt-F2 gives a login prompt as on any Linux
+console and Ctrl-Alt-F1 returns to the dashboard: this is the way to a terminal at the device when the network is down.
+Turning the lock off while a picture shows keeps the picture's `VT_PROCESS` mode and only stops refusing.
 
 ## 5. Graphics (D26, built)
 

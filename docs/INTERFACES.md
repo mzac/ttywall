@@ -875,7 +875,10 @@ Design: architecture.md sections 9 (M11) and 17.
   CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']` (`light`/`dark`; absent = auto,
   follow `prefers-color-scheme`); the header button cycles auto -> light -> dark -> auto. `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
-  `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
+  `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`. #272: `lock_vt` (setting), `effective.lock_vt`
+  (with an MQTT override) and `console_lock` (`supported`: the client lists `vtlock`; `owned`; `locked`: in force at the last `S`, null
+  when not reported; `local`: client.conf decides); saving `lock_vt` drops the MQTT override, and the web form sends it only when
+  the box was changed. A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
 - **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
@@ -920,7 +923,7 @@ Design: architecture.md sections 9 (M11) and 17.
   additive, the plugin API stays 1); `pagelayout._SIZES` is the fallback. `GET /widgets` lists `min`, `default` (preferred), `max` and `grow`.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
-- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26), `select` bell (off|once|repeat, #135, `Controller.set_bell`, `core.dashboards.effective_bell`); the page select lists the union of all dashboards' pages.
+- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26), `select` bell (off|once|repeat, #135, `Controller.set_bell`, `core.dashboards.effective_bell`), `switch` "Lock console switching" (#272, `Controller.set_vt_lock`, `core.dashboards.effective_vt_lock`; setting `displays.<id>.lock_vt`, default off; `ViewerRegistry.sync_vt_lock` sends `C {"vt_lock"}`); the page select lists the union of all dashboards' pages.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
@@ -1019,7 +1022,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
 - **MQTT**: binary sensor "Keyboard active" per display (`keyboard_active` in the display state topic).
 - **Client** (`client/ttywall-tty`): `KeyParser` (`feed`, `timeout`; table `KEY_SEQUENCES`), `KeyBucket` (20/s),
   `Tty.in_fd/read_input/flow_on`, `Client.set_keys/on_input/on_key/start_keys/setup_vt_lock`, `Vt.refuse`;
-  settings `keys` / `--no-keys`, `lock_vt`.
+  settings `keys` / `--no-keys`, `lock_vt` (unset: the server's `C {"vt_lock"}` decides, default off; #272: `Client.set_server_vt_lock/apply_vt_lock`).
 - **Installer**: `step_console_keys`, `--keep-console-keys`, `console_keys_status` lines in `--status`.
 - **Not built**: the SSH pty viewer with the same parser and a mode per viewer key (it still has its own small key
   handling, `a` acknowledges all).

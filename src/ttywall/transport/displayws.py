@@ -501,7 +501,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -585,8 +585,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):
         del st["glyphs"]
-    if "gfx" in st and not isinstance(st["gfx"], bool):
-        del st["gfx"]
+    for k in ("gfx", "vt_lock", "vt_lock_local"):
+        if k in st and not isinstance(st[k], bool):
+            del st[k]
     if "cell" in st and _clean_cell(st["cell"]) is None:
         del st["cell"]
     if "font_error" in st:

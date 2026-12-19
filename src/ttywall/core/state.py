@@ -749,7 +749,7 @@ class Store:
         self, display_id: str, *, page: str | None = None, screen: bool | None = None,
         dashboard: str | None = None, theme: str | None = None, rotate: bool | None = None,
         flash: bool | None = None, schedules: bool | None = None, mode: str | None = None,
-        bell: str | None = None,
+        bell: str | None = None, lock_vt: bool | None = None,
         by: str | None = None, at: float | None = None,
     ) -> None:
         """Set the desired state of a display (kept across restarts and applied when it attaches). With ``by``
@@ -759,7 +759,7 @@ class Store:
         before = dict(d)
         for name, value in (("page", page), ("screen", screen), ("dashboard", dashboard), ("theme", theme),
                             ("rotate", rotate), ("flash", flash), ("schedules", schedules), ("mode", mode),
-                            ("bell", bell)):
+                            ("bell", bell), ("lock_vt", lock_vt)):
             if value is not None:
                 d[name] = value if isinstance(value, str) else bool(value)
                 if by is not None and name != "schedules":
@@ -875,7 +875,7 @@ class Store:
             for did, d in data.get("displays", {}).items():
                 self._display[str(did)] = {
                     k: v for k, v in d.items()
-                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell")
+                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt")
                 }
             self.messages.load(data.get("messages"))
             if isinstance(data.get("timers"), dict):

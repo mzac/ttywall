@@ -121,6 +121,7 @@ class Viewer:
     keys: Any = None
     marks: list = field(default_factory=list)
     sent_keys: tuple[str, ...] = ()
+    vt_sent: bool | None = None  # the console-switching lock last sent to the client (#272); None: not yet
     label: str = ""
     client: str = ""
     client_hello: dict = field(default_factory=dict)  # the hello as kept (sha256, build, caps, gfx): update tracking (#154)
@@ -254,6 +255,7 @@ class ViewerRegistry:
                 touched.append(v.display_id)
             v.last_grid = None  # page definitions may have changed: full repaint
             self.sync_font(v)
+            self.sync_vt_lock(v)
             self.keyboard.attach(v)  # the keyboard setting may have changed
         self._init_display_metrics()
         self._wake.set()
@@ -323,6 +325,8 @@ class ViewerRegistry:
         v.profile, v.theme_key = themes.apply_profile(v.base_profile, th), th.key
         v.last_grid = None
         v.sent_keys = ()
+        v.vt_sent = None
+        self.sync_vt_lock(v)
         self.keyboard.attach(v)  # C {"keys"} right after the name (and font) of the attach sequence
         if v.send_control:
             # screen state first: a client kept dark across a reconnect must not
@@ -604,6 +608,7 @@ class ViewerRegistry:
         if v is None:
             return False
         self._reselect(v)
+        self.sync_vt_lock(v)
         self._wake.set()
         return True
 
@@ -644,6 +649,17 @@ class ViewerRegistry:
             v.send_control(obj)
         except Exception:
             log.exception("control send to viewer %s failed", v.display_id)
+
+    def sync_vt_lock(self, v: Viewer) -> None:
+        """#272: tell the client whether to refuse console switching, at attach and whenever the effective value
+        changes (setting, MQTT). Sent only to a client with the ``vtlock`` capability (an older one has no lock
+        control and keeps its own ``lock_vt``)."""
+        if not v.send_control or "vtlock" not in v.caps:
+            return
+        want = dash.effective_vt_lock(self.config, self.store.display_state(v.display_id), v.display_id)
+        if want != v.vt_sent:
+            v.vt_sent = want
+            self._safe_control(v, {"vt_lock": want})
 
     def sync_font(self, v: Viewer) -> None:
         """17.4: ask the client for the font configured for this display when it differs from the one in use. A

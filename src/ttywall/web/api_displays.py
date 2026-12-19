@@ -60,11 +60,12 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "fps": 15, "bandwidth": 500.0,
+                        "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "lock_vt": False, "fps": 15, "bandwidth": 500.0,
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
                         "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
-                                                         "rotating": None},
+                                      "lock_vt": False, "rotating": None},
+                        "console_lock": _console_lock_doc(dict(row.hello), dict(row.status), False),
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], **row.public(),
                         "client_status": clientver.assess(dict(row.hello), server_info, clientver.wanted(
@@ -87,7 +88,7 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
     v = ctx.registry.get(did) if ctx.registry is not None else None
     if v is not None:  # live values beat what was stored at the last report
         vs = getattr(v, "status", None) or {}
-        status.update({k: vs[k] for k in ("font", "cols", "rows") if k in vs})
+        status.update({k: vs[k] for k in ("font", "cols", "rows", "vt_lock", "vt_lock_local") if k in vs})
         if getattr(v, "fonts", ()):
             hello["fonts"] = list(v.fonts)[:60]
         hello["caps"] = list(getattr(v, "caps", ())) or hello.get("caps") or []
@@ -102,12 +103,23 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                  if not dash.page_fits(cfg, n, cols, rows)]
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "mode": d.mode, "messages": d.messages, "bell": d.bell, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "mode": d.mode, "messages": d.messages, "bell": d.bell, "lock_vt": d.lock_vt, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
-                          "schedules": dash.schedules_enabled(cfg, state, did), "rotating": bool(getattr(v, "rotating", False))
+                          "schedules": dash.schedules_enabled(cfg, state, did), "lock_vt": dash.effective_vt_lock(cfg, state, did),
+                          "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
-            "fonts": fonts, "too_small_pages": small}
+            "fonts": fonts, "too_small_pages": small, "console_lock": _console_lock_doc(hello, status, v is not None)}
+
+
+def _console_lock_doc(hello: dict, status: dict, connected: bool) -> dict[str, Any]:
+    """#272: what the device reports about console switching. ``supported``: the client takes the setting (``vtlock``
+    capability; an older one keeps its own ``lock_vt``, locked unless its client.conf says no). ``locked``: in force on
+    the device at its last report (None: not reported). ``local``: client.conf sets ``lock_vt`` and wins."""
+    caps = hello.get("caps") or []
+    return {"supported": "vtlock" in caps, "owned": bool(caps),
+            "locked": status["vt_lock"] if isinstance(status.get("vt_lock"), bool) else None,
+            "local": status.get("vt_lock_local") is True, "connected": connected}
 
 
 def _keyboard_doc(kb, hello: dict, v, active: bool) -> dict[str, Any]:
