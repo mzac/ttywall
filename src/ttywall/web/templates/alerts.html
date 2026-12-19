@@ -65,7 +65,7 @@
 <div id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}">
 {% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> Managed by the configuration file (<code>rules:</code>); change it there.</p>{% endif %}
 <h2>Rules</h2>
-<p class="dim">Rules change what the sources report. All matching rules apply, top to bottom (the # column; sorting the table only changes what you see).</p>
+<p class="dim">Rules change what the sources report. All matching rules apply in # order; sorting only changes the view.</p>
 <p><button type="button" id="rule-add">Add a rule</button></p>
 <table id="rule-rows" class="cards"><thead><tr><th data-sort="id">#</th><th data-sort="when">When</th><th data-sort="then">Then</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 </div>
