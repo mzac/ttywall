@@ -1,8 +1,10 @@
 name: CI
-# Tests on every push and pull request: the Python suite, the image build (amd64 only, not pushed), the Helm chart,
-# the plain Kubernetes manifests and the Home Assistant app entry.
+# Tests on pushes to main and on every pull request: the Python suite, the image build (amd64 only, not pushed), the
+# Helm chart, the plain Kubernetes manifests and the Home Assistant app entry. Branch pushes are tested through their
+# pull request only (one run per change instead of two); workflow_dispatch runs any branch by hand.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
