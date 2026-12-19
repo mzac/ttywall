@@ -418,6 +418,9 @@ class Keyboard:
             if b is not None:
                 self._do_custom(v, ks, now, name, b)
                 return
+        if ctx == K.PAGE and name in K.FKEY_DEFAULTS and (fa := K.fkey_action(name, cam=cam)):
+            self._do_fkey(v, ks, now, name, fa)  # a custom key on this F-key was handled above
+            return
         if ctx == K.PAGE and name == self.goto_key(v, ks.cfg):
             action = "goto"
         elif ctx == K.CONFIRM:
@@ -472,6 +475,28 @@ class Keyboard:
         elif b.kind == "identify":
             self.reg.command_by_keyboard(lambda c: c.identify(did))
         self._audit(v, f"key {key}", f"{b.kind} {b.arg}".strip())
+
+    def _do_fkey(self, v, ks, now, key: str, action: str) -> None:
+        """Default F-key actions (#282): F12 identify, F2-F11 pick a camera on a camera page. Not for goto_key."""
+        if key == self.goto_key(v, ks.cfg):
+            action = "goto"
+        if action == "goto":
+            self._do_goto(v, ks, now, action)
+        elif action == "identify":
+            did = v.display_id
+            self.reg.command_by_keyboard(lambda c: c.identify(did))
+            self._audit(v, f"key {key}", "identify")
+        else:
+            n = int(action.rsplit("_", 1)[1])
+            cnt = int(getattr(v, "cam_count", 0) or 0)
+            if n > cnt:
+                self._say(ks, f"no camera {n} here", now)
+                return
+            c = self._cam_touch(v, ks, now)
+            if c.sel == n - 1:
+                c.full = not c.full
+            else:
+                c.sel = n - 1
 
     # -- page
     def _fit_pages(self, v: "Viewer") -> list[str]:

@@ -182,7 +182,7 @@ def test_hints_and_help_list_the_keys(rig):
     r.key("down")
     hints = r.reg.keyboard.footer(r.v, r.clock(), graphics=True)[0]
     text = "  ".join(f"{k} {lab}" for k, lab, *_ in hints)
-    assert text.startswith("^v camera  Enter full screen  Esc back  < > page  Space pause") and text.endswith("? help")
+    assert text.startswith("^v camera  F2-F11 camera n  Enter full screen  Esc back  < > page  Space pause") and text.endswith("? help")
     r.key("enter")
     hints = r.reg.keyboard.footer(r.v, r.clock(), graphics=True)
     assert ("Enter", "shrink", 2) in hints[0] and hints[2] == "FULL SCREEN"
@@ -196,7 +196,7 @@ def test_narrow_picture_drops_the_least_useful_hint_first():
     from ttywall.core import keyboard as K
     hints = K.picture_hints(K.OPERATE)
     ranked = sorted(hints, key=lambda h: -h[2])
-    assert ranked[0][1] == "page" and ranked[0][0] == "1-9"          # dropped first
+    assert ranked[0][0] == "F2-F11" and ranked[1][0] == "1-9"        # dropped first
     assert min(hints, key=lambda h: h[2])[1] == "help"               # help stays
     assert dict((k, r) for k, _l, r in hints)["^v"] < dict((k, r) for k, _l, r in hints)["Esc"]
 
@@ -611,3 +611,29 @@ def test_moving_the_highlight_repaints_the_tile_that_was_skipped_under_it():
     b = CameraScene(640, 400, **kw)
     b.feed(_states(4))
     assert list(moved.getdata()) == list(b.render(NOW).getdata())
+
+
+# ---- default F-keys (#282) ---------------------------------------------------------------------------------------
+
+def test_f_keys_pick_cameras_and_f12_identifies(rig):
+    r = rig()
+    sc = r.scene
+    assert {"f2", "f12"} <= set(r.reg.keyboard._names(r.v, r.reg.keyboard.config_for("d1")))
+    r.key("f3")
+    assert (sc.sel, sc.full) == (1, False)
+    r.key("f3")
+    assert sc.full
+    r.key("f2")
+    assert sc.sel == 0
+    seen = []
+    r.ctl.identify = lambda did, **kw: seen.append(did)
+    r.key("f12")
+    assert seen == ["d1"]
+
+
+def test_a_custom_f_key_wins_over_the_default():
+    from ttywall.core import keyboard as K
+    assert K.fkey_action("f12") == "identify" and K.fkey_action("f2") is None
+    assert K.fkey_action("f2", cam="grid") == "cam_pick_1" and K.fkey_action("f11", cam="sel") == "cam_pick_9"
+    assert K.fkey_action("f2", cam="override") is None
+    assert K.key_error("f12") is None and K.key_error("f2") is None  # still bindable
