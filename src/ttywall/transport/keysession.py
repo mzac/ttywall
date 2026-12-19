@@ -338,6 +338,9 @@ class Keyboard:
         d = self.reg.dashboard_for(v.display_id)
         did = d.id if d else ""
         if ks.page_seen != v.page or ks.dashboard_seen != did:
+            if ks.view_unsaved:  # a view changed just before the page did: write it now, not at the next radar render
+                self.reg.store.flush_radar_views()
+                ks.view_saved, ks.view_unsaved = self.reg.clock(), False
             if ks.page_seen or ks.dashboard_seen:
                 ks.clear_view()
                 ks.gfx = GfxView()

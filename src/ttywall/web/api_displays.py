@@ -87,7 +87,7 @@ def radar_views_doc(ctx, cfg, did: str) -> list[dict[str, Any]]:
     for page in (r if isinstance(r, dict) else {}):
         view = ctx.store.radar_view(did, page)
         g = dash.page_graphics(cfg, page) if page in cfg.pages else None
-        if view is None or g is None:
+        if view is None or g is None or g.get("scene") != "radar":
             continue
         src = g.get("source") or next((p.id for p in cfg.plugins if p.type == "adsb"), None)
         nm = ctx.store.fact(src, "units", "aviation") != "metric" if src else True

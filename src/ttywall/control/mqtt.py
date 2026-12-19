@@ -908,7 +908,7 @@ class MqttBridge:
         elif cmd.name == "identify":
             c.identify(d)  # type: ignore[arg-type]
         elif cmd.name == "reset_radar_view":
-            c.reset_radar_view(d)  # type: ignore[arg-type,attr-defined]
+            c.reset_radar_view(d)  # type: ignore[arg-type]
         elif cmd.name == "dashboard":
             c.set_dashboard(d, v)  # type: ignore[arg-type]
         elif cmd.name == "theme":

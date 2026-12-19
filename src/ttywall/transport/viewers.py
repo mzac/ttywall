@@ -382,6 +382,7 @@ class ViewerRegistry:
             v.gfx_pump = v.gfx_key = None
             self._m_gfx_on.set(0, display=v.display_id)
         self.keyboard.detach(v)
+        self.store.flush_radar_views()  # a radar view changed by a held key less than a second ago (#365)
         if self._viewers.get(v.display_id) is v:
             del self._viewers[v.display_id]
             self._m_viewers.set(len(self._viewers))

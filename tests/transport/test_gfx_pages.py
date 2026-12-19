@@ -624,3 +624,40 @@ def test_a_held_pan_key_writes_the_database_about_once_a_second(clock):
     r.reg.render_pass()
     assert len(writes) - n <= 2 and r.store.radar_view("d1", "radar")[1] > 0
     assert not r.v.keys.view_unsaved
+
+
+def test_a_view_changed_just_before_a_page_change_is_written_at_once(clock):
+    r = _kb_rig(clock)
+    writes = []
+    orig = r.store._dirty_save
+    r.store._dirty_save = lambda: (writes.append(1), orig())[1]
+    _press(r, clock, "enter", "+")
+    r.reg.keyboard.on_key(r.v, "right")          # within the second: memory only
+    assert r.v.keys.view_unsaved
+    n = len(writes)
+    r.go("text")
+    assert len(writes) > n and not r.v.keys.view_unsaved
+
+
+def test_radar_views_doc_text_units_and_skipped_pages(clock):
+    from types import SimpleNamespace
+
+    from ttywall.web.api_displays import radar_views_doc
+
+    config = build_config({
+        "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
+        "pages": {"text": {"boxes": []}, "radar": {"boxes": [], "graphics": RADAR},
+                  "cams": {"boxes": [], "graphics": {"scene": "clock"}}},
+        "displays": {"d1": {"pages": ["text", "radar"]}},
+    })
+    st = Store(clock=clock)
+    st.register_source("sky", 2.0)
+    st.publish("sky", Snapshot(items=[], facts={"units": "metric"}))
+    st.set_radar_view("d1", "radar", (50.0, 10.0, 10.0, False))
+    st.set_radar_view("d1", "gone", (50.0, 0.0, 0.0, None))
+    st.set_radar_view("d1", "cams", (50.0, 0.0, 0.0, None))
+    ctx = SimpleNamespace(store=st)
+    assert radar_views_doc(ctx, config, "d1") == [{"page": "radar", "range": "50 km", "offset": "14 km NE", "sweep": "off"}]
+    st.publish("sky", Snapshot(items=[], facts={"units": "aviation"}))
+    st.set_radar_view("d1", "radar", (None, 0.2, 0.0, None))
+    assert radar_views_doc(ctx, config, "d1") == [{"page": "radar", "range": None, "offset": None, "sweep": None}]
