@@ -532,6 +532,8 @@ async def test_camera_first_picture_does_not_wait_for_the_name_lookup(ha):
     gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
     try:
         assert await asyncio.wait_for(gen.__anext__(), 10)
+        await gen.aclose()  # closed before the state answered: the cancelled lookup must not count as done
+        assert "camera.yaml_cam" not in h.plugin._camera_looked
     finally:
         release.set()
         await gen.aclose()

@@ -518,6 +518,9 @@ class HomeAssistantPlugin(Plugin):
                     if r.status != 200:
                         return
                     body = json.loads(await read_limited(r, STATE_BODY_LIMIT))
+            except asyncio.CancelledError:  # the generator closed first: let the next one look again
+                self._camera_looked.discard(camera)
+                raise
             except Exception:  # noqa: BLE001 - a caption is optional: never fail the picture for it
                 self._camera_looked.discard(camera)
                 return
