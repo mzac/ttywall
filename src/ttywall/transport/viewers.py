@@ -356,6 +356,17 @@ class ViewerRegistry:
                    self.keyboard._m_keys):
             mm.remove_matching(display=display_id)
 
+    def close_viewer(self, display_id: str) -> bool:
+        """End the session of the attached viewer ``display_id`` (the viewer key was deleted): the registry no
+        longer feeds it, so close it instead of leaving a frozen screen. True if one was attached."""
+        v = self._viewers.get(display_id)
+        self.forget_metrics(display_id)
+        if v is None:
+            return False
+        if v.close:
+            v.close()
+        return True
+
     def remove(self, v: Viewer) -> None:
         if v.gfx_pump is not None:
             self._gfx_export(v)

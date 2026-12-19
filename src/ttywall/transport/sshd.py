@@ -68,6 +68,17 @@ def viewer_modes(db: Any) -> dict[str, str]:
     return out
 
 
+def close_removed_viewers(registry: Any, db: Any) -> list[str]:
+    """End the attached SSH sessions whose viewer key is no longer in the database (deleted by another process,
+    e.g. the ``ttywall config`` CLI). Returns the closed viewer ids."""
+    names = set(viewer_keys(db).values())
+    gone = [v.display_id for v in registry.viewers()
+            if v.display_id.startswith(VIEWER_PREFIX) and v.display_id[len(VIEWER_PREFIX):] not in names]
+    for d in gone:
+        registry.close_viewer(d)
+    return gone
+
+
 class _Server(asyncssh.SSHServer):
     def __init__(self, ctx: "_Context") -> None:
         self.ctx = ctx
