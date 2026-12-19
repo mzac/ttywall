@@ -981,16 +981,15 @@ class Keyboard:
             if not todo:  # resolved or acknowledged elsewhere while the question was open
                 self._say(ks, "nothing left to acknowledge", now)
                 return
-            for k in todo:
-                self.reg.command_by_keyboard(lambda c, k=k: c.ack(k))
-            self.reg.store.set_ack_by(todo, self.origin(v))
+            by = self.origin(v)
+            self.reg.command_by_keyboard(lambda c: c.ack_many(todo, by))
             self._audit(v, "ack_group", f"{len(todo)} {ov.what}")
             self._say(ks, f"acknowledged {len(todo)} problems ({ov.what})", now)
             return
         todo = [p.key for p in self.reg.store.problems() if not p.acked]
         n = len(todo)
-        self.reg.command_by_keyboard(lambda c: c.ack_all())
-        self.reg.store.set_ack_by(todo, self.origin(v))
+        by = self.origin(v)
+        self.reg.command_by_keyboard(lambda c: c.ack_many(todo, by))
         self._audit(v, "ack_all", str(n))
         self._say(ks, f"acknowledged {n} problems", now)
 

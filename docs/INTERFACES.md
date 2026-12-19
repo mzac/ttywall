@@ -919,7 +919,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   (provenance 17.5: the latest command wins; `wake_for` ends the screen only if the keyboard's wake is still the latest
   screen command). A page/rotate command from another origin clears the keyboard's hold (`ViewerRegistry._foreign_command`).
   Audit through `ViewerRegistry.audit(actor, action, target)` (set in `app.py`): actor `display <name> keyboard`, actions
-  `ack`, `ack_all`, `mute`, `unmute`, `screen_on`, `screen_off`, `dashboard`. `Store.set_ack_by` / `ack_by` keep who
+  `ack`, `ack_all`, `mute`, `unmute`, `screen_on`, `screen_off`, `dashboard`. `Store.ack_many(keys, by)` acknowledges a group in one pass (one save, one bump; the keyboard and `POST /problems/ack` use it); `Store.set_ack_by` / `ack_by` keep who
   acknowledged (shown in the details overlay). Metric `ttywall_display_keys_total{display,result}`.
 - **Render**: `Canvas.row(y, item_key)` (optional addition to plugin API 1; a no-op when nothing listens), `Canvas.scroll`,
   `BoxMark` and `Grid.marks`, `render_page(..., scroll={box: first_row})`, `HeaderInfo.hints/message/hold` for the footer

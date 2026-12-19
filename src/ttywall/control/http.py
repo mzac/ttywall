@@ -34,6 +34,25 @@ def starting_sources(store: Store) -> list[str]:
     return out
 
 
+def problem_docs(store: Store) -> list[dict[str, Any]]:
+    return [
+        {"key": p.key, "source": p.source_id, "title": p.title, "severity": p.severity.label,
+         "detail": p.detail, "since": p.since, "acked": p.acked, "synthetic": p.synthetic}
+        for p in store.problems()
+    ]
+
+
+def build_problems(store: Store) -> dict[str, Any]:
+    """The /api/v1/problems document: only what it returns is built (no sources, no displays)."""
+    return {
+        "problems": problem_docs(store),
+        "counts": store.counts(),
+        "muted_until": store.muted_until,
+        "flashing_enabled": store.flashing_enabled,
+        "now": store.clock(),
+    }
+
+
 def build_state(config: Config, store: Store, registry: Any) -> dict[str, Any]:
     """The /api/state document. Contains no config values and no secrets."""
     now = store.clock()
@@ -47,11 +66,7 @@ def build_state(config: Config, store: Store, registry: Any) -> dict[str, Any]:
             "age": v.age,
             "items": len(v.items),
         })
-    problems = [
-        {"key": p.key, "source": p.source_id, "title": p.title, "severity": p.severity.label,
-         "detail": p.detail, "since": p.since, "acked": p.acked, "synthetic": p.synthetic}
-        for p in store.problems()
-    ]
+    problems = problem_docs(store)
     displays = []
     for d in config.displays:
         v = registry.get(d) if registry is not None else None
