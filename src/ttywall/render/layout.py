@@ -344,12 +344,18 @@ def _draw_note_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], s
         _draw_notice(inner, ["note: render error"], W.C_RED)
 
 
-def _draw_template_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+def _draw_template_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
                        scroll: Mapping[int, int], now: float) -> None:
-    """The core ``template`` widget (#200, render/templatewidget.py): filled text; a quiet border."""
+    """The core ``template`` widget (#200, render/templatewidget.py): filled text; a quiet border, or with
+    ``border: severity`` (#410) the border of the problems of the sources the text names (stale/failed included)."""
     from ttywall.render import templatewidget as TW
 
-    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    sids = TW.border_sources(store, box.options)
+    if sids:
+        bs = W.border_style(W.box_state([p for p in store.problems() if p.source_id in sids], store), phase)
+        inner = canvas.box(bs.style, box.title or "", "", bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    else:
+        inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
     _mark(marks, canvas, inner, box, index, box.title or "template", "", scroll)
     try:
         TW.draw_template(inner, store, box.options, now)
@@ -454,7 +460,7 @@ def _draw_box(
         return
 
     if box.widget == "template":
-        _draw_template_box(store, canvas, box, index, marks, scroll, now)
+        _draw_template_box(store, canvas, box, phase, index, marks, scroll, now)
         return
 
     if box.widget == "qr":

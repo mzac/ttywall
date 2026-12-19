@@ -180,6 +180,11 @@ def _put(kind: str):
             bad = PL.problems(doc, limit=True)
             if bad:
                 raise ApiError(422, "invalid", "; ".join(bad)[:400], field=_box_field(bad[0]))
+            from ttywall.render.templatewidget import page_syntax_errors
+
+            tbad = page_syntax_errors(doc)
+            if tbad:
+                raise ApiError(422, "invalid", "; ".join(m for _, m in tbad)[:400], field=f"boxes.{tbad[0][0]}.options.text")
             from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file
 
             bad = web_ref_errors({oid: doc}, _known_pages(ctx), _owned(ctx))
@@ -726,7 +731,7 @@ async def template_preview(request: web.Request) -> web.Response:
         raise ApiError(400, "bad_request", 'send {"text": "..."} (at most 2000 characters)')
     res = T.render(text, ctx.store, ctx.store.clock())
     return web.json_response({"text": res.text, "lines": res.text.split("\n"), "errors": res.errors,
-                              "sources": sorted(res.sources)})
+                              "syntax": T.check(text), "sources": sorted(res.sources)})
 
 
 @require("read")

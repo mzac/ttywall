@@ -1711,7 +1711,7 @@
       NOTE_F.forEach(function (f) {
         var n = $(f[0]), v = o ? o[f[1]] : undefined;
         // an explicit default (align left, valign top) shows as the empty choice that stands for it
-        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') ? '' : String(v);
+        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') || (f[1] === 'border' && v === 'quiet') ? '' : String(v);
         n.disabled = o === null || pageLocked;
       });
       $('pe-note').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
@@ -1774,6 +1774,42 @@
     });
     var noteTyping = false;
     $('pe-note-text').addEventListener('blur', function () { noteTyping = false; });
+    // #410: the template widget's options as a form, with the text filled from the live state next to it
+    var TPL_F = [['pe-tpl-text', 'text', 's'], ['pe-tpl-align', 'align', 's'], ['pe-tpl-valign', 'valign', 's'], ['pe-tpl-colour', 'colour', 's'], ['pe-tpl-bold', 'bold', 'b'], ['pe-tpl-border', 'border', 's']];
+    var tplTyping = false, tplTimer = null, tplSeq = 0, TPL_DEFAULT = "{{ count(problems, sev='crit') }} critical, {{ count(problems, sev='warn') }} warning";
+    function tplPreview() {
+      var t = $('pe-tpl-text').value, seq = ++tplSeq, out = $('pe-tpl-out'), ul = $('pe-tpl-errs');
+      if (!t.trim()) { out.textContent = ''; ul.textContent = ''; return; }
+      api('POST', 'pages/template-preview', { text: t }).then(function (d) {
+        if (seq !== tplSeq) return;
+        out.textContent = visible(d.text); ul.textContent = '';
+        ((d.errors || []).length ? d.errors : (d.syntax || [])).slice(0, 6).forEach(function (m) { ul.appendChild(el('li', { text: visible(m) })); });
+      }, function (e) { if (seq === tplSeq) { out.textContent = ''; ul.textContent = ''; ul.appendChild(el('li', { text: visible(e.message) })); } });
+    }
+    function schedTplPreview() { if (tplTimer) clearTimeout(tplTimer); tplTimer = setTimeout(tplPreview, 300); }
+    function syncTpl() {
+      var b = psel >= 0 ? pbox[psel] : null, ok = !!b && b.widget === 'template', o = ok ? optObject(b) : null;
+      $('pe-tpl').hidden = !ok; if (!ok) return;
+      TPL_F.forEach(function (f) {
+        var n = $(f[0]), v = o ? o[f[1]] : undefined;
+        if (f[2] === 'b') n.checked = v === true; else if (document.activeElement !== n || n.value !== String(v === undefined || v === null ? '' : v)) n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') || (f[1] === 'border' && v === 'quiet') ? '' : String(v);
+        n.disabled = o === null || pageLocked;
+      });
+      $('pe-tpl').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
+      schedTplPreview();
+    }
+    TPL_F.forEach(function (f) {
+      $(f[0]).addEventListener(f[2] === 'b' || f[0] !== 'pe-tpl-text' ? 'change' : 'input', function () {
+        if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+        var n = $(f[0]), v = f[2] === 'b' ? (n.checked ? true : null) : n.value;
+        if (f[0] === 'pe-tpl-text') { if (!tplTyping) { pushUndo(); tplTyping = true; } o.text = v; schedTplPreview(); }
+        else { pushUndo(); if (v === null || v === '') delete o[f[1]]; else o[f[1]] = v; }
+        pbox[psel].opt = JSON.stringify(o);
+        var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+        schedulePreview();
+      });
+    });
+    $('pe-tpl-text').addEventListener('blur', function () { tplTyping = false; });
     // #330: the graph widget's options as a form (a text field holds its default until changed; the default is not written)
     var GRAPH_F = [['title', 'title', 's', 'INTERNET'], ['link', 'link', 's', 'WAN'], ['subtitle', 'subtitle', 's', ''], ['hours', 'hours', 'n', 24], ['pixels', 'pixels', 'p', 'auto'],
       ['stats', 'stats', 'b', true], ['strip', 'strip', 'b', true], ['ip', 'ip', 's', 'wan/ip,wan2/ip'],
@@ -2128,7 +2164,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncQr(); syncGraph(); syncStrip(); syncOverlay();
+      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -2159,7 +2195,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); syncGraph(); syncStrip(); } schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -2327,8 +2363,9 @@
     $('pe-widget').addEventListener('change', function () {
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
+      if (pbox[psel].widget === 'template' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = JSON.stringify({ text: TPL_DEFAULT });
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote(); syncQr(); syncGraph(); syncStrip();
+      renderBoxes(); schedulePreview(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;
@@ -2361,7 +2398,7 @@
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var widget = $('pe-newwidget').value || 'problems';
       api('POST', 'pages/layout', { op: 'add', page: doc, widget: widget }).then(function (d) {
-        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : d.box.widget === 'qr' ? '{"type": "url", "url": "https://example.com/"}' : '' });
+        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : d.box.widget === 'template' ? JSON.stringify({ text: TPL_DEFAULT }) : d.box.widget === 'qr' ? '{"type": "url", "url": "https://example.com/"}' : '' });
         psel = pbox.length - 1; renderBoxes(); schedulePreview();
         say('added ' + boxName(psel) + ' at ' + atText(pbox[psel].at));
         var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();
@@ -2408,6 +2445,7 @@
       var det = $('page-boxes').closest('details'); if (det) det.open = true;
       var ins = row.querySelectorAll('input, select'), k = m[2];
       markEl(k === 'at' ? ins[1] : k === 'widget' ? ins[0] : k === 'title' ? ins[5] : k === 'options' ? ins[6] : ins[0]);
+      if (/\.options\.text$/.test(String(e.field)) && !$('pe-tpl').hidden) markEl($('pe-tpl-text'), e.message);  // #410: the template's text too
     }
     $('page-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();

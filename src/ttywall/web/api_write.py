@@ -1105,13 +1105,14 @@ def _import_layouts_valid(ctx, data: dict[str, Any]) -> None:
     """Pages imported through the web interface follow the page editor's layout rules (issue #15: inside the grid, no
     overlap); pages the bootstrap file manages are skipped by the import and are not checked here."""
     from ttywall.core import pagelayout as PL
+    from ttywall.render.templatewidget import page_syntax_errors
 
     pages = data.get("pages")
     for name, doc in pages.items() if isinstance(pages, dict) else []:
         row = ctx.settings.get_object("pages", str(name))
         if not isinstance(doc, dict) or (row is not None and row.origin == "file"):
             continue
-        bad = PL.problems(doc, limit=True)
+        bad = PL.problems(doc, limit=True) or [m for _, m in page_syntax_errors(doc)]  # #410: placeholders parse
         if bad:
             raise ApiError(422, "invalid", f"pages.{name}: " + "; ".join(bad)[:400])
 

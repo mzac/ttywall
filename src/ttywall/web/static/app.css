@@ -222,6 +222,9 @@ tr.box.missing td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .pe-notegrid .pe-notetext { display:flex; flex-direction:column; }
 .pe-notegrid .pe-notetext textarea { resize:none; }
 .pe-notegrid textarea { width:100%; box-sizing:border-box; }
+.pe-tplprev { min-width:0; }
+.pe-tplout { margin:0; padding:.2rem .4rem; height:4.2em; overflow:auto; white-space:pre-wrap; word-break:break-word; border:1px solid var(--border, #888); font-size:.85rem; box-sizing:border-box; }
+.pe-tplerrs { margin:.1rem 0; padding-left:1.1rem; font-size:.85rem; max-height:4.5em; overflow:auto; }
 .pe-notegrid p.actions { margin:.1rem 0; }
 @media (max-width:900px) { .pe-notegrid { grid-template-columns:1fr; } }
 @media (min-width:901px) { .pe-notegrid .pe-notelabel { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); } }  /* the legend "Note text" names it: one row less in the fixed-height tools */

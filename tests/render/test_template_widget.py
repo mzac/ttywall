@@ -163,3 +163,31 @@ def test_huge_numbers_from_a_source_are_an_inline_error(text):
 def test_a_huge_value_is_cut():
     r = T.render("{{ nut.huge }}", mk_store(huge="x" * 100_000), T0)
     assert len(r.text) <= T.MAX_OUTPUT
+
+
+def test_border_follows_severity_only_when_asked():
+    s = mk_store()
+    s.register_source("calm", 30, widgets={})
+    s.publish("calm", Snapshot(facts={"x": 1}))
+    s.tick()
+
+    def corner(opts):
+        s.pages = {"p": {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "template", "at": [0, 0, 12, 12], "options": opts}]}}
+        g = render_page(s, "p", 40, 8, LINUX_BLOCKS, 0, info(page_name="p", page_count=1, now=s.clock()))
+        return g.fg[g.cols * 3 + 0]  # left border (an edge: corners carry the flash accent)
+
+    quiet = corner({"text": "{{ nut.load }}"})
+    assert quiet == W.C_DIM
+    assert corner({"text": "{{ nut.load }}", "border": "quiet"}) == quiet
+    assert corner({"text": "{{ calm.x }}", "border": "severity"}) == W.C_DIM  # healthy source: calm
+    assert corner({"text": "{{ nut.load }}", "border": "severity"}) == W.C_RED  # a new critical of nut
+    assert corner({"text": "{{ count(problems) }}", "border": "severity"}) == W.C_DIM  # names no source
+    assert corner({"text": "{{ ghost.x }}", "border": "severity"}) == W.C_DIM  # not a configured source
+
+
+def test_page_syntax_errors():
+    doc = {"boxes": [{"widget": "note", "options": {"text": "{{ 1 + }}"}},
+                     {"widget": "template", "options": {"text": "ok {{ 1 }} bad {{ 1 + }}"}}, "junk", {"widget": "template"}]}
+    errs = TW.page_syntax_errors(doc)
+    assert [i for i, _ in errs] == [1] and errs[0][1].startswith("box 2 (template): ")
+    assert TW.page_syntax_errors({"boxes": "x"}) == []
