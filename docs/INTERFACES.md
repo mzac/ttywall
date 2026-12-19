@@ -1090,6 +1090,7 @@ messages never collapse) is drawn as one line, `TITLE  all clear`, and the freed
 (which must lie within its columns), else to the boxes directly above it (the line then sits at the bottom of the area);
 with no such neighbour the line stays where it was. Decided per render from the same state, so the layout is stable
 within a render, and the box expands as soon as something appears. Lists that cut show `+N more` (the shared table).
+The page editor has a "Collapse" field for the selected box (shown for problems and source widgets) that writes the option.
 
 The core `problems` box takes two options in its page definition: `group: auto|off` (default `auto`) and `columns: 1|2`.
 `core/problemgroups.py` collapses problems with the same source, check, severity, ack state and detail (digits in the detail
