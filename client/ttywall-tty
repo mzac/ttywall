@@ -968,15 +968,27 @@ def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str
     }
 
 
-def link_state() -> str:
+def link_state(base: str = "/sys/class/net") -> str:
+    """`eth0 up, ethernet 1000 Mb/s` / `wlan0 up, wifi`; `no link` when no interface is up (carrier
+    detail only where the kernel reports it)."""
     try:
-        for name in sorted(os.listdir("/sys/class/net")):
+        for name in sorted(os.listdir(base)):
             if name == "lo":
                 continue
-            with open(f"/sys/class/net/{name}/operstate") as fh:
+            with open(f"{base}/{name}/operstate") as fh:
                 state = fh.read().strip()
-            if state == "up":
-                return f"{name} up"
+            if state != "up":
+                continue
+            wifi = os.path.isdir(f"{base}/{name}/wireless") or os.path.isdir(f"{base}/{name}/phy80211")
+            detail = ["wifi" if wifi else "ethernet"]
+            if not wifi:
+                try:
+                    speed = int((_read_first(f"{base}/{name}/speed") or "").strip())
+                    if speed > 0:
+                        detail.append(f"{speed} Mb/s")
+                except ValueError:
+                    pass
+            return f"{name} up, " + " ".join(detail)
         return "no link"
     except OSError:
         return ""
@@ -1020,9 +1032,23 @@ def default_gateway(route: str = "/proc/net/route") -> str:
     return ""
 
 
-def gateway_ok(gateway: str, timeout: float = 1.0) -> bool | None:
-    """A TCP connect to the default gateway: connected or refused both prove it answers; a timeout or
-    'no route' does not. None when there is no default route to ask."""
+def neighbour_reachable(gateway: str, arp: str = "/proc/net/arp") -> bool:
+    """Is there a completed neighbour (ARP) entry for the gateway? A gateway that drops port 80 still answers ARP."""
+    text = _read_first(arp) or ""
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        try:
+            if len(f) > 3 and f[0] == gateway and int(f[2], 16) & 2 and f[3] != "00:00:00:00:00:00":
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def gateway_ok(gateway: str, timeout: float = 1.0, arp: str = "/proc/net/arp") -> bool | None:
+    """Does the default gateway answer? A TCP connect to port 80: connected or refused both prove it. On a
+    timeout (a gateway that drops the port) the neighbour table decides: a resolved entry means the gateway
+    answered ARP. None when there is no default route to ask."""
     if not gateway:
         return None
     try:
@@ -1031,7 +1057,7 @@ def gateway_ok(gateway: str, timeout: float = 1.0) -> bool | None:
     except ConnectionRefusedError:
         return True
     except OSError:
-        return False
+        return neighbour_reachable(gateway, arp)
 
 
 def dns_ok(host: str) -> bool | None:

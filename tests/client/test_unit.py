@@ -320,3 +320,33 @@ def test_net_checks_and_disconnected_lines(tt, tmp_path, monkeypatch):
         for m in re.finditer(r"\x1b\[(\d+);(\d+)H([^\x1b]*)", out):
             r, c, txt = int(m.group(1)), int(m.group(2)), m.group(3)
             assert 1 <= r <= rows and c >= 1 and c - 1 + len(txt) <= cols
+
+
+def test_gateway_neighbour_fallback_and_link_detail(tt, tmp_path, monkeypatch):
+    arp = tmp_path / "arp"
+    arp.write_text("IP address  HW type  Flags  HW address  Mask  Device\n"
+                   "192.0.2.1  0x1  0x2  02:00:00:00:00:01  *  eth0\n"
+                   "192.0.2.9  0x1  0x0  00:00:00:00:00:00  *  eth0\n")
+    assert tt.neighbour_reachable("192.0.2.1", str(arp)) is True
+    assert tt.neighbour_reachable("192.0.2.9", str(arp)) is False
+    assert tt.neighbour_reachable("192.0.2.1", str(tmp_path / "none")) is False
+
+    def drop(*a, **k):
+        raise socket.timeout("dropped")
+    monkeypatch.setattr(tt.socket, "create_connection", drop)
+    assert tt.gateway_ok("192.0.2.1", arp=str(arp)) is True
+    assert tt.gateway_ok("192.0.2.9", arp=str(arp)) is False
+
+    net = tmp_path / "net"
+    for name, extra in (("lo", None), ("eth0", "1000"), ("wlan0", None)):
+        (net / name).mkdir(parents=True)
+        (net / name / "operstate").write_text("up\n" if name != "lo" and name != "wlan0" else "down\n")
+        if extra:
+            (net / name / "speed").write_text(extra + "\n")
+    assert tt.link_state(str(net)) == "eth0 up, ethernet 1000 Mb/s"
+    (net / "eth0" / "operstate").write_text("down\n")
+    (net / "wlan0" / "operstate").write_text("up\n")
+    (net / "wlan0" / "wireless").mkdir()
+    assert tt.link_state(str(net)) == "wlan0 up, wifi"
+    (net / "wlan0" / "operstate").write_text("down\n")
+    assert tt.link_state(str(net)) == "no link"
