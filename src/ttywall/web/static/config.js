@@ -1378,6 +1378,17 @@
       for (var i = 0; i < names.length; i++) if (have.indexOf(names[i]) < 0) return names[i];
       return '';
     }
+    // #217: box option collapse (off|auto) lives in the options JSON; it applies to problems and source widgets only
+    function collapseApplies(w) { return !!w && ['value', 'note', 'messages', 'qr'].indexOf(w) < 0; }
+    function optObject(b) { try { var o = b.opt && String(b.opt).trim() ? JSON.parse(b.opt) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; } }
+    function syncCollapse() {
+      var b = psel >= 0 ? pbox[psel] : null, o = b ? optObject(b) : null, sel = $('pe-collapse');
+      var ok = !!b && collapseApplies(b.widget);
+      $('pe-collapse-l').hidden = !ok;
+      sel.value = o && String(o.collapse).toLowerCase() === 'auto' ? 'auto' : 'off';
+      sel.disabled = !ok || o === null || pageLocked;
+      sel.title = ok && o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
+    }
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
@@ -1621,7 +1632,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncOverlay();
+      syncCollapse(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -1652,7 +1663,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) syncCollapse(); schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -1816,6 +1827,14 @@
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
       renderBoxes(); schedulePreview();
+    });
+    $('pe-collapse').addEventListener('change', function () {
+      if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;
+      pushUndo();
+      if ($('pe-collapse').value === 'auto') o.collapse = 'auto'; else delete o.collapse;
+      pbox[psel].opt = Object.keys(o).length ? JSON.stringify(o) : '';
+      var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+      schedulePreview();
     });
     $('pe-title').addEventListener('input', function () {
       if (psel < 0) return; pbox[psel].title = $('pe-title').value;
