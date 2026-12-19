@@ -210,6 +210,8 @@ pod that has been `Pending` longer than `pending_after`, running but not Ready f
 that, `Failed` pods such as `Evicted` (pods of a Job are left to the Job's own
 item), and `restart_threshold` (5) or more container restarts within `restart_window` (3600 s; counted from what
 ttywall has seen since it started, and a restart that finished inside the window always counts as one).
+An item without a start time from Kubernetes takes the time ttywall first saw its severity; those times are kept in
+the runtime state, so a ttywall restart does not restart them.
 `pod_namespaces` / `pod_exclude_namespaces` limit which pods are looked at; a pod inside its grace period (Pending
 or not ready for a short time) is listed by the widget in grey and is not a problem yet; the `summary` and the
 widget's header count only real problems ("3 unhealthy of 120 pods, 2 starting"). A Pending pod that is already

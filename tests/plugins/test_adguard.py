@@ -187,3 +187,35 @@ async def test_widgets_survive_tiny_empty_and_stale_views(ag):
         for w in AdGuardPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_protection_off_clock_survives_a_restart(ag):
+    t = [NOW]
+    h = mk(ag, now=lambda: t[0])
+    ag.status["protection_enabled"] = False
+    try:
+        await h.plugin.poll(h.ctx)
+        saved = h.ctx.load_state()
+    finally:
+        await h.sessions.close()
+    assert saved == {"off_since": NOW}
+    t[0] += 4000  # ttywall restarted an hour later: the new object picks up the saved start
+    h2 = mk(ag, now=lambda: t[0])
+    h2.ctx.save_state(saved)
+    try:
+        assert by_key(await h2.plugin.poll(h2.ctx))["protection"].severity is Severity.CRIT
+        ag.status["protection_enabled"] = True
+        await h2.plugin.poll(h2.ctx)
+        assert h2.ctx.load_state() == {"off_since": None}
+    finally:
+        await h2.sessions.close()
+
+
+async def test_damaged_saved_off_clock_is_ignored(ag):
+    ag.status["protection_enabled"] = False
+    h = mk(ag)
+    h.ctx.save_state({"off_since": "yesterday"})
+    try:
+        assert by_key(await h.plugin.poll(h.ctx))["protection"].severity is Severity.WARN
+    finally:
+        await h.sessions.close()

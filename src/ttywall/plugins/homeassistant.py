@@ -36,7 +36,7 @@ from ttywall.plugin_api import SizeHints
 from ttywall.plugins._camera import CameraWidget
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, KpiTile,
                                      ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp,
-                                     local_dt, notice, shorten_labels, spark)
+                                     local_dt, notice, read_since, shorten_labels, spark, write_since)
 
 PROBLEM_CLASSES = {"problem", "moisture", "smoke", "gas", "safety", "tamper", "carbon_monoxide"}
 BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
@@ -358,6 +358,7 @@ class HomeAssistantPlugin(Plugin):
         self._thresholds: list[Threshold] = []
         self._extra_attrs: tuple[str, ...] = ()
         self._since: dict[str, tuple[Severity, float]] = {}
+        self._since_saved: dict[str, Any] = {}
 
     # -- options --
 
@@ -556,6 +557,7 @@ class HomeAssistantPlugin(Plugin):
 
     async def run(self, ctx: Context) -> None:
         self._reset()
+        self._since = read_since(ctx)  # severity start times of threshold items survive a restart
         self._thresholds = [parse_threshold(t) for t in self._opt(ctx, "thresholds", [])]
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
@@ -664,8 +666,8 @@ class HomeAssistantPlugin(Plugin):
         sel = self._select(ctx)
         if self._sub_id is not None and sel == self._sel:
             return
+        self.state_drop_unselected(sel)  # on the first call: start times saved for entities no longer watched
         if self._sub_id is not None:
-            self.state_drop_unselected(sel)
             try:
                 await conn.call({"type": "unsubscribe_events", "subscription": self._sub_id})
             except HAError:
@@ -930,6 +932,7 @@ class HomeAssistantPlugin(Plugin):
                 since = prev[1] if prev and prev[0] is sev else now
                 self._since[eid] = (sev, since)
             items.append(Item(f"entity/{eid}", name, sev, detail, since, labels=labels))
+        write_since(ctx, self._since, self._since_saved)
         for eid in sorted(aux):
             st = self._states.get(eid)
             if st is not None and _domain(eid) == "update" and st.state == "on":
