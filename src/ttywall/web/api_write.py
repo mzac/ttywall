@@ -810,7 +810,7 @@ async def display_assign(request: web.Request) -> web.Response:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
                                            '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "lock_vt" (true|false) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
-                                           'wake_for, dashboards, keys)')
+                                           'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
         pages = body["pages"]
@@ -877,9 +877,9 @@ async def display_assign(request: web.Request) -> web.Response:
         if kb in (None, "", {}):
             doc.pop("keyboard", None)
         elif not isinstance(kb, dict) or set(kb) - {"mode", "hints", "idle", "hold", "wake", "wake_for", "dashboards",
-                                                           "keys"}:
+                                                           "keys", "goto_key"}:
             raise ApiError(422, "invalid", "keyboard is an object with mode, hints, idle, hold, wake, wake_for, "
-                                           "dashboards, keys", field="keyboard")
+                                           "dashboards, keys, goto_key", field="keyboard")
         else:
             doc["keyboard"] = {k: v for k, v in kb.items() if v not in (None, "")}
             if not doc["keyboard"]:

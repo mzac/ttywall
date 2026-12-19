@@ -192,10 +192,22 @@ class Keyboard:
         """The custom keys of this display now (#155): those of the dashboard in force, the display's own win per key."""
         cfg = cfg or self.config_for(v.display_id)
         d = self.reg.dashboard_for(v.display_id)
-        return {**(d.keys if d else {}), **cfg.keys}
+        out = {**(d.keys if d else {}), **cfg.keys}
+        out.pop(self.goto_key(v, cfg), None)  # the go-to key was chosen last: it is not also a custom key
+        return out
+
+    def goto_key(self, v: "Viewer", cfg: KeyboardConfig | None = None) -> str | None:
+        """The extra key for the go-to list (#273): the display's own, else the dashboard's; ``G`` always works. The
+        display wins per key: a custom key of the display on the dashboard's go-to key keeps that key."""
+        cfg = cfg or self.config_for(v.display_id)
+        if cfg.goto_key:
+            return cfg.goto_key
+        d = self.reg.dashboard_for(v.display_id)
+        g = d.goto_key if d else None
+        return None if g in cfg.keys else g
 
     def _names(self, v: "Viewer", cfg: KeyboardConfig) -> list[str]:
-        return K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=tuple(self.bindings(v, cfg)))
+        return K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=(*self.bindings(v, cfg), *((g,) if (g := self.goto_key(v, cfg)) else ())))
 
     def attach(self, v: "Viewer") -> None:
         """At attach and when the setting changed: (re)create the state and ask the client for the keys."""
@@ -394,7 +406,9 @@ class Keyboard:
             if b is not None:
                 self._do_custom(v, ks, now, name, b)
                 return
-        if ctx == K.CONFIRM:
+        if ctx == K.PAGE and name == self.goto_key(v, ks.cfg):
+            action = "goto"
+        elif ctx == K.CONFIRM:
             action = K.resolve(name, ctx) or "no"
         else:
             action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner),
@@ -1157,14 +1171,15 @@ class Keyboard:
         show = ks.cfg.hints == "always" or (ks.cfg.hints == "auto" and ks.active(now))
         pic = self.picture(v) if graphics else None
         radar = graphics and pic not in ("cameras", "clock")
+        npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
         if show and graphics and pic == "clock":
-            hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode), K.custom_hints(self.bindings(v, ks.cfg))))
+            hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
-            hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now)), K.custom_hints(self.bindings(v, ks.cfg))))
+            hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
-                                      pages=len(self.reg.pages_for(v.display_id)),
+                                      pages=npages, goto_key=gk,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
                                       control=graphics and ks.gfx.control, focus=ks.gfx.focus,
                                       reset=graphics and not ks.gfx.view_default()))
@@ -1194,7 +1209,8 @@ class Keyboard:
             return self.goto_picture(v, ks.overlay)
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
-        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock")
+        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
+                              goto_key=self.goto_key(v, ks.cfg))
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys
@@ -1249,7 +1265,7 @@ class Keyboard:
                                  display=v.label or v.display_id, dashboard=d.id if d else "", page=page_no,
                                  pages=pages, client=v.client, rows_key=K.key_help(
                                      ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
-                                     custom=K.custom_help(self.bindings(v, ks.cfg))))
+                                     custom=K.custom_help(self.bindings(v, ks.cfg)), goto_key=self.goto_key(v, ks.cfg)))
         elif ov.kind == K.PROBLEM:
             cur = self._row(ov.problem_key)
             if isinstance(cur, ProblemGroup):

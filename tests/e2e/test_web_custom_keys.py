@@ -120,6 +120,11 @@ def test_custom_keys_in_the_browser(server, size):
             pg.locator("#dash-pages tbody tr", has_text="second").locator("button:has-text('Remove')").click()
             assert "not one of the pages" in pg.inner_text("#dash-keys tbody tr >> nth=0")
             pg.select_option("#dash-addpage", "second"); pg.click("#dash-addbtn")
+            pg.fill("#dash-goto", "a")  # built in (acknowledge): the server refuses it with the reason
+            pg.click("#dash-form button[type=submit]")
+            pg.wait_for_selector("#form-error:not(:empty)")
+            assert "goto_key" in pg.inner_text("#form-error")
+            pg.fill("#dash-goto", "g")
             shot(pg, f"custom-keys-dashboard-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             pg.click("#dash-form button[type=submit]")
@@ -130,6 +135,7 @@ def test_custom_keys_in_the_browser(server, size):
             pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
             pg.wait_for_selector("#dash-keys tbody tr >> nth=2")
             assert pg.locator("#dash-keys input.key").evaluate_all("els => els.map(e => e.value)") == ["f6", "j", "k"]
+            assert pg.input_value("#dash-goto") == "g"
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             pg.click("#dash-cancel")
 

@@ -22,7 +22,7 @@ import yaml
 
 from ttywall.core import yamlload
 
-from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, parse_dashboard
+from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, _goto_key, parse_dashboard
 from ttywall.core.keyboard import KeyBinding
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
@@ -113,6 +113,8 @@ _DURATION = {
 _KEYS_SCHEMA = {"type": "object", "maxProperties": 64,
                 "additionalProperties": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 200},
                                                    {"type": "object", "maxProperties": 1}]}}
+
+_GOTO_KEY_SCHEMA = {"type": "string", "maxLength": 3}  # #273: checked by core.keyboard.parse_goto_key (with reasons)
 
 _SEVERITY = {"enum": ["ok", "info", "warn", "crit", "unknown"]}
 _SECRET_REF = {"type": "string", "minLength": 1}
@@ -216,6 +218,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "dashboards": {"type": "array", "maxItems": 64,
                                            "items": {"type": "string", "minLength": 1, "maxLength": 200}},
                             "keys": _KEYS_SCHEMA,
+                            "goto_key": _GOTO_KEY_SCHEMA,
                         },
                     },
                 },
@@ -237,6 +240,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "hold_on_problem": {"type": "boolean"},
                     "theme": {"type": "string", "minLength": 1},
                     "keys": _KEYS_SCHEMA,
+                    "goto_key": _GOTO_KEY_SCHEMA,
                 },
             },
         },
@@ -533,6 +537,7 @@ class KeyboardConfig:
     wake_for: float = 0.0  # >0: the screen goes off again this long after the last key; 0 (default) = stays on
     dashboards: tuple[str, ...] = ()  # dashboards the chooser offers besides the display's own
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys of this display (#155), win per key
+    goto_key: str | None = None  # another key for the go-to page list (#273); wins over the dashboard's; G always works
 
 
 # (least, most) seconds of the keyboard's durations (docs/display-device.md "Keyboard"); 0 is "no hold" / "stay on"
@@ -549,6 +554,7 @@ def parse_keyboard(did: str, raw: Mapping[str, Any]) -> KeyboardConfig:
         if not lo <= v <= hi:
             raise ConfigError(f"displays.{did}.keyboard.{name}: {raw[name]!r} is not between {lo:g} s and {hi:g} s")
         durs[name] = v
+    keys = _bindings(f"displays.{did}.keyboard", raw.get("keys"))
     return KeyboardConfig(
         mode=raw.get("mode", d.mode),
         hints=raw.get("hints", d.hints),
@@ -557,7 +563,8 @@ def parse_keyboard(did: str, raw: Mapping[str, Any]) -> KeyboardConfig:
         wake=bool(raw.get("wake", d.wake)),
         wake_for=durs.get("wake_for", d.wake_for),
         dashboards=tuple(dict.fromkeys(raw.get("dashboards", ()))),
-        keys=_bindings(f"displays.{did}.keyboard", raw.get("keys")),
+        keys=keys,
+        goto_key=_goto_key(f"displays.{did}.keyboard", raw.get("goto_key"), keys),
     )
 
 
