@@ -284,6 +284,8 @@ async def viewer_key_delete(request: web.Request) -> web.Response:
     if row is None:
         raise ApiError(404, "not_found", "no such viewer key")
     ctx.settings.db.execute("DELETE FROM viewer_keys WHERE id=?", (kid,))
+    if hasattr(ctx.registry, "forget_metrics"):
+        ctx.registry.forget_metrics("viewer:" + row["name"])
     _audit(ctx, request, "viewer_key_removed", row["name"])
     return web.json_response({"ok": True})
 

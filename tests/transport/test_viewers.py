@@ -229,3 +229,29 @@ def test_forget_metrics_while_attached_leaves_no_series_after_the_session_ends(k
     reg.remove(v)                          # the session's own detach on its way out
     reg.render_pass()
     assert 'display="d1"' not in reg.metrics.exposition()
+
+
+def test_ssh_viewer_series_dropped_when_session_ends(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer("viewer:alice")
+    reg.add(v)
+    reg.render_pass()
+    assert 'display="viewer:alice"' in reg.metrics.exposition()
+    reg.remove(v)
+    assert 'display="viewer:alice"' not in reg.metrics.exposition()
+
+
+def test_removed_display_drops_series_and_state_after_grace(keys, clock):
+    from ttywall.transport.viewers import PRUNE_GRACE
+    store, cfg, reg = mk(keys, clock)
+    reg._m_conn.set(0, display="gone")
+    reg._m_screen.set(1, display="gone")
+    store._display["gone"] = {"screen": True}
+    reg.prune_unknown_displays()
+    text = reg.metrics.exposition()
+    assert 'display="gone"' not in text and 'display="d1"' in text
+    assert store.display_state("gone") == {"screen": True}  # inside the grace: kept
+    now = clock()
+    reg.clock = lambda: now + PRUNE_GRACE + 1
+    reg.prune_unknown_displays()
+    assert store.display_state("gone") == {}

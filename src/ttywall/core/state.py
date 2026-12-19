@@ -806,6 +806,10 @@ class Store:
             self._bump()
             self._dirty_save()
 
+    def display_ids(self) -> set[str]:
+        """Ids that have runtime state or provenance."""
+        return set(self._display) | set(self._prov)
+
     def display_prov(self, display_id: str) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._prov.get(display_id, {}).items()}
 
