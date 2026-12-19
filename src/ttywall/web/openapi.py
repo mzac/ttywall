@@ -75,6 +75,7 @@ SUMMARIES: dict[str, str] = {
     "POST /config/import": "Import YAML (dry run supported)",
     "GET /audit": "Audit log",
     "GET /system/info": "Version and runtime information",
+    "GET /system/log": "The last 200 log lines, secrets redacted",
     "GET /system/backups": "List backups",
     "POST /system/backups": "Create a backup",
     "PUT /system/backups/schedule": "Set the backup schedule",
