@@ -236,15 +236,32 @@ async def test_upcoming_maintenance(sp):
     import time
     from datetime import datetime, timezone
 
+    from ttywall.render.term import LINUX
+
     def iso(h):
         return datetime.fromtimestamp(time.time() + h * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sp.maintenances = [{"name": "Soon", "status": "scheduled", "scheduled_for": iso(3), "components": []},
+    sp.maintenances = [{"id": "m1", "name": "Soon", "status": "scheduled", "scheduled_for": iso(3), "components": []},
+                       {"id": "m2", "name": "Soon", "status": "scheduled", "scheduled_for": iso(5), "components": []},
                        {"name": "Far", "status": "scheduled", "scheduled_for": iso(72), "components": []},
-                       {"name": "Past", "status": "scheduled", "scheduled_for": iso(-3), "components": []}]
+                       {"name": "Past", "status": "scheduled", "scheduled_for": iso(-3), "components": []},
+                       {"name": "Other", "status": "scheduled", "scheduled_for": iso(2),
+                        "components": [{"name": "Billing"}]}]
     snap = await poll(StatuspagePlugin(), sp)
     k = by_key(snap)
-    assert k["Example Cloud/upcoming: Soon"].severity is Severity.INFO and not any("Far" in x for x in k)
+    up = sorted(x for x in k if "/upcoming/" in x)
+    # two windows with the same name stay two items; the start is ahead, so ``since`` is left to the store
+    assert up == ["Example Cloud/upcoming/Other", "Example Cloud/upcoming/m1", "Example Cloud/upcoming/m2"]
+    it = k["Example Cloud/upcoming/m1"]
+    assert it.severity is Severity.INFO and it.title == "Example Cloud/upcoming: Soon" and it.since is None
+    assert it.detail.startswith("maintenance starts in ")
     row = snap.facts["pages"][0]
-    assert row["state"] == "ok" and row["upcoming"] == 1 and row["next_name"] == "Soon"
+    assert row["state"] == "ok" and row["upcoming"] == 3 and row["next_name"] == "Other"
+    text = render(StatuspagePlugin.widgets["list"]({}), view_of(snap, now=time.time()), 80, 8, LINUX)
+    assert "maint in 1h: Other" in text  # nothing else to say on the row: the next window shows
+    for size in ((40, 8), (160, 45), (240, 67)):
+        render(StatuspagePlugin.widgets["list"]({}), view_of(snap), *size, LINUX)
+    # a components filter keeps only windows that name a matching component
+    k = by_key(await poll(StatuspagePlugin(), sp, components=["bill*"]))
+    assert [x for x in k if "/upcoming/" in x] == ["Example Cloud/upcoming/Other"]
     assert not any("upcoming" in x for x in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=0)))
-    assert "Example Cloud/upcoming: Far" in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=100))
+    assert "Example Cloud/upcoming/Far" in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=100))

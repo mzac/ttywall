@@ -199,7 +199,7 @@ class StatuspagePlugin(Plugin):
                 if isinstance(m, dict) and m.get("status") == "in_progress" and not m.get("components"):
                     add(f"{page}/maintenance", Severity.parse(sev["maintenance"]),
                         str(m.get("name") or "maintenance"), "maintenance", _since(m.get("scheduled_for")))
-        upcoming: list[tuple[float, str]] = []
+        upcoming: list[tuple[float, str, str]] = []
         if look_ahead > 0:
             for m in body.get("scheduled_maintenances") or []:
                 if not isinstance(m, dict) or m.get("status") != "scheduled":
@@ -210,12 +210,19 @@ class StatuspagePlugin(Plugin):
                 names = [str(c.get("name") or "") for c in m.get("components") or [] if isinstance(c, dict)]
                 if patterns and not any(fnmatch.fnmatchcase(n.lower(), p) for n in names for p in patterns):
                     continue
-                upcoming.append((start, str(m.get("name") or "maintenance")[:60]))
+                mname = str(m.get("name") or "maintenance")[:60]
+                upcoming.append((start, mname, str(m.get("id") or mname)[:60]))
             upcoming.sort()
-            for start, mname in upcoming[:MAX_UPCOMING]:
-                # info only: an announced window is not a problem, the page state stays as it is
-                key = f"{page}/upcoming: {mname}"
-                items.append(Item(key, key, Severity.INFO, "scheduled maintenance"[:120], since=start,
+            seen: set[str] = set()
+            for start, mname, mid in upcoming[:MAX_UPCOMING]:
+                # info only: an announced window is not a problem, the page state stays as it is. The key is the
+                # maintenance id (two windows may share a name); ``since`` stays the store's (the start is ahead)
+                key = f"{page}/upcoming/{mid}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                items.append(Item(key, f"{page}/upcoming: {mname}", Severity.INFO,
+                                  f"maintenance starts in {fmt_age(start - now)}"[:120],
                                   labels={"kind": "statuspage", "state": "scheduled"}))
         worst = max((p[0] for p in problems), default=Severity.OK)
         state = ("outage" if worst >= Severity.CRIT else "degraded" if worst >= Severity.WARN
@@ -315,7 +322,8 @@ class ListWidget:
         for p in pages:
             since = fmt_age(view.now - p["since"]) if p.get("since") else ""
             rows.append((Cell(WORD.get(p["state"], p["state"].upper()), FG.get(p["state"], C_GREY), True),
-                         Cell(p["name"], C_WHITE), Cell(p.get("incident") or self._next(p, view.now) or p.get("text") or "", C_GREY),
+                         Cell(p["name"], C_WHITE),
+                         Cell(p.get("incident") or self._next(p, view.now) or p.get("text") or "", C_GREY),
                          Cell(since, C_DIM)))
         draw_table(canvas, self.COLUMNS, rows)
 
