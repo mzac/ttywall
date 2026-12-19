@@ -988,9 +988,9 @@ def test_role_labels_option(rich_view):
     facts["node/node2/tags"] = "app-a,avx"
     facts["node/node1/tags"] = "avx"
     v = view_of(Snapshot(items=list(rich_view.items), facts=facts), now=rich_view.now)
-    plain = render(KubernetesPlugin.widgets["node_usage"]({}), v, 160, 12, LINUX_BLOCKS)
+    plain = render(KubernetesPlugin.widgets["node_usage"]({}), v, 200, 12, LINUX_BLOCKS)
     assert "avx" not in plain and "app-a" not in plain
-    named = render(KubernetesPlugin.widgets["node_usage"]({"role_labels": ["avx", "app-a"]}), v, 160, 12, LINUX_BLOCKS)
+    named = render(KubernetesPlugin.widgets["node_usage"]({"role_labels": ["avx", "app-a"]}), v, 200, 12, LINUX_BLOCKS)
     assert "worker,avx,app-a" in named and "control-plane,avx" in named
 
 

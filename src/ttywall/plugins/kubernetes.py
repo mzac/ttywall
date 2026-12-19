@@ -1256,6 +1256,9 @@ def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, te
         canvas.text_ellipsis(x, y, m.short, w, m.fg, bold=m.fg in (C_RED, C_YELLOW))
 
 
+BAR_WANT = 14  # bar width node_usage asks for before the text columns (STATUS, ROLES) grow past their minimum
+
+
 def _stretch_meters(plan: list[tuple[int, int]], cols: Sequence[Column], width: int,
                     gap: int) -> list[tuple[int, int]]:
     """Share the width the table does not need among its bar columns (CPU, MEM, DISK), so the bars grow with the
@@ -1343,7 +1346,7 @@ class NodeUsageWidget:
 
         def status(n: str) -> Cell:
             t, fg, bold = _node_status(view, n)
-            return Cell(t, fg, bold)
+            return Cell(t.replace("SchedulingDisabled", "Cordoned"), fg, bold)  # nodes and details keep the full text
 
         have = lambda key: any(f.get(f"node/{n}/{key}") is not None for n in names)  # noqa: E731
         spec: list[tuple[Column, Callable[[str], Any]]] = [
@@ -1353,11 +1356,11 @@ class NodeUsageWidget:
         if self.roles:
             spec.append((Column("ROLES", 6, 5, max_width=18), role))
         if have("cpu"):
-            spec.append((Column("CPU", 9, 8, max_width=26), cpu))
+            spec.append((Column("CPU", 9, 8, max_width=BAR_WANT + 16), cpu))
         if have("mem"):
-            spec.append((Column("MEM", 9, 8, max_width=26), mem))
+            spec.append((Column("MEM", 9, 8, max_width=BAR_WANT + 16), mem))
         if have("disk_used"):
-            spec.append((Column("DISK", 9, 6, max_width=26), disk))
+            spec.append((Column("DISK", 9, 6, max_width=BAR_WANT + 16), disk))
         if have("net_rx"):
             spec.append((Column("NET RX/TX", 9, 4, max_width=20), net))
         spec.append((Column("VERSION", 7, 2, max_width=16), ver))
@@ -1366,7 +1369,7 @@ class NodeUsageWidget:
         spec.append((Column("AGE", 3, 3, "r"), age))
         cols = tuple(c for c, _ in spec)
         cells = [[fn(n) for _, fn in spec] for n in names]
-        text_rows = [[" " * (7 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
+        text_rows = [[" " * (BAR_WANT + 1 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
         plan = plan_columns(cols, text_rows, body.w)
         gap = 2
         plan = _stretch_meters(plan, cols, body.w, gap)
