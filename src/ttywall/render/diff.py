@@ -55,8 +55,56 @@ def _ch(cp: int) -> str:
     return cell_char(chr(cp)) or " "
 
 
+_BOLD_ONLY = bytes(a & ATTR_BOLD for a in range(256))
+
+
+class _CharMap(dict):
+    """code point -> the one output character ``_ch`` gives it, computed once per distinct value."""
+
+    def __missing__(self, cp: int) -> str:
+        c = self[cp] = _ch(cp)
+        return c
+
+
+def _full_paint(new: Grid, profile: TermProfile) -> bytes:
+    """Every cell, one cursor move per row and one SGR per run of equal style (the bytes the per-cell loop wrote
+    before #312 for a grid without a predecessor, checked byte for byte; a full paint never has a gap to skip)."""
+    cols, rows = new.cols, new.rows
+    out: list[str] = []
+    sgr_cache: dict[tuple[int, int, int], str] = {}
+    chars = _CharMap()
+    cur_style: tuple[int, int, int] | None = None
+    ncp, nfg, nbg = new.cp, new.fg, new.bg
+    bold = new.attrs.translate(_BOLD_ONLY)
+    for y in range(rows):
+        a = y * cols
+        b = a + cols
+        if cols == 0:
+            continue
+        out.append(_move(0, y))
+        # style key per cell as one int, so runs are found without building tuples
+        keys = [(f << 16) | (g << 8) | t for f, g, t in zip(nfg[a:b], nbg[a:b], bold[a:b])]
+        text = "".join(map(chars.__getitem__, ncp[a:b]))
+        start = 0
+        for x in range(1, cols + 1):
+            if x < cols and keys[x] == keys[start]:
+                continue
+            k = keys[start]
+            style = (k >> 16, (k >> 8) & 0xFF, k & 0xFF)
+            if style != cur_style:
+                s = sgr_cache.get(style)
+                if s is None:
+                    s = sgr_cache[style] = sgr_for(profile, style[0], style[1], bool(style[2]))
+                out.append(s)
+                cur_style = style
+            out.append(text[start:x])
+            start = x
+    return "".join(out).encode("utf-8")
+
+
 def diff(prev: Grid | None, new: Grid, profile: TermProfile) -> bytes:
-    full = prev is None or prev.cols != new.cols or prev.rows != new.rows
+    if prev is None or prev.cols != new.cols or prev.rows != new.rows:
+        return _full_paint(new, profile)
     cols, rows = new.cols, new.rows
     out: list[str] = []
     sgr_cache: dict[tuple[int, int, int], str] = {}
@@ -64,31 +112,26 @@ def diff(prev: Grid | None, new: Grid, profile: TermProfile) -> bytes:
     cx = cy = -1  # cursor position; cx == -1 means unknown
 
     ncp, nfg, nbg, nat = new.cp, new.fg, new.bg, new.attrs
-    if not full:
-        assert prev is not None
-        pcp, pfg, pbg, pat = prev.cp, prev.fg, prev.bg, prev.attrs
+    pcp, pfg, pbg, pat = prev.cp, prev.fg, prev.bg, prev.attrs
 
     for y in range(rows):
         base = y * cols
         end = base + cols
-        if full:
-            changed = list(range(cols))
-        else:
-            if (
-                pcp[base:end] == ncp[base:end]
-                and pfg[base:end] == nfg[base:end]
-                and pbg[base:end] == nbg[base:end]
-                and pat[base:end] == nat[base:end]
-            ):
-                continue
-            changed = [
-                x
-                for x in range(cols)
-                if pcp[base + x] != ncp[base + x]
-                or pfg[base + x] != nfg[base + x]
-                or pbg[base + x] != nbg[base + x]
-                or pat[base + x] != nat[base + x]
-            ]
+        if (
+            pcp[base:end] == ncp[base:end]
+            and pfg[base:end] == nfg[base:end]
+            and pbg[base:end] == nbg[base:end]
+            and pat[base:end] == nat[base:end]
+        ):
+            continue
+        changed = [
+            x
+            for x in range(cols)
+            if pcp[base + x] != ncp[base + x]
+            or pfg[base + x] != nfg[base + x]
+            or pbg[base + x] != nbg[base + x]
+            or pat[base + x] != nat[base + x]
+        ]
         for x in changed:
             i = base + x
             style = (nfg[i], nbg[i], nat[i] & ATTR_BOLD)
