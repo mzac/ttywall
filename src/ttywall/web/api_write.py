@@ -890,7 +890,17 @@ async def display_assign(request: web.Request) -> web.Response:
         elif not isinstance(bq, dict) or set(bq) - {"from", "to", "mode"}:
             raise ApiError(422, "invalid", "bell_quiet is an object with from, to (HH:MM) and mode (off|once)", field="bell_quiet")
         else:
-            doc["bell_quiet"] = {k: v for k, v in bq.items() if v not in (None, "")}
+            bq = {k: v for k, v in bq.items() if v not in (None, "")}
+            from ttywall.core.schedules import parse_hhmm
+
+            for k in ("from", "to"):
+                try:
+                    parse_hhmm(bq.get(k))
+                except ValueError:
+                    raise ApiError(422, "invalid", f"bell_quiet.{k} is a time of day (HH:MM)", field=f"bell_quiet.{k}") from None
+            if bq.get("mode", "off") not in ("off", "once"):
+                raise ApiError(422, "invalid", "bell_quiet.mode is off or once", field="bell_quiet.mode")
+            doc["bell_quiet"] = bq
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]

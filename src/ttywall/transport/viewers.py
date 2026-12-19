@@ -952,11 +952,13 @@ class ViewerRegistry:
         v.bell_ev_seen = now
         if seen is None or muted:
             return
-        eff = dash.effective_dashboard(self.config, self.store.display_state(v.display_id), v.display_id)
-        dashboard = eff.id if eff else None
-        due = any(seen < t <= now and now - t < 60.0 for t in self._ring_events) or any(
-            m.bell and m.matches(v.display_id, dashboard) and seen < m.created and now - m.created < 60.0
-            for m in self.store.messages.active(now))
+        due = any(seen < t <= now and now - t < 60.0 for t in self._ring_events)
+        c = self.config.displays.get(v.display_id)
+        if not due and (c.messages if c else "banner") != "off":  # a display that shows no messages does not ring for them
+            eff = self.dashboard_for(v.display_id)
+            dashboard = eff.id if eff else None
+            due = any(m.bell and m.matches(v.display_id, dashboard) and seen < m.created and now - m.created < 60.0
+                      for m in self.store.messages.active(now))
         if due and now - v.bell_last < BELL_MIN_GAP:
             v.bell_ev_seen = seen  # too soon after the last ring: it waits
         elif due:

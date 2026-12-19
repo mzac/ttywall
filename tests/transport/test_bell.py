@@ -230,6 +230,15 @@ def test_message_bell_respects_target_off_mute_and_quiet(keys, clock):
     assert rings(ctl) == []
 
 
+def test_message_bell_not_on_a_display_that_shows_no_messages(keys, clock):
+    store, reg, v, ctl = setup(keys, clock)
+    reg.config.displays["d1"] = dataclasses.replace(reg.config.displays["d1"], messages="off")
+    clock.advance(1)
+    store.messages.post("hidden", bell=True)
+    reg.render_pass()
+    assert rings(ctl) == []
+
+
 def test_message_bell_flag_is_checked_and_kept():
     import pytest
     from ttywall.core.messages import MessageBoard, MessageRefused
