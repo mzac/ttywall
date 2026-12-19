@@ -1189,6 +1189,7 @@ def test_unhealthy_pods_age_of_1000_days_is_not_cut(rich_view):
         if k.startswith("unh/") and k.endswith("/created"):
             facts[k] = rich_view.now - 1400 * 86400
     old = replace(rich_view, facts=facts)
-    for w, h in ((80, 24), (160, 45), (240, 67)):
+    # narrow boxes (40-62 cells wide) are where a 3-cell AGE was cut to "14…"; the full sizes must keep it too
+    for w, h in ((40, 8), (44, 8), (52, 8), (60, 8), (80, 24), (160, 45), (240, 67)):
         text = render(KubernetesPlugin.widgets["pods_unhealthy"]({}), old, w, h, LINUX_BLOCKS)
-        assert "1400d" in text, (w, text)
+        assert "1400d" in text and "14…" not in text, (w, text)
