@@ -461,6 +461,9 @@
       current = { mode: mode, type: type, id: src && src.id, src: src };
       $('source-form-title').textContent = visible((mode === 'add' ? 'New ' : 'Edit ') + (t.title || type) + (src ? ' - ' + src.id : ''));
       build(t, src);
+      (t.requires || []).forEach(function (r) {
+        if (!r.present) form.insertBefore(el('p', { 'class': 'dim need-tool', text: 'Note: ' + r.name + ' was not found on the server\'s PATH. This type needs it (or only some of its options do). Ignore this if the source\'s options point to the program.' }), form.firstChild);
+      });
       var reading = null;
       if (t.context_secret && src && src.secrets.filter(function (x) { return x.name === t.context_secret; })[0]) {
         var ta = form.querySelector('[data-secret="' + t.context_secret + '"]');

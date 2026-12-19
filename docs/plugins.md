@@ -116,11 +116,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 5)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 6)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 5)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 6)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -557,6 +557,12 @@ search text against `title`, `name`, the category, `summary` and `keywords`. Cat
 `media`, `cloud`, `generic`, `builtin`. `scripts/plugin-check` fails a plugin without a valid `category` and a
 `summary` of one line (at most 100 characters). A plugin written for 1.4 or older without them is still
 loaded and shown under "Generic" with its title only.
+
+### Required programs (API 1.6)
+
+A plugin that runs a program outside ttywall lists it: `requires = ("talosctl",)`. The server checks each with
+`shutil.which` and the "Add a source" picker shows a "needs talosctl" badge (and the form a note) while it is missing;
+the type can still be added. Names only, no paths.
 
 ## 14. Versioning
 

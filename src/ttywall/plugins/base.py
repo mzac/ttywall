@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 5)
+API_VERSION: tuple[int, int] = (1, 6)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -360,6 +360,7 @@ class Plugin:
     category: str = ""  # plugin API 1.5: one of ``CATEGORIES``; groups the type in "Add a source" (empty = generic)
     summary: str = ""  # plugin API 1.5: one line (<= 100 characters) shown on the type's tile
     keywords: tuple[str, ...] = ()  # plugin API 1.5: extra search words ("ups", "vpn")
+    requires: tuple[str, ...] = ()  # plugin API 1.6: programs outside ttywall the type needs ("talosctl"); checked with shutil.which
     config_schema: Mapping[str, Any] = {"type": "object"}  # extra keys of the entry
     secrets: Mapping[str, str] = {}  # secret name -> description (names only)
     secrets_multiline: tuple[str, ...] = ()  # secrets that are pasted files: the form shows a text area

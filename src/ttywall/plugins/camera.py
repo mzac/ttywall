@@ -70,6 +70,7 @@ class CameraPlugin(Plugin):
     title = "Camera (snapshot URL or RTSP)"
     category = "media"
     summary = "Camera pictures from a snapshot URL or an RTSP stream."
+    requires = ("ffmpeg",)  # RTSP streams only; snapshot URLs work without
     keywords = ('cctv', 'rtsp', 'snapshot', 'video')
     default_interval = 60.0
     secrets = {"password": "Camera password (used for {password} and for basic/digest authentication)",
