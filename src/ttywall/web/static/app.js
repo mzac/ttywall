@@ -130,7 +130,7 @@
       });
       if (window.TTYSort && !typing) {  // #361: sortable and filterable; rows are rebuilt every 3 s
         if (reqSort) reqSort.apply();
-        else reqSort = window.TTYSort.attach({ table: $('requests'), key: 'requests', filter: true, num: { size: 1 }, visible: rowText });
+        else reqSort = window.TTYSort.attach({ table: $('requests'), key: 'requests', tab: 'add', filter: true, num: { size: 1 }, visible: rowText });
       }
     }
     var pre = $('install-cmds');
@@ -235,7 +235,7 @@
   // The view is kept in localStorage and in the URL hash (a page whose hash already names a tab keeps that name first:
   // #pages&sort=title&dir=descending). TTYSort.attach(opts) returns { apply, view }; call apply() after the rows were rebuilt.
   //   table, key (storage name), sort (default column, default 'id'), dir ('descending' for newest first; default ascending), tab (hash prefix), num {col:1}, cmp {col:fn(x,y)},
-  //   params {name:{def, values}} (extra remembered choices), visible(tr, view, q), select (an existing select) | filter (true: add a
+  //   hash (false: never read or write the URL hash, for a table that shares its tab with another), params {name:{def, values}} (extra remembered choices), visible(tr, view, q), select (an existing select) | filter (true: add a
   //   filter field), input (an existing filter field), onApply(rows, shown, q, view).
   function hashParts() {
     var segs = (location.hash || '').replace(/^#/, '').split('&'), prefix = segs[0].indexOf('=') < 0 ? segs.shift() : '';
@@ -260,7 +260,7 @@
       Object.keys(P).forEach(function (k) { view[k] = typeof sv[k] === 'string' && P[k].values.indexOf(sv[k]) >= 0 ? sv[k] : P[k].def; });
     }
     try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
-    function active() { return hashParts().prefix === tab; }
+    function active() { return o.hash !== false && hashParts().prefix === tab; }
     // a link such as sources#sort=state&q=failed wins over the remembered view
     function fromHash() {
       if (!active()) return false;

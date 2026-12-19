@@ -1,5 +1,6 @@
-"""Issue #361 (small tables) and #199 in a real browser at 1280x800 and 390x844: Displays, Users, History and Alerts rules sort by header and
-filter with the shared TTYSort helper; Dashboards, Themes and Schedules have a filter field."""
+"""Issue #361 in a real browser at 1280x800 and 390x844: the small tables (Alerts overrides, pairing requests, Settings sessions, API
+tokens, SSH viewer keys) sort by header (Sort by on phones) and filter with the shared TTYSort helper. A table alone on its tab keeps
+its view in the URL hash; the tables that share a tab with another (overrides, sessions) never touch the hash."""
 
 from __future__ import annotations
 
@@ -126,6 +127,7 @@ def test_small_tables(base, size, request):
             assert order(pg, "tokens-table") == []
             filt(pg, "#tab-tokens", "mid")
             assert order(pg, "tokens-table") == ["mid" + tag[0]]
+            assert pg.evaluate("location.hash").startswith("#tokens&sort=scope")
             shot(pg, f"tokens-sorted-{tag}")
             pg.goto(base + "settings#users")
             pg.wait_for_selector("#sessions-table tbody tr[data-id]", state="attached")
@@ -135,6 +137,7 @@ def test_small_tables(base, size, request):
             assert order(pg, "sessions-table") == []
             pg.fill("input[aria-controls=sessions-table]", "")
             assert order(pg, "sessions-table")
+            assert pg.evaluate("location.hash") == "#users"  # sessions share the tab with the users table: not in the URL
             shot(pg, f"sessions-sorted-{tag}")
             ctx.close()
             ctx, pg = login(br, base, size)
@@ -159,6 +162,11 @@ def test_small_tables(base, size, request):
             assert order(pg, "ov-displays") == ["node2", "node10"]
             pg.fill("input[aria-controls=ov-displays]", "no-such")
             assert order(pg, "ov-displays") == []
+            assert pg.evaluate("location.hash") == "#overrides"
+            pg.goto(base + "alerts")  # no tab in the URL: sorting an overrides table must not write one
+            pg.wait_for_selector("#ov-displays tbody tr[data-id]", state="attached")
+            pg.evaluate("document.querySelector('#ov-displays th[data-sort=behaviour] button').click()")
+            assert pg.evaluate("location.hash") == ""
             shot(pg, f"overrides-sorted-{tag}")
             # pairing requests (answered by a stub; rebuilt on every refresh)
             pg.route("**/api/v1/pairing/requests", lambda r: r.fulfill(json=PAIRING))
@@ -173,6 +181,7 @@ def test_small_tables(base, size, request):
             assert order(pg, "requests") == ["AB3-9ZZ"]
             pg.wait_for_timeout(3500)  # the 3 s refresh keeps the view
             assert order(pg, "requests") == ["AB3-9ZZ"]
+            assert pg.evaluate("location.hash").startswith("#add&sort=size")
             shot(pg, f"pairing-sorted-{tag}")
             assert not pg.errors, pg.errors
             ctx.close()

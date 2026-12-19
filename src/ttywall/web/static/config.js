@@ -752,7 +752,7 @@
           row.dataset.behaviour = row.children[1].textContent; tb.appendChild(row);
         });
         if (!ids.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 3, 'class': 'empty', text: s[7] })]));
-        sortList(s[0], $(s[0]), { filter: true, visible: rowText });  // #361: no tab in the URL, two tables share the panel
+        sortList(s[0], $(s[0]), { hash: false, filter: true, visible: rowText });  // #361: not in the URL, two tables share the panel
         var add = $(s[8]), free = s[4].filter(function (x) { return !map[x]; });
         add.disabled = alertsLocked || !free.length;
         if (!s[4].length) add.title = s[6]; else if (!free.length) add.title = 'Every ' + s[5] + ' already has an override'; else add.removeAttribute('title');

@@ -47,11 +47,12 @@
   }
 
   var me = null, usersSort = null, tableSorts = {};
-  // #361: the small tables sort by header and filter (no tab in the URL: Users and Sessions share a panel); call after each rebuild
-  function sortTable(id, key, num) {
+  // #361: the small tables sort by header and filter; call after each rebuild. tab: the table's view goes into the URL
+  // on that tab; none (sessions share the Users tab with the users table): the view is kept in localStorage only
+  function sortTable(id, key, num, tab) {
     if (!window.TTYSort) return;
     if (tableSorts[key]) tableSorts[key].apply();
-    else tableSorts[key] = window.TTYSort.attach({ table: $(id), key: key, filter: true, num: num, visible: window.TTYSort.rowText });
+    else tableSorts[key] = window.TTYSort.attach({ table: $(id), key: key, tab: tab || '', hash: !!tab, filter: true, num: num, visible: window.TTYSort.rowText });
   }
   function load() {
     api('GET', 'auth/me').then(function (d) { me = d.user && d.user.name; }, function () {}).then(function () {
@@ -97,7 +98,7 @@
         }, 'danger'));
         return tr;
       }, 7);
-      sortTable('tokens-table', 'tokens', { created: 1, used: 1, expires: 1 });
+      sortTable('tokens-table', 'tokens', { created: 1, used: 1, expires: 1 }, 'tokens');
       $('vk-note').dataset.enabled = r[3].ssh_enabled ? '1' : '0';
       rows('vk-table', r[3].viewer_keys, function (k) {
         var tr = el('tr'); tr.dataset.id = k.name; tr.dataset.type = k.type; tr.dataset.fp = k.fingerprint || ''; tr.dataset.added = k.created == null ? 0 : k.created; tr.dataset.keyboard = k.keyboard;
@@ -109,7 +110,7 @@
         td(tr, '').appendChild(btn('Remove', function () { api('DELETE', 'viewer-keys/' + k.id).then(load, fail); }, 'danger'));
         return tr;
       }, 6);
-      sortTable('vk-table', 'viewerkeys', { added: 1 });
+      sortTable('vk-table', 'viewerkeys', { added: 1 }, 'viewer-keys');
     }, fail);
   }
 
