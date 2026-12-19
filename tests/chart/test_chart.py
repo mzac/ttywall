@@ -272,3 +272,23 @@ def test_metrics_token_values_default_and_schema():
     assert v["metricsAuth"] == {"existingSecret": "", "key": "token"}
     assert load("ci/ci-values.yaml")["metricsAuth"]["existingSecret"]
     jsonschema.validate(v, json.loads((CHART / "values.schema.json").read_text()))
+
+
+def test_backup_missing_alert_is_opt_in():
+    text = (CHART / "templates" / "prometheusrule.yaml").read_text()
+    assert "if .Values.prometheusRule.backupExpected" in text and "TtywallBackupMissing" in text
+    assert "absent_over_time(ttywall_backup_last_success_timestamp_seconds" in text
+    assert load("values.yaml")["prometheusRule"]["backupExpected"] is False
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_render_backup_missing_alert():
+    def alerts(*extra):
+        cmd = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+               "--set", "adminPasswordSecret.existingSecret=a", "--set", "prometheusRule.enabled=true", *extra]
+        out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        rule = next(d for d in yaml.safe_load_all(out) if d and d["kind"] == "PrometheusRule")
+        return {r["alert"]: r for r in rule["spec"]["groups"][0]["rules"]}
+    assert "TtywallBackupMissing" not in alerts()
+    r = alerts("--set", "prometheusRule.backupExpected=true")["TtywallBackupMissing"]
+    assert r["expr"] == "absent_over_time(ttywall_backup_last_success_timestamp_seconds[172800s])"

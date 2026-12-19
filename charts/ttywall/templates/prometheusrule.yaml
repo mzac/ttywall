@@ -37,4 +37,13 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "the newest ttywall backup is {{ "{{ $value | humanizeDuration }}" }} old"
+        {{- if .Values.prometheusRule.backupExpected }}
+        # for setups where Settings > Backup has a schedule: the series never appeared, or has been missing for the whole window
+        - alert: TtywallBackupMissing
+          expr: absent_over_time(ttywall_backup_last_success_timestamp_seconds[{{ int (.Values.prometheusRule.backupMaxAgeSeconds | default 172800) }}s])
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "ttywall has made no backup (no ttywall_backup_last_success_timestamp_seconds series)"
+        {{- end }}
 {{- end }}

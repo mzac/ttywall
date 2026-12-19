@@ -139,6 +139,7 @@ prometheusRule:
   enabled: false
   labels: {}
   backupMaxAgeSeconds: 172800  # TtywallBackupStale fires when the newest backup is older than this
+  backupExpected: false  # true adds TtywallBackupMissing: no backup was ever made (turn on a backup schedule first)
 
 resources:
   requests: {cpu: 20m, memory: 128Mi}
