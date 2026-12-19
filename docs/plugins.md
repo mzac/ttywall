@@ -352,6 +352,26 @@ state and open problems (`ok`, `4c 8w`: crit, warn, `u` unknown; `1c(ack)` for a
 failed source is dim. When the cells
 do not fit in two lines the rest becomes `+N`. A page holds on a crit when a strip shows a source that has one.
 
+**`qr`** (core, no source, issue #132) draws a QR code: join a Wi-Fi network, open the browser view, save a contact.
+Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page editor):
+
+| Option | |
+|---|---|
+| `type` | `wifi` (default), `url`, `text` or `vcard`. |
+| `ssid`, `security`, `hidden` | Wi-Fi: network name, `WPA` (default), `WEP` or `nopass`, hidden network. |
+| `password_file` / `password_env` | Wi-Fi: where the password is read (a mounted secret file, an environment variable). Never the password itself. |
+| `url`, `text` | The link or the text. |
+| `name`, `phone`, `email`, `org` | vCard fields. |
+| `ecc` | Error correction `L`, `M` (default), `Q` or `H`. |
+| `caption` | A line under the code (default: the SSID, the link or the name). It never shows the password. |
+| `invert` | Light modules on a dark square instead of dark on light. |
+
+Pages and displays with half blocks draw two modules per row; the stock console font draws each module as two full blocks,
+so the code is twice as wide. The code is as small as its data allows (up to 271 bytes) and is not scaled: a box too
+small says `qr: needs WxH`. The password reference is set in the configuration file (the same rule as every `_file`/`_env`
+reference): the web interface keeps one that is stored but refuses to add or change it, in saves, imports and previews.
+Scanning on a real console is not yet checked.
+
 | Rule | |
 |---|---|
 | Size | Render sensibly from **40x8** cells up to 240x67. Drop low-priority columns when narrow (`Column(title, min_width, priority, align, max_width)` is exported for that), show "+N more" when rows do not fit. Never write outside the canvas (it clips) and never assume a size. |

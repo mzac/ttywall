@@ -132,3 +132,23 @@ async def test_note_box_in_widgets_preview_and_page_write(menv):
     assert st == 422 and "align" in str(d)
     st, d = await call(menv, "put", "pages/notes", page)
     assert st in (200, 201), d
+
+
+async def test_qr_box_widget_and_password_references(menv):
+    """The core ``qr`` widget (#132): offered, previewed; ``password_file``/``password_env`` cannot be added through
+    the web interface (a preview would read the file onto the screen)."""
+    st, d = await call(menv, "get", "widgets")
+    assert st == 200 and any(w["widget"] == "qr" and w["source"] is None for w in d["widgets"])
+    page = {"grid": {"cols": 1, "rows": 1},
+            "boxes": [{"widget": "qr", "at": [0, 0, 1, 1], "options": {"type": "url", "url": "https://example.com/"}}]}
+    st, d = await call(menv, "post", "pages/preview", {"page": page, "cols": 120, "rows": 40})
+    assert st == 200, d
+    assert "\u2588" in str(d["lines"]) or "\u2580" in str(d["lines"])  # modules, not a notice
+    ref = {**page, "boxes": [{"widget": "qr", "at": [0, 0, 1, 1],
+                              "options": {"ssid": "n", "password_file": "/etc/hostname"}}]}
+    for path, verb in (("pages/preview", "post"), ("pages/qrp", "put")):
+        body = {"page": ref, "cols": 120, "rows": 40} if verb == "post" else ref
+        st, d = await call(menv, verb, path, body)
+        assert st == 422 and "configuration file" in str(d), (path, d)
+    st, d = await call(menv, "put", "pages/qrp", page)
+    assert st in (200, 201), d

@@ -1006,6 +1006,15 @@ def _import_refs_unchanged(ctx, data: dict[str, Any]) -> None:
         legit = _plugin_legit(cls)
         row = ctx.settings.get_object("plugins", p["id"])
         _no_new_refs(f"source {p['id']!r}", p, row.doc if row else None, legit)
+    pages = data.get("pages")
+    if isinstance(pages, dict):
+        from ttywall.render.qrwidget import web_ref_errors
+
+        old = dict(ctx.config_getter().pages)
+        old.update({r.id: r.doc for r in ctx.settings.list_objects("pages")})
+        bad = web_ref_errors(pages, old)
+        if bad:
+            raise ApiError(422, "invalid", "; ".join(bad)[:400])
     for sec in SECTIONS:
         d = data.get(sec)
         if isinstance(d, dict):

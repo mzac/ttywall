@@ -341,6 +341,20 @@ def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: l
         _draw_notice(canvas, ["strip: render error"], W.C_RED)
 
 
+def _draw_qr_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], scroll: Mapping[int, int]) -> None:
+    """The core ``qr`` widget (#132, render/qrwidget.py): a QR code; a quiet border, no source."""
+    from ttywall.render import qrwidget as QW
+
+    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    _mark(marks, canvas, inner, box, index, box.title or "qr", "", scroll)
+    try:
+        QW.draw_qr(inner, box.options)
+    except Exception:
+        log.exception("qr widget failed")  # never with the options: they may name a secret
+        inner.fill()
+        _draw_notice(inner, ["qr: render error"], W.C_RED)
+
+
 def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> None:
     """The core ``messages`` widget (#130, render/messages.py): the messages this display gets, newest first."""
     from ttywall.render import messages as M
@@ -395,6 +409,10 @@ def _draw_box(
 
     if box.widget == "note":
         _draw_note_box(canvas, box, index, marks, scroll)
+        return
+
+    if box.widget == "qr":
+        _draw_qr_box(canvas, box, index, marks, scroll)
         return
 
     if box.widget == "messages":

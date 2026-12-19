@@ -28,6 +28,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "alerts": ((32, 8), (80, 16)),
     "note": ((12, 3), (40, 8)),  # core static text widget
     "strip": ((16, 1), (160, 2)),  # core status strip
+    "qr": ((31, 17), (44, 22)),  # core QR code widget (half blocks: a version 3 code with its quiet zone is 37x19)
     "messages": ((24, 5), (60, 10)),  # core message board widget
 }
 _OTHER = ((24, 6), (60, 12))

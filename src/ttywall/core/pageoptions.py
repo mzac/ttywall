@@ -40,6 +40,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.stripwidget import OPTIONS_SCHEMA as STRIP
 
         return STRIP
+    if widget == "qr":  # the core QR code widget (#132)
+        from ttywall.render.qrwidget import OPTIONS_SCHEMA as QR_SCHEMA
+
+        return QR_SCHEMA
     inst, _, wname = widget.partition(".")
     ptype = types.get(inst)
     if not ptype or not wname:
