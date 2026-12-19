@@ -1363,3 +1363,5 @@ imports and previews through the web interface refuse a reference no stored or f
 would otherwise print any readable file as a code). Tests: `tests/render/test_qrencode.py` and `tests/render/qrdecode.py`
 (a test-only decoder: format info, unmasking, zigzag, Reed-Solomon check, payload), `tests/render/test_qr_widget.py`
 (decodes the drawn grid on every profile), goldens `tests/golden/qr_*.txt`.
+
+The page editor shows these options as a form when a `note` box is selected (#201); other keys in the box options are kept.
