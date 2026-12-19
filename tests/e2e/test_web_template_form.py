@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from playwright.sync_api import expect
 
 from tests.e2e.test_web_m10 import CHROMIUM, shot
 from tests.e2e.test_web_page_editor import DESKTOP, PHONE, base, open_editor  # noqa: F401 (fixture)
 
-sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+_pw = pytest.importorskip("playwright.sync_api")
+sync_playwright, expect = _pw.sync_playwright, _pw.expect
 OPT = "#page-boxes input[aria-label='box options as JSON']"
 
 
