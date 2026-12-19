@@ -447,6 +447,8 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 .cam-avail { max-height:16rem; overflow-y:auto; }
 .cam-row { display:flex; align-items:center; gap:.5rem; padding:.2rem 0; min-height:2rem; }
 .cam-row .cam-meta { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem; }
+.cam-row.cam-drag { cursor:grab; }
+.cam-place { margin-left:auto; padding:.1rem .5rem; font-size:.8rem; }
 .cam-dot { flex:none; width:.7rem; height:.7rem; border-radius:50%; border:2px solid var(--dim); display:inline-block; }
 .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
 .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }

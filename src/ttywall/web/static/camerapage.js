@@ -11,7 +11,7 @@
 
   function create(o) {
     var el = o.el, visible = o.visible, root = o.root;
-    var sel = [], pageGfx = {}, locked = false, listed = [], loaded = false, filter = '', dragFrom = -1;
+    var sel = [], pageGfx = {}, locked = false, listed = [], loaded = false, filter = '', dragFrom = -1, dragCam = null, placing = null;
     var dom = {}, grid = GRID_DEFAULT.slice(), lastLayout = 'auto', csel = -1, cdrag = null, cmeta = {}, hist = [], redoStack = [], HIST_MAX = 50;
 
     function key(c) { return c.source + '/' + c.camera; }
@@ -65,6 +65,7 @@
     // ---- the list of cameras the sources have -----------------------------------------------------------
     var now = Date.now() / 1000;
     function drawAvailable() {
+      if (placing) stopPlacing();             // the Place button that started it is about to be replaced
       var box = dom.avail; box.textContent = '';
       if (!loaded) { box.appendChild(el('p', { 'class': 'dim', text: 'Loading cameras...' })); return; }
       if (!listed.length) { box.appendChild(el('p', { 'class': 'dim', text: 'No source lists a camera yet. Add a camera, protect or homeassistant source (with camera entities) under Sources.' })); return; }
@@ -82,12 +83,93 @@
           cb.checked = on; cb.disabled = locked || (!on && sel.length >= MAX);
           cb.addEventListener('change', function () { toggle(c, cb.checked); });
           var st = statusOf(c, now);
-          g.appendChild(el('label', { 'class': 'cam-row' }, [cb, dot(st[0], st[1]), el('span', { 'class': 'cam-name', text: c.label }),
-            el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + st[1] })]));
+          var row = el('label', { 'class': 'cam-row' }, [cb, dot(st[0], st[1]), el('span', { 'class': 'cam-name', text: c.label }),
+            el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + st[1] })]);
+          if (isCustom() && !on && !locked && sel.length < MAX) {
+            row.draggable = true; row.classList.add('cam-drag'); row.title = 'Drag onto the grid to place ' + c.label;
+            row.addEventListener('dragstart', function (ev) { dragCam = c; ev.dataTransfer.effectAllowed = 'copy'; try { ev.dataTransfer.setData('text/plain', key(c)); } catch (e) { /* ignore */ } });
+            row.addEventListener('dragend', function () { dragCam = null; hidePh(); });
+            row.appendChild(placeButton(c));
+          }
+          g.appendChild(row);
         });
         box.appendChild(g);
       });
     }
+    // ---- dropping a new camera on a chosen place (#252) -----------------------------------------------------
+    // The new box is as big as a third of the grid (smaller when it does not fit), its top left on the chosen cell; the
+    // other boxes make room by the page editor's rules (PageLayout.solve). A box that leaves no room shrinks until it fits.
+    function dropPlan(x, y) {
+      var w = Math.max(1, Math.min(grid[0], Math.floor(grid[0] / 3))), h = Math.max(1, Math.min(grid[1], Math.floor(grid[1] / 3)));
+      var base = allAt(), n = base.length;
+      for (;;) {
+        var a = [Math.max(0, Math.min(grid[0] - w, x)), Math.max(0, Math.min(grid[1] - h, y)), w, h];
+        var ats = base.concat([[0, 0, 0, 0]]), mins = minsAll().concat([[1, 1]]);
+        // first by pushing the others aside, then by letting them give up the cells they share with the new box (a box
+        // below or right of the new one shrinks from the side the new box is on)
+        var hz = a[0] * 2 + a[2] > grid[0] ? 'w' : 'e', vt = a[1] * 2 + a[3] > grid[1] ? 'n' : 's', got = null;
+        for (var k = 0, edges = ['', vt, hz, hz + vt]; k < edges.length && !got; k++)
+          got = PL.solve(ats, mins, n, a, grid[0], grid[1], { edge: edges[k], gravity: false, shrinkOk: true });
+        if (got) return { ats: got, at: got[n] };
+        if (w === 1 && h === 1) break;
+        if (w >= h && w > 1) w--; else if (h > 1) h--; else w--;
+      }
+      // no way to push or shrink the others: the box under the cell gives up the half the cell is in
+      var hit = -1; base.forEach(function (b, k) { if (b[2] > 0 && x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) hit = k; });
+      if (hit < 0) return null;
+      for (var tries = 0; tries < 2; tries++) {
+        var ats2 = base.map(function (b) { return b.slice(); });
+        if (splitLargest(ats2, hit, tries === 1) < 0) return null;
+        var nb = ats2[n]; if (x >= nb[0] && x < nb[0] + nb[2] && y >= nb[1] && y < nb[1] + nb[3]) return { ats: ats2, at: nb };
+      }
+      return null;
+    }
+    function cellAt(ev) {
+      var rc = dom.ov.getBoundingClientRect();
+      return [Math.max(0, Math.min(grid[0] - 1, Math.floor((ev.clientX - rc.left) / rc.width * grid[0]))), Math.max(0, Math.min(grid[1] - 1, Math.floor((ev.clientY - rc.top) / rc.height * grid[1])))];
+    }
+    function showPh(plan, x, y) {
+      var ph = phEl(); ph.hidden = false; ph.classList.toggle('blocked', !plan);
+      placeAt(ph, plan ? plan.at : [x, y, 1, 1]);   // no room: the red outline marks the cell itself
+    }
+    function hidePh() { var ph = dom.stage.querySelector('.pe-ph'); if (ph && !cdrag) ph.hidden = true; }
+    function dropCamera(c, x, y) {
+      if (locked || !isCustom() || sel.length >= MAX || sel.some(function (s) { return key(s) === key(c); })) return false;
+      var plan = dropPlan(x, y);
+      if (!plan) { o.say('no room for ' + c.label + ' there: make the grid larger, or make a camera smaller or remove one'); return false; }
+      remember();
+      plan.ats.forEach(function (a, k) { if (k < sel.length) sel[k].at = a.slice(); });
+      sel.push({ source: c.source, camera: c.camera, settings: {}, at: plan.at.slice() });
+      var added = sel[sel.length - 1]; drawAll(); csel = sel.indexOf(added); drawCanvas(); changed();
+      o.say(c.label + ' placed: ' + atText(plan.at));
+      return true;
+    }
+    function stopPlacing() { placing = null; hidePh(); }
+    // keyboard (and touch) alternative: "Place" starts a ghost box on the grid, arrow keys move it, Enter drops it
+    function placeButton(c) {
+      var b = el('button', { type: 'button', 'class': 'cam-place', 'aria-label': 'place ' + c.label + ' on the grid', title: 'Place on the grid: arrow keys choose the cell, Enter drops it, Escape cancels', text: 'Place' });
+      function look() {
+        var plan = dropPlan(placing.x, placing.y); showPh(plan, placing.x, placing.y);
+        o.say('place ' + c.label + ' at column ' + (placing.x + 1) + ', row ' + (placing.y + 1) + (plan ? '' : ': no room'));
+      }
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        if (placing && placing.c === c) {
+          var p = placing; stopPlacing(); dropCamera(c, p.x, p.y);
+        } else { placing = { c: c, x: 0, y: 0 }; look(); o.say('arrow keys choose the cell and Enter drops ' + c.label + ', or click or tap a cell of the grid'); }
+      });
+      b.addEventListener('keydown', function (ev) {
+        if (!placing || placing.c !== c) return;
+        if (ev.key === 'Escape') { ev.stopPropagation(); stopPlacing(); o.say('placing cancelled'); return; }
+        var dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+        if (!dir) return;
+        ev.preventDefault(); ev.stopPropagation();
+        placing.x = Math.max(0, Math.min(grid[0] - 1, placing.x + dir[0])); placing.y = Math.max(0, Math.min(grid[1] - 1, placing.y + dir[1])); look();
+      });
+      b.addEventListener('blur', function () { if (placing && placing.c === c) setTimeout(function () { if (placing && placing.c === c && document.activeElement !== b) stopPlacing(); }, 0); });
+      return b;
+    }
+
     function toggle(c, on) {
       if (locked) return;
       var before = snap();
@@ -514,7 +596,7 @@
     dom.where = selectOf([['free', 'a free place, else half of the largest camera'], ['selected', 'half of the selected camera']], 'free', 'where a new camera goes');
     dom.half = selectOf([['second', 'the right or lower half'], ['first', 'the left or upper half']], 'second', 'which half the new camera takes');
     dom.custom = el('fieldset', { 'class': 'pe-group', hidden: true }, [el('legend', { text: 'Custom layout' }),
-      el('p', { 'class': 'dim pe-help', text: 'Drag a camera box to move it, drag its edges or corners to resize it, as on other pages; the other boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it. Empty cells stay black. On the display the keyboard picks cameras by row, then column.' }),
+      el('p', { 'class': 'dim pe-help', text: 'Drag a camera box to move it, drag its edges or corners to resize it, as on other pages; the other boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it. Drag a camera from the list onto the grid to place it there, or press its Place button, then choose the cell with the arrow keys and Enter, or click or tap the cell. Empty cells stay black. On the display the keyboard picks cameras by row, then column.' }),
       el('p', { 'class': 'actions' }, [field('Grid columns', dom.gc), field('Grid rows', dom.gr)]),
       el('p', { 'class': 'actions' }, [field('A new camera goes to', dom.where), field('and takes', dom.half)])]);
     // the boxes are drawn over the server's preview (the page editor's stage), which shows labelled tiles only
@@ -522,6 +604,22 @@
     dom.stage = o.stage || el('div', { 'class': 'pe-stage' });
     dom.stage.appendChild(dom.ov);
     dom.ov.addEventListener('keydown', histKey);
+    dom.ov.addEventListener('dragover', function (ev) {
+      if (!dragCam || locked) return;
+      ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; var cl = cellAt(ev); showPh(dropPlan(cl[0], cl[1]), cl[0], cl[1]);
+    });
+    // while a Place button is active, a click or tap on the grid drops the camera on that cell (the way on a phone);
+    // capture, so that it runs before the button's blur and before a box starts a drag
+    dom.ov.addEventListener('pointerdown', function (ev) {
+      if (!placing || ev.button > 0) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var c = placing.c, cl = cellAt(ev); stopPlacing(); dropCamera(c, cl[0], cl[1]);
+    }, true);
+    dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) hidePh(); });
+    dom.ov.addEventListener('drop', function (ev) {
+      if (!dragCam) return;
+      ev.preventDefault(); var c = dragCam, cl = cellAt(ev); dragCam = null; hidePh(); dropCamera(c, cl[0], cl[1]);
+    });
     dom.undo = el('button', { type: 'button', title: 'Ctrl+Z', text: 'Undo', disabled: true }); dom.undo.addEventListener('click', undo);
     dom.redo = el('button', { type: 'button', title: 'Ctrl+Shift+Z or Ctrl+Y', text: 'Redo', disabled: true }); dom.redo.addEventListener('click', redo);
     root.addEventListener('keydown', histKey);
