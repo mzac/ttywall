@@ -151,3 +151,15 @@ def test_golden(cols, rows):
     s.pages = {"tpl": {"title": "Template", "grid": {"cols": 12, "rows": 12}, "boxes": BOXES}}
     g = render_page(s, "tpl", cols, rows, LINUX_BLOCKS, 0, info(page_name="tpl", page_count=1, now=s.clock()))
     check_golden(f"template_{cols}x{rows}", g)
+
+
+@pytest.mark.parametrize("text", ["{{ nut.big | round }}", "{{ nut.big | bytes }}", "{{ nut.big / 3 }}",
+                                  "{{ nut.big | num }}", "{{ " + " * ".join(["nut.big"] * 12) + " }}"])
+def test_huge_numbers_from_a_source_are_an_inline_error(text):
+    r = T.render("a " + text + " b", mk_store(big=10 ** 400), T0)
+    assert r.text == "a [error: number out of range] b" and r.errors
+
+
+def test_a_huge_value_is_cut():
+    r = T.render("{{ nut.huge }}", mk_store(huge="x" * 100_000), T0)
+    assert len(r.text) <= T.MAX_OUTPUT

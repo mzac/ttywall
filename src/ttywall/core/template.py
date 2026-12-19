@@ -832,10 +832,14 @@ def render(text: str, store: Any, now: float = 0.0) -> Rendered:
                 seg = Seg("--", "amber", True)
             else:
                 st = val if isinstance(val, Styled) else None
-                seg = Seg(fmt(val), (st.colour if st else None) or ("dim" if ev.stale else None), bool(st and st.bold))
+                seg = Seg(fmt(val)[:MAX_OUTPUT], (st.colour if st else None) or ("dim" if ev.stale else None),
+                          bool(st and st.bold))
         except TemplateError as e:
             out.errors.append(f"{{{{ {piece[:40]} }}}}: {e}")
             seg = Seg(f"[error: {str(e)[:60]}]", "red")
+        except (ArithmeticError, ValueError):  # a number too large for a float or for text (values come from sources)
+            out.errors.append(f"{{{{ {piece[:40]} }}}}: number out of range")
+            seg = Seg("[error: number out of range]", "red")
         except RecursionError:  # pragma: no cover - the parser limits the depth
             out.errors.append(f"{{{{ {piece[:40]} }}}}: too complex")
             seg = Seg("[error: too complex]", "red")
