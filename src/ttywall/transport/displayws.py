@@ -501,7 +501,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -576,6 +576,20 @@ def _clean_health(st: dict[str, Any]) -> None:
             del st["throttled"]
 
 
+def _clean_net(n: Any) -> dict[str, Any] | None:
+    """The ``net`` object of a status frame (#310): ``clock``/``gateway``/``dns`` booleans and a printable ``link``
+    text up to 80 characters; anything else is dropped. None when nothing usable is left."""
+    if not isinstance(n, dict):
+        return None
+    out: dict[str, Any] = {k: n[k] for k in ("clock", "gateway", "dns") if isinstance(n.get(k), bool)}
+    link = n.get("link")
+    if isinstance(link, str):
+        link = "".join(ch for ch in link if ch.isprintable())[:80].strip()
+        if link:
+            out["link"] = link
+    return out or None
+
+
 def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     """The fields of a status frame that are shown or stored, in a known shape: a font name that is not a font
     name is dropped, an error text is cut short and printable (it comes from the device)."""
@@ -588,6 +602,12 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     for k in ("gfx", "vt_lock", "vt_lock_local"):
         if k in st and not isinstance(st[k], bool):
             del st[k]
+    if "net" in st:
+        net = _clean_net(st["net"])
+        if net is None:
+            del st["net"]
+        else:
+            st["net"] = net
     if "cell" in st and _clean_cell(st["cell"]) is None:
         del st["cell"]
     if "font_error" in st:

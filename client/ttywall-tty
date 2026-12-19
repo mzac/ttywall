@@ -54,6 +54,7 @@ KEYS_PER_SECOND = 20.0  # the most K frames a second (wire.md 4.3)
 ESC_WAIT = 0.05  # a lone Esc is told from the start of a sequence after this long
 BACKOFF = (1, 2, 5, 10)
 STATUS_INTERVAL = 30.0
+NET_REPORT_EVERY = 300.0  # seconds between the network checks reported in S while connected (#310)
 CONNECT_TIMEOUT = 10.0
 CLEAR = b"\x1b[2J\x1b[H"
 CONF_DEFAULT = "/etc/ttywall/client.conf"
@@ -2296,6 +2297,9 @@ class Client:
         self._net_check: asyncio.Future | None = None  # at most one check in flight
         self._net_next = 0.0
         self._net_at = 0.0
+        self._net_report: dict[str, Any] = {}  # checks reported in S while connected (#310), refreshed every NET_REPORT_EVERY
+        self._net_report_fut: asyncio.Future | None = None
+        self._net_report_next = 0.0
         self._cpu_prev: tuple[int, int] | None = None
         self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
         self.started = clock()
@@ -2405,7 +2409,38 @@ class Client:
                 st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
             health, self._cpu_prev = read_health(self._cpu_prev)
             st.update(health)
+            net = self._poll_net_report()
+            if net:
+                st["net"] = net
         return st
+
+    def _poll_net_report(self) -> dict[str, Any]:
+        """The checks of the DISCONNECTED screen (clock, gateway, DNS, link) for the S frame: run in a thread at most
+        every NET_REPORT_EVERY seconds, one at a time; the last result is reported meanwhile (#310). A check that
+        cannot be made (None) is left out."""
+        fut = self._net_report_fut
+        if fut is not None and fut.done():
+            try:
+                res = fut.result()
+                self._net_report = {k: v for k, v in res.items() if v is not None and v != ""}
+                self._status_now.set()
+            except Exception:
+                pass
+            fut = self._net_report_fut = None
+        if fut is None and self._clock() >= self._net_report_next:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return self._net_report
+            self._net_report_next = self._clock() + NET_REPORT_EVERY
+            host = self.target.host
+
+            def run() -> dict[str, Any]:
+                out: dict[str, Any] = dict(net_checks(host))
+                out["link"] = link_state()
+                return out
+            self._net_report_fut = loop.run_in_executor(None, run)
+        return self._net_report
 
     # -- control frames
     async def handle_control(self, payload: bytes) -> None:

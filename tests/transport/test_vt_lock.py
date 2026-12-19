@@ -53,3 +53,14 @@ def test_status_fields_are_booleans_or_dropped():
 
     assert _clean_status({"vt_lock": True, "vt_lock_local": True}) == {"vt_lock": True, "vt_lock_local": True}
     assert _clean_status({"vt_lock": "yes", "vt_lock_local": 1}) == {}
+
+
+def test_status_net_checks_are_validated():
+    from ttywall.transport.displayws import _clean_status
+
+    good = {"clock": True, "gateway": False, "dns": True, "link": "eth0 up, ethernet 1000 Mb/s"}
+    assert _clean_status({"net": good})["net"] == good
+    assert _clean_status({"net": {"clock": "yes", "gateway": 1, "x": True, "link": "a\x1b[31mb" + "z" * 200}})["net"] == {
+        "link": "a[31mb" + "z" * 74}
+    for bad in ("up", [], {}, {"clock": None}, {"link": ""}):
+        assert "net" not in _clean_status({"net": bad})
