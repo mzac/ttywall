@@ -20,7 +20,7 @@ which ttywall generates (mode 0600) on first start.
 
 - The generated file sits next to the database: anyone who gets a copy of the data volume or a volume snapshot gets
   both. Where you can, supply the key from outside: a Docker or Kubernetes secret, or an environment variable. The Helm
-  chart takes it from `secretKey.existingSecret`.
+  chart requires it, from `secretKey.existingSecret`.
 - Lose the key and the stored credentials cannot be read: the sources say "needs re-entry" and you type them again.
   Nothing else is lost.
 - `ttywall secrets rekey` re-encrypts everything under a new key (see [docker.md](docker.md)).
