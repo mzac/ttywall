@@ -150,9 +150,9 @@ def keys_for(mode: str, *, chooser: bool = False, custom: Sequence[str] = ()) ->
         for key, action in table.items():
             if allowed(mode, action) and (chooser or action not in ("chooser", "choose", "choose_up", "choose_down")):
                 out.add(key)
-    out.update(FKEY_DEFAULTS)
-    out.update(custom)
-    return sorted(out, key=lambda k: (k not in SPECIAL, k))[:MAX_SEND]
+    # at most MAX_SEND names: custom keys first, then the key table, the default F-keys last (#282)
+    keep = list(dict.fromkeys((*(k for k in custom if k in NAMES), *sorted(out), *sorted(FKEY_DEFAULTS))))[:MAX_SEND]
+    return sorted(keep, key=lambda k: (k not in SPECIAL, k))
 
 
 # ---- custom keys (#155) ---------------------------------------------------------------------------------------

@@ -493,7 +493,10 @@ class Keyboard:
                 self._say(ks, f"no camera {n} here", now)
                 return
             c = self._cam_touch(v, ks, now)
-            if c.sel == n - 1:
+            tiles = int(getattr(v, "cam_tiles", cnt) or cnt)
+            if n > tiles:  # not in the grid: only full screen shows it
+                c.sel, c.full = n - 1, True
+            elif c.sel == n - 1:
                 c.full = not c.full
             else:
                 c.sel = n - 1

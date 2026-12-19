@@ -637,3 +637,22 @@ def test_a_custom_f_key_wins_over_the_default():
     assert K.fkey_action("f2", cam="grid") == "cam_pick_1" and K.fkey_action("f11", cam="sel") == "cam_pick_9"
     assert K.fkey_action("f2", cam="override") is None
     assert K.key_error("f12") is None and K.key_error("f2") is None  # still bindable
+
+
+def test_f_key_beyond_the_grid_shows_full_screen_and_a_missing_camera_says_so(rig):
+    r = rig(cfg(cams=[*CAMS, "cams/Spare"]))  # five cameras, a 2x2 grid shows four
+    sc = r.scene
+    r.key("f7")  # camera 5 (F5 is repaint): not in the grid
+    assert (sc.sel, sc.full) == (4, True)
+    r.key("f8")  # camera 6: the page has five
+    assert "no camera 6 here" in r.reg.keyboard.footer(r.v, r.clock(), graphics=True)[1:]
+    assert (sc.sel, sc.full) == (4, True)
+
+
+def test_custom_keys_are_never_cut_by_the_default_f_keys():
+    import string
+    from ttywall.core import keyboard as K
+    custom = [c for c in string.ascii_letters if K.key_error(c) is None][:32]
+    sent = K.keys_for(K.OPERATE, chooser=True, custom=custom)
+    assert len(sent) == K.MAX_SEND and set(custom) <= set(sent)
+    assert set(K.FKEY_DEFAULTS) <= set(K.keys_for(K.OPERATE, chooser=True))

@@ -333,7 +333,7 @@ one shows) and a page change by key puts all of them away; nothing is deleted an
 built-in key, so it cannot be a custom key. Navigate mode is enough. The client needs nothing new: the banner is text on a
 text page and part of the picture on a radar or camera page.
 
-**Default F-keys** (#282): F12 identifies the display; on a camera page F2-F4 and F6-F11 pick camera 1-9 (again: full screen). A custom key on the same F-key replaces the default. A client older than the F-key support does not send F2-F12.
+**Default F-keys** (#282): F12 identifies the display; on a camera page F2-F4 pick camera 1-3 and F6-F11 camera 4-9 (F5 stays repaint; again: full screen; a camera the grid has no tile for goes straight to full screen). A custom key on the same F-key replaces the default. A client older than the F-key support does not send F2-F12.
 
 **Custom keys** (#155): an administrator can bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or
 identify, in the dashboard editor or in the display's Keyboard settings; `keys: {k: kubernetes, h: {dashboard: home}}` in
