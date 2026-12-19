@@ -1,19 +1,21 @@
 """Log output format: ``text`` (default) or ``json``, one object per line (``TTYWALL_LOG_FORMAT``).
 
-JSON keys: ``time`` (UTC, ISO 8601), ``level``, ``logger``, ``message``, ``source`` (the source/plugin instance
-where the record names one) and ``exc`` (exception type only: a traceback may hold secrets). Every line is passed
-through the same redaction as the log tail, so a credential in a message never reaches stdout.
+JSON keys: ``time`` (UTC, ISO 8601), ``level``, ``logger``, ``message``, ``source`` (the plugin instance id when
+the line comes from a plugin task: ``current_source``, set by the scheduler in the task's context, so a plugin's own
+loggers get it too) and ``exc`` (exception type only: a traceback may hold secrets). Every line is passed through the
+same redaction as the log tail, so a credential in a message never reaches stdout.
 """
 
 from __future__ import annotations
 
+import contextvars
 import datetime as _dt
 import json
 import logging
-import re
 
 TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
-_PLUGIN = re.compile(r"^plugin (\S+?)(?::| failed|\s)")
+# set by the scheduler at the start of each plugin task; asyncio copies the context into tasks it starts
+current_source: contextvars.ContextVar[str | None] = contextvars.ContextVar("ttywall_log_source", default=None)
 
 
 class JsonFormatter(logging.Formatter):
@@ -21,10 +23,7 @@ class JsonFormatter(logging.Formatter):
         from ttywall.core.scheduler import redact
 
         msg = record.getMessage()
-        src = getattr(record, "source", None)
-        if not src:
-            m = _PLUGIN.match(msg)
-            src = m.group(1) if m else None
+        src = getattr(record, "source", None) or current_source.get()  # format() runs in the caller's context
         obj: dict[str, object] = {
             "time": _dt.datetime.fromtimestamp(record.created, _dt.timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,

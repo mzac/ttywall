@@ -23,12 +23,32 @@ def test_json_line_fields_and_source():
     assert "boom" in d["message"] and d["time"].endswith("+00:00")
 
 
-def test_source_from_message_and_none():
+def test_source_from_plugin_task_context():
+    import asyncio
+
     lg, buf = _logger("json")
-    lg.error("plugin node1: cannot start: x")
-    lg.info("hello")
-    a, b = (json.loads(x) for x in buf.getvalue().splitlines())
-    assert a["source"] == "node1" and "source" not in b
+
+    async def child():
+        lg.info("child task")
+
+    async def plugin_task():
+        logfmt.current_source.set("node1")
+        lg.error("own logger of the plugin")
+        await asyncio.create_task(child())
+
+    async def main():
+        await asyncio.create_task(plugin_task())
+        lg.info("hello")
+
+    asyncio.run(main())
+    a, b, c = (json.loads(x) for x in buf.getvalue().splitlines())
+    assert a["source"] == "node1" and b["source"] == "node1" and "source" not in c
+
+
+def test_plugin_word_in_message_is_not_a_source():
+    lg, buf = _logger("json")
+    lg.warning("plugin 'icinga' declares no 'api'")
+    assert "source" not in json.loads(buf.getvalue())
 
 
 def test_secrets_redacted_and_traceback_dropped():

@@ -262,6 +262,10 @@ class Scheduler:
     # ---- per-instance task ---------------------------------------------------------
 
     async def _run_instance(self, cfg: PluginConfig) -> None:
+        # every log line of this task (and of tasks it starts) carries the instance id in the JSON log format
+        from ttywall.logfmt import current_source
+
+        current_source.set(cfg.id)
         try:
             await self._run_instance_inner(cfg)
         finally:
@@ -295,13 +299,13 @@ class Scheduler:
             # the message may quote values: report the location and rule only
             where = describe_invalid(e)
             self._fail(sid, SourceState.FAILED, f"invalid config {where}", "config")
-            log.error("plugin %s: invalid config %s", sid, where, extra={"source": sid})
+            log.error("plugin %s: invalid config %s", sid, where)
             return
         except Exception as e:  # noqa: BLE001 unknown type, bad interval, ...
             msg = redact(f"{type(e).__name__}: {e}")
             self.store.register_source(sid, 30.0)
             self._fail(sid, SourceState.FAILED, msg, "config")
-            log.error("plugin %s: cannot start: %s", sid, msg, extra={"source": sid})
+            log.error("plugin %s: cannot start: %s", sid, msg)
             return
 
         secrets = _secret_values(plugin, raw, lookup)
@@ -345,14 +349,13 @@ class Scheduler:
             except AuthError as e:
                 msg = redact(str(e) or "authentication failed", secrets)
                 self._fail(sid, SourceState.AUTH_FAILED, msg, "auth")
-                log.error("plugin %s: auth failed: %s (retry in %ds)", sid, msg, AUTH_RETRY, extra={"source": sid})
+                log.error("plugin %s: auth failed: %s (retry in %ds)", sid, msg, AUTH_RETRY)
                 await self._sleep(AUTH_RETRY)
                 continue
             except Exception as e:  # noqa: BLE001
                 msg = f"{type(e).__name__}: {redact(str(e), secrets)}".rstrip(": ")
                 self._fail(sid, SourceState.FAILED, msg, "error")
-                # no traceback: may hold secrets
-                log.warning("plugin %s failed: %s (retry in %ds)", sid, msg, backoff, extra={"source": sid})
+                log.warning("plugin %s failed: %s (retry in %ds)", sid, msg, backoff)  # no traceback: may hold secrets
                 if first_publish and self._clock() - first_publish[0] >= HEALTHY_AFTER:
                     backoff = BACKOFF_START
                 await self._sleep(backoff)
