@@ -1655,7 +1655,7 @@
           bt.dataset.move = d[2]; bt.dataset.i = i; bt.setAttribute('aria-label', 'move ' + sid + ' ' + d[0]);
           bt.disabled = off || i + d[2] < 0 || i + d[2] >= picked.length; li.appendChild(bt); li.appendChild(document.createTextNode(' '));
         });
-        lab.type = 'text'; lab.maxLength = 12; lab.size = 10; lab.placeholder = 'label'; lab.disabled = off; lab.dataset.i = i;
+        lab.type = 'text'; lab.maxLength = 16; lab.size = 10; lab.placeholder = 'label'; lab.disabled = off; lab.dataset.i = i;
         lab.value = cur && typeof cur === 'object' && cur.label ? String(cur.label) : '';
         lab.setAttribute('aria-label', 'label of ' + sid + ' on the strip');
         li.appendChild(lab); ol.appendChild(li);

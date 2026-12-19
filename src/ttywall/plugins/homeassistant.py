@@ -801,8 +801,12 @@ class HomeAssistantPlugin(Plugin):
         return str(n)[:60]
 
     def _strip_ids(self, ctx: Context, known: Any = None) -> list[str]:
-        """The ``strip_entities`` ids in order, globs (``sensor.ups_*``) expanded sorted, at most 4 in all."""
-        known = self._states if known is None else known
+        """The ``strip_entities`` ids in order, globs (``sensor.ups_*``) expanded sorted, at most 4 in all.
+
+        Globs match the entity registry, as in ``_select`` (so the strip shows the entities that were fetched),
+        or the states while no registry is loaded."""
+        if known is None:
+            known = self._reg.entities or self._states
         out: list[str] = []
         for pat in self._opt(ctx, "strip_entities", []) or []:
             if not isinstance(pat, str) or not pat:

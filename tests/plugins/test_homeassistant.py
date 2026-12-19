@@ -671,3 +671,7 @@ def test_strip_entities_globs_sorted_and_capped():
     ctx = SimpleNamespace(config={"strip_entities": ["sensor.other", "sensor.ups_*", "sensor.ups_a"]})
     assert p._strip_ids(ctx) == ["sensor.other", "sensor.ups_a", "sensor.ups_b", "sensor.ups_c"]
     assert p._strip_text(ctx) == "9% 1% 2% 3%"
+    # with a registry loaded, globs match the registry (the ids _select fetched): an id without a state is skipped
+    p._reg.entities = {e: {} for e in ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]}
+    assert p._strip_ids(ctx) == ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]
+    assert p._strip_text(ctx) == "9% 1% 2%"
