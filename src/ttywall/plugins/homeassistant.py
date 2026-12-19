@@ -335,6 +335,11 @@ class HomeAssistantPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        # friendly names of cameras shown on a page that the registry has no name for (read from the entity's
+        # own state, one lookup per camera): see frames()
+        self._camera_extra: dict[str, str] = {}
+        self._camera_looked: set[str] = set()
+        self._wake: asyncio.Event | None = None
         self._reset()
 
     def _reset(self) -> None:
@@ -499,6 +504,29 @@ class HomeAssistantPlugin(Plugin):
                     raise ConnectionError(f"Home Assistant answered HTTP {r.status}")
                 return await read_limited(r)
 
+        async def lookup_name() -> None:
+            # One targeted read of this camera's own state (never get_states): the friendly name is the
+            # caption of a camera that has no registry entry and is not otherwise selected.
+            if camera in self._camera_names or camera in self._camera_looked:
+                return
+            self._camera_looked.add(camera)
+            try:
+                base, token = self._api_base(ctx)
+                async with ctx.http().get(f"{base}/api/states/{camera}", headers={"Authorization": f"Bearer {token}"},
+                                          allow_redirects=False) as r:
+                    if r.status != 200:
+                        return
+                    body = await r.json(content_type=None)
+            except Exception:  # noqa: BLE001 - a caption is optional: never fail the picture for it
+                self._camera_looked.discard(camera)
+                return
+            n = (body.get("attributes") or {}).get("friendly_name") if isinstance(body, dict) else None
+            if isinstance(n, str) and n.strip():
+                self._camera_extra[camera] = n.strip()[:60]
+                if self._wake is not None:
+                    self._wake.set()
+
+        await lookup_name()
         async for data in snapshot_loop(fetch, interval):
             yield data
 
@@ -507,6 +535,7 @@ class HomeAssistantPlugin(Plugin):
         self._thresholds = [parse_threshold(t) for t in self._opt(ctx, "thresholds", [])]
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
+        self._wake = conn.wake
         try:
             await self._session(ctx, conn, reader)
         finally:
@@ -738,7 +767,8 @@ class HomeAssistantPlugin(Plugin):
         return str(n)[:60]
 
     def _facts(self, ctx: Context) -> dict[str, Any]:
-        facts: dict[str, Any] = {f"camera/{eid}/name": n for eid, n in self._camera_names.items()}
+        facts: dict[str, Any] = {f"camera/{eid}/name": n for eid, n in self._camera_extra.items()}
+        facts.update({f"camera/{eid}/name": n for eid, n in self._camera_names.items()})
         display, alert, aux = self._sel
         for eid, st in self._states.items():
             p = f"entity/{eid}/"
