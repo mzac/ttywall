@@ -35,13 +35,15 @@ def test_vt_lock_setting_in_the_browser(server, size):  # noqa: F811
             shot(pg, f"vt-lock-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
-                pg.click("#assign-form button[type=submit]")
+            with pg.expect_event("load"):  # a saved dialog reloads the page: wait for it, or the next goto is aborted
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200 and '"lock_vt": true' in resp.value.request.post_data.replace('":true', '": true')
             _open_settings(pg, base, name, phone)
             assert pg.is_checked("#assign-lockvt")
-            with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
-                pg.click("#assign-form button[type=submit]")  # unchanged: not sent, the setting stays
+            with pg.expect_event("load"):  # a saved dialog reloads the page: wait for it, or the next goto is aborted
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")  # unchanged: not sent, the setting stays
             assert "lock_vt" not in resp.value.request.post_data
             _open_settings(pg, base, name, phone)
             assert pg.is_checked("#assign-lockvt")

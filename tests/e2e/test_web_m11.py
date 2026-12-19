@@ -298,7 +298,7 @@ def _run(br, server) -> None:
         pg.select_option("#assign-font", "Uni2-Terminus24x12")
         assert pg.evaluate(UNLABELLED) == []
         shot(pg, "displays-assign")
-        with pg.expect_navigation():
+        with pg.expect_event("load"):
             pg.click("#assign-form button[type=submit]")
         d = pg.request.get(base + f"api/v1/displays/{did}").json()
         assert (d["dashboard"], d["theme"], d["font"]) == ("ops", "mine", "Uni2-Terminus24x12")
@@ -315,7 +315,7 @@ def _run(br, server) -> None:
         pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=assign]").click()
         pg.click("#asec-tab-now")
         pg.select_option("#now-theme", "amber")
-        with pg.expect_navigation():
+        with pg.expect_event("load"):
             pg.click("#now-theme-set")
         d = pg.request.get(base + f"api/v1/displays/{did}").json()
         assert d["theme"] == "mine" and d["effective"]["theme"] == "amber"
