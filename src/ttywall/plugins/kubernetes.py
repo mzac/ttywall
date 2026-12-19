@@ -541,6 +541,9 @@ def _sev(table: Mapping[str, str], name: str) -> Severity:
     return Severity.parse(table.get(name) or SEVERITY_DEFAULTS[name])
 
 
+RHIST_BUDGET = 8 * 1024  # bytes of JSON (roughly) of restart histories kept in the saved state
+
+
 class KubernetesPlugin(Plugin):
     api = 1
     name = "kubernetes"
@@ -701,12 +704,45 @@ class KubernetesPlugin(Plugin):
                 raise AuthError(f"nodes: HTTP {r.status} (check the ClusterRole)")
         return f"connected; Kubernetes {v.get('gitVersion', '?')}"
 
+    @staticmethod
+    def _read_rhist(ctx: Context) -> dict[str, list[tuple[float, int]]]:
+        """Restart histories saved by an earlier run (a damaged value is ignored): the restart window carries over."""
+        raw = ctx.load_state()
+        doc = raw.get("restarts") if isinstance(raw, dict) else None
+        out: dict[str, list[tuple[float, int]]] = {}
+        for k, v in (doc.items() if isinstance(doc, dict) else ()):
+            try:
+                h = [(float(t), int(n)) for t, n in v if not isinstance(t, bool)]
+            except (TypeError, ValueError):
+                continue
+            if h:
+                out[str(k)] = h
+        return out
+
+    def _write_rhist(self, ctx: Context) -> None:
+        """Keep the histories of pods that restarted inside the window (a pod with only its first sample has
+        nothing to carry); pod keys, times and counts only, newest first up to a size budget."""
+        doc: dict[str, list[list[float | int]]] = {}
+        size = 0
+        for k, h in sorted(self._rhist.items(), key=lambda kv: -kv[1][-1][0]):
+            if len(h) < 2:
+                continue
+            size += len(k) + 30 * len(h) + 10
+            if size > RHIST_BUDGET:
+                break
+            doc[k] = [[t, n] for t, n in h]
+        doc = dict(sorted(doc.items()))
+        if doc != self._first_saved.get("restarts", {}):
+            self._first_saved["restarts"] = doc
+            # write_since saves the whole dict; when only this changed, save it here
+            ctx.save_state(dict(self._first_saved))
+
     async def run(self, ctx: Context) -> None:
         self.annotation = str(ctx.config.get("maintenance_annotation") or "ttywall/maintenance")
         self.dirty = asyncio.Event()
         self._first = read_since(ctx)  # when an item first had its severity: survives a restart
         self._first_saved = {}
-        self._rhist, self._net = {}, {}
+        self._rhist, self._net = self._read_rhist(ctx), {}
         self.metrics = ({"status": {"nodes": "pending", "pods": "pending", "kubelet": "pending"}}
                         if ctx.config.get("metrics", True) else {})
         tasks: list[asyncio.Task] = []
@@ -758,6 +794,7 @@ class KubernetesPlugin(Plugin):
             caches = {k: {key: o for i in inf if i.kind == k for key, o in i.cache.items()} for k in KINDS}
             items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation,
                                     self.metrics, self._rhist)
+            self._write_rhist(ctx)
             write_since(ctx, self._first, self._first_saved)
             sig = (tuple((i.key, i.severity, i.detail) for i in items), facts)
             mono = time.monotonic()
