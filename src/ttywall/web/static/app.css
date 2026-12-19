@@ -190,6 +190,7 @@ button.primary { color:var(--on-accent); background:var(--green); }
 .pe-ph { position:absolute; box-sizing:border-box; border:2px dashed var(--green); background:rgba(61,220,104,.18); pointer-events:none; transition:left .15s, top .15s, width .15s, height .15s; }
 .pe-ph.blocked { border-color:var(--red); background:rgba(255,82,82,.16); }
 .pe-stage.dragging pre.mirror { opacity:.25; }
+.pe-stage.pv-stale pre.mirror { opacity:.25; transition:opacity .15s; }
 .pe-stage.dragging .pe-b:not(.lift) { background:rgba(13,17,23,.92); }
 .pe-stage.blocked .pe-b.lift { cursor:not-allowed; }
 .pe-h { position:absolute; width:var(--hs,12px); height:var(--hs,12px); margin:calc(var(--hs,12px) / -2) 0 0 calc(var(--hs,12px) / -2); background:var(--green); border:1px solid #000; border-radius:2px; touch-action:none; z-index:2; box-sizing:border-box; }
