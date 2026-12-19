@@ -793,7 +793,9 @@ def test_progress_is_logged_and_the_partial_is_removed(overpass, tmp_path, caplo
     assert list(tmp_path.glob("*.partial")) == [] and list(tmp_path.glob("*.bin"))
 
 
-def test_an_interrupted_build_resumes_in_a_new_process(overpass, tmp_path, monkeypatch):
+def test_an_interrupted_build_resumes_in_a_new_process(overpass, tmp_path, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="ttywall.osm")
     overpass["fail_at"] = 5
     a = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
     wait(a)
@@ -803,9 +805,14 @@ def test_an_interrupted_build_resumes_in_a_new_process(overpass, tmp_path, monke
     overpass["fail_at"] = None
     before = len(overpass["queries"])
     om._AREAS.clear()
+    caplog.clear()
     b = om.area_for(EGLL, url=overpass["url"], cache_dir=str(tmp_path))
     wait(b)
     assert b.ready and len(overpass["queries"]) - before == full - 5
+    msgs = [r.getMessage() for r in caplog.records]
+    assert f"detailed map: resuming an interrupted build (5/{full} tiles done)" in msgs
+    tiles = [int(m.split()[3].split("/")[0]) for m in msgs if m.startswith("detailed map: tile")]
+    assert tiles and min(tiles) > 5            # no progress lines for the tiles done before
     assert list(tmp_path.glob("*.partial")) == []
     # the resumed map equals an uninterrupted one
     om._AREAS.clear()

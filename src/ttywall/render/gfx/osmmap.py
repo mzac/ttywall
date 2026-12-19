@@ -944,8 +944,6 @@ class OsmArea:
         self._partial: tuple[Builder, set[str]] | None = None   # a failed build resumes at the tile it stopped at
         self.path = Path(cache_dir) / f"{self.key()}.bin" if cache_dir else None
         self.partial_path = self.path.with_suffix(".partial") if self.path else None
-        self._tiles_done = 0
-        self._tiles_total = 0
         self._load_cache()
 
     def key(self) -> str:
@@ -1021,7 +1019,7 @@ class OsmArea:
         if self.path is None:
             return
         limit = time.time() - 2 * self.refresh_s
-        for p in self.path.parent.glob("*.partial"):
+        for p in itertools.chain(self.path.parent.glob("*.partial"), self.path.parent.glob("*.ptmp")):
             try:
                 if p != self.partial_path and p.stat().st_mtime < time.time() - PARTIAL_MAX_AGE_S:
                     p.unlink()              # a build nobody resumed
@@ -1077,18 +1075,18 @@ class OsmArea:
             b.add_features(feats)
             b.add_places(places)
             return b.finish()
+        tiles = plan(self.centre, self.detail)
         if self._partial is None:
             self._partial = self._resume() or (Builder(self.frame, half), set())
             if self._partial[1]:
-                log.info("detailed map: resuming an interrupted build (%d tiles done)", len(self._partial[1]))
+                log.info("detailed map: resuming an interrupted build (%d/%d tiles done)",
+                         sum(tid in self._partial[1] for tid, _, _ in tiles), len(tiles))
         b, done = self._partial
-        tiles = plan(self.centre, self.detail)
-        self._tiles_total = len(tiles)
         first = True
         for n, (tid, sts, tile) in enumerate(tiles, 1):
-            if tid not in done:
-                first = self._tile(b, done, tid, sts, tile, 0, first)
-            self._tiles_done = n
+            if tid in done:
+                continue                    # done before (a resumed build): no progress line for it
+            first = self._tile(b, done, tid, sts, tile, 0, first)
             if n % PROGRESS_EVERY == 0 and n < len(tiles):
                 log.info("detailed map: tile %d/%d", n, len(tiles))
         return b.finish()
