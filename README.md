@@ -131,7 +131,7 @@ Built and tested:
   acknowledge-all, mute and flashing on/off, and per display: screen on/off, dashboard, page, theme, page rotation,
   schedules on/off, next page, identify.
 - **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind sign-in
-  (`/api/v1/state`).
+  (`/api/v1/state`; every route is listed in [docs/api.md](docs/api.md)).
 - **Optional graphics pages** (a display setting, text stays the default): the ADS-B radar can be drawn as pixels (rotating beam,
   phosphor afterglow, blips, data blocks) on displays with a framebuffer; the server renders and streams changed rectangles
   (about 450 kB/s at 15 fps, capped per display), the client stays one stdlib-only file, and every other viewer shows the

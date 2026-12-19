@@ -11,6 +11,8 @@ from typing import Any
 
 from aiohttp import web
 
+from ttywall.web.openapi_schemas import COMPONENTS, RESPONSES, ref
+
 
 API = "/api/v1"
 
@@ -147,6 +149,12 @@ BODIES: dict[str, dict[str, str]] = {
 }
 
 
+def _field(desc: str) -> dict[str, Any]:
+    """A request field: a plain type name becomes a type, anything else stays a description."""
+    t = {"string": "string", "integer": "integer", "boolean": "boolean"}.get(desc)
+    return {"type": t, "description": desc} if t else {"description": desc}
+
+
 def _key(method: str, path: str) -> str:
     return f"{method} {path[len(API):]}"
 
@@ -176,9 +184,17 @@ def build_spec(app: web.Application) -> dict[str, Any]:
             "operationId": re.sub(r"\W+", "_", f"{method.lower()}{path[len(API):]}").strip("_"),
             "tags": [path[len(API) + 1:].split("/")[0]],
             "x-ttywall-role": "none" if level == "public" else level,
-            "responses": {"200": {"description": "OK"},
-                          "4XX": {"description": "Error document {\"error\": {\"code\", \"message\"}}"}},
+            "responses": {"4XX": {"description": "Error document {\"error\": {\"code\", \"message\"}}",
+                                  "content": {"application/json": {"schema": ref("Error")}}}},
         }
+        typed = RESPONSES.get(_key(method, path))
+        if typed:
+            status, schema = typed
+            op["responses"][str(status)] = {"description": "OK" if status == 200 else "Created",
+                                            "content": {"application/json": {"schema": schema}}}
+        else:
+            op["responses"]["200"] = {"description": "OK"}
+        op["responses"] = dict(sorted(op["responses"].items()))
         params = re.findall(r"\{(\w+)\}", path)
         if params:
             op["parameters"] = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}}
@@ -186,7 +202,7 @@ def build_spec(app: web.Application) -> dict[str, Any]:
         body = BODIES.get(_key(method, path))
         if body:
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {
-                "type": "object", "properties": {k: {"description": v} for k, v in body.items()}}}}}
+                "type": "object", "properties": {k: _field(v) for k, v in body.items()}}}}}
         if level == "public":
             op["security"] = []
         else:
@@ -198,7 +214,7 @@ def build_spec(app: web.Application) -> dict[str, Any]:
                  "description": "Generated from the route table. Errors are {\"error\": {\"code\", \"message\"}}. "
                                 "Roles: read < control < admin. Unsafe methods with a session need X-CSRF-Token."},
         "servers": [{"url": API}],
-        "components": {"securitySchemes": {
+        "components": {"schemas": COMPONENTS, "securitySchemes": {
             "session": {"type": "apiKey", "in": "cookie", "name": "ttywall_session"},
             "token": {"type": "http", "scheme": "bearer"}}},
         "paths": dict(sorted(paths.items())),
@@ -216,6 +232,12 @@ def render_markdown(spec: dict[str, Any]) -> str:
     for path, ops in spec["paths"].items():
         for m, op in ops.items():
             tags.setdefault(op["tags"][0], []).append((m.upper(), path, op))
+    def fields(schema: dict) -> str:
+        if "$ref" in schema:
+            schema = spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+        props = schema.get("properties")
+        return ", ".join(f"`{k}`" for k in props) if props else "an object"
+
     for tag in sorted(tags):
         out += [f"## {tag}", "", "| Method | Path | Role | Summary |", "|---|---|---|---|"]
         for m, path, op in tags[tag]:
@@ -227,6 +249,11 @@ def render_markdown(spec: dict[str, Any]) -> str:
                 props = rb["content"]["application/json"]["schema"]["properties"]
                 out.append(f"`{m} {path}` body: " + ", ".join(f"`{k}` ({v['description']})" for k, v in props.items()))
                 out.append("")
+            for code in ("200", "201"):
+                rsp = op["responses"].get(code, {}).get("content")
+                if rsp:
+                    out.append(f"`{m} {path}` returns {code}: " + fields(rsp["application/json"]["schema"]))
+                    out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
