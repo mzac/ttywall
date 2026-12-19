@@ -72,6 +72,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
 | `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
+| `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
 
 **Home**
 

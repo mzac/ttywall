@@ -50,6 +50,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "kuma": "ttywall.plugins.kuma:KumaPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
     "healthchecks": "ttywall.plugins.healthchecks:HealthchecksPlugin",
+    "syncthing": "ttywall.plugins.syncthing:SyncthingPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
