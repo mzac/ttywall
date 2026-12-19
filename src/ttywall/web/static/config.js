@@ -2344,7 +2344,9 @@
     }
     function hashLink() {   // #display=<id>&section=<name>: open that display's settings straight at a section
       var m = /^#display=([^&]+)(?:&section=(\w+))?/.exec(location.hash || ''); if (!m) return;
-      var id = decodeURIComponent(m[1]), b = document.querySelector('#displays tr[data-id="' + id.replace(/"/g, '\\"') + '"] button[data-act=assign]');
+      var id; try { id = decodeURIComponent(m[1]); } catch (e) { return; }   // a malformed link opens nothing
+      var tr = Array.prototype.filter.call(document.querySelectorAll('#displays tr[data-id]'), function (r) { return r.dataset.id === id; })[0];
+      var b = tr && tr.querySelector('button[data-act=assign]');
       if (b && !b.disabled) { secWant = m[2]; b.click(); }
     }
     window.addEventListener('load', function () { setTimeout(hashLink, 0); });
