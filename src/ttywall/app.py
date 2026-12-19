@@ -139,7 +139,14 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
         applied.append("viewers moved/closed: " + ", ".join(moved))
     if ssh_ctx is not None:
         ssh_ctx.reconfigure(new)
+    scheduler.server_mqtt = lambda: (new.mqtt, new.secret_lookup("settings", "mqtt"))
     changes = await scheduler.reconfigure(new.plugins)
+    from ttywall.control.mqtt import MqttBridge as _Bridge
+
+    if _Bridge.connection_signature(new) != _Bridge.connection_signature(old):
+        fresh = set(changes.get("restarted", [])) | set(changes.get("started", []))
+        for sid in await scheduler.restart_server_mqtt_users(skip=fresh):
+            applied.append(f"plugin {sid} restarted (the MQTT broker changed)")
     for k, ids in changes.items():
         if ids:
             applied.append(f"plugins {k}: {', '.join(ids)}")
@@ -463,6 +470,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             tasks.append(asyncio.create_task(
                 backup_mod.scheduler_loop(settings.db, settings.process.data_dir, tz_name, settings.box),
                 name="backups"))
+    scheduler.server_mqtt = lambda: (current["config"].mqtt, current["config"].secret_lookup("settings", "mqtt"))
     scheduler.start(config.plugins)
     ssh = None
     if ssh_ctx is not None:

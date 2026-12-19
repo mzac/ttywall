@@ -469,6 +469,10 @@ async def _probe_setup(request: web.Request, body: dict[str, Any]):
             return typed[name]
         return store_lookup(config, name) if store_lookup else get_secret(config, name)
 
+    from ttywall.plugins.base import inherit_server_mqtt
+
+    cur = ctx.config_getter()
+    doc, lookup = inherit_server_mqtt(cls, doc, lookup, (cur.mqtt, cur.secret_lookup("settings", "mqtt")))
     return pid, cls, doc, lookup
 
 

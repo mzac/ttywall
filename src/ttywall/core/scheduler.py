@@ -14,7 +14,7 @@ from ttywall.config import ConfigError, PluginConfig, get_secret, parse_duration
 from ttywall.control.metrics import Metrics
 from ttywall.core.rules import RuleSet
 from ttywall.core.state import Snapshot, SourceState, Store
-from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry, describe_invalid, validate_options
+from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry, describe_invalid, inherit_server_mqtt, validate_options
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +96,9 @@ class Scheduler:
     ) -> None:
         # secret_factory(kind, owner) -> lookup(config, name): the settings store's resolver
         self.secret_factory = secret_factory
+        # () -> (mqtt section, its secret lookup) of the broker ttywall itself uses: for a source such as
+        # ``mqtt_topic`` that names no broker (set by app.py, refreshed on a configuration reload)
+        self.server_mqtt: Callable[[], tuple[Any, Any]] | None = None
         self.store = store
         self.registry = registry
         self.rules = rules
@@ -173,6 +176,32 @@ class Scheduler:
                 if sid not in restarted:
                     started.append(sid)
         return {"removed": removed, "restarted": restarted, "started": started}
+
+    async def restart_server_mqtt_users(self, skip: Any = ()) -> list[str]:
+        """Restart the instances that use the server's own MQTT broker (it changed); ``skip``: ids that were just
+        (re)started anyway."""
+        from ttywall.plugins.base import inherits_server_mqtt
+
+        ids: list[str] = []
+        cfgs: list[PluginConfig] = []
+        stopping: list[asyncio.Task] = []
+        for sid, inst in list(self._instances.items()):
+            if sid in skip:
+                continue
+            try:
+                cls = self.registry.get(inst.cfg.type)
+            except Exception:  # noqa: BLE001 unknown type: nothing to restart
+                continue
+            if inherits_server_mqtt(cls, inst.cfg.raw):
+                inst.task.cancel()
+                stopping.append(inst.task)
+                del self._instances[sid]
+                ids.append(sid)
+                cfgs.append(inst.cfg)
+        await asyncio.gather(*stopping, return_exceptions=True)
+        for cfg in cfgs:
+            self._start_one(cfg)
+        return ids
 
     def instance_ids(self) -> list[str]:
         return list(self._instances)
@@ -258,6 +287,8 @@ class Scheduler:
                 raise ConfigError(f"secret option {clear[0]!r} given in clear: store it encrypted "
                                   f"or use {clear[0]}_file / {clear[0]}_env")
             validate_options(type(plugin), raw)
+            lookup = self.secret_factory("plugins", sid) if self.secret_factory else None
+            raw, lookup = inherit_server_mqtt(type(plugin), raw, lookup, self.server_mqtt() if self.server_mqtt else None)
         except asyncio.CancelledError:
             raise
         except jsonschema.ValidationError as e:
@@ -273,7 +304,6 @@ class Scheduler:
             log.error("plugin %s: cannot start: %s", sid, msg)
             return
 
-        lookup = self.secret_factory("plugins", sid) if self.secret_factory else None
         secrets = _secret_values(plugin, raw, lookup)
         first_publish: list[float] = []  # mutable cell: time of first publish of this run
 
