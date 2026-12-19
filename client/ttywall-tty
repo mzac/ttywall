@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 
 VERSION = "1.0.0"
 PROTO = 2
+BELL_MIN_GAP = 2.0  # seconds: the client never rings more often than this (#135)
 MAX_MESSAGE = 1 << 20
 FRAME_TYPES = b"JDHCSRGPAK"
 FRAME_TIMEOUT = 10.0
@@ -2270,6 +2271,8 @@ class Client:
         self._ws: WebSocket | None = None
         self._status_now = asyncio.Event()
         self._identify_task: asyncio.Task[None] | None = None
+        self._bell_task: asyncio.Task[None] | None = None
+        self._bell_at = -1e9
         self._session_ctrl = False  # a C or D frame has arrived in this session
         self._reconnect = False
         self.keys_send: frozenset[str] = frozenset()  # the names the server asked for in this session
@@ -2305,7 +2308,7 @@ class Client:
                              "rows": self.rows, "term": term, "caps": [], "hostname": socket.gethostname()}
         h.update(identity(self.s.state_dir))   # sha256 of this file and the installer's build id (#154)
         if self.tty.owned:
-            h["caps"] = ["blank", "font", "rekey"]
+            h["caps"] = ["blank", "font", "rekey", "bell"]
             if self.keys_capable:
                 h["caps"].append("keys")
             fonts = list_fonts()
@@ -2320,7 +2323,7 @@ class Client:
             elif self.gfx_error:
                 h["gfx_error"] = self.gfx_error
         elif self.creds.api_key:
-            h["caps"] = ["rekey"]
+            h["caps"] = ["rekey", "bell"]
             if self.keys_capable:
                 h["caps"].append("keys")
         return encode_json("J", h)
@@ -2364,7 +2367,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -2375,6 +2378,8 @@ class Client:
             if self._identify_task and not self._identify_task.done():
                 self._identify_task.cancel()
             self._identify_task = asyncio.ensure_future(self._identify())
+        if isinstance(msg.get("bell"), dict):
+            self.ring_bell(msg["bell"].get("count"))
         if msg.get("reconnect") is True:
             self._reconnect = True
             if self._ws:
@@ -2461,6 +2466,27 @@ class Client:
 
     _font_error = ""
     blocks = False  # the loaded console font has the block elements (patch_font)
+
+    # -- bell (#135)
+    def ring_bell(self, count: Any) -> None:
+        """``C {"bell": {"count": N}}``: BEL to the console N times (1-5, 0.3 s apart). Rings at most once per 2 s
+        whatever the server sends; the server decides when (never on a muted wall), the client only rings."""
+        n = count if isinstance(count, int) and not isinstance(count, bool) else 1
+        n = max(1, min(5, n))
+        now = time.monotonic()
+        if now - self._bell_at < BELL_MIN_GAP or (self._bell_task and not self._bell_task.done()):
+            return
+        self._bell_at = now
+        self._bell_task = asyncio.ensure_future(self._bell(n))
+
+    async def _bell(self, n: int) -> None:
+        for i in range(n):
+            if i:
+                await asyncio.sleep(0.3)
+            try:
+                await self.tty.write(b"\a")
+            except OSError:
+                return
 
     # -- keys (17.8)
     def set_keys(self, names: Any) -> None:

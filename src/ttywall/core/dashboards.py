@@ -136,6 +136,13 @@ def effective_mode(config: Any, state: Mapping[str, Any], display_id: str) -> st
     return m if m in ("text", "graphics") else "text"
 
 
+def effective_bell(config: Any, state: Mapping[str, Any], display_id: str) -> str:
+    """#135: ``off`` (the default), ``once`` or ``repeat``: an override (MQTT) > the display's own setting."""
+    d = config.displays.get(display_id)
+    b = state.get("bell") or (d.bell if d else None)
+    return b if b in ("off", "once", "repeat") else "off"
+
+
 def page_graphics(config: Any, page: str) -> Mapping[str, Any] | None:
     """The ``graphics`` option of a page (D26), or None."""
     g = (config.pages.get(page) or {}).get("graphics")

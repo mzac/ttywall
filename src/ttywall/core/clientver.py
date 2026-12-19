@@ -47,6 +47,8 @@ def wanted(display: Any, mode: str | None = None) -> set[str]:
         out.add("keys")
     if (mode or getattr(display, "mode", "text")) == "graphics":
         out.add("gfx")
+    if getattr(display, "bell", "off") != "off":
+        out.add("bell")
     return out
 
 
@@ -57,6 +59,8 @@ def missing_features(hello: dict, wants: set[str] | frozenset[str] = frozenset()
     out = []
     if "keys" in wants and "keys" not in caps:
         out.append("keys")
+    if "bell" in wants and "bell" not in caps:
+        out.append("bell")
     if "gfx" in wants:
         g = hello.get("gfx") if isinstance(hello.get("gfx"), dict) else None
         if g is None:
@@ -73,6 +77,8 @@ def _why(feature: str, hello: dict) -> str:
     if feature == "keys":
         return "the client has no key input (started without a keyboard, or with --no-keys)" if hello.get("caps") \
             else "the client does not own its console (a --view client)"
+    if feature == "bell":
+        return "this client is older than the bell (update it)"
     if feature == "gfx":
         why = hello.get("gfx_error")
         return f"the client reported: {why}" if isinstance(why, str) and why else "the client offered no framebuffer"
