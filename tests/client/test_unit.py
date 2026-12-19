@@ -338,15 +338,25 @@ def test_gateway_neighbour_fallback_and_link_detail(tt, tmp_path, monkeypatch):
     assert tt.gateway_ok("192.0.2.9", arp=str(arp)) is False
 
     net = tmp_path / "net"
-    for name, extra in (("lo", None), ("eth0", "1000"), ("wlan0", None)):
+    noroute = str(tmp_path / "none")
+    for name, extra in (("lo", None), ("docker0", None), ("eth0", "1000"), ("wlan0", None)):
         (net / name).mkdir(parents=True)
-        (net / name / "operstate").write_text("up\n" if name != "lo" and name != "wlan0" else "down\n")
+        (net / name / "operstate").write_text("down\n" if name in ("lo", "wlan0") else "up\n")
+        if name in ("eth0", "wlan0"):
+            (net / name / "device").mkdir()
         if extra:
             (net / name / "speed").write_text(extra + "\n")
-    assert tt.link_state(str(net)) == "eth0 up, ethernet 1000 Mb/s"
+    # docker0 sorts first but is a bridge: the physical interface is taken
+    assert tt.link_state(str(net), noroute) == "eth0 up, ethernet 1000 Mb/s"
+    route = tmp_path / "route"
+    route.write_text("Iface\tDestination\tGateway\tFlags\n"
+                     "docker0\t00000000\t010200C0\t0003\n")
+    assert tt.default_route_iface(str(route)) == "docker0"
+    assert tt.link_state(str(net), str(route)) == "docker0 up"  # the default route's interface wins
     (net / "eth0" / "operstate").write_text("down\n")
+    (net / "docker0" / "operstate").write_text("down\n")
     (net / "wlan0" / "operstate").write_text("up\n")
     (net / "wlan0" / "wireless").mkdir()
-    assert tt.link_state(str(net)) == "wlan0 up, wifi"
+    assert tt.link_state(str(net), noroute) == "wlan0 up, wifi"
     (net / "wlan0" / "operstate").write_text("down\n")
-    assert tt.link_state(str(net)) == "no link"
+    assert tt.link_state(str(net), noroute) == "no link"

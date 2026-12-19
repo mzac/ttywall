@@ -968,27 +968,33 @@ def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str
     }
 
 
-def link_state(base: str = "/sys/class/net") -> str:
-    """`eth0 up, ethernet 1000 Mb/s` / `wlan0 up, wifi`; `no link` when no interface is up (carrier
-    detail only where the kernel reports it)."""
+def link_state(base: str = "/sys/class/net", route: str = "/proc/net/route") -> str:
+    """`eth0 up, ethernet 1000 Mb/s` / `wlan0 up, wifi`; `no link` when no interface is up. The default route's
+    interface wins, then a physical one, so a container bridge (docker0, br-*) is not taken for the link."""
     try:
+        up = []
         for name in sorted(os.listdir(base)):
             if name == "lo":
                 continue
             with open(f"{base}/{name}/operstate") as fh:
-                state = fh.read().strip()
-            if state != "up":
-                continue
+                if fh.read().strip() == "up":
+                    up.append(name)
+        if up:
+            via = default_route_iface(route)
+            name = via if via in up else next((n for n in up if os.path.exists(f"{base}/{n}/device")), up[0])
             wifi = os.path.isdir(f"{base}/{name}/wireless") or os.path.isdir(f"{base}/{name}/phy80211")
-            detail = ["wifi" if wifi else "ethernet"]
-            if not wifi:
-                try:
-                    speed = int((_read_first(f"{base}/{name}/speed") or "").strip())
-                    if speed > 0:
-                        detail.append(f"{speed} Mb/s")
-                except ValueError:
-                    pass
-            return f"{name} up, " + " ".join(detail)
+            if wifi:
+                return f"{name} up, wifi"
+            if not os.path.exists(f"{base}/{name}/device"):
+                return f"{name} up"  # virtual (bridge, tunnel, VLAN): no kind or speed to tell
+            detail = "ethernet"
+            try:
+                speed = int((_read_first(f"{base}/{name}/speed") or "").strip())
+                if speed > 0:
+                    detail += f" {speed} Mb/s"
+            except ValueError:
+                pass
+            return f"{name} up, {detail}"
         return "no link"
     except OSError:
         return ""
@@ -1018,6 +1024,18 @@ def clock_synced(flag: str = "/run/systemd/timesync/synchronized") -> bool | Non
         return rc != 5
     except (OSError, AttributeError, ImportError):
         return None
+
+
+def default_route_iface(route: str = "/proc/net/route") -> str:
+    text = _read_first(route) or ""
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        try:
+            if len(f) > 3 and f[1] == "00000000" and int(f[3], 16) & 1:
+                return f[0]
+        except ValueError:
+            continue
+    return ""
 
 
 def default_gateway(route: str = "/proc/net/route") -> str:
