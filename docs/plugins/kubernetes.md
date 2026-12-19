@@ -159,14 +159,14 @@ while they are a problem; nodes always have an item. Item keys: `node/<name>`, `
 
 | Widget | Shows | Options |
 |---|---|---|
-| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles (only `control-plane`, `master`, `worker`, `etcd`; other `node-role.kubernetes.io/*` labels are tags, not roles; no role label means `worker`), kubelet version, age. With `long: true` the `node_usage` form. | `max`, `long`, `roles` (`false` hides ROLES), `warn`, `crit` |
-| `node_usage` | Nodes in long form: status, role, CPU / memory / disk as bars with numbers, network rx/tx rate, kubelet version, uptime, age. | `max`, `roles` (`false` hides ROLES), `warn`, `crit` (percent, default 75 and 90: bar colours) |
+| `nodes` | Name, status (Ready, NotReady, SchedulingDisabled, maintenance), roles (only `control-plane`, `master`, `worker`, `etcd`; other `node-role.kubernetes.io/*` labels are tags, not roles; no role label means `worker`), kubelet version, age. With `long: true` the `node_usage` form. | `max`, `long`, `roles` (`false` hides ROLES), `role_labels` (list of other `node-role.kubernetes.io/<x>` labels to show after the roles), `warn`, `crit` |
+| `node_usage` | Nodes in long form: status, role, CPU / memory / disk as bars with numbers, network rx/tx rate, kubelet version, uptime, age. | `max`, `roles` (`false` hides ROLES), `role_labels` (other `node-role.kubernetes.io/<x>` labels to show after the roles), `warn`, `crit` (percent, default 75 and 90: bar colours) |
 | `workloads` | "N/M workloads fully ready" and the ones with missing replicas. | `max` |
 | `summary` | Nodes ready, pods by phase, unhealthy pods, workloads and per kind (Deployments, StatefulSets, DaemonSets) available, PVCs bound, cluster CPU and memory (or why metrics are missing), number of problems. Optional lines drop first in a short box. | none |
 | `problems` | This source's problem list. | `max` |
 | `pods_unhealthy` | Pods that are not Running and Ready: `namespace/pod`, reason, ready, restarts, age, node; worst first (red crit, amber warn, grey = still inside its grace period). "all N pods healthy" when empty. | `max`, `namespaces`, `exclude_namespaces` |
-| `top_pods` | The pods using most CPU (or memory), as bars with values. | `by` (`cpu` or `memory`), `max` (10), `namespaces`, `exclude_namespaces` |
-| `pods_summary` | Pods by phase, and pods per namespace as horizontal bars (largest namespaces). | `max` (8), `exclude_namespaces` |
+| `top_pods` | The pods using most CPU (or memory), as bars with values; the value column is kept first in a narrow box and long names are cut in the middle, keeping the pod hash. | `by` (`cpu` or `memory`), `max` (10), `namespaces`, `exclude_namespaces` |
+| `pods_summary` | Pods by phase, and pods per namespace as horizontal bars (largest namespaces); bars are at most 48 cells wide. | `max` (8), `exclude_namespaces` |
 
 Example box (`kubernetes` source with the id `k8s`):
 

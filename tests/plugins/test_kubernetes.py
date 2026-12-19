@@ -12,7 +12,7 @@ import jsonschema
 import pytest
 
 from tests.plugins.fakes.k8s import FakeK8s
-from tests.plugins.harness import T0, Harness, check_golden, view_of
+from tests.plugins.harness import SIZES, T0, Harness, check_golden, render, view_of
 from ttywall.plugins.base import validate_options
 from ttywall.config import PluginConfig
 from ttywall.core.httpclient import HttpSessions
@@ -24,6 +24,9 @@ from ttywall.plugin_api import AuthError
 from ttywall.plugins import kubernetes as K
 from ttywall.plugins.base import load_registry
 from ttywall.plugins.kubernetes import KubernetesPlugin, cron_period
+from ttywall.render.term import LINUX_BLOCKS
+
+K8S_SIZES = SIZES + (("160x45", 160, 45, (LINUX_BLOCKS,)),)
 
 TOKEN = "synthetic-sa-token-5678"
 
@@ -975,7 +978,38 @@ async def rich_view():
     ("top_pods", {"by": "memory", "max": 5}), ("pods_summary", {})])
 def test_new_widget_golden_frames(rich_view, widget, options):
     name = {"nodes": "nodes_long", "top_pods": "top_pods" + ("_mem" if options.get("by") else "")}.get(widget, widget)
-    check_golden(f"kubernetes_{name}", KubernetesPlugin.widgets[widget](options), rich_view)
+    check_golden(f"kubernetes_{name}", KubernetesPlugin.widgets[widget](options), rich_view, K8S_SIZES)
+
+
+def test_role_labels_option(rich_view):
+    """Other node-role labels are tags: shown only when the widget option names them."""
+    from ttywall.core.state import Snapshot
+    facts = dict(rich_view.facts)
+    facts["node/node2/tags"] = "app-a,avx"
+    facts["node/node1/tags"] = "avx"
+    v = view_of(Snapshot(items=list(rich_view.items), facts=facts), now=rich_view.now)
+    plain = render(KubernetesPlugin.widgets["node_usage"]({}), v, 160, 12, LINUX_BLOCKS)
+    assert "avx" not in plain and "app-a" not in plain
+    named = render(KubernetesPlugin.widgets["node_usage"]({"role_labels": ["avx", "app-a"]}), v, 160, 12, LINUX_BLOCKS)
+    assert "worker,avx,app-a" in named and "control-plane,avx" in named
+
+
+def test_top_pods_value_column_in_narrow_box(rich_view):
+    """The value column is reserved first, then the bar; the name is cut in the middle."""
+    for w in (14, 20, 30, 40):
+        out = render(KubernetesPlugin.widgets["top_pods"]({}), rich_view, w, 6, LINUX_BLOCKS).splitlines()[1:6]
+        assert [line.rstrip()[-4:].strip() for line in out][:2] == ["2.10", "1.20"], (w, out)
+    narrow = render(KubernetesPlugin.widgets["top_pods"]({}), rich_view, 24, 6, LINUX_BLOCKS)
+    assert "apps/w\u2026abcde" in narrow, narrow
+
+
+def test_meter_widgets_in_tiny_boxes(rich_view):
+    """top_pods and pods_summary render down to one cell wide; the value stays whole from 8 cells."""
+    for widget in ("top_pods", "pods_summary"):
+        for w in range(1, 16):
+            out = render(KubernetesPlugin.widgets[widget]({}), rich_view, w, 6, LINUX_BLOCKS).split("--- fg")[0]
+            if widget == "top_pods" and w >= 8:
+                assert out.splitlines()[1].endswith("2.10"), (w, out)
 
 
 def test_unhealthy_widget_filters_and_empty(rich_view):
