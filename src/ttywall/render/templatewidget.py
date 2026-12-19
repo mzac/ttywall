@@ -3,7 +3,9 @@ items of the sources (language: ``core/template.py``).
 
 Options (``OPTIONS_SCHEMA``, checked like every widget option): ``text`` (required, several lines, at most
 ``MAX_TEXT`` characters), ``align`` (``left`` | ``center`` | ``right``), ``valign`` (``top`` | ``middle`` |
-``bottom``), ``colour`` (a colour role, as the ``note`` widget), ``bold``. A missing value shows as ``--`` (amber), a
+``bottom``), ``colour`` (a colour role, as the ``note`` widget), ``bold``, ``border`` (``quiet``, the default: a grey
+border like ``note``; ``severity``: the border follows the problems of the sources the text names, as a ``value``
+box's, issue #410). A missing value shows as ``--`` (amber), a
 mistake in a placeholder as ``[error: ...]`` (red) in its place, a value of a stale or failed source dim. Long lines
 wrap at word boundaries; what does not fit is cut with an ellipsis. All text is sanitised before it reaches the grid.
 """
@@ -27,9 +29,32 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "valign": {"enum": ["top", "middle", "bottom"]},
         "colour": {"enum": list(COLOURS)},
         "bold": {"type": "boolean"},
+        "border": {"enum": ["quiet", "severity"]},
     },
     "required": ["text"],
 }
+
+def page_syntax_errors(doc: Mapping[str, Any]) -> list[tuple[int, str]]:
+    """(box index from 0, message) for each ``template`` box of a page whose text has a placeholder that does not
+    parse (issue #410). Saving and importing through the web interface refuse such a page; at load time a typo only
+    shows as an inline error and never drops the text."""
+    out: list[tuple[int, str]] = []
+    boxes = doc.get("boxes")
+    for i, b in enumerate(boxes if isinstance(boxes, list) else []):
+        o = b.get("options") if isinstance(b, Mapping) else None
+        if isinstance(b, Mapping) and b.get("widget") == "template" and isinstance(o, Mapping) and isinstance(o.get("text"), str):
+            out.extend((i, f"box {i + 1} (template): {m}") for m in T.check(o["text"])[:3])
+    return out
+
+
+def border_sources(store: Any, options: Mapping[str, Any]) -> set[str]:
+    """The configured sources a ``border: severity`` box follows: those the text names (``<source>.x``,
+    ``fact('<source>', ...)``, ``item('<source>', ...)``); none for ``border: quiet`` (the default)."""
+    text = options.get("text")
+    if options.get("border") != "severity" or not isinstance(text, str):
+        return set()
+    return T.referenced_sources(text) & set(store.source_ids())
+
 
 Cell = tuple[str, "str | None", bool]  # character, colour name, bold
 

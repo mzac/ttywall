@@ -443,7 +443,8 @@ The box has a quiet grey border and the box title.
 
 **`template`** (core, no source prefix, issue #200) is text with `{{ expression }}` placeholders filled from the facts
 and items of any source, evaluated on the server (`core/template.py`, `render/templatewidget.py`). Options: `text`
-(required, at most 2000 characters, several lines), `align`, `valign`, `colour`, `bold` as for `note`. Example:
+(required, at most 2000 characters, several lines), `align`, `valign`, `colour`, `bold` as for `note`, and `border`
+(`quiet` or `severity`, below). Example:
 
 ```yaml
 pages:
@@ -477,11 +478,15 @@ pages:
   items, problems, source status), never settings or secrets.
 - `POST /api/v1/pages/template-preview` (`{"text": "..."}`) returns the filled text and the mistakes of each placeholder
   from the live state (admin), plus `syntax` (the placeholders that do not parse). The page editor has a form for the
-  box: the text, a live preview next to it (refreshed 0.3 s after typing), align, vertical align, colour and bold. A page
-  save is refused (422, `field: boxes.<n>.options.text`) when a placeholder does not parse; a typo already stored shows
-  as an inline error and never drops the text.
+  box: the text, a live preview next to it (refreshed 0.3 s after typing), align, vertical align, colour, bold and border.
+  A page save is refused (422, `field: boxes.<n>.options.text`) when a placeholder does not parse, and so is a YAML
+  import through the web interface; a typo already stored (in the bootstrap file, for one) shows as an inline error and
+  never drops the text.
 
-The box has a quiet grey border. Deleting a source that a template reads is refused like for a `value` box.
+The box has a quiet grey border (`border: quiet`, the default). With `border: severity` the border follows the open
+problems of the sources the text names (`<source>.x`, `fact('<source>', ...)`, `item('<source>', ...)`) as a `value`
+box's does: amber for a warning, red and flashing for a new critical, the acked colour when all are acked, dotted when
+one of them is stale or failed. `problems.*` and `count(problems, ...)` name no source and do not colour it. Deleting a source that a template reads is refused like for a `value` box.
 
 **`strip`** (core, no source prefix, issue #159) is one line (two when narrow) with one coloured cell per source, such as
 `K8S 8/8 · NET ok 14 ms · ICINGA 4c 8w 1c(ack) · UPS 100% 1h`. It has no border and fits in one or two rows. Options

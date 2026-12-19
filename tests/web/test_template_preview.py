@@ -27,3 +27,9 @@ async def test_save_refuses_a_bad_placeholder(wenv):  # noqa: F811
     st, d = await call(wenv, "put", "pages/tpl", _page("x {{ 1 + }}"))
     assert st == 422 and d["error"]["field"] == "boxes.0.options.text", d
     assert (await call(wenv, "put", "pages/tpl", _page("x {{ 1 + 1 }} {{ ghost.x }}")))[0] in (200, 201, 204)
+
+
+async def test_import_refuses_a_bad_placeholder(wenv):  # noqa: F811
+    y = "pages:\n  tplimp:\n    boxes:\n      - widget: template\n        at: [0, 0, 12, 4]\n        options: {text: 'x {{ 1 + }}'}\n"
+    st, d = await call(wenv, "post", "config/import", {"yaml": y, "dry_run": True})
+    assert st == 422 and "box 1 (template)" in d["error"]["message"], d

@@ -163,20 +163,6 @@ def _box_field(msg: str) -> str | None:
     return f"boxes.{int(m.group(1)) - 1}" if m else ("boxes" if msg.startswith("boxes") else None)
 
 
-def _template_errors(doc: dict[str, Any]) -> list[tuple[int, str]]:
-    """#410: (box index from 0, message) for each ``template`` box whose text has a placeholder that does not parse.
-    Only a save checks this: at load time a typo shows as an inline error, it never drops the text."""
-    from ttywall.core import template as T
-
-    out: list[tuple[int, str]] = []
-    boxes = doc.get("boxes")
-    for i, b in enumerate(boxes if isinstance(boxes, list) else []):
-        o = b.get("options") if isinstance(b, dict) else None
-        if isinstance(b, dict) and b.get("widget") == "template" and isinstance(o, dict) and isinstance(o.get("text"), str):
-            out.extend((i, f"box {i + 1} (template): {m}") for m in T.check(o["text"])[:3])
-    return out
-
-
 def _put(kind: str):
     label = KINDS[kind]
 
@@ -194,7 +180,9 @@ def _put(kind: str):
             bad = PL.problems(doc, limit=True)
             if bad:
                 raise ApiError(422, "invalid", "; ".join(bad)[:400], field=_box_field(bad[0]))
-            tbad = _template_errors(doc)
+            from ttywall.render.templatewidget import page_syntax_errors
+
+            tbad = page_syntax_errors(doc)
             if tbad:
                 raise ApiError(422, "invalid", "; ".join(m for _, m in tbad)[:400], field=f"boxes.{tbad[0][0]}.options.text")
             from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file

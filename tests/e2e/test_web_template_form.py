@@ -29,15 +29,19 @@ def test_template_form(base, size, name):  # noqa: F811
             expect(pg.locator("#pe-tpl-out")).to_contain_text("critical")
             pg.fill("#pe-tpl-text", "a {{ 1 + 2 }} b {{ 1 / 0 }}")
             pg.select_option("#pe-tpl-colour", "amber")
+            pg.select_option("#pe-tpl-border", "severity")
             expect(pg.locator("#pe-tpl-out")).to_contain_text("a 3 b")
             expect(pg.locator("#pe-tpl-errs li").first).to_be_visible()
             o = json.loads(pg.locator(OPT).first.input_value())
-            assert o["text"] == "a {{ 1 + 2 }} b {{ 1 / 0 }}" and o["colour"] == "amber", o
+            assert o["text"] == "a {{ 1 + 2 }} b {{ 1 / 0 }}" and o["colour"] == "amber" and o["border"] == "severity", o
             pg.fill("#pe-tpl-text", "x {{ 1 + }}")
             expect(pg.locator("#pe-tpl-errs li").first).to_be_visible()
             expect(pg.locator("#pe-tpl-errs")).to_contain_text("too early")
+            pg.click("#page-apply")  # a placeholder that does not parse: the save is refused, the text is marked
+            expect(pg.locator("#pe-tpl-text")).to_have_attribute("aria-invalid", "true")
+            expect(pg.locator("#form-error")).to_contain_text("box 1 (template)")
             shot(pg, "template-form-" + name)
-            assert pg.errors == [], pg.errors
+            assert [e for e in pg.errors if "422" not in e] == [], pg.errors  # the refused save is the only one
             ctx.close()
         finally:
             br.close()

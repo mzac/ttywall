@@ -1632,7 +1632,7 @@
       NOTE_F.forEach(function (f) {
         var n = $(f[0]), v = o ? o[f[1]] : undefined;
         // an explicit default (align left, valign top) shows as the empty choice that stands for it
-        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') ? '' : String(v);
+        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') || (f[1] === 'border' && v === 'quiet') ? '' : String(v);
         n.disabled = o === null || pageLocked;
       });
       $('pe-note').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
@@ -1696,7 +1696,7 @@
     var noteTyping = false;
     $('pe-note-text').addEventListener('blur', function () { noteTyping = false; });
     // #410: the template widget's options as a form, with the text filled from the live state next to it
-    var TPL_F = [['pe-tpl-text', 'text', 's'], ['pe-tpl-align', 'align', 's'], ['pe-tpl-valign', 'valign', 's'], ['pe-tpl-colour', 'colour', 's'], ['pe-tpl-bold', 'bold', 'b']];
+    var TPL_F = [['pe-tpl-text', 'text', 's'], ['pe-tpl-align', 'align', 's'], ['pe-tpl-valign', 'valign', 's'], ['pe-tpl-colour', 'colour', 's'], ['pe-tpl-bold', 'bold', 'b'], ['pe-tpl-border', 'border', 's']];
     var tplTyping = false, tplTimer = null, tplSeq = 0, TPL_DEFAULT = "{{ count(problems, sev='crit') }} critical, {{ count(problems, sev='warn') }} warning";
     function tplPreview() {
       var t = $('pe-tpl-text').value, seq = ++tplSeq, out = $('pe-tpl-out'), ul = $('pe-tpl-errs');
@@ -1713,7 +1713,7 @@
       $('pe-tpl').hidden = !ok; if (!ok) return;
       TPL_F.forEach(function (f) {
         var n = $(f[0]), v = o ? o[f[1]] : undefined;
-        if (f[2] === 'b') n.checked = v === true; else if (document.activeElement !== n || n.value !== String(v === undefined || v === null ? '' : v)) n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') ? '' : String(v);
+        if (f[2] === 'b') n.checked = v === true; else if (document.activeElement !== n || n.value !== String(v === undefined || v === null ? '' : v)) n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') || (f[1] === 'border' && v === 'quiet') ? '' : String(v);
         n.disabled = o === null || pageLocked;
       });
       $('pe-tpl').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
@@ -2366,6 +2366,7 @@
       var det = $('page-boxes').closest('details'); if (det) det.open = true;
       var ins = row.querySelectorAll('input, select'), k = m[2];
       markEl(k === 'at' ? ins[1] : k === 'widget' ? ins[0] : k === 'title' ? ins[5] : k === 'options' ? ins[6] : ins[0]);
+      if (/\.options\.text$/.test(String(e.field)) && !$('pe-tpl').hidden) markEl($('pe-tpl-text'), e.message);  // #410: the template's text too
     }
     $('page-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
