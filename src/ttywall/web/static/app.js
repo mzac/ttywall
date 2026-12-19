@@ -273,8 +273,10 @@
     function rows() { return Array.prototype.slice.call((tbl.tBodies[0] || tbl).querySelectorAll('tr[data-id]')); }
     function val(tr, k) { return k === 'id' ? (tr.dataset.id || '') : (tr.dataset[k] || ''); }
     function cmp(k, x, y) {
-      if (CMP[k]) return CMP[k](x, y);
-      if (NUM[k]) return Number(x) - Number(y);
+      var own = Object.prototype.hasOwnProperty;  // k is always a header's data-sort, but never dispatch on an inherited name
+      var f = own.call(CMP, k) ? CMP[k] : null;
+      if (typeof f === 'function') return f(x, y);
+      if (own.call(NUM, k) && NUM[k]) return Number(x) - Number(y);
       return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
     }
     function visible(tr, q) {
