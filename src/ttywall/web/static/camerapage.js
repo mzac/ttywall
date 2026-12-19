@@ -546,7 +546,12 @@
       liftTo(P, dxp, dyp);
       var got = nearest(P, Math.round(dxp / cp.w), Math.round(dyp / cp.h), cp);
       if (!got) return;
-      P.res = got.res; var ph = phEl(); placeAt(ph, got.res[P.i]); ph.classList.toggle('blocked', !!got.blocked);
+      P.res = got.res; followTiles(P);
+      var ph = phEl(); placeAt(ph, got.res[P.i]); ph.classList.toggle('blocked', !!got.blocked);
+    }
+    // the other boxes are the tiles: they follow the drag live (the server's tiles below are covered), the server preview only catches up after the drop
+    function followTiles(P) {
+      sel.forEach(function (s, k) { var d = dom.ov.children[k]; if (k !== P.i && d && P.res[k]) placeAt(d, P.res[k]); });
     }
     function endDrag(commit) {
       var P = cdrag; if (!P) return; cdrag = null;

@@ -486,3 +486,41 @@ def test_custom_layout_drop_new_camera_on_spot(base):
                 assert errors == [], errors
         finally:
             br.close()
+
+
+def test_custom_layout_tiles_follow_drag(base):
+    """#358: while a box is dragged over another, the other box (the tile) moves along live."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pg = br.new_context(viewport=size).new_page()
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", "followpage")
+                pg.check("[aria-label='use camera Porch']")
+                pg.check("[aria-label='use camera Driveway']")
+                pg.select_option("[aria-label='camera page layout']", "custom")
+                pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+                pg.wait_for_function("() => document.querySelectorAll('#pe-stage .cam-ov .pe-b').length == 2")
+                pg.wait_for_function("() => document.querySelector('#pe-stage .cam-ov').getBoundingClientRect().width > 50")
+                bx = lambda i: pg.evaluate("i => { const r = document.querySelectorAll('#pe-stage .cam-ov .pe-b')[i].getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }", i)
+                pg.locator('#pe-stage .cam-ov').scroll_into_view_if_needed()
+                a, b = bx(0), bx(1)
+                pg.mouse.move(a[0] + a[2] / 2, a[1] + a[3] / 2)
+                pg.mouse.down()
+                steps = 12
+                tx, ty = b[0] + b[2] / 2, b[1] + b[3] / 2
+                pg.mouse.move(tx, ty, steps=steps)
+                pg.wait_for_timeout(400)
+                assert pg.evaluate("document.querySelector('#pe-stage').classList.contains('dragging')") is True
+                moved = bx(1)
+                pg.mouse.up()
+                assert moved != b, (moved, b)
+        finally:
+            br.close()
