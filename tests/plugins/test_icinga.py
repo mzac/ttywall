@@ -269,12 +269,16 @@ async def test_a_refused_stream_is_tried_again_at_the_next_resync(ic, caplog):
     async with Run(ic) as r:
         await r.sees(f"service/{WEB}!http", Severity.CRIT)
         assert len(ic.stream_requests) == 1
+        r.clock.advance(301)  # still refused at the first retry: polling goes on, quietly
+        await r.h.until(lambda: len(ic.stream_requests) == 2, timeout=5)
+        assert len(ic.stream_requests) == 2, "the subscription was not retried"
         ic.stream_status = 200  # the admin grants "events/*"
         r.clock.advance(301)
         await r.h.until(lambda: ic.streams, timeout=5)
         assert ic.streams, "the subscription was not retried"
         ic.set_state(WEB, "http", 0)  # an event now clears it quickly
         await r.sees(f"service/{WEB}!http", gone=True)
+        assert len(ic.stream_requests) == 3  # one subscription per try, not reopened right after it worked
     assert caplog.text.count("event stream works again") == 1
     assert caplog.text.count("not allowed for this API user") == 1
 

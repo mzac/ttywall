@@ -316,6 +316,7 @@ class IcingaPlugin(Plugin):
         stream_resync = float(ctx.config.get("resync", 300))
         resync_every = stream_resync if use_stream else ctx.interval
         last_try = 0.0  # when the refused stream was last tried
+        retrying = False  # the stream is being tried again after a refusal
         tick = max(0.05, min(ctx.interval / 2, 1.0))
         st = _Stream(down_since=self._mono())
         last_sig: Any = None
@@ -325,23 +326,15 @@ class IcingaPlugin(Plugin):
             while True:
                 mono = self._mono()
                 if use_stream and st.no_stream:  # not allowed to stream: from now on a full read every interval
-                    use_stream, resync_every, st.task, last_try = False, ctx.interval, None, mono
+                    if not retrying:  # the first refusal; a retry counts from when it was started
+                        last_try = mono
+                    use_stream, resync_every, st.task, retrying = False, ctx.interval, None, False
                 elif want_stream and not use_stream and mono - last_try >= stream_resync:
                     # polling because the stream was refused: try the subscription again (the permission may have been
-                    # granted since); a refusal again is silent, a working stream is logged once
-                    st.no_stream, st.connected, st.down_since, st.wake = False, False, mono, asyncio.Event()
-                    st.task = asyncio.create_task(self._stream_loop(ctx, st), name=f"icinga:{ctx.id}")
-                    for _ in range(int(STREAM_CONNECT_WAIT / 0.05)):
-                        if st.connected or st.task.done():
-                            break
-                        await asyncio.sleep(0.05)
-                    last_try = mono
-                    if st.no_stream:
-                        st.task = None
-                    elif st.error is None:
-                        use_stream, resync_every, last_sync = True, stream_resync, -1e18
-                        if st.connected:
-                            ctx.logger.info("icinga: the event stream works again; instant updates resumed")
+                    # granted since) through the normal (re)open below, with a full read; a refusal again lands in the
+                    # branch above on the next pass and stays quiet, a working stream is logged once
+                    st.no_stream, st.task, last_try = False, None, mono
+                    use_stream, resync_every, last_sync, retrying = True, stream_resync, -1e18, True
                 if use_stream and (st.task is None or mono - last_sync >= resync_every):
                     # (re)open the stream before the resync, so that nothing between the two is lost; recycling it at
                     # every resync also ends a half-open connection that never delivers anything
@@ -354,6 +347,9 @@ class IcingaPlugin(Plugin):
                         if st.connected or st.task.done():
                             break
                         await asyncio.sleep(0.05)
+                if retrying and st.connected:
+                    retrying = False
+                    ctx.logger.info("icinga: the event stream works again; instant updates resumed")
                 if mono - last_sync >= resync_every:
                     started = self._now()
                     await self._resync(ctx)
