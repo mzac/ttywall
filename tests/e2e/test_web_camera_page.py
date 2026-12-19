@@ -446,11 +446,15 @@ def test_custom_layout_drop_new_camera_on_spot(base):
                     window.__ph = !document.querySelector('#pe-stage .pe-ph').hidden;
                     window.__dim = document.querySelector('#pe-stage').classList.contains('dragging');
                     at(ov, 'drop'); at(row, 'dragend');
+                    window.__stale = document.querySelector('#pe-stage').classList.contains('pv-stale');
                 }""", ["[aria-label='use camera Driveway']", 0.9, 0.9])
                 assert pg.evaluate("window.__ph") is True
                 # #334: the preview's tiles are dimmed while the camera is dragged in, and normal again after the drop
                 assert pg.evaluate("window.__dim") is True
                 assert pg.evaluate("document.querySelector('#pe-stage').classList.contains('dragging')") is False
+                # ... and stay dimmed until the preview for the new layout is drawn
+                assert pg.evaluate("window.__stale") is True
+                pg.wait_for_function("() => !document.querySelector('#pe-stage').classList.contains('pv-stale')")
                 assert len(boxes()) == 2, boxes()
                 d = [b for b in boxes() if b.startswith("camera Driveway")][0]
                 assert "column 9, row 7, 4 by 2" in d, d

@@ -1913,11 +1913,14 @@
       return doc;
     }
     var previewSeq = 0;
-    function schedulePreview() { if (pdrag) return; if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
+    // camera pages (#334): the preview's placeholder tiles stay dimmed from a change until the preview for it is drawn,
+    // so they never show other places than the boxes over them (the 300 ms wait plus the round trip)
+    function pvStale(on) { $('pe-stage').classList.toggle('pv-stale', on && pkind === 'cameras'); }
+    function schedulePreview() { if (pdrag) return; pvStale(true); if (pageTimer) clearTimeout(pageTimer); pageTimer = setTimeout(preview, 300); }
     function preview() {
       if (pdrag) return;  // the preview does not change under a drag; one refresh follows the drop
       var doc;
-      try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
+      try { doc = collectPage(); } catch (e) { pvStale(false); $('prev-info').textContent = visible(e.message); return; }
       var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null; if (pageStored) body.page_id = $('page-id').value;
       var seq = ++previewSeq;
       api('POST', 'pages/preview', body).then(function (d) {
@@ -1927,8 +1930,8 @@
         drawRuns($('preview'), d.lines, d.palette);
         // the page's area is the preview without its header and footer rows: the camera boxes (#173) use it too
         var st = $('pe-stage').style; st.setProperty('--pv-top', (100 / pvRows) + '%'); st.setProperty('--pv-bot', (100 / pvRows) + '%');
-        fit(); syncOverlay();
-      }, function (e) { if (seq === previewSeq) $('prev-info').textContent = visible(e.message); });
+        fit(); syncOverlay(); pvStale(false);
+      }, function (e) { if (seq === previewSeq) { pvStale(false); $('prev-info').textContent = visible(e.message); } });
     }
     // the preview takes the room there is: the biggest font that keeps the whole page inside the box (no scroll bars)
     var fitLate = false;
