@@ -535,7 +535,7 @@
         catBox.hidden = false;
         catKeys.forEach(function (k) {
           var b = el('button', { type: 'button', 'class': 'chip', 'aria-pressed': 'false' }, [(k === 'all' ? 'All categories' : catLabels[k]) + ' ', el('span', { 'class': 'chipn', 'data-catn': k })]);
-          b.dataset.catchip = k; catBox.appendChild(b);
+          b.dataset.catchip = k; catBox.appendChild(b); catBox.appendChild(document.createTextNode(' '));
         });
       }
       var h = window.TTYSort.attach({
