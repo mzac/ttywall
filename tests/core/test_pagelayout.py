@@ -138,7 +138,7 @@ def test_push_resize_pushes_and_shrinking_lets_neighbours_float_back():
     grown = PL.push(d, 0, [0, 0, 12, 5])
     assert grown[1] == [0, 5, 12, 3]
     d2 = {**d, "boxes": [{**b, "at": a} for b, a in zip(d["boxes"], grown, strict=True)]}
-    back = PL.push(d2, 0, [0, 0, 12, 3])
+    back = PL.push(d2, 0, [0, 0, 12, 3], gravity=True)
     assert back[1] == [0, 3, 12, 3]
 
 
@@ -291,3 +291,14 @@ def test_push_up_and_resize_north_pushes_up():
     assert got[0] == [0, 0, 6, 3]
     got = solve(d, 2, [0, 4, 6, 8], edge="n", gravity=False)  # up into b: b is pushed up, a is not in its way
     assert got is None or no_overlap(d, got)
+
+
+def test_gravity_is_off_by_default_and_pack_up_closes_gaps_once():
+    d = {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "a", "at": [0, 0, 6, 3]}, {"widget": "b", "at": [6, 0, 6, 3]}]}
+    got = PL.push(d, 1, [6, 5, 6, 3])
+    assert got == [[0, 0, 6, 3], [6, 5, 6, 3]]  # a box moved down stays down, the gap is kept
+    d["boxes"][1]["at"] = [6, 5, 6, 3]
+    assert PL.pack_up(d) == [[0, 0, 6, 3], [6, 0, 6, 3]]
+    d["boxes"][0]["at"] = [0, 2, 6, 3]
+    d["boxes"][1]["at"] = [0, 6, 6, 3]
+    assert PL.pack_up(d) == [[0, 0, 6, 3], [0, 3, 6, 3]]

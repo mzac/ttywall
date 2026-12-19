@@ -211,11 +211,12 @@
 <p class="dim" id="pe-camstatus" role="status" aria-live="polite" hidden></p>
 <div class="pe-boxonly">
 <h3>Boxes</h3>
-<p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. Boxes in the way are pushed aside (and float back up when there is room). Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc during a drag cancels it, otherwise Esc or a click on an empty spot deselects. Ctrl+Z undoes, Ctrl+Shift+Z redoes. On a touch screen tap a box to select it, then drag it or its handles. The tools are under the preview.</p>
+<p class="dim pe-help">Click a box in the preview to select it; drag it to move, drag its edges to resize. A box stays where you drop it and empty space is fine; boxes in the way are pushed aside. "Pack up" floats every box up once (Undo brings the layout back); tick "Float boxes up" to do that after every move. Arrow keys move the selected box (Shift = 5 cells), Alt or Ctrl + arrows resize it, Esc during a drag cancels it, otherwise Esc or a click on an empty spot deselects. Ctrl+Z undoes, Ctrl+Shift+Z redoes. On a touch screen tap a box to select it, then drag it or its handles. The tools are under the preview.</p>
 <fieldset class="pe-group pe-arr"><legend>Arrange</legend>
 <p class="actions"><select id="pe-sizes" aria-label="box sizes for Auto-arrange" data-nodirty><option value="keep">Keep sizes</option><option value="natural">Natural sizes</option><option value="fill">Fill the page</option></select>
 <button type="button" id="pe-arrange">Auto-arrange</button> <button type="button" id="pe-fill">Fill gaps</button> <button type="button" id="pe-undo" disabled title="Ctrl+Z">Undo</button> <button type="button" id="pe-redo" disabled title="Ctrl+Shift+Z or Ctrl+Y">Redo</button>
-<label title="off: boxes float up into free space and other boxes are pushed out of the way; on: they stay where they are"><input type="checkbox" id="pe-keep" data-nodirty> Keep boxes where they are</label></p>
+<button type="button" id="pe-pack" title="Float every box up once to close the gaps above it">Pack up</button>
+<label title="off (default): a box stays where you drop it, empty space is fine; on: after every move the boxes float up into free space. Remembered in this browser"><input type="checkbox" id="pe-float" data-nodirty> Float boxes up</label></p>
 </fieldset>
 <details id="pe-adv"><summary>Advanced</summary>
 <p class="dim pe-help">The page is a grid of cells; boxes snap to it. More cells = finer positions.</p>

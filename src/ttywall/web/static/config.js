@@ -1325,12 +1325,17 @@
       return bad;
     }
     // ---- push and gravity: web/static/pagelayout.js, the same rules as core/pagelayout.py; the server decides at the end ----
-    function keepPlace() { return $('pe-keep').checked; }
+    function floatOn() { return $('pe-float').checked; }
+    (function () {
+      var k = 'ttywall.pe.float', f = $('pe-float');
+      try { f.checked = localStorage.getItem(k) === '1'; } catch (e) { /* storage off: stays unticked */ }
+      f.addEventListener('change', function () { try { localStorage.setItem(k, f.checked ? '1' : '0'); } catch (e) { /* ignore */ } });
+    })();
     function minsNow() { var g = gridNow(); return pbox.map(function (b) { return minCells(b.widget, g.c, g.r); }); }
     // box i to ``a`` with the boxes of ``base`` (a list of at) moved out of the way; null when it cannot be done
     function solveAt(base, i, a, edge) {
       var g = gridNow();
-      return PageLayout.solve(base, minsNow(), i, a, g.c, g.r, { edge: edge || '', gravity: !keepPlace() });
+      return PageLayout.solve(base, minsNow(), i, a, g.c, g.r, { edge: edge || '', gravity: floatOn() });
     }
     var sameAt = function (p, q) { return p.join(',') === q.join(','); };
     function allAt() { return pbox.map(function (b) { return b.at.slice(); }); }
@@ -1346,7 +1351,7 @@
     function confirmMove(base, i, a, edge) {
       var doc; try { doc = collectPage(); } catch (e) { return; }
       doc.boxes.forEach(function (bx, k) { bx.at = base[k].slice(); });
-      var body = sizeBody($('prev-size').value); body.op = 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = !keepPlace();
+      var body = sizeBody($('prev-size').value); body.op = 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = floatOn();
       if (edge) body.edge = edge;
       var mine = allAt().join('|'), seq = ++moveSeq, ul = pundo.length;
       api('POST', 'pages/layout', body).then(function (d) {
@@ -1550,8 +1555,8 @@
         if (got.blocked) say('no room there: the box stays where it fits');
       }
       // gravity takes the box straight back: say so once, or the drag looks dead
-      var back = !got.blocked && !keepPlace() && !sameAt(got.cand, P.start) && got.res.join('|') === P.base.join('|');
-      if (back && !P.hint) say('box ' + boxName(i) + ' floats back up: gravity is on (tick "Keep boxes where they are" to place it freely)');
+      var back = !got.blocked && floatOn() && !sameAt(got.cand, P.start) && got.res.join('|') === P.base.join('|');
+      if (back && !P.hint) say('box ' + boxName(i) + ' floats back up: "Float boxes up" is on (untick it to place boxes freely)');
       P.hint = back;
       if (got.res.join('|') !== allAt().join('|')) setAll(got.res, true);
       place(phEl(), pbox[i].at);
@@ -1596,7 +1601,7 @@
           say((resize ? 'resized: ' : 'moved: ') + 'box ' + boxName(i) + ' ' + atText(got[i]) + (got.join('|') !== base.map(function (x, k) { return k === i ? a : x; }).join('|') ? ' (other boxes moved)' : '')); return true;
         }
       }
-      if (floated) { say('box ' + boxName(i) + ' floats back up: gravity is on (tick "Keep boxes where they are" to place it freely)'); return false; }
+      if (floated) { say('box ' + boxName(i) + ' floats back up: "Float boxes up" is on (untick it to place boxes freely)'); return false; }
       say('box ' + boxName(i) + ' cannot ' + (resize ? 'be resized' : 'move') + ' that way (grid edge, its minimum size, or no room: the page is full)');
       return false;
     }
@@ -1862,10 +1867,11 @@
       natural: 'every box at the size its widget prefers, packed (Undo brings the old layout back)',
       fill: 'boxes at their preferred size, grown into the free space (Undo brings the old layout back)' };
     $('pe-arrange').addEventListener('click', function () { var m = $('pe-sizes').value; relayout('arrange', ARRANGE_DONE[m], { sizes: m }); });
+    $('pe-pack').addEventListener('click', function () { relayout('pack', 'boxes floated up (Undo brings the old layout back)'); });
     $('pe-fill').addEventListener('click', function () { relayout('fill', 'boxes grown into the free space next to them (Undo brings the old layout back)'); });
     $('pe-sizefit').addEventListener('click', function () {
       if (psel < 0) return;
-      relayout('fit', 'box ' + boxName(psel) + ' sized to fit (Undo brings the old layout back)', { index: psel, gravity: !keepPlace() });
+      relayout('fit', 'box ' + boxName(psel) + ' sized to fit (Undo brings the old layout back)', { index: psel, gravity: floatOn() });
     });
     ['page-cols', 'page-rows'].forEach(function (id) { $(id).addEventListener('input', function () { syncOverlay(); infoLine(); schedulePreview(); }); });
     // the size the preview is rendered for also decides the minimum sizes of the boxes: take it from the choice at once

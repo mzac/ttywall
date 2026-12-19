@@ -203,6 +203,7 @@ def test_gravity_floats_the_dropped_box_and_the_placeholder_shows_it(base):
             ctx, pg = open_editor(br, base, DESKTOP, "gravity")
             two_boxes(pg)
             set_boxes(pg, [[0, 0, 6, 4], [6, 0, 6, 4]])
+            pg.check("#pe-float")  # gravity is opt-in
             cw, ch = cell_px(pg)
             x, y, _ = centre(pg, 1)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 5, steps=8)
@@ -211,6 +212,37 @@ def test_gravity_floats_the_dropped_box_and_the_placeholder_shows_it(base):
             pg.mouse.up()
             settle(pg)
             assert pg.evaluate(BOXES)[1] == [6, 0, 6, 4]
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("viewport,name", [(DESKTOP, "free"), (PHONE, "freephone")])
+def test_a_dropped_box_stays_and_pack_up_closes_the_gap_and_undo_restores(base, viewport, name):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, viewport, name)
+            two_boxes(pg)
+            set_boxes(pg, [[0, 0, 6, 4], [6, 0, 6, 4]])
+            assert not pg.is_checked("#pe-float")
+            if viewport is DESKTOP:
+                ch = cell_px(pg)[1]
+                x, y, _ = centre(pg, 1)
+                pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + ch * 2, steps=6); pg.mouse.move(x, y + ch * 3.1, steps=4)
+                pg.mouse.up()
+            else:  # on a phone the on-screen buttons move the selected box
+                pg.locator("#pe-overlay .pe-b").nth(1).focus()
+                for _ in range(3):
+                    pg.click("#pe-down")
+            settle(pg)
+            moved = pg.evaluate(BOXES)
+            assert moved[1][1] == 3 and moved[0] == [0, 0, 6, 4], moved  # it stays where it was dropped
+            pg.click("#pe-pack")
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.includes('floated up')")
+            assert pg.evaluate(BOXES)[1] == [6, 0, 6, 4]
+            pg.click("#pe-undo")
+            assert pg.evaluate(BOXES) == moved
             ctx.close()
         finally:
             br.close()
@@ -232,7 +264,7 @@ def test_touch_a_swipe_on_an_unselected_box_does_not_drag_and_handles_are_finger
             pg.wait_for_selector("#preview span")
             pg.wait_for_function("() => document.querySelector('#pe-stage').style.width")
             two_boxes(pg)
-            pg.check("#pe-keep")
+            pg.uncheck("#pe-float")
             set_boxes(pg, [[0, 0, 12, 5], [0, 5, 12, 7]])
             cdp = ctx.new_cdp_session(pg)
 
