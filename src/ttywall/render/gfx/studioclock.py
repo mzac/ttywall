@@ -18,7 +18,7 @@ from typing import Any, Callable, Sequence
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from ttywall.core import clockopts as CO
-from ttywall.render.gfx.scene import font
+from ttywall.render.gfx.scene import font, scene_colours
 
 RGB = tuple[int, int, int]
 LEVELS = 8              # brightness steps of a fading tick
@@ -221,9 +221,10 @@ class ClockScene:
                  seconds_digits: RGB | None = (255, 40, 30), unlit: RGB = (41, 6, 5), background: RGB = (0, 0, 0),
                  ghost: bool = False, glow: bool = True, alerts: bool = True, zones: Sequence[tuple[str, str]] = (),
                  lamps: Sequence[tuple] = (), countdown: tuple | None = None, hour_format: str = "24h",
-                 tz_label: bool = True, ampm: RGB = (40, 240, 80), **_ignored: Any) -> None:
+                 tz_label: bool = True, ampm: RGB = (40, 240, 80), tc: Sequence = (), **_ignored: Any) -> None:
         self.size = (max(16, int(w)), max(16, int(h)))
         self.fmt = fmt
+        self.tc = scene_colours(tc)               # accent colours: the theme's (#404) or the scene's own
         self.style, self.face, self.seconds, self.date, self.tz = style, face, seconds, bool(date), tz
         self.tz_label = bool(tz_label)
         self.c_ampm = ampm
@@ -869,7 +870,7 @@ class ClockScene:
         d.rectangle([bt, h - bh - bt, w - 1 - bt, h - 1 - bt], fill=(0, 0, 0))
         d.line([bt, h - bh - bt, w - 1 - bt, h - bh - bt], fill=(60, 70, 60), width=1)
         ty = h - bh - bt + (bh - f.size) // 2 - 1
-        cols = {"k": (255, 255, 255), "l": (150, 170, 150), "n": (255, 176, 0), "m": (255, 176, 0)}
+        cols = {"k": (255, 255, 255), "l": (150, 170, 150), "n": self.tc["warn"], "m": self.tc["warn"]}
         for (kind, text), sx in zip(segs, xs):
             d.text((f.size + sx, ty), text, font=f if kind == "l" else fb, fill=cols[kind])
 
@@ -886,12 +887,12 @@ class ClockScene:
         x0, y0 = (w - bw) // 2, (h - bh) // 2
         d = ImageDraw.Draw(out)
         d.rectangle([x0, y0, x0 + bw - 1, y0 + bh - 1], fill=(0, 0, 0), outline=(120, 140, 120), width=2)
-        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=(255, 176, 0))
+        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=self.tc["warn"])
         for i, (k, x) in enumerate(rows):
             y = y0 + 12 + lh * (i + 2)
             if y + lh > y0 + bh:
                 break
-            d.text((x0 + 24, y), k, font=fb if not x else f, fill=(255, 176, 0))
+            d.text((x0 + 24, y), k, font=fb if not x else f, fill=self.tc["warn"])
             d.text((x0 + 24 + kw, y), x, font=f, fill=(200, 215, 200))
 
     def _draw_banner(self, out: Image.Image, phase: int) -> None:
@@ -903,7 +904,7 @@ class ClockScene:
         f = font(max(12, min(30, h // 28)), True)
         bh = f.size + 14
         m = max(2, h // 160) + 4
-        col = {"crit": (235, 64, 52), "warn": (255, 176, 0)}.get(sev, (90, 140, 220))
+        col = {"crit": self.tc["crit"], "warn": self.tc["warn"]}.get(sev, self.tc["info"])
         line = picture_line(self._banner, lambda s_: f.getlength(s_) <= w - 2 * m - 24)
         d = ImageDraw.Draw(out)
         box = [m, m, w - m - 1, m + bh - 1]
@@ -916,9 +917,14 @@ class ClockScene:
 
     def _border_colour(self, t: float) -> RGB | None:
         crit, warn, muted, unknown = self.alert
-        col = (235, 64, 52) if crit else (255, 176, 0) if warn else None
+        tc = self.tc
+        col = tc["crit"] if crit else tc["warn"] if warn else None
         if col is None:
             return None
+        if crit and "flash_hi" in tc:                # the theme's own flash colours for a critical border
+            if self.flash and not muted and int(t) % 2:
+                return tc.get("flash_lo") or (col[0] // 4, col[1] // 4, col[2] // 4)
+            return tc["flash_hi"]
         if self.flash and not muted and int(t) % 2:
             return (col[0] // 4, col[1] // 4, col[2] // 4)
         return col

@@ -1036,6 +1036,7 @@ class ViewerRegistry:
         if spec is None:
             return self._graphics_cameras(v, now, no_flash)
         src, opts = spec
+        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:  # a scene bug stopped it: text for a while
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -1151,7 +1152,8 @@ class ViewerRegistry:
         labels = tuple((e.source, e.camera, self._camera_label(e.source, e.camera, e.label)) for e in entries)
         scene_opts = {"cameras": labels, "layout": opts["layout"], "fit": opts["fit"], "captions": opts["captions"],
                       "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"],
-                      "tile_opts": tuple(e.tile_opts() for e in entries)}
+                      "tile_opts": tuple(e.tile_opts() for e in entries),
+                      "tc": self.theme_for(v.display_id).scene_colours()}
         if opts["layout"] == "custom":
             scene_opts.update(grid=tuple(opts["grid"]), at=tuple(e.at for e in entries))
         key = ("cameras", tuple(sorted(scene_opts.items(), key=lambda kv: kv[0])), fps, kbs, scale, opts["tolerance"])
@@ -1237,6 +1239,7 @@ class ViewerRegistry:
         opts = self.clock_spec(v)
         if opts is None:
             return False
+        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
