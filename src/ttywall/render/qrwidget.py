@@ -6,6 +6,10 @@ Options (``OPTIONS_SCHEMA``): ``type`` (``wifi`` | ``url`` | ``text`` | ``vcard`
 (a line under the code; Wi-Fi shows the SSID by default, a link its address), and ``invert`` (light modules on a dark
 square instead of dark on light).
 
+On a graphics display whose client shows pixel boxes the code is a pixel box (#367, ``QrPixels``,
+``render/gfx/qrpic.py``): whole-pixel modules as large as the box allows, so codes too big for text cells fit;
+``pixels: off`` keeps the text. Text displays, the mirror and ``/view`` always draw cells.
+
 ``scale`` (1-8 or ``auto``, default 1) draws every module as a square of that many modules a side; a scale that does
 not fit falls back to a smaller one. Codes go up to version 40 (2953 bytes at level L; the box must be large enough).
 
@@ -59,6 +63,7 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "caption": {"type": "string", "maxLength": 200},
         "invert": {"type": "boolean"},
         "scale": {"enum": ["auto", 1, 2, 3, 4, 5, 6, 7, 8]},
+        "pixels": {"enum": ["auto", "off", False]},
     },
 }
 REF_OPTIONS = ("password_file", "password_env")
@@ -245,6 +250,37 @@ def draw_qr(canvas: Canvas, options: Mapping[str, Any]) -> None:
     if cap_rows:
         cap = caption[:w]
         canvas.text_ellipsis(max(0, (w - len(cap)) // 2), y0 + ch, cap, w, W.C_GREY)
+
+
+def pixels_wanted(options: Mapping[str, Any]) -> bool:
+    v = options.get("pixels", "auto")
+    return v is not False and v != "off"
+
+
+class QrPixels:
+    """The ``qr`` box as a ``PixelBox`` (#367). ``pixel_state`` builds the code (None = draw text: a notice, e.g. no
+    password yet); the token is a digest of the modules, so neither the payload nor a password sits in it."""
+
+    def __init__(self, options: Mapping[str, Any]) -> None:
+        self.options = options
+        self.modules: tuple[tuple[bool, ...], ...] = ()
+        self.caption = ""
+
+    def pixel_state(self, view: Any, env: Any, now: float) -> Any:
+        import hashlib
+
+        try:
+            code, caption = build(self.options)
+        except QrNotice:
+            return None
+        self.modules, self.caption = code.modules, caption
+        bits = "".join("1" if m else "0" for row in code.modules for m in row).encode()
+        return ("qr", hashlib.sha256(bits).hexdigest(), caption, bool(self.options.get("invert")))
+
+    def render_pixels(self, view: Any, env: Any, w: int, h: int, now: float) -> Any:
+        from ttywall.render.gfx import qrpic
+
+        return qrpic.draw(w, h, self.modules, self.caption, bool(self.options.get("invert")))
 
 
 def reference_options(options: Mapping[str, Any]) -> dict[str, Any]:

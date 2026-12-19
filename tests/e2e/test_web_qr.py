@@ -28,6 +28,17 @@ def test_qr_box_in_the_editor(base, size, name):  # noqa: F811
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('\\u2588')"
                                  " || document.querySelector('#preview').textContent.includes('qr: needs')")
             shot(pg, "qr-editor-" + name)
+            pg.select_option("#pe-qr-scale", "auto")
+            pg.wait_for_function("() => [...document.querySelectorAll('#page-boxes input')].some(i => /\"scale\": ?\"auto\"/.test(i.value))")
+            pg.select_option("#pe-qr-scale", "3")
+            pg.wait_for_function("() => [...document.querySelectorAll('#page-boxes input')].some(i => /\"scale\": ?3/.test(i.value))")
+            pg.select_option("#pe-qr-scale", "")
+            pg.wait_for_function("() => ![...document.querySelectorAll('#page-boxes input')].some(i => /scale/.test(i.value))")
+            pg.select_option("#pe-qr-pixels", "off")
+            pg.wait_for_function("() => [...document.querySelectorAll('#page-boxes input')].some(i => /\"pixels\": ?\"off\"/.test(i.value))")
+            pg.select_option("#pe-qr-pixels", "")
+            pg.wait_for_function("() => ![...document.querySelectorAll('#page-boxes input')].some(i => /pixels/.test(i.value))")
+            shot(pg, "qr-editor-scale-" + name)
             pg.click("#page-form button[type=submit]")
             pg.wait_for_selector(f"#pages tbody tr:has-text('qr-{name}')")
             assert pg.errors == [], pg.errors

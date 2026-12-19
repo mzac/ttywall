@@ -201,6 +201,7 @@ while a box's picture does not change. Details: docs/wire.md 5.5. **What to chec
 hardware): the box appears after the page is shown and again after a screen off/on, a font change and `chvt` away and
 back; no flicker or leftover text inside a box; text outside a box is never covered; kernel messages on the console can
 cover a box until the next text frame; the 5 minute full repaint does not flash the box visibly.
+The core `qr` box is a pixel box too (#367): the code in whole pixels, as large as the box allows (`pixels: off` keeps the text). What to check: a phone scans it from across the room.
 The `clock` widget is a pixel box too (#157): large anti-aliased digits or an analog dial in the theme's colours, once per second (`pixels: off` keeps the text clock). What to check: the seconds tick without tearing and the box stays quiet between seconds.
 
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same

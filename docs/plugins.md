@@ -510,11 +510,19 @@ Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page edit
 | `ecc` | Error correction `L`, `M` (default), `Q` or `H`. |
 | `caption` | A line under the code (default: the SSID, the link or the name). It never shows the password. |
 | `invert` | Light modules on a dark square instead of dark on light. |
-| `scale` | `1` (default) to `8`, or `auto`: each module is drawn as a square of that many modules a side; a scale that does not fit the box falls back to a smaller one, `auto` takes the largest that fits. |
+| `scale` | `1` (default) to `8`, or `auto`: each module is drawn as a square of that many modules a side; a scale that does not fit the box falls back to a smaller one, `auto` takes the largest that fits. Text displays only: in pixels the code is always as large as the box allows. |
+| `pixels` | `auto` (default): on a graphics display that shows pixel boxes the code is drawn in pixels; `off`: always text. |
 
 Pages and displays with half blocks draw two modules per row; the stock console font draws each module as two full blocks,
 so the code is twice as wide. The code is as small as its data allows (up to 2953 bytes, QR version 40) and drawn at
 `scale`: a box too small says `qr: needs WxH` (a box filling a 240x67 screen holds up to about version 27 with half blocks).
+
+On a graphics display whose client shows pixel boxes (docs/display-device.md "Graphics mode") the box is a pixel box:
+black modules of whole pixels on white, as large as the box allows, with the caption under it, so codes too large for
+text cells (up to version 40) fit and scan better. Text displays, the web mirror and `/view` keep the cells; a notice
+(no password yet, no ssid) stays text everywhere.
+
+`scale` and `pixels` are fields of the page editor ("QR code": Scale default, auto, 1-8; Graphics displays pixels or text).
 
 The Wi-Fi password is entered in the page editor (select the `qr` box, "Wi-Fi password", Store password; the page must have
 been saved once). It is stored encrypted with the page, never shown, exported or put in history (backups carry it encrypted only);

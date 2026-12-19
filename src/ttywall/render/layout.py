@@ -373,13 +373,23 @@ def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: l
         _draw_notice(canvas, ["strip: render error"], W.C_RED)
 
 
-def _draw_qr_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], scroll: Mapping[int, int]) -> None:
-    """The core ``qr`` widget (#132, render/qrwidget.py): a QR code; a quiet border, no source."""
+def _draw_qr_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], scroll: Mapping[int, int],
+                 env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None) -> None:
+    """The core ``qr`` widget (#132, render/qrwidget.py): a QR code; a quiet border, no source. On a display that
+    shows pixel boxes (#367) the interior is left blank and the code is drawn in pixels (``QrPixels``)."""
     from ttywall.render import qrwidget as QW
 
     inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
     _mark(marks, canvas, inner, box, index, box.title or "qr", "", scroll)
     try:
+        if pixels and env is not None and QW.pixels_wanted(box.options) and inner.w >= MIN_PIXEL_W and inner.h >= MIN_PIXEL_H:
+            widget = QW.QrPixels(box.options)
+            token = widget.pixel_state(None, env, 0.0)
+            if token is not None:
+                inner.fill()
+                if pixel_marks is not None:
+                    pixel_marks.append(PixelMark(index, widget, None, env, token, inner.x, inner.y, inner.w, inner.h))
+                return
         QW.draw_qr(inner, box.options)
     except Exception:
         log.exception("qr widget failed")  # never with the options: they may name a secret
@@ -448,7 +458,7 @@ def _draw_box(
         return
 
     if box.widget == "qr":
-        _draw_qr_box(canvas, box, index, marks, scroll)
+        _draw_qr_box(canvas, box, index, marks, scroll, env, pixels, pixel_marks)
         return
 
     if box.widget == "messages":
