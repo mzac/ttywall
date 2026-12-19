@@ -149,3 +149,11 @@ def test_monochrome_and_colour_blind_ack_differs_from_crit():
         m = t.remap()
         assert t.palette[m[16]] != t.palette[m[9]]  # acknowledged is not the crit colour
         assert t.palette[m[17]] != t.palette[m[18]]  # flash A text is readable on its background
+
+
+def test_plugin_bar_and_spark_use_theme_role_slots():
+    from ttywall.plugins._common import bar, spark
+    from ttywall.render.term import V_BAR, V_SPARK
+    import inspect
+    assert inspect.signature(bar).parameters["fg"].default == V_BAR
+    assert inspect.signature(spark).parameters["fg"].default == V_SPARK

@@ -16,6 +16,7 @@ from typing import Any, Mapping, Sequence
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints, big_number, big_size
 from ttywall.render.bignum import fit_best
+from ttywall.render.term import V_BAR, V_BAR_EMPTY, V_SPARK  # noqa: F401 (V_SPARK re-exported to plugins)
 
 SINCE_BUDGET = 48 * 1024  # bytes of JSON (roughly) that write_since saves at most
 
@@ -182,7 +183,7 @@ def spark_span_floor(values: Sequence[float], unit: str = "", min_span: float | 
     return max(SPARK_FLOORS.get(unit.strip(), 0.0), 0.05 * mag)
 
 
-def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = C_CYAN, *,
+def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = V_SPARK, *,
           unit: str = "", min_span: float | None = None, min_points: int = SPARK_MIN_POINTS) -> None:
     """Sparkline of the last ``w`` values (glyphs from the profile), right-aligned in ``w`` cells so a short
     history grows from the right. Scaled to the series' own min..max but at least ``min_span`` (default: the unit's
@@ -203,7 +204,11 @@ def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: i
         canvas.put(x0 + i, y, levels[min(n - 1, max(0, idx))], fg)
 
 
-def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GREEN) -> None:
+def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = V_BAR) -> None:
+    """Bar ``w`` cells wide. The filled part uses the theme's ``bar`` role (``V_BAR``; C_GREEN, the "fine" colour,
+    means the same), the empty part ``bar_empty``; red/yellow/cyan are state or accent colours and stay."""
+    if fg == C_GREEN:
+        fg = V_BAR
     if w <= 0:
         return
     f = 0.0 if fraction != fraction else min(1.0, max(0.0, fraction))
@@ -211,7 +216,7 @@ def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GRE
     full = canvas.glyphs.shades[-1]
     empty = canvas.glyphs.shades[1] if len(canvas.glyphs.shades) > 1 else "."
     for i in range(w):
-        canvas.put(x + i, y, full if i < filled else empty, fg if i < filled else C_DIM)
+        canvas.put(x + i, y, full if i < filled else empty, fg if i < filled else V_BAR_EMPTY)
 
 
 def notice(canvas: Canvas, view: SourceView, text: str) -> None:
