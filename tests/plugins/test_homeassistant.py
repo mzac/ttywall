@@ -458,16 +458,52 @@ async def test_camera_choices_list_only_cameras(ha):
     assert all(x["group"] == "camera" for x in out)
 
 
-async def test_camera_captions_use_the_friendly_name(ha):
-    """Camera pages and boxes caption a camera with its Home Assistant name, published as camera/<id>/name."""
-    ha.states["camera.driveway"] = {"s": "idle", "a": {"friendly_name": "Driveway"}}
+async def test_camera_captions_come_from_the_entity_registry(ha):
+    """Camera pages and boxes caption a camera with its registry name (user name, else original name),
+    published as camera/<id>/name; get_states is not asked."""
+    ha.states["camera.driveway"] = {"s": "idle", "a": {"friendly_name": "State name"}}
+    ha.states["camera.porch"] = {"s": "idle", "a": {}}
+    ha.data["entities"] += [
+        {"entity_id": "camera.driveway", "name": "Driveway", "original_name": "Cam 1"},
+        {"entity_id": "camera.porch", "name": None, "original_name": "Porch cam"},
+        {"entity_id": "camera.off", "name": "Off", "disabled_by": "user"},
+        # has_entity_name: "<device> <entity name>", or the device name alone (user device name wins)
+        {"entity_id": "camera.door_fluent", "name": None, "original_name": "Fluent", "has_entity_name": True,
+         "device_id": "dev_door"},
+        {"entity_id": "camera.door", "name": None, "original_name": None, "has_entity_name": True,
+         "device_id": "dev_door"},
+        {"entity_id": "camera.nameless", "name": None, "original_name": None},
+    ]
+    ha.data["devices"] = ha.data["devices"] + [{"id": "dev_door", "area_id": None, "name": "Cam 7",
+                                                "name_by_user": "Front door"}]
     h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "camera/camera.driveway/name" in h.last.facts)
+        assert h.last.facts["camera/camera.driveway/name"] == "Driveway"
+        assert h.last.facts["camera/camera.porch/name"] == "Porch cam"
+        assert "camera/camera.off/name" not in h.last.facts
+        assert h.last.facts["camera/camera.door_fluent/name"] == "Front door Fluent"
+        assert h.last.facts["camera/camera.door/name"] == "Front door"
+        assert "camera/camera.nameless/name" not in h.last.facts
+        assert ha.sent("get_states") == []
+    finally:
+        await h.stop()
+
+
+async def test_camera_captions_fall_back_to_states_without_registry_access():
+    f = FakeHA(registry_unauthorized=True)
+    f.clock = Clock()
+    f.url = await f.start()
+    f.states["camera.driveway"] = {"s": "idle", "a": {"friendly_name": "Driveway"}}
+    h = mk(f, config={"entities": ["sensor.house_power"]})
     h.start()
     try:
         await h.until(lambda: h.snaps and "camera/camera.driveway/name" in h.last.facts)
         assert h.last.facts["camera/camera.driveway/name"] == "Driveway"
     finally:
         await h.stop()
+        await f.stop()
 
 
 def test_dropping_unselected_entities_also_drops_their_history(ha):

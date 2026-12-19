@@ -244,6 +244,22 @@ class _Conn:
 # ---- the plugin ---------------------------------------------------------------------------------
 
 
+def _registry_friendly_name(e: dict, dev_names: dict[str, Any]) -> str | None:
+    """The friendly name Home Assistant gives an entity, from its registry entry alone: the user's name wins;
+    an entity with ``has_entity_name`` is named "<device> <entity name>" (the device name alone when the
+    entity has no name of its own); otherwise its original name."""
+    def _s(v: Any) -> str:
+        return v.strip() if isinstance(v, str) else ""
+    if _s(e.get("name")):
+        return _s(e.get("name"))
+    own = _s(e.get("original_name"))
+    if e.get("has_entity_name"):
+        dev = _s(dev_names.get(str(e.get("device_id") or "")))
+        if dev:
+            return f"{dev} {own}" if own else dev
+    return own or None
+
+
 class HomeAssistantPlugin(Plugin):
     api = 1
     name = "homeassistant"
@@ -498,8 +514,8 @@ class HomeAssistantPlugin(Plugin):
     # -- registries and selection --
 
     async def _load_camera_names(self, conn: _Conn) -> None:
-        """Friendly names of the camera entities (captions of camera pages and boxes), read once with the
-        registries; a failure leaves the names as they were."""
+        """Fallback for the camera names when the entity registry cannot be read: the friendly names from
+        ``get_states``. A failure leaves the names as they were."""
         try:
             states = await conn.call({"type": "get_states"})
         except HAError:
@@ -514,7 +530,6 @@ class HomeAssistantPlugin(Plugin):
         self._camera_names = names
 
     async def _load_registry(self, ctx: Context, conn: _Conn) -> None:
-        await self._load_camera_names(conn)
         reg = _Reg()
         try:
             labels = await conn.call({"type": "config/label_registry/list"})
@@ -527,13 +542,21 @@ class HomeAssistantPlugin(Plugin):
             ctx.logger.warning("this user cannot read the registries: labels, areas and globs are unavailable; "
                                "only listed entity ids are used")
             self._reg = reg
+            await self._load_camera_names(conn)
             return
         reg.labels = {str(x["label_id"]): str(x.get("name", x["label_id"])) for x in labels}
         reg.areas = {str(x["area_id"]): str(x.get("name", x["area_id"])) for x in areas}
         reg.device_area = {str(x["id"]): x.get("area_id") for x in devices}
+        dev_names = {str(x["id"]): x.get("name_by_user") or x.get("name") for x in devices}
+        cams: dict[str, str] = {}
         for e in entities:
             if e.get("disabled_by") or e.get("hidden_by"):
                 continue
+            cam = str(e.get("entity_id", ""))
+            if cam.startswith("camera."):
+                cn = _registry_friendly_name(e, dev_names)
+                if cn:
+                    cams[cam] = cn[:60]
             opts = e.get("options") or {}
             prec = None
             for dom_opts in opts.values():
@@ -546,6 +569,7 @@ class HomeAssistantPlugin(Plugin):
                 "precision": prec,
             }
         self._reg = reg
+        self._camera_names = cams  # names come from the registry already loaded: no get_states
 
     def _with_label(self, ctx: Context, name: str) -> set[str]:
         want = name.strip().lower()
