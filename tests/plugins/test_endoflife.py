@@ -265,3 +265,51 @@ async def test_missing_fact_polls_again_soon(eol, monkeypatch):
     finally:
         await h.sessions.close()
     assert slept == [mod.PENDING_RETRY, 86400.0]
+
+
+async def test_cache_survives_a_restart_within_the_state_limit(eol):
+    t = [NOW]
+    h1 = make(eol, EndOfLifePlugin(now=lambda: t[0], pause=0), products=["debian:12", "postgresql"])
+    await h1.plugin.poll(h1.ctx)
+    await h1.sessions.close()
+    saved = h1.ctx.load_state()
+    assert len(json.dumps(saved)) < 64 * 1024 and "Authorization" not in json.dumps(saved)
+    assert eol.count("debian") == 1
+    t[0] += 3600  # restart: a new plugin instance, the saved state carried over
+    h2 = make(eol, EndOfLifePlugin(now=lambda: t[0], pause=0), products=["debian:12", "postgresql"])
+    h2.ctx.save_state(json.loads(json.dumps(saved)))
+    snap = await h2.plugin.poll(h2.ctx)
+    await h2.sessions.close()
+    assert eol.count("debian") == 1 and eol.count("postgresql") == 1  # no new request
+    assert by_key(snap)["debian/12"].severity is not Severity.UNKNOWN
+    t[0] += 13 * 3600  # expired: fetched again
+    h3 = make(eol, EndOfLifePlugin(now=lambda: t[0], pause=0), products=["debian:12"])
+    h3.ctx.save_state(json.loads(json.dumps(saved)))
+    await h3.plugin.poll(h3.ctx)
+    await h3.sessions.close()
+    assert eol.count("debian") == 2
+
+
+async def test_damaged_or_oversized_saved_state_is_ignored_or_trimmed(eol):
+    h = make(eol, products=["debian:12"])
+    h.ctx.save_state({"tables": {"x": "bad", "y": [1], f"{eol.url}/api/debian.json": [NOW + 10**6, [{"cycle": "1"}]]}})
+    await h.plugin.poll(h.ctx)
+    assert eol.count("debian") == 1  # the future-dated entry was not trusted
+    await h.sessions.close()
+    good = h.ctx.load_state()  # what that poll saved: a sound entry next to damaged ones still counts
+    h = make(eol, products=["debian:12"])
+    h.ctx.save_state({"tables": {"x": "bad", "z": [float("nan"), [{"cycle": "1"}]], **good["tables"]}})
+    await h.plugin.poll(h.ctx)
+    await h.sessions.close()
+    assert eol.count("debian") == 1  # served from the saved table, no new request
+    from ttywall.plugins import endoflife as m
+    p = EndOfLifePlugin(now=lambda: NOW, pause=0)
+    h = make(eol, p, products=["debian:12"])
+    p._cache = {f"https://e/{n}": (NOW - n, [{"cycle": str(i), "eol": "2030-01-01"} for i in range(60)])
+                for n in range(200)}
+    p._dirty = True
+    p._save(h.ctx)
+    await h.sessions.close()
+    tables = h.ctx.load_state()["tables"]
+    assert 0 < len(tables) < 200 and len(json.dumps(tables)) <= m.STATE_BUDGET
+    assert "https://e/0" in tables  # the newest is kept

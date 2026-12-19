@@ -15,11 +15,13 @@ None: endoflife.date is public and needs no login or key. The ttywall host must 
 
 ## Request rate
 
-Polite by design. The default interval is **one day**; a product's release table is cached in memory for 12 hours,
+Polite by design. The default interval is **one day**; a product's release table is cached for 12 hours,
 so even a shorter interval does not ask again sooner. A poll sends one small request per product that is not cached,
 one after the other with a quarter-second pause, and identifies itself with a `User-Agent` of `ttywall`. If a fetch
 fails while an older table is cached, the cached table is used (`stale` in the source facts) instead of blanking the
-wall. The cache is lost on restart.
+wall. The cache survives a restart: the tables (only cycle, end-of-life and support dates, with their fetch time) are kept in the
+source's saved state, so a restart does not fetch every product again. A very long product list may exceed the 64 KiB limit
+of saved state; then the most recently fetched tables are kept and the others are fetched again after a restart.
 
 ## Options
 
