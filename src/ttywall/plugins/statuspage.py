@@ -160,14 +160,16 @@ class StatuspagePlugin(Plugin):
         total = 0
         for c in comps:
             name = str(c.get("name") or "?")[:60]
-            if patterns and not any(fnmatch.fnmatchcase(name, p) for p in patterns):
+            if patterns and not any(fnmatch.fnmatchcase(name.lower(), p) for p in patterns):
                 continue
+            if total >= MAX_COMPONENTS:
+                break
+            total += 1
             state = COMPONENT_STATE.get(c.get("status"))
             if state is None:
-                raise ValueError("unexpected component status")
-            total += 1
-            if total > MAX_COMPONENTS:
-                break
+                # a status this plugin does not know (the vendor's format changed): say so, keep the rest
+                add(f"{page}/{name}", Severity.UNKNOWN, "unknown status", "unknown", None)
+                continue
             if state == "ok":
                 add(f"{page}/{name}", Severity.OK, "", state, None)
                 continue
@@ -200,7 +202,7 @@ class StatuspagePlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
-        patterns = [str(p) for p in ctx.config.get("components") or []]
+        patterns = [str(p).lower() for p in ctx.config.get("components") or []]
         pages = parse_pages(ctx.config.get("pages"))
         results = await asyncio.gather(*(self._summary(ctx, url) for _n, url in pages), return_exceptions=True)
         items: list[Item] = []
@@ -209,22 +211,24 @@ class StatuspagePlugin(Plugin):
         for (name, _url), res in zip(pages, results):
             if isinstance(res, asyncio.CancelledError):
                 raise res
-            if isinstance(res, BaseException):
-                if not isinstance(res, Exception):
-                    raise res
-                failed.append(res)
-                msg = str(res) if isinstance(res, (ConnectionError, ValueError)) else type(res).__name__
-                items.append(Item(name, name, Severity.UNKNOWN, f"not readable: {msg}"[:120],
-                                  labels={"kind": "statuspage", "state": "unreachable"}))
-                rows.append({"name": name, "state": "unreachable", "components": 0, "problems": 0, "text": "",
-                             "incident": msg[:60], "since": None})
-                continue
-            try:
-                its, row = self._page(name, res, sev, patterns)
-            except (KeyError, TypeError, AttributeError) as err:
-                raise ValueError(f"unexpected answer from {name} ({type(err).__name__})") from None
-            items += its
-            rows.append(row)
+            if not isinstance(res, BaseException):
+                try:
+                    its, row = self._page(name, res, sev, patterns)
+                except (KeyError, TypeError, AttributeError, ValueError) as err:
+                    # one page with a malformed answer is that page's problem, not the whole source's
+                    res = ValueError(f"unexpected answer ({type(err).__name__})")
+                else:
+                    items += its
+                    rows.append(row)
+                    continue
+            if not isinstance(res, Exception):
+                raise res
+            failed.append(res)
+            msg = str(res) if isinstance(res, (ConnectionError, ValueError)) else type(res).__name__
+            items.append(Item(name, name, Severity.UNKNOWN, f"not readable: {msg}"[:120],
+                              labels={"kind": "statuspage", "state": "unreachable"}))
+            rows.append({"name": name, "state": "unreachable", "components": 0, "problems": 0, "text": "",
+                         "incident": msg[:60], "since": None})
         if len(failed) == len(pages):
             raise failed[0]  # nothing readable: the source itself fails (stale, back-off)
         rows.sort(key=lambda r: (ORDER[r["state"]], r["name"].lower()))

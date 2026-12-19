@@ -91,7 +91,7 @@ async def test_states_incident_and_maintenance(sp):
 
 async def test_component_filter_and_componentless_items(sp):
     sp.components[0] = sp.comp("c1", "API", "major_outage")
-    k = by_key(await poll(StatuspagePlugin(), sp, components=["Dash*"]))
+    k = by_key(await poll(StatuspagePlugin(), sp, components=["dash*"]))  # case-insensitive
     assert set(k) == {"Example Cloud/Dashboard"} and k["Example Cloud/Dashboard"].severity is Severity.OK
     sp.incidents = [{"name": "DNS trouble", "impact": "minor", "components": []}]
     sp.maintenances = [{"name": "Database upgrade", "status": "in_progress", "components": [],
@@ -123,7 +123,7 @@ async def test_several_pages_one_unreachable(sp):
 
 
 async def test_errors_and_read_only(sp):
-    for raw in ("<html>x</html>", '{"a": 1}', "[]", '{"components": [{"name": "x", "status": "weird"}]}',
+    for raw in ("<html>x</html>", '{"a": 1}', "[]",
                 '{"components": [{"name": "x", "status": "operational"}], "incidents": 5}'):
         sp.raw = raw
         with pytest.raises((ValueError, TypeError)):
@@ -191,7 +191,7 @@ async def test_widgets_survive_tiny_empty_and_stale_views(sp):
     for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300),
                  view_of(snap, state=SourceState.STALE, age=300), view_of(snap)):
         for w in StatuspagePlugin.widgets.values():
-            for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+            for size in ((40, 8), (1, 1), (0, 0), (160, 45), (240, 67)):
                 render(w({}), view, *size, LINUX)
         render(StatuspagePlugin.widgets["list"]({"only_problems": True, "max": 2}), view, 80, 24, LINUX)
 
@@ -214,3 +214,19 @@ async def test_no_leak_of_url_userinfo_or_query_marker(sp, caplog):
     sp.status_override = None
     snap = await poll(StatuspagePlugin(), sp, pages=[f"X | {url}"])
     assert "marker" not in repr(snap) and sp.violations == []
+
+
+async def test_unknown_status_and_one_malformed_page_stay_local(sp):
+    sp.components[1] = sp.comp("c2", "Dashboard", "some_new_status")
+    k = by_key(await poll(StatuspagePlugin(), sp))
+    assert k["Example Cloud/Dashboard"].severity is Severity.UNKNOWN and k["Example Cloud/API"].severity is Severity.OK
+    other = FakeStatuspage("Other Net")
+    await other.start()
+    try:
+        other.raw = '{"components": [{"name": "x", "status": "operational"}], "incidents": 5}'
+        snap = await poll(StatuspagePlugin(), [sp, other])
+        k = by_key(snap)
+        assert k["Other Net"].severity is Severity.UNKNOWN and "unexpected answer" in k["Other Net"].detail
+        assert "Example Cloud/API" in k and snap.facts["pages"][0]["state"] == "unreachable"
+    finally:
+        await other.stop()

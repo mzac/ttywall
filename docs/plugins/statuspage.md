@@ -33,7 +33,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 
 Each entry of `pages` is `Name | https://status.example.com`; the name is optional and defaults to the host. The
 address may also be the full `.../api/v2/summary.json` URL. `components` limits the components (names, `*`
-patterns allowed, on every page); with a filter, incidents that name no component are not shown.
+patterns allowed, not case-sensitive, on every page); with a filter, incidents that name no component are not shown.
 
 ## What counts as a problem
 
@@ -44,7 +44,8 @@ patterns allowed, on every page); with a filter, incidents that name no componen
 | Component `major_outage` | crit (`major`) |
 | Component `under_maintenance`, or a scheduled maintenance in progress that names no component | info (`maintenance`) |
 | An unresolved incident that names no component | by its impact: minor warn, major/critical crit, none info |
-| One page not readable while others are | that page is an `unknown` item; the others stay current |
+| Component with a status this plugin does not know | unknown (detail `unknown status`) |
+| One page not readable (or its answer malformed) while others are | that page is an `unknown` item; the others stay current |
 | No page readable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
 
 Items are named `page/component`. The detail of a failing component is the title of the unresolved incident that
