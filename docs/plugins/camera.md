@@ -175,7 +175,7 @@ Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a 
   jumps) and draws a grid over the server's preview (the same stage as other pages, which shows labelled placeholder tiles; the grid covers the page's area between the header and footer rows) with one box per camera, labelled with its name and a status dot (never a
   picture). It follows the page editor's rules: drag a box to move it, drag its edges or corners to resize it, the other
   boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it (the change is
-  announced). A camera you add takes the first free spot; when the boxes fill the grid, the largest box gives up half
+  announced). You can also drag a camera from **Available cameras** onto the grid (the dashed outline shows where it will land, red when there is no room), or press its **Place** button, move the outline with the arrow keys and press Enter (Escape cancels): the new box is about a third of the grid with its top left on that cell, the other boxes make room (when they cannot move or shrink, the box under the cell gives up the half the cell is in), and Undo takes it away. A camera you add with its tick box takes the first free spot; when the boxes fill the grid, the largest box gives up half
   of its place (it says so). **A new camera goes to** can instead split the selected box even when there is room, and
   **and takes** picks which half the new camera gets (right or lower, left or upper). **Undo** and **Redo** (buttons,
   Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, up to 50 steps) cover adding, removing, ordering, moving, resizing, the grid and the

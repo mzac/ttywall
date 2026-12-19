@@ -410,3 +410,61 @@ def test_custom_layout_undo_redo_where_and_overlay(base):
                 pg.context.close()
         finally:
             br.close()
+
+
+def test_custom_layout_drop_new_camera_on_spot(base):
+    """#252: a camera dragged from the list lands on the chosen cell (others make room), the Place button does the
+    same from the keyboard, and undo takes it away."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", "droppage")
+                pg.check("[aria-label='use camera Porch']")
+                pg.select_option("[aria-label='camera page layout']", "custom")
+                pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+                boxes = lambda: [b.replace(", selected", "") for b in pg.eval_on_selector_all("#pe-stage .cam-ov .pe-b", "e => e.map(x => x.getAttribute('aria-label'))")]
+                assert "6 by 8" not in boxes()[0] and "12 by 8" in boxes()[0], boxes()
+                row = pg.locator("#pe-camform .cam-row", has=pg.locator("[aria-label='use camera Driveway']"))
+                ov = pg.locator("#pe-stage .cam-ov")
+                pg.wait_for_function("() => document.querySelector('#pe-stage .cam-ov').getBoundingClientRect().width > 50")
+                # synthetic drag events (the real pointer path needs both the list and the grid on screen at once)
+                pg.evaluate("""([rowSel, fx, fy]) => {
+                    const row = document.querySelector(rowSel).closest('label'), ov = document.querySelector('#pe-stage .cam-ov'), r = ov.getBoundingClientRect();
+                    const dt = new DataTransfer(), at = (t, type) => t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width * fx, clientY: r.top + r.height * fy }));
+                    at(row, 'dragstart'); at(ov, 'dragover');
+                    window.__ph = !document.querySelector('#pe-stage .pe-ph').hidden;
+                    at(ov, 'drop'); at(row, 'dragend');
+                }""", ["[aria-label='use camera Driveway']", 0.9, 0.9])
+                assert pg.evaluate("window.__ph") is True
+                assert len(boxes()) == 2, boxes()
+                d = [b for b in boxes() if b.startswith("camera Driveway")][0]
+                assert "column 9, row 7, 4 by 2" in d, d
+                pg.click("#pe-camform >> button:has-text('Undo')")
+                assert len(boxes()) == 1 and not pg.is_checked("[aria-label='use camera Driveway']")
+                # keyboard: Place, arrow keys, Enter
+                pg.focus("[aria-label='place Garage on the grid']")
+                pg.keyboard.press("Enter")
+                for _ in range(3):
+                    pg.keyboard.press("ArrowRight")
+                pg.keyboard.press("ArrowDown")
+                assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 1
+                shot(pg, f"camera-drop-place-{size['width']}")
+                pg.keyboard.press("Enter")
+                assert len(boxes()) == 2, boxes()
+                assert any(b.startswith("camera Garage, column 1, row 1, 6 by 8") for b in boxes()), boxes()
+                pg.click("#pe-camform >> button:has-text('Undo')")
+                assert len(boxes()) == 1
+                assert errors == [], errors
+        finally:
+            br.close()
