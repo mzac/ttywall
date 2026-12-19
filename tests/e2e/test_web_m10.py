@@ -124,7 +124,7 @@ def fake_display(https_port: int, key: str, stop: threading.Event, hello: dict |
 
 
 class Watch:
-    """Console errors, page errors and failed requests of a page (aborted event streams on navigation are not)."""
+    """Console errors, page errors and failed requests of a page (GETs aborted by a navigation are not)."""
 
     def __init__(self, page) -> None:
         self.problems: list[str] = []
@@ -133,8 +133,9 @@ class Watch:
         page.on("requestfailed", self._failed)
 
     def _failed(self, r) -> None:
-        if r.url.endswith("/api/v1/events") or "ERR_ABORTED" in (r.failure or "") and "/api/v1/" in r.url \
-                and r.method == "GET":
+        # a GET aborted by the browser (the page navigated or reloaded) is not an error: event streams, API
+        # reads and static files such as the logo are cut off that way; a missing file is a response, not this
+        if r.url.endswith("/api/v1/events") or "ERR_ABORTED" in (r.failure or "") and r.method == "GET":
             return
         self.problems.append(f"request failed: {r.method} {r.url} {r.failure}")
 
