@@ -78,7 +78,9 @@ def zoom_step(cur_km: float, direction: int, units: str = "metric") -> float:
 
 @dataclass
 class GfxView:
-    """View state of a radar picture on one display: never saved, gone on page change and after GFX_VIEW_IDLE."""
+    """View state of a radar picture on one display. Range, pan and sweep (``view()``) are remembered per display and
+    page in the runtime state until reset (#339); the selection, follow and radar control are live interaction: gone on
+    page change and after GFX_VIEW_IDLE."""
 
     range_km: float | None = None  # None = the page's range
     de: float = 0.0  # centre of the view, km east / north of the receiver
@@ -92,9 +94,17 @@ class GfxView:
     follow: bool = False  # the view's centre is the selected flight (the scene moves it)
     pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
 
+    def view(self) -> tuple[float | None, float, float, bool | None]:
+        return (self.range_km, self.de, self.dn, self.sweep)
+
+    def view_default(self) -> bool:
+        return self.range_km is None and not self.de and not self.dn and self.sweep is None
+
+    def live_default(self) -> bool:
+        return not self.sel and not self.follow and not self.control
+
     def is_default(self) -> bool:
-        return (self.range_km is None and not self.de and not self.dn and self.sweep is None and not self.sel
-                and not self.follow and not self.control)
+        return self.view_default() and self.live_default()
 
 
 @dataclass
@@ -318,6 +328,21 @@ class Keyboard:
                 ks.gfx = GfxView()
                 ks.cam = CamView()
             ks.page_seen, ks.dashboard_seen = v.page, did
+            self._restore_view(v, ks)
+
+    def _restore_view(self, v: "Viewer", ks: KeyState) -> None:
+        """Take the remembered radar view of this display and page (#339)."""
+        saved = self.reg.store.radar_view(v.display_id, v.page) if v.page else None
+        if saved is not None:
+            ks.gfx.range_km, ks.gfx.de, ks.gfx.dn, ks.gfx.sweep = saved
+
+    def _remember_view(self, v: "Viewer", ks: KeyState) -> None:
+        """Save the view after a key that may have changed it. A follow's own zoom is not saved (the view from before
+        stays remembered); a view equal to the page's default is forgotten."""
+        if ks.gfx.follow or not v.page:
+            return
+        g = ks.gfx
+        self.reg.store.set_radar_view(v.display_id, v.page, None if g.view_default() else g.view())
 
     def keyboard_active(self, v: "Viewer | None") -> bool:
         return bool(v is not None and v.keys is not None and v.keys.active(self.reg.clock()))
@@ -355,6 +380,7 @@ class Keyboard:
         pic = self.picture(v)
         gfx = pic is not None
         radar = pic == "radar"
+        self._sync_view(v, ks)
         ctl = radar and self.gfx_view(v, now).control
         cam = self.cam_state(v, now) if pic == "cameras" else None
         if ctl:
@@ -385,6 +411,8 @@ class Keyboard:
             return
         getattr(self, "_do_" + (action if not action.startswith("page_") or action in ("page_prev", "page_next")
                                 else "page_n"))(v, ks, now, action)
+        if radar and action in K.GFX_ACTIONS:
+            self._remember_view(v, ks)
 
     # -- custom keys (#155)
     def _do_custom(self, v, ks, now, key: str, b: K.KeyBinding) -> None:
@@ -586,7 +614,7 @@ class Keyboard:
     def _do_gfx_centre(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
         g.follow, g.pre = False, None  # the selection stays
-        g.range_km, g.de, g.dn = None, 0.0, 0.0  # the sweep choice is not part of "centre"
+        g.range_km, g.de, g.dn, g.sweep = None, 0.0, 0.0, None  # back to the page's view (#339)
 
     # -- flight selection and follow
     def _end_follow(self, v, g: GfxView, restore: bool = False) -> None:
@@ -681,8 +709,12 @@ class Keyboard:
         ks = v.keys
         if ks is None:
             return GfxView()
-        if not ks.gfx.is_default() and now - ks.gfx.at >= GFX_VIEW_IDLE:
-            ks.gfx = GfxView()
+        self._sync_view(v, ks)
+        if not ks.gfx.live_default() and now - ks.gfx.at >= GFX_VIEW_IDLE:
+            # selection, follow and control end; the remembered view stays (#339)
+            if ks.gfx.follow and ks.gfx.pre is not None:
+                ks.gfx.range_km, ks.gfx.de, ks.gfx.dn = ks.gfx.pre
+            ks.gfx = GfxView(*ks.gfx.view()[:3], sweep=ks.gfx.sweep)
         g = ks.gfx
         pump = getattr(v, "gfx_pump", None)
         if g.sel and pump is not None:
@@ -692,8 +724,10 @@ class Keyboard:
             elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
                 self._say(ks, f"lost {g.sel_cs or g.sel}", now)
                 ks.message_until = now + LOST_NOTE_S
-                ks.gfx = g = (GfxView(sweep=g.sweep, at=g.at, control=g.control, focus=g.focus) if g.follow
-                              else dataclasses.replace(g, sel="", sel_cs=""))
+                if g.follow and g.pre is not None:
+                    g.range_km, g.de, g.dn = g.pre
+                ks.gfx = g = (GfxView(*g.view()[:3], sweep=g.sweep, at=g.at, control=g.control, focus=g.focus)
+                              if g.follow else dataclasses.replace(g, sel="", sel_cs=""))
         return g
 
     def _do_chooser(self, v, ks, now, action) -> None:
@@ -1132,7 +1166,8 @@ class Keyboard:
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       pages=len(self.reg.pages_for(v.display_id)),
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
-                                      control=graphics and ks.gfx.control, focus=ks.gfx.focus))
+                                      control=graphics and ks.gfx.control, focus=ks.gfx.focus,
+                                      reset=graphics and not ks.gfx.view_default()))
             if ctx == K.PAGE:  # custom keys after the built-ins, before "? help" (#155)
                 hints = tuple(K.with_custom(hints, K.custom_hints(self.bindings(v, ks.cfg))))
         msg = ks.message if now < ks.message_until else ""

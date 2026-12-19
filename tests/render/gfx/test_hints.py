@@ -60,7 +60,7 @@ def test_the_bar_is_wide_and_lists_the_keys_of_the_owner():
     sc.render(T)
     strip = sc._hint_img[1]
     assert strip is not None and strip.size[0] > 900
-    assert [h[1] for h in HINTS][:6] == ["list", "pan", "zoom", "centre", "back", "sweep"]
+    assert [h[1] for h in HINTS][:6] == ["list", "pan", "zoom", "reset", "back", "sweep"]
 
 
 def test_least_important_hints_yield_on_a_narrow_picture():

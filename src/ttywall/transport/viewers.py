@@ -222,6 +222,9 @@ class ViewerRegistry:
             if now - since >= PRUNE_GRACE:
                 self.store.forget_display(d)
                 self._missing_since.pop(d, None)
+        if self.config.pages:  # remembered radar views of pages that no longer exist (#339)
+            for d in list(self.store.display_ids()):
+                self.store.prune_radar_views(d, self.config.pages)
         self.store.set_display_missing(self._missing_since)
 
     def _init_display_metrics(self) -> None:

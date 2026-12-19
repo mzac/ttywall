@@ -63,7 +63,8 @@ _TABLE: dict[str, dict[str, str]] = {
                "pgup": "gfx_sel_pgup", "pgdn": "gfx_sel_pgdn", "tab": "gfx_focus", "btab": "gfx_focus",
                "enter": "gfx_follow", "esc": "gfx_clear"},
     # a radar picture outside radar control: only keys that clash with nothing, and Enter to take control
-    GFX_OUT: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep", "enter": "gfx_control"},
+    GFX_OUT: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep", "enter": "gfx_control",
+              "esc": "gfx_centre"},  # Esc: back to the page's view (the zoom and pan are remembered, #339)
     CAM: {"up": "cam_up", "down": "cam_down", "enter": "cam_enter", "esc": "cam_back"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
@@ -330,24 +331,27 @@ def clock_hints(mode: str) -> list[Hint]:
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False, pages: int = 0,
               graphics: bool = False, flight: bool = False, control: bool = False,
-              focus: str = "map") -> list[Hint]:
+              focus: str = "map", reset: bool = False) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
-    selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on; ``focus``: "map" | "list"
+    selected on the radar (Enter follows it, Esc clears). ``reset``: the radar shows a remembered zoom/pan (Esc resets it
+    outside radar control). ``control``: radar control is on; ``focus``: "map" | "list"
     in control (#185)."""
     if graphics and not control:
-        return [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3), ("Space", "pause", 4),
-                ("?", "help", 0)]
+        out = [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3)]
+        if reset:
+            out.append(("Esc", "reset view", 2))
+        return out + [("Space", "pause", 4), ("?", "help", 0)]
     if graphics:
         # ranks: a higher rank is dropped first on a narrow picture
         if focus == "list":
             out = [("Tab", "map", 1), ("^v", "select", 1)]
             if flight:
                 out.append(("Enter", "follow", 1))
-            out += [("Esc", "clear" if flight else "back", 1), ("+/-", "zoom", 3), ("0", "centre", 5), ("s", "sweep", 6),
+            out += [("Esc", "clear" if flight else "back", 1), ("+/-", "zoom", 3), ("0", "reset", 5), ("s", "sweep", 6),
                     ("< >", "page", 2)]
         else:
-            out = [("Tab", "list", 1), ("<^v>", "pan", 1), ("+/-", "zoom", 2), ("0", "centre", 3)]
+            out = [("Tab", "list", 1), ("<^v>", "pan", 1), ("+/-", "zoom", 2), ("0", "reset", 3)]
             if flight:
                 out.append(("Enter", "follow", 2))
             out += [("Esc", "clear" if flight else "back", 1), ("s", "sweep", 6), ("< >", "page", 2)]
@@ -408,13 +412,14 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             rows += [("Custom keys", "")] + list(custom)
         return rows
     rows = [("Enter", "take radar control (the arrows then act on the radar; Left Right change the page until then)"),
-            ("+  -  =", "zoom in / out (= is +), also outside control"),
+            ("+  -  =", "zoom in / out (= is +), also outside control; zoom, pan and sweep are remembered per page until reset"),
             ("Tab  Shift+Tab", "in control: switch between the map and the flight list (a frame shows which)"),
             ("Arrows", "map focus: pan the view by a quarter of the range (also Shift+arrows, PgUp PgDn)"),
             ("Up Down", "list focus: select a flight; PgUp PgDn page through the list"),
             ("Enter", "in control: follow the selected flight (close range, kept centred)"),
             ("Esc", "step back: clear the follow, then the selection, then leave radar control"),
-            ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
+            ("0", "reset: centre on the receiver, the page's range and sweep (also Esc outside control)"),
+            ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("G", "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
             _WAKE_ROW, ("F5", "repaint this display"), ("x", "dismiss the message banner"),
             ("?  F1  Esc", "this help / close")]
