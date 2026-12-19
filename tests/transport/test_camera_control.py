@@ -359,6 +359,20 @@ def test_same_name_twice_gets_the_source_added():
     assert e.value.code == "ambiguous_camera"
 
 
+def test_camera_named_none_does_not_clash_with_the_clear_option():
+    from types import SimpleNamespace as NS
+
+    class Store:
+        def source_ids(self): return ["cams"]
+        def view(self, s): return NS(facts={"camera/1/name": "None", "camera/2/name": "Door"})
+        def display_state(self, d): return {}
+    conf = NS(page_names_for=lambda d, dashboard=None: [], pages={})
+    opts = camctl.options(conf, Store(), "d")
+    assert opts[0] == "none" and "None (cams)" in opts and "none" not in opts[1:] and "None" not in opts
+    assert camctl.resolve(conf, Store(), "d", "None (cams)").camera == "1"
+    assert camctl.resolve(conf, Store(), "d", "cams/1").camera == "1"
+
+
 def test_command_shows_a_camera_full_screen_on_any_page_and_expires(rig):
     r = rig()
     r.go("text")                                     # a text page: the command still takes the screen

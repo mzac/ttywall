@@ -84,7 +84,9 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
     counts: dict[str, int] = {}
     for name, _s, _c in found:
         counts[name.lower()] = counts.get(name.lower(), 0) + 1
-    return [Choice(f"{n} ({s})" if counts[n.lower()] > 1 else n, s, c) for n, s, c in found]
+    # a camera named like the clear option gets its source added, so the select can tell them apart
+    return [Choice(f"{n} ({s})" if counts[n.lower()] > 1 or n.strip().lower() == NONE else n, s, c)
+            for n, s, c in found]
 
 
 def options(config: Any, store: Any, display: str) -> list[str]:
