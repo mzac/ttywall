@@ -472,7 +472,7 @@ class Scheduler:
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
 `tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
 
-### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 8))
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 9))
 
 ```python
 # The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
@@ -482,6 +482,7 @@ The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Chang
 #   CATEGORIES, Plugin.category / summary / keywords (1.5: source picker metadata, section 11.1a)
 #   Context.load_state / save_state (1.7: a source keeps a small JSON value across restarts, in the runtime state under "plugins")
 #   Series, Snapshot.series, SourceView.series, PixelEnv.colours / role (1.8: bounded time series next to items and facts, section 23)
+#   Plugin.requires_when (1.9: program -> {field, pattern}, section 11.1a)
 #   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
@@ -522,6 +523,9 @@ types are kept in the browser (`localStorage`, key `ttywall.recentSources`).
 `GET /api/v1/plugin-types` adds `requires: [{name, present}]`, `present` from `shutil.which` on the server. The picker shows a
 "needs <program>" badge for a missing one and the add/edit form a note; the type can still be added. `scripts/plugin-check`
 validates the attribute. Additive: plugins without it are unchanged.
+Plugin API 1.9 adds `Plugin.requires_when` (program -> `{field, pattern}`) and `when: {field, pattern}|null` on each `requires`
+entry: the badge reads "needs <program> for some options" and the form note shows only while the field's value matches the
+pattern (JavaScript `RegExp`, case-insensitive; the pattern is kept simple so Python `re` agrees).
 
 ### 11.2 Settings store (`ttywall.settings`, stdlib sqlite3, no ORM)
 

@@ -116,11 +116,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 8)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 9)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 8)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 9)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -567,6 +567,11 @@ loaded and shown under "Generic" with its title only.
 A plugin that runs a program outside ttywall lists it: `requires = ("talosctl",)`. The server checks each with
 `shutil.which` and the "Add a source" picker shows a "needs talosctl" badge (and the form a note) while it is missing;
 the type can still be added. Names only, no paths.
+
+If only some options need the program, say which with `requires_when = {"ffmpeg": {"field": "stream", "pattern": "^(low|medium|high)$"}}`
+(API 1.9): `field` is an option name, `pattern` a regular expression searched (case-insensitively) in the value the
+form holds for it. The picker then says "needs ffmpeg for some options" and the form shows its note only while the
+field matches (`camera`: an `rtsp://` URL in `cameras`; `protect`: `stream` other than `off`).
 
 ### Keeping state across restarts (API 1.7)
 

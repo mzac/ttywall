@@ -461,8 +461,15 @@
       current = { mode: mode, type: type, id: src && src.id, src: src };
       $('source-form-title').textContent = visible((mode === 'add' ? 'New ' : 'Edit ') + (t.title || type) + (src ? ' - ' + src.id : ''));
       build(t, src);
+      needSyncs = [];  // one listener pair on the form (below); each open replaces the notes it keeps in step
       (t.requires || []).forEach(function (r) {
-        if (!r.present) form.insertBefore(el('p', { 'class': 'dim need-tool', text: 'Note: ' + r.name + ' was not found on the server\'s PATH. This type needs it (or only some of its options do). Ignore this if the source\'s options point to the program.' }), form.firstChild);
+        if (r.present) return;
+        var p = el('p', { 'class': 'dim need-tool', text: 'Note: ' + r.name + ' was not found on the server\'s PATH. ' + (r.when ? 'The option "' + r.when.field + '" as set needs it.' : 'This type needs it.') });
+        form.insertBefore(p, form.firstChild);
+        if (!r.when) return;
+        var re; try { re = new RegExp(r.when.pattern, 'i'); } catch (e) { return; }
+        function sync() { var f = $('f-' + r.when.field); p.hidden = !(f && re.test(f.value)); }
+        needSyncs.push(sync); sync();
       });
       var reading = null;
       if (t.context_secret && src && src.secrets.filter(function (x) { return x.name === t.context_secret; })[0]) {
@@ -473,6 +480,9 @@
       // the context list read on open fills a field: that is not a change by the user
       if (reading) reading.then(function () { M.rebase(box); });
     }
+    var needSyncs = [];
+    function runNeedSyncs() { needSyncs.forEach(function (f) { f(); }); }
+    form.addEventListener('input', runNeedSyncs); form.addEventListener('change', runNeedSyncs);
     $('new-source').addEventListener('click', function () {
       var counts = {};
       document.querySelectorAll('#sources-body tr[data-type]').forEach(function (r) { counts[r.dataset.type] = (counts[r.dataset.type] || 0) + 1; });

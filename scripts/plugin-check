@@ -259,6 +259,20 @@ def gen_options(cls: Any) -> str:
     rq = getattr(cls, "requires", ())
     if not isinstance(rq, tuple) or not all(isinstance(x, str) and x and "/" not in x and " " not in x for x in rq):
         problems.append("requires must be a tuple of program names (no path, no spaces; plugin API 1.6)")
+    rw = getattr(cls, "requires_when", {})
+    if not isinstance(rw, dict) or not all(k in rq and isinstance(v, dict) and isinstance(v.get("field"), str)
+                                           and isinstance(v.get("pattern"), str) for k, v in rw.items()):
+        problems.append("requires_when must map a name from requires to {'field': option, 'pattern': regex} (plugin API 1.9)")
+    elif isinstance(rw, dict):
+        for k, v in rw.items():
+            if v["field"] not in (cls.config_schema.get("properties") or {}):
+                problems.append(f"requires_when[{k!r}].field {v['field']!r} is not an option in config_schema")
+            if v["field"] in (getattr(cls, "secrets", {}) or {}):
+                problems.append(f"requires_when[{k!r}].field must not be a secret (the form never sees secret values)")
+            try:
+                re.compile(v["pattern"])
+            except re.error as e:
+                problems.append(f"requires_when[{k!r}].pattern is not a regular expression: {e}")
     schema = cls.config_schema
     props = schema.get("properties") or {}
     req = set(schema.get("required") or [])
