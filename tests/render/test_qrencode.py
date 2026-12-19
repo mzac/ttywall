@@ -46,17 +46,17 @@ def test_structure():
 
 
 @pytest.mark.parametrize("ecl", Q.ECLS)
-@pytest.mark.parametrize("n", [1, 7, 17, 18, 40, 100, 119])
+@pytest.mark.parametrize("n", [1, 7, 17, 18, 40, 100, 119, 600])
 def test_round_trip(ecl, n):
-    text = ("ttywall QR \u00e9 " * 20).encode()[:n]
+    text = ("ttywall QR \u00e9 " * 60).encode()[:n]
     if n > Q.byte_capacity(Q.MAX_VERSION, ecl):
         with pytest.raises(Q.QrError):
             Q.encode(text, ecl)
         return
     c = Q.encode(text, ecl)
-    assert c.ecl == ecl and 1 <= c.version <= 10
+    assert c.ecl == ecl and 1 <= c.version <= Q.MAX_VERSION
     assert decode(c.modules) == text
-    assert c.version == min(v for v in range(1, 11) if Q.byte_capacity(v, ecl) >= n)  # smallest version
+    assert c.version == min(v for v in range(1, Q.MAX_VERSION + 1) if Q.byte_capacity(v, ecl) >= n)  # smallest version
 
 
 @pytest.mark.parametrize("n", [271, 151, 213])
@@ -70,7 +70,7 @@ def test_largest_payloads(n):
 def test_every_version_decodes():
     seen = set()
     for ecl in Q.ECLS:
-        for v in range(1, 11):
+        for v in range(1, Q.MAX_VERSION + 1):
             text = bytes((i * 31 + v) % 251 for i in range(Q.byte_capacity(v, ecl)))
             c = Q.encode(text, ecl)
             assert c.version == v and decode(c.modules) == text
@@ -80,7 +80,7 @@ def test_every_version_decodes():
 
 def test_too_long_and_bad_level():
     with pytest.raises(Q.QrError):
-        Q.encode(b"x" * 272, "L")
+        Q.encode(b"x" * 2954, "L")
     with pytest.raises(Q.QrError):
         Q.encode("x", "Z")
 
@@ -91,3 +91,10 @@ def test_format_information_survives_a_damaged_copy():
     for i in range(6):
         m[i][8] = not m[i][8]  # spoil the first copy
     assert decode(m) == b"damage"
+
+
+def test_big_versions_known_capacities():
+    # ISO/IEC 18004: version 40 holds 3706 codewords and 2953 / 2331 / 1663 / 1273 bytes
+    assert Q._TOTAL_CODEWORDS[39] == 3706 and Q._TOTAL_CODEWORDS[9] == 346
+    assert [Q.byte_capacity(40, e) for e in "LMQH"] == [2953, 2331, 1663, 1273]
+    assert Q.byte_capacity(11, "L") == 321

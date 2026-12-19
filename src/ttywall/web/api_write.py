@@ -1042,7 +1042,7 @@ def _import_refs_unchanged(ctx, data: dict[str, Any]) -> None:
 
         old = dict(ctx.config_getter().pages)
         old.update({r.id: r.doc for r in ctx.settings.list_objects("pages")})
-        bad = web_ref_errors(pages, old)
+        bad = web_ref_errors(pages, old, lambda pg: [n for n, _ in ctx.settings.secret_names('pages', pg)])
         if bad:
             raise ApiError(422, "invalid", "; ".join(bad)[:400])
     for sec in SECTIONS:

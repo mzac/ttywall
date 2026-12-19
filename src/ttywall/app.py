@@ -269,6 +269,10 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     store = Store(runtime=settings, policy=config.problems) if settings is not None \
         else Store(path=config.state_file, policy=config.problems)
     store.pages = config.pages
+    if settings is not None:
+        from ttywall.render import qrwidget
+
+        qrwidget.set_secret_lookup(settings.page_secret)  # write-only Wi-Fi passwords of qr boxes (#228)
     store.timezone = config.timezone or "UTC"
     store.messages.timezone = store.timezone
     metrics = Metrics()

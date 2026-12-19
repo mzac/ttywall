@@ -1,6 +1,6 @@
 """A small QR code encoder (ISO/IEC 18004), pure Python, no dependency (issue #132).
 
-Byte mode only (UTF-8), versions 1-10 (up to 271 bytes at level L, 119 at level H), error correction L/M/Q/H, all
+Byte mode only (UTF-8), versions 1-40 (up to 2953 bytes at level L, 1273 at level H), error correction L/M/Q/H, all
 eight masks tried and the one with the lowest penalty chosen. ``encode(text, ecl)`` returns a :class:`QrCode`
 whose ``modules`` is a list of rows of booleans (True = dark), without the quiet zone.
 Algorithm and tables follow the standard (checked in tests/render/test_qrencode.py with a test-only decoder).
@@ -11,23 +11,44 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
-MAX_VERSION = 10
+MAX_VERSION = 40
 ECLS = ("L", "M", "Q", "H")
 _FORMAT_BITS = {"L": 1, "M": 0, "Q": 3, "H": 2}
-# Per level and version 1..10: error correction codewords per block, number of blocks.
+# Per level and version 1..40 (ISO/IEC 18004 table 9): error correction codewords per block, number of blocks.
 _ECC_PER_BLOCK = {
-    "L": (7, 10, 15, 20, 26, 18, 20, 24, 30, 18),
-    "M": (10, 16, 26, 18, 24, 16, 18, 22, 22, 26),
-    "Q": (13, 22, 18, 26, 18, 24, 18, 22, 20, 24),
-    "H": (17, 28, 22, 16, 22, 28, 26, 26, 24, 28),
+    "L": (7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28,
+          28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30),
+    "M": (10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26,
+          26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28),
+    "Q": (13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30,
+          28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30),
+    "H": (17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28,
+          30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30),
 }
 _BLOCKS = {
-    "L": (1, 1, 1, 1, 1, 2, 2, 2, 2, 4),
-    "M": (1, 1, 1, 2, 2, 4, 4, 4, 5, 5),
-    "Q": (1, 1, 2, 2, 4, 4, 6, 6, 8, 8),
-    "H": (1, 1, 2, 4, 4, 4, 5, 6, 8, 8),
+    "L": (1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8,
+          8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25),
+    "M": (1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16,
+          17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49),
+    "Q": (1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20,
+          23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68),
+    "H": (1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25,
+          25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81),
 }
-_TOTAL_CODEWORDS = (26, 44, 70, 100, 134, 172, 196, 242, 292, 346)
+
+
+def _raw_codewords(version: int) -> int:
+    """Whole codewords in the symbol after the function patterns (the remainder bits are left out)."""
+    n = (16 * version + 128) * version + 64
+    if version >= 2:
+        a = version // 7 + 2
+        n -= (25 * a - 10) * a - 55
+        if version >= 7:
+            n -= 36
+    return n // 8
+
+
+_TOTAL_CODEWORDS = tuple(_raw_codewords(v) for v in range(1, 41))
 
 
 class QrError(ValueError):

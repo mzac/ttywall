@@ -43,6 +43,8 @@ SUMMARIES: dict[str, str] = {
     "GET /pages": "Pages, each with where it is used (used_by: kind, id, detail)",
     "PUT /pages/{id}": "Create or replace a page",
     "POST /pages/{id}/rename": "Rename a page and every reference to it",
+    "PUT /pages/{id}/secrets/{name}": "Store the write-only Wi-Fi password of a qr box (value; never returned)",
+    "DELETE /pages/{id}/secrets/{name}": "Remove a stored qr box password",
     "DELETE /pages/{id}": "Delete a page",
     "POST /pages/delete": "Delete several unused pages as one change (ids; pages in use or managed by the file are skipped)",
     "POST /pages/preview": "Server-rendered preview of a page document",

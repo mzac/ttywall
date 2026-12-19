@@ -1360,12 +1360,17 @@ fails for a route without a summary and for a stale `docs/api.md`.
 
 ### 16.z Core `qr` widget (issue #132)
 
-`render/qrencode.py` is a pure-Python QR encoder (byte mode, versions 1-10 = 271 bytes at level L, levels L/M/Q/H, all
+`render/qrencode.py` is a pure-Python QR encoder (byte mode, versions 1-40 = 2953 bytes at level L, levels L/M/Q/H, all
 eight masks scored); `render/qrwidget.py` draws the core box `qr` (`render/layout.py` `_draw_qr_box`, `widget == "qr"` in
 `core/pageoptions.py`, `GET /api/v1/widgets` lists it with `source: null`). Half blocks (two modules per row) where
 `glyphs.half_blocks`, else a full block twice per module; light 7, dark 0 (usable as background everywhere); quiet zone 4,
-2 when the box is short, else the box says `qr: needs WxH`. The password is only ever a reference
-(`password_file`/`password_env`, read at draw time with `config.get_secret`); `qrwidget.web_ref_errors` makes page writes,
+2 when the box is short, else the box says `qr: needs WxH`. Option `scale` (1-8 or `auto`, default 1) draws every module as a square of that many modules a side (a scale that
+does not fit falls back to a smaller one). The password is only ever a reference: `password_secret` (a random name
+`qr_xxxx`; the value is stored encrypted as secret kind `pages`, owner the page id, written with
+`PUT/DELETE /api/v1/pages/{id}/secrets/{name}` `{"value"}`, never returned, read at draw time by `qrwidget.set_secret_lookup`
+= `SettingsStore.page_secret`; a page write refuses a name the page does not own, a box that is removed or a page that
+is deleted takes its value, a rename moves it; the preview takes `page_id` for the page being edited) or
+`password_file`/`password_env` (read at draw time with `config.get_secret`); `qrwidget.web_ref_errors` makes page writes,
 imports and previews through the web interface refuse a reference no stored or file-declared page already has (a preview
 would otherwise print any readable file as a code). Tests: `tests/render/test_qrencode.py` and `tests/render/qrdecode.py`
 (a test-only decoder: format info, unmasking, zigzag, Reed-Solomon check, payload), `tests/render/test_qr_widget.py`

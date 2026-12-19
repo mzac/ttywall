@@ -128,6 +128,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/pages/{id}` | admin | Create or replace a page |
 | DELETE | `/pages/{id}` | admin | Delete a page |
 | POST | `/pages/{id}/rename` | admin | Rename a page and every reference to it |
+| PUT | `/pages/{id}/secrets/{name}` | admin | Store the write-only Wi-Fi password of a qr box (value; never returned) |
+| DELETE | `/pages/{id}/secrets/{name}` | admin | Remove a stored qr box password |
 
 `POST /pages/{id}/rename` body: `to` (string)
 
