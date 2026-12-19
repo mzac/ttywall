@@ -1,0 +1,48 @@
+# ttywall health plugin (`self`)
+
+Shows ttywall's own health: a **collector table** (every configured source with its state, time since the last
+success, how long the last poll took, its interval and its last error), the number of attached viewers and the
+MQTT connection. Nothing is fetched and nothing is written: it reads what the server already holds. There is no
+account to create and nothing to reach.
+
+Add one instance (type `self`) and put its widgets on a detail page (or any page). The footer's "sources N/M fresh"
+counts the same states.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `slow_after` | number | `0` | **Slow poll.** Warning on a source whose last poll took longer than this many seconds (0 = off) (s) *Advanced.* |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+<!-- END GENERATED:options -->
+
+## Items
+
+| Item | Severity |
+|---|---|
+| One per other source (the instance itself is left out), named like the source | `ok`, with the state and the last error as detail. A stale or failed source already raises its own `unknown` problem, so it is not announced twice. With `slow_after` set, `warn` when the last poll took longer |
+| `Viewers` | `ok`, "N attached" |
+| `MQTT` (only when MQTT is configured) | `ok` when connected, `warn` when not (with the last connection error) |
+
+Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `off`), `uptime` (seconds), `version`.
+
+## Widgets
+
+| Widget | Shows |
+|---|---|
+| `collectors` | One row per source, failed first: SOURCE, STATE, LAST OK, TOOK, EVERY, TYPE, LAST ERROR. Renders from 40x8 (narrow boxes drop the error, type and interval first) |
+| `summary` | A KPI block: sources fresh, failed, stale, viewers, MQTT, uptime, version. From 24x5 |
+| `problems` | The problems of this source |
+
+## What is never shown
+
+Errors are the ones the scheduler already redacted (secret values removed). They are cut again here: credentials in
+URLs (`user:pw@host`) and `token=`/`key=`/`password=` query values become `***`, and an error is shortened to 200
+characters. Option values and URLs of a source are never listed. "TOOK" is measured for sources that poll; a source
+that streams shows `-`.
+
+## Request rate
+
+None: it reads the server's own state once per poll (default every 10 seconds).

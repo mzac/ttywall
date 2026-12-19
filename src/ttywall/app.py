@@ -12,6 +12,7 @@ import os
 import shutil
 import signal
 import sys
+import time
 from typing import Any, Sequence
 
 from ttywall import __version__
@@ -492,6 +493,14 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                 backup_mod.scheduler_loop(settings.db, settings.process.data_dir, tz_name, settings.box),
                 name="backups"))
     scheduler.server_mqtt = lambda: (current["config"].mqtt, current["config"].secret_lookup("settings", "mqtt"))
+    from ttywall.plugins import self_health as self_plugin
+
+    started_at = time.time()
+    self_plugin.set_provider(lambda: {
+        "sources": scheduler.collector_rows(), "viewers": len(registry.viewers()), "started": started_at,
+        "version": __version__,
+        "mqtt": {"configured": current["config"].mqtt is not None, "connected": bool(bridge.connected) if bridge else False,
+                 "last_error": bridge.last_error if bridge else None}})
     scheduler.start(config.plugins)
     ssh = None
     if ssh_ctx is not None:

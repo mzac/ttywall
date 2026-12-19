@@ -56,6 +56,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
     "dns": "ttywall.plugins.dns:DnsPlugin",
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
+    "self": "ttywall.plugins.self_health:SelfPlugin",
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
     "ping": "ttywall.plugins.ping:PingPlugin",
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
