@@ -124,7 +124,7 @@ cameras: [{source: ha, camera: camera.driveway}]}`, see [camera.md](camera.md#a-
 `GET /api/camera_proxy/<entity_id>` (read-only) with the same token (or the Supervisor's proxy in the app), one
 picture every interval of the page (at least 1 s: a 4K camera needs about half a second per snapshot). Only the
 entity ids `camera.<name>` are accepted. Pictures follow the rules of [camera.md](camera.md#privacy-in-one-place): in
-memory only, fetched only while a display shows them, never in the web interface. The camera's name from the entity registry (the friendly name from the states when the registry cannot be read) is the
+memory only, fetched only while a display shows them, never in the web interface. The camera's name as Home Assistant shows it, built from the entity and device registries (the friendly name from the states when the registries cannot be read), is the
 caption when the entity is selected by the label or `entities` (otherwise the id is used; the page's `label` overrides
 both). No new option. A camera can also be a **box** on an ordinary text page: widget `<source>.camera` with
 option `camera: camera.driveway` ([camera.md](camera.md#a-camera-box-on-a-text-page)).

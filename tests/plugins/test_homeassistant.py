@@ -467,7 +467,15 @@ async def test_camera_captions_come_from_the_entity_registry(ha):
         {"entity_id": "camera.driveway", "name": "Driveway", "original_name": "Cam 1"},
         {"entity_id": "camera.porch", "name": None, "original_name": "Porch cam"},
         {"entity_id": "camera.off", "name": "Off", "disabled_by": "user"},
+        # has_entity_name: "<device> <entity name>", or the device name alone (user device name wins)
+        {"entity_id": "camera.door_fluent", "name": None, "original_name": "Fluent", "has_entity_name": True,
+         "device_id": "dev_door"},
+        {"entity_id": "camera.door", "name": None, "original_name": None, "has_entity_name": True,
+         "device_id": "dev_door"},
+        {"entity_id": "camera.nameless", "name": None, "original_name": None},
     ]
+    ha.data["devices"] = ha.data["devices"] + [{"id": "dev_door", "area_id": None, "name": "Cam 7",
+                                                "name_by_user": "Front door"}]
     h = mk(ha)
     h.start()
     try:
@@ -475,6 +483,9 @@ async def test_camera_captions_come_from_the_entity_registry(ha):
         assert h.last.facts["camera/camera.driveway/name"] == "Driveway"
         assert h.last.facts["camera/camera.porch/name"] == "Porch cam"
         assert "camera/camera.off/name" not in h.last.facts
+        assert h.last.facts["camera/camera.door_fluent/name"] == "Front door Fluent"
+        assert h.last.facts["camera/camera.door/name"] == "Front door"
+        assert "camera/camera.nameless/name" not in h.last.facts
         assert ha.sent("get_states") == []
     finally:
         await h.stop()
