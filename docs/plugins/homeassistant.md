@@ -45,6 +45,7 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | `display_label` | string | `"ttywall"` | **Display label.** Entities with this label are shown by the widgets |
 | `alert_label` | string | `"ttywall-alert"` | **Alert label.** Entities with this label count as problems when they fail |
 | `entities` | list of text |  | **Extra entities.** Entity ids or globs (sensor.*_temperature) to show, besides the label |
+| `strip_entities` | list of text |  | **Strip entities.** Up to 4 sensor entity ids for the core strip widget, such as the battery level and the runtime of a UPS: shown as '100% 1h' |
 | `unavailable_after` | number | `120` | **Unavailable after.** Seconds an alert entity may be unavailable before it is a problem (s) |
 | `thresholds` | list of text |  | **Thresholds.** One per line: 'sensor.rack_temp > 35 crit', 'sensor.*_humidity < 20 warn' |
 | `battery_low` | number | `15` | **Battery low.** Percent below which a labelled battery is an info item (%) |

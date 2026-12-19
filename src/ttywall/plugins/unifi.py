@@ -353,6 +353,9 @@ class UnifiPlugin(Plugin):
                     items.append(Item(f"mem/{name}", f"{name} memory", Severity.parse(sev["memory"]), f"{mem:.0f}% used",
                                       labels=labels))
         facts.update({"devices": total, "devices_online": online})
+        strip = _strip(facts)
+        if strip:
+            facts["strip"] = strip  # for the core strip widget
         if self.clients is not None:
             facts["clients"] = self.clients["total"]
             if self.clients["wired"] >= 0:
@@ -491,3 +494,18 @@ UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "prob
 # page editor sizes in characters (docs/plugins.md, size_hints)
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 DevicesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+
+
+def _strip(facts: dict[str, Any]) -> str:
+    """Short text for the core strip widget: ``ok 14 ms`` (WAN status and latency), ``down`` or ``degraded``, then
+    ``2 off`` when devices are offline."""
+    wan = facts.get("wan/status")
+    parts = []
+    if wan is not None:
+        word = {"ok": "ok", "error": "down", "warning": "degraded"}.get(str(wan), str(wan))
+        lat = facts.get("wan/latency")
+        parts.append(f"{word} {lat:.0f} ms" if word == "ok" and isinstance(lat, (int, float)) else word)
+    off = int(facts.get("devices", 0)) - int(facts.get("devices_online", 0))
+    if off > 0:
+        parts.append(f"{off} off")
+    return " ".join(parts)

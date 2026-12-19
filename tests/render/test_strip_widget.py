@@ -134,3 +134,16 @@ def test_holding_page_counts_strip_boxes():
         "b": {"boxes": [{"widget": "strip", "options": {"sources": ["dns"]}}]},
         "c": {"boxes": [{"widget": "strip"}]}})
     assert holding_pages(s, cfg, ["a", "b", "c"]) == ["b", "c"]
+
+
+def test_hide_ok_keeps_problem_and_failed_sources():
+    s = mk_store()
+    _, lines = draw(s, {"sources": ["k8s", "net", "icinga", "dns", "gone"], "hide_ok": True}, 80, 1)
+    assert "K8S" not in lines[0] and "NET" not in lines[0]
+    assert "ICINGA" in lines[0] and "DNS" in lines[0] and "GONE" in lines[0]
+
+
+def test_hide_ok_all_ok():
+    s = mk_store()
+    _, lines = draw(s, {"sources": ["k8s", "net"], "hide_ok": True}, 40, 1)
+    assert lines[0].strip() == "all ok"

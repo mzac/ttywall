@@ -36,7 +36,7 @@ async def ha():
 def test_base_has_no_choices_and_schema_marks_fields():
     props = HomeAssistantPlugin.config_schema["properties"]
     assert {k for k, v in props.items() if v.get("x-ttywall", {}).get("choices")} == {
-        "display_label", "alert_label", "entities", "weather_entity"}
+        "display_label", "alert_label", "entities", "strip_entities", "weather_entity"}
     assert HomeAssistantPlugin.choices is not Plugin.choices
 
 

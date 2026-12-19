@@ -50,6 +50,8 @@ BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
 }
 NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
 DOWN = {"unavailable", "unknown"}
+# units of a duration sensor (a UPS runtime) in seconds, for the strip text
+_DURATION_UNITS = {"s": 1, "min": 60, "h": 3600, "d": 86400}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
 CAMERA_NAME_REFRESH = 600.0  # seconds between re-reads of a registry-less camera's friendly name
 STATE_BODY_LIMIT = 256 * 1024  # one entity state read for a camera caption
@@ -295,6 +297,10 @@ class HomeAssistantPlugin(Plugin):
             "entities": {"type": "array", "items": {"type": "string"}, "title": "Extra entities",
                          "description": "Entity ids or globs (sensor.*_temperature) to show, besides the label",
                          "x-ttywall": {"order": 4, "group": "Selection", "choices": "entities"}},
+            "strip_entities": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "title": "Strip entities",
+                               "description": "Up to 4 sensor entity ids for the core strip widget, such as the "
+                                              "battery level and the runtime of a UPS: shown as '100% 1h'",
+                               "x-ttywall": {"order": 4.5, "group": "Display", "choices": "entities"}},
             "unavailable_after": {"type": "number", "minimum": 0, "default": 120, "title": "Unavailable after",
                                   "description": "Seconds an alert entity may be unavailable before it is a problem",
                                   "x-ttywall": {"order": 5, "group": "Problems", "unit": "s"}},
@@ -656,6 +662,7 @@ class HomeAssistantPlugin(Plugin):
         if we:
             aux.add(we)
         aux |= {v for v in (self._opt(ctx, "energy", {}) or {}).values() if v}
+        aux |= {e for e in (self._opt(ctx, "strip_entities", []) or []) if isinstance(e, str) and e}
         if self._opt(ctx, "updates", True):
             aux |= {e for e in known if _domain(e) == "update"}
         if self._opt(ctx, "presence", False):
@@ -792,6 +799,24 @@ class HomeAssistantPlugin(Plugin):
         n = st.attrs.get("friendly_name") or (self._reg.entities.get(eid) or {}).get("name") or eid
         return str(n)[:60]
 
+    def _strip_text(self, ctx: Context) -> str:
+        """The ``strip`` fact: the ``strip_entities`` values with their units, such as ``100% 1h``."""
+        bits = []
+        for eid in (self._opt(ctx, "strip_entities", []) or [])[:4]:
+            st = self._states.get(eid)
+            if st is None:
+                continue
+            text, v = self._display_state(eid, st)
+            unit = str(st.attrs.get("unit_of_measurement") or "")[:8]
+            secs = _DURATION_UNITS.get(unit)
+            if st.state in DOWN:
+                bits.append(text)  # "--", without the unit
+            elif v is not None and secs:  # a runtime in s/min/h/d: compact, rounded down (1h, 25m)
+                bits.append(fmt_age(v * secs))
+            else:
+                bits.append(f"{text}{unit}" if unit == "%" else f"{text} {unit}".strip())
+        return " ".join(bits)[:40]
+
     def _facts(self, ctx: Context) -> dict[str, Any]:
         facts: dict[str, Any] = {f"camera/{eid}/name": n for eid, n in self._camera_extra.items()}
         facts.update({f"camera/{eid}/name": n for eid, n in self._camera_names.items()})
@@ -838,6 +863,9 @@ class HomeAssistantPlugin(Plugin):
             for a in self._extra_attrs:
                 if a in st.attrs and isinstance(st.attrs[a], (str, int, float, bool)):
                     facts[p + "attr/" + a] = str(st.attrs[a])[:60]
+        strip = self._strip_text(ctx)
+        if strip:
+            facts["strip"] = strip  # for the core strip widget
         rows = self._timer_rows(display)
         if rows:
             facts["timers"] = rows

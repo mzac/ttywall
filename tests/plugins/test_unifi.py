@@ -409,3 +409,11 @@ def test_graph_widget_golden():
     v = SourceView("u", (), {"wan/ip": "203.0.113.10", "wan2/ip": "198.51.100.10"}, SourceStatus(state=SourceState.FRESH, last_ok=1.7e9), 1_700_000_000.0, "UTC",
                    {s.name: s for s in ser})
     check_golden("unifi_graph", UnifiPlugin.widgets["graph"]({}), v)
+
+
+def test_strip_fact_text():
+    from ttywall.plugins.unifi import _strip
+
+    assert _strip({"wan/status": "ok", "wan/latency": 14.2, "devices": 3, "devices_online": 3}) == "ok 14 ms"
+    assert _strip({"wan/status": "error", "devices": 3, "devices_online": 1}) == "down 2 off"
+    assert _strip({"devices": 0, "devices_online": 0}) == ""
