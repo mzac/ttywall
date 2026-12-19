@@ -1517,6 +1517,41 @@
       });
       $('pe-note').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
     }
+    // the write-only Wi-Fi password of a qr box (#228): stored encrypted under the page, the box only names it
+    var pageStored = false;
+    function syncQr() {
+      var b = psel >= 0 ? pbox[psel] : null, o = b && b.widget === 'qr' ? optObject(b) : null;
+      var ok = !!o && (!o.type || o.type === 'wifi') && o.security !== 'nopass';
+      $('pe-qr').hidden = !ok; if (!ok) return;
+      var has = !!o.password_secret, ext = !!(o.password_file || o.password_env);
+      $('pe-qr-state').textContent = visible(has ? 'stored (the page keeps it once saved; it is never shown again)' : ext ? 'read from a file or environment variable' : pageStored ? 'not set' : 'save the page first, then set the password');
+      $('pe-qr-pw').disabled = $('pe-qr-set').disabled = pageLocked || !pageStored;
+      $('pe-qr-clear').disabled = pageLocked || !has;
+    }
+    function qrOptions(fn) {
+      if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+      fn(o);
+      pbox[psel].opt = Object.keys(o).length ? pretty(o) : '';
+      var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+      syncQr(); schedulePreview();
+    }
+    $('pe-qr-set').addEventListener('click', function () {
+      if (psel < 0) return; var o = optObject(pbox[psel]), v = $('pe-qr-pw').value;
+      if (o === null || !v) { say('type the password first'); return; }
+      var name = o.password_secret || 'qr_' + Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(10)), function (x) { return 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(x % 36); }).join('');
+      api('PUT', 'pages/' + encodeURIComponent($('page-id').value) + '/secrets/' + name, { value: v }).then(function () {
+        $('pe-qr-pw').value = ''; pushUndo();
+        qrOptions(function (oo) { oo.password_secret = name; });
+        say('password stored: save the page to use it');
+      }, function (e) { say(e.message); });
+    });
+    $('pe-qr-clear').addEventListener('click', function () {
+      if (psel < 0) return; var o = optObject(pbox[psel]); if (!o || !o.password_secret) return;
+      var name = o.password_secret;
+      api('DELETE', 'pages/' + encodeURIComponent($('page-id').value) + '/secrets/' + name).then(function () {
+        pushUndo(); qrOptions(function (oo) { delete oo.password_secret; }); say('password removed');
+      }, function (e) { say(e.message); });
+    });
     NOTE_F.forEach(function (f) {
       $(f[0]).addEventListener(f[2] === 'b' || f[0] !== 'pe-note-text' ? 'change' : 'input', function () {
         if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
@@ -1774,7 +1809,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncOverlay();
+      syncCollapse(); syncNote(); syncQr(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -1805,7 +1840,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); } schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -1883,7 +1918,7 @@
       if (pdrag) return;  // the preview does not change under a drag; one refresh follows the drop
       var doc;
       try { doc = collectPage(); } catch (e) { $('prev-info').textContent = visible(e.message); return; }
-      var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null;
+      var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null; if (pageStored) body.page_id = $('page-id').value;
       var seq = ++previewSeq;
       api('POST', 'pages/preview', body).then(function (d) {
         if (seq !== previewSeq) return;  // an answer to an older layout: a newer request is on its way (no stale boxes)
@@ -1920,7 +1955,7 @@
 
     function editPage(o, kind) {
       var d = o ? o.doc : kind === 'cameras' || kind === 'clock' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
-      pageLocked = !!(o && o.locked) || ro;
+      pageLocked = !!(o && o.locked) || ro; pageStored = !!o;
       // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
       // below disables what this page needs
       $('page-form').querySelectorAll('input,select,textarea,button').forEach(function (n) { n.disabled = false; });
@@ -1971,7 +2006,7 @@
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote();
+      renderBoxes(); schedulePreview(); syncNote(); syncQr();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;

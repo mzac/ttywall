@@ -21,6 +21,7 @@ from ttywall.core import pagelayout as PL
 from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
 from ttywall.render import fontpreview as FP
 from ttywall.render import themes as T
+from ttywall.render.qrwidget import SECRET_NAME_RE as QR_SECRET_NAME
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import LINUX
@@ -104,6 +105,58 @@ def _known_pages(ctx) -> dict[str, Any]:
     return known
 
 
+def _owned(ctx):
+    return lambda page: [n for n, _ in ctx.settings.secret_names("pages", page)]
+
+
+SECRET_NAME = re.compile(QR_SECRET_NAME)
+MAX_PAGE_SECRET = 200
+
+
+def _qr_secret_target(request: web.Request):
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    pid, name = request.match_info["id"], request.match_info["name"]
+    cur = ctx.settings.get_object("pages", pid)
+    if cur is None:
+        raise ApiError(404, "not_found", "no such page (save the page first)")
+    guard_locked(f"page {pid!r}", cur.origin)
+    if not SECRET_NAME.match(name):
+        raise ApiError(404, "not_found", "not a page secret name")
+    return ctx, pid, name
+
+
+@require("admin")
+async def page_secret_put(request: web.Request) -> web.Response:
+    """``{"value": "..."}``: store the write-only Wi-Fi password of a ``qr`` box of a stored page under ``name`` (the
+    box names it with ``password_secret``). The value is never returned."""
+    ctx, pid, name = _qr_secret_target(request)
+    value = (await read_json(request)).get("value")
+    if not isinstance(value, str) or not value or len(value) > MAX_PAGE_SECRET:
+        raise ApiError(422, "invalid", f"value must be non-empty text of at most {MAX_PAGE_SECRET} characters")
+    try:
+        ctx.settings.set_secret("pages", pid, name, value, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "secret_set", f"pages/{pid}/{name}")
+    ctx.store._bump()  # the screens draw the new code now
+    await _changed(ctx)
+    return web.json_response({"stored": True})
+
+
+@require("admin")
+async def page_secret_delete(request: web.Request) -> web.Response:
+    ctx, pid, name = _qr_secret_target(request)
+    try:
+        ctx.settings.delete_secret("pages", pid, name, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    _audit(ctx, request, "secret_delete", f"pages/{pid}/{name}")
+    ctx.store._bump()
+    await _changed(ctx)
+    return web.json_response({"stored": False})
+
+
 def _put(kind: str):
     label = KINDS[kind]
 
@@ -123,7 +176,7 @@ def _put(kind: str):
                 raise ApiError(422, "invalid", "; ".join(bad)[:400])
             from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file
 
-            bad = web_ref_errors({oid: doc}, _known_pages(ctx))
+            bad = web_ref_errors({oid: doc}, _known_pages(ctx), _owned(ctx))
             if bad:
                 raise ApiError(422, "invalid", "; ".join(bad)[:400])
         if kind == "themes" and isinstance(doc, dict):
@@ -135,6 +188,8 @@ def _put(kind: str):
             ctx.settings.put_object(kind, oid, doc, actor=request[PRINCIPAL].actor)
         except (ConfigError, LockedError, KeyError) as e:
             raise _fail(e) from None
+        if kind == "pages":
+            ctx.settings.prune_page_secrets(oid, doc, actor=request[PRINCIPAL].actor)  # a removed box takes its password
         _audit(ctx, request, f"{label}_{'edit' if cur else 'add'}", oid)
         await _changed(ctx)
         o = ctx.settings.get_object(kind, oid)
@@ -402,7 +457,8 @@ def _page_arg(ctx, body: dict[str, Any]) -> dict[str, Any]:
     from ttywall.config import validate_dict
     from ttywall.render.qrwidget import web_ref_errors
 
-    bad = web_ref_errors({"preview": doc}, _known_pages(ctx))  # a preview reads the file: same rule as saving
+    pid = body.get("page_id")  # the stored page the editor is working on: its stored passwords show in the preview
+    bad = web_ref_errors({pid if isinstance(pid, str) else "preview": doc}, _known_pages(ctx), _owned(ctx))  # a preview reads the file: same rule as saving
     if bad:
         raise ApiError(422, "invalid", "; ".join(bad)[:400])
     try:
@@ -675,6 +731,8 @@ def add_routes(app: web.Application, prefix: str) -> None:
         r.add_get(f"{prefix}/{kind}", _list(kind))
     r.add_put(prefix + "/pages/{id}", _put("pages"))
     r.add_post(prefix + "/pages/delete", pages_delete)
+    r.add_put(prefix + "/pages/{id}/secrets/{name}", page_secret_put)
+    r.add_delete(prefix + "/pages/{id}/secrets/{name}", page_secret_delete)
     r.add_post(prefix + "/pages/{id}/rename", page_rename)
     r.add_delete(prefix + "/pages/{id}", _delete("pages"))
     r.add_put(prefix + "/dashboards/{id}", _put("dashboards"))

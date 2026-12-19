@@ -1,0 +1,81 @@
+"""The write-only Wi-Fi password of a ``qr`` box (#228): stored encrypted per page, never returned, tied to its page."""
+
+from __future__ import annotations
+
+import pytest
+
+from ttywall.render import qrwidget as QW
+
+PW = "wifi-pass-value-4242"
+NAME = "qr_abcd1234"
+BOX = {"widget": "qr", "at": [0, 0, 6, 6], "options": {"type": "wifi", "ssid": "guest", "password_secret": NAME}}
+
+
+@pytest.fixture(autouse=True)
+def lookup(env):
+    QW.set_secret_lookup(env.settings.page_secret)
+    yield
+    QW.set_secret_lookup(None)
+
+
+async def call(env, method, path, body=None):
+    r = await getattr(env.client, method)("/api/v1/" + path, json=body, headers=env.hdr())
+    return r.status, await r.json()
+
+
+async def page_with_box(env, pid="wifi"):
+    st, _ = await call(env, "put", f"pages/{pid}", {"boxes": [{"widget": "qr", "at": [0, 0, 6, 6],
+                                                              "options": {"type": "wifi", "ssid": "guest"}}]})
+    assert st == 201, _
+    return pid
+
+
+async def test_set_use_never_returned_and_removed_with_the_box(env):
+    pid = await page_with_box(env)
+    st, d = await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": PW})
+    assert st == 200 and PW not in str(d)
+    st, d = await call(env, "put", f"pages/{pid}", {"boxes": [BOX]})
+    assert st == 200
+    assert QW.payload(BOX["options"])[0] == f"WIFI:T:WPA;S:guest;P:{PW};;"
+    seen = []
+    for path in ("pages", f"pages/{pid}", "config/history", "audit", "config/export"):
+        r = await env.client.get("/api/v1/" + path)
+        seen.append(await r.text())
+    blob = "\n".join(seen + [str(tuple(r)) for r in env.settings.db.query("SELECT * FROM audit")]
+                     + [h["snapshot"] for h in env.settings.db.query("SELECT snapshot FROM history")])
+    assert PW not in blob and NAME in blob
+    # the box goes: the password goes with it
+    st, _ = await call(env, "put", f"pages/{pid}", {"boxes": [{"widget": "note", "at": [0, 0, 4, 2], "options": {"text": "x"}}]})
+    assert st == 200 and env.settings.secret_names("pages", pid) == []
+
+
+async def test_a_page_cannot_name_another_pages_password(env):
+    pid = await page_with_box(env)
+    await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": PW})
+    await call(env, "put", f"pages/{pid}", {"boxes": [BOX]})
+    st, d = await call(env, "put", "pages/other", {"boxes": [BOX]})
+    assert st == 422 and "enter the password again" in d["error"]["message"]
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}})
+    assert st == 422
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": pid})
+    assert st == 200
+
+
+async def test_name_page_and_value_are_checked_and_rename_keeps_the_value(env):
+    pid = await page_with_box(env)
+    assert (await call(env, "put", f"pages/{pid}/secrets/not-a-name", {"value": PW}))[0] == 404
+    assert (await call(env, "put", f"pages/nope/secrets/{NAME}", {"value": PW}))[0] == 404
+    assert (await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": ""}))[0] == 422
+    await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": PW})
+    await call(env, "put", f"pages/{pid}", {"boxes": [BOX]})
+    st, _ = await call(env, "post", f"pages/{pid}/rename", {"to": "wifi2"})
+    assert st == 200 and env.settings.get_secret("pages", "wifi2", NAME) == PW
+    assert env.settings.secret_names("pages", pid) == []
+    st, _ = await call(env, "delete", f"pages/wifi2/secrets/{NAME}")
+    assert st == 200 and QW.password_of(BOX["options"]) is None
+
+
+async def test_viewer_cannot_write_it(env):
+    pid = await page_with_box(env)
+    r = await env.client.put(f"/api/v1/pages/{pid}/secrets/{NAME}", json={"value": PW})
+    assert r.status in (401, 403)

@@ -377,6 +377,16 @@ class SettingsStore:
                             raise LockedError(f"{kind}/{o.id} names this page and is managed by the configuration file")
                         changed.append((kind, o, d))
             self.db.execute("UPDATE pages SET id=?, updated=? WHERE id=?", (new, time.time(), old))
+            for sname, _ in self.secret_names("pages", old):  # the owner is part of what a value is encrypted with
+                try:
+                    val = self.get_secret("pages", old, sname)
+                except NeedsReentry:
+                    val = None  # could not be read anyway: it has to be entered again
+                self.db.execute("DELETE FROM secrets WHERE kind='pages' AND owner=? AND name=?", (old, sname))
+                if val:
+                    nonce, ct = self.box.encrypt("pages", new, sname, val)
+                    self.db.execute("INSERT INTO secrets (kind, owner, name, nonce, ciphertext, key_id, updated) "
+                                    "VALUES ('pages',?,?,?,?,?,?)", (new, sname, nonce, ct, self.box.key_id, time.time()))
             for kind, o, d in changed:
                 self.db.execute(f"UPDATE {self._table(kind)} SET json=?, updated=? WHERE id=?",
                                 (_dumps(_norm(d)), time.time(), o.id))
@@ -554,6 +564,25 @@ class SettingsStore:
             return True
         except NeedsReentry:
             return False
+
+    def page_secret(self, name: str) -> str | None:
+        """A write-only value stored for a page (the Wi-Fi password of a ``qr`` box, option ``password_secret``), found by
+        its random name; the plugin-style runtime read, never an API. Raises ``NeedsReentry`` when it cannot be read."""
+        r = self.db.one("SELECT owner, nonce, ciphertext FROM secrets WHERE kind='pages' AND name=?", (name,))
+        if r is None:
+            return None
+        return self.box.decrypt("pages", r["owner"], name, r["nonce"], r["ciphertext"])
+
+    def prune_page_secrets(self, page: str, doc: Any, *, actor: str = "system") -> None:
+        """Drop the stored values of ``page`` that no box of ``doc`` names any more."""
+        keep: set[str] = set()
+        for b in (doc.get("boxes") if isinstance(doc, dict) else None) or []:
+            o = b.get("options") if isinstance(b, dict) else None
+            if isinstance(o, dict) and isinstance(o.get("password_secret"), str):
+                keep.add(o["password_secret"])
+        for name, _ in self.secret_names("pages", page):
+            if name not in keep:
+                self.delete_secret("pages", page, name, actor=actor)
 
     def secret_names(self, kind: str, owner: str) -> list[tuple[str, float]]:
         return [(r["name"], r["updated"]) for r in

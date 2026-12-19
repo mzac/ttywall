@@ -1,4 +1,4 @@
-"""Test-only QR decoder (byte mode, versions 1-10): the check that what the widget draws scans.
+"""Test-only QR decoder (byte mode, versions 1-40): the check that what the widget draws scans.
 
 Reads a module matrix the way a scanner does: the format information (nearest of the 32 valid words), the version
 (from the size), unmasking, the zigzag read of the data modules, de-interleaving, a Reed-Solomon check of every block

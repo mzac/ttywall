@@ -182,7 +182,7 @@ def test_options_are_checked():
 
 
 def test_too_much_data_is_a_notice():
-    out = "\n".join(draw({"type": "text", "text": "x" * 400}, 60, 30).text_lines())
+    out = "\n".join(draw({"type": "text", "text": "x" * 3000}, 60, 30).text_lines())
     assert "too much data" in out
 
 
@@ -214,3 +214,46 @@ def test_golden(cols, rows, tmp_path):
     text = "\n".join(g.text_lines())
     assert "correct horse" not in text
     check_golden(f"qr_{cols}x{rows}", g)
+
+
+def test_stored_password_secret_is_used_and_missing_one_says_so():
+    try:
+        QW.set_secret_lookup({"qr_abcd1234": PW}.get)
+        opts = {"type": "wifi", "ssid": "guest", "password_secret": "qr_abcd1234"}
+        assert QW.payload(opts)[0].startswith("WIFI:T:WPA;S:guest;P:p@ss\\;w0rd")
+        out = "\n".join(draw({**opts, "password_secret": "qr_other999"}, 50, 3).text_lines())
+        assert "set the password" in out and "qr_other999" not in out
+
+        def broken(_name):
+            raise ValueError("cannot decrypt")
+
+        QW.set_secret_lookup(broken)
+        assert "entered again" in "\n".join(draw(opts, 50, 3).text_lines())
+    finally:
+        QW.set_secret_lookup(None)
+
+
+@pytest.mark.parametrize("profile,half,size", [(LINUX_BLOCKS, True, (100, 60)), (LINUX, False, (140, 70))])
+def test_scale_makes_modules_bigger_and_still_decodes(profile, half, size):
+    url = {"type": "url", "url": "https://example.com/"}  # version 2, 25 modules
+    for scale in (2,) if not half else (2, 3):
+        mods, _ = read_modules(draw({**url, "scale": scale}, *size, profile), half)
+        big = [row[::scale] for row in mods[::scale]]
+        assert len(mods) == 25 * scale and decode(big) == b"https://example.com/"
+    mods, _ = read_modules(draw({**url, "scale": "auto"}, *size, profile), half)
+    assert len(mods) >= 50  # bigger than the plain code
+    # a scale that does not fit falls back to a smaller one; a box that fits nothing still says what it needs
+    mods, _ = read_modules(draw({**url, "scale": 8}, 70, 40, profile), half)
+    k = len(mods) // 25  # the biggest scale that fits, not 8
+    assert k in (1, 2) and decode([r[::k] for r in mods[::k]]) == b"https://example.com/"
+    assert "needs" in "\n".join(draw({**url, "scale": 3}, 10, 5, profile).text_lines())
+
+
+def test_big_codes_above_version_ten_draw_and_decode():
+    text = "https://example.com/" + "a" * 330  # 350 bytes: version 14 at level M
+    code = Q.encode(text, "M")
+    assert code.version > 10
+    g = draw({"type": "text", "text": text, "caption": ""}, 160, 60)
+    mods, _ = read_modules(g, True)
+    assert decode(mods) == text.encode()
+    assert "needs" in "\n".join(draw({"type": "text", "text": text}, 60, 30).text_lines())

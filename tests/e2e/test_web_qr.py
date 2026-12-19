@@ -34,3 +34,50 @@ def test_qr_box_in_the_editor(base, size, name):  # noqa: F811
             ctx.close()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F811
+    pw = "e2e-wifi-pass-9876"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, size, "wifi-" + name)
+            pg.locator("#pe-overlay .pe-b").first.focus()
+            pg.keyboard.press("Alt+Shift+ArrowLeft")
+            pg.select_option("#pe-newwidget", "qr")
+            pg.click("#box-add")
+            pg.wait_for_function("() => document.querySelectorAll('#pe-overlay .pe-b').length == 2")
+            pg.select_option("#pe-pick", value="1")
+            pg.evaluate("document.querySelector('#pe-adv').open = true")
+            pg.locator("#page-boxes input[aria-label='box options as JSON']").last.fill(
+                '{"type": "wifi", "ssid": "guest", "scale": "auto"}')
+            pg.wait_for_selector("#pe-qr:not([hidden])")
+            assert pg.locator("#pe-qr-set").is_disabled()  # a page that is not saved yet has no place for it
+            pg.click("#page-form button[type=submit]")
+            pg.wait_for_selector(f"#pages tbody tr:has-text('wifi-{name}')")
+            pg.click(f"#pages tbody tr[data-id='wifi-{name}'] button:has-text('Edit')")
+            pg.wait_for_selector(".modal.modal-editor #page-form")
+            pg.wait_for_selector("#preview span")
+            pg.select_option("#pe-pick", value="1")
+            pg.wait_for_selector("#pe-qr:not([hidden])")
+            pg.fill("#pe-qr-pw", pw)
+            pg.click("#pe-qr-set")
+            pg.wait_for_function("() => document.querySelector('#pe-qr-state').textContent.startsWith('stored')")
+            assert pg.input_value("#pe-qr-pw") == ""
+            pg.evaluate("document.querySelector('#pe-adv').open = true")
+            page_text = pg.inner_text("#page-form")
+            assert pw not in page_text and "password_secret" in pg.locator(
+                "#page-boxes input[aria-label='box options as JSON']").last.input_value()
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('\\u2588')"
+                                 " || document.querySelector('#preview').textContent.includes('\\u2580')")
+            shot(pg, "qr-wifi-password-" + name)
+            pg.click("#page-form button[type=submit]")
+            pg.wait_for_selector(f"#pages tbody tr:has-text('wifi-{name}')")
+            body = pg.evaluate("(id) => fetch('api/v1/pages').then(r => r.text())", f"wifi-{name}")
+            assert pw not in body, "password leaked"
+            assert "password_secret" in body, body[-600:]
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

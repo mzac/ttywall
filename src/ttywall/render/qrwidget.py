@@ -6,7 +6,11 @@ Options (``OPTIONS_SCHEMA``): ``type`` (``wifi`` | ``url`` | ``text`` | ``vcard`
 (a line under the code; Wi-Fi shows the SSID by default, a link its address), and ``invert`` (light modules on a dark
 square instead of dark on light).
 
-The Wi-Fi password is never an option value. ``password_file`` (a file, e.g. a mounted secret) or ``password_env``
+``scale`` (1-8 or ``auto``, default 1) draws every module as a square of that many modules a side; a scale that does
+not fit falls back to a smaller one. Codes go up to version 40 (2953 bytes at level L; the box must be large enough).
+
+The Wi-Fi password is never an option value. In the web interface it is written to the settings store (``password_secret``
+names it; encrypted, write-only, see ``web/api_layout.py``). ``password_file`` (a file, e.g. a mounted secret) or ``password_env``
 (an environment variable) name where it is read, at draw time, with ``ttywall.config.get_secret``. Like every
 ``_file``/``_env`` reference these are set in the bootstrap file: the web interface and imports keep stored ones but
 cannot add or change one (``web/api_write.py``, ``web/api_layout.py``). The password reaches only the code; the
@@ -21,7 +25,7 @@ square. Light is grey and dark is black (colours 7 and 0: they work as backgroun
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping
+from typing import Any, Callable, Collection, Mapping
 
 from ttywall.config import ConfigError, get_secret
 from ttywall.render import qrencode as Q
@@ -30,6 +34,7 @@ from ttywall.render.cells import Canvas, sanitize
 
 log = logging.getLogger(__name__)
 
+SECRET_NAME_RE = r"^qr_[a-z0-9]{4,20}$"
 TYPES = ("wifi", "url", "text", "vcard")
 MAX_TEXT = 1000
 _STR = {"type": "string", "maxLength": MAX_TEXT}
@@ -43,6 +48,7 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "hidden": {"type": "boolean"},
         "password_file": {"type": "string", "maxLength": 300},
         "password_env": {"type": "string", "maxLength": 100},
+        "password_secret": {"type": "string", "pattern": SECRET_NAME_RE, "maxLength": 24},
         "url": _STR,
         "text": _STR,
         "name": {"type": "string", "maxLength": 100},
@@ -52,9 +58,11 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "ecc": {"enum": list(Q.ECLS)},
         "caption": {"type": "string", "maxLength": 200},
         "invert": {"type": "boolean"},
+        "scale": {"enum": ["auto", 1, 2, 3, 4, 5, 6, 7, 8]},
     },
 }
 REF_OPTIONS = ("password_file", "password_env")
+MAX_SCALE = 8
 LIGHT, DARK = W.C_GREY, W.C_BLACK
 
 
@@ -74,8 +82,26 @@ def _clean(v: Any) -> str:
     return v if isinstance(v, str) else ""
 
 
+_lookup: Callable[[str], str | None] | None = None
+
+
+def set_secret_lookup(fn: Callable[[str], str | None] | None) -> None:
+    """The server installs how a stored ``password_secret`` is read (``Settings.page_secret``)."""
+    global _lookup
+    _lookup = fn
+
+
 def password_of(options: Mapping[str, Any]) -> str | None:
-    """The Wi-Fi password from ``password_file`` / ``password_env``; None when neither is set."""
+    """The Wi-Fi password: the write-only one stored in the settings (``password_secret``), else from
+    ``password_file`` / ``password_env``; None when none is set."""
+    name = _clean(options.get("password_secret"))
+    if name:
+        try:
+            pw = _lookup(name) if _lookup else None
+        except Exception:  # an undecryptable value (master key changed): never with the value or the name
+            raise QrNotice("qr: password needs to be entered again") from None
+        if pw:
+            return pw
     try:
         return get_secret(options, "password")
     except ConfigError:
@@ -93,7 +119,7 @@ def payload(options: Mapping[str, Any]) -> tuple[str, str, str | None]:
         sec = _clean(options.get("security")) or "WPA"
         pw = password_of(options)
         if sec != "nopass" and not pw:
-            raise QrNotice("qr: set password_file or password_env")
+            raise QrNotice("qr: set the password")
         s = f"WIFI:T:{sec};S:{_wifi_escape(ssid)};"
         if sec != "nopass":
             s += f"P:{_wifi_escape(pw or '')};"
@@ -143,8 +169,35 @@ def cells_needed(size: int, quiet: int, half: bool) -> tuple[int, int]:
     return (n, (n + 1) // 2) if half else (2 * n, n)
 
 
+def _scale_of(options: Mapping[str, Any]) -> int | None:
+    """The module size in modules of the plain code: 1..MAX_SCALE, or None for ``auto`` (the largest that fits)."""
+    v = options.get("scale")
+    if v in (None, "", 1, "1"):
+        return 1
+    if v == "auto":
+        return None
+    try:
+        return max(1, min(MAX_SCALE, int(v)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _fit(code: Q.QrCode, caption: str, w: int, h: int, half: bool, want: int | None) -> tuple[int, int, int, int, int] | None:
+    """``(scale, quiet zone, cells wide, cells high, caption rows)`` of the biggest layout that fits, or None."""
+    scales = [want] if want else list(range(MAX_SCALE, 0, -1))
+    for sc in scales:
+        for quiet in (4, 2):
+            cw, ch = cells_needed(code.size * sc, quiet * sc, half)
+            if cw <= w and ch + (1 if caption else 0) <= h:
+                return sc, quiet, cw, ch, 1 if caption else 0
+            if cw <= w and ch <= h:  # no room for the caption: the code wins
+                return sc, quiet, cw, ch, 0
+    return None
+
+
 def draw_qr(canvas: Canvas, options: Mapping[str, Any]) -> None:
-    """Draw the code (and caption) centred in ``canvas``, the inside of the box."""
+    """Draw the code (and caption) centred in ``canvas``, the inside of the box. ``scale`` (1..8 or ``auto``) draws
+    every module as a square of that many modules a side; a scale that does not fit falls back to smaller ones."""
     w, h = canvas.w, canvas.h
     if w <= 0 or h <= 0:
         return
@@ -154,27 +207,23 @@ def draw_qr(canvas: Canvas, options: Mapping[str, Any]) -> None:
         canvas.text_ellipsis(0, 0, str(e), w, W.C_AMBER)
         return
     half = bool(canvas.glyphs.half_blocks)
-    fit = None  # (quiet zone, cells wide, cells high, caption rows)
-    for quiet in (4, 2):
-        cw, ch = cells_needed(code.size, quiet, half)
-        if cw <= w and ch + (1 if caption else 0) <= h:
-            fit = (quiet, cw, ch, 1 if caption else 0)
-            break
-        if cw <= w and ch <= h:  # no room for the caption: the code wins
-            fit = (quiet, cw, ch, 0)
-            break
+    want = _scale_of(options)
+    fit = _fit(code, caption, w, h, half, want)
+    if fit is None and want:  # a fixed scale that does not fit: the biggest one that does
+        fit = _fit(code, caption, w, h, half, None)
     if fit is None:
         cw, ch = cells_needed(code.size, 2, half)
         canvas.text_ellipsis(0, 0, f"qr: needs {cw}x{ch}", w, W.C_AMBER)
         return
-    quiet, cw, ch, cap_rows = fit
+    sc, quiet, cw, ch, cap_rows = fit
     light, dark = (DARK, LIGHT) if options.get("invert") else (LIGHT, DARK)
-    n = code.size + 2 * quiet
+    n = (code.size + 2 * quiet) * sc
+    q = quiet * sc
     x0, y0 = (w - cw) // 2, max(0, (h - ch - cap_rows) // 2)
 
     def colour(mx: int, my: int) -> int:
-        x, y = mx - quiet, my - quiet
-        on = 0 <= x < code.size and 0 <= y < code.size and code.modules[y][x]
+        x, y = (mx - q) // sc, (my - q) // sc
+        on = mx >= q and my >= q and 0 <= x < code.size and 0 <= y < code.size and code.modules[y][x]
         return dark if on else light
 
     full = canvas.glyphs.shades[-1] if canvas.glyphs.shades else "#"
@@ -210,10 +259,13 @@ def _qr_options(pages: Mapping[str, Any] | None):
     return
 
 
-def web_ref_errors(pages: Mapping[str, Any], known_pages: Mapping[str, Any] | None = None) -> list[str]:
-    """Messages for ``password_file``/``password_env`` references that a web write (or a preview, which reads the
-    file too) adds: only a reference that a stored or file-declared page (``known_pages``) already has may be
-    repeated. Without this an administrator could make a page read any file of the server onto a screen."""
+def web_ref_errors(pages: Mapping[str, Any], known_pages: Mapping[str, Any] | None = None,
+                   owned: Callable[[str], Collection[str]] | None = None) -> list[str]:
+    """Messages for references that a web write (or a preview, which reads the file too) adds. A
+    ``password_file``/``password_env`` may only be repeated when a stored or file-declared page (``known_pages``)
+    already has it: without this an administrator could make a page read any file of the server onto a screen.
+    A ``password_secret`` must be one stored for this very page (``owned(page)`` = its names), so a page cannot show
+    another page's password."""
     allowed = {(k, v) for b in _qr_options(known_pages) for k, v in reference_options(b["options"]).items()}
     bad: list[str] = []
     for pname, page in pages.items():
@@ -224,4 +276,7 @@ def web_ref_errors(pages: Mapping[str, Any], known_pages: Mapping[str, Any] | No
                 for k, v in reference_options(box["options"]).items():
                     if (k, v) not in allowed:
                         bad.append(f"page {pname!r}, box {i} (qr): {k} is set in the configuration file, not here")
+                name = box["options"].get("password_secret")
+                if name is not None and (owned is None or name not in owned(pname)):
+                    bad.append(f"page {pname!r}, box {i} (qr): no stored password under that name: enter the password again")
     return bad

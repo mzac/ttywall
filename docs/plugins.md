@@ -461,18 +461,25 @@ Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page edit
 |---|---|
 | `type` | `wifi` (default), `url`, `text` or `vcard`. |
 | `ssid`, `security`, `hidden` | Wi-Fi: network name, `WPA` (default), `WEP` or `nopass`, hidden network. |
-| `password_file` / `password_env` | Wi-Fi: where the password is read (a mounted secret file, an environment variable). Never the password itself. |
+| `password_secret` | Wi-Fi: the name (`qr_xxxx`) of the password stored write-only for this page. Set by the page editor's "Wi-Fi password" field, never typed by hand. |
+| `password_file` / `password_env` | Wi-Fi: where the password is read (a mounted secret file, an environment variable; configuration file only). Never the password itself. |
 | `url`, `text` | The link or the text. |
 | `name`, `phone`, `email`, `org` | vCard fields. |
 | `ecc` | Error correction `L`, `M` (default), `Q` or `H`. |
 | `caption` | A line under the code (default: the SSID, the link or the name). It never shows the password. |
 | `invert` | Light modules on a dark square instead of dark on light. |
+| `scale` | `1` (default) to `8`, or `auto`: each module is drawn as a square of that many modules a side; a scale that does not fit the box falls back to a smaller one, `auto` takes the largest that fits. |
 
 Pages and displays with half blocks draw two modules per row; the stock console font draws each module as two full blocks,
-so the code is twice as wide. The code is as small as its data allows (up to 271 bytes) and is not scaled: a box too
-small says `qr: needs WxH`. The password reference is set in the configuration file (the same rule as every `_file`/`_env`
-reference): the web interface keeps one that is stored but refuses to add or change it, in saves, imports and previews.
-Scanning on a real console is not yet checked.
+so the code is twice as wide. The code is as small as its data allows (up to 2953 bytes, QR version 40) and drawn at
+`scale`: a box too small says `qr: needs WxH` (a box filling a 240x67 screen holds up to about version 27 with half blocks).
+
+The Wi-Fi password is entered in the page editor (select the `qr` box, "Wi-Fi password", Store password; the page must have
+been saved once). It is stored encrypted with the page, never shown, exported or put in history (backups carry it encrypted only);
+removing the box or deleting the page removes it, renaming the page keeps it. A YAML export carries only the name:
+on another server the password has to be entered again. A `password_file`/`password_env` reference is set in the
+configuration file (the same rule as every `_file`/`_env` reference): the web interface keeps one that is stored but
+refuses to add or change it, in saves, imports and previews. Scanning on a real console is not yet checked.
 
 | Rule | |
 |---|---|
