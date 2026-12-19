@@ -37,8 +37,39 @@ KINDS = {"dashboards": "dashboard", "pages": "page", "themes": "theme", "schedul
 # ---- generic object routes -----------------------------------------------------------------------
 
 
+def page_usage(ctx) -> dict[str, dict[str, list[str]]]:
+    """Where each page is used (issue #220): ``{page: {"dashboards": [...], "displays": [...], "schedules": [...]}}``.
+    A display counts through its own page list and through its dashboard; a schedule through ``set.page``."""
+    dashes = {o.id: o.doc for o in ctx.settings.list_objects("dashboards") if isinstance(o.doc, dict)}
+    out: dict[str, dict[str, set[str]]] = {}
+
+    def add(page: Any, kind: str, who: str) -> None:
+        if isinstance(page, str):
+            out.setdefault(page, {"dashboards": set(), "displays": set(), "schedules": set()})[kind].add(who)
+
+    for did, d in dashes.items():
+        for p in d.get("pages") or []:
+            add(p, "dashboards", did)
+    for o in ctx.settings.list_objects("display_configs"):
+        d = o.doc if isinstance(o.doc, dict) else {}
+        for p in d.get("pages") or []:
+            add(p, "displays", o.id)
+        dash = dashes.get(d.get("dashboard"))
+        for p in (dash or {}).get("pages") or []:
+            add(p, "displays", o.id)
+    for o in ctx.settings.list_objects("schedules"):
+        st = o.doc.get("set") if isinstance(o.doc, dict) else None
+        add(st.get("page") if isinstance(st, dict) else None, "schedules", o.id)
+    return {k: {kind: sorted(v) for kind, v in u.items()} for k, u in out.items()}
+
+
 def object_docs(ctx, kind: str) -> list[dict[str, Any]]:
-    return [{"id": o.id, "origin": o.origin, "locked": o.locked, "doc": o.doc} for o in ctx.settings.list_objects(kind)]
+    rows = [{"id": o.id, "origin": o.origin, "locked": o.locked, "doc": o.doc} for o in ctx.settings.list_objects(kind)]
+    if kind == "pages":  # issue #220: where each page is used; empty lists = not used anywhere
+        use = page_usage(ctx)
+        for r in rows:
+            r["used_by"] = use.get(r["id"]) or {"dashboards": [], "displays": [], "schedules": []}
+    return rows
 
 
 def _known_pages(ctx) -> dict[str, Any]:

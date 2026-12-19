@@ -1256,17 +1256,29 @@
         api('POST', 'pages/' + encodeURIComponent(o.id) + '/rename', { to: n }).then(reload, err);
       });
     }
+    // issue #220: dashboards, displays (through a dashboard or their own list) and schedules that use a page
+    function usedCount(o) { var u = o.used_by || {}; return (u.dashboards || []).length + (u.displays || []).length + (u.schedules || []).length; }
+    function usedBy(o) {
+      var u = o.used_by || {}, kids = [];
+      if (!usedCount(o)) return el('span', { 'class': 'badge warn unused', title: 'No dashboard, display or schedule uses this page', text: 'not used' });
+      [['dashboards', 'dashboard'], ['displays', 'display'], ['schedules', 'schedule']].forEach(function (k) {
+        var l = u[k[0]] || []; if (!l.length) return;
+        kids.push(el('span', { 'class': 'used-' + k[1], text: k[1] + (l.length > 1 ? 's' : '') + ': ' + l.join(', ') }));
+      });
+      var out = el('span', { 'class': 'used-by' }); kids.forEach(function (k, i) { if (i) out.appendChild(document.createTextNode('; ')); out.appendChild(k); });
+      return out;
+    }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
-        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, o.locked ? 'file' : 'ui',
+        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, usedBy(o), o.locked ? 'file' : 'ui',
           el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]),
-          o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, origin: o.locked ? 'file' : 'ui' }));
+          o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, used: usedCount(o), origin: o.locked ? 'file' : 'ui' }));
       });
-      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no pages yet' })]));
+      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no pages yet' })]));
       asCards($('pages'), layout.pages, 'pages');
-      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1 }, filter: true });
+      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1, used: 1 }, filter: true });
     }
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
     var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, predo = [], pstatusT = null;

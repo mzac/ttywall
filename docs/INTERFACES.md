@@ -620,7 +620,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `context.py` | `WebContext`, keys `CTX`/`JINJA`, `visible()` (control characters -> visible symbols, ESC -> U+241B), `redact()` (documents shown by read-only views) |
 | `api_auth.py` | `/auth/methods`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/password` |
 | `api_status.py` | `/state`, `/problems`, `/problems/ack`, `/mute` (POST, DELETE), `/events` (SSE) |
-| `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages`, `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` (`plugins.origins`, `data_usage`), `/system/log` (last 200 log lines, redacted as written: `{lines}`) |
+| `api_config.py` | read-only, admin: `/plugin-types`, `/plugins[/{id}]`, `/pages` (each page with `used_by`: dashboards, displays, schedules that use it), `/settings/{section}`, `/config/history`, `/audit`, `/users`, `/sessions`, `/system/info` (`plugins.origins`, `data_usage`), `/system/log` (last 200 log lines, redacted as written: `{lines}`) |
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/PATCH/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
