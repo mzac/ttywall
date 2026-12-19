@@ -825,3 +825,20 @@ async def test_source_types_carry_picker_metadata(env):
     assert by["nut"]["category"] == "servers" and "ups" in by["nut"]["keywords"]
     page = await (await env.client.get("/sources")).text()
     assert 'id="plugin-types"' in page and 'id="plugin-refused"' in page and 'id="new-type"' not in page
+
+
+def test_plugin_types_mark_external_and_unknown_category(tmp_path):
+    """A plugin from a plugin directory is "external"; an unknown or missing category falls back to generic (#93)."""
+    from types import SimpleNamespace
+
+    from ttywall.plugins.base import load_registry
+    from ttywall.web.api_config import plugin_type_docs
+    (tmp_path / "myext.py").write_text(
+        "from ttywall.plugin_api import Plugin\n"
+        "class Ext(Plugin):\n    api = 1\n    name = 'myext'\n    title = 'My ext'\n    category = 'nonsense'\n"
+        "    async def run(self, ctx):\n        pass\n")
+    reg = load_registry([str(tmp_path)])
+    by = {t["type"]: t for t in plugin_type_docs(SimpleNamespace(plugin_registry=reg))}
+    assert by["myext"]["external"] is True and by["myext"]["category"] == "generic"
+    assert by["myext"]["category_label"] == "Generic" and by["myext"]["summary"] == ""
+    assert by["nut"]["external"] is False

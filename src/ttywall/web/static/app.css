@@ -129,9 +129,9 @@ button.pick-choices { margin-top:.4rem; }
 .sp-tile { display:flex; flex-direction:column; align-items:flex-start; gap:.15rem; text-align:left; padding:.5rem .6rem; height:100%; }
 .sp-title { font-weight:bold; }
 .sp-type { font-size:.8rem; }
-.sp-sum { font-size:.85rem; overflow-wrap:anywhere; }
+.sp-sum { font-size:.85rem; overflow-wrap:anywhere; color:var(--fg); }
 .sp-badges { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.2rem; }
-.sp-badge { font-size:.75rem; border:1px solid var(--line); border-radius:3px; padding:0 .3rem; }
+.sp-badge { font-size:.75rem; color:var(--dim); border:1px solid var(--line); border-radius:3px; padding:0 .3rem; }
 .sp-badge-off { border-color:var(--red); color:var(--red); }
 .sp-tile.sp-off { opacity:.55; cursor:not-allowed; }
 @media (max-width:640px) { .sp-cols { flex-direction:column; gap:.5rem; } .sp-side { flex:none; position:static; width:100%; } .sp-cats { flex-direction:row; flex-wrap:nowrap; overflow-x:auto; padding-bottom:.3rem; } .sp-cats .chip { flex:none; } .sp-main { max-height:none; overflow:visible; width:100%; } .sp-grid { grid-template-columns:1fr; } }

@@ -60,6 +60,20 @@ def test_picker(base, size, request):  # noqa: F811
             assert pg.evaluate("document.activeElement.classList.contains('sp-tile')")
             pg.keyboard.press("ArrowUp")
             assert pg.evaluate("document.activeElement.className") == "sp-search"
+            # Down from a tile goes to the tile below it on screen, also into the next group
+            pg.fill(".sp-search", "")
+            pg.keyboard.press("ArrowDown")
+            top = "document.activeElement.getBoundingClientRect().top"
+            y0 = pg.evaluate(top)
+            pg.keyboard.press("ArrowDown")
+            assert pg.evaluate("document.activeElement.classList.contains('sp-tile')") and pg.evaluate(top) > y0
+            pg.keyboard.press("ArrowUp")
+            assert pg.evaluate(top) == y0
+            pg.keyboard.press("End")
+            assert pg.evaluate("document.activeElement === [...document.querySelectorAll('.sp-tile')].pop()")
+            pg.keyboard.press("Home")
+            assert pg.evaluate("document.activeElement === document.querySelector('.sp-tile')")
+            pg.click(".sp-search")
             # Enter on the first match opens the source form; the picker is gone
             pg.fill(".sp-search", "clock")
             pg.keyboard.press("Enter")

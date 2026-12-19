@@ -141,20 +141,31 @@
         ev.preventDefault(); var t = tiles()[0]; if (t) t.focus();
       }
     });
+    // Up/Down go to the tile above/below on screen (nearest column), also across groups of different widths
+    function vertical(t, cur, down) {
+      var r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, best = null, bestTop = null, bestDx = 0;
+      t.forEach(function (b) {
+        var s = b.getBoundingClientRect();
+        if (down ? s.top <= r.top + 2 : s.top >= r.top - 2) return;
+        var dx = Math.abs(s.left + s.width / 2 - cx);
+        var nearer = bestTop == null || (down ? s.top < bestTop - 2 : s.top > bestTop + 2);
+        if (nearer || (Math.abs(s.top - bestTop) <= 2 && dx < bestDx)) { best = b; bestTop = s.top; bestDx = dx; }
+      });
+      return best;
+    }
     list.addEventListener('keydown', function (ev) {
       var t = tiles(), i = t.indexOf(document.activeElement);
       if (i < 0) return;
-      var cols = 1;
-      if (t.length > 1) { var top = t[0].offsetTop; cols = t.filter(function (b) { return b.offsetTop === top; }).length || 1; }
       var to = null;
-      if (ev.key === 'ArrowRight') to = i + 1; else if (ev.key === 'ArrowLeft') to = i - 1;
-      else if (ev.key === 'ArrowDown') to = i + cols; else if (ev.key === 'ArrowUp') to = i - cols;
-      else if (ev.key === 'Home') to = 0; else if (ev.key === 'End') to = t.length - 1;
+      if (ev.key === 'ArrowRight') to = t[Math.min(i + 1, t.length - 1)];
+      else if (ev.key === 'ArrowLeft') to = i > 0 ? t[i - 1] : q;
+      else if (ev.key === 'ArrowDown') to = vertical(t, t[i], true) || t[i];
+      else if (ev.key === 'ArrowUp') to = vertical(t, t[i], false) || q;
+      else if (ev.key === 'Home') to = t[0];
+      else if (ev.key === 'End') to = t[t.length - 1];
       else return;
       ev.preventDefault();
-      if (to < 0) { q.focus(); return; }
-      if (to >= t.length) to = ev.key === 'ArrowDown' ? i : t.length - 1;
-      t[to].focus();
+      to.focus();
     });
     m = M.open({ title: 'Add a source', body: body, wide: true, dirty: function () { return false; }, focus: q, cls: 'sp-modal' });
     render();

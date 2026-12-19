@@ -46,7 +46,7 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
         out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
                     "category": cat, "category_label": CATEGORIES[cat], "summary": getattr(cls, "summary", "") or "",
                     "keywords": list(getattr(cls, "keywords", ()) or ()),
-                    "external": not str(getattr(cls, "__module__", "")).startswith("ttywall.plugins."),
+                    "external": (getattr(reg, "origins", {}) or {}).get(name, "built-in") != "built-in",
                     "config_schema": getattr(cls, "config_schema", {}),
                     "secrets": dict(getattr(cls, "secrets", {}) or {}),
                     "secrets_multiline": list(getattr(cls, "secrets_multiline", ()) or ()),
