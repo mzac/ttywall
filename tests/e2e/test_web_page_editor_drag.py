@@ -295,3 +295,29 @@ def test_touch_a_swipe_on_an_unselected_box_does_not_drag_and_handles_are_finger
             ctx.close()
         finally:
             br.close()
+
+
+STAGE = "(() => { const r = document.querySelector('#pe-stage').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()"
+
+
+def test_selecting_and_dragging_never_resizes_the_preview(desk):
+    """#242: picking a box used to re-wrap the box tools (the Collapse choice appeared), which shrank the preview under
+    the pointer, so the lifted box and the placeholder were out of step with the text and the overlay jumped."""
+    pg = desk
+    before = pg.evaluate(STAGE)
+    x, y, _ = centre(pg, 0)
+    pg.mouse.move(x, y); pg.mouse.down()  # the press selects the box and starts the drag
+    for k in range(1, 9):
+        pg.mouse.move(x + 14 * k, y + 6 * k)
+        assert pg.evaluate(STAGE) == before, k
+    pg.mouse.up()
+    settle(pg)
+    assert pg.evaluate(STAGE) == before
+    pg.locator("#pe-overlay .pe-b").nth(4).click()
+    settle(pg)
+    assert pg.evaluate(STAGE) == before
+    # every overlay box lies exactly over the cells the preview text gives it
+    ok = pg.evaluate("""() => { const s = document.querySelector('#pe-stage').getBoundingClientRect(), g = [+document.querySelector('#page-cols').value, +document.querySelector('#page-rows').value];
+      return Array.from(document.querySelectorAll('#pe-overlay .pe-b')).every(b => { const r = b.getBoundingClientRect();
+        return r.x >= s.x - 1 && r.y >= s.y - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1; }); }""")
+    assert ok

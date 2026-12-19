@@ -189,7 +189,7 @@ def test_editor_desktop(base):
             pg.wait_for_function("() => document.querySelector('#pe-overlay').dataset.bad == 'no'")
             pg.click("#page-form button[type=submit]")
             pg.wait_for_selector("#pages tbody tr:has-text('wall')")
-            assert pg.locator("#pages tbody tr", has_text="wall").inner_text().split("\t")[2].strip() == "2"
+            assert pg.locator("#pages tbody tr", has_text="wall").inner_text().split("\t")[3].strip() == "2"
             # editing it again: the layout comes back as saved
             pg.locator("#pages tbody tr", has_text="wall").locator("button:has-text('Edit')").click()
             pg.wait_for_selector("#pe-overlay .pe-b >> nth=1")
