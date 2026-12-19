@@ -70,7 +70,7 @@
       if (window.TTYSort) {
         if (usersSort) usersSort.apply();
         else usersSort = window.TTYSort.attach({ table: $('users-table'), key: 'users', tab: 'users', filter: true, num: { login: 1 },
-          visible: function (tr, view, q) { return !q || tr.textContent.toLowerCase().indexOf(q) >= 0; } });
+          visible: window.TTYSort.rowText });
       }
       rows('sessions-table', sessions, function (s) {
         var tr = el('tr'); td(tr, s.user); td(tr, s.address || '-'); td(tr, ts(s.created));

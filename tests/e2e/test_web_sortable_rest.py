@@ -97,6 +97,10 @@ def test_remaining_tables(base, size, request):
             assert order(pg, "displays") == ["node10", "node2", "Alpha"]
             filt(pg, "#tab-displays", "node")
             assert order(pg, "displays") == ["node10", "node2"]
+            filt(pg, "#tab-displays", "rename")   # the row's buttons and menus are not part of the filtered text
+            assert order(pg, "displays") == []
+            assert not pg.is_visible("#displays tbody tr[data-id]")
+            filt(pg, "#tab-displays", "node")
             shot(pg, f"displays-sorted-{tag}")
             # dashboards, themes, schedules: filter fields
             pg.goto(base + "displays#dashboards")
@@ -118,6 +122,14 @@ def test_remaining_tables(base, size, request):
             assert order(pg, "rule-rows") == ["2", "1"]
             filt(pg, "#tab-rules", "zeta")
             assert order(pg, "rule-rows") == ["1"]
+            # the sorted view is in the hash (#rules&sort=...): after a reload the Rules tab still has no Save bar
+            assert pg.evaluate("location.hash").startswith("#rules&")
+            pg.reload()
+            pg.wait_for_selector("#rule-rows tbody tr[data-id]", state="attached")
+            assert order(pg, "rule-rows") == ["1"]
+            assert not pg.is_visible("#alerts-savebar")
+            # a filtered-out row is not drawn (the phone's cards set their own display)
+            assert not pg.is_visible("#rule-rows tbody tr[data-id='2']")
             shot(pg, f"rules-sorted-{tag}")
             # history: newest revision first, reversible; audit log filterable
             pg.goto(base + "history")

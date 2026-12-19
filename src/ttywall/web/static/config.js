@@ -97,7 +97,7 @@
   // issues #199, #229: lists sorted by name by default, sortable by header; rows carry their sort values
   function mark(row, o, vals) { row.dataset.id = o.id; Object.keys(vals).forEach(function (k) { row.dataset[k] = String(vals[k]); }); return row; }
   var listSorts = {};
-  function rowText(tr, view, q) { return !q || tr.textContent.toLowerCase().indexOf(q) >= 0; }  // a list's filter field looks at the whole row
+  function rowText(tr, view, q) { return window.TTYSort.rowText(tr, view, q); }  // a list's filter field looks at the row's text (not its buttons)
   function sortList(name, tbl, opts) {
     if (listSorts[name]) listSorts[name].apply();
     else { opts.table = tbl; opts.key = name; opts.tab = opts.tab || ''; listSorts[name] = window.TTYSort.attach(opts); }
@@ -648,7 +648,7 @@
 
     // the Save bar belongs to two tabs; the dirty marker names both
     var dirty = false;
-    function currentTab() { var h = (location.hash || '').replace(/^#/, ''); return ['flashing', 'ack-mute', 'overrides', 'rules'].indexOf(h) >= 0 ? h : 'flashing'; }
+    function currentTab() { var h = (location.hash || '').replace(/^#/, '').split('&')[0]; return ['flashing', 'ack-mute', 'overrides', 'rules'].indexOf(h) >= 0 ? h : 'flashing'; }
     function syncSaveBar() { var t = currentTab(); $('alerts-savebar').hidden = alertsLocked || !(t === 'flashing' || t === 'ack-mute'); }
     window.addEventListener('hashchange', syncSaveBar); syncSaveBar();
     function setDirty(v) { dirty = v; $('alerts-dirty').hidden = !v; }

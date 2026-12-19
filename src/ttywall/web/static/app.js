@@ -318,8 +318,14 @@
     apply();
     return { apply: apply, view: view };
   }
-  window.TTYSort = { attach: attachSort };
-  function rowText(tr, view, q) { return !q || tr.textContent.toLowerCase().indexOf(q) >= 0; }
+  // a filter that looks at the row's text, not at its buttons, menus, selects or install commands (else "delete" matches every row)
+  function rowText(tr, view, q) {
+    if (!q) return true;
+    var c = tr.cloneNode(true);
+    Array.prototype.forEach.call(c.querySelectorAll('button, select, details.menu, details.upgrade, pre, .acts-cell, .row-acts'), function (e) { e.remove(); });
+    return c.textContent.toLowerCase().indexOf(q) >= 0;
+  }
+  window.TTYSort = { attach: attachSort, rowText: rowText };
   // issue #199: the server-rendered tables sort and filter in the browser
   (function () {
     var pg = document.body.dataset.page;
