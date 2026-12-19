@@ -197,10 +197,14 @@ class Keyboard:
         return out
 
     def goto_key(self, v: "Viewer", cfg: KeyboardConfig | None = None) -> str | None:
-        """The extra key for the go-to list (#273): the display's own, else the dashboard's; ``G`` always works."""
+        """The extra key for the go-to list (#273): the display's own, else the dashboard's; ``G`` always works. The
+        display wins per key: a custom key of the display on the dashboard's go-to key keeps that key."""
         cfg = cfg or self.config_for(v.display_id)
+        if cfg.goto_key:
+            return cfg.goto_key
         d = self.reg.dashboard_for(v.display_id)
-        return cfg.goto_key or (d.goto_key if d else None)
+        g = d.goto_key if d else None
+        return None if g in cfg.keys else g
 
     def _names(self, v: "Viewer", cfg: KeyboardConfig) -> list[str]:
         return K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=(*self.bindings(v, cfg), *((g,) if (g := self.goto_key(v, cfg)) else ())))

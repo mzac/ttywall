@@ -1093,7 +1093,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   the cursor on the page shown. `g` stays free for custom keys; `G` is reserved (not bindable, `key_error`). `G` always opens the list; `goto_key`
   (a dashboard setting and `displays.<id>.keyboard.goto_key`, the display's wins; `core.keyboard.parse_goto_key`: a letter
   or F2-F4/F6-F12 that is not built in and not a custom key of the same object) adds a second key, written as `g  G` in
-  the help and named in the hint bars. A custom key of the other object on the same key loses to it. Names are the page names; `(shown)` marks the current page, `>` and reverse video the cursor.
+  the help and named in the hint bars. The display wins per key: the display's `goto_key` beats a dashboard's custom key on it, a display's custom key beats the dashboard's `goto_key`. Names are the page names; `(shown)` marks the current page, `>` and reverse video the cursor.
 - In the list: Up/Down, PgUp/PgDn, Home/End move; Enter jumps; Esc/`q` closes; `?` opens help; F5 repaints. Digits
   jump by number: `1` then `2` within `keysession.GOTO_TYPE_GAP` (0.8 s) is page 12; the cursor follows the typed
   number and the typed digits show at the right of the title. A digit jumps at once when no page number can continue it

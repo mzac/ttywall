@@ -187,6 +187,16 @@ def test_display_goto_key_wins_and_beats_a_custom_key(clock):
     assert r.v.keys.overlay is None  # the dashboard's g is shadowed by the display's h
 
 
+def test_display_custom_key_beats_the_dashboards_goto_key(clock):
+    d = many()
+    d["dashboards"]["main"]["goto_key"] = "g"
+    r = Rig(clock, {"mode": "navigate", "hints": "always", "keys": {"g": "pg3"}}, **d)
+    r.key("g")
+    assert r.v.keys.overlay is None and r.v.page == "pg3"  # the display's own binding wins per key
+    r.key("G")
+    assert r.v.keys.overlay is not None and r.v.keys.overlay.kind == K.GOTO
+
+
 def test_goto_key_in_hints_and_help():
     assert any(h[0] == "g" for h in K.hints_for(K.PAGE, K.NAVIGATE, pages=10, goto_key="g"))
     assert any(k == "g  G" for k, _ in K.key_help(K.NAVIGATE, goto_key="g"))
