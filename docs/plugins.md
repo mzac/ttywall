@@ -438,7 +438,46 @@ items shown. Example in `examples/config.example.yaml`.
 | `bold` | `true` for bold text. |
 | `big` | `true`: a text made only of digits and `: . -` (a phone number, a room number) is drawn in the big digits, as large as fits; any other text stays normal text. |
 
-The box has a quiet grey border and the box title. A `template` widget (text with placeholders from facts) is not built.
+The box has a quiet grey border and the box title.
+
+**`template`** (core, no source prefix, issue #200) is text with `{{ expression }}` placeholders filled from the facts
+and items of any source, evaluated on the server (`core/template.py`, `render/templatewidget.py`). Options: `text`
+(required, at most 2000 characters, several lines), `align`, `valign`, `colour`, `bold` as for `note`. Example:
+
+```yaml
+pages:
+  ups:
+    boxes:
+      - widget: template
+        title: UPS
+        options:
+          text: |
+            {{ nut.ups-rack.runtime }} min on battery
+            {{ count(problems, sev='crit') }} critical, load {{ nut.load | round(1) }} %
+            up {{ nut.uptime | duration }}
+```
+
+- **References** are dotted: `<source>.<fact>` (a fact key may hold dots: `nut.a.b`), `<source>.<item key>.<field>` with
+  field `value` (the first number of the item's detail, or its `value` label), `severity`, `title`, `detail`, `key`,
+  `since` or any label; `<source>.<item key>` alone is the value. Also `<source>.status|age|worst|items|problems` and
+  `problems.count|crit|warn|unknown|acked`. A name may contain `-` (`ups-rack`): write spaces around a minus sign
+  (`a - b`). Other keys: `fact('src', 'key')`, `item('src', 'key', 'detail')`.
+- **Operators**: `+ - * / %`, `== != < <= > >=`, `and or not`, `a if cond else b` (the conditional), `|` filters (`x | round(1)`
+  is `round(x, 1)`; the filter applies to the whole expression before it, so write `(a / 60) | round`).
+- **Functions**: `round(x, n)`, `num(x, n)` (fixed decimals), `int`, `abs`, `min`, `max`, `pct(x, n)`, `duration(seconds)`
+  (`1d 2h`, `2h 05m`, `5m 03s`), `bytes(n, digits)` (`3.5 GiB`), `upper`, `lower`, `title`, `trim`, `str`, `len`,
+  `default(x, 'n/a')`, `missing(x)`, `count(problems, sev='crit,warn', source='nut', acked=false)` (also `<source>.items`),
+  `worst(list)`, `colour(x, 'red')` and `bold(x)` (parts of the text in a colour or bold).
+- **Missing and mistakes**: a value that is not there shows as `--` in amber and calculations with it stay missing
+  (`default` replaces it); a placeholder with a mistake (unknown function or source, division by zero, a list instead of
+  a value) shows `[error: ...]` in red in its place and the rest of the text is unaffected. A value of a stale or failed
+  source is dim. The result is sanitised like every text.
+- **Safe**: no `eval`, no Jinja, no attribute access to Python objects. An expression reads only the state store (facts,
+  items, problems, source status), never settings or secrets.
+- `POST /api/v1/pages/template-preview` (`{"text": "..."}`) returns the filled text and the mistakes of each placeholder
+  from the live state (admin).
+
+The box has a quiet grey border. Deleting a source that a template reads is refused like for a `value` box.
 
 **`strip`** (core, no source prefix, issue #159) is one line (two when narrow) with one coloured cell per source, such as
 `K8S 8/8 · NET ok 14 ms · ICINGA 4c 8w 1c(ack) · UPS 100% 1h`. It has no border and fits in one or two rows. Options

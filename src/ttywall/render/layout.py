@@ -141,7 +141,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "messages"):
+    if box.widget in ("value", "note", "template", "messages"):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():
@@ -344,6 +344,21 @@ def _draw_note_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], s
         _draw_notice(inner, ["note: render error"], W.C_RED)
 
 
+def _draw_template_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+                       scroll: Mapping[int, int], now: float) -> None:
+    """The core ``template`` widget (#200, render/templatewidget.py): filled text; a quiet border."""
+    from ttywall.render import templatewidget as TW
+
+    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    _mark(marks, canvas, inner, box, index, box.title or "template", "", scroll)
+    try:
+        TW.draw_template(inner, store, box.options, now)
+    except Exception:
+        log.exception("template widget failed")
+        inner.fill()
+        _draw_notice(inner, ["template: render error"], W.C_RED)
+
+
 def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
                     scroll: Mapping[int, int]) -> None:
     """The core ``strip`` widget (#159, render/stripwidget.py): one coloured cell per source, no border."""
@@ -426,6 +441,10 @@ def _draw_box(
 
     if box.widget == "note":
         _draw_note_box(canvas, box, index, marks, scroll)
+        return
+
+    if box.widget == "template":
+        _draw_template_box(store, canvas, box, index, marks, scroll, now)
         return
 
     if box.widget == "qr":

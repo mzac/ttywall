@@ -1517,7 +1517,7 @@
       return '';
     }
     // #217: box option collapse (off|auto) lives in the options JSON; it applies to problems and source widgets only
-    function collapseApplies(w) { return !!w && ['value', 'note', 'messages', 'qr'].indexOf(w) < 0; }
+    function collapseApplies(w) { return !!w && ['value', 'note', 'template', 'messages', 'qr'].indexOf(w) < 0; }
     function optObject(b) { try { var o = b.opt && String(b.opt).trim() ? JSON.parse(b.opt) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; } }
     function syncCollapse() {
       var b = psel >= 0 ? pbox[psel] : null, o = b ? optObject(b) : null, sel = $('pe-collapse');

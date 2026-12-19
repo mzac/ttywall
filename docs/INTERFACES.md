@@ -1246,6 +1246,16 @@ single border). `OPTIONS_SCHEMA` (`text` required, `align`, `valign`, `colour`, 
 `core/pageoptions.py` (`widget == "note"`). `big` uses `render/bignum.py` `fit_best` for a text of digits and `: . -` only.
 `GET /api/v1/widgets` lists it with `source: null`. Tests: `tests/render/test_note_widget.py`.
 
+### 16.z1 Core `template` widget (issue #200)
+
+`core/template.py` is the expression language (hand-written parser, evaluator on the state store only; `render(text,
+store, now)` never raises and returns `Seg`s plus error strings; `check(text)` syntax errors; `referenced_sources`).
+`render/templatewidget.py` draws it (`render/layout.py` `_draw_template_box`, quiet border); `OPTIONS_SCHEMA` (`text`
+required, `align`, `valign`, `colour`, `bold`) is checked by `core/pageoptions.py`. Sources read are found statically
+(`settings/refs.py` `box_sources`, `core/dashboards.py` hold pages). `POST /api/v1/pages/template-preview`. Syntax and
+functions: docs/plugins.md. Tests: `tests/render/test_template_widget.py`, `tests/web/test_template_preview.py`, goldens
+`tests/golden/template_*.txt`.
+
 ### 16.z2 Core `strip` widget (issue #159)
 
 `render/stripwidget.py` draws the core box `strip` (handled in `render/layout.py` `_draw_strip_box`, no border, exempt from

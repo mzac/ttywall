@@ -36,6 +36,11 @@ def box_sources(box: Any) -> set[str]:
         return set()
     if box.get("widget") == "value":
         return _value_sources(box.get("options"))
+    if box.get("widget") == "template":
+        from ttywall.core.template import referenced_sources
+
+        o = box.get("options")
+        return referenced_sources(o.get("text")) if isinstance(o, dict) and isinstance(o.get("text"), str) else set()
     if box.get("widget") == "strip":
         o = box.get("options")
         raw = o.get("sources") if isinstance(o, dict) and isinstance(o.get("sources"), list) else []
