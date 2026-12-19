@@ -1520,22 +1520,26 @@ def _mid_cut(text: str, w: int) -> str:
 def _k8s_meter_row(canvas: Canvas, y: int, name: str, fraction: float, text: str, fg: int, name_w: int,
                    val_w: int) -> None:
     """``name  ████░░░░  value``: the value column is reserved first (it is never cut), then the bar (at least
-    4 cells, at most ``BAR_CAP``), then the name, which gives way in the middle."""
+    6 cells, at most ``BAR_CAP``), then the name, which gives way in the middle. A box too narrow for a
+    value and three cells of name shows the name only."""
     if y < 0 or y >= canvas.h or canvas.w <= 0:
         return
-    vw = min(max(len(text), val_w), max(1, canvas.w - 6))
+    vw = max(len(text), val_w)
     avail = canvas.w - vw - 1  # what the name and the bar share
     if avail >= 13:
         nw = min(name_w, avail - 7)  # the bar keeps 6 cells, the name gives way
         bw = min(BAR_CAP, avail - nw - 1)
-    else:
+    elif avail >= 3:
         nw, bw = avail, 0
+    else:
+        nw, bw, vw = canvas.w, 0, 0
     canvas.text(0, y, _mid_cut(name, nw), C_WHITE, max_w=nw)
     x = nw + 1
     if bw:
         bar(canvas, x, y, bw, fraction, fg)
         x += bw + 1
-    canvas.text_ellipsis(x, y, text.rjust(vw), vw, fg, bold=fg in (C_RED, C_YELLOW))
+    if vw:
+        canvas.text_ellipsis(x, y, text.rjust(vw), vw, fg, bold=fg in (C_RED, C_YELLOW))
 
 
 class TopPodsWidget:

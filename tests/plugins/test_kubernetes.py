@@ -13,9 +13,6 @@ import pytest
 
 from tests.plugins.fakes.k8s import FakeK8s
 from tests.plugins.harness import SIZES, T0, Harness, check_golden, render, view_of
-from ttywall.render.term import LINUX_BLOCKS
-
-K8S_SIZES = SIZES + (("160x45", 160, 45, (LINUX_BLOCKS,)),)
 from ttywall.plugins.base import validate_options
 from ttywall.config import PluginConfig
 from ttywall.core.httpclient import HttpSessions
@@ -27,6 +24,9 @@ from ttywall.plugin_api import AuthError
 from ttywall.plugins import kubernetes as K
 from ttywall.plugins.base import load_registry
 from ttywall.plugins.kubernetes import KubernetesPlugin, cron_period
+from ttywall.render.term import LINUX_BLOCKS
+
+K8S_SIZES = SIZES + (("160x45", 160, 45, (LINUX_BLOCKS,)),)
 
 TOKEN = "synthetic-sa-token-5678"
 
@@ -1002,6 +1002,14 @@ def test_top_pods_value_column_in_narrow_box(rich_view):
     narrow = render(KubernetesPlugin.widgets["top_pods"]({}), rich_view, 24, 6, LINUX_BLOCKS)
     assert "apps/w\u2026abcde" in narrow, narrow
 
+
+def test_meter_widgets_in_tiny_boxes(rich_view):
+    """top_pods and pods_summary render down to one cell wide; the value stays whole from 8 cells."""
+    for widget in ("top_pods", "pods_summary"):
+        for w in range(1, 16):
+            out = render(KubernetesPlugin.widgets[widget]({}), rich_view, w, 6, LINUX_BLOCKS).split("--- fg")[0]
+            if widget == "top_pods" and w >= 8:
+                assert out.splitlines()[1].endswith("2.10"), (w, out)
 
 
 def test_unhealthy_widget_filters_and_empty(rich_view):
