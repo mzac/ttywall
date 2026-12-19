@@ -116,7 +116,7 @@ def graph(out: Path) -> None:
                      "avg_tx_rate_bps": tx, "max_tx_rate_bps": tx * rnd.uniform(1.3, 2.2), "avg_latency_ms": lat,
                      "max_latency_ms": lat * rnd.uniform(1.2, 2.0), "avg_packet_loss_pct": 2.0 if rnd.random() < 0.04 else 0.0})
     ser = parse_wan_history({"wan_activity": {"total_activity": {"history": hist}}})
-    view = SourceView("wan", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=T), T, "UTC", {x.name: x for x in ser})
+    view = SourceView("wan", (), {"wan/ip": "203.0.113.7"}, SourceStatus(state=SourceState.FRESH, last_ok=T), T, "UTC", {x.name: x for x in ser})
     img = GraphWidget({}).render_pixels(view, PixelEnv(timezone="UTC"), 1920, 1080, T)
     img.save(out / "internet-graph.png", optimize=True)
 

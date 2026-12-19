@@ -11,7 +11,8 @@ average bright and the 5-minute peak faint, hourly gridlines with a time label e
 
 The [`unifi`](plugins/unifi.md) source reads the gateway's 24 hour WAN history (a read-only `GET`, every 5 minutes, with the
 API key it already has) and publishes it as series `wan.rx`, `wan.tx` (average) and `wan.rx_max`, `wan.tx_max` (peak) in
-bit/s, `wan.latency`, `wan.latency_max` in ms and `wan.loss` in percent. Add a page with one `graph` box:
+bit/s, `wan.latency`, `wan.latency_max` in ms and `wan.loss` in percent. The header shows the WAN address the source
+already has (facts `wan/ip`, and `wan2/ip` with a second WAN). Add a page with one `graph` box:
 
 ```yaml
 pages:
@@ -32,6 +33,7 @@ pages:
 | `stats` | true | the row of big numbers |
 | `strip` | true | the latency strip |
 | `pixels` | `auto` | `off` = always the text version |
+| `ip` | `wan/ip,wan2/ip` | fact keys of the source shown as the WAN address(es) in the header, comma separated; empty = none |
 | `down`, `up`, `down_peak`, `up_peak`, `latency`, `latency_max`, `loss` | `wan.rx`, `wan.tx`, `wan.rx_max`, `wan.tx_max`, `wan.latency`, `wan.latency_max`, `wan.loss` | names of the series to draw; empty = leave out |
 
 Rates are shown as kbit/s, Mbit/s or Gbit/s by the peak; the axes use round maxima (1, 2, 2.5, 5, 10, ...).

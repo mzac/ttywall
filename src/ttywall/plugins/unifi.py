@@ -394,10 +394,10 @@ def parse_wan_history(body: Any) -> tuple[Series, ...]:
             if not isinstance(h, dict):
                 continue
             t, v = _num(h.get("timestamp")), _num(h.get(key))
-            if t is not None:
-                pts.append((t / 1000.0, v if v is not None else 0.0))
+            if t is not None and v is not None:  # a point without the value is a gap, not a zero
+                pts.append((t / 1000.0, v))
         out.append(Series(name, unit, tuple(pts)))
-    return tuple(out) if out and out[0].points else ()
+    return tuple(out) if any(x.points for x in out) else ()
 
 
 def _transient(e: BaseException) -> bool:

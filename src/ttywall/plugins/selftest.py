@@ -229,7 +229,7 @@ class SelfTestPlugin(Plugin):
         "properties": {**SCENARIO_PROPS,
                        "wan_series": {"type": "boolean", "default": False, "title": "Synthetic WAN series",
                                       "description": "Also publish 24 h of made-up WAN traffic and latency as series "
-                                                     "(wan.rx ...), for the graph widget (demo and screenshots)"}},
+                                                     "(wan.rx ...) and a WAN address fact (wan/ip, 203.0.113.7), for the graph widget (demo and screenshots)"}},
     }
     widgets = {"summary": SummaryWidget, "items": ItemsWidget, "graph": GraphWidget}
 
@@ -260,7 +260,8 @@ class SelfTestPlugin(Plugin):
         if ctx.config.get("wan_series"):
             from dataclasses import replace
 
-            return replace(out.snapshot, series=synthetic_wan_series(time.time()))
+            facts = {**out.snapshot.facts, "wan/ip": "203.0.113.7"}  # a documentation address, like the unifi fact
+            return replace(out.snapshot, facts=facts, series=synthetic_wan_series(time.time()))
         return out.snapshot
 
     async def collect(self, ctx: Context):  # type: ignore[override]

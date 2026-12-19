@@ -68,6 +68,7 @@ class GraphData:
 
     title: str = "INTERNET"
     subtitle: str = ""
+    span: str = "24 h"              # the range shown, for the labels ("peak 24 h")
     updated: str = ""
     down: Pts = ()
     down_peak: Pts = ()
@@ -171,12 +172,12 @@ def _stats(dr: ImageDraw.ImageDraw, w: int, k: float, m: int, d: GraphData, c_do
     xs = [w * f for f in (0.025, 0.2917, 0.558, 0.7917)]
     unit = str(s["unit"])
     _stat(dr, k, xs[0], "DOWNLOAD now", dash if s["down_now"] is None else fmt_num(float(s["down_now"])), unit, c_down,
-          f"peak 24h {fmt_num(float(s['down_peak']))}  ·  avg {fmt_num(float(s['down_avg']))}")
+          f"peak {d.span} {fmt_num(float(s['down_peak']))}  ·  avg {fmt_num(float(s['down_avg']))}")
     _stat(dr, k, xs[1], "UPLOAD now", dash if s["up_now"] is None else fmt_num(float(s["up_now"])), unit, c_up,
-          f"peak 24h {fmt_num(float(s['up_peak']))}  ·  avg {fmt_num(float(s['up_avg']))}")
+          f"peak {d.span} {fmt_num(float(s['up_peak']))}  ·  avg {fmt_num(float(s['up_avg']))}")
     _stat(dr, k, xs[2], "LATENCY", dash if s["lat_now"] is None else f"{float(s['lat_now']):.0f}", "ms", c_lat,
-          f"max 24h {float(s['lat_max']):.0f} ms  ·  loss {float(s['loss_max']):.1f} %")
-    _stat(dr, k, xs[3], "TRANSFERRED 24h", f"{float(s['gb_down']):.0f}", "GB", TXT, f"down  ·  {float(s['gb_up']):.1f} GB up")
+          f"max {d.span} {float(s['lat_max']):.0f} ms  ·  loss {float(s['loss_max']):.1f} %")
+    _stat(dr, k, xs[3], f"TRANSFERRED {d.span}", f"{float(s['gb_down']):.0f}", "GB", TXT, f"down  ·  {float(s['gb_up']):.1f} GB up")
 
 
 def _main(img: Image.Image, dr: ImageDraw.ImageDraw, k: float, box: tuple[int, int, int, int], d: GraphData,
@@ -184,7 +185,7 @@ def _main(img: Image.Image, dr: ImageDraw.ImageDraw, k: float, box: tuple[int, i
     gx0, gy0, gx1, gy1 = box
     px0, px1 = gx0 + round(110 * k), gx1 - round(30 * k)
     axis = gy0 + int((gy1 - gy0) * 0.72)
-    top, bot = gy0 + round(30 * k), gy1 - round(50 * k)
+    top, bot = gy0 + round(46 * k), gy1 - round(50 * k)   # the unit sits above the top label, clear of it
     if px1 - px0 < 10 or bot - top < 10:
         return
     allpts = [p for s in (d.down, d.down_peak, d.up, d.up_peak) for p in s]
@@ -215,7 +216,7 @@ def _main(img: Image.Image, dr: ImageDraw.ImageDraw, k: float, box: tuple[int, i
         y = axis + frac * (bot - axis)
         dr.line((px0, y, px1, y), fill=GRID, width=1)
         dr.text((px0 - 14 * k, y), f"{umax * frac:g}", font=fl, fill=DIM, anchor="rm")
-    dr.text((gx0 + 18 * k, gy0 + 8 * k), unit, font=_font(18 * k), fill=DIM)
+    dr.text((gx0 + 18 * k, gy0 + 6 * k), unit, font=_font(18 * k), fill=DIM)
     first_hour = (int(t0 // 3600) + 1) * 3600
     for t in range(first_hour, int(t1) + 1, 3600):
         x = X(t)

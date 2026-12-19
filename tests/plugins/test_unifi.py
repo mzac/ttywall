@@ -406,6 +406,6 @@ def test_graph_widget_golden():
     from ttywall.plugins.unifi import parse_wan_history
 
     ser = parse_wan_history({"wan_activity": {"total_activity": {"history": synthetic_history()}}})
-    v = SourceView("u", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=1.7e9), 1_700_000_000.0, "UTC",
+    v = SourceView("u", (), {"wan/ip": "203.0.113.10", "wan2/ip": "198.51.100.10"}, SourceStatus(state=SourceState.FRESH, last_ok=1.7e9), 1_700_000_000.0, "UTC",
                    {s.name: s for s in ser})
     check_golden("unifi_graph", UnifiPlugin.widgets["graph"]({}), v)

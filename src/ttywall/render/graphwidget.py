@@ -3,7 +3,8 @@
 Any source can offer it: ``Plugin.widgets["graph"] = GraphWidget``. Options (``options_schema``): ``title``,
 ``hours`` (range shown, default 24), the series names ``down``, ``up``, ``down_peak``, ``up_peak``, ``latency``,
 ``latency_max``, ``loss`` (defaults ``wan.rx`` ... as the ``unifi`` source publishes them; an empty name turns a part
-off), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
+off), ``ip`` (fact keys of the WAN addresses shown in the header, comma separated, default ``wan/ip,wan2/ip``; empty =
+none), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
 
 On a graphics display whose client shows pixel boxes it is a ``PixelBox``: the picture of ``render.gfx.graphpic``,
 redrawn only when the data changes or the minute ticks. Everywhere else (text displays, the mirror, ``/view``) it
@@ -25,6 +26,7 @@ PARTS = ("down", "up", "down_peak", "up_peak", "latency", "latency_max", "loss")
 DEFAULT_SERIES = {"down": "wan.rx", "up": "wan.tx", "down_peak": "wan.rx_max", "up_peak": "wan.tx_max",
                   "latency": "wan.latency", "latency_max": "wan.latency_max", "loss": "wan.loss"}
 PIXELS = ("auto", "off")
+DEFAULT_IP = "wan/ip,wan2/ip"
 
 OPTIONS_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -35,6 +37,8 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strip": {"type": "boolean", "default": True, "title": "Latency strip"},
         "pixels": {"enum": list(PIXELS), "default": "auto", "title": "Pixels",
                    "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
+        "ip": {"type": "string", "maxLength": 128, "default": DEFAULT_IP, "title": "WAN address facts",
+               "description": "fact keys of the source shown as the WAN address in the header, comma separated; empty = none"},
         **{p: {"type": "string", "maxLength": 64, "default": DEFAULT_SERIES[p], "title": f"Series: {p.replace('_', ' ')}",
                "description": "name of the series the source published; empty = not shown"} for p in PARTS},
     },
@@ -57,11 +61,24 @@ class GraphWidget:
         px = "off" if px is False else str(px)  # YAML reads an unquoted ``off`` as false
         self.pixels = px if px in PIXELS else "auto"
         self.names = {p: str(o.get(p, DEFAULT_SERIES[p])) for p in PARTS}
+        ip = o.get("ip", DEFAULT_IP)
+        self.ip_facts = tuple(k.strip() for k in str(ip or "").split(",") if k.strip())[:4]
 
     # -- data ------------------------------------------------------------------------------------------------
     def _pts(self, view: SourceView, part: str) -> tuple[tuple[float, float], ...]:
         s = view.series.get(self.names[part]) if self.names[part] else None
         return s.points if s is not None else ()
+
+    def _ips(self, view: SourceView) -> str:
+        """The WAN addresses the source has as facts (``wan/ip``, ``wan2/ip``), printable characters only."""
+        out = []
+        for k in self.ip_facts:
+            v = view.facts.get(k)
+            if v:
+                v = "".join(ch for ch in str(v) if ch.isprintable())[:45]
+                if v and v not in out:
+                    out.append(v)
+        return "  ".join(out)
 
     def data(self, view: SourceView, tz: str | None = None) -> Any:
         from ttywall.render.gfx import graphpic as G
@@ -78,7 +95,9 @@ class GraphWidget:
             d.step = gaps[len(gaps) // 2] or 300.0
         hrs = self.hours
         span = f"{hrs:g} h"
-        d.subtitle = f"WAN  ·  last {span}  ·  {max(1, round(d.step / 60))} min averages"
+        ip = self._ips(view)
+        d.span = span
+        d.subtitle = f"WAN{'  ' + ip if ip else ''}  ·  last {span}  ·  {max(1, round(d.step / 60))} min averages"
         d.updated = "updated " + W.format_hhmm(view.now, view.tz)
         return d
 
@@ -91,7 +110,7 @@ class GraphWidget:
             return None
         last = tuple((self.names[p], len(pts), pts[-1][0] if pts else 0, pts[-1][1] if pts else 0)
                      for p in PARTS for pts in (self._pts(view, p),))
-        return (last, int(view.now // 60), env.timezone, self.title, self.hours, self.stats, self.strip, env.colours)
+        return (last, self._ips(view), int(view.now // 60), env.timezone, self.title, self.hours, self.stats, self.strip, env.colours)
 
     def render_pixels(self, view: SourceView, env: Any, w: int, h: int, now: float) -> Any:
         from ttywall.render.gfx import graphpic as G
@@ -122,8 +141,8 @@ class GraphWidget:
         big = self.stats and h >= 26 and w >= 56
         if h >= 12 and w >= 44:
             canvas.text(0, 0, d.title, W.C_WHITE, bold=True, max_w=w)
-            canvas.text(len(d.title) + 2, 0, d.subtitle, W.C_DIM, max_w=max(0, w - len(d.title) - 2 - 14))
             upd = d.updated
+            canvas.text(len(d.title) + 2, 0, d.subtitle, W.C_DIM, max_w=max(0, w - len(d.title) - 2 - len(upd) - 3))
             canvas.text(max(0, w - len(upd)), 0, upd, W.C_DIM)
             y = 1
         if big:
@@ -131,7 +150,7 @@ class GraphWidget:
                     ("UPLOAD now", num(s["up_now"]), unit, W.C_AMBER, f"peak {num(s['up_peak'])} avg {num(s['up_avg'])}"),
                     ("LATENCY", "--" if s["lat_now"] is None else f"{float(s['lat_now']):.0f}", "ms", W.C_LIGHTGREEN,
                      f"max {float(s['lat_max']):.0f} ms loss {float(s['loss_max']):.1f}%"),
-                    ("TRANSFERRED", f"{float(s['gb_down']):.0f}", "GB", W.C_WHITE, f"{float(s['gb_up']):.1f} GB up")]
+                    (f"TRANSFERRED {d.span}", f"{float(s['gb_down']):.0f}", "GB", W.C_WHITE, f"{float(s['gb_up']):.1f} GB up")]
             cw = w // 4
             k, style = fit_best(max((c[1] for c in cols), key=len), max(1, cw - len(unit) - 2), 9, gl, 3)
             if k:

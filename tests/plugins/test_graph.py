@@ -17,8 +17,8 @@ NOW = 1_700_000_000.0
 SERIES = parse_wan_history({"wan_activity": {"total_activity": {"history": synthetic_history()}}})
 
 
-def view(series=SERIES, now: float = NOW) -> SourceView:
-    return SourceView("u", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=now), now, "UTC",
+def view(series=SERIES, now: float = NOW, facts=None) -> SourceView:
+    return SourceView("u", (), {"wan/ip": "203.0.113.7"} if facts is None else facts, SourceStatus(state=SourceState.FRESH, last_ok=now), now, "UTC",
                       {s.name: s for s in series})
 
 
@@ -102,4 +102,19 @@ def test_series_in_the_store_replace_merge_and_are_bounded():
 
 def test_wan_history_parser_tolerates_garbage():
     assert parse_wan_history({}) == () and parse_wan_history({"wan_activity": {"total_activity": {"history": 3}}}) == ()
-    assert parse_wan_history({"wan_activity": {"total_activity": {"history": [{"timestamp": 1000, "avg_rx_rate_bps": None}, "x"]}}})[0].points == ((1.0, 0.0),)
+    assert parse_wan_history({"wan_activity": {"total_activity": {"history": [{"timestamp": 1000, "avg_rx_rate_bps": None}, "x"]}}}) == ()
+    ser = parse_wan_history({"wan_activity": {"total_activity": {"history": [
+        {"timestamp": 1000, "avg_rx_rate_bps": 5}, {"timestamp": 2000, "avg_rx_rate_bps": None}]}}})
+    assert ser[0].points == ((1.0, 5.0),) and ser[2].points == ()      # a missing value is a gap, not a zero
+
+
+def test_wan_address_in_the_header():
+    w = GraphWidget({})
+    d = w.data(view(facts={"wan/ip": "203.0.113.7", "wan2/ip": "198.51.100.20\x1b"}))
+    assert d.subtitle.startswith("WAN  203.0.113.7  198.51.100.20  ·  last 24 h")
+    assert "\x1b" not in d.subtitle
+    assert GraphWidget({"ip": ""}).data(view()).subtitle.startswith("WAN  ·  last 24 h")
+    assert GraphWidget({}).data(view(facts={})).subtitle.startswith("WAN  ·  ")
+    env = PixelEnv(timezone="UTC")
+    assert w.pixel_state(view(), env, NOW) != w.pixel_state(view(facts={"wan/ip": "203.0.113.8"}), env, NOW)
+    assert GraphWidget({"hours": 12}).data(view()).span == "12 h"
