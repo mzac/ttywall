@@ -427,6 +427,7 @@ input.cam-crop { width:4.5rem; min-width:0; }
 /* the camera boxes are drawn over the page editor's preview (.pe-stage), on a grid of the page's cells */
 .cam-ov { background-image:linear-gradient(to right, rgba(86,212,221,.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(86,212,221,.22) 1px, transparent 1px);
   background-size:calc(100% / var(--gc,12)) calc(100% / var(--gr,8)); }
+.pe-overlay.cam-ov { top:var(--pv-top,0); bottom:var(--pv-bot,0); }   /* the page's area: under the header, above the footer row */
 .cam-ov[hidden] { display:none; }
 .cam-b { display:block; }
 .pe-b.cam-b:not(.sel) { background:rgba(86,212,221,.18); }   /* a camera box stands out from the empty (black) cells */

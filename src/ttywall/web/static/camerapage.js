@@ -26,9 +26,10 @@
         cams: sel.map(function (s) { return { s: s, at: s.at ? s.at.slice() : null }; }) };
     }
     function same(a, b) { return JSON.stringify([a.layout, a.grid, a.cams.map(function (c) { return [key(c.s), c.at]; })]) === JSON.stringify([b.layout, b.grid, b.cams.map(function (c) { return [key(c.s), c.at]; })]); }
-    function remember() {
+    // ``s``: the state before the change (taken before a change that may still be refused), else the state now
+    function remember(s) {
       if (locked) return;
-      var s = snap(); if (hist.length && same(hist[hist.length - 1], s)) return;
+      s = s || snap(); if (hist.length && same(hist[hist.length - 1], s)) return;
       hist.push(s); if (hist.length > HIST_MAX) hist.shift(); redoStack = []; histButtons();
     }
     function restore(s, what) {
@@ -89,15 +90,16 @@
     }
     function toggle(c, on) {
       if (locked) return;
-      remember();
+      var before = snap();
       if (on) {
-        if (sel.length < MAX) {
+        if (sel.length >= MAX) { drawAll(); return; }   // at most MAX cameras (the other tick boxes are disabled)
+        {
           var ne = { source: c.source, camera: c.camera, settings: {} };
           if (isCustom()) {
             var ats = allAt(), first = dom.half.value === 'first', pick = dom.where.value === 'selected' && csel >= 0 ? csel : -1;
             var spot = pick < 0 ? freeSpot(ats) : null, split = spot ? -1 : splitLargest(ats, pick, first);
             if (split >= 0) { sel[split].at = ats[split]; spot = ats[sel.length]; }
-            if (!spot) { drawAll(); o.say('no free place for ' + c.label + ' in the ' + grid[0] + 'x' + grid[1] + ' grid: make the grid larger, or make a camera smaller or remove one'); hist.pop(); histButtons(); return; }
+            if (!spot) { drawAll(); o.say('no free place for ' + c.label + ' in the ' + grid[0] + 'x' + grid[1] + ' grid: make the grid larger, or make a camera smaller or remove one'); return; }
             ne.at = spot;
             if (split >= 0) o.say(c.label + ' takes half of the place of ' + cname(split));
           }
@@ -105,7 +107,7 @@
         }
       }
       else sel = sel.filter(function (s) { return key(s) !== key(c); });
-      drawAll(); changed();
+      remember(before); drawAll(); changed();
     }
 
     // ---- the chosen cameras, in order ---------------------------------------------------------------------
@@ -276,7 +278,7 @@
     function setGridInputs() { dom.gc.value = grid[0]; dom.gr.value = grid[1]; }
     function layoutChanged() {
       var now2 = dom.layout.value, note = '';
-      if (now2 !== lastLayout) { var keep = dom.layout.value; dom.layout.value = lastLayout; remember(); dom.layout.value = keep; }
+      if (now2 !== lastLayout) { var b = snap(); b.layout = lastLayout; remember(b); }
       if (now2 === 'custom' && lastLayout !== 'custom') { note = convertFrom(lastLayout); setGridInputs(); csel = -1; }
       lastLayout = now2; showCanvasUi(); drawAll();
       if (note) o.say('cameras placed as the ' + dom.layout.options[dom.layout.selectedIndex].text + ' layout shows them; now drag and resize them' + note);
@@ -291,7 +293,7 @@
       if (!(c >= 1 && r >= 1)) { setGridInputs(); return; }
       c = Math.min(GRID_MAX, c); r = Math.min(GRID_MAX, r); dom.gc.value = c; dom.gr.value = r;
       if (c === grid[0] && r === grid[1]) return;
-      var old = grid; remember(); grid = [c, r];
+      var old = grid, before = snap(); grid = [c, r];
       var ats = scaled(allAt(), old, grid), mins = minsAll();
       for (var i = 0; i < ats.length; i++) {      // boxes outside the new grid are brought in (and push others aside)
         if (PL.inGrid(ats[i], c, r)) continue;
@@ -299,11 +301,11 @@
         a[2] = Math.max(1, Math.min(ats[i][2], c - a[0])); a[3] = Math.max(1, Math.min(ats[i][3], r - a[1]));
         a[0] = Math.max(0, Math.min(a[0], c - a[2])); a[1] = Math.max(0, Math.min(a[1], r - a[3]));
         var got = PL.solve(ats, mins, i, a, c, r, { gravity: false, shrinkOk: true });
-        if (!got) { grid = old; setGridInputs(); o.say('the cameras do not fit a ' + c + 'x' + r + ' grid: make some smaller or remove one first'); hist.pop(); histButtons(); return; }
+        if (!got) { grid = old; setGridInputs(); o.say('the cameras do not fit a ' + c + 'x' + r + ' grid: make some smaller or remove one first'); return; }
         ats = got;
       }
       ats.forEach(function (a, k) { sel[k].at = a; });
-      drawAll(); changed(); o.say('grid is now ' + c + ' columns by ' + r + ' rows');
+      remember(before); drawAll(); changed(); o.say('grid is now ' + c + ' columns by ' + r + ' rows');
     }
     // the boxes keep their share of the screen in the new grid (edges scaled and rounded, so boxes that touched still
     // touch); where rounding would make two overlap or a box empty, the box keeps its cells (and is brought in below)

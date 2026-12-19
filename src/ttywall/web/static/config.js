@@ -1735,6 +1735,8 @@
         pvCols = d.cols; pvRows = d.rows;
         $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
         drawRuns($('preview'), d.lines, d.palette);
+        // the page's area is the preview without its header and footer rows: the camera boxes (#173) use it too
+        var st = $('pe-stage').style; st.setProperty('--pv-top', (100 / pvRows) + '%'); st.setProperty('--pv-bot', (100 / pvRows) + '%');
         fit(); syncOverlay();
       }, function (e) { if (seq === previewSeq) $('prev-info').textContent = visible(e.message); });
     }

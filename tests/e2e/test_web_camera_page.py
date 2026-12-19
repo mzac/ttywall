@@ -359,7 +359,10 @@ def test_custom_layout_undo_redo_where_and_overlay(base):
                 pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Porch')")
                 pv, ov = (pg.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }", s)
                           for s in ("#preview", "#pe-stage .cam-ov"))
-                assert all(abs(a - b) < 2 for a, b in zip(pv, ov)), (pv, ov)
+                # the page's area: the preview's width, without its header and footer rows (where the tiles are)
+                row = pv[3] / 67
+                want = [pv[0], pv[1] + row, pv[2], pv[3] - 2 * row]
+                assert all(abs(a - b) < 2 for a, b in zip(want, ov)), (want, ov)
                 assert not pg.locator("#pe-stage img, #pe-stage canvas").count()
                 # add Driveway: second half; undo takes it away, redo brings it back
                 pg.check("[aria-label='use camera Driveway']")
