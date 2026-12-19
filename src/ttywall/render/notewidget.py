@@ -46,9 +46,11 @@ def _lines(text: str, width: int) -> list[str]:
         if not para:
             out.append("")
             continue
-        indent = para[: len(para) - len(para.lstrip())]
-        out.extend(textwrap.wrap(para, width, initial_indent=indent, subsequent_indent=indent,
-                                 break_long_words=True, break_on_hyphens=False, drop_whitespace=True) or [""])
+        body = para.lstrip()
+        # Keep a leading indent, but at most half the width: textwrap never ends when the indent fills the line.
+        indent = " " * min(len(para) - len(body), width // 2)
+        out.extend(indent + ln for ln in textwrap.wrap(body, max(1, width - len(indent)), break_long_words=True,
+                                                         break_on_hyphens=False) or [""])
     return out
 
 

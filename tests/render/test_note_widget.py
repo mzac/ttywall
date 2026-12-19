@@ -96,3 +96,12 @@ def test_note_box_renders_on_a_page():
     g = render_page(s, "p1", 60, 12, LINUX_BLOCKS, 0, info())
     out = "\n".join(g.text_lines())
     assert "Guest Wi-Fi: example-net" in out and "WIFI" in out
+
+
+def test_indent_wider_than_the_box_does_not_hang():
+    # textwrap loops forever when the indent fills the whole width: the indent is capped at half the box
+    for w in range(1, 8):
+        _, lines = draw({"text": " " * 20 + "x" * 30 + "\n   indented words here"}, w, 6)
+        assert len(lines) == 6 and "x" in "".join(lines)
+    _, lines = draw({"text": "  two\n    four"}, 20, 2)
+    assert lines[0].startswith("  two") and lines[1].startswith("    four")

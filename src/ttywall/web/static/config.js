@@ -1787,7 +1787,9 @@
     // a click on an empty part of the preview deselects
     $('pe-overlay').addEventListener('pointerdown', function (ev) { if (ev.target === $('pe-overlay') && psel >= 0) selectBox(-1, true); });
     $('pe-widget').addEventListener('change', function () {
-      if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value; renderBoxes(); schedulePreview();
+      if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
+      if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
+      renderBoxes(); schedulePreview();
     });
     $('pe-title').addEventListener('input', function () {
       if (psel < 0) return; pbox[psel].title = $('pe-title').value;
