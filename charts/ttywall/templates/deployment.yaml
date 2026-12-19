@@ -79,6 +79,9 @@ spec:
                 secretKeyRef:
                   name: {{ required "adminPasswordSecret.existingSecret is required: kubectl create secret generic ttywall-admin --from-literal=password=..." .Values.adminPasswordSecret.existingSecret }}
                   key: {{ .Values.adminPasswordSecret.key }}
+            {{- if eq (.Values.logFormat | default "text") "json" }}
+            - {name: TTYWALL_LOG_FORMAT, value: "json"}
+            {{- end }}
             {{- with .Values.trustedProxies }}
             - {name: TTYWALL_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
             {{- end }}

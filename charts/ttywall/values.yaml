@@ -30,6 +30,7 @@ adminPasswordSecret:
 existingConfigMap: ""
 config: {}
 # Process settings, as environment variables (docs/architecture.md 3.5)
+logFormat: text         # text | json (one JSON object per log line)
 trustedProxies: []       # CIDRs of an ingress controller / proxy whose X-Forwarded-* headers are believed
 allowedHosts: []         # host names that may sign in while the default password is unchanged (not needed here)
 

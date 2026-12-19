@@ -29,6 +29,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                    help="optional bootstrap YAML (default: $TTYWALL_CONFIG, else /config/ttywall.yaml if present)")
     p.add_argument("--data-dir", default=None, help="data directory (default: $TTYWALL_DATA_DIR, else /data)")
     p.add_argument("--check", action="store_true", help="validate the config and exit")
+    p.add_argument("--log-format", default=None, choices=["text", "json"],
+                   help="text (default) or json: one JSON object per line (default: $TTYWALL_LOG_FORMAT)")
     p.add_argument("--log-level", default=None, help="DEBUG|INFO|WARNING|ERROR (default: $TTYWALL_LOG_LEVEL, "
                    "the app option log_level in Home Assistant, else INFO)")
     p.add_argument("--version", action="version", version=f"ttywall {__version__}")
@@ -542,7 +544,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     from ttywall import hamode
 
     level = args.log_level or os.environ.get("TTYWALL_LOG_LEVEL") or hamode.load().log_level or "INFO"
-    logging.basicConfig(level=level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from ttywall import logfmt
+
+    logfmt.setup(level.upper(), args.log_format or os.environ.get("TTYWALL_LOG_FORMAT") or hamode.load().log_format)
     from ttywall import logtail
 
     logtail.install()

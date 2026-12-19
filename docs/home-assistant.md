@@ -30,6 +30,7 @@ Home Assistant calls add-ons "apps". The app is an entry in the app repository [
 | Option | Default | |
 |---|---|---|
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `log_format` | `text` | `json` for one JSON object per log line |
 | `ha_admins` | `[]` | Home Assistant user names that are ttywall administrators |
 | `homeassistant_via_supervisor` | `false` | Allow the Supervisor proxy for a Home Assistant source |
 
