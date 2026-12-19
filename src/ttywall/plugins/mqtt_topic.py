@@ -260,6 +260,9 @@ class MqttTopicPlugin(Plugin):
     api = 1
     name = "mqtt_topic"
     title = "MQTT topics"
+    category = "generic"
+    summary = "Values and states from any MQTT topic, read from your broker."
+    keywords = ("mqtt", "broker", "topic", "zigbee2mqtt", "tasmota", "sensor")
     default_interval = 30.0
     inherits_server_mqtt = True      # no host: the broker ttywall itself uses (scheduler, docs/plugins/mqtt_topic.md)
     secrets = {"password": "Password of the MQTT user (optional; leave empty to use the server's own MQTT password when no broker is named)"}
