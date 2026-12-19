@@ -32,6 +32,7 @@ class ProtectPlugin(Plugin):
     summary = "UniFi Protect cameras: pictures and status."
     keywords = ('ubiquiti', 'cctv', 'nvr', 'video')
     default_interval = 30.0
+    requires = ("ffmpeg",)  # only for `stream` other than off; snapshots work without
     secrets = {"api_key": "Protect API key (X-API-KEY). VERIFY: the key may not be limitable to read-only; ttywall only sends GETs"}
     config_schema = {
         "type": "object",
