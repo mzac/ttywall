@@ -85,6 +85,12 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
 | `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect cameras: pictures and status. |
 
+**Cloud**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `statuspage` | [Status pages](plugins/statuspage.md) | Status of the SaaS services you depend on, from their public status pages. |
+
 **Generic**
 
 | Type | Source | What it shows |
