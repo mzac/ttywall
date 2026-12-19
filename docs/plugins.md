@@ -116,11 +116,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 6)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 7)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 6)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 7)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
