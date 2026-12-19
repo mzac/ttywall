@@ -4,7 +4,7 @@
 │ next page                            │
 │ 1-9                   jump to page   │
 │ 1-9                                  │
-└────────────────────────────── 1-4/47 ┘
+└────────────────────────────── 1-4/49 ┘
  ALERT  display d1 (40x8)     Esc close 
 --- style
 aaaaaaaaaaaaaaaaaaaaabbbbbbbcccccccccccc

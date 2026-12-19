@@ -88,6 +88,24 @@ _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "
           "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE}  # b (screen off): navigate, any key wakes
 
 
+# default F-key actions (#282). They are not in _TABLE: a custom key on the same F-key wins (display > dashboard
+# > these), so the F-keys stay bindable. F12 identifies the display; on a camera page F2-F4, F6-F11 pick camera 1-9
+# (a second press of the picked camera's key shows it full screen, as Enter does).
+FKEY_IDENTIFY = "f12"
+FKEY_CAMERAS = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")
+FKEY_DEFAULTS = frozenset((FKEY_IDENTIFY, *FKEY_CAMERAS))
+
+
+def fkey_action(key: str, *, cam: str | None = None) -> str | None:
+    """The default action of an F-key where no custom key binds it: ``identify`` (F12) or ``cam_pick_N`` (N = 1-9,
+    only on a camera page, ``cam`` is its state)."""
+    if key == FKEY_IDENTIFY:
+        return "identify"
+    if cam and cam != "override" and key in FKEY_CAMERAS:
+        return f"cam_pick_{FKEY_CAMERAS.index(key) + 1}"
+    return None
+
+
 def needs(action: str) -> str:
     return OPERATE if action in _NEEDS else NAVIGATE
 
@@ -132,8 +150,9 @@ def keys_for(mode: str, *, chooser: bool = False, custom: Sequence[str] = ()) ->
         for key, action in table.items():
             if allowed(mode, action) and (chooser or action not in ("chooser", "choose", "choose_up", "choose_down")):
                 out.add(key)
-    out.update(custom)
-    return sorted(out, key=lambda k: (k not in SPECIAL, k))[:MAX_SEND]
+    # at most MAX_SEND names: custom keys first, then the key table, the default F-keys last (#282)
+    keep = list(dict.fromkeys((*(k for k in custom if k in NAMES), *sorted(out), *sorted(FKEY_DEFAULTS))))[:MAX_SEND]
+    return sorted(keep, key=lambda k: (k not in SPECIAL, k))
 
 
 # ---- custom keys (#155) ---------------------------------------------------------------------------------------
@@ -155,7 +174,7 @@ ACTION_LABELS = {
     "goto": "page list (go to)", "goto_up": "page list", "goto_down": "page list",
     "goto_pgup": "page list", "goto_pgdn": "page list", "goto_home": "page list", "goto_end": "page list",
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
-    "msg_dismiss": "dismiss message", "timer_start": "start timer", "timer_pause": "pause / resume timer",
+    "msg_dismiss": "dismiss message", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
@@ -338,7 +357,7 @@ def picture_hints(mode: str, cam: str = "grid", *, pages: int = 0, goto_key: str
     help; mute in operate. ``cam`` is the camera state (see ``resolve``): an override shows one camera only."""
     out: list[Hint] = [("Esc", "back", 1), ("< >", "page", 3), ("Space", "pause", 4)]
     if cam != "override":
-        out = [("^v", "camera", 1), ("Enter", "shrink" if cam == "full" else "full screen", 2), ("Esc", "back", 5),
+        out = [("^v", "camera", 1), ("F2-F11", "camera n", 9), ("Enter", "shrink" if cam == "full" else "full screen", 2), ("Esc", "back", 5),
                ("< >", "page", 3), ("Space", "pause", 4)]
     if cam == "grid":
         out.append(("1-9", "page", 7))
@@ -425,7 +444,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
     g = goto_text(goto_key)
     if clock:
         rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
-                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
@@ -434,10 +453,11 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
         return rows
     if not radar:
         rows = [("Up Down", "camera pages: pick a camera (a frame shows the pick); in full screen the previous / next"),
+                ("F2-F4 F6-F11", "camera pages: pick camera 1-9 (again: full screen); a custom key on the same F-key wins"),
                 ("Enter", "camera pages: show the picked camera full screen, again to go back"),
                 ("Esc", "camera pages: back to the grid (also ends a camera shown by a command)"),
                 ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
-                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
@@ -454,7 +474,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             ("0", "reset: centre on the receiver, the page's range and sweep (also Esc outside control)"),
             ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
-            _WAKE_ROW, ("F5", "repaint this display"), ("x", "dismiss the message banner"),
+            _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"), ("x", "dismiss the message banner"),
             ("?  F1  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         rows.append(("m", "mute / unmute"))
@@ -481,7 +501,7 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
         ("Enter", "details of the row or box"),
         ("Space", "pause / resume rotation"),
         _WAKE_ROW,
-        ("F5", "repaint this display"),
+        ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
         ("?  F1", "this help"),
         ("Esc  q", "close, clear selection, clear focus"),
         ("x", "dismiss the message banner (Esc does too while one is shown; changing the page also does)"),

@@ -1086,6 +1086,11 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   never in `off`; it calls the controller with origin `keyboard at <display>` (latest command wins, the hold timer
   runs as for any key) and is audited as `display <name> keyboard`, action `key <k>`, target `<kind> <arg>`. A page
   that is not in the display's current pages or does not fit the screen answers with a message in the footer.
+- Default F-keys (#282, `core.keyboard.fkey_action`, not in the key table, so every F-key stays bindable): F12 identifies the
+  display; on a camera page F2-F4, F6-F11 pick camera 1-9 of the page (a second press of the picked camera's key shows it
+  full screen, a camera without a grid tile goes straight to full screen; no such camera answers in the footer; not while a camera command is showing one). A custom key on the same F-key
+  wins (display > dashboard > default), the go-to key too. The client is always asked for these names in `navigate`/`operate` (of the 64 names, custom keys come first, the default F-keys last).
+  Hint `F2-F11 camera n` on camera pages (dropped first), help rows `F12` and the camera F-keys.
 - Hint bar: `core.keyboard.custom_hints` after the built-ins at rank 20+ (dropped first on a narrow screen), `? help`
   last; text pages, radar and camera pictures. The help (text overlay and the picture help) ends with a "Custom keys"
   section. `GET /api/v1/displays` keyboard document has `keys` (the display's own bindings).

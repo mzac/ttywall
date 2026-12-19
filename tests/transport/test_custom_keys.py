@@ -143,3 +143,13 @@ def test_a_custom_key_on_a_radar_picture_in_and_out_of_radar_control(clock):
     r.go("radar")
     _press(r, clock, "enter", "t")  # in radar control: the letter is still the custom key
     assert r.v.page == "text"
+
+
+def test_f12_identifies_by_default_and_a_custom_f12_wins(clock):
+    r = rig(clock)
+    assert "f12" in r.sent_keys
+    r.key("f12")
+    assert any("identify" in c for c in r.control)
+    r2 = rig(clock, {"keys": {"f12": "p3"}})
+    r2.key("f12")
+    assert r2.v.page == "p3" and not any("identify" in c for c in r2.control)

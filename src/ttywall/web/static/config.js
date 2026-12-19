@@ -216,6 +216,7 @@
     var addBtn = btn('Add key', function () { rows.push({ key: '', kind: 'page', arg: (opts.pages()[0] || '') }); render(); }, '');
     addBtn.id = (host.id || 'keys') + '-add';
     host.textContent = ''; host.appendChild(table); host.appendChild(el('p', {}, [addBtn]));
+    host.appendChild(el('p', { 'class': 'field-help', text: 'Without a custom key, F12 identifies the display and F2-F4, F6-F11 pick camera 1-9 on camera pages; a custom key on one of them replaces that.' }));
     function problem(r) {
       var k = r.key;
       if (!k) return 'give a key';

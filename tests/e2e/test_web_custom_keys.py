@@ -173,6 +173,9 @@ def test_custom_keys_in_the_browser(server, size):
                 _key_row(pg, "kb-keys", 3, "h", "identify")  # a second h
                 assert "used twice" in pg.inner_text("#kb-keys tbody tr >> nth=3")
                 pg.locator("#kb-keys tbody tr").nth(3).locator("button:has-text('Remove')").click()
+                note = pg.locator("#kb-keys p.field-help")
+                assert "F12 identifies the display" in note.inner_text()  # the default F-keys (#282)
+                note.scroll_into_view_if_needed()
                 shot(pg, f"custom-keys-display-{tag}")
                 assert pg.evaluate(UNLABELLED) == []
                 pg.click("#assign-form button[type=submit]")
