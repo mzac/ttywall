@@ -1278,3 +1278,10 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
   operate mode only (`timer_start|timer_pause|timer_cancel|timer_add`).
 - Tests: `tests/timer/`, `tests/plugins/test_timer.py` (+ goldens `timer_*`), `tests/control/test_timer_mqtt.py`,
   `tests/web/test_timers_api.py`, `tests/transport/test_timer_keys.py`, `tests/e2e/test_web_timers.py`.
+
+## 22. OpenAPI description (#79)
+
+`web/openapi.py` builds an OpenAPI 3.0 document from the aiohttp route table (method, path, path parameters, the
+handler's `require`/`public` role) plus `SUMMARIES` and `BODIES` (field names only, no values). Served at
+`GET /api/v1/openapi.json` (read role). `scripts/gen-api-docs.py` renders `docs/api.md` from it; `tests/web/test_openapi.py`
+fails for a route without a summary and for a stale `docs/api.md`.
