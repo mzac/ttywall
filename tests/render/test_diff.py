@@ -177,15 +177,12 @@ def test_differ_maps_raw_wide_codepoints():
 
 
 def test_full_paint_one_move_per_row_and_runs():
-    from ttywall.render.diff import diff as _diff
-    from ttywall.render.term import LINUX as _L
+    import re
 
     g = Grid(6, 3)
     for i in range(18):
         g.cp[i] = 65 + i
         g.fg[i] = 2 if (i % 6) < 3 else 7
-    out = _diff(None, g, _L).decode()
-    import re
-
+    out = diff(None, g, LINUX).decode()
     assert len(re.findall(r"\x1b\[\d+;\d+H", out)) == 3  # one cursor move per row
     assert "ABC" in out and "DEF" in out  # a style run is written as one piece

@@ -67,8 +67,8 @@ class _CharMap(dict):
 
 
 def _full_paint(new: Grid, profile: TermProfile) -> bytes:
-    """Every cell, one cursor move per row and one SGR per run of equal style; the same bytes the cell loop of
-    ``diff`` writes for a grid without a predecessor (a full paint never has a gap to skip)."""
+    """Every cell, one cursor move per row and one SGR per run of equal style (the bytes the per-cell loop wrote
+    before #312 for a grid without a predecessor, checked byte for byte; a full paint never has a gap to skip)."""
     cols, rows = new.cols, new.rows
     out: list[str] = []
     sgr_cache: dict[tuple[int, int, int], str] = {}
@@ -103,8 +103,7 @@ def _full_paint(new: Grid, profile: TermProfile) -> bytes:
 
 
 def diff(prev: Grid | None, new: Grid, profile: TermProfile) -> bytes:
-    full = prev is None or prev.cols != new.cols or prev.rows != new.rows
-    if prev is None or full:
+    if prev is None or prev.cols != new.cols or prev.rows != new.rows:
         return _full_paint(new, profile)
     cols, rows = new.cols, new.rows
     out: list[str] = []
