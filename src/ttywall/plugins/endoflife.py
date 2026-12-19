@@ -18,6 +18,8 @@ from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, Probl
                                      read_capped)
 
 SEVERITY_DEFAULTS = {"eol": "crit", "eol_soon": "warn", "support_ended": "info"}
+SEVERITY_TITLES = {"eol": "Past end of life", "eol_soon": "End of life within warn_days",
+                   "support_ended": "Regular support ended (security fixes go on)"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 MAX_PRODUCTS = 50
 CACHE_SECONDS = 12 * 3600.0  # a product's release table is fetched at most twice a day
@@ -76,7 +78,7 @@ class EndOfLifePlugin(Plugin):
                     "x-ttywall": {"order": 3, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
-                         "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
+                         "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": SEVERITY_TITLES[k]}
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 4, "advanced": True}},
         },
@@ -85,17 +87,17 @@ class EndOfLifePlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time, pause: float = PAUSE) -> None:
         self._now = now
         self._pause = pause
-        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # product -> (fetched at, cycles)
+        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # "<url>/api/<product>.json" -> (fetched at, cycles)
 
     async def _cycles(self, ctx: Context, product: str) -> tuple[list[dict[str, Any]], bool]:
         """The release table of a product and whether it came from an expired cache after a failed fetch."""
         now = self._now()
-        hit = self._cache.get(product)
+        url = self._url(ctx, product)
+        hit = self._cache.get(url)
         if hit and now - hit[0] < CACHE_SECONDS:
             return hit[1], False
-        base = str(ctx.config.get("url") or "https://endoflife.date").rstrip("/")
         try:
-            async with ctx.http().get(f"{base}/api/{product}.json",
+            async with ctx.http().get(url,
                                       headers={"Accept": "application/json", "User-Agent": USER_AGENT}) as r:
                 if r.status == 404:
                     raise ConfigProblem(f"endoflife.date does not know the product {product!r}")
@@ -103,7 +105,7 @@ class EndOfLifePlugin(Plugin):
                     raise ConnectionError(f"endoflife.date answered HTTP {r.status} for {product}")
                 raw = await read_capped(r, MAX_BYTES, "the release table")
             body = json.loads(raw)
-            if not isinstance(body, list) or not all(isinstance(c, dict) for c in body):
+            if not isinstance(body, list) or not body or not all(isinstance(c, dict) for c in body):
                 raise ValueError(f"unexpected answer from endoflife.date for {product}")
         except ConfigProblem:
             raise
@@ -113,14 +115,22 @@ class EndOfLifePlugin(Plugin):
             if isinstance(e, ValueError):
                 raise ValueError(f"unexpected answer from endoflife.date for {product}") from None
             raise
-        self._cache[product] = (now, body)
+        self._cache[url] = (now, body)
         return body, False
+
+    @staticmethod
+    def _url(ctx: Context, product: str) -> str:
+        base = str(ctx.config.get("url") or "https://endoflife.date").rstrip("/")
+        return f"{base}/api/{product}.json"
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         warn_days = int(ctx.config.get("warn_days") or 90)
         entries = [parse_entry(e) for e in ctx.config.get("products") or []]
         today = datetime.fromtimestamp(self._now(), timezone.utc).date()
+        wanted = {self._url(ctx, p) for p, _ in entries}
+        for url in [u for u in self._cache if u not in wanted]:  # removed products or a changed url
+            del self._cache[url]
         items: list[Item] = []
         errors: list[Exception] = []
         stale = 0
@@ -158,7 +168,7 @@ class EndOfLifePlugin(Plugin):
         else:
             row = next((c for c in table if str(c.get("cycle")) == cycle), None)
             if row is None:
-                known = ", ".join(str(c.get("cycle")) for c in table[:8])
+                known = ", ".join(str(c.get("cycle"))[:16] for c in table[:8])
                 raise ConfigProblem(f"{product} has no cycle {cycle!r} (known: {known})")
         shown = str(row["cycle"])
         eol, support = _day(row.get("eol")), _day(row.get("support"))
@@ -166,7 +176,8 @@ class EndOfLifePlugin(Plugin):
         key, title = f"{product}/{shown}", f"{product} {shown}"
         if eol is True or (isinstance(eol, date) and (eol - today).days <= 0):
             when = f"on {eol.isoformat()}" if isinstance(eol, date) else "(no date)"
-            labels.update(eol=eol.isoformat() if isinstance(eol, date) else "", days="0" if eol is True else str((eol - today).days))
+            labels.update(eol=eol.isoformat() if isinstance(eol, date) else "",
+                          days="0" if eol is True else str((eol - today).days))
             return Item(key, title, Severity.parse(sev["eol"]), f"end of life {when}", since=None, labels=labels)
         if isinstance(eol, date):
             days = (eol - today).days
@@ -201,6 +212,9 @@ WORD = {Severity.OK: "ok", Severity.INFO: "supp. end", Severity.WARN: "soon", Se
         Severity.UNKNOWN: "unknown"}
 
 
+OVER = -(10**6)  # sort key of a cycle the service marks as over without a date: first
+
+
 def _left(days: int) -> str:
     if days == 0:
         return "today"
@@ -225,14 +239,18 @@ class ListWidget:
 
         def days(i: Item) -> int | None:
             eol = i.labels.get("eol")
-            return (date.fromisoformat(eol) - today).days if eol else (0 if i.labels.get("days") else None)
+            try:
+                return (date.fromisoformat(eol) - today).days if eol else (OVER if i.labels.get("days") else None)
+            except ValueError:
+                return None
 
         rows = []
         for it in sorted(view.items, key=lambda i: (days(i) is None, days(i) or 0, i.title)):
             d = days(it)
             fg = SEV_FG.get(it.severity, C_GREY)
+            left = "-" if d is None else "over" if d == OVER else _left(d)
             rows.append((Cell(it.labels.get("product") or it.title, C_WHITE), Cell(it.labels.get("cycle") or "-", C_WHITE),
-                         Cell(it.labels.get("eol") or "-", C_GREY), Cell("-" if d is None else _left(d), fg, it.severity >= Severity.WARN),
+                         Cell(it.labels.get("eol") or "-", C_GREY), Cell(left, fg, it.severity >= Severity.WARN),
                          Cell(WORD.get(it.severity, ""), fg)))
         draw_table(canvas, COLUMNS, rows[: self.max] if self.max else rows)
 

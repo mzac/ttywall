@@ -99,6 +99,34 @@ async def test_cache_keeps_requests_few_and_is_polite(eol):
     assert eol.violations == [] and all(m == "GET" for m, _ in eol.requests)
 
 
+async def test_cache_follows_the_url_and_the_product_list(eol):
+    p = EndOfLifePlugin(now=lambda: NOW, pause=0)
+    await poll(eol, ["debian:12", "postgresql"], plugin=p)
+    await poll(eol, ["debian:12"], plugin=p)
+    assert list(p._cache) == [f"{eol.url}/api/debian.json"]  # postgresql dropped from the cache
+    other = FakeEndOfLife()
+    await other.start()
+    try:
+        await poll(other, ["debian:12"], plugin=p)  # a new url asks the new server, not the old cache
+        assert other.count("debian") == 1 and list(p._cache) == [f"{other.url}/api/debian.json"]
+    finally:
+        await other.stop()
+
+
+def test_list_shows_over_for_a_cycle_ended_without_a_date():
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot as S
+    from ttywall.plugin_api import Item
+    from ttywall.render.term import LINUX
+    items = (Item("x/1", "x 1", Severity.CRIT, "end of life (no date)",
+                  labels={"kind": "product", "product": "x", "cycle": "1", "eol": "", "days": "0"}),
+             Item("y/2", "y 2", Severity.CRIT, "end of life on 2026-01-01",
+                  labels={"kind": "product", "product": "y", "cycle": "2", "eol": "2026-01-01", "days": "-352"}))
+    text = render(EndOfLifePlugin.widgets["list"]({}), view_of(S(items=items), now=NOW), 40, 8, LINUX)
+    lines = [ln for ln in str(text).splitlines() if ln.startswith(("x ", "y "))]
+    assert lines[0].startswith("x ") and "over" in lines[0] and "today" not in str(text)
+
+
 async def test_stale_cache_survives_an_outage(eol):
     t = [NOW]
     p = EndOfLifePlugin(now=lambda: t[0], pause=0)
@@ -127,7 +155,7 @@ async def test_unknown_product_or_cycle_is_a_loud_failure(eol):
 
 
 async def test_malformed_answer_raises(eol):
-    for raw in ("{}", "[1, 2]", "not json", '[{"cycle": "1", "eol": 5}]'):
+    for raw in ("{}", "[]", "[1, 2]", "not json", '[{"cycle": "1", "eol": 5}]'):
         eol.raw = raw
         with pytest.raises(ValueError):
             await poll(eol, ["debian:1"])

@@ -1,8 +1,8 @@
 === 40x8 linux-blocks ===
 PRODUCT  CYCLE  EOL          LEFT  STATE
+exampl…  1      -            over  EOL
 debian   10     2024-06-30  -902d  EOL
 debian   11     2026-08-31  -110d  EOL
-exampl…  1      -           today  EOL
 debian   12     2028-06-10   539d  supp…
 postgr…  16     2028-11-09   691d  ok
 debian   13     2030-06-30     3y  ok
@@ -18,9 +18,9 @@ fffffff77fffff77777777777777222227722222
 fffffff77fffff77777777777777222227722222
 === 40x8 linux ===
 PRODUCT  CYCLE  EOL          LEFT  STATE
+exampl…  1      -            over  EOL
 debian   10     2024-06-30  -902d  EOL
 debian   11     2026-08-31  -110d  EOL
-exampl…  1      -           today  EOL
 debian   12     2028-06-10   539d  supp…
 postgr…  16     2028-11-09   691d  ok
 debian   13     2030-06-30     3y  ok
@@ -36,9 +36,9 @@ fffffff77fffff77777777777777222227722222
 fffffff77fffff77777777777777222227722222
 === 40x8 xterm ===
 PRODUCT  CYCLE  EOL          LEFT  STATE
+exampl…  1      -            over  EOL
 debian   10     2024-06-30  -902d  EOL
 debian   11     2026-08-31  -110d  EOL
-exampl…  1      -           today  EOL
 debian   12     2028-06-10   539d  supp…
 postgr…  16     2028-11-09   691d  ok
 debian   13     2030-06-30     3y  ok
@@ -54,9 +54,9 @@ fffffff77fffff77777777777777222227722222
 fffffff77fffff77777777777777222227722222
 === 80x24 linux-blocks ===
 PRODUCT     CYCLE  EOL          LEFT  STATE
+examplelts  1      -            over  EOL
 debian      10     2024-06-30  -902d  EOL
 debian      11     2026-08-31  -110d  EOL
-examplelts  1      -           today  EOL
 debian      12     2028-06-10   539d  supp. end
 postgresql  16     2028-11-09   691d  ok
 debian      13     2030-06-30     3y  ok
@@ -104,9 +104,9 @@ ffffffffff77fffff777777777777772222277222222222777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 PRODUCT     CYCLE  EOL          LEFT  STATE
+examplelts  1      -            over  EOL
 debian      10     2024-06-30  -902d  EOL
 debian      11     2026-08-31  -110d  EOL
-examplelts  1      -           today  EOL
 debian      12     2028-06-10   539d  supp. end
 postgresql  16     2028-11-09   691d  ok
 debian      13     2030-06-30     3y  ok
@@ -154,9 +154,9 @@ ffffffffff77fffff777777777777772222277222222222777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 PRODUCT     CYCLE  EOL          LEFT  STATE
+examplelts  1      -            over  EOL
 debian      10     2024-06-30  -902d  EOL
 debian      11     2026-08-31  -110d  EOL
-examplelts  1      -           today  EOL
 debian      12     2028-06-10   539d  supp. end
 postgresql  16     2028-11-09   691d  ok
 debian      13     2030-06-30     3y  ok
@@ -204,9 +204,9 @@ ffffffffff77fffff777777777777772222277222222222777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 PRODUCT     CYCLE  EOL          LEFT  STATE
+examplelts  1      -            over  EOL
 debian      10     2024-06-30  -902d  EOL
 debian      11     2026-08-31  -110d  EOL
-examplelts  1      -           today  EOL
 debian      12     2028-06-10   539d  supp. end
 postgresql  16     2028-11-09   691d  ok
 debian      13     2030-06-30     3y  ok

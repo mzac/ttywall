@@ -29,9 +29,9 @@ wall. The cache is lost on restart.
 | `warn_days` | integer | `90` | **Warn before EOL.** A cycle whose end of life is closer than this is a problem (days) |
 | `url` | string (uri) | `"https://endoflife.date"` | **Service URL.** Base URL; change it only for a mirror or a test server *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
-| `severity.eol` | `ok` / `info` / `warn` / `crit` | `"crit"` | **eol.** |
-| `severity.eol_soon` | `ok` / `info` / `warn` / `crit` | `"warn"` | **eol_soon.** |
-| `severity.support_ended` | `ok` / `info` / `warn` / `crit` | `"info"` | **support_ended.** |
+| `severity.eol` | `ok` / `info` / `warn` / `crit` | `"crit"` | **Past end of life.** |
+| `severity.eol_soon` | `ok` / `info` / `warn` / `crit` | `"warn"` | **End of life within warn_days.** |
+| `severity.support_ended` | `ok` / `info` / `warn` / `crit` | `"info"` | **Regular support ended (security fixes go on).** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
@@ -56,7 +56,7 @@ The problem clears when the data changes (an extended end of life) or you move t
 
 | Widget | Shows |
 |---|---|
-| `list` | Product, cycle, end-of-life date, days left (negative: past) and state, soonest first. Renders from 32x5; narrow widths drop the state and date columns. Option `max` limits the rows |
+| `list` | Product, cycle, end-of-life date, days left (negative: past; `over` when the service marks a cycle as ended without a date) and state, soonest first. Renders from 32x5; narrow widths drop the state and date columns. Option `max` limits the rows |
 | `problems` | The warn/crit rows only, worst first |
 
-Facts: `products`, `stale`, `next_eol_days` and `next_eol` (the soonest end of life), for value widgets and rules.
+Facts: `products`, `stale`, `next_eol_days` and `next_eol` (the soonest end of life; negative days when a cycle is already past it), for value widgets and rules.
