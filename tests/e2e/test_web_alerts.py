@@ -307,3 +307,83 @@ def test_alerts_locked(locked_srv):
             ctx.close()
         finally:
             br.close()
+
+
+def _refuse(pg, pattern, method, field, message):
+    """Answer the write route with a 422 that names ``field`` (the server's own refusals are tested in tests/web)."""
+    body = json.dumps({"error": {"code": "invalid", "message": message, "field": field}})
+    pg.route(pattern, lambda route: route.fulfill(status=422, content_type="application/json", body=body)
+             if route.request.method == method else route.continue_())
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_alerts_error_field_marks_inputs(srv, size):
+    """#411: a refusal naming a setting marks that input with its message next to it: the main form on another tab,
+    a per-source override dialog and the rule dialog."""
+    base, sfx = srv, ("phone" if size["width"] < 640 else "desktop")
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            # the shared Save bar: ack_ttl lives on another tab
+            pg.goto(base + "alerts")
+            _refuse(pg, "**/api/v1/settings/problems", "PUT", "ack_ttl", "ack_ttl: must be a duration")
+            pg.click("#alerts-save")
+            until(pg, "location.hash === '#ack-mute'")
+            until(pg, "document.activeElement.id === 'ack-ttl'")
+            assert pg.get_attribute("#ack-ttl", "aria-invalid") == "true"
+            assert "must be a duration" in pg.inner_text("#tab-ack-mute .field-msg")
+            shot(pg, f"alerts-field-ack-{sfx}")
+            pg.fill("#ack-ttl", "60")   # typing clears the mark and the text
+            assert pg.locator(".field-msg").count() == 0
+            assert pg.get_attribute("#ack-ttl", "aria-invalid") is None
+
+            # a per-source override: sources.<id>.flash.<sev>
+            pg.goto(base + "alerts#overrides")
+            pg.unroute_all()
+            _refuse(pg, "**/api/v1/settings/problems", "PUT", "sources.demo.flash.warn", "flash.warn: not a mode")
+            pg.click("#ov-source-add")
+            pg.wait_for_selector(".modal #ovs-source")
+            pg.select_option("#ovs-warn", "until_ack")
+            pg.click("#ovs-save")
+            pg.wait_for_selector(".modal #ovs-warn[aria-invalid=true]")
+            assert "not a mode" in pg.inner_text(".modal .field-msg")
+            until(pg, "document.activeElement.id === 'ovs-warn'")
+            shot(pg, f"alerts-field-override-{sfx}")
+            assert no_overflow(pg)
+            # the minutes of "then solid after" and the never-flash checkbox (its text goes after the whole label)
+            pg.unroute_all()
+            _refuse(pg, "**/api/v1/settings/problems", "PUT", "sources.demo.flash.warn.calm_after", "calm_after: too short")
+            pg.select_option("#ovs-warn", "calm_after")
+            pg.click("#ovs-save")
+            pg.wait_for_selector(".modal #ovs-warn-min[aria-invalid=true]")
+            assert pg.locator(".modal .field-msg").count() == 1 and pg.get_attribute("#ovs-warn", "aria-invalid") is None
+            assert pg.evaluate("document.querySelector('#ovs-warn-wrap + .field-msg') !== null")
+            pg.unroute_all()
+            _refuse(pg, "**/api/v1/settings/problems", "PUT", "sources.demo.never_flash", "never_flash: true or false")
+            pg.select_option("#ovs-warn", "")
+            pg.check("#ovs-never")
+            pg.click("#ovs-save")
+            pg.wait_for_selector(".modal #ovs-never[aria-invalid=true]")
+            assert pg.evaluate("document.querySelector('label.inline + .field-msg') !== null")
+            assert "true or false" in pg.inner_text(".modal .field-msg")
+            shot(pg, f"alerts-field-never-{sfx}")
+            assert no_overflow(pg)
+
+            # the rule dialog: 0.cap -> rule-cap (a fresh load drops the edited override dialog)
+            pg.goto(base + "alerts#rules")
+            pg.reload()
+            pg.unroute_all()
+            _refuse(pg, "**/api/v1/settings/rules", "PUT", "0.cap", "rule 0: cap: bad severity")
+            pg.click("#rule-add")
+            pg.wait_for_selector(".modal #rule-source")
+            pg.fill("#rule-key", "pod/ci/*")
+            pg.select_option("#rule-cap", "warn")
+            pg.click("#rule-save")
+            pg.wait_for_selector(".modal #rule-cap[aria-invalid=true]")
+            assert "bad severity" in pg.inner_text(".modal .field-msg")
+            until(pg, "document.activeElement.id === 'rule-cap'")
+            shot(pg, f"alerts-field-rule-{sfx}")
+            assert no_overflow(pg)
+        finally:
+            br.close()

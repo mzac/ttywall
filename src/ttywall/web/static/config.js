@@ -33,8 +33,20 @@
   }
   // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
   // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
-  function markEl(f) {
+  // where a refusal's text goes: after the input, or after its label when the label goes on past the input (a checkbox's
+  // words, a unit), so the text does not split the label
+  function msgAnchor(f) {
+    var l = f.parentElement;
+    if (!l || l.tagName !== 'LABEL') return f;
+    for (var n = f.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1 || /\S/.test(n.textContent)) return l;
+    return f;
+  }
+  function markEl(f, msg) {
     if (!f) return;
+    if (msg) {   // the refusal's text next to the input as well (a long dialog scrolls the top line out of sight)
+      var m = document.createElement('span'); m.className = 'field-msg'; m.setAttribute('data-field-msg', ''); m.textContent = visible(msg);
+      f._fieldMsg = m; msgAnchor(f).insertAdjacentElement('afterend', m);
+    }
     for (var d = f.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;   // an option in a folded group
     f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
     f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
@@ -46,9 +58,9 @@
     var key = n.split('.')[0].replace(/[^A-Za-z0-9_-]/g, '');
     if (!key) return;
     ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('[id="' + p + key + '"]'); return f; });
-    markEl(f);
+    markEl(f, e.message);
   }
-  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); } }
+  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); if (x._fieldMsg) { x._fieldMsg.remove(); x._fieldMsg = null; } } }
   // only the marks set from error.field: a form's own checks keep theirs
   function unmarkFields() { [].forEach.call(document.querySelectorAll('[data-field-err]'), unmark); }
   function err(e) { var el = $('form-error'); unmarkFields(); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); markField(e); }
@@ -597,6 +609,7 @@
         api('POST', 'plugins/' + encodeURIComponent(id) + '/test', { type: current.type, config: g.config, secrets: g.secrets }).then(function (d) {
           var msg = (d.ok ? 'OK: ' : 'Failed: ') + d.message;
           note('test-result', msg); note('src-test-result', msg);
+          if (!d.ok && d.field) { unmarkFields(); markField({ field: d.field, message: d.message }); }   // a refusal about one option
         }, function (e) { note('src-test-result', ''); err(e); });
       }
     });
@@ -825,6 +838,14 @@
       var n = Object.keys(doc.sources || {}).length + Object.keys(doc.displays || {}).length;
       $('ov-count').textContent = n; $('ov-count').hidden = !n; tabInView();
     }
+    // the server names an override's setting as sources.<id>.flash.<sev> (ids may hold dots): the id of its input in the dialog
+    function overrideId(field) {
+      var m = /^(sources|displays)\.(.+?)\.(flash\.(\w+)(\.calm_after)?|screen_signal|never_flash)(?:\..*)?$/.exec(String(field || ''));
+      if (!m) return field;
+      var src = m[1] === 'sources';
+      var id = m[4] ? 'ovs-' + m[4] + (m[5] ? '-min' : '') : m[3] === 'screen_signal' ? 'ovd-signal' : src ? 'ovs-never' : 'ovd-never';
+      return $(id) ? id : field;
+    }
     function storeOverride(kind, id, o, msg) {
       var out = JSON.parse(JSON.stringify(doc));
       out[kind] = out[kind] || {};
@@ -835,7 +856,7 @@
         doc = out; renderOverrides();
         ['ov-source-box', 'ov-display-box'].forEach(function (b) { if (M.isOpen() && $(b) && !$(b).hidden) M.close($(b), true); });
         note('save-result', msg);
-      }, err);
+      }, function (e) { e.field = overrideId(e.field); err(e); });
     }
     function fillIds(sel, list, map, cur) {
       sel.textContent = '';

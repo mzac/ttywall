@@ -517,6 +517,7 @@ input.cam-crop { width:4.5rem; min-width:0; }
 @media (max-width: 600px) { .tl-axis { margin-left:0; } .tl-lane { flex-wrap:wrap; gap:0; } .tl-name { flex-basis:100%; } .tl-track { flex-basis:100%; } .tl-win { font-size:0; } }
 
 /* a refused value names its input (error.field, #329) */
+form .field-msg { display:block; color:var(--red); font-size:.85em; margin-top:.15rem; }
 form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 
 /* sources: a card per source on phones (#198) */

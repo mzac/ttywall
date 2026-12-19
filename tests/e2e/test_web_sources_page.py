@@ -319,3 +319,36 @@ def test_sources_cards_on_phone(base, size, request):
             shot(pg, f"sources-cards-{tag}")
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_source_test_marks_refused_option(base, size, request):
+    """#411: a Test refusal about one option (``field``) marks that input with the message next to it; typing clears it.
+    The route is mocked: the server's own answer is tested in tests/web/test_m10.py."""
+    import json
+
+    from tests.e2e.test_web_m10 import add_source
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "sources")
+            add_source(pg, "homeassistant")
+            pg.wait_for_selector("#f-url")
+            pg.route("**/api/v1/plugins/*/test", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": False, "field": "url", "message": "url: must start with http:// or https://"})))
+            pg.fill("#f-url", "ftp://192.0.2.10")
+            pg.click("#src-test")
+            pg.wait_for_selector("#f-url[aria-invalid=true]")
+            assert "must start with" in pg.inner_text("#source-form .field-msg")
+            assert "Failed" in pg.inner_text("#src-test-result")
+            shot(pg, f"sources-test-field-{tag}")
+            pg.fill("#f-url", "http://192.0.2.10")
+            assert pg.locator("#source-form .field-msg").count() == 0
+            assert pg.get_attribute("#f-url", "aria-invalid") is None
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
