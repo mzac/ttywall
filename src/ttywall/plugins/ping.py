@@ -19,8 +19,8 @@ from typing import Any, Mapping
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._icmp import IcmpUnavailable, SockFactory, icmp_probes, open_icmp_socket, resolve
-from ttywall.plugins._common import (V_SPARK, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
-                                     Tile, draw_table, draw_tiles, notice, parse_options, plan_columns, spark)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, Cell,
+                                     ProblemsWidget, Tile, draw_table, draw_tiles, notice, parse_options, plan_columns, spark)
 
 log = logging.getLogger(__name__)
 

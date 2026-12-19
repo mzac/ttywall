@@ -157,3 +157,15 @@ def test_plugin_bar_and_spark_use_theme_role_slots():
     import inspect
     assert inspect.signature(bar).parameters["fg"].default == V_BAR
     assert inspect.signature(spark).parameters["fg"].default == V_SPARK
+
+
+def test_plugin_bar_maps_the_fine_colour_to_the_bar_roles_and_keeps_state_colours():
+    from ttywall.plugins._common import C_GREEN, C_RED, bar
+    from ttywall.render.cells import Canvas
+    from ttywall.render.term import V_BAR, V_BAR_EMPTY
+    g = Grid(10, 2)
+    c = Canvas(g, 0, 0, 10, 2, LINUX.glyphs)
+    bar(c, 0, 0, 10, 0.5, C_GREEN)
+    bar(c, 0, 1, 10, 0.5, C_RED)
+    assert [g.fg[i] for i in range(10)] == [V_BAR] * 5 + [V_BAR_EMPTY] * 5
+    assert [g.fg[10 + i] for i in range(10)] == [C_RED] * 5 + [V_BAR_EMPTY] * 5

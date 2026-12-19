@@ -19,8 +19,8 @@ from typing import Any, AsyncIterator, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (V_SPARK, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table,
-                                     notice, parse_options, plan_columns, spark)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, Cell,
+                                     draw_table, notice, parse_options, plan_columns, spark)
 from ttywall.plugins._sntp import KISS_BACKOFF, KISS_STOP, KissOfDeath, SntpError, query as sntp_query
 
 log = logging.getLogger(__name__)

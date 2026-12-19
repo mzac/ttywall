@@ -12,8 +12,8 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (V_SPARK, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, ProblemsWidget, Tile,
-                                     draw_tiles, fmt_age, notice, spark)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, ProblemsWidget,
+                                     Tile, draw_tiles, fmt_age, notice, spark)
 
 SEVERITY_DEFAULTS = {"slow": "warn", "failed": "info"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
