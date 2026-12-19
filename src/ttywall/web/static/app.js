@@ -212,7 +212,7 @@
   // attributes (and data-id); names sort naturally and without case (node2 before node10); a "Sort by" select shows on phones.
   // The view is kept in localStorage and in the URL hash (a page whose hash already names a tab keeps that name first:
   // #pages&sort=title&dir=descending). TTYSort.attach(opts) returns { apply, view }; call apply() after the rows were rebuilt.
-  //   table, key (storage name), sort (default column, default 'id'), tab (hash prefix), num {col:1}, cmp {col:fn(x,y)},
+  //   table, key (storage name), sort (default column, default 'id'), dir ('descending' for newest first; default ascending), tab (hash prefix), num {col:1}, cmp {col:fn(x,y)},
   //   params {name:{def, values}} (extra remembered choices), visible(tr, view, q), select (an existing select) | filter (true: add a
   //   filter field), input (an existing filter field), onApply(rows, shown, q, view).
   function hashParts() {
@@ -222,7 +222,7 @@
   function attachSort(o) {
     var tbl = o.table; if (!tbl) return null;
     var KEY = 'ttywall.' + o.key + '.view', DEF = o.sort || 'id', tab = o.tab || '', NUM = o.num || {}, CMP = o.cmp || {}, P = o.params || {};
-    var view = { sort: DEF, dir: 'ascending', filter: '' };
+    var DIR = o.dir === 'descending' ? 'descending' : 'ascending', view = { sort: DEF, dir: DIR, filter: '' };
     Object.keys(P).forEach(function (k) { view[k] = P[k].def; });
     var ths = Array.prototype.slice.call(tbl.querySelectorAll('th[data-sort]'));
     ths.forEach(function (t) {
@@ -244,7 +244,7 @@
       if (!active()) return false;
       var hp = hashParts().params, any = hp.has('sort') || hp.has('q') || Object.keys(P).some(function (k) { return hp.has(k); });
       if (!any) return false;
-      var sv = { sort: hp.get('sort') || DEF, dir: hp.get('dir') || 'ascending', filter: hp.get('q') || '' };
+      var sv = { sort: hp.get('sort') || DEF, dir: hp.get('dir') || DIR, filter: hp.get('q') || '' };
       Object.keys(P).forEach(function (k) { sv[k] = hp.get(k) || P[k].def; });
       take(sv); return true;
     }
@@ -301,7 +301,7 @@
       try { localStorage.setItem(KEY, JSON.stringify(view)); } catch (e) { /* private mode */ }
       if (active()) {
         var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter);
-        var plain = view.sort === DEF && view.dir === 'ascending' && !view.filter;
+        var plain = view.sort === DEF && view.dir === DIR && !view.filter;
         Object.keys(P).forEach(function (kk) { if (view[kk] !== P[kk].def) { h.set(kk, view[kk]); plain = false; } });
         history.replaceState(null, '', location.pathname + location.search + (plain ? (tab ? '#' + tab : '') : '#' + (tab ? tab + '&' : '') + h.toString()));
       }
@@ -318,7 +318,25 @@
     apply();
     return { apply: apply, view: view };
   }
-  window.TTYSort = { attach: attachSort };
+  // a filter that looks at the row's text, not at its buttons, menus, selects or install commands (else "delete" matches every row)
+  function rowText(tr, view, q) {
+    if (!q) return true;
+    var c = tr.cloneNode(true);
+    Array.prototype.forEach.call(c.querySelectorAll('button, select, details.menu, details.upgrade, pre, .acts-cell, .row-acts'), function (e) { e.remove(); });
+    return c.textContent.toLowerCase().indexOf(q) >= 0;
+  }
+  window.TTYSort = { attach: attachSort, rowText: rowText };
+  // issue #199: the server-rendered tables sort and filter in the browser
+  (function () {
+    var pg = document.body.dataset.page;
+    if (pg === 'displays' && document.getElementById('displays')) {
+      window.TTYSort.attach({ table: document.getElementById('displays'), key: 'displays', sort: 'name', tab: 'displays', filter: true, num: { health: 1 }, visible: rowText });
+    } else if (pg === 'history') {
+      // newest first, as the server sends them; the audit log keeps its own view (its link: history#audit&sort=who)
+      window.TTYSort.attach({ table: document.getElementById('revisions'), key: 'revisions', sort: 'id', dir: 'descending', num: { id: 1, when: 1 }, filter: true, visible: rowText });
+      window.TTYSort.attach({ table: document.getElementById('audit'), key: 'audit', sort: 'when', dir: 'descending', tab: 'audit', num: { when: 1, id: 1 }, filter: true, visible: rowText });
+    }
+  })();
 
   var page = document.body.dataset.page;
   if ((page === 'status' || page === 'problems') && window.EventSource) {

@@ -331,6 +331,7 @@ td.acts-cell { white-space:nowrap; }
   table.cards thead { display:none; }
   table.cards tr { display:block; border:1px solid var(--line); background:var(--panel); margin:0 0 .7rem; padding:.3rem .2rem; }
   table.cards tr.none { border:0; background:none; }
+  table.cards tr[hidden], table.cards tr[hidden][data-id] { display:none; }   /* rows a filter hides stay hidden as cards */
   table.cards td { display:block; border:0; padding:.3rem .6rem; }
   table.cards td::before { content:attr(data-label); display:block; color:var(--dim); font-size:.78rem; text-transform:uppercase; }
   table.cards td.who-cell { font-size:1.05rem; }

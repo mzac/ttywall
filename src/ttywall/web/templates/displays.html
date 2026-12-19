@@ -15,8 +15,8 @@
 </nav>
 
 <section id="tab-displays" data-tabpanel="displays" role="tabpanel" aria-labelledby="tabl-displays">
-<table id="displays" class="cards"><thead><tr><th>Display</th><th>State</th><th>Showing</th><th>Health</th><th><span class="sr">Actions</span></th></tr></thead>
-<tbody>{% for d in displays %}{% set h = d.health or {} %}<tr data-id="{{ d.id|ident }}">
+<table id="displays" class="cards"><thead><tr><th data-sort="name">Display</th><th data-sort="state">State</th><th data-sort="showing">Showing</th><th data-sort="health">Health</th><th><span class="sr">Actions</span></th></tr></thead>
+<tbody>{% for d in displays %}{% set h = d.health or {} %}<tr data-id="{{ d.id|ident }}" data-name="{{ d.name }}" data-state="{{ 'disabled' if not d.enabled else ('connected' if d.connected else 'offline') }}" data-showing="{{ ((d.effective.dashboard if d.effective and d.effective.dashboard else d.page) or '') }}" data-health="{{ h.cpu_pct if h.cpu_pct is defined else '' }}">
 <td data-label="Display" class="who-cell"><strong class="dname">{{ d.name }}</strong>{% if not d.paired %} <span class="dim">(configuration only)</span>{% endif %}
 <span class="sub nw">{{ d.client or "no client yet" }}</span>
 {% if d.last_address %}<span class="sub addr">{{ d.last_address }}</span>{% endif %}
