@@ -360,3 +360,18 @@ def test_gateway_neighbour_fallback_and_link_detail(tt, tmp_path, monkeypatch):
     assert tt.link_state(str(net), noroute) == "wlan0 up, wifi"
     (net / "wlan0" / "operstate").write_text("down\n")
     assert tt.link_state(str(net), noroute) == "no link"
+
+
+def test_ioctl_blank_pokes_before_blanking(monkeypatch):
+    """#380: after a restart the kernel may think the console is still blanked while the output is lit;
+    unblanking first makes 'blank now' power the monitor down again."""
+    tt = sys.modules["ttywall_tty"]
+    calls = []
+    monkeypatch.setattr(tt.fcntl, "ioctl", lambda fd, req, arg: calls.append(bytes(arg)))
+    t = tt.Tty.__new__(tt.Tty)
+    t.fd, t.owned, t.blank_method = 99, True, "ioctl"
+    assert t.set_screen(False) == "ioctl"
+    assert calls == [bytes([10, 3]), bytes([4]), bytes([14])]
+    calls.clear()
+    assert t.set_screen(True) == "ioctl"
+    assert calls == [bytes([4])]
