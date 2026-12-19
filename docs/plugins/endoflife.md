@@ -50,7 +50,9 @@ published, and picks the release cycle it belongs to: the longest cycle that is 
 (`v1.33.2+k3s1` is cycle `1.33`, `2025.1.2` is `2025.1`). It is read-only: only the fact's value is read, from
 ttywall's own state, nothing is asked of that source. Examples (source ids and fact keys as shown on the Sources
 page and in the source's docs page, for example `version` (the API server) or `node/<name>/version` of `kubernetes`, or
-`node/<name>/version` of `talos`):
+`node/<name>/version` of `talos`). In the web interface, "Add a fact reference..." under the products list opens a list of the
+facts your sources publish now (with their current value); pick one, name the product, and the line is added
+(`GET /api/v1/facts`; a source that has not collected yet lists nothing):
 
 ```yaml
 products:

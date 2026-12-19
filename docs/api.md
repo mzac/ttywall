@@ -88,6 +88,12 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/events` | read | Server-sent events stream of state documents |
 
+## facts
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/facts` | read | Facts the sources publish now (keys, short values), for the fact picker |
+
 ## flashing
 
 | Method | Path | Role | Summary |
