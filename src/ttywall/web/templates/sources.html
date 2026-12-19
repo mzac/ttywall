@@ -11,13 +11,15 @@
 </section>
 <section>
 <h2>Configured sources</h2>
-<p class="actions"><label>Filter <input id="src-filter" type="search" placeholder="name, type, state or error" autocomplete="off" aria-controls="sources-admin" aria-describedby="src-count"></label>
+<p class="actions"><label>Filter <input id="src-filter" type="search" placeholder="name, type, category, state or error" autocomplete="off" aria-controls="sources-admin" aria-describedby="src-count"></label>
 <span id="src-count" class="note" role="status"></span></p>
+{% set tcat = {} %}{% for t in types %}{% set _ = tcat.update({t.type: t}) %}{% endfor %}
+<p class="actions chips" id="src-cats" role="group" aria-label="Show sources of a category" hidden></p>
 <p class="actions chips" id="src-chips" role="group" aria-label="Show sources">{% for k, l in [("all","All"),("problems","Problems"),("disabled","Disabled"),("file","File-managed")] %}<button type="button" class="chip" data-chip="{{ k }}" aria-pressed="false">{{ l }} <span class="chipn" data-chipn="{{ k }}"></span></button> {% endfor %}
-<label id="src-sortsel-l" class="sortsel">Sort by <select id="src-sortsel">{% for key, label in [("id","Source"),("type","Type"),("state","State"),("age","Age"),("items","Items"),("origin","Origin"),("error","Last error")] %}<option value="{{ key }}:ascending">{{ label }} (up)</option><option value="{{ key }}:descending">{{ label }} (down)</option>{% endfor %}</select></label></p>
-<table id="sources-admin"><thead><tr>{% for key, label in [("id","Source"),("type","Type"),("state","State"),("age","Age"),("items","Items")] %}<th data-sort="{{ key }}" aria-sort="none"><button type="button" class="sortbtn">{{ label }}</button></th>{% endfor %}<th>Secrets</th><th data-sort="origin" aria-sort="none"><button type="button" class="sortbtn">Origin</button></th><th data-sort="error" aria-sort="none"><button type="button" class="sortbtn">Last error</button></th><th></th></tr></thead>
-<tbody id="sources-body">{% for d in sources|sort(attribute="id", case_sensitive=false) %}<tr data-id="{{ d.id|ident }}" data-type="{{ d.type }}" data-state="{{ 'disabled' if not d.enabled else (d.state or 'not running') }}" data-age="{{ d.age if d.age is not none else -1 }}" data-items="{{ d['items'] if d['items'] is not none else -1 }}" data-origin="{{ d.origin }}" data-error="{{ d.last_error or '' }}" data-locked="{{ 'yes' if d.locked else 'no' }}"{% if not d.enabled %} class="row-off" title="disabled: not collecting"{% endif %}>
-<td>{{ d.id }}</td><td>{{ d.type }}</td>
+<label id="src-sortsel-l" class="sortsel">Sort by <select id="src-sortsel">{% for key, label in [("id","Source"),("type","Type"),("category","Category"),("state","State"),("age","Age"),("items","Items"),("origin","Origin"),("error","Last error")] %}<option value="{{ key }}:ascending">{{ label }} (up)</option><option value="{{ key }}:descending">{{ label }} (down)</option>{% endfor %}</select></label></p>
+<table id="sources-admin"><thead><tr>{% for key, label in [("id","Source"),("type","Type"),("category","Category"),("state","State"),("age","Age"),("items","Items")] %}<th data-sort="{{ key }}" aria-sort="none"><button type="button" class="sortbtn">{{ label }}</button></th>{% endfor %}<th>Secrets</th><th data-sort="origin" aria-sort="none"><button type="button" class="sortbtn">Origin</button></th><th data-sort="error" aria-sort="none"><button type="button" class="sortbtn">Last error</button></th><th></th></tr></thead>
+<tbody id="sources-body">{% for d in sources|sort(attribute="id", case_sensitive=false) %}<tr data-id="{{ d.id|ident }}" data-type="{{ d.type }}" data-cat="{{ tcat[d.type].category if d.type in tcat and tcat[d.type].category else 'generic' }}" data-category="{{ tcat[d.type].category_label if d.type in tcat and tcat[d.type].category_label else 'Generic' }}" data-state="{{ 'disabled' if not d.enabled else (d.state or 'not running') }}" data-age="{{ d.age if d.age is not none else -1 }}" data-items="{{ d['items'] if d['items'] is not none else -1 }}" data-origin="{{ d.origin }}" data-error="{{ d.last_error or '' }}" data-locked="{{ 'yes' if d.locked else 'no' }}"{% if not d.enabled %} class="row-off" title="disabled: not collecting"{% endif %}>
+<td>{{ d.id }}</td><td>{{ d.type }}</td><td>{{ tcat[d.type].category_label if d.type in tcat and tcat[d.type].category_label else "Generic" }}</td>
 <td class="{{ 'st-disabled' if not d.enabled else 'st-' ~ (d.state or 'none') }}">{% if not d.enabled %}disabled{% else %}{{ d.state or "not running" }}{% endif %}</td>
 <td>{{ d.age|age }}</td><td>{{ d["items"] if d["items"] is not none else "-" }}</td>
 <td>{% for s in d.secrets %}{{ s.name }}{% if s.needs_reentry %} (needs re-entry){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.secrets_missing %}<span class="warn-text">{% if d.secrets %}; {% endif %}to enter: {{ d.secrets_missing|join(", ") }}</span>{% elif not d.secrets %}-{% endif %}</td>
@@ -28,7 +30,7 @@
 <button type="button" class="src" data-act="test">Test</button>
 <button type="button" class="src" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
 <button type="button" class="src" data-act="delete">Delete</button>{% endif %}</td></tr>
-{% else %}<tr><td colspan="9" class="empty">no sources yet: add one above</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="10" class="empty">no sources yet: add one above</td></tr>{% endfor %}</tbody></table>
 <p id="src-none" class="empty" hidden>no sources match <button type="button" id="src-clear">Clear</button></p>
 <p id="test-result" class="note" role="status"></p>
 </section>
