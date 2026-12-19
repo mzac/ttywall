@@ -305,6 +305,18 @@ class ViewerRegistry:
         self._wake.set()
         return True
 
+    def forget_metrics(self, display_id: str) -> None:
+        """A display was deleted: drop every metric series labelled with it. A viewer still attached is detached
+        first: its session ends later (the close is asynchronous), and detaching then would set the
+        connected/graphics gauges of the deleted display to 0 again."""
+        v = self._viewers.get(display_id)
+        if v is not None:
+            self.remove(v)
+        for mm in (self._m_conn, self._m_outdated, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
+                   self._m_gfx_render, self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen,
+                   self.keyboard._m_keys):
+            mm.remove_matching(display=display_id)
+
     def remove(self, v: Viewer) -> None:
         if v.gfx_pump is not None:
             self._gfx_export(v)
