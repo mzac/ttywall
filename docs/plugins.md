@@ -516,6 +516,8 @@ Pages and displays with half blocks draw two modules per row; the stock console 
 so the code is twice as wide. The code is as small as its data allows (up to 2953 bytes, QR version 40) and drawn at
 `scale`: a box too small says `qr: needs WxH` (a box filling a 240x67 screen holds up to about version 27 with half blocks).
 
+The `scale` is a field of the page editor ("QR code", Scale: default, auto, 1-8).
+
 The Wi-Fi password is entered in the page editor (select the `qr` box, "Wi-Fi password", Store password; the page must have
 been saved once). It is stored encrypted with the page, never shown, exported or put in history (backups carry it encrypted only);
 removing the box or deleting the page removes it, renaming the page keeps it. A YAML export carries only the name:

@@ -1599,6 +1599,8 @@
     var pageStored = false;
     function syncQr() {
       var b = psel >= 0 ? pbox[psel] : null, o = b && b.widget === 'qr' ? optObject(b) : null;
+      $('pe-qrscale').hidden = !b || b.widget !== 'qr';
+      if (b && b.widget === 'qr') { $('pe-qr-scale').value = o && o.scale != null && o.scale !== '' ? String(o.scale) : ''; $('pe-qr-scale').disabled = o === null || pageLocked; }
       var ok = !!o && (!o.type || o.type === 'wifi') && o.security !== 'nopass';
       $('pe-qr').hidden = !ok; if (!ok) return;
       var has = !!o.password_secret, ext = !!(o.password_file || o.password_env);
@@ -1613,6 +1615,10 @@
       var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
       syncQr(); schedulePreview();
     }
+    $('pe-qr-scale').addEventListener('change', function () {
+      var v = $('pe-qr-scale').value; pushUndo();
+      qrOptions(function (oo) { if (v === '') delete oo.scale; else oo.scale = v === 'auto' ? 'auto' : parseInt(v, 10); });
+    });
     $('pe-qr-set').addEventListener('click', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]), v = $('pe-qr-pw').value;
       if (o === null || !v) { say('type the password first'); return; }
