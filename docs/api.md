@@ -23,7 +23,17 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /auth/login` body: `username` (string), `password` (string)
 
+`POST /auth/login` returns 200: `user`, `csrf_token`, `must_change`
+
+`POST /auth/logout` returns 200: `ok`
+
+`GET /auth/me` returns 200: `user`, `must_change`, `csrf_token`, `setup_pending`, `config_readonly`
+
+`GET /auth/methods` returns 200: `local`, `setup_pending`, `host_not_allowed`, `default_admin`
+
 `POST /auth/password` body: `current_password` (string), `new_password` (string)
+
+`POST /auth/password` returns 200: `ok`, `csrf_token`
 
 ## cameras
 
@@ -99,7 +109,15 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/messages` | control | Clear all messages |
 | DELETE | `/messages/{id}` | control | Delete one message |
 
+`GET /messages` returns 200: `messages`, `limits`, `now`
+
 `POST /messages` body: `text` (string), `title` (string), `severity` (info|warn|crit), `ttl` (seconds), `until` (timestamp), `target` (all | {display} | {dashboard}), `flash` (boolean)
+
+`POST /messages` returns 201: `id`, `text`, `title`, `severity`, `created`, `expires`, `flash`, `target`, `by`, `origin`
+
+`DELETE /messages` returns 200: `ok`, `deleted`
+
+`DELETE /messages/{id}` returns 200: `ok`
 
 ## mute
 
@@ -110,11 +128,17 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /mute` body: `minutes` (integer)
 
+`POST /mute` returns 200: `muted_until`
+
+`DELETE /mute` returns 200: `muted_until`
+
 ## openapi.json
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/openapi.json` | read | This description |
+
+`GET /openapi.json` returns 200: an object
 
 ## pages
 
@@ -179,7 +203,11 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/problems` | read | Current problems |
 | POST | `/problems/ack` | control | Acknowledge problems by key |
 
+`GET /problems` returns 200: `problems`, `counts`, `muted_until`, `flashing_enabled`, `now`
+
 `POST /problems/ack` body: `keys` (array of problem keys)
+
+`POST /problems/ack` returns 200: `acked`, `unknown`
 
 ## schedules
 
@@ -197,6 +225,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/sessions` | admin | Active sessions |
 | DELETE | `/sessions/{id}` | admin | End one session |
 
+`GET /sessions` returns 200: `sessions`
+
+`DELETE /sessions/{id}` returns 200: `ok`
+
 ## settings
 
 | Method | Path | Role | Summary |
@@ -213,6 +245,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/state` | read | Whole state document: sources, problems, displays, mute |
+
+`GET /state` returns 200: `version`, `now`, `starting_sources`, `counts`, `muted_until`, `flashing_enabled`, `sources`, `problems`, `displays`
 
 ## system
 
@@ -262,7 +296,13 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/tokens` | admin | Create an API token; the value is shown once |
 | DELETE | `/tokens/{id}` | admin | Revoke an API token |
 
+`GET /tokens` returns 200: `tokens`
+
 `POST /tokens` body: `name` (string), `scope` (read|control|admin), `expires_days` (integer)
+
+`POST /tokens` returns 201: `id`, `name`, `scope`, `token`, `prefix`
+
+`DELETE /tokens/{id}` returns 200: `ok`
 
 ## users
 
@@ -275,7 +315,17 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/users/{id}/password` | admin | Reset a user's password |
 | DELETE | `/users/{id}/sessions` | admin | End all sessions of a user |
 
+`GET /users` returns 200: `users`
+
 `POST /users` body: `name` (string), `password` (string), `role` (admin|viewer)
+
+`PATCH /users/{id}` returns 200: `ok`, `id`, `name`, `role`, `disabled`
+
+`DELETE /users/{id}` returns 200: `ok`
+
+`PUT /users/{id}/password` returns 200: `ok`, `must_change`
+
+`DELETE /users/{id}/sessions` returns 200: `ok`, `revoked`
 
 ## view
 
@@ -291,6 +341,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/viewer-keys` | admin | Add an SSH viewer key |
 | PATCH | `/viewer-keys/{id}` | admin | Set the keyboard mode of a viewer key |
 | DELETE | `/viewer-keys/{id}` | admin | Remove an SSH viewer key |
+
+`GET /viewer-keys` returns 200: `viewer_keys`, `ssh_enabled`
+
+`POST /viewer-keys` returns 201: `id`, `name`, `fingerprint`, `keyboard`
+
+`PATCH /viewer-keys/{id}` returns 200: `ok`, `keyboard`
+
+`DELETE /viewer-keys/{id}` returns 200: `ok`
 
 ## widgets
 
