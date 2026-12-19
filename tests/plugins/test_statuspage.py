@@ -347,3 +347,19 @@ async def test_feed_refuses_entities_and_garbage(feed):
         feed.raw = bad
         with pytest.raises(ValueError):
             await poll(StatuspagePlugin(), feed, pages=[f"F | {feed.url}/history.rss"])
+
+
+def test_feed_refuses_dtd_in_any_encoding_and_names_html():
+    evil = '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE rss [<!ENTITY x "y">]><rss version="2.0"/>'
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        parse_feed(evil.encode("utf-16"))
+    with pytest.raises(ValueError, match="HTML"):
+        parse_feed(b"<!DOCTYPE html><html><body>status</body></html>")
+
+
+def test_feed_text_decides_before_title():
+    assert feed_resolved("<strong>Resolved</strong> - fixed", "Monitoring service slow")
+    assert not feed_resolved("<strong>Investigating</strong>", "[Resolved] earlier report")
+    assert feed_resolved("no status word here", "[Resolved] API errors")
+    doc = _rss([("m", "Monitoring stack slow", _rfc(1), "<strong>Resolved</strong> - fine again")]).encode()
+    assert parse_feed(doc)["_feed"][0]["title"] == "Monitoring stack slow"

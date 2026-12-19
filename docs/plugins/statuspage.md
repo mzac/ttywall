@@ -61,7 +61,8 @@ An address ending in `.rss`, `.atom` or `.xml` (for example `https://status.exam
 feed, for pages that offer no Atlassian JSON. Every entry younger than `feed_days` (default 3) whose newest update is
 not resolved (the first status word in the text decides: Resolved/Completed against Investigating/Identified/
 Monitoring/Update; no word counts as unresolved) becomes a warn item; the page is `degraded` while one exists.
-Feeds carry no components, so the `components` filter matches the entry title. A feed with a DOCTYPE or entity
+The title decides only when the text has no status word; an entry without a date counts as recent. Feeds carry no
+components, so the `components` filter matches the entry title. A feed with a DOCTYPE or entity
 declaration is refused. instatus, Better Stack and status.io JSON are not read yet.
 
 ## Widgets
