@@ -1211,6 +1211,8 @@ Per display device ("ttywall desk-1"):
 | Size | `sensor` (diagnostic) | "240x67". |
 | Temperature | `sensor` (diagnostic) | From the client's status frames, when the device reports one. |
 | Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |
+| Clock / Gateway / DNS check | `binary_sensor` x3 (diagnostic), device class `problem`, unique ids `net_clock`, `net_gateway`, `net_dns` | The client's network checks (#310, #364): on = the check failed; unknown while the display is offline or did not report it. |
+| Network link | `sensor` (diagnostic), unique id `net_link` | The link text the client reports ("eth0 1000Mb/s"); unknown while offline. |
 | Keyboard active | `binary_sensor`, device class `occupancy` | Built (M14, 17.8): on from a key press on the display's keyboard until it has been idle. A presence hint for automations (D13); the keyboard mode itself has no entity. |
 
 Commands from MQTT, from the web interface and from schedules go through one controller and follow one

@@ -125,7 +125,8 @@ def test_display_state(world):
     assert m["ttywall/display/desk-1/availability"] == ("online", True)
     d = json.loads(m["ttywall/display/desk-1/state"][0])
     assert d == {"connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
-                 "keyboard_active": "OFF", "update_available": "OFF"}
+                 "keyboard_active": "OFF", "update_available": "OFF",
+                 "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None}
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
     assert m["ttywall/display/desk-1/rotate/state"] == ("ON", True)
@@ -449,3 +450,16 @@ def test_mqtt_state_text():
         "connected to mqtt.example.net"
     assert mqtt_state_text({"configured": True, "connected": False, "host": "mqtt.example.net",
                             "last_error": "refused"}) == "not connected to mqtt.example.net (last error: refused)"
+
+
+def test_net_checks_state_and_discovery(world):
+    cfg, store, reg = world
+    reg.add("desk-1", status={"net": {"clock": True, "gateway": False, "dns": True, "link": "eth0 1000Mb/s"}})
+    d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
+    assert (d["net_clock"], d["net_gateway"], d["net_dns"], d["net_link"]) == ("OFF", "ON", "OFF", "eth0 1000Mb/s")
+    # offline: unknown, not the last values
+    d = json.loads(_by_topic(state_messages(cfg, store, None, 15))["ttywall/display/desk-1/state"][0])
+    assert d["net_clock"] is None and d["net_link"] is None
+    from ttywall.control.mqtt import _net_checks
+    assert _net_checks({"net": {"clock": "yes"}})["net_clock"] is None
+    assert _net_checks({})["net_link"] is None

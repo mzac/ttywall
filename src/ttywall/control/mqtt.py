@@ -348,6 +348,12 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("binary_sensor", dev, dev_block, "update_available", "Update available", both, state_topic=n.d_state(d),
             value_template="{{ value_json.update_available }}", payload_on="ON", payload_off="OFF",
             device_class="update", entity_category="diagnostic")
+        for key, label in (("clock", "Clock check"), ("gateway", "Gateway check"), ("dns", "DNS check")):
+            add("binary_sensor", dev, dev_block, f"net_{key}", label, both, state_topic=n.d_state(d),
+                value_template="{{ value_json.net_%s }}" % key, payload_on="ON", payload_off="OFF",
+                device_class="problem", entity_category="diagnostic")
+        add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
@@ -410,6 +416,21 @@ def _temperature(status: Mapping[str, Any]) -> float | None:
         if isinstance(t, (int, float)) and not isinstance(t, bool) and t == t:
             return float(t)
     return None
+
+
+def _net_checks(status: Mapping[str, Any]) -> dict[str, Any]:
+    """The display's network checks (#364) as state keys: ``net_clock``/``net_gateway``/``net_dns`` are ON when the check
+    FAILED (problem class), ``net_link`` is the link text. None (unknown in Home Assistant) when the display did not report
+    the value; the caller passes an empty status while offline, the values would be out of date."""
+    net = status.get("net")
+    net = net if isinstance(net, Mapping) else {}
+    out: dict[str, Any] = {}
+    for k in ("clock", "gateway", "dns"):
+        ok = net.get(k)
+        out[f"net_{k}"] = _onoff(not ok) if isinstance(ok, bool) else None
+    link = net.get("link")
+    out["net_link"] = link if isinstance(link, str) and link else None
+    return out
 
 
 def _client_outdated(registry: Any, display: str) -> bool:
@@ -519,6 +540,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "keyboard_active": _onoff(bool(registry is not None and getattr(registry, "keyboard_active", None)
                                            and registry.keyboard_active(d))),
             "update_available": _onoff(_client_outdated(registry, d)),
+            **_net_checks(status if v is not None else {}),
         }
         out.append((n.d_availability(d), "online" if v is not None else "offline", True))
         out.append((n.d_state(d), json.dumps(dstate), False))

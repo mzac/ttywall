@@ -1268,6 +1268,9 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 - **API**: each display of `GET /api/v1/displays` has `client_status` (None until the display has connected);
   `_server_urls` gives `upgrade_command` and `client_build`.
 - **MQTT**: per display binary_sensor `update_available` (`device_class: update`, diagnostic, `value_json.update_available`).
+  Network checks (#364): per display binary_sensors `net_clock`, `net_gateway`, `net_dns` (`problem`, diagnostic; ON = the check
+  failed) and sensor `net_link`, from `net` of the client's status frame (`_net_checks` in `control/mqtt.py`, state keys
+  `net_*`); null (unknown) while the display is offline or did not report the value.
   **Metric**: `ttywall_display_client_outdated{display}` (connected displays with a client hello).
 - Tests: `tests/core/test_clientver.py`, `tests/web/test_displays_api.py`, `tests/control/test_mqtt.py`,
   `tests/transport/test_viewers.py`, `tests/client/test_unit.py`, `tests/e2e/test_web_displays.py`.
