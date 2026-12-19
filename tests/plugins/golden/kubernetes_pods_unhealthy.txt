@@ -1,67 +1,67 @@
 === 40x8 linux-blocks ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON        READY  AGE
-apps/web-crash  CrashLoopBa…  0/1     1h
-ns-a/old-1      Evicted       1/1     2d
-apps/web-9      NotReady      0/1     2h
-apps/queue-0    Pending       0/0     1h
-data/oom-1      OOMKilled     1/1     1h
+POD             REASON      READY    AGE
+apps/web-crash  CrashLoop…  0/1       1h
+ns-a/old-1      Evicted     1/1       2d
+apps/web-9      NotReady    0/1       2h
+apps/queue-0    Pending     0/0       1h
+data/oom-1      OOMKilled   1/1       1h
 +2 more
 --- fg
 1111111111111111111111111111111111777777
-8887777777777777888888777777778888877888
-ffffffffffffff77111111111111777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
+8887777777777777888888777777888887788888
+ffffffffffffff77111111111177777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
 8888888777777777777777777777777777777777
 === 40x8 linux ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON        READY  AGE
-apps/web-crash  CrashLoopBa…  0/1     1h
-ns-a/old-1      Evicted       1/1     2d
-apps/web-9      NotReady      0/1     2h
-apps/queue-0    Pending       0/0     1h
-data/oom-1      OOMKilled     1/1     1h
+POD             REASON      READY    AGE
+apps/web-crash  CrashLoop…  0/1       1h
+ns-a/old-1      Evicted     1/1       2d
+apps/web-9      NotReady    0/1       2h
+apps/queue-0    Pending     0/0       1h
+data/oom-1      OOMKilled   1/1       1h
 +2 more
 --- fg
 1111111111111111111111111111111111777777
-8887777777777777888888777777778888877888
-ffffffffffffff77111111111111777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
+8887777777777777888888777777888887788888
+ffffffffffffff77111111111177777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
 8888888777777777777777777777777777777777
 === 40x8 xterm ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON        READY  AGE
-apps/web-crash  CrashLoopBa…  0/1     1h
-ns-a/old-1      Evicted       1/1     2d
-apps/web-9      NotReady      0/1     2h
-apps/queue-0    Pending       0/0     1h
-data/oom-1      OOMKilled     1/1     1h
+POD             REASON      READY    AGE
+apps/web-crash  CrashLoop…  0/1       1h
+ns-a/old-1      Evicted     1/1       2d
+apps/web-9      NotReady    0/1       2h
+apps/queue-0    Pending     0/0       1h
+data/oom-1      OOMKilled   1/1       1h
 +2 more
 --- fg
 1111111111111111111111111111111111777777
-8887777777777777888888777777778888877888
-ffffffffffffff77111111111111777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
-ffffffffffffff77333333333333777777777777
+8887777777777777888888777777888887788888
+ffffffffffffff77111111111177777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
+ffffffffffffff77333333333377777777777777
 8888888777777777777777777777777777777777
 === 80x24 linux-blocks ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON            READY  RESTARTS  AGE  NODE
-apps/web-crash  CrashLoopBackOff  0/1           3   1h  node2
-ns-a/old-1      Evicted           1/1           0   2d  node2
-apps/web-9      NotReady          0/1           2   2h  node2
-apps/queue-0    Pending           0/0           0   1h  node2
-data/oom-1      OOMKilled         1/1           3   1h  node2
-ns-a/img-1      ImagePullBackOff  0/1           3   1h  node2
-ns-a/batch-9    Pending           0/0           0   2m  node2
+POD             REASON            READY  RESTARTS    AGE  NODE
+apps/web-crash  CrashLoopBackOff  0/1           3     1h  node2
+ns-a/old-1      Evicted           1/1           0     2d  node2
+apps/web-9      NotReady          0/1           2     2h  node2
+apps/queue-0    Pending           0/0           0     1h  node2
+data/oom-1      OOMKilled         1/1           3     1h  node2
+ns-a/img-1      ImagePullBackOff  0/1           3     1h  node2
+ns-a/batch-9    Pending           0/0           0     2m  node2
 
 
 
@@ -79,7 +79,7 @@ ns-a/batch-9    Pending           0/0           0   2m  node2
 
 --- fg
 11111111111111111111111111111111117777777777777777777777777777777777777777777777
-88877777777777778888887777777777778888877888888887788877888877777777777777777777
+88877777777777778888887777777777778888877888888887788888778888777777777777777777
 ffffffffffffff771111111111111111777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
@@ -104,14 +104,14 @@ ffffffffffffff777777777777777777777777777777777777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON            READY  RESTARTS  AGE  NODE
-apps/web-crash  CrashLoopBackOff  0/1           3   1h  node2
-ns-a/old-1      Evicted           1/1           0   2d  node2
-apps/web-9      NotReady          0/1           2   2h  node2
-apps/queue-0    Pending           0/0           0   1h  node2
-data/oom-1      OOMKilled         1/1           3   1h  node2
-ns-a/img-1      ImagePullBackOff  0/1           3   1h  node2
-ns-a/batch-9    Pending           0/0           0   2m  node2
+POD             REASON            READY  RESTARTS    AGE  NODE
+apps/web-crash  CrashLoopBackOff  0/1           3     1h  node2
+ns-a/old-1      Evicted           1/1           0     2d  node2
+apps/web-9      NotReady          0/1           2     2h  node2
+apps/queue-0    Pending           0/0           0     1h  node2
+data/oom-1      OOMKilled         1/1           3     1h  node2
+ns-a/img-1      ImagePullBackOff  0/1           3     1h  node2
+ns-a/batch-9    Pending           0/0           0     2m  node2
 
 
 
@@ -129,7 +129,7 @@ ns-a/batch-9    Pending           0/0           0   2m  node2
 
 --- fg
 11111111111111111111111111111111117777777777777777777777777777777777777777777777
-88877777777777778888887777777777778888877888888887788877888877777777777777777777
+88877777777777778888887777777777778888877888888887788888778888777777777777777777
 ffffffffffffff771111111111111111777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
@@ -154,14 +154,14 @@ ffffffffffffff777777777777777777777777777777777777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON            READY  RESTARTS  AGE  NODE
-apps/web-crash  CrashLoopBackOff  0/1           3   1h  node2
-ns-a/old-1      Evicted           1/1           0   2d  node2
-apps/web-9      NotReady          0/1           2   2h  node2
-apps/queue-0    Pending           0/0           0   1h  node2
-data/oom-1      OOMKilled         1/1           3   1h  node2
-ns-a/img-1      ImagePullBackOff  0/1           3   1h  node2
-ns-a/batch-9    Pending           0/0           0   2m  node2
+POD             REASON            READY  RESTARTS    AGE  NODE
+apps/web-crash  CrashLoopBackOff  0/1           3     1h  node2
+ns-a/old-1      Evicted           1/1           0     2d  node2
+apps/web-9      NotReady          0/1           2     2h  node2
+apps/queue-0    Pending           0/0           0     1h  node2
+data/oom-1      OOMKilled         1/1           3     1h  node2
+ns-a/img-1      ImagePullBackOff  0/1           3     1h  node2
+ns-a/batch-9    Pending           0/0           0     2m  node2
 
 
 
@@ -179,7 +179,7 @@ ns-a/batch-9    Pending           0/0           0   2m  node2
 
 --- fg
 11111111111111111111111111111111117777777777777777777777777777777777777777777777
-88877777777777778888887777777777778888877888888887788877888877777777777777777777
+88877777777777778888887777777777778888877888888887788888778888777777777777777777
 ffffffffffffff771111111111111111777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
 ffffffffffffff773333333333333333777777777777777777777777777777777777777777777777
@@ -204,14 +204,14 @@ ffffffffffffff777777777777777777777777777777777777777777777777777777777777777777
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON            READY  RESTARTS  AGE  NODE
-apps/web-crash  CrashLoopBackOff  0/1           3   1h  node2
-ns-a/old-1      Evicted           1/1           0   2d  node2
-apps/web-9      NotReady          0/1           2   2h  node2
-apps/queue-0    Pending           0/0           0   1h  node2
-data/oom-1      OOMKilled         1/1           3   1h  node2
-ns-a/img-1      ImagePullBackOff  0/1           3   1h  node2
-ns-a/batch-9    Pending           0/0           0   2m  node2
+POD             REASON            READY  RESTARTS    AGE  NODE
+apps/web-crash  CrashLoopBackOff  0/1           3     1h  node2
+ns-a/old-1      Evicted           1/1           0     2d  node2
+apps/web-9      NotReady          0/1           2     2h  node2
+apps/queue-0    Pending           0/0           0     1h  node2
+data/oom-1      OOMKilled         1/1           3     1h  node2
+ns-a/img-1      ImagePullBackOff  0/1           3     1h  node2
+ns-a/batch-9    Pending           0/0           0     2m  node2
 
 
 
@@ -272,7 +272,7 @@ ns-a/batch-9    Pending           0/0           0   2m  node2
 
 --- fg
 111111111111111111111111111111111177777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
-888777777777777788888877777777777788888778888888877888778888777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
+888777777777777788888877777777777788888778888888877888887788887777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff7711111111111111117777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff7733333333333333337777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff7733333333333333337777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
@@ -340,14 +340,14 @@ ffffffffffffff777777777777777777777777777777777777777777777777777777777777777777
 777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 160x45 linux-blocks ===
 6 unhealthy of 16 pods, 1 starting
-POD             REASON            READY  RESTARTS  AGE  NODE
-apps/web-crash  CrashLoopBackOff  0/1           3   1h  node2
-ns-a/old-1      Evicted           1/1           0   2d  node2
-apps/web-9      NotReady          0/1           2   2h  node2
-apps/queue-0    Pending           0/0           0   1h  node2
-data/oom-1      OOMKilled         1/1           3   1h  node2
-ns-a/img-1      ImagePullBackOff  0/1           3   1h  node2
-ns-a/batch-9    Pending           0/0           0   2m  node2
+POD             REASON            READY  RESTARTS    AGE  NODE
+apps/web-crash  CrashLoopBackOff  0/1           3     1h  node2
+ns-a/old-1      Evicted           1/1           0     2d  node2
+apps/web-9      NotReady          0/1           2     2h  node2
+apps/queue-0    Pending           0/0           0     1h  node2
+data/oom-1      OOMKilled         1/1           3     1h  node2
+ns-a/img-1      ImagePullBackOff  0/1           3     1h  node2
+ns-a/batch-9    Pending           0/0           0     2m  node2
 
 
 
@@ -386,7 +386,7 @@ ns-a/batch-9    Pending           0/0           0   2m  node2
 
 --- fg
 1111111111111111111111111111111111777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
-8887777777777777888888777777777777888887788888888778887788887777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
+8887777777777777888888777777777777888887788888888778888877888877777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff77111111111111111177777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff77333333333333333377777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777
 ffffffffffffff77333333333333333377777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777

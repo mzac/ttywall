@@ -1177,3 +1177,18 @@ def test_node_usage_age_of_1000_days_is_not_cut(rich_view):
         for w in (80, 100, 120, 160, 240):
             rows = render(KubernetesPlugin.widgets[name]({}), old, w, 8, LINUX_BLOCKS).splitlines()
             assert "1400d" in rows[1], (name, w, rows[1])
+
+
+def test_unhealthy_pods_age_of_1000_days_is_not_cut(rich_view):
+    from dataclasses import replace
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+
+    facts = dict(rich_view.facts)
+    for k in list(facts):
+        if k.startswith("unh/") and k.endswith("/created"):
+            facts[k] = rich_view.now - 1400 * 86400
+    old = replace(rich_view, facts=facts)
+    for w, h in ((80, 24), (160, 45), (240, 67)):
+        text = render(KubernetesPlugin.widgets["pods_unhealthy"]({}), old, w, h, LINUX_BLOCKS)
+        assert "1400d" in text, (w, text)

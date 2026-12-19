@@ -1535,7 +1535,7 @@ class PodsUnhealthyWidget:
                                  bold=True)
             top = 1
         cols = (Column("POD", 12, 10, max_width=48), Column("REASON", 8, 9, max_width=22), Column("READY", 5, 5),
-                Column("RESTARTS", 8, 4, "r"), Column("AGE", 3, 6, "r"), Column("NODE", 6, 2, max_width=20))
+                Column("RESTARTS", 8, 4, "r"), Column("AGE", 5, 6, "r"), Column("NODE", 6, 2, max_width=20))
         draw_table(canvas.sub(0, top, canvas.w, canvas.h - top), cols, rows)
 
 
