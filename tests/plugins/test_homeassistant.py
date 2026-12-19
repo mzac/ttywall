@@ -517,11 +517,41 @@ async def test_camera_without_registry_entry_gets_its_friendly_name(ha):
         assert "camera/camera.yaml_cam/name" not in h.last.facts
         gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
         await gen.__anext__()
-        await gen.aclose()
         await h.until(lambda: h.last.facts.get("camera/camera.yaml_cam/name") == "Yard cam")
+        await gen.aclose()
         assert ha.sent("get_states") == []
     finally:
         await h.stop()
+
+
+async def test_camera_first_picture_does_not_wait_for_the_name_lookup(ha):
+    """The state lookup runs in the background: a slow state answer does not delay the first picture."""
+    ha.states["camera.yaml_cam"] = {"s": "idle", "a": {"friendly_name": "Yard cam"}}
+    h = mk(ha)
+    release = ha.state_gate = asyncio.Event()
+    gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
+    try:
+        assert await asyncio.wait_for(gen.__anext__(), 10)
+    finally:
+        release.set()
+        await gen.aclose()
+        await h.sessions.close()
+
+
+async def test_camera_name_lookup_body_is_capped(ha, monkeypatch):
+    import ttywall.plugins.homeassistant as mod
+
+    monkeypatch.setattr(mod, "STATE_BODY_LIMIT", 200)
+    ha.states["camera.yaml_cam"] = {"s": "idle", "a": {"friendly_name": "Yard cam", "pad": "x" * 1000}}
+    h = mk(ha)
+    gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
+    try:
+        assert await asyncio.wait_for(gen.__anext__(), 10)
+        await asyncio.sleep(0.3)
+        assert "camera.yaml_cam" not in h.plugin._camera_extra
+    finally:
+        await gen.aclose()
+        await h.sessions.close()
 
 
 def test_dropping_unselected_entities_also_drops_their_history(ha):
