@@ -208,3 +208,48 @@ async def test_probes_stay_open_and_unchanged(env):
         r = await env.client.get(p)
         assert r.status == 200
         assert "Content-Security-Policy" not in r.headers
+
+
+async def test_about_origins_usage_and_log(env):
+    import logging
+
+    from ttywall import logtail
+
+    logtail.install()
+    logging.getLogger("ttywall.test").warning("calling https://user:hunter2pass@example.com/x?token=abc123 now")
+    info_ = await (await env.client.get("/api/v1/system/info")).json()
+    assert info_["plugins"]["origins"]["clock"] == "built-in"
+    assert "data_usage" in info_
+    lines = (await (await env.client.get("/api/v1/system/log")).json())["lines"]
+    joined = "\n".join(lines)
+    assert "calling https://***@example.com" in joined and "hunter2pass" not in joined and "abc123" not in joined
+    assert len(lines) <= 200
+    html = await (await env.client.get("/about")).text()
+    assert "Origin" in html and "built-in" in html and "log-tail" in html
+
+
+def test_log_tail_and_origins_unit(tmp_path):
+    from ttywall.plugins.base import load_registry
+    from ttywall.web.api_config import data_usage
+
+    (tmp_path / "x.py").write_text(
+        "from ttywall.plugins.base import Plugin\nclass X(Plugin):\n    name='xx'\n    api=1\n"
+        "    async def run(self, ctx):\n        pass\n")
+    reg = load_registry([str(tmp_path)])
+    assert reg.origins["clock"] == "built-in" and reg.origins["xx"].startswith("plugin directory")
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "f").write_bytes(b"x" * 1000)
+    du = data_usage(str(tmp_path))
+    assert du["parts"]["d"] == 1000 and du["total"] >= 1000
+
+
+async def test_status_warns_on_plaintext_displays(env):
+    import dataclasses
+
+    from ttywall.web.pages import warnings
+
+    assert not any("Plaintext" in w for w in warnings(env.ctx))
+    cfg = dataclasses.replace(env.ctx.config_getter(), allow_plaintext_displays=True)
+    env.ctx.config_getter = lambda: cfg
+    assert any("Plaintext displays are allowed" in w for w in warnings(env.ctx))
+    assert "Plaintext displays are allowed" in await (await env.client.get("/")).text()

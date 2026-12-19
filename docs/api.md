@@ -222,6 +222,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/system/backups/schedule` | admin | Set the backup schedule |
 | DELETE | `/system/backups/{name}` | admin | Delete a backup |
 | GET | `/system/info` | admin | Version and runtime information |
+| GET | `/system/log` | admin | The last 200 log lines, secrets redacted |
 | POST | `/system/restore` | admin | Restore a backup (the server restarts) |
 
 ## themes

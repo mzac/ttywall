@@ -113,6 +113,9 @@ def warnings(ctx) -> list[str]:
             w = None
         if w:
             out.append(w + " See Settings > Backup.")
+    if ctx.config_getter().allow_plaintext_displays:
+        out.append("Plaintext displays are allowed (general.allow_plaintext_displays): displays may connect without TLS, "
+                   "so their API keys and screen contents cross the network unencrypted.")
     if ctx.restore_staged:
         out.append("A restore is staged: ttywall is restarting to apply it.")
     for t, why in (getattr(ctx.plugin_registry, "refused", {}) or {}).items():
@@ -348,7 +351,11 @@ async def history_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def about_page(request: web.Request) -> web.Response:
-    return _doc_page(request, "About", about_sections(system_doc(request.app[CTX])))
+    from ttywall import logtail
+
+    secs = about_sections(system_doc(request.app[CTX]))
+    secs.append({"title": "Log (last 200 lines, secrets redacted)", "doc": "\n".join(logtail.tail()) or "(empty)", "raw": True})
+    return _doc_page(request, "About", secs)
 
 
 def _cell(v: Any) -> str:
@@ -384,8 +391,15 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
                  ["Self-signed", _cell(tls.get("self_signed"))]] if tls else [["TLS", "off"]])
     sections.append({"title": "Display TLS certificate", "table": {"head": ["Item", "Value"], "rows": tls_rows}})
     pl = doc.get("plugins") or {}
-    rows = [[n, "loaded"] for n in pl.get("loaded") or []] + [[n, f"refused: {why}"] for n, why in (pl.get("refused") or {}).items()]
-    sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State"], "rows": rows}})
+    org = pl.get("origins") or {}
+    rows = ([[n, "loaded", org.get(n, "-")] for n in pl.get("loaded") or []]
+            + [[n, f"refused: {why}", org.get(n, "-")] for n, why in (pl.get("refused") or {}).items()])
+    sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State", "Origin"], "rows": rows}})
+    du = doc.get("data_usage")
+    if du:
+        mb = lambda v: f"{v / 1048576:.1f} MiB"  # noqa: E731
+        drows = [["Total", mb(du["total"])], ["Free on the volume", mb(du["free"])]] + [[k, mb(v)] for k, v in du["parts"].items()]
+        sections.append({"title": "Data directory", "table": {"head": ["Item", "Size"], "rows": drows}})
     miss = doc.get("missing_sources") or []
     if miss:  # issue #140: boxes left behind by a deleted source (forced, or by a file that went away); shown first
         n = sum(1 for m in miss if m.get("box_index") is not None)

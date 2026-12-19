@@ -180,6 +180,53 @@ async def sessions(request: web.Request) -> web.Response:
          "address": r["address"], "current": r["id_hash"] == me.session_hash} for r in rows]})
 
 
+_USAGE_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
+
+
+def data_usage(path: str | None) -> dict[str, Any] | None:
+    """Bytes under the data directory (files only, by top-level name) and the free space of its volume.
+
+    Cached for 30 s: the walk is blocking and About/system info may be reloaded often."""
+    if not path:
+        return None
+    import time
+
+    hit = _USAGE_CACHE.get(path)
+    if hit and time.monotonic() - hit[0] < 30:
+        return hit[1]
+    res = _data_usage(path)
+    _USAGE_CACHE[path] = (time.monotonic(), res)
+    return res
+
+
+def _data_usage(path: str) -> dict[str, Any] | None:
+    import os
+    import shutil
+
+    parts: dict[str, int] = {}
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                size = 0
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        for root, _d, files in os.walk(e.path):
+                            for f in files:
+                                try:
+                                    size += os.lstat(os.path.join(root, f)).st_size
+                                except OSError:
+                                    pass
+                    else:
+                        size = e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+                parts[e.name] = size
+        free = shutil.disk_usage(path).free
+    except OSError:
+        return None
+    return {"total": sum(parts.values()), "free": free, "parts": dict(sorted(parts.items(), key=lambda kv: -kv[1])[:10])}
+
+
 def system_doc(ctx) -> dict[str, Any]:
     cfg = ctx.config_getter()
     reg = ctx.plugin_registry
@@ -194,7 +241,9 @@ def system_doc(ctx) -> dict[str, Any]:
                       **ctx.listeners},
         "tls": ({"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
                 if ctx.tls is not None else None),
-        "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {})},
+        "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {}),
+                    "origins": dict(getattr(reg, "origins", {}) or {})},
+        "data_usage": data_usage(ctx.data_dir),
         "secret_key": {"source": getattr(box, "source", None), "id": getattr(box, "key_id", None)},
         "data_dir_configured": bool(getattr(ctx.settings.process, "data_dir", None)),
         "missing_sources": [{k: m[k] for k in ("id", "box", "box_index", "widget", "source", "link")}
@@ -205,6 +254,14 @@ def system_doc(ctx) -> dict[str, Any]:
 @require("admin")
 async def system_info(request: web.Request) -> web.Response:
     return web.json_response(system_doc(request.app[CTX]))
+
+
+@require("admin")
+async def system_log(request: web.Request) -> web.Response:
+    """The last 200 log lines, redacted when they were written."""
+    from ttywall import logtail
+
+    return web.json_response({"lines": logtail.tail(logtail.LINES)})
 
 
 def add_routes(app: web.Application, prefix: str) -> None:
@@ -219,3 +276,4 @@ def add_routes(app: web.Application, prefix: str) -> None:
     g(prefix + "/users", users)
     g(prefix + "/sessions", sessions)
     g(prefix + "/system/info", system_info)
+    g(prefix + "/system/log", system_log)

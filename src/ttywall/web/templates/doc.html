@@ -19,6 +19,8 @@
     <p class="error" id="form-error" role="alert"></p>
     <p class="modal-actions"><button type="button" id="user-cancel">Cancel</button> <button type="submit" class="primary">Add user</button></p>
   </form></div>
+  {% elif s.get("raw") %}
+  <pre class="doc" id="log-tail">{{ s.doc }}</pre>
   {% else %}
   <pre class="doc">{{ s.doc|pretty }}</pre>
   {% endif %}
