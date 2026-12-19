@@ -99,6 +99,11 @@ def test_fast_drags_and_resizes_end_on_the_saved_values_and_the_servers_preview(
         pytest.skip("pointer drags are a desktop gesture; the phone uses buttons and handles with touch (test_web_page_editor_drag)")
     page_id = "fast" + str(random.randrange(10 ** 9))
     put_page(pg, page_id, MIXED)
+    # record every preview the editor asks the server for: the last one must be of the final layout and on screen
+    pg.evaluate("""() => { const f = window.fetch; window.__pv = [];
+      window.fetch = function (u, o) { const p = f.apply(this, arguments);
+        if (String(u).endsWith('pages/preview')) p.then(r => r.clone().json()).then(d => window.__pv.push([JSON.parse(o.body), d]), () => {});
+        return p; }; }""")
     rng = random.Random(317)
     cw, ch = cell_px(pg)
     for n in range(14):
@@ -128,6 +133,12 @@ def test_fast_drags_and_resizes_end_on_the_saved_values_and_the_servers_preview(
       return Array.from(document.querySelectorAll('#pe-overlay .pe-b')).map(b => { const q = b.getBoundingClientRect();
         return [Math.round((q.x - s.x) / cw), Math.round((q.y - s.y) / ch), Math.round(q.width / cw), Math.round(q.height / ch)]; }); }""")
     assert overlay == final, (overlay, final)
+    # the server's preview: the last answer is for the final boxes, and it is what the preview shows (no stale picture)
+    pg.wait_for_function("() => window.__pv.length > 0")
+    sent, shown = pg.evaluate("""() => { const [req, d] = window.__pv[window.__pv.length - 1];
+      return [req.page.boxes.map(b => b.at), d.lines.map(l => l.map(r => r[0]).join('')).join('\\n') + '\\n'
+              === document.querySelector('#preview').textContent]; }""")
+    assert sent == final and shown, (sent, final, shown)
     pg.click("#page-apply") if pg.locator("#page-apply").count() else pg.click("text=Apply")
     pg.wait_for_timeout(600)
     saved = saved_at(pg, page_id)["page"]
