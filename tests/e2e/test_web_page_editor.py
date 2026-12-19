@@ -312,7 +312,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             pg.mouse.up()
             got = pg.evaluate(BOXES)
             assert got[0][0] >= 5 and got[1][1] == 0 and overlap_free(got), got
-            # "Keep boxes where they are": no floating
+            # "Float boxes up" off (the default): no floating
             pg.click("#pe-undo")
             pg.uncheck("#pe-float")
             x, y, _ = centre(pg, 0)
