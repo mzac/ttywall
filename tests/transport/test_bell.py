@@ -116,3 +116,24 @@ def test_mqtt_select_overrides_the_setting(keys, clock):
     crit(store)
     reg.render_pass()
     assert len(rings(ctl)) == 1
+
+
+def test_a_flapping_crit_waits_for_the_gap(keys, clock):
+    store, reg, v, ctl = setup(keys, clock)
+    crit(store)
+    reg.render_pass()
+    assert len(rings(ctl)) == 1
+    for _ in range(3):  # back and forth within seconds: no ring each time
+        clock.advance(1)
+        crit(store, sev=Severity.OK)
+        reg.render_pass()
+        clock.advance(1)
+        crit(store)
+        reg.render_pass()
+    assert len(rings(ctl)) == 1
+    clock.advance(10)
+    reg.render_pass()
+    assert len(rings(ctl)) == 2  # still critical after the gap: it rings once more
+    clock.advance(1)
+    reg.render_pass()
+    assert len(rings(ctl)) == 2

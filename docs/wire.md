@@ -174,9 +174,10 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 
 **Bell (#135).** Display setting `bell` (`displays.<id>.bell`): `off` (default), `once` (one ring, `count` 3, when a problem
 turns critical: a critical problem that is not acknowledged and was not open when the display attached) or `repeat` (also
-every 60 s while a critical problem stays unacknowledged, at most 10 rings per episode). Never while the wall is muted
-(critical problems that start during a mute stay quiet after it ends; one that is still unacknowledged when it ends
-resumes the repeat). A server that does not know `bell` never sends it; a client without the `bell` capability is
+every 60 s while a critical problem stays unacknowledged, at most 10 rings per episode). A display rings at most once per
+10 s: a problem that turns critical sooner after the last ring (a flapping one) rings when the 10 s are over, if it is still
+critical. Never while the wall is muted (with `once`, critical problems that start during a mute stay quiet after it ends;
+with `repeat`, any critical problem still unacknowledged when it ends resumes the repeat). A server that does not know `bell` never sends it; a client without the `bell` capability is
 never sent it. Not built: a buzzer on a GPIO pin (configured on the device), quiet hours, bell for message board posts
 and finished timers.
 

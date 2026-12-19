@@ -23,6 +23,7 @@ from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
 from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.plugins._adsb import home_of
+from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
 from ttywall.render.term import profile_for_term
@@ -40,6 +41,7 @@ IDENTIFY_SECONDS = 5.0
 BELL_COUNT = 3  # BELs per ring (#135)
 BELL_REPEAT_EVERY = 60.0  # bell "repeat": seconds between rings while a critical problem is unacknowledged
 BELL_REPEAT_MAX = 10  # ... and at most this many rings per episode
+BELL_MIN_GAP = 10.0  # seconds between two rings of one display: a flapping problem waits instead of ringing each return
 FONT_WAIT = 2.0  # seconds a viewer is not painted while its client loads a new console font (17.4)
 
 
@@ -109,6 +111,7 @@ class Viewer:
     bell_seen: set | None = None  # crit problem keys this display has rung for (None: not initialised, #135)
     bell_next: float = 0.0  # repeat: the next ring while a critical problem stays unacknowledged
     bell_rung: int = 0  # repeat: rings of the current episode
+    bell_last: float = -1e9  # when this display last rang
     cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
     cam_tiles: int = 0  # ... of which the grid shows
     gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
@@ -803,7 +806,6 @@ class ViewerRegistry:
         """Keys of the open, unacknowledged critical problems; None while the wall is muted (it never rings then)."""
         if self.store.is_muted:
             return None
-        from ttywall.core.state import Severity  # noqa
         return {p.key for p in self.store.problems() if p.severity is Severity.CRIT and not p.acked}
 
     def _bell_tick(self, v: Viewer, now: float, crit: set[str] | None) -> None:
@@ -817,13 +819,16 @@ class ViewerRegistry:
             return
         if crit is None:  # muted: nothing rings, and what turns critical now stays quiet after the mute ends
             seen = set(v.bell_seen or ())
-            v.bell_seen = seen | {p.key for p in self.store.problems() if p.severity.name == "CRIT"}
+            v.bell_seen = seen | {p.key for p in self.store.problems() if p.severity is Severity.CRIT}
             v.bell_rung = 0
             return
         if v.bell_seen is None:
             v.bell_seen = set(crit)
             return
         new = crit - v.bell_seen
+        if new and now - v.bell_last < BELL_MIN_GAP:
+            v.bell_seen = (v.bell_seen & crit)  # too soon after the last ring: these stay new and ring when the gap is over
+            return
         v.bell_seen = set(crit)  # resolved ones drop out, so a return rings again
         if not crit:
             v.bell_rung = 0
@@ -838,6 +843,7 @@ class ViewerRegistry:
             v.bell_rung += 1
             v.bell_next = now + BELL_REPEAT_EVERY
         if ring:
+            v.bell_last = now
             self._safe_control(v, {"bell": {"count": BELL_COUNT}})
 
     # ---- message board (#130, docs/messages.md) ---------------------------------------------------------------
