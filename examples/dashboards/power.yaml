@@ -1,0 +1,17 @@
+# Example: POWER/ENVIRONMENT page (docs/architecture.md 7.3): UPS summary and detail from NUT, a host's CPU,
+# memory and load and its active alerts from Glances, and the problem list. Temperatures and fans have no
+# widget of their own yet: a Home Assistant sensor in a value box or ha.tiles can show them.
+# Sources: ups (docs/plugins/nut.md), glances (docs/plugins/glances.md).
+pages:
+  example-power:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: ups.summary, at: [0, 0, 12, 4]}
+      - {widget: ups.ups, at: [0, 4, 12, 8]}
+      - {widget: glances.summary, at: [12, 0, 12, 5]}
+      - {widget: glances.alerts, at: [12, 5, 12, 4]}
+      - {widget: problems, at: [12, 9, 12, 3]}
+
+dashboards:
+  example-power:
+    pages: [example-power]

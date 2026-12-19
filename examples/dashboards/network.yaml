@@ -1,11 +1,5 @@
-# Example: network page (docs/architecture.md 7.3): UniFi devices and summary, Tailscale devices, LibreNMS and
-# Icinga alerts. Sources use placeholder addresses and no secrets: enter them in the web interface afterwards.
-plugins:
-  - {id: unifi, type: unifi, url: "https://unifi.example.com"}
-  - {id: ts, type: tailscale, client_id: example-client, tailnet: example.net}
-  - {id: librenms, type: librenms, url: "https://librenms.example.com"}
-  - {id: ntp, type: ntp, targets: ["router=192.0.2.1", "lab=ntp2.example.net"], interval: 64s}
-
+# Example: network page (docs/architecture.md 7.3): UniFi summary and devices, Tailscale devices, time servers,
+# LibreNMS alerts and the problem list. Sources: unifi, ts, ntp, librenms.
 pages:
   example-network:
     grid: {cols: 24, rows: 12}

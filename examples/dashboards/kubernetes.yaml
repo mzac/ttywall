@@ -1,9 +1,5 @@
 # Example: Kubernetes detail page (docs/architecture.md 7.2): cluster summary, nodes with meters, workloads,
-# unhealthy pods and the problem list. Needs the kubernetes source (docs/plugins/kubernetes.md; in a cluster the
-# service account is used, elsewhere add a kubeconfig or token in the web interface).
-plugins:
-  - {id: k8s, type: kubernetes}
-
+# unhealthy pods and the problem list. Source: k8s (docs/plugins/kubernetes.md).
 pages:
   example-kubernetes:
     grid: {cols: 24, rows: 12}

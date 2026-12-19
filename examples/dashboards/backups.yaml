@@ -1,0 +1,14 @@
+# Example: BACKUPS page (docs/architecture.md 7.3): one row per backup job that pings Healthchecks, a summary
+# and the jobs that are late or down. Source: hc, a healthchecks source limited to
+# the checks tagged "backup" (docs/plugins/healthchecks.md).
+pages:
+  example-backups:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: hc.summary, at: [0, 0, 8, 4]}
+      - {widget: hc.problems, at: [0, 4, 8, 8], title: Late or down}
+      - {widget: hc.monitors, at: [8, 0, 16, 12], title: Backup jobs}
+
+dashboards:
+  example-backups:
+    pages: [example-backups]

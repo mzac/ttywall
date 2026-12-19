@@ -1,13 +1,6 @@
-# Example: overview page and dashboard (docs/architecture.md 7.1, docs/examples.md).
-# Sources use placeholder addresses and carry no secrets: after importing, open Sources and enter each token or
-# password (or drop the sources you do not have: the boxes of a missing source say so).
-plugins:
-  - {id: clock, type: clock}
-  - {id: k8s, type: kubernetes}
-  - {id: icinga, type: icinga, url: "https://icinga.example.com:5665", username: ttywall}
-  - {id: ts, type: tailscale, client_id: example-client, tailnet: example.net}
-  - {id: ntp, type: ntp, targets: ["router=192.0.2.1", "lab=ntp2.example.net"], interval: 64s}
-
+# Example: overview page and dashboard (docs/architecture.md 7.1, docs/examples.md): source strip, problems,
+# clock, cluster, Icinga and Tailscale summaries. Boxes name sources by id (clock, k8s, icinga, ts): keep those ids
+# or import sources.yaml first. A box whose source is missing or disabled says so.
 pages:
   example-overview:
     grid: {cols: 24, rows: 12}
