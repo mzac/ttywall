@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 30
     env:
       TTYWALL_E2E_SCREENS: ${{ github.workspace }}/e2e-screens
+      TTYWALL_E2E_REQUIRE: "1"  # a missing browser fails the job instead of skipping every test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +44,8 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]" pyyaml jsonschema playwright
       - id: pw
-        run: echo "version=$(pip show playwright | sed -n 's/^Version: //p')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: browsers
         with:
@@ -58,11 +60,10 @@ jobs:
           fi
       - name: The tests look for /usr/bin/chromium
         run: |
-          exe=$(python -c 'from playwright.sync_api import sync_playwright
-with sync_playwright() as p: print(p.chromium.executable_path)')
+          exe=$(python -c 'from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()')
           sudo ln -sf "$exe" /usr/bin/chromium
           chromium --version
-      - run: python -m pytest -q --maxfail=5 tests/e2e
+      - run: python -m pytest -q -rs --maxfail=5 tests/e2e
       - name: Screenshots (synthetic data only)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

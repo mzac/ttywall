@@ -18,7 +18,7 @@ Browser tests (`tests/e2e/`) need Playwright in the venv and Chromium at `/usr/b
 it. CI runs them in the job "Browser tests" (Playwright's own Chromium, linked as `/usr/bin/chromium`); to do the same
 locally: `pip install playwright && playwright install --with-deps chromium`, link the binary
 (`python -c 'from playwright.sync_api import sync_playwright as s; p=s().start(); print(p.chromium.executable_path)'`)
-to `/usr/bin/chromium` and run `python -m pytest -q tests/e2e`; `TTYWALL_E2E_SCREENS=<dir>` keeps the screenshots (CI
+to `/usr/bin/chromium` and run `TTYWALL_E2E_REQUIRE=1 python -m pytest -q tests/e2e` (the variable turns skips into failures); `TTYWALL_E2E_SCREENS=<dir>` keeps the screenshots (CI
 uploads them when the job fails). Golden frames are regenerated only for an intended visual change: `UPDATE_GOLDEN=1`.
 
 Read [docs/architecture.md](docs/architecture.md) (the design and its decisions), [docs/INTERFACES.md](docs/INTERFACES.md)
