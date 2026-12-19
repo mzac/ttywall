@@ -4,7 +4,9 @@ empty state here (each widget's look with data is in tests/plugins/golden)."""
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -47,12 +49,22 @@ def test_dashboard_files_declare_no_sources():
         assert set(_load(f)) <= {"pages", "dashboards"}, f.name
 
 
+def _placeholder_host(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host) in ipaddress.ip_network("192.0.2.0/24")
+    except ValueError:
+        # healthchecks.io: the public service, the plugin's default
+        return host.endswith((".example.com", ".example.net")) or host in ("example.com", "example.net", "healthchecks.io")
+
+
 def test_sources_are_placeholders_and_disabled():
-    text = (DIR / "sources.yaml").read_text()
     for p in SOURCES:
         assert p["type"] == "clock" or p.get("enabled") is False, p["id"]
         assert not any(k in p for k in ("token", "password", "api_key", "client_secret")), p["id"]
-    assert "example.com" in text or "example.net" in text
+        hosts = [urlsplit(p["url"]).hostname or ""] if "url" in p else []
+        hosts += [p["host"]] if "host" in p else []
+        hosts += [t.rpartition("=")[2] for t in p.get("targets", ())]
+        assert all(_placeholder_host(h) for h in hosts), (p["id"], hosts)
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
