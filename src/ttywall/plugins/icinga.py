@@ -60,6 +60,7 @@ class _Stream:
     events: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     error: Exception | None = None  # AuthError: the main loop raises it
     no_stream: bool = False  # the API user may not subscribe: poll instead
+    warned: bool = False  # the refusal was logged (a retry that is refused again stays quiet)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -196,9 +197,11 @@ class IcingaPlugin(Plugin):
                         # keep working by polling every interval instead of going stale
                         st.no_stream = True
                         st.wake.set()
-                        ctx.logger.warning("icinga: the event stream is not allowed for this API user (HTTP %s); "
-                                           "polling every %ss instead (grant \"events/*\" for instant updates)",
-                                           r.status, int(ctx.interval))
+                        if not st.warned:
+                            st.warned = True
+                            ctx.logger.warning("icinga: the event stream is not allowed for this API user (HTTP %s); "
+                                               "polling every %ss instead (grant \"events/*\" for instant updates; "
+                                               "it is tried again at every resync)", r.status, int(ctx.interval))
                         return
                     self._check(r, "subscribe to events")
                     st.connected, delay = True, RETRY_START
@@ -309,7 +312,11 @@ class IcingaPlugin(Plugin):
     async def run(self, ctx: Context) -> None:
         self.objs, self.cib = {}, {}
         use_stream = bool(ctx.config.get("stream", True))
-        resync_every = float(ctx.config.get("resync", 300)) if use_stream else ctx.interval
+        want_stream = use_stream
+        stream_resync = float(ctx.config.get("resync", 300))
+        resync_every = stream_resync if use_stream else ctx.interval
+        last_try = 0.0  # when the refused stream was last tried
+        retrying = False  # the stream is being tried again after a refusal
         tick = max(0.05, min(ctx.interval / 2, 1.0))
         st = _Stream(down_since=self._mono())
         last_sig: Any = None
@@ -319,7 +326,15 @@ class IcingaPlugin(Plugin):
             while True:
                 mono = self._mono()
                 if use_stream and st.no_stream:  # not allowed to stream: from now on a full read every interval
-                    use_stream, resync_every, st.task = False, ctx.interval, None
+                    if not retrying:  # the first refusal; a retry counts from when it was started
+                        last_try = mono
+                    use_stream, resync_every, st.task, retrying = False, ctx.interval, None, False
+                elif want_stream and not use_stream and mono - last_try >= stream_resync:
+                    # polling because the stream was refused: try the subscription again (the permission may have been
+                    # granted since) through the normal (re)open below, with a full read; a refusal again lands in the
+                    # branch above on the next pass and stays quiet, a working stream is logged once
+                    st.no_stream, st.task, last_try = False, None, mono
+                    use_stream, resync_every, last_sync, retrying = True, stream_resync, -1e18, True
                 if use_stream and (st.task is None or mono - last_sync >= resync_every):
                     # (re)open the stream before the resync, so that nothing between the two is lost; recycling it at
                     # every resync also ends a half-open connection that never delivers anything
@@ -332,6 +347,9 @@ class IcingaPlugin(Plugin):
                         if st.connected or st.task.done():
                             break
                         await asyncio.sleep(0.05)
+                if retrying and st.connected:
+                    retrying = False
+                    ctx.logger.info("icinga: the event stream works again; instant updates resumed")
                 if mono - last_sync >= resync_every:
                     started = self._now()
                     await self._resync(ctx)
