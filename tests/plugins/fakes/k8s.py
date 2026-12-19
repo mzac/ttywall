@@ -34,6 +34,7 @@ class FakeK8s:
         self.forbidden: set[str] = set()
         self.not_served: set[str] = set()  # kinds whose API group this "cluster" does not serve (404)
         self.status_override: int | None = None
+        self.version_status = 200  # HTTP status of GET /version
         # optional metrics: kind ("nodes", "pods", "summary") -> HTTP status the fake answers instead of 200
         self.metrics_status: dict[str, int] = {}
         self.node_usage: dict[str, tuple[str, str]] = {
@@ -137,6 +138,8 @@ class FakeK8s:
         if self.status_override:
             return web.json_response({"kind": "Status", "code": self.status_override}, status=self.status_override)
         if path == "/version":
+            if self.version_status != 200:
+                return web.json_response({"kind": "Status", "code": self.version_status}, status=self.version_status)
             return web.json_response({"gitVersion": "v1.99.0"})
         metric = self._metrics(path)
         if metric is not None:

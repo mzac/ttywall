@@ -773,7 +773,7 @@ class KubernetesPlugin(Plugin):
         session = ctx.http(**ep.http_options())
         while True:
             st, body = await self._get(ctx, session, ep, "/version")
-            v = str((body or {}).get("gitVersion") or "").strip() if st == "ok" and isinstance(body, dict) else ""
+            v = str(body.get("gitVersion") or "").strip()[:64] if st == "ok" and isinstance(body, dict) else ""
             if v and v != self.server_version:
                 self.server_version = v
                 self.dirty.set()

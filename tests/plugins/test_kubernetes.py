@@ -1236,3 +1236,16 @@ async def test_server_version_fact(k8s):
         assert h.last.facts["nodes/total"] == 3
     finally:
         await h.stop()
+
+
+async def test_server_version_failure_is_not_a_source_failure(k8s):
+    k8s.version_status = 403
+    h = mk(k8s, interval=0.6)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("nodes/total") == 3)
+        await asyncio.sleep(0.5)
+        assert "version" not in h.last.facts
+        assert all(st is not SourceState.AUTH_FAILED and st is not SourceState.FAILED for st, _ in h.statuses)
+    finally:
+        await h.stop()

@@ -47,10 +47,12 @@ An entry `product:fact:<source id>.<fact key>` reads the running version from a 
 published, and picks the release cycle it belongs to: the longest cycle that is the version or its dotted prefix
 (`v1.33.2+k3s1` is cycle `1.33`, `2025.1.2` is `2025.1`). It is read-only: only the fact's value is read, from
 ttywall's own state, nothing is asked of that source. Examples (source ids and fact keys as shown on the Sources
-page and in the source's docs page, for example `node/<name>/version` of `kubernetes` or `talos`):
+page and in the source's docs page, for example `version` (the API server) or `node/<name>/version` of `kubernetes`, or
+`node/<name>/version` of `talos`):
 
 ```yaml
 products:
+  - kubernetes:fact:k8s1.version
   - kubernetes:fact:k8s1.node/node1/version
   - talos:fact:talos1.node/node1/version
   - debian:12
