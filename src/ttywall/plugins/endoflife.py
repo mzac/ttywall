@@ -25,6 +25,7 @@ MAX_PRODUCTS = 50
 CACHE_SECONDS = 12 * 3600.0  # a product's release table is fetched at most twice a day
 PAUSE = 0.25  # seconds between two requests to the service
 MAX_BYTES = 2_000_000
+PENDING_RETRY = 60.0
 PRODUCT_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
 CYCLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -41,6 +42,38 @@ def parse_entry(text: str) -> tuple[str, str | None]:
     if not PRODUCT_RE.match(product) or (cycle and not CYCLE_RE.match(cycle)):
         raise ValueError(f"bad entry {text!r}: expected 'product' or 'product:cycle', e.g. debian:12")
     return product, cycle or None
+
+
+FACT_PREFIX = "fact:"
+REF_RE = re.compile(r"^[A-Za-z0-9_-]+\.[^\s]{1,120}$")  # <source id>.<fact key>
+
+
+def parse_fact_entry(text: str) -> tuple[str, str, str] | None:
+    """``product:fact:<source id>.<fact key>`` -> (product, source id, fact key); None for an ordinary entry."""
+    product, _, rest = str(text).strip().partition(":")
+    rest = rest.strip()
+    if not rest.lower().startswith(FACT_PREFIX):
+        return None
+    ref = rest[len(FACT_PREFIX):].strip()
+    product = product.strip().lower()
+    if not PRODUCT_RE.match(product) or not REF_RE.match(ref):
+        raise ValueError(f"bad entry {text!r}: expected 'product:fact:<source id>.<fact key>', "
+                         "e.g. kubernetes:fact:k8s1.node/node1/version")
+    source, _, key = ref.partition(".")
+    return product, source, key
+
+
+def cycle_of(version: str, cycles: list[str]) -> str | None:
+    """The cycle a running version belongs to: the longest cycle that is the version or its dotted prefix
+    (``v1.33.2+k3s1`` -> ``1.33``, ``2025.1.2`` -> ``2025.1``, ``12.5`` -> ``12``)."""
+    v = version.strip().lower().lstrip("v")
+    best = None
+    for c in cycles:
+        cl = c.lower()
+        if v == cl or (v.startswith(cl) and v[len(cl)] in ".-+_~ "):
+            if best is None or len(c) > len(best):
+                best = c
+    return best
 
 
 def _day(v: Any) -> date | bool | None:
@@ -71,7 +104,9 @@ class EndOfLifePlugin(Plugin):
             "products": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_PRODUCTS,
                          "title": "Products",
                          "description": "One per line: 'product:cycle' (debian:12, postgresql:16, kubernetes:1.33) or "
-                                        "just 'product' for its newest cycle. Names as in endoflife.date/<product>",
+                                        "just 'product' for its newest cycle. Names as in endoflife.date/<product>. "
+                                        "'product:fact:<source id>.<fact key>' takes the running version from "
+                                        "another source's fact (kubernetes:fact:k8s1.node/node1/version)",
                          "x-ttywall": {"order": 1}},
             "warn_days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 90, "title": "Warn before EOL",
                           "description": "A cycle whose end of life is closer than this is a problem",
@@ -90,6 +125,7 @@ class EndOfLifePlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time, pause: float = PAUSE) -> None:
         self._now = now
         self._pause = pause
+        self._pending = False  # a fact-linked entry had no version yet: ask again soon
         self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # "<url>/api/<product>.json" -> (fetched at, cycles)
 
     async def _cycles(self, ctx: Context, product: str) -> tuple[list[dict[str, Any]], bool]:
@@ -126,34 +162,66 @@ class EndOfLifePlugin(Plugin):
         base = str(ctx.config.get("url") or "https://endoflife.date").rstrip("/")
         return f"{base}/api/{product}.json"
 
+    async def collect(self, ctx: Context):  # type: ignore[override]
+        while True:
+            yield await self.poll(ctx)
+            # sources start side by side: a missing fact is asked for again in a minute, not tomorrow
+            await asyncio.sleep(min(ctx.interval, PENDING_RETRY) if self._pending else ctx.interval)
+
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         warn_days = int(ctx.config.get("warn_days") or 90)
-        entries = [parse_entry(e) for e in ctx.config.get("products") or []]
+        raw_entries = list(ctx.config.get("products") or [])
+        entries: list[tuple[str, str | None, tuple[str, str] | None]] = []  # product, cycle, (source, fact key)
+        for e in raw_entries:
+            f = parse_fact_entry(e)
+            entries.append((f[0], None, (f[1], f[2])) if f else (*parse_entry(e), None))
         today = datetime.fromtimestamp(self._now(), timezone.utc).date()
-        wanted = {self._url(ctx, p) for p, _ in entries}
+        wanted = {self._url(ctx, p) for p, _, _ in entries}
         for url in [u for u in self._cache if u not in wanted]:  # removed products or a changed url
             del self._cache[url]
         items: list[Item] = []
         errors: list[Exception] = []
         stale = 0
-        for n, (product, cycle) in enumerate(entries):
+        self._pending = False
+        seen: set[str] = set()
+        for n, (product, cycle, ref) in enumerate(entries):
             if n and self._pause:
                 await asyncio.sleep(self._pause)
             label = f"{product} {cycle}" if cycle else product
             try:
+                if ref:
+                    version = ctx.fact(ref[0], ref[1])
+                    label = f"{product} ({ref[0]})"
+                    if not isinstance(version, (str, int, float)) or isinstance(version, bool) or not str(version).strip():
+                        self._pending = True
+                        items.append(Item(f"{product}/fact/{ref[0]}.{ref[1]}", label, Severity.UNKNOWN,
+                                          f"version not known: no fact {ref[1]!r} from source {ref[0]!r}",
+                                          labels={"kind": "product", "product": product, "cycle": "", "from": ref[0]}))
+                        continue
                 table, was_stale = await self._cycles(ctx, product)
                 stale += was_stale
-                items.append(self._item(product, cycle, table, sev, warn_days, today))
+                if ref:
+                    cycle = cycle_of(str(version), [str(c.get("cycle")) for c in table])
+                    if cycle is None:
+                        items.append(Item(f"{product}/fact/{ref[0]}.{ref[1]}", label, Severity.UNKNOWN,
+                                          f"no release cycle for version {str(version)[:24]}",
+                                          labels={"kind": "product", "product": product, "cycle": "", "from": ref[0]}))
+                        continue
+                item = self._item(product, cycle, table, sev, warn_days, today)
+                if item.key in seen:  # several nodes on one cycle: one row
+                    continue
+                seen.add(item.key)
+                items.append(item)
             except ConfigProblem as e:
                 raise ValueError(str(e)) from None
             except (KeyError, TypeError, AttributeError, ValueError) as e:
                 errors.append(ValueError(f"unexpected answer from endoflife.date for {product} ({type(e).__name__})"))
-                items.append(Item(f"{product}/{cycle or 'latest'}", label, Severity.UNKNOWN, "could not be read",
+                items.append(Item(self._err_key(product, cycle, ref), label, Severity.UNKNOWN, "could not be read",
                                   labels={"kind": "product", "product": product, "cycle": cycle or ""}))
             except Exception as e:
                 errors.append(e)
-                items.append(Item(f"{product}/{cycle or 'latest'}", label, Severity.UNKNOWN, "could not be fetched",
+                items.append(Item(self._err_key(product, cycle, ref), label, Severity.UNKNOWN, "could not be fetched",
                                   labels={"kind": "product", "product": product, "cycle": cycle or ""}))
         if errors and len(errors) == len(entries):
             raise errors[0]
@@ -163,6 +231,11 @@ class EndOfLifePlugin(Plugin):
             soon = min(known, key=lambda i: int(i.labels["days"]))
             facts.update(next_eol_days=int(soon.labels["days"]), next_eol=soon.title)
         return Snapshot(items=tuple(items), facts=facts)
+
+    @staticmethod
+    def _err_key(product: str, cycle: str | None, ref: tuple[str, str] | None) -> str:
+        # a fact-linked entry keeps its own key, so it never collides with a plain 'product' entry's row
+        return f"{product}/fact/{ref[0]}.{ref[1]}" if ref else f"{product}/{cycle or 'latest'}"
 
     def _item(self, product: str, cycle: str | None, table: list[dict[str, Any]], sev: Mapping[str, str],
               warn_days: int, today: date) -> Item:

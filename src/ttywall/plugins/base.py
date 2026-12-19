@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 9)
+API_VERSION: tuple[int, int] = (1, 10)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -302,8 +302,10 @@ class Context:
         secret_lookup: SecretLookup | None = None,
         state_load: Callable[[], Any] | None = None,
         state_save: Callable[[Any], None] | None = None,
+        fact_lookup: Callable[[str, str], Any] | None = None,
     ) -> None:
         self.id = id
+        self._fact_lookup = fact_lookup
         # read-only view: a plugin must not change its own options
         self.config: Mapping[str, Any] = config if isinstance(config, MappingProxyType) else MappingProxyType(dict(config))
         self.interval = interval
@@ -360,6 +362,16 @@ class Context:
             self._state_mem = data
         else:
             self._state_save(data)
+
+    def fact(self, source_id: str, key: str, default: Any = None) -> Any:
+        """A fact another source instance published last (plugin API 1.10), read-only: ``ctx.fact("k8s1",
+        "node/node1/version")``. ``default`` when the source or the fact does not exist (yet): sources start
+        side by side, so a plugin that needs a fact must cope with its absence and ask again later. Only the
+        value of a fact is readable, never another source's options or secrets."""
+        if self._fact_lookup is None:
+            return default
+        v = self._fact_lookup(source_id, key)
+        return default if v is None else v
 
     def publish(self, snapshot: Snapshot) -> None:
         """Replace (or with ``partial=True`` merge into) this instance's items."""

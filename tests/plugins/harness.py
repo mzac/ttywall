@@ -24,7 +24,7 @@ class Harness:
     """Runs ``plugin.run(ctx)`` in a task; collects what it publishes and its status calls."""
 
     def __init__(self, plugin: Plugin, config: Mapping[str, Any], secrets: Mapping[str, str] | None = None,
-                 interval: float = 1.0) -> None:
+                 interval: float = 1.0, facts: Mapping[tuple[str, str], Any] | None = None) -> None:
         self.plugin = plugin
         self.snaps: list[Snapshot] = []
         self.statuses: list[tuple[SourceState, str | None]] = []
@@ -32,7 +32,8 @@ class Harness:
         sec = dict(secrets or {})
         self.ctx = Context("t1", {"id": "t1", "type": plugin.name, **config}, publish=self.snaps.append,
                            set_status=lambda s, e=None: self.statuses.append((s, e)), interval=interval,
-                           http_factory=self.sessions, secret_lookup=lambda cfg, name: sec.get(name))
+                           http_factory=self.sessions, secret_lookup=lambda cfg, name: sec.get(name),
+                           fact_lookup=(lambda s, k: dict(facts).get((s, k))) if facts is not None else None)
         self.task: asyncio.Task | None = None
 
     @property
