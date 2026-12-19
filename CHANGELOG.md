@@ -22,6 +22,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
   1080 px circle), with bearing ticks and labels along the edges. `round` keeps the circular scope and its wide panel.
 
 ### Changed
+- Home Assistant: camera names (captions) come from the entity registry already loaded (name, else original name); `get_states` is read only when the registry cannot be read.
 - Radar `detailed` map: the sea is filled (assembled from the coastline, water on its right; only when the coastline closes
   properly, else it stays a line, so land is never flooded), the islands of lakes are land, and the static map layer is
   drawn at twice the size and averaged down, so lines and fill edges are anti-aliased (no new colours: the in-between

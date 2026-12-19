@@ -498,8 +498,8 @@ class HomeAssistantPlugin(Plugin):
     # -- registries and selection --
 
     async def _load_camera_names(self, conn: _Conn) -> None:
-        """Friendly names of the camera entities (captions of camera pages and boxes), read once with the
-        registries; a failure leaves the names as they were."""
+        """Fallback for the camera names when the entity registry cannot be read: the friendly names from
+        ``get_states``. A failure leaves the names as they were."""
         try:
             states = await conn.call({"type": "get_states"})
         except HAError:
@@ -514,7 +514,6 @@ class HomeAssistantPlugin(Plugin):
         self._camera_names = names
 
     async def _load_registry(self, ctx: Context, conn: _Conn) -> None:
-        await self._load_camera_names(conn)
         reg = _Reg()
         try:
             labels = await conn.call({"type": "config/label_registry/list"})
@@ -527,13 +526,19 @@ class HomeAssistantPlugin(Plugin):
             ctx.logger.warning("this user cannot read the registries: labels, areas and globs are unavailable; "
                                "only listed entity ids are used")
             self._reg = reg
+            await self._load_camera_names(conn)
             return
         reg.labels = {str(x["label_id"]): str(x.get("name", x["label_id"])) for x in labels}
         reg.areas = {str(x["area_id"]): str(x.get("name", x["area_id"])) for x in areas}
         reg.device_area = {str(x["id"]): x.get("area_id") for x in devices}
+        cams: dict[str, str] = {}
         for e in entities:
             if e.get("disabled_by") or e.get("hidden_by"):
                 continue
+            cam = str(e.get("entity_id", ""))
+            cn = e.get("name") or e.get("original_name")
+            if cam.startswith("camera.") and isinstance(cn, str) and cn.strip():
+                cams[cam] = cn.strip()[:60]
             opts = e.get("options") or {}
             prec = None
             for dom_opts in opts.values():
@@ -546,6 +551,7 @@ class HomeAssistantPlugin(Plugin):
                 "precision": prec,
             }
         self._reg = reg
+        self._camera_names = cams  # names come from the registry already loaded: no get_states
 
     def _with_label(self, ctx: Context, name: str) -> set[str]:
         want = name.strip().lower()
