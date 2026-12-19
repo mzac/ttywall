@@ -116,11 +116,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 9)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 10)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 9)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 10)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -167,6 +167,7 @@ class Plugin:
     default_interval = 30.0
     widgets = {}
 class Context:
+    def fact(self, source_id: 'str', key: 'str', default: 'Any' = None) -> 'Any'
     def http(self, **options: 'Any') -> 'Any'
     def load_state(self) -> 'Any'
     def publish(self, snapshot: 'Snapshot') -> 'None'
@@ -581,6 +582,12 @@ If only some options need the program, say which with `requires_when = {"ffmpeg"
 (API 1.9): `field` is an option name, `pattern` a regular expression searched (case-insensitively) in the value the
 form holds for it. The picker then says "needs ffmpeg for some options" and the form shows its note only while the
 field matches (`camera`: an `rtsp://` URL in `cameras`; `protect`: `stream` other than `off`).
+
+### Reading another source's facts (API 1.10)
+
+`ctx.fact(source_id, key, default=None)` returns the last published value of a fact of another source instance,
+read-only (facts only: never its options, secrets or items). Sources start side by side, so a fact can be missing
+at first: return a grey row and ask again soon (`endoflife` does, for `product:fact:<source id>.<fact key>`).
 
 ### Keeping state across restarts (API 1.7)
 

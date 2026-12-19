@@ -5,7 +5,8 @@ data: one row per product and release cycle (`debian 12`, `postgresql 16`, `kube
 date and the days left. A cycle becomes a problem before it runs out, not after.
 
 Read-only: only `GET <url>/api/<product>.json`. Nothing about your systems is sent: the request names the product
-and nothing else. ttywall does not read the versions you run from other sources (yet): you name the cycles here.
+and nothing else. You name the cycles here, or let ttywall take the running version from another source's fact
+(see "Versions from other sources").
 
 ## The account to create
 
@@ -25,7 +26,7 @@ wall. The cache is lost on restart.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `products` * | list of text |  | **Products.** One per line: 'product:cycle' (debian:12, postgresql:16, kubernetes:1.33) or just 'product' for its newest cycle. Names as in endoflife.date/<product> |
+| `products` * | list of text |  | **Products.** One per line: 'product:cycle' (debian:12, postgresql:16, kubernetes:1.33) or just 'product' for its newest cycle. Names as in endoflife.date/<product>. 'product:fact:<source id>.<fact key>' takes the running version from another source's fact (kubernetes:fact:k8s1.node/node1/version) |
 | `warn_days` | integer | `90` | **Warn before EOL.** A cycle whose end of life is closer than this is a problem (days) |
 | `url` | string (uri) | `"https://endoflife.date"` | **Service URL.** Base URL; change it only for a mirror or a test server *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
@@ -39,6 +40,25 @@ wall. The cache is lost on restart.
 Entries are `product:cycle` or just `product` (the newest cycle). The product is the name in the endoflife.date URL
 (`endoflife.date/debian`), the cycle as listed there (`12`, `1.33`, `22.04`). An unknown product or cycle makes the
 source fail with a message saying which, so a typo is not mistaken for "all fine".
+
+## Versions from other sources
+
+An entry `product:fact:<source id>.<fact key>` reads the running version from a fact another source of yours
+published, and picks the release cycle it belongs to: the longest cycle that is the version or its dotted prefix
+(`v1.33.2+k3s1` is cycle `1.33`, `2025.1.2` is `2025.1`). It is read-only: only the fact's value is read, from
+ttywall's own state, nothing is asked of that source. Examples (source ids and fact keys as shown on the Sources
+page and in the source's docs page, for example `node/<name>/version` of `kubernetes` or `talos`):
+
+```yaml
+products:
+  - kubernetes:fact:k8s1.node/node1/version
+  - talos:fact:talos1.node/node1/version
+  - debian:12
+```
+
+Several facts on one cycle (all nodes on the same minor version) make one row. A fact that is missing (the other
+source is not running yet, or has no such fact) or a version no cycle matches gives a grey `unknown` row saying so,
+never a failure of this source; while a fact is missing the source asks again every minute instead of daily.
 
 ## What counts as a problem
 

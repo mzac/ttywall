@@ -13,7 +13,7 @@ from tests.plugins.fakes.endoflife import FakeEndOfLife
 from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import Severity
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.endoflife import EndOfLifePlugin, parse_entry
+from ttywall.plugins.endoflife import EndOfLifePlugin, cycle_of, parse_entry, parse_fact_entry
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc).timestamp()
 
@@ -26,13 +26,13 @@ async def eol():
     await f.stop()
 
 
-def make(eol, plugin=None, **config):
+def make(eol, plugin=None, facts=None, **config):
     plugin = plugin or EndOfLifePlugin(now=lambda: NOW, pause=0)
-    return Harness(plugin, {"url": eol.url, **config})
+    return Harness(plugin, {"url": eol.url, **config}, facts=facts)
 
 
-async def poll(eol, products, plugin=None, **config):
-    h = make(eol, plugin, products=products, **config)
+async def poll(eol, products, plugin=None, facts=None, **config):
+    h = make(eol, plugin, facts=facts, products=products, **config)
     try:
         return await h.plugin.poll(h.ctx)
     finally:
@@ -194,3 +194,46 @@ async def test_no_login_so_no_auth_failed(eol):
     with pytest.raises(ConnectionError) as e:
         await poll(eol, ["debian:12"])
     assert not isinstance(e.value, AuthError)
+
+
+def test_fact_entries_and_cycle_matching():
+    assert parse_fact_entry("Debian:fact:node1.os/version") == ("debian", "node1", "os/version")
+    assert parse_fact_entry("debian:12") is None
+    for bad in ("debian:fact:", "debian:fact:nodot", "bad name:fact:a.b"):
+        with pytest.raises(ValueError):
+            parse_fact_entry(bad)
+    assert cycle_of("v1.33.2+k3s1", ["1.34", "1.33", "1.3"]) == "1.33"
+    assert cycle_of("12.5", ["13", "12", "1"]) == "12"
+    assert cycle_of("2025.1.2", ["2025.1", "2025"]) == "2025.1"
+    assert cycle_of("14.0", ["13", "12"]) is None and cycle_of("120", ["12"]) is None
+
+
+async def test_version_from_another_sources_fact(eol):
+    facts = {("k8s1", "node/node1/version"): "v12.5+x", ("k8s1", "node/node2/version"): "12.1",
+             ("ha1", "version"): "16.2"}
+    snap = await poll(eol, ["debian:fact:k8s1.node/node1/version", "debian:fact:k8s1.node/node2/version",
+                            "postgresql:fact:ha1.version"], facts=facts)
+    rows = by_key(snap)
+    assert set(rows) == {"debian/12", "postgresql/16"}  # two nodes on one cycle make one row
+    assert rows["debian/12"].severity == Severity.INFO and rows["postgresql/16"].severity == Severity.OK
+
+
+async def test_missing_fact_or_unknown_cycle_is_an_unknown_row_not_a_failure(eol):
+    h = make(eol, facts={("a1", "v"): "99.1"}, products=["debian:fact:a1.v", "debian:fact:a1.nothing", "debian:11"])
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        assert h.plugin._pending is True
+    finally:
+        await h.sessions.close()
+    rows = list(snap.items)
+    assert [i.severity for i in rows if i.key.startswith("debian/fact")] == [Severity.UNKNOWN, Severity.UNKNOWN]
+    assert "no release cycle" in rows[0].detail and "version not known" in rows[1].detail
+    assert by_key(snap)["debian/11"].severity != Severity.UNKNOWN
+
+
+async def test_fact_entry_reads_only_and_context_without_lookup():
+    h = Harness(EndOfLifePlugin(), {"products": ["debian"]})
+    try:
+        assert h.ctx.fact("x", "y") is None and h.ctx.fact("x", "y", 5) == 5
+    finally:
+        await h.sessions.close()

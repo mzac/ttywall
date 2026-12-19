@@ -336,3 +336,28 @@ async def test_for_hold_promoted_without_new_publish(clock):
     assert [p.severity for p in store.problems()] == [Severity.CRIT]
     assert store.view("w").status.last_ok == last_ok  # promotion is not a source update
     await sched.stop()
+
+
+class FactReader(Plugin):
+    name = "factreader"
+    seen: list = []
+
+    async def run(self, ctx):
+        FactReader.seen = [ctx.fact("g1", "n"), ctx.fact("g1", "nope", "dflt"), ctx.fact("ghost", "n")]
+
+
+class FactMaker(Plugin):
+    name = "factmaker"
+
+    async def run(self, ctx):
+        ctx.publish(Snapshot(items=[], facts={"n": 42}))
+
+
+async def test_plugin_reads_facts_of_other_sources(clock):
+    store, sched = make(clock, FactMaker, FactReader, sleep=FakeSleep())
+    sched.start([cfg("g1", "factmaker")])
+    await settle()
+    sched.start([cfg("r1", "factreader")])
+    await settle()
+    await sched.stop()
+    assert FactReader.seen == [42, "dflt", None]
