@@ -16,6 +16,7 @@ import asyncio
 import enum
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, field, replace
@@ -878,6 +879,44 @@ class Store:
             self._bump()
             self._dirty_save()
 
+    RADAR_VIEWS_MAX = 32  # remembered radar views per display
+
+    def radar_view(self, display_id: str, page: str) -> tuple[float | None, float, float, bool | None] | None:
+        """The remembered radar view (range_km or None, de, dn, sweep or None) of a display's page, or None (#339)."""
+        r = self._display.get(display_id, {}).get("radar")
+        e = r.get(page) if isinstance(r, dict) else None
+        return (e[0], e[1], e[2], e[3]) if isinstance(e, list) and len(e) == 4 else None
+
+    def set_radar_view(self, display_id: str, page: str, view: tuple[float | None, float, float, bool | None] | None) -> None:
+        """Remember (or, with ``None``, forget) the radar view of a display's page. Kept in the runtime state."""
+        cur = self.radar_view(display_id, page)
+        if cur == (tuple(view) if view is not None else None):
+            return
+        d = self._display.setdefault(display_id, {})
+        r = d.setdefault("radar", {})
+        if view is None:
+            r.pop(page, None)
+            if not r:
+                d.pop("radar", None)
+        else:
+            r.pop(page, None)
+            r[page] = list(view)
+            while len(r) > self.RADAR_VIEWS_MAX:
+                del r[next(iter(r))]
+        self._dirty_save()
+
+    def prune_radar_views(self, display_id: str, pages: Any) -> None:
+        """Drop remembered radar views of pages that no longer exist."""
+        r = self._display.get(display_id, {}).get("radar")
+        if isinstance(r, dict):
+            gone = [p for p in r if p not in pages]
+            for p in gone:
+                del r[p]
+            if gone:
+                if not r:
+                    self._display[display_id].pop("radar", None)
+                self._dirty_save()
+
     def set_display_missing(self, missing: dict[str, float]) -> None:
         """Persist when each display was first seen missing from the config (the prune grace survives a restart)."""
         if missing != self.display_missing:
@@ -957,6 +996,19 @@ class Store:
                     k: v for k, v in d.items()
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt")
                 }
+                r = d.get("radar")
+                if isinstance(r, dict):
+                    ok = {}
+                    for pg, e in list(r.items())[-self.RADAR_VIEWS_MAX:]:
+                        try:
+                            ent = [None if e[0] is None else float(e[0]), float(e[1]), float(e[2]),
+                                   None if e[3] is None else bool(e[3])]
+                        except (TypeError, ValueError, IndexError, KeyError):
+                            continue
+                        if all(x is None or math.isfinite(x) for x in ent[:3]) and (ent[0] is None or ent[0] > 0):
+                            ok[str(pg)] = ent
+                    if ok:
+                        self._display[str(did)]["radar"] = ok
             self.messages.load(data.get("messages"))
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():

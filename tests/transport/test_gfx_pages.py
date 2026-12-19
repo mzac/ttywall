@@ -451,24 +451,72 @@ def test_radar_control_ends_after_two_idle_minutes(clock):
     assert not r.v.keys.gfx.control and r.v.keys.gfx.is_default()
 
 
-def test_the_view_resets_after_two_minutes_and_on_page_change(clock):
+def test_the_view_is_remembered_across_idle_and_page_change_but_control_is_not(clock):
     r = _kb_rig(clock)
     _press(r, clock, "enter", "+", "right")
     assert not r.v.keys.gfx.is_default() and _scene(r).view_range
     clock.advance(119)
     r.reg.render_pass()
     assert _scene(r).view_range
-    _press(r, clock, "left")                      # a key renews the time
-    clock.advance(119)
-    r.reg.render_pass()
-    assert _scene(r).view_range
     clock.advance(2)
     r.reg.render_pass()
-    assert r.v.keys.gfx.is_default() and _scene(r).view_range is None
+    assert not r.v.keys.gfx.control and _scene(r).view_range and _scene(r).view_de > 0   # the view stays (#339)
     _press(r, clock, "+")
     r.go("text")
     r.go("radar")
-    assert r.v.keys.gfx.is_default()
+    g = r.v.keys.gfx
+    assert g.range_km is not None and not g.control and not g.sel and _scene(r).view_range
+
+
+def test_the_view_is_per_page_and_survives_a_new_keyboard_session_and_a_restart(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "+", "s")
+    want = (r.v.keys.gfx.range_km, 0.0, 0.0, False)
+    assert r.store.radar_view("d1", "radar") == want
+    assert r.store.radar_view("d1", "text") is None
+    r.reg.remove(r.v)                              # a reconnect: a new viewer, a new keyboard state
+    r.reg.add(r.v)
+    r.go("radar")
+    r.reg.render_pass()
+    assert r.v.keys.gfx.view() == want and _scene(r).view_range
+    # a server restart: the runtime state is saved and loaded
+    doc = {}
+    st = Store(clock=clock, runtime=type("R", (), {"runtime_write": lambda s, d: doc.update(d), "runtime_read": lambda s: doc or None})())
+    st.set_radar_view("d1", "radar", want)
+    st2 = Store(clock=clock, runtime=type("R", (), {"runtime_write": lambda s, d: None, "runtime_read": lambda s: doc})())
+    assert st2.radar_view("d1", "radar") == want
+
+
+def test_esc_outside_control_and_zero_reset_the_view_and_forget_it(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "+", "s")
+    assert r.store.radar_view("d1", "radar") is not None
+    assert ("Esc", "reset view") in [i[:2] for i in _shown(r)[0]]
+    _press(r, clock, "esc")
+    assert r.v.keys.gfx.view_default() and r.store.radar_view("d1", "radar") is None
+    assert not any(i[1] == "reset view" for i in _shown(r)[0])
+    _press(r, clock, "+", "enter", "right", "0")
+    assert r.v.keys.gfx.view_default() and r.v.keys.gfx.control and r.store.radar_view("d1", "radar") is None
+
+
+def test_a_follows_zoom_is_not_remembered(clock):
+    r = _kb_rig(clock)
+    _press(r, clock, "-")
+    before = r.store.radar_view("d1", "radar")
+    g = r.v.keys.gfx
+    g.follow, g.pre, g.range_km = True, (g.range_km, 0.0, 0.0), 10.0
+    _press(r, clock, "enter")                      # a key in control while following
+    assert r.store.radar_view("d1", "radar") == before
+
+
+def test_remembered_views_of_vanished_pages_are_pruned(clock):
+    r = _kb_rig(clock)
+    r.store.set_radar_view("d1", "gone", (50.0, 1.0, 2.0, None))
+    r.store.set_radar_view("d1", "radar", (50.0, 1.0, 2.0, None))
+    r.reg.prune_unknown_displays()
+    assert r.store.radar_view("d1", "gone") is None and r.store.radar_view("d1", "radar") is not None
+    r.store.forget_display("d1")
+    assert r.store.radar_view("d1", "radar") is None
 
 
 def test_sweep_key_toggles_per_display_and_resets(clock):
@@ -482,6 +530,8 @@ def test_sweep_key_toggles_per_display_and_resets(clock):
     _press(r, clock, "s")
     clock.advance(130)
     r.reg.render_pass()
+    assert not sc.sweeping                        # remembered (#339) until reset
+    _press(r, clock, "0")
     assert sc.sweeping
 
 
@@ -531,3 +581,17 @@ def test_no_bar_strip_when_the_keyboard_is_off_or_hints_are_off(clock):
     assert _scene(_kb_rig(clock, hints="off")).bar_h == 0
     assert _scene(_kb_rig(clock, mode="off")).bar_h == 0
     assert _scene(_kb_rig(clock, hints="auto")).bar_h > 0
+
+
+def test_remembered_views_are_capped_and_bad_entries_dropped_on_load(clock):
+    st = Store(clock=clock)
+    for i in range(Store.RADAR_VIEWS_MAX + 5):
+        st.set_radar_view("d1", f"p{i}", (50.0, 0.0, 0.0, None))
+    assert st.radar_view("d1", "p0") is None and st.radar_view("d1", f"p{Store.RADAR_VIEWS_MAX + 4}") is not None
+    doc = {"displays": {"d1": {"radar": {"ok": [25.0, 1.0, -2.0, True], "nan": [float("nan"), 0, 0, None],
+                                         "neg": [-5.0, 0, 0, None], "short": [1.0], "str": ["x", 0, 0, None],
+                                         "none": [None, 3.0, 0.0, None]}}}}
+    st2 = Store(clock=clock, runtime=type("R", (), {"runtime_write": lambda s, d: None, "runtime_read": lambda s: doc})())
+    assert st2.radar_view("d1", "ok") == (25.0, 1.0, -2.0, True)
+    assert st2.radar_view("d1", "none") == (None, 3.0, 0.0, None)
+    assert all(st2.radar_view("d1", p) is None for p in ("nan", "neg", "short", "str"))

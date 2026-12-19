@@ -335,7 +335,7 @@ def test_control_starts_on_the_map_and_esc_leaves_it(clock):
 def test_hints_name_the_keys_of_each_focus():
     from ttywall.core import keyboard as K
     m = K.hints_for(K.PAGE, "navigate", graphics=True, control=True, focus="map")
-    assert [h[1] for h in m][:4] == ["list", "pan", "zoom", "centre"]
+    assert [h[1] for h in m][:4] == ["list", "pan", "zoom", "reset"]
     ls = K.hints_for(K.PAGE, "navigate", graphics=True, control=True, focus="list", flight=True)
     assert [(h[0], h[1]) for h in ls][:3] == [("Tab", "map"), ("^v", "select"), ("Enter", "follow")]
     assert K.resolve("up", K.PAGE, graphics=True, control=True) == "pan_up"

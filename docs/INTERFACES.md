@@ -993,14 +993,21 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   dead-reckoned with the sweep on, the latest report with it off, only after a drift of `FOLLOW_SLACK` = 2 % of the range);
   Esc restores `pre` and ends the follow (the selection stays; the next Esc clears it, the one after leaves control); Enter again, or moving the selection, stops the follow the same way; a pan key stops it and
   keeps the view and the selection; `0` stops it and recentres. `Keyboard.gfx_view` asks the scene (`track_state`) and, when the
-  flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and resets the view (a follow) or only the selection; `_gfx_feed`
+  flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and returns to the view before the follow (`pre`) or ends only the selection; `_gfx_feed`
   checks again right after new facts. `set_view(range, de, dn, sweep, sel, follow)`: while following, the scene keeps its own
   centre. Scene look: ring (`AMBER + 3`), three-line label (`_sel_line`), trail `TRAIL_SEL`, the list row in reverse, the list
   scrolled by `_list_off`. A `tiles` map whose new centre is still being fetched shows the last picture of the same range
   moved to it (`RadarScene._stand_in`), so a follow step or a pan does not blink the map off.
   `keysession.GfxView` (in `KeyState.gfx`: `range_km` or None = the page's, `de`/`dn` km east/north of the receiver,
-  `sweep` or None, `at`) is the view state: memory only, reset by `Keyboard.gfx_view`/`tick` after `GFX_VIEW_IDLE` = 120 s
-  without a view key (in control any key counts: `dispatch` stamps `at`) and by `_sync_view` on page or dashboard change. Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`
+  `sweep` or None, `at`) is the view state. The view part (`GfxView.view()` = range, de, dn, sweep) is **remembered per display
+  and page until reset** (#339): after every radar key `Keyboard._remember_view` saves it with `Store.set_radar_view` (runtime
+  state `displays.<id>.radar.<page>` = `[range, de, dn, sweep]`, at most `Store.RADAR_VIEWS_MAX` = 32 per display, a view equal to
+  the default is forgotten, a follow's own zoom is not saved), `_sync_view` restores it on a new keyboard state and on every page
+  or dashboard change, `ViewerRegistry.prune_unknown_displays` drops pages that no longer exist and `forget_display` the rest.
+  The live part (selection, follow, control) is memory only, reset by `Keyboard.gfx_view`/`tick` after `GFX_VIEW_IDLE` = 120 s
+  without a view key (in control any key counts: `dispatch` stamps `at`; the remembered view stays) and by `_sync_view` on page or dashboard change.
+  Reset: `0` (`gfx_centre`, in all three radar tables: range, pan and sweep back to the page's) and Esc outside control (`GFX_OUT`
+  `esc` -> `gfx_centre`; the hint bar shows `Esc reset view` while a view is set). Zoom steps `zoom_step()` (`ZOOM_KM`, `ZOOM_NM`
   by the scene's units: the nearest step really smaller/larger than the current range), a pan step is a quarter of the
   current range (limit 1500 km). `_gfx_feed` passes `scene.set_view(range_km, de, dn, sweep)`, `scene.set_help(rows)`
   and the hints on every pass (all optional scene methods). The help overlay is the one overlay a picture may keep:

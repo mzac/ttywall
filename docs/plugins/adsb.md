@@ -370,9 +370,8 @@ the map credit sits at its bottom left. The text mirror (`/view`, the web mirror
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
 everywhere until **Enter** takes radar control (the key bar shows `RADAR CONTROL`; Esc steps back, ending control last;
-2 idle minutes end it). `+` / `=` zoom in, `-` zoom out, `0` and `s` work with or without control. In control the focus starts on the **map**; **Tab** switches it to the **flight list** and back (Shift+Tab too), and a thin frame in the look's highlight colour round the scope or round the flight panel shows where it is. Map focus: all four arrows pan by a quarter of the range (Shift+arrows and PgUp / PgDn pan too); list focus: Up / Down select a flight and PgUp / PgDn page through the list (Left / Right still pan). `0` centres on the receiver at the
-page's range, `s` toggles the sweep, `<` `>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
-key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
+2 idle minutes end it). `+` / `=` zoom in, `-` zoom out, `0` and `s` work with or without control. In control the focus starts on the **map**; **Tab** switches it to the **flight list** and back (Shift+Tab too), and a thin frame in the look's highlight colour round the scope or round the flight panel shows where it is. Map focus: all four arrows pan by a quarter of the range (Shift+arrows and PgUp / PgDn pan too); list focus: Up / Down select a flight and PgUp / PgDn page through the list (Left / Right still pan). `0` resets the view (centred on the receiver, at the
+page's range, sweep as the page has it; **Esc** does the same outside radar control), `s` toggles the sweep, `<` `>` change page, `?` lists the keys. Zoom, pan and sweep are the display's own and **remembered per display and per radar page** until you reset them: they survive the 2-minute idle time, the rotation leaving the page and coming back, reconnects and server restarts (runtime state, dropped with the display or the page). Radar control, the selection and a follow still end after 2 minutes without a key and on page change (a follow's own zoom is not remembered: the view from before it is). The panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
 1024x768 or under 720 px of height, a line under the counts shows `RANGE 50 NM  offset 12 NM NE` while the view is
 not the page's). The ring labels, the map (`vector` is redrawn at once; `tiles` are fetched in the background once the
 view has stayed for a second, so a run of zoom or pan keys does not fetch the views passed through, and a fetch for a
@@ -383,7 +382,7 @@ bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `
 Selecting a flight (in radar control, Tab to the list): Up / Down move a selection through the flight list (the first press selects the top row; the list
 scrolls to keep the row visible and its header then reads `12-31 of 80`). The selected flight gets a bright ring, a full
 label (callsign; altitude, speed and type; squawk, distance and bearing from the receiver), a brighter history trail and
-its list row in reverse; the key bar then reads `Tab map  up/down select  Enter follow  Esc clear` (in map focus it reads `Tab list  arrows pan  +/- zoom  0 centre ...`) (arrows drawn as glyphs).
+its list row in reverse; the key bar then reads `Tab map  up/down select  Enter follow  Esc clear` (in map focus it reads `Tab list  arrows pan  +/- zoom  0 reset ...`) (arrows drawn as glyphs).
 The selection is keyed by the aircraft's hex, so it stays on the flight when the list re-sorts, and it is view state of
 the display like the zoom: never saved, gone on page change. Enter follows the selected flight: the view zooms to 10 NM
 (25 km in metric units), or keeps the current range if that is closer, and the scope's centre moves with the aircraft
@@ -394,7 +393,7 @@ shown moved to the new centre, so the map does not blink off on each step, and t
 `following TTW5082`. Esc steps back one level per press: the follow (back to the view before it; the selection stays), then the selection, then radar control. Enter again
 stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
 selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
-`lost <callsign>` for a few seconds and the view returns to the receiver.
+`lost <callsign>` for a few seconds and the view returns to the one before the follow (the remembered view, #339).
 
 Cost of the sweep, server side at 1920x1080 with 60 synthetic aircraft, 15 ticks a second, rgb565 with dither
 (render, diff and encode on one core; measured on the development machine, `time.process_time`):
