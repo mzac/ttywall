@@ -225,12 +225,12 @@
 <label>Title <input id="pe-title" type="text" size="18" aria-label="title of the selected box"></label>
 <label id="pe-collapse-l" title="auto: a box with nothing to show shrinks to one line and a neighbour takes the rows">Collapse <select id="pe-collapse" aria-label="collapse of the selected box"><option value="off">off</option><option value="auto">auto</option></select></label></p>
 <fieldset class="pe-note" id="pe-note" hidden><legend>Note text</legend>
-<p class="actions"><label>Text <textarea id="pe-note-text" rows="3" cols="36" maxlength="2000" aria-label="note text"></textarea></label></p>
+<div class="pe-notegrid"><label class="pe-notetext"><span class="pe-notelabel">Text</span> <textarea id="pe-note-text" rows="3" cols="24" maxlength="2000" aria-label="note text"></textarea></label>
 <p class="actions"><label>Align <select id="pe-note-align" aria-label="note align"><option value="">left</option><option value="center">center</option><option value="right">right</option></select></label>
 <label>Vertical <select id="pe-note-valign" aria-label="note vertical align"><option value="">top</option><option value="middle">middle</option><option value="bottom">bottom</option></select></label>
 <label>Colour <select id="pe-note-colour" aria-label="note colour"><option value="">default</option><option>white</option><option>grey</option><option>dim</option><option>green</option><option>amber</option><option>red</option><option>cyan</option><option>blue</option></select></label>
 <label><input type="checkbox" id="pe-note-bold"> Bold</label>
-<label title="a short text of digits only (a phone number) is drawn in big digits"><input type="checkbox" id="pe-note-big"> Big digits</label></p></fieldset>
+<label title="a short text of digits only (a phone number) is drawn in big digits"><input type="checkbox" id="pe-note-big"> Big digits</label></p></div></fieldset>
 <fieldset class="pe-note" id="pe-qr" hidden><legend>Wi-Fi password</legend>
 <p class="actions"><label>Password <input id="pe-qr-pw" type="password" size="24" maxlength="200" autocomplete="new-password" aria-label="Wi-Fi password (write-only)"></label>
 <button type="button" id="pe-qr-set">Store password</button> <button type="button" id="pe-qr-clear">Remove password</button>

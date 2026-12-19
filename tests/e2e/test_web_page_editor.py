@@ -110,7 +110,7 @@ def test_editor_desktop(base):
             assert pg.evaluate("(() => { const b = document.querySelector('.modal-body'); return b.scrollHeight <= b.clientHeight + 1; })()")
             assert pg.evaluate(UNLABELLED) == []
             stage = pg.locator("#pe-stage").bounding_box()
-            assert stage["width"] > 480  # the preview uses the room: not the old 11 px text
+            assert stage["width"] > 520  # the preview uses the room: not the old 11 px text
             # the whole grid is one box, "problems": shrink it with the keyboard (Alt+arrows resize, Shift = 5 cells)
             pg.locator("#pe-overlay .pe-b").first.focus()
             pg.keyboard.press("Alt+Shift+ArrowLeft")
