@@ -730,6 +730,9 @@ async def test_test_endpoint_edge_cases(wenv):
     st, t = await put(e, "plugins/same/test", {"type": "homeassistant", "config": {"url": "http://127.0.0.1:9"},
                                                "secrets": {"token": "typed-token-123456"}}, "post")
     assert st == 200 and t.get("supported") is not False and "typed-token-123456" not in json.dumps(t)
+    # a refusal about one option names it (#411), so the form can mark the input
+    st, t = await put(e, "plugins/bad/test", {"type": "homeassistant", "config": {"url": 5}}, "post")
+    assert st == 200 and t["ok"] is False and t["field"] == "url"
     # enabled must be a boolean
     st, _ = await put(e, "plugins", {"id": "en", "type": "clock", "enabled": "false"}, "post")
     assert st == 400

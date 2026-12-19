@@ -43,11 +43,12 @@
     if (!key) return;
     ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('#' + p + key); return f; });
     if (!f) return;
+    if (e.message) { var m = document.createElement('span'); m.className = 'field-msg'; m.setAttribute('data-field-msg', ''); m.textContent = visible(e.message); f._fieldMsg = m; f.insertAdjacentElement('afterend', m); }
     f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
     f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
     try { f.focus(); } catch (x) { /* hidden */ }
   }
-  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); } }
+  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); if (x._fieldMsg) { x._fieldMsg.remove(); x._fieldMsg = null; } } }
   // only the marks set from error.field: a form's own checks keep theirs
   function unmarkFields() { [].forEach.call(document.querySelectorAll('[data-field-err]'), unmark); }
   function showError(e) { var el = $('form-error'); unmarkFields(); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } markField(e); }

@@ -515,7 +515,10 @@ async def plugin_test(request: web.Request) -> web.Response:
     try:
         pid, cls, doc, lookup = await _probe_setup(request, body)
     except _BadOptions as e:
-        return web.json_response({"ok": False, "message": str(e)})
+        out = {"ok": False, "message": str(e)}
+        if e.field:
+            out["field"] = e.field  # the option the refusal is about: the form marks its input
+        return web.json_response(out)
     plugin = cls()
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
