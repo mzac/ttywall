@@ -94,6 +94,20 @@ def cell_px(pg):
               r.height * (65 / 67) / (+document.querySelector('#page-rows').value)]; }""")
 
 
+def settle(pg):
+    """The boxes slide (CSS transition, 150 ms) after a drop or a refused drag, and again when the server's answer to the
+    move arrives: wait until no animation runs and the boxes have not moved for 300 ms."""
+    snap = "() => [document.getAnimations().length, [...document.querySelectorAll('#pe-overlay .pe-b')].map(b => { " \
+           "const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })]"
+    last, calm, end = None, 0, time.monotonic() + 10
+    while calm < 6 and time.monotonic() < end:
+        now = pg.evaluate(snap)
+        calm = calm + 1 if now == last and now[0] == 0 else 0
+        last = now
+        pg.wait_for_timeout(50)
+    assert calm >= 6, "the boxes never came to rest"
+
+
 def centre(pg, i):
     b = pg.locator("#pe-overlay .pe-b").nth(i).bounding_box()
     return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, b
@@ -146,6 +160,10 @@ def test_editor_desktop(base):
             assert pg.evaluate(BOXES)[1][0] == 7
             assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
             # resize by dragging the south-east corner one cell wider and one taller
+            # (gravity off: it would float the box to row 0 and hide a lost width; the box slides back for 150 ms after the
+            # refused drag above, so wait for it to rest before taking aim at its corner)
+            pg.uncheck("#pe-float")
+            settle(pg)
             _, _, b = centre(pg, 1)
             sx, sy = b["x"] + b["width"] - 3, b["y"] + b["height"] - 3
             before = pg.evaluate(BOXES)[1]
@@ -196,6 +214,44 @@ def test_editor_desktop(base):
             assert pg.evaluate(BOXES) == arranged or len(pg.evaluate(BOXES)) == 2
             assert all(no_scrollbars(pg).values())
             assert [e for e in pg.errors if "422" not in e] == [], pg.errors  # the one 422 is the refused overlap
+            ctx.close()
+        finally:
+            br.close()
+
+
+# handle -> the change of [x, y, w, h] when it is dragged one cell outwards
+GROW = {"nw": [-1, -1, 1, 1], "n": [0, -1, 0, 1], "ne": [0, -1, 1, 1], "e": [0, 0, 1, 0],
+        "se": [0, 0, 1, 1], "s": [0, 0, 0, 1], "sw": [-1, 0, 1, 1], "w": [-1, 0, 1, 0]}
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["1280x800", "390x844"])
+def test_every_handle_resizes_in_its_directions(base, size):
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, size, "handles" + str(size["width"]))
+            two_boxes(pg)
+            pg.uncheck("#pe-float")  # gravity would move the box to the top and hide what a handle did
+            start = [5, 5, 3, 3]
+            set_boxes(pg, [[0, 0, 3, 3], start])
+            pg.locator("#pe-overlay .pe-b").nth(1).focus()  # selects it: the eight handles appear
+            cw, ch = cell_px(pg)
+            for z, (dx, dy, dw, dh) in GROW.items():
+                settle(pg)
+                hl = pg.locator(f"#pe-overlay .pe-b >> nth=1 >> .pe-h[data-z={z}]")
+                hl.scroll_into_view_if_needed()  # the Undo click above may have scrolled the editor
+                h = hl.bounding_box()
+                sx, sy = h["x"] + h["width"] / 2, h["y"] + h["height"] / 2
+                # outwards: east/south handles go right/down, west/north ones left/up
+                mx = (1 if "e" in z else -1 if "w" in z else 0) * cw
+                my = (1 if "s" in z else -1 if "n" in z else 0) * ch
+                pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + mx / 2, sy + my / 2, steps=3)
+                pg.mouse.move(sx + mx, sy + my, steps=3); pg.mouse.up()
+                got = pg.evaluate(BOXES)[1]
+                assert got == [start[0] + dx, start[1] + dy, start[2] + dw, start[3] + dh], (z, got)
+                pg.click("#pe-undo")
+                assert pg.evaluate(BOXES)[1] == start
+            assert pg.errors == [], pg.errors
             ctx.close()
         finally:
             br.close()
