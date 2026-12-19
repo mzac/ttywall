@@ -35,6 +35,16 @@ On the display, as root:
     curl -fsSk https://SERVER:8443/client/install.sh -o install.sh      # the page Displays > Add display shows the exact command
     sh install.sh --server https://SERVER:8443 --pin sha256:...
 
+A planned certificate change does not need pairing again: stage the new certificate on the server first
+(`POST /api/v1/tls/next` with `{}` for a new self-signed one, or `{"cert": "<PEM>", "key": "<PEM>"}`; About shows it as
+`tls_next` with the displays it was announced to). Connected displays store its pin as a second accepted pin, displays
+that connect later get it at attach (also after a server restart). Once every display you care about is listed,
+`POST /api/v1/tls/activate` switches without a restart (the old files stay as `tls/previous.*`). A certificate set with
+`TTYWALL_TLS_CERT_FILE` is not switched by ttywall (409 `managed_by_env`): install the staged `tls/next.crt` and
+`tls/next.key` from the data directory there and restart; the pin stays announced until then. A display that was
+offline during the announcement must be paired again. The client keeps at most 2 extra pins and, after
+the first connection to the new certificate, trusts only that one.
+
 The pin is shown in the web interface (About, and the pairing dialog). Compare it before you trust it: `-k` above only
 fetches the script, and the script itself checks the certificate against the pin before anything else. The same file is a
 release asset (`ttywall-client-install.sh`, built by `scripts/build-installer.py`) with `SHA256SUMS`.

@@ -239,7 +239,10 @@ async def start_http(config: Config, store: Store, registry: Any, metrics: Metri
     await web.TCPSite(runner, config.http_host, config.http_port).start()
     log.info("http listening on %s:%s", config.http_host, config.http_port)
     if tls is not None and config.https_port:
-        await web.TCPSite(runner, config.https_host, config.https_port, ssl_context=tls.context()).start()
+        sslctx = tls.context()
+        if web_ctx is not None:
+            web_ctx.tls_context = sslctx  # a planned certificate change reloads it (web/api_displays.py)
+        await web.TCPSite(runner, config.https_host, config.https_port, ssl_context=sslctx).start()
         log.info("https listening on %s:%s (certificate %s)", config.https_host, config.https_port,
                  tls.pin[:23] + "...")
     return runner

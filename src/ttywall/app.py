@@ -406,6 +406,13 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                              config_getter=lambda: current["config"], registry=registry,
                              plugin_registry=plugin_registry, readonly=proc.readonly, tls=tls)
         web_ctx.reapply = reapply
+        if tls is not None:  # a planned certificate change survives a restart: announce its pin again (3.7)
+            from ttywall.web.tls import resume_staged
+
+            nxt = resume_staged(proc.data_dir, tls)
+            if nxt is not None:
+                web_ctx.hub.announce_pin(nxt.pin)
+                log.info("a staged TLS certificate (%s...) is announced to the displays", nxt.pin[:23])
         restoring = {"on": False}
 
         def restart_for_restore() -> None:

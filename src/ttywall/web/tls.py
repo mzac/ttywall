@@ -101,3 +101,118 @@ def ensure_certificate(data_dir: str | None, cert_file: str | None = None,
         _create(cert, key)
         log.info("created a self-signed certificate in %s", d)
     return TlsMaterial(str(cert), str(key), fingerprint_of_pem(str(cert)), self_signed=True)
+
+
+# ---- a planned certificate change (3.7): stage the next certificate, announce its pin, then switch ------------
+
+NEXT_CERT_NAME, NEXT_KEY_NAME = "next.crt", "next.key"
+OLD_CERT_NAME, OLD_KEY_NAME = "previous.crt", "previous.key"
+
+
+def staged(data_dir: str | None) -> TlsMaterial | None:
+    """The staged next certificate, or None."""
+    if not data_dir:
+        return None
+    d = Path(data_dir) / "tls"
+    cert, key = d / NEXT_CERT_NAME, d / NEXT_KEY_NAME
+    if not (cert.exists() and key.exists()):
+        return None
+    try:
+        return TlsMaterial(str(cert), str(key), fingerprint_of_pem(str(cert)), self_signed=_self_issued(cert))
+    except (OSError, ValueError):
+        return None
+
+
+def _self_issued(path: Path) -> bool:
+    try:
+        from cryptography import x509
+
+        c = x509.load_pem_x509_certificate(path.read_bytes())
+        return c.issuer == c.subject
+    except Exception:  # noqa: BLE001 - only a label on About
+        return False
+
+
+def in_data_dir(material: TlsMaterial, data_dir: str | None) -> bool:
+    """True when the served certificate is ttywall's own file in ``<data dir>/tls`` (not TTYWALL_TLS_CERT_FILE):
+    only then can a staged certificate be promoted in place and survive a restart."""
+    if not data_dir:
+        return False
+    try:
+        return Path(material.cert_file).resolve() == (Path(data_dir) / "tls" / CERT_NAME).resolve()
+    except OSError:
+        return False
+
+
+def resume_staged(data_dir: str | None, current: TlsMaterial | None) -> TlsMaterial | None:
+    """At start: the staged certificate whose pin must be announced again, or None. A staged certificate that is
+    already the one served (the operator pointed TTYWALL_TLS_CERT_FILE at it, or installed it there) is done: its
+    files are removed unless they are the served files themselves."""
+    nxt = staged(data_dir)
+    if nxt is None or current is None:
+        return None
+    if nxt.pin != current.pin:
+        return nxt
+    try:
+        same = Path(nxt.cert_file).resolve() == Path(current.cert_file).resolve()
+    except OSError:
+        same = True
+    if not same:
+        discard(data_dir)
+    return None
+
+
+def stage(data_dir: str, cert_pem: str | None = None, key_pem: str | None = None) -> TlsMaterial:
+    """Stage the next certificate: the PEM files given (checked: the key must belong to the certificate) or a newly
+    generated self-signed one. Raises ValueError for unusable input."""
+    d = Path(data_dir) / "tls"
+    d.mkdir(parents=True, exist_ok=True)
+    cert, key = d / NEXT_CERT_NAME, d / NEXT_KEY_NAME
+    if bool(cert_pem) != bool(key_pem):
+        raise ValueError("give both the certificate and the key, or neither (to generate one)")
+    if cert_pem and key_pem:
+        _write_private(key, key_pem.encode("ascii", "replace"))
+        cert.write_bytes(cert_pem.encode("ascii", "replace"))
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(str(cert), str(key))
+            fingerprint_of_pem(str(cert))
+        except (ssl.SSLError, ValueError, OSError) as e:
+            discard(data_dir)
+            raise ValueError("the certificate and key are not a usable pair") from e
+        os.chmod(cert, 0o644)
+        self_signed = False
+    else:
+        _create(cert, key)
+        self_signed = True
+    m = staged(data_dir)
+    if m is None:
+        raise ValueError("the staged certificate could not be read back")
+    return TlsMaterial(m.cert_file, m.key_file, m.fingerprint, self_signed)
+
+
+def discard(data_dir: str | None) -> bool:
+    if not data_dir:
+        return False
+    d, gone = Path(data_dir) / "tls", False
+    for n in (NEXT_CERT_NAME, NEXT_KEY_NAME):
+        try:
+            (d / n).unlink()
+            gone = True
+        except FileNotFoundError:
+            pass
+    return gone
+
+
+def promote(data_dir: str) -> TlsMaterial:
+    """Make the staged certificate the served one: the current files move to ``previous.*``, the staged ones become
+    ``server.*``. Returns the new material."""
+    nxt = staged(data_dir)
+    if nxt is None:
+        raise ValueError("no certificate is staged")
+    d = Path(data_dir) / "tls"
+    for cur, old in ((CERT_NAME, OLD_CERT_NAME), (KEY_NAME, OLD_KEY_NAME)):
+        if (d / cur).exists():
+            os.replace(d / cur, d / old)
+    os.replace(d / NEXT_KEY_NAME, d / KEY_NAME)
+    os.replace(d / NEXT_CERT_NAME, d / CERT_NAME)
+    return TlsMaterial(str(d / CERT_NAME), str(d / KEY_NAME), nxt.fingerprint, self_signed=nxt.self_signed)

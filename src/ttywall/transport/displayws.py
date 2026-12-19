@@ -100,6 +100,19 @@ class DisplayHub:
 
     def __init__(self) -> None:
         self.sessions: dict[str, "DisplaySession"] = {}
+        self.announced_pin: str = ""  # a staged certificate's pin (3.7), sent to every session, now and later
+        self.announced_to: set[str] = set()  # display ids it was sent to
+
+    def announce_pin(self, pin: str) -> int:
+        """Send ``C {"pin": ...}`` to every connected display and to each one that connects while it is staged.
+        An empty pin ends the announcement. Returns the number of displays told now."""
+        self.announced_pin = pin
+        self.announced_to = set()
+        n = 0
+        for s in list(self.sessions.values()):
+            if pin and s.send_pin(pin):
+                n += 1
+        return n
 
     def connected(self, display_id: str) -> bool:
         return display_id in self.sessions
@@ -167,6 +180,13 @@ class DisplaySession:
         self.pending_key: tuple[str, str] | None = None  # (key id, hash) sent in a rekey, not yet confirmed
         self._last_record = 0.0
         self._close_task: asyncio.Future | None = None
+
+    def send_pin(self, pin: str) -> bool:
+        if self.dead:
+            return False
+        self.send_control({"pin": pin})
+        self.ctx.hub.announced_to.add(self.row.id)
+        return True
 
     # ---- output (sync callbacks of the registry -> a queue drained by the writer task) ---------------------------
 
@@ -354,6 +374,8 @@ class DisplaySession:
             return None
         self.viewer = v
         ctx.hub.sessions[self.row.id] = self
+        if ctx.hub.announced_pin:
+            self.send_pin(ctx.hub.announced_pin)  # a certificate change is planned (3.7)
         ctx.displays.record_seen(self.row.id, self.address, hello=self.hello)
         return hello
 

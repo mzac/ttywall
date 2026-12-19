@@ -390,6 +390,12 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
     tls = doc.get("tls")
     tls_rows = ([["Certificate SHA-256", tls.get("fingerprint_sha256")], ["Client pin", tls.get("pin")],
                  ["Self-signed", _cell(tls.get("self_signed"))]] if tls else [["TLS", "off"]])
+    nxt = doc.get("tls_next")
+    if nxt:  # a planned certificate change (3.7): the staged certificate and the displays its pin reached
+        told = set(nxt.get("announced_to") or [])
+        tls_rows += [["Next certificate (staged) SHA-256", nxt.get("fingerprint_sha256")],
+                     ["Next pin announced to", _cell(sorted(told))],
+                     ["Connected, not yet told", _cell([d for d in nxt.get("connected") or [] if d not in told])]]
     sections.append({"title": "Display TLS certificate", "table": {"head": ["Item", "Value"], "rows": tls_rows}})
     pl = doc.get("plugins") or {}
     org = pl.get("origins") or {}
