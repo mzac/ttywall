@@ -1405,6 +1405,31 @@
       sel.disabled = !ok || o === null || pageLocked;
       sel.title = ok && o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
     }
+    // #201: the note widget's options as a form; writes into the options JSON and keeps the other keys
+    var NOTE_F = [['pe-note-text', 'text', 's'], ['pe-note-align', 'align', 's'], ['pe-note-valign', 'valign', 's'], ['pe-note-colour', 'colour', 's'], ['pe-note-bold', 'bold', 'b'], ['pe-note-big', 'big', 'b']];
+    function syncNote() {
+      var b = psel >= 0 ? pbox[psel] : null, o = b && b.widget === 'note' ? optObject(b) : null, ok = !!b && b.widget === 'note';
+      $('pe-note').hidden = !ok; if (!ok) return;
+      NOTE_F.forEach(function (f) {
+        var n = $(f[0]), v = o ? o[f[1]] : undefined;
+        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null ? '' : String(v);
+        n.disabled = o === null || pageLocked;
+      });
+      $('pe-note').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
+    }
+    NOTE_F.forEach(function (f) {
+      $(f[0]).addEventListener(f[2] === 'b' || f[0] !== 'pe-note-text' ? 'change' : 'input', function () {
+        if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+        var n = $(f[0]), v = f[2] === 'b' ? (n.checked ? true : null) : n.value;
+        if (f[0] === 'pe-note-text') { if (!noteTyping) { pushUndo(); noteTyping = true; } o.text = v; }
+        else { pushUndo(); if (v === null || v === '') delete o[f[1]]; else o[f[1]] = v; }
+        pbox[psel].opt = JSON.stringify(o);
+        var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+        schedulePreview();
+      });
+    });
+    var noteTyping = false;
+    $('pe-note-text').addEventListener('blur', function () { noteTyping = false; });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
@@ -1648,7 +1673,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncOverlay();
+      syncCollapse(); syncNote(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -1679,7 +1704,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) syncCollapse(); schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -1843,7 +1868,7 @@
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview();
+      renderBoxes(); schedulePreview(); syncNote();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;
