@@ -23,6 +23,8 @@ getty and no login. It connects to the ttywall server over TLS and a WebSocket (
    glyphs (bars `░█`, three-shade sparklines). With no font chosen it patches the console-setup font.
 4. If the connection drops or no frame arrives for 10 s, it draws `DISCONNECTED since HH:MM` itself, then a small moving
    notice after `dim_after` seconds (burn-in protection), and reconnects with back-off.
+   The full screen also shows `clock not synchronised` (systemd-timesyncd flag or the kernel, via `adjtimex`) in place of a
+   wrong local time, and a `network` line: default gateway reachable (TCP connect, refused counts) and the server name resolves.
 5. If the key is revoked, it shows `key revoked` within 2 s and goes back to pairing.
 6. It feeds the systemd watchdog (`WatchdogSec=30`).
 

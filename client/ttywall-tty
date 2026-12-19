@@ -820,6 +820,21 @@ class DisconnectInfo:
     ip: str = ""
     link: str = ""
     since: float = 0.0  # wall-clock time the disconnect started
+    net: dict[str, bool | None] = field(default_factory=dict)  # clock, gateway, dns: True ok, False bad, None unknown
+
+
+def local_time_line(info: DisconnectInfo, now: float) -> str:
+    """The local time, or a warning instead of a wrong time while the clock is known not to be synchronised."""
+    if info.net.get("clock") is False:
+        return "local time    clock not synchronised"
+    return f"local time    {datetime.fromtimestamp(now):%a %Y-%m-%d  %H:%M:%S}"
+
+
+def net_line(net: dict[str, bool | None]) -> str:
+    """`network    gateway ok    dns FAILED` for the checks that have a result."""
+    names = (("gateway", "gateway"), ("dns", "dns"))
+    parts = [f"{label} {'ok' if net[k] else 'FAILED'}" for k, label in names if net.get(k) is not None]
+    return "network    " + "    ".join(parts) if parts else ""
 
 
 def render_disconnected(info: DisconnectInfo, now: float, cols: int, rows: int, notice_only: bool = False) -> bytes:
@@ -847,7 +862,8 @@ def render_disconnected(info: DisconnectInfo, now: float, cols: int, rows: int, 
         ("", f"retry    #{info.retry}, next in {info.next_in} s"),
         ("", ""),
         ("", f"this display    {info.display_id}    {info.ip or 'no address'} ({info.link or 'link unknown'})"),
-        ("", f"local time    {datetime.fromtimestamp(now):%a %Y-%m-%d  %H:%M:%S}"),
+        ("", local_time_line(info, now)),
+        ("", net_line(info.net)),
         ("", ""),
         ("\x1b[2;37m", "The picture above this line is drawn by this device itself. Nothing shown here comes "
                        "from the server."),
@@ -972,6 +988,69 @@ def local_ip(host: str) -> str:
             return s.getsockname()[0]
     except OSError:
         return ""
+
+
+def clock_synced(flag: str = "/run/systemd/timesync/synchronized") -> bool | None:
+    """True when the system clock is synchronised, False when the kernel says it is not, None when unknown.
+    systemd-timesyncd leaves a flag file; otherwise ask the kernel (adjtimex returns TIME_ERROR = 5 while unsynchronised)."""
+    if os.path.exists(flag):
+        return True
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        buf = ctypes.create_string_buffer(512)  # struct timex, modes = 0: read only
+        rc = libc.adjtimex(buf)
+        if rc < 0:
+            return None
+        return rc != 5
+    except (OSError, AttributeError, ImportError):
+        return None
+
+
+def default_gateway(route: str = "/proc/net/route") -> str:
+    text = _read_first(route) or ""
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        try:
+            if len(f) > 3 and f[1] == "00000000" and int(f[3], 16) & 2:
+                return socket.inet_ntoa(struct.pack("<I", int(f[2], 16)))
+        except ValueError:
+            continue
+    return ""
+
+
+def gateway_ok(gateway: str, timeout: float = 1.0) -> bool | None:
+    """A TCP connect to the default gateway: connected or refused both prove it answers; a timeout or
+    'no route' does not. None when there is no default route to ask."""
+    if not gateway:
+        return None
+    try:
+        with socket.create_connection((gateway, 80), timeout=timeout):
+            return True
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+
+
+def dns_ok(host: str) -> bool | None:
+    """Does the server's name resolve (blocking; run it in a thread). None for an address or no name."""
+    if not host:
+        return None
+    try:
+        socket.inet_pton(socket.AF_INET6 if ":" in host else socket.AF_INET, host)
+        return None
+    except (OSError, ValueError):
+        pass
+    try:
+        socket.getaddrinfo(host, None)
+        return True
+    except OSError:
+        return False
+
+
+def net_checks(host: str) -> dict[str, bool | None]:
+    return {"clock": clock_synced(), "gateway": gateway_ok(default_gateway()), "dns": dns_ok(host)}
 
 
 def sd_notify(msg: str) -> None:
@@ -2168,6 +2247,10 @@ class Client:
         self.frame_timeout = frame_timeout
         self._backoff = backoff
         self._probes = probes
+        self._net: dict[str, bool | None] = {}  # last result of net_checks, kept across DISCONNECTED screens
+        self._net_check: asyncio.Future | None = None  # at most one check in flight
+        self._net_next = 0.0
+        self._net_at = 0.0
         self._cpu_prev: tuple[int, int] | None = None
         self.say = say or (lambda m: None)  # progress for a person at a terminal (--pair)
         self.started = clock()
@@ -2697,6 +2780,8 @@ class Client:
             remaining = end - self._clock()
             if remaining <= 0:
                 break
+            if self._probes:
+                info.net = self._poll_net()
             self._refresh_size()
             info.next_in = max(int(remaining + 0.99), 0)
             dim = (self._clock() - t0) >= self.s.dim_after or (
@@ -2704,6 +2789,21 @@ class Client:
             await self._draw(render_disconnected(info, self._wall(), self.cols, self.rows, notice_only=dim))
             sd_notify("WATCHDOG=1")
             await self._sleep(min(1.0, remaining))
+
+    def _poll_net(self) -> dict[str, bool | None]:
+        """Clock, gateway and DNS checks in a thread, at most every 5 s and one at a time (a hanging DNS lookup
+        must not pile up threads across reconnect attempts); returns the last known result meanwhile."""
+        fut = self._net_check
+        if fut is not None and fut.done():
+            try:
+                self._net, self._net_at = fut.result(), self._clock()
+            except Exception:
+                pass
+            fut = self._net_check = None
+        if fut is None and self._clock() >= self._net_next:
+            self._net_next = self._clock() + 5.0
+            self._net_check = asyncio.get_running_loop().run_in_executor(None, net_checks, self.target.host)
+        return self._net if self._clock() - self._net_at <= 30.0 else {}  # nothing from an earlier outage
 
     async def _sleep(self, seconds: float) -> None:
         try:

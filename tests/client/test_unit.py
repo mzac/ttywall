@@ -6,6 +6,7 @@ import ast
 import asyncio
 import os
 import re
+import socket
 import struct
 import sys
 from pathlib import Path
@@ -293,3 +294,29 @@ def test_identity_reports_the_file_hash_and_the_installers_build_id(tt, tmp_path
     monkeypatch.setattr(tt, "_IDENT", None)
     assert "build" not in tt.identity(str(tmp_path / "none"))
     monkeypatch.setattr(tt, "_IDENT", None)
+
+
+def test_net_checks_and_disconnected_lines(tt, tmp_path, monkeypatch):
+    assert tt.clock_synced(str(tmp_path)) is True  # the flag exists
+    route = tmp_path / "route"
+    route.write_text("Iface\tDestination\tGateway\tFlags\n"
+                     "eth0\t00000000\t010200C0\t0003\n")
+    assert tt.default_gateway(str(route)) == "192.0.2.1"
+    assert tt.default_gateway(str(tmp_path / "none")) == ""
+    assert tt.gateway_ok("") is None
+    assert tt.dns_ok("192.0.2.1") is None and tt.dns_ok("") is None
+    def no_dns(*a, **k):
+        raise socket.gaierror("no name")
+    monkeypatch.setattr(tt.socket, "getaddrinfo", no_dns)  # no real lookup in tests
+    assert tt.dns_ok("ttywall.example.com") is False
+    info = tt.DisconnectInfo(since=0.0, net={"clock": False, "gateway": True, "dns": False})
+    text = plain(tt.render_disconnected(info, 5.0, 100, 30))
+    assert "clock not synchronised" in text and "gateway ok" in text and "dns FAILED" in text
+    assert "1970" not in text
+    ok = plain(tt.render_disconnected(tt.DisconnectInfo(since=0.0, net={"clock": True}), 5.0, 100, 30))
+    assert "1970" in ok and "network" not in ok
+    for cols, rows in ((40, 8), (160, 45), (240, 67)):  # text stays inside the screen
+        out = tt.render_disconnected(info, 5.0, cols, rows).decode()
+        for m in re.finditer(r"\x1b\[(\d+);(\d+)H([^\x1b]*)", out):
+            r, c, txt = int(m.group(1)), int(m.group(2)), m.group(3)
+            assert 1 <= r <= rows and c >= 1 and c - 1 + len(txt) <= cols
