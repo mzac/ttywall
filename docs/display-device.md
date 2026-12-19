@@ -28,6 +28,9 @@ getty and no login. It connects to the ttywall server over TLS and a WebSocket (
    timeout a completed entry in the neighbour table `/proc/net/arp` counts too, so a gateway that drops the port is not
    shown as FAILED) and the server name resolves. The `this display` line names the link: the default route's interface
    (else a physical one) with `ethernet` and its speed, or `wifi`, e.g. `eth0 up, ethernet 1000 Mb/s`.
+   While connected the client sends these checks in its status frame (every 5 min); the Displays page shows them and Home
+   Assistant gets per display "Clock check", "Gateway check", "DNS check" (problem sensors, on = failed) and "Network link"
+   (unknown while the display is offline).
 5. If the key is revoked, it shows `key revoked` within 2 s and goes back to pairing.
 6. It feeds the systemd watchdog (`WatchdogSec=30`).
 
