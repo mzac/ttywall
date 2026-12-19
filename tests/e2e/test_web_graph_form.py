@@ -64,13 +64,15 @@ def test_graph_form(base, size, name):
             assert pg.locator("#pe-graph-down").input_value() == "wan.rx"
             pg.fill("#pe-graph-title", "FIBRE"); pg.press("#pe-graph-title", "Tab")
             pg.fill("#pe-graph-link", "Backup line"); pg.press("#pe-graph-link", "Tab")
+            assert pg.locator("#pe-graph-subtitle").input_value() == ""
+            pg.fill("#pe-graph-subtitle", "Backup line via node1"); pg.press("#pe-graph-subtitle", "Tab")
             pg.fill("#pe-graph-hours", "6"); pg.press("#pe-graph-hours", "Tab")
             pg.uncheck("#pe-graph-strip")
             pg.select_option("#pe-graph-pixels", "off")
             pg.click("#pe-graph summary")
             pg.fill("#pe-graph-loss", ""); pg.press("#pe-graph-loss", "Tab")
             o = json.loads(pg.locator(OPT).first.input_value())
-            assert o == {"title": "FIBRE", "link": "Backup line", "hours": 6, "strip": False, "pixels": "off", "loss": ""}, o
+            assert o == {"title": "FIBRE", "link": "Backup line", "subtitle": "Backup line via node1", "hours": 6, "strip": False, "pixels": "off", "loss": ""}, o
             shot(pg, "graph-form-" + name)
             pg.check("#pe-graph-strip")
             pg.fill("#pe-graph-title", "INTERNET"); pg.press("#pe-graph-title", "Tab")
@@ -78,6 +80,8 @@ def test_graph_form(base, size, name):
             assert "strip" not in o and "title" not in o, o                          # a default is not written
             pg.click("#pe-undo")
             assert pg.locator("#pe-graph-title").input_value() == "FIBRE"            # the form follows undo
+            pg.fill("#pe-graph-subtitle", ""); pg.press("#pe-graph-subtitle", "Tab")
+            assert "subtitle" not in json.loads(pg.locator(OPT).first.input_value())  # empty = built, not written
             pg.click("#pe-adv > summary")
             pg.locator(OPT).first.fill(json.dumps({"title": "X", "stats": False, "extra": 1}))
             assert pg.locator("#pe-graph-title").input_value() == "X"

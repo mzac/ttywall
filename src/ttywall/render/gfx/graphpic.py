@@ -133,7 +133,12 @@ def _header(dr: ImageDraw.ImageDraw, w: int, k: float, m: int, d: GraphData) -> 
     dr.text((m, round(30 * k)), d.title, font=ft, fill=TXT)
     tw = dr.textlength(d.title, font=ft)
     fs = _font(26 * k)
-    dr.text((m + tw + 40 * k, round(44 * k)), d.subtitle, font=fs, fill=DIM)
+    x = m + tw + 40 * k
+    room = w - m - x - ((dr.textlength(d.updated, font=fs) + 30 * k) if d.updated else 0)
+    sub = d.subtitle
+    while sub and dr.textlength(sub, font=fs) > room:  # a long title + free-text subtitle must not run into "updated"
+        sub = sub[:-1]
+    dr.text((x, round(44 * k)), sub, font=fs, fill=DIM)
     if d.updated:
         dr.text((w - m, round(44 * k)), d.updated, font=fs, fill=DIM, anchor="ra")
 

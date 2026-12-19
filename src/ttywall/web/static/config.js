@@ -1589,7 +1589,7 @@
     var noteTyping = false;
     $('pe-note-text').addEventListener('blur', function () { noteTyping = false; });
     // #330: the graph widget's options as a form (a text field holds its default until changed; the default is not written)
-    var GRAPH_F = [['title', 'title', 's', 'INTERNET'], ['link', 'link', 's', 'WAN'], ['hours', 'hours', 'n', 24], ['pixels', 'pixels', 'p', 'auto'],
+    var GRAPH_F = [['title', 'title', 's', 'INTERNET'], ['link', 'link', 's', 'WAN'], ['subtitle', 'subtitle', 's', ''], ['hours', 'hours', 'n', 24], ['pixels', 'pixels', 'p', 'auto'],
       ['stats', 'stats', 'b', true], ['strip', 'strip', 'b', true], ['ip', 'ip', 's', 'wan/ip,wan2/ip'],
       ['down', 'down', 's', 'wan.rx'], ['up', 'up', 's', 'wan.tx'], ['down_peak', 'down_peak', 's', 'wan.rx_max'], ['up_peak', 'up_peak', 's', 'wan.tx_max'],
       ['latency', 'latency', 's', 'wan.latency'], ['latency_max', 'latency_max', 's', 'wan.latency_max'], ['loss', 'loss', 's', 'wan.loss']];
