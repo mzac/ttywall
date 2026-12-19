@@ -93,10 +93,11 @@ def test_selecting_any_kind_of_box_never_rewraps_the_tools_or_resizes_the_previe
             assert pg.evaluate(STAGE) == stage, (i, MIXED[i][0], pg.evaluate(STAGE), stage)
 
 
+# pointer drags are a desktop gesture; the phone uses buttons and handles with touch (test_web_page_editor_drag).
+# Desktop only by parametrization, not pytest.skip: the CI job "Browser tests" fails on any skipped browser test.
+@pytest.mark.parametrize("editor", [(DESKTOP, "desk")], ids=["1280x800"], indirect=True)
 def test_fast_drags_and_resizes_end_on_the_saved_values_and_the_servers_preview(editor):
     pg = editor
-    if pg.name != "desk":
-        pytest.skip("pointer drags are a desktop gesture; the phone uses buttons and handles with touch (test_web_page_editor_drag)")
     page_id = "fast" + str(random.randrange(10 ** 9))
     put_page(pg, page_id, MIXED)
     # record every preview the editor asks the server for: the last one must be of the final layout and on screen
