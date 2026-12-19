@@ -155,6 +155,10 @@ Completed pods are ignored, as are namespaces in `exclude_namespaces`. Pod, work
 while they are a problem; nodes always have an item. Item keys: `node/<name>`, `pod/<ns>/<name>`,
 `workload/<kind>/<ns>/<name>`, `job/...`, `cronjob/...`, `pvc/...`, `pdb/...`, `event/...`.
 
+## Strip text
+
+The source publishes the fact `strip` for the core `strip` widget, such as `8/8` (ready nodes).
+
 ## Widgets
 
 | Widget | Shows | Options |

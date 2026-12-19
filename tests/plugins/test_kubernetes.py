@@ -121,7 +121,7 @@ async def test_healthy_cluster_and_read_only(k8s):
     try:
         await h.until(lambda: h.snaps)
         f = h.last.facts
-        assert f["nodes/total"] == 3 and f["nodes/ready"] == 3
+        assert f["nodes/total"] == 3 and f["nodes/ready"] == 3 and f["strip"] == "3/3"
         assert f["pods/running"] == 4 and f["pods/completed"] == 1
         assert f["workloads/total"] == 4 and f["workloads/degraded"] == 0
         assert f["node/node1/roles"] == "control-plane" and f["node/node2/status"] == "Ready"

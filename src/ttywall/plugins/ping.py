@@ -276,7 +276,8 @@ class PingPlugin(Plugin):
             "targets": rows, "total": len(rows), "up": len(up),
             "down": sum(1 for r in rows if r["state"] == "down"),
             "avg_rtt": round(sum(rtts) / len(rtts), 1) if rtts else None,
-            "icmp": "icmp" in icmp, "notes": notes})
+            "icmp": "icmp" in icmp, "notes": notes,
+            "strip": (f"{len(up)}/{len(rows)}" + (f" {sum(rtts) / len(rtts):.0f} ms" if rtts else "")) if rows else ""})
 
     async def test(self, ctx: Context) -> str:
         t = self._targets(ctx)[0]

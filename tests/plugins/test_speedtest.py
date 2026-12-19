@@ -59,6 +59,7 @@ async def test_healthy_values_and_history(st):
     f = snap.facts
     assert (f["down"], f["up"], f["ping"], f["runs"]) == (940.0, 480.0, 11.2, 5)
     assert f["history_down"] == [940.0] * 5
+    assert f["strip"] == "940/480 Mbit/s"
 
 
 async def test_slow_runs_in_a_row_warn_and_clear(st):

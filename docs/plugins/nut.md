@@ -62,6 +62,10 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | upsd not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
 | Wrong user or password, or access denied | `auth failed`, not retried quickly |
 
+## Strip text
+
+The source publishes the fact `strip` for the core `strip` widget, such as `100% 30m` (lowest charge and its runtime; `on battery` in front when a UPS runs on battery).
+
 ## Widgets
 
 | Widget | Shows |

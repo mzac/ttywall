@@ -52,6 +52,10 @@ Failed runs are not counted as slow runs. The problem clears with the first run 
 Speeds are shown in Mbit/s (the plugin prefers the `download_bits` field and falls back to `download` in bytes per
 second times eight). Keep the interval slow: results only change when Speedtest Tracker runs a test.
 
+## Strip text
+
+The source publishes the fact `strip` for the core `strip` widget, such as `940/480 Mbit/s` (last good run).
+
 ## Widgets
 
 | Widget | Shows |

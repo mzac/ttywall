@@ -107,6 +107,7 @@ async def test_icmp_healthy_with_facts_and_ipv6(icmp):
     assert (row["method"], row["state"], row["loss"]) == ("icmp", "ok", 0.0)
     assert row["rtt"] is not None and row["min"] <= row["rtt"] <= row["max"] and row["jitter"] is not None
     assert snap.facts["up"] == 2 and snap.facts["total"] == 2 and snap.facts["icmp"] is True
+    assert snap.facts["strip"].startswith("2/2 ") and snap.facts["strip"].endswith(" ms")
     assert len(row["history"]) == 1
 
 
@@ -148,7 +149,7 @@ async def test_down_after_n_failed_polls_then_recovers(icmp):
         i = by_key(snap)["target/router"]
         assert i.severity is Severity.CRIT and "3 polls in a row" in i.detail
         assert snap.facts["targets"][0]["state"] == "down" and snap.facts["down"] == 1 and snap.facts["up"] == 0
-        assert snap.facts["avg_rtt"] is None
+        assert snap.facts["avg_rtt"] is None and snap.facts["strip"] == "0/1"
         icmp.lose = set()
         assert by_key(await poll(h))["target/router"].severity is Severity.OK
         icmp.lose = {1, 2, 3}
