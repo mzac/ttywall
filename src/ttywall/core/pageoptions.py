@@ -117,10 +117,15 @@ def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
         for i, box in enumerate(page.get("boxes") or [], 1):
             if not isinstance(box, Mapping) or not isinstance(box.get("options"), Mapping):
                 continue
+            opts = dict(box["options"])
+            if "collapse" in opts:  # the layout's own option (#161), valid on every widget
+                if opts["collapse"] is not False and str(opts["collapse"]).lower() not in ("off", "auto"):
+                    out.append((str(pname), i, ("collapse",), "collapse: allowed: off, auto"))
+                opts.pop("collapse")
             schema = _schema_of(plugin_types, str(box.get("widget", "")), plugin_dirs)
             if schema is None:
                 continue
-            for err in jsonschema.Draft202012Validator(schema).iter_errors(dict(box["options"])):
+            for err in jsonschema.Draft202012Validator(schema).iter_errors(opts):
                 opt, msg = _describe(err, schema)
                 out.append((str(pname), i, opt, msg))
     return out

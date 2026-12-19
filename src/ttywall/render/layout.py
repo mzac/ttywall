@@ -120,6 +120,84 @@ def _shown_problems(widget: Any, view: Any, problems: list[Problem]) -> list[Pro
     return [p for p in problems if p.synthetic or p.item_key in keys]
 
 
+def collapse_wanted(box: Box) -> bool:
+    """``collapse: auto`` on a box (#161); anything else is off."""
+    return str(box.options.get("collapse", "off")).lower() == "auto"
+
+
+def _widget_options(box: Box) -> Mapping[str, Any]:
+    """The options the widget sees: ``collapse`` belongs to the layout."""
+    if "collapse" not in box.options:
+        return box.options
+    return {k: v for k, v in box.options.items() if k != "collapse"}
+
+
+def collapsed_label(store: Store, box: Box) -> str | None:
+    """The word for a box that has nothing to show and may shrink to one line (#161), else None. Nothing to show =
+    a problems box without problems, or a source box whose source is healthy and has no open problem among the items
+    the box shows. Values, notes and messages never collapse."""
+    if not collapse_wanted(box):
+        return None
+    if box.widget == "problems":
+        return "all clear" if not store.problems() else None
+    if box.widget in ("value", "note", "messages"):
+        return None
+    plugin_id, _, wname = box.widget.partition(".")
+    if plugin_id not in store.source_ids():
+        return None
+    view = store.view(plugin_id)
+    probs = [p for p in store.problems() if p.source_id == plugin_id]
+    factory = store.widget_factories(plugin_id).get(wname)
+    if factory is None:
+        return None
+    try:
+        widget = factory(_widget_options(box))
+        if hasattr(widget, "render_group"):
+            members = group_members(store, getattr(widget, "group", None) or "") or [plugin_id]
+            probs = [p for p in store.problems() if p.source_id in members]
+        elif hasattr(widget, "shown_items"):
+            probs = _shown_problems(widget, view, probs)
+    except Exception:
+        return None
+    if probs:
+        return None
+    label, _fg = W.state_label(probs, view)
+    return label if label in ("ok", "all clear", "") else None
+
+
+def _reflow(rects: list[tuple[Box, int, int, int, int]], collapsed: set[int]) -> list[tuple[Box, int, int, int, int]]:
+    """Shrink the collapsed boxes (indexes into ``rects``) to one row and give the rows to a neighbour in the same
+    column: the box below it (which must lie within its columns) grows upwards, else the box above grows downwards
+    and the strip moves to the bottom. Without such a neighbour the strip stays where it is. Boxes are handled in
+    page order, so the result is stable."""
+    out = [list(r[1:]) for r in rects]
+    for i in sorted(collapsed):
+        x, y, w, h = out[i]
+        free = h - 1
+        if free <= 0:
+            continue
+
+        def inside(j: int) -> bool:
+            return j != i and j not in collapsed and out[j][0] >= x and out[j][0] + out[j][2] <= x + w
+
+        below = [j for j in range(len(out)) if inside(j) and out[j][1] == y + h]
+        above = [j for j in range(len(out)) if inside(j) and out[j][1] + out[j][3] == y]
+        if below:
+            for j in below:
+                out[j][1] -= free
+                out[j][3] += free
+            out[i][3] = 1
+            out[i][1] = y
+        elif above:
+            for j in above:
+                out[j][3] += free
+            out[i][1] = y + free
+            out[i][3] = 1
+        else:
+            out[i][3] = 1
+    return [(rects[k][0], *out[k]) for k in range(len(rects))]
+
+
 def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name: str) -> None:
     """The text version of a camera page (text displays, the web mirror, /view): one placeholder line per camera,
     never a picture and never an error. A text display never causes a fetch: the hub is only asked what it has."""
@@ -340,7 +418,7 @@ def _draw_box(
     widget, group, members, err = None, None, [plugin_id], None
     if factory is not None:
         try:
-            widget = factory(box.options)
+            widget = factory(_widget_options(box))
             group = getattr(widget, "group", None) if hasattr(widget, "render_group") else None
         except Exception as e:  # reported below, inside the box
             err = e
@@ -534,8 +612,21 @@ def render_page(
         # terminal too small for this page: keep only the essential PROBLEMS box
         prob = next((b for b in page.boxes if b.widget == "problems"), Box("problems", 0, 0, 1, 1))
         fit = [(prob, 0, 0, area.w, area.h)]
-    for b, x, y, w, h in fit:
+    strips: dict[int, str] = {}
+    if len(fit) > 1:
+        for k, r in enumerate(fit):
+            word = collapsed_label(store, r[0])
+            if word is not None:
+                strips[k] = word
+        if strips:
+            fit = _reflow(fit, set(strips))
+    for k, (b, x, y, w, h) in enumerate(fit):
         try:
+            if k in strips:
+                title = b.title or ("PROBLEMS" if b.widget == "problems" else b.widget.replace(".", " "))
+                sub = area.sub(x, y, w, h)
+                sub.text_ellipsis(0, 0, f"{title}  {strips[k]}", w, W.C_DIM)
+                continue
             idx = next((i for i, pb in enumerate(page.boxes) if pb is b), len(page.boxes))
             _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll, env,
                       pixels is not None, grid.pixel_marks, header_info)

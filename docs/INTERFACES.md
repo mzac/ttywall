@@ -1063,6 +1063,13 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 
 ### 16.x Grouped rows in the problems list (issue #160)
 
+Every box takes `collapse: off|auto` (default `off`, #161). With `auto`, a box with nothing to show (a problems box without
+problems; a source box whose source is healthy and has no open problem among the items the box shows; values, notes and
+messages never collapse) is drawn as one line, `TITLE  all clear`, and the freed rows go to the boxes directly below it
+(which must lie within its columns), else to the boxes directly above it (the line then sits at the bottom of the area);
+with no such neighbour the line stays where it was. Decided per render from the same state, so the layout is stable
+within a render, and the box expands as soon as something appears. Lists that cut show `+N more` (the shared table).
+
 The core `problems` box takes two options in its page definition: `group: auto|off` (default `auto`) and `columns: 1|2`.
 `core/problemgroups.py` collapses problems with the same source, check, severity, ack state and detail (digits in the detail
 count as equal) into one row `node1-6 / Reboot Required (6)` (age = the oldest member). The check is the part of the title
