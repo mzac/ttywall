@@ -111,6 +111,7 @@ class Viewer:
     bell_seen: set | None = None  # crit problem keys this display has rung for (None: not initialised, #135)
     bell_next: float = 0.0  # repeat: the next ring while a critical problem stays unacknowledged
     bell_rung: int = 0  # repeat: rings of the current episode
+    bell_ev_seen: float | None = None  # messages and timers that asked for a ring are older than this (#256)
     bell_last: float = -1e9  # when this display last rang
     cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
     cam_tiles: int = 0  # ... of which the grid shows
@@ -200,6 +201,7 @@ class ViewerRegistry:
         self.keyboard = Keyboard(self)
         self._missing_since: dict[str, float] = dict(getattr(self.store, "display_missing", {}))  # kept across restarts
         self._next_prune = 0.0
+        self._ring_events: list[float] = []  # when timers that ask for a bell finished (#256)
         self._init_display_metrics()
         self.prune_unknown_displays()
 
@@ -900,9 +902,14 @@ class ViewerRegistry:
         rings; an ack, a resolve or a mute ends it by itself. A display that attaches does not ring for what is
         already open."""
         mode = dash.effective_bell(self.config, self.store.display_state(v.display_id), v.display_id)
+        quiet = dash.bell_quiet_now(self.config, v.display_id, now)  # #256: quiet hours force off, or down to once
+        if quiet is not None and (mode == "repeat" or quiet == "off"):
+            mode = quiet
         if mode == "off" or not v.send_control or "bell" not in v.caps:
             v.bell_seen = None
+            v.bell_ev_seen = now
             return
+        self._bell_events(v, now, crit is None)
         if crit is None:  # muted: nothing rings, and what turns critical now stays quiet after the mute ends
             seen = set(v.bell_seen or ())
             v.bell_seen = seen | {p.key for p in self.store.problems() if p.severity is Severity.CRIT}
@@ -929,6 +936,30 @@ class ViewerRegistry:
             v.bell_rung += 1
             v.bell_next = now + BELL_REPEAT_EVERY
         if ring:
+            v.bell_last = now
+            self._safe_control(v, {"bell": {"count": BELL_COUNT}})
+
+    def on_timer_event(self, ev: Any) -> None:
+        """A timer finished (``TimerEngine`` listener): when it asks for a bell, every display that rings may ring."""
+        if getattr(ev, "bell", False):
+            self._ring_events = (self._ring_events + [self.clock()])[-20:]
+
+    def _bell_events(self, v: Viewer, now: float, muted: bool) -> None:
+        """One ring for the messages posted with ``bell`` for this display and the timers that finished with ``bell``
+        since the last look (#256). Never for what was there when the display attached, never while muted, and not
+        again within BELL_MIN_GAP (it waits; anything older than a minute is dropped)."""
+        seen = v.bell_ev_seen
+        v.bell_ev_seen = now
+        if seen is None or muted:
+            return
+        eff = dash.effective_dashboard(self.config, self.store.display_state(v.display_id), v.display_id)
+        dashboard = eff.id if eff else None
+        due = any(seen < t <= now and now - t < 60.0 for t in self._ring_events) or any(
+            m.bell and m.matches(v.display_id, dashboard) and seen < m.created and now - m.created < 60.0
+            for m in self.store.messages.active(now))
+        if due and now - v.bell_last < BELL_MIN_GAP:
+            v.bell_ev_seen = seen  # too soon after the last ring: it waits
+        elif due:
             v.bell_last = now
             self._safe_control(v, {"bell": {"count": BELL_COUNT}})
 

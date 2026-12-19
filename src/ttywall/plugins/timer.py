@@ -54,6 +54,8 @@ def _timer_schema() -> dict[str, Any]:
                             "description": "off, or raise an item of this severity (flashes until acknowledged)"},
             "finish_hold": {"type": "number", "minimum": 0, "default": 10, "title": "Finished item stays",
                             "description": "Minutes; 0 = until the timer is started again or cancelled"},
+            "bell": {"type": "boolean", "default": False, "title": "Ring the bell when finished",
+                     "description": "Rings the console bell of displays that have a bell setting (not in their quiet hours)"},
             "last_minutes": {"type": "number", "minimum": 0, "default": 0, "title": "Last minutes",
                              "description": "Raise an item during the last N minutes (0 = off)"},
             "last_severity": {"enum": list(T.LAST_ITEMS), "default": "info", "title": "Last minutes severity"},

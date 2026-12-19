@@ -179,8 +179,16 @@ every 60 s while a critical problem stays unacknowledged, at most 10 rings per e
 10 s: a problem that turns critical sooner after the last ring (a flapping one) rings when the 10 s are over, if it is still
 critical. Never while the wall is muted (with `once`, critical problems that start during a mute stay quiet after it ends;
 with `repeat`, any critical problem still unacknowledged when it ends resumes the repeat). A server that does not know `bell` never sends it; a client without the `bell` capability is
-never sent it. Not built: a buzzer on a GPIO pin (configured on the device), quiet hours, bell for message board posts
-and finished timers.
+never sent it.
+
+**Bell, follow-ups (#256).** Quiet hours: `displays.<id>.bell_quiet: {from: "22:00", to: "07:00", mode: off|once}` (server
+time zone; an end at or before the start runs into the next day). Inside the window the bell is `off` (default `mode`), or
+at most `once` (a `repeat` display does not repeat; messages and timers still ring once). Triggers besides a critical
+problem: a message posted with `bell: true` (docs/messages.md) rings the displays it is shown on, and a timer with
+`bell: true` (docs/plugins/timer.md; quick timers ring) rings every display when it finishes. They use the same `C {"bell"}`
+frame, the same 10 s gap, quiet hours and mute, and only displays whose `bell` is not `off`; what happened before the
+display attached never rings. Not built: a buzzer on a GPIO pin (configured on the device, needs hardware), per-display
+pattern options (count, repeat interval, limit).
 
 ### 2.6 `S` payload
 

@@ -70,6 +70,7 @@ class TimerDef:
     last_minutes: float = 0.0   # an item in the last N minutes (0 = off)
     last_severity: str = "info"
     quick: bool = False
+    bell: bool = False          # #256: ring the console bell of displays with a bell setting when it finishes
 
     @property
     def key(self) -> str:
@@ -85,6 +86,7 @@ class Event:
     kind: str
     at: float
     quick: bool = False
+    bell: bool = False
 
     def doc(self) -> dict[str, Any]:
         return {"event_type": "finished", "timer": self.key, "source": self.source, "id": self.id,
@@ -185,6 +187,12 @@ def check_def(raw: Mapping[str, Any], default_tz: str = "UTC") -> tuple[list[str
     return None
 
 
+def _flag(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError("bell")
+    return v
+
+
 def make_def(source: str, raw: Mapping[str, Any], default_tz: str = "UTC") -> TimerDef:
     """A ``TimerDef`` from one entry of a ``timer`` source's ``timers`` option. Raises ``ValueError(<option>)``."""
     tid = str(raw.get("id", ""))
@@ -236,7 +244,8 @@ def make_def(source: str, raw: Mapping[str, Any], default_tz: str = "UTC") -> Ti
     label = str(raw.get("label") or tid)[:60]
     return TimerDef(source=source, id=tid, label=label, kind=kind, target=target, start=start, repeat=repeat,
                     duration=duration, tz=tzname, seconds=bool(raw.get("seconds", True)), role=role,
-                    finish_item=fi, finish_hold=nums[0], last_minutes=nums[1], last_severity=ls)
+                    finish_item=fi, finish_hold=nums[0], last_minutes=nums[1], last_severity=ls,
+                    bell=_flag(raw.get("bell", False)))
 
 
 def parse_defs(source: str, options: Mapping[str, Any], default_tz: str = "UTC") -> list[TimerDef]:
@@ -615,7 +624,7 @@ class TimerEngine:
         self._seq += 1
         tid = f"q{self._seq}"
         d = TimerDef(source=src, id=tid, label=(label.strip() or "Timer")[:60], kind="timer", duration=secs,
-                     tz=self.default_tz, quick=True, finish_item="off")
+                     tz=self.default_tz, quick=True, finish_item="off", bell=True)
         self._quick[d.key] = d
         return self.command(d.key, "start", secs, by=by)
 
@@ -640,11 +649,11 @@ class TimerEngine:
                     if lf is None or w.last > float(lf):
                         s["last_fired"] = w.last
                         if now - w.last < LATE_EVENT:
-                            fired.append(Event(d.key, d.source, d.id, str(s.get("label") or d.label), d.kind, w.last))
+                            fired.append(Event(d.key, d.source, d.id, str(s.get("label") or d.label), d.kind, w.last, bell=d.bell))
                         self._touch()
                 elif d.kind == "timer" and s is not None and s.get("state") == "running" and float(s["end"]) <= now:
                     s.update(state="finished", end=None, remaining=0.0, finished_at=now, last_fired=now)
-                    fired.append(Event(d.key, d.source, d.id, str(s.get("label") or d.label), d.kind, now, d.quick))
+                    fired.append(Event(d.key, d.source, d.id, str(s.get("label") or d.label), d.kind, now, d.quick, d.bell))
                     self._touch()
         for k, q in list(self._quick.items()):
             fa = self._state.get(k, {}).get("finished_at")

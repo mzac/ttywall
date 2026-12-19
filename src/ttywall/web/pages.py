@@ -216,7 +216,7 @@ async def displays_page(request: web.Request) -> web.Response:
                            "theme": doc.get("theme"), "schedules": doc.get("schedules", True),
                            "fonts": d.get("fonts"), "effective": d.get("effective"), "too_small": d.get("too_small_pages"),
                            "connected": bool(d.get("connected")),
-                           **{k: d[k] for k in ("mode", "messages", "bell", "lock_vt", "fps", "bandwidth", "graphics", "keyboard") if k in d}}
+                           **{k: d[k] for k in ("mode", "messages", "bell", "bell_quiet", "lock_vt", "fps", "bandwidth", "graphics", "keyboard") if k in d}}
     cfg = ctx.config_getter()
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),

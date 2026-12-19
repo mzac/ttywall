@@ -28,6 +28,15 @@ COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page",
             "font_test", "mode", "camera", "camera_clear", "reset_radar_view")
 
 
+def _quiet_doc(q: Any) -> dict[str, str] | None:
+    """#256: the display's quiet hours for the bell as the form shows them."""
+    if not q:
+        return None
+    from ttywall.core.schedules import fmt_hhmm
+
+    return {"from": fmt_hhmm(q[0]), "to": fmt_hhmm(q[1]), "mode": q[2]}
+
+
 def display_docs(ctx) -> list[dict[str, Any]]:
     """Every display: the paired ones (with live state) and any declared only by the configuration."""
     from ttywall.control.http import build_state
@@ -61,7 +70,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "lock_vt": False, "fps": 15, "bandwidth": 500.0,
+                        "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "fps": 15, "bandwidth": 500.0,
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
                         "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
@@ -133,7 +142,7 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                  if not dash.page_fits(cfg, n, cols, rows)]
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "mode": d.mode, "messages": d.messages, "bell": d.bell, "lock_vt": d.lock_vt, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "mode": d.mode, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "lock_vt": d.lock_vt, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "lock_vt": dash.effective_vt_lock(cfg, state, did),

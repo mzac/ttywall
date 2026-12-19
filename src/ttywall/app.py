@@ -286,6 +286,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     timer_plugin.set_store(store)
     controller = StoreController(store, registry)
     controller.timers = timer_engine
+    timer_engine.add_listener(registry.on_timer_event)  # a finished timer with bell: true rings (#256)
     registry.controller = controller  # keyboard commands (17.8) go through the same controller
     if settings is not None:
         registry.audit = lambda actor, action, target: settings.audit(actor, action, target)

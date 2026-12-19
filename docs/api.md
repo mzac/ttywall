@@ -111,9 +111,9 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /messages` returns 200: `messages`, `limits`, `now`
 
-`POST /messages` body: `text` (string), `title` (string), `severity` (info|warn|crit), `ttl` (seconds), `until` (timestamp), `target` (all | {display} | {dashboard}), `flash` (boolean)
+`POST /messages` body: `text` (string), `title` (string), `severity` (info|warn|crit), `ttl` (seconds), `until` (timestamp), `target` (all | {display} | {dashboard}), `flash` (boolean), `bell` (boolean)
 
-`POST /messages` returns 201: `id`, `text`, `title`, `severity`, `created`, `expires`, `flash`, `target`, `by`, `origin`
+`POST /messages` returns 201: `id`, `text`, `title`, `severity`, `created`, `expires`, `flash`, `bell`, `target`, `by`, `origin`
 
 `DELETE /messages` returns 200: `ok`, `deleted`
 
