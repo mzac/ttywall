@@ -596,3 +596,18 @@ def test_camera_note_for_the_mirror_names_the_camera_and_time_left(rig):
     assert r.reg.camera_note("d1") == {"name": "Yard", "seconds_left": None, "until": None}
     r.ctl.clear_camera("d1")
     assert r.reg.camera_note("d1") is None
+
+
+def test_moving_the_highlight_repaints_the_tile_that_was_skipped_under_it():
+    kw = dict(cameras=[("c", str(i), f"Cam {i}") for i in range(4)], layout="2x2", title="t")
+    a = CameraScene(640, 400, **kw)
+    a.feed(_states(4))
+    a.set_view(0, False)
+    a.render(NOW)
+    a.set_view(1, False)
+    a.render(NOW)
+    a.set_view(None, False)
+    moved = a.render(NOW)
+    b = CameraScene(640, 400, **kw)
+    b.feed(_states(4))
+    assert list(moved.getdata()) == list(b.render(NOW).getdata())

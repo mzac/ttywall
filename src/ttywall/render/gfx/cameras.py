@@ -195,7 +195,13 @@ class CameraScene:
                self.title, self._help, sel, self._banner[:5], self._banner_phase(t))
         if sig == self._sig and self._out is not None:
             return self._out
+        k2 = 2 * (HIGHLIGHT + 1)
         for ci, rect, key in zip(self._shown, self.rects, keys):
+            if ci == sel and rect[2] > k2 + 16 and rect[3] > k2 + 16:
+                # the highlight copy covers this tile completely: leave the canvas alone (it is repainted when the
+                # selection moves, because the cached key is dropped here)
+                self._tiles.pop(ci, None)
+                continue
             if self._tiles.get(ci) != key:
                 img = camview.tile(self.states[ci], self.cameras[ci][2], rect[2], rect[3], now=t, **self._tile_args(ci))
                 if img.size != (rect[2], rect[3]):   # a tile smaller than camview's minimum: never over its neighbours

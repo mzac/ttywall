@@ -4,6 +4,7 @@ the client only inflates and copies. The differ compares 4x4 block means against
 make a picture, a small object still does. No numpy: Pillow's point tables and channel arithmetic do the work."""
 from __future__ import annotations
 
+import functools
 import struct
 import zlib
 
@@ -42,12 +43,17 @@ def to_native(img: Image.Image, fmt: str) -> bytes:
     raise ValueError(f"no true-colour encoding for {fmt!r}")
 
 
+@functools.lru_cache(maxsize=16)
+def _above_lut(tol: int) -> bytes:
+    return bytes(255 if i > tol else 0 for i in range(256))
+
+
 def _above(prev: Image.Image, cur: Image.Image, tol: int) -> Image.Image:
     """An L image, 255 where any channel differs by more than ``tol`` (0 and 255 only)."""
     d = ImageChops.difference(prev, cur)
     r, g, b = d.split()
     m = ImageChops.lighter(ImageChops.lighter(r, g), b)
-    return m.point(bytes(255 if i > tol else 0 for i in range(256)))
+    return m.point(_above_lut(tol))
 
 
 def dirty_rects_tol(shown: Image.Image | None, cur: Image.Image, tol: int = 8, gap: int = 1) -> list[Rect]:
@@ -75,6 +81,29 @@ def clip_rects(rects: list[Rect], boxes: list[Rect]) -> list[Rect]:
     return out
 
 
+def _native_rects(cur: Image.Image, grp: list[Rect], fmt: str, bpp: int) -> list[bytes]:
+    """The native pixels of each rectangle. Many small rectangles are cheaper converted as one box (every conversion
+    has a fixed cost of tens of microseconds) and cut out of the result; a few, or scattered ones, one by one."""
+    if len(grp) >= 8:
+        bx0 = min(r[0] for r in grp)
+        by0 = min(r[1] for r in grp)
+        bx1 = max(r[0] + r[2] for r in grp)
+        by1 = max(r[1] + r[3] for r in grp)
+        if (bx1 - bx0) * (by1 - by0) <= 3 * sum(r[2] * r[3] for r in grp):
+            native = to_native(cur.crop((bx0, by0, bx1, by1)), fmt)
+            stride = (bx1 - bx0) * bpp
+            out = []
+            for x, y, w, h in grp:
+                a = (y - by0) * stride + (x - bx0) * bpp
+                n = w * bpp
+                if w == bx1 - bx0:
+                    out.append(native[a : a + h * stride])
+                else:
+                    out.append(b"".join([native[o : o + n] for o in range(a, a + h * stride, stride)]))
+            return out
+    return [to_native(cur.crop((x, y, x + w, y + h)), fmt) for x, y, w, h in grp]
+
+
 def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: str, level: int = 1) -> list[bytes]:
     """``P`` payloads for ``rects`` of ``cur`` (RGB) in the pixel format ``fmt``."""
     _name, enc, bpp = ENCODINGS[fmt]
@@ -85,8 +114,8 @@ def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: s
         co = zlib.compressobj(level)
         parts = [P_HDR.pack(seq & 0xFFFFFFFF, flags, enc, len(grp))]
         parts += [RECT.pack(*r) for r in grp]
-        for x, y, w, h in grp:
-            parts.append(co.compress(to_native(cur.crop((x, y, x + w, y + h)), fmt)))
+        for chunk in _native_rects(cur, grp, fmt, bpp):
+            parts.append(co.compress(chunk))
         parts.append(co.flush())
         msgs.append(b"".join(parts))
     return msgs

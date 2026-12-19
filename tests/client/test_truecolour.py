@@ -180,3 +180,22 @@ def test_encoder_paste_semantics_drift_adds_up():
     assert enc.delta(step1) == []                   # under the tolerance: not sent, shown stays
     step2 = Image.eval(base, lambda v: min(255, v + 10))
     assert enc.delta(step2)                         # drift against what the client has passes it now
+
+
+def test_many_rects_converted_as_one_box_give_the_same_bytes():
+    """``encode_true`` converts a cluster of 8+ rectangles as one box and cuts them out (#169): byte-identical to
+    converting each rectangle on its own, for full-width, partial, overlapping, empty and scattered rectangles."""
+    from ttywall.render.gfx.truecolour import ENCODINGS, _native_rects
+
+    img = noisy(gradient(160, 120), sigma=40.0, seed=3)
+    rng = random.Random(7)
+    groups = [
+        [(10 + 12 * i, 20, 10, 8) for i in range(10)],                       # a row of small boxes: one box
+        [(0, 4 * i, 160, 4) for i in range(9)],                                 # full-width strips
+        [(rng.randrange(0, 60), rng.randrange(0, 40), rng.randrange(0, 30), rng.randrange(0, 20)) for _ in range(20)],
+        [(0, 0, 2, 2)] * 7 + [(150, 110, 2, 2)],                                # scattered: one by one
+    ]
+    for grp in groups:
+        for fmt, (_n, _e, bpp) in ENCODINGS.items():
+            want = [to_native(img.crop((x, y, x + w, y + h)), fmt) for x, y, w, h in grp]
+            assert _native_rects(img, grp, fmt, bpp) == want

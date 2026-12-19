@@ -901,16 +901,18 @@ def grid_runs(grid) -> list[list[list[Any]]]:
     rows = []
     cols = grid.cols
     for y in range(grid.rows):
+        a = y * cols
+        b = a + cols
+        text = "".join(
+            [chr(cp) if cp >= 32 and cp != 0x7F and not 0x80 <= cp < 0xA0 else " " for cp in grid.cp[a:b]]
+        )
+        fg, bg, at = grid.fg[a:b], grid.bg[a:b], grid.attrs[a:b]
         runs: list[list[Any]] = []
-        for x in range(cols):
-            i = y * cols + x
-            cp = grid.cp[i]
-            ch = chr(cp) if cp >= 32 and cp != 0x7F and not 0x80 <= cp < 0xA0 else " "
-            style = (grid.fg[i], grid.bg[i], bool(grid.attrs[i] & 1))
-            if runs and (runs[-1][1], runs[-1][2], runs[-1][3]) == style:
-                runs[-1][0] += ch
-            else:
-                runs.append([ch, *style])
+        start = 0
+        for x in range(1, cols + 1):
+            if x == cols or fg[x] != fg[x - 1] or bg[x] != bg[x - 1] or (at[x] & 1) != (at[x - 1] & 1):
+                runs.append([text[start:x], fg[start], bg[start], bool(at[start] & 1)])
+                start = x
         rows.append(runs)
     return rows
 
