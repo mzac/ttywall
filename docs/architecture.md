@@ -1038,8 +1038,8 @@ WantedBy=multi-user.target
 ```
 
 plus `systemctl disable --now getty@tty1`, `systemctl mask getty@tty1`, and in
-`/etc/systemd/logind.conf.d/`: `NAutoVTs=0`, `ReserveVT=0` (no login prompts appear on other VTs when someone
-plugs in a keyboard and presses Alt-F2). The client puts tty1 in raw mode and discards all input. Planned
+`/etc/systemd/logind.conf.d/`: `NAutoVTs=2`, `ReserveVT=0` (one login prompt on tty2 for recovery, #272; kernel
+messages stay on tty3; `--no-login-console` sets `NAutoVTs=0`, no login prompt on any VT). The client puts tty1 in raw mode and discards all input. Planned
 (M14, 17.8): input is still never passed on as bytes; when the server asks for keys, the client parses them
 into names from a closed set and sends those; it also holds its VT so that Alt-Fn cannot switch away from the
 dashboard. The same drop-in then sets `HandlePowerKey=ignore`, `HandleSuspendKey=ignore` and
