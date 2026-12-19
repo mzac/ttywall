@@ -131,3 +131,48 @@ def test_client_update_badge(server, size):  # noqa: F811
                 stop.set()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_network_checks_line(server, size):  # noqa: F811
+    """#310: the network checks a display reports in its S frame show under its state, a failed one marked."""
+    from tests.e2e.test_web_m10 import shot
+
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            name = f"net{size['width']}"
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))
+            stop = threading.Event()
+            net = {"clock": True, "gateway": False, "dns": True, "link": "eth0 up, ethernet 1000 Mb/s"}
+            fake_display(server["https"], key, stop, status={"screen": "on", "net": net})
+            try:
+                line = None
+                for _ in range(60):
+                    pg.goto(base + "displays")
+                    line = pg.locator("tr", has_text=name).locator(".sub.net")
+                    if line.count():
+                        break
+                    pg.wait_for_timeout(100)
+                text = line.inner_text()
+                assert text.startswith("eth0 up, ethernet 1000 Mb/s")
+                assert "clock ok" in text and "gateway FAILED" in text and "dns ok" in text
+                assert line.locator(".warn-text").inner_text() == "gateway FAILED"
+                shot(pg, f"net-checks-{size['width']}")
+                assert pg.evaluate(NOSCROLL)
+            finally:
+                stop.set()
+            # once the display is offline its last checks are old news: the line goes
+            for _ in range(60):
+                pg.goto(base + "displays")
+                if pg.locator("tr", has_text=name).locator(".badge.bad").count():
+                    break
+                pg.wait_for_timeout(200)
+            assert pg.locator("tr", has_text=name).locator(".sub.net").count() == 0
+        finally:
+            br.close()
