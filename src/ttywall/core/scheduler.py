@@ -33,7 +33,7 @@ _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 _QUERY = re.compile(r"(?i)([?&](?:token|key|apikey|api_key|password|passwd|pwd|secret|access_token|auth)=)[^&\s]+")
 
 
-def redact(text: str, secrets: Sequence[str] = ()) -> str:
+def redact(text: str, secrets: Sequence[str] = (), limit: int | None = MAX_ERROR_LEN) -> str:
     """Strip anything that looks like a credential from an error message."""
     from urllib.parse import quote, quote_plus
 
@@ -46,7 +46,7 @@ def redact(text: str, secrets: Sequence[str] = ()) -> str:
     text = _QUERY.sub(r"\1***", text)
     text = _HEADER.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
     text = _BEARER.sub(r"\1 ***", text)
-    return text[:MAX_ERROR_LEN]
+    return text if limit is None else text[:limit]
 
 
 def _secret_values(plugin: Plugin, raw: Mapping[str, Any], lookup: Callable[..., Any] | None = None) -> list[str]:

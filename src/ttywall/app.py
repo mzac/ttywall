@@ -528,6 +528,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     level = args.log_level or os.environ.get("TTYWALL_LOG_LEVEL") or hamode.load().log_level or "INFO"
     logging.basicConfig(level=level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from ttywall import logtail
+
+    logtail.install()
     from ttywall.settings import MasterKeyError, StoreUnusable
     from ttywall.settings.process import resolve_config_path
 

@@ -384,6 +384,8 @@ class PluginRegistry:
     def __init__(self) -> None:
         self._classes: dict[str, type[Plugin]] = {}
         self.refused: dict[str, str] = {}  # type name -> why it was not loaded
+        self.origins: dict[str, str] = {}  # type name -> where it came from (built-in, entry point, plugin directory)
+        self._origin = "built-in"
 
     def register(self, cls: type[Plugin], name: str | None = None) -> None:
         n = name or cls.name
@@ -403,6 +405,7 @@ class PluginRegistry:
             return
         self.refused.pop(n, None)
         self._classes[n] = cls
+        self.origins[n] = self._origin
 
     def get(self, type_name: str) -> type[Plugin]:
         if type_name in self.refused:
@@ -418,6 +421,7 @@ class PluginRegistry:
         return sorted(self._classes)
 
     def load_builtins(self) -> None:
+        self._origin = "built-in"
         for type_name, target in BUILTIN_PLUGINS.items():
             mod_name, _, attr = target.partition(":")
             try:
@@ -444,12 +448,16 @@ class PluginRegistry:
                 log.error("plugin entry point %s failed to load: %s", ep.name, e)
                 continue
             if inspect.isclass(cls) and issubclass(cls, Plugin):
+                dist = getattr(getattr(ep, "dist", None), "name", None)
+                self._origin = f"entry point ({dist})" if dist else "entry point"
                 self.register(cls, ep.name)
+                self._origin = "built-in"
 
     def load_dirs(self, dirs: list[str] | tuple[str, ...]) -> None:
         """Import every ``*.py`` in each directory; register the Plugin
         subclasses defined there (by their ``name``)."""
         for d in dirs:
+            self._origin = f"plugin directory ({d})"
             for f in sorted(Path(d).glob("*.py")):
                 if f.name.startswith("_"):
                     continue
@@ -471,6 +479,7 @@ class PluginRegistry:
                         and obj.name
                     ):
                         self.register(obj)
+        self._origin = "built-in"
 
 
 def load_registry(plugin_dirs: list[str] | tuple[str, ...] = ()) -> PluginRegistry:
