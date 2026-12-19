@@ -297,8 +297,8 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
 - Clock check (#278): `S` carries `time` (epoch seconds); `DisplaySession._status` turns it into `clock_skew` (device minus server at receipt),
   stored in `displays.last_status`, exposed by `DisplayRow.public()`, gauge `ttywall_display_clock_skew_seconds{display}` (removed on disconnect),
   read by the `displays` plugin (`clock_warn`/`clock_crit`) and shown on the Displays page.
-  #391: `S` may echo the last heartbeat (`hb {t, held}`); `displayws._round_trip` gives the round trip, half of it is taken off the receipt time
-  before `clock_skew` is computed, `rtt_ms` is stored in `last_status`; no echo (older client) = the old behaviour. `net` may also carry
+  #391: `S` may echo the last heartbeat (`hb {t, held}`); `displayws._round_trip` gives the round trip, half of it is taken off the receipt time;
+  `clock_skew` is the offset of the shortest round trip among the session's last `CLOCK_SAMPLES` (8, at most `CLOCK_SAMPLE_AGE` 300 s old) samples, `rtt_ms` is stored in `last_status`; no echo (older client) = the old behaviour. `net` may also carry
   `clock_source` / `clock_synced_ago` (client `clock_source()`), shown on the Displays page.
 - Health: `S` frames may carry `cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime` (with `temp_c`, `throttled`);
   `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and

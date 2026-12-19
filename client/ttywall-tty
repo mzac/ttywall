@@ -2760,6 +2760,7 @@ class Client:
         self.last_error = ""
         self.fatal: tuple[str, str] | None = None
         self._reconnect = False
+        self._hb_t = None  # an echo belongs to this session's heartbeats only (#391)
         try:
             trust = self.trust()
             conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
