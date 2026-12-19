@@ -657,3 +657,21 @@ def test_strip_text_formats_runtime_and_skips_missing():
     assert p._strip_text(ctx) == "25m --"
     ctx.config["strip_entities"] = []
     assert p._strip_text(ctx) == ""
+
+
+def test_strip_entities_globs_sorted_and_capped():
+    from types import SimpleNamespace
+
+    from ttywall.plugins.homeassistant import _State
+
+    p = HomeAssistantPlugin()
+    p._states = {f"sensor.ups_{k}": _State(v, {"unit_of_measurement": "%"})
+                 for k, v in (("b", "2"), ("a", "1"), ("c", "3"), ("d", "4"), ("e", "5"))}
+    p._states["sensor.other"] = _State("9", {"unit_of_measurement": "%"})
+    ctx = SimpleNamespace(config={"strip_entities": ["sensor.other", "sensor.ups_*", "sensor.ups_a"]})
+    assert p._strip_ids(ctx) == ["sensor.other", "sensor.ups_a", "sensor.ups_b", "sensor.ups_c"]
+    assert p._strip_text(ctx) == "9% 1% 2% 3%"
+    # with a registry loaded, globs match the registry (the ids _select fetched): an id without a state is skipped
+    p._reg.entities = {e: {} for e in ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]}
+    assert p._strip_ids(ctx) == ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]
+    assert p._strip_text(ctx) == "9% 1% 2%"

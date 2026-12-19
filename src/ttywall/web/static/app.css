@@ -513,3 +513,6 @@ form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
   table#sources-admin.cards tr[data-id] td { overflow-wrap:anywhere; }
   table#sources-admin.cards td.acts-cell button { margin:.15rem .3rem .15rem 0; min-height:2.2rem; }
 }
+
+.pe-strip-order { list-style: none; margin: .4em 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4em .9em; }
+.pe-strip-order li { display: flex; align-items: center; gap: .2em; }
