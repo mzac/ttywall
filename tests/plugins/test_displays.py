@@ -148,6 +148,7 @@ def test_clock_skew_thresholds():
 
 def test_status_time_becomes_skew_only_when_plausible():
     assert _clean_status({"time": 1_800_000_000.5})["time"] == 1_800_000_000.5
-    for bad in ("now", True, -1, 5.0, float("nan"), 1e12, None):
+    assert _clean_status({"time": 30.0})["time"] == 30.0  # a Pi without a real-time clock, before NTP
+    for bad in ("now", True, -1, float("nan"), float("inf"), 1e12, None):
         assert "time" not in _clean_status({"time": bad})
     assert "clock_skew" not in _clean_status({"clock_skew": 5})

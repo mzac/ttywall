@@ -605,9 +605,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     for k in ("gfx", "vt_lock", "vt_lock_local"):
         if k in st and not isinstance(st[k], bool):
             del st[k]
-    if "time" in st:  # seconds since the epoch, a plausible date (2020..2100)
+    if "time" in st:  # seconds since the epoch; 1970 stays (a Pi without a real-time clock before NTP is the case to flag)
         t = st["time"]
-        if isinstance(t, bool) or not isinstance(t, (int, float)) or t != t or not 1.5e9 <= t <= 4.2e9:
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t != t or not 0 <= t <= 1e11:
             del st["time"]
         else:
             st["time"] = float(t)
