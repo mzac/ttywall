@@ -154,6 +154,19 @@
         "tls": {"type": "array"}
       }
     },
+    "httpRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "parentRefs": {"type": "array"},
+        "hostnames": {"type": "array", "items": {"type": "string"}},
+        "path": {"type": "string"},
+        "timeouts": {"type": "object"},
+        "labels": {"type": "object"},
+        "annotations": {"type": "object"}
+      }
+    },
     "serviceMonitor": {
       "type": "object",
       "additionalProperties": false,
