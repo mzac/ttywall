@@ -196,7 +196,7 @@ class ViewerRegistry:
         self.audit: Callable[[str, str, str | None], None] | None = None  # (actor, action, target)
         self._by_keyboard = False
         self.keyboard = Keyboard(self)
-        self._missing_since: dict[str, float] = {}
+        self._missing_since: dict[str, float] = dict(getattr(self.store, "display_missing", {}))  # kept across restarts
         self._next_prune = 0.0
         self._init_display_metrics()
         self.prune_unknown_displays()
@@ -205,7 +205,7 @@ class ViewerRegistry:
         """Drop the metric series of displays that are neither configured nor attached (removed from the bootstrap
         file or by ``ttywall config delete``, or an SSH viewer key gone), and the runtime state of configured-away
         displays that stayed missing for ``PRUNE_GRACE`` seconds (a display only briefly missing keeps its state)."""
-        known = set(self.config.displays)
+        known = set(self.config.displays) | set(getattr(self.config, "disabled_displays", ()))
         seen = {k[self._m_conn.labelnames.index("display")] for k in list(self._m_conn._children)}
         for d in seen:
             if d not in known and d not in self._viewers:
@@ -220,6 +220,7 @@ class ViewerRegistry:
             if now - since >= PRUNE_GRACE:
                 self.store.forget_display(d)
                 self._missing_since.pop(d, None)
+        self.store.set_display_missing(self._missing_since)
 
     def _init_display_metrics(self) -> None:
         """Every configured display gets a ``ttywall_display_connected`` series

@@ -55,12 +55,14 @@ def build_snapshot(store: Any) -> Config:
         rev = store.revision
         drev = int(store.meta("displays_revision") or 0)
         data = snapshot_data(store)
+        disabled = frozenset(o.id for o in store.list_objects("display_configs") if not o.enabled)
         secret_revs = {o.id: tuple(store.secret_names("plugins", o.id)) for o in store.list_objects("plugins")}
     _refuse_clear_secrets(store, data.get("plugins", ()))
     cfg = build_config(data, Path(store.process.config_path) if store.process.config_path else None,
                        data_dir=store.process.data_dir)
     cfg.revision = rev
     cfg.displays_revision = drev
+    cfg.disabled_displays = disabled
     cfg.secret_lookup_factory = store.secret_lookup
     auto = getattr(store, "mqtt_auto", None)
     if auto and auto.get("password") and cfg.mqtt is not None and auto.get("host") == cfg.mqtt.get("host") \

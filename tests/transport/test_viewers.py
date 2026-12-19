@@ -255,3 +255,32 @@ def test_removed_display_drops_series_and_state_after_grace(keys, clock):
     reg.clock = lambda: now + PRUNE_GRACE + 1
     reg.prune_unknown_displays()
     assert store.display_state("gone") == {}
+
+
+def test_prune_grace_survives_restart(keys, clock, tmp_path):
+    from ttywall.transport.viewers import PRUNE_GRACE
+    path = str(tmp_path / "state.json")
+    store = Store(clock=clock, path=path)
+    cfg = make_config(keys)
+    store._display["gone"] = {"screen": True}
+    reg = ViewerRegistry(store, cfg, clock=clock, render=fake_render, differ=fake_diff, attach=lambda p: b"A")
+    reg.prune_unknown_displays()
+    now = clock()
+    # server restart: new store and registry read the saved first-missing time
+    store2 = Store(clock=clock, path=path)
+    reg2 = ViewerRegistry(store2, cfg, clock=lambda: now + PRUNE_GRACE + 1, render=fake_render, differ=fake_diff,
+                          attach=lambda p: b"A")
+    assert store2.display_state("gone") == {"screen": True}
+    reg2.prune_unknown_displays()
+    assert store2.display_state("gone") == {}
+    assert store2.display_missing == {}
+
+
+def test_disabled_display_keeps_state(keys, clock):
+    from ttywall.transport.viewers import PRUNE_GRACE
+    store, cfg, reg = mk(keys, clock)
+    cfg.disabled_displays = frozenset({"off1"})
+    store._display["off1"] = {"screen": True}
+    reg.clock = lambda: clock() + 10 * PRUNE_GRACE
+    reg.prune_unknown_displays()
+    assert store.display_state("off1") == {"screen": True}
