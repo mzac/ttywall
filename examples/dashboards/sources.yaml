@@ -1,0 +1,16 @@
+# Placeholder sources for the example dashboards (docs/examples.md). Import this file once, on an installation
+# that does not have these source ids yet: an import replaces the options of a source with the same id.
+# Every source except the clock is imported disabled, with placeholder addresses and no secrets: open Sources,
+# enter the address and the token or password, then enable it. Delete the ones you do not have.
+plugins:
+  - {id: clock, type: clock}
+  - {id: k8s, type: kubernetes, enabled: false}                 # in a cluster: the service account; else a kubeconfig
+  - {id: icinga, type: icinga, url: "https://icinga.example.com:5665", username: ttywall, enabled: false}
+  - {id: ts, type: tailscale, client_id: example-client, tailnet: example.net, enabled: false}
+  - {id: unifi, type: unifi, url: "https://unifi.example.com", enabled: false}
+  - {id: librenms, type: librenms, url: "https://librenms.example.com", enabled: false}
+  - {id: ntp, type: ntp, targets: ["router=192.0.2.1", "lab=ntp2.example.net"], interval: 64s, enabled: false}
+  - {id: ups, type: nut, host: nut.example.net, enabled: false}
+  - {id: glances, type: glances, url: "http://node1.example.net:61208", enabled: false}
+  - {id: hc, type: healthchecks, url: "https://healthchecks.io", tags: [backup], enabled: false}
+  - {id: ha, type: homeassistant, url: "http://homeassistant.example.net:8123", enabled: false}

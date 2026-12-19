@@ -1,0 +1,17 @@
+# Example: a quiet evening page (docs/architecture.md 7.3): a big clock, the weather, one line per source and the
+# problem list only as a small box. Sources: clock, ha (weather_entity set on the source), plus whatever the
+# strip finds. Pair it with a display schedule that switches to this dashboard and turns flashing off at night
+# (docs/examples.md).
+pages:
+  example-quiet:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: clock.big, at: [4, 0, 16, 5]}
+      - {widget: ha.weather, at: [4, 5, 16, 4]}
+      - {widget: strip, at: [0, 9, 17, 3], title: Sources}
+      - {widget: problems, at: [17, 9, 7, 3]}
+
+dashboards:
+  example-quiet:
+    pages: [example-quiet]
+    theme: dark16

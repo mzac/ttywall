@@ -1,0 +1,17 @@
+# Example: network page (docs/architecture.md 7.3): UniFi summary and devices, Tailscale devices, time servers,
+# LibreNMS alerts and the problem list. Sources: unifi, ts, ntp, librenms.
+pages:
+  example-network:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: unifi.summary, at: [0, 0, 8, 4]}
+      - {widget: unifi.devices, at: [0, 4, 8, 8]}
+      - {widget: ts.summary, at: [8, 0, 8, 3]}
+      - {widget: ts.devices, at: [8, 3, 8, 9]}
+      - {widget: ntp.list, at: [16, 0, 8, 3]}
+      - {widget: librenms.alerts, at: [16, 3, 8, 5]}
+      - {widget: problems, at: [16, 8, 8, 4]}
+
+dashboards:
+  example-network:
+    pages: [example-network]

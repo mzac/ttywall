@@ -1,0 +1,121 @@
+"""Issue #83: the importable example dashboards in examples/dashboards/ stay valid, fit the grid and render at
+240x67 and 160x45 (goldens) and at 40x8 without a widget error. The goldens hold the layout: plugin boxes show their
+empty state here (each widget's look with data is in tests/plugins/golden)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ttywall.core.severity import Severity
+from ttywall.core.state import Item, Snapshot, Store
+from ttywall.plugins.base import load_registry
+from ttywall.plugins.clock import clock_facts
+from ttywall.render.layout import box_rects, parse_page, render_page
+from ttywall.render.term import LINUX
+from tests.conftest import FakeClock
+from tests.render.test_layout import T0, check_golden, info
+
+DIR = Path(__file__).resolve().parents[1] / "examples" / "dashboards"
+SOURCES = yaml.safe_load((DIR / "sources.yaml").read_text())["plugins"]
+TYPES = {p["id"]: p["type"] for p in SOURCES}
+CORE_WIDGETS = {"problems", "value", "note", "strip", "qr", "messages"}
+FILES = sorted(p for p in DIR.glob("*.yaml") if p.name != "sources.yaml")
+PAGES = {name: page for f in FILES for name, page in yaml.safe_load(f.read_text())["pages"].items()}
+
+
+def _load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text())
+
+
+def _open(tmp_path):
+    from ttywall.settings.process import ProcessSettings
+    from ttywall.settings.store import SettingsStore
+
+    return SettingsStore.open(ProcessSettings(data_dir=str(tmp_path)), env={})
+
+
+def test_all_examples_exist():
+    assert {p.stem for p in FILES} >= {"overview", "kubernetes", "network", "quiet", "power", "backups", "home"}
+
+
+def test_dashboard_files_declare_no_sources():
+    # importing a page file must never replace the options of a source the user already has
+    for f in FILES:
+        assert set(_load(f)) <= {"pages", "dashboards"}, f.name
+
+
+def test_sources_are_placeholders_and_disabled():
+    text = (DIR / "sources.yaml").read_text()
+    for p in SOURCES:
+        assert p["type"] == "clock" or p.get("enabled") is False, p["id"]
+        assert not any(k in p for k in ("token", "password", "api_key", "client_secret")), p["id"]
+    assert "example.com" in text or "example.net" in text
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
+def test_imports_alone_and_with_sources(path, tmp_path):
+    st = _open(tmp_path)
+    rep = st.import_document(_load(path), dry_run=True)  # boxes of missing sources are allowed
+    assert not rep.skipped and any(a.startswith("pages/example-") for a in rep.added)
+    assert any(a.startswith("dashboards/example-") for a in rep.added)
+    st.import_document(_load(DIR / "sources.yaml"))
+    rep = st.import_document(_load(path))
+    assert not rep.skipped
+    disabled = {o.id for o in st.list_objects("plugins") if not o.enabled}
+    assert disabled == set(TYPES) - {"clock"}
+
+
+@pytest.mark.parametrize("name", sorted(PAGES))
+def test_widgets_exist_fit_and_meet_min_size(name):
+    reg = load_registry(())
+    page = PAGES[name]
+    cols, rows = page["grid"]["cols"], page["grid"]["rows"]
+    taken: set = set()
+    for b in page["boxes"]:
+        w = b["widget"]
+        if w not in CORE_WIDGETS:
+            inst, _, wn = w.partition(".")
+            assert inst in TYPES, f"{name}: {w} has no source in sources.yaml"
+            assert wn in reg.get(TYPES[inst]).widgets, f"{name}: {w}"
+        x, y, bw, bh = b["at"]
+        assert x + bw <= cols and y + bh <= rows, f"{name}: {w} outside the grid"
+        cells = {(i, j) for i in range(x, x + bw) for j in range(y, y + bh)}
+        assert not cells & taken, f"{name}: {w} overlaps"
+        taken |= cells
+    # laid out for 240x67: every plugin box gets at least the widget's smallest size (border excluded)
+    for box, _x, _y, bw, bh in box_rects(parse_page(name, page), 240, 65):
+        if box.widget in CORE_WIDGETS:
+            continue
+        inst, _, wn = box.widget.partition(".")
+        hints = getattr(reg.get(TYPES[inst]).widgets[wn], "size_hints", None)
+        if hints is not None:
+            assert bw - 2 >= hints.min[0] and bh - 2 >= hints.min[1], f"{name}: {box.widget} {bw}x{bh} < {hints.min}"
+
+
+def _store(clock) -> Store:
+    s = Store(clock=clock)
+    s.pages = PAGES
+    reg = load_registry(())
+    for sid, typ in TYPES.items():
+        s.register_source(sid, 60, widgets=reg.get(typ).widgets)
+        s.publish(sid, Snapshot(items=()))
+    s.publish("clock", Snapshot(facts=clock_facts(clock())))
+    s.publish("k8s", Snapshot(items=(Item("pvc/data-0", "pvc data-0", Severity.WARN, "degraded: 2/3 replicas"),)))
+    s.publish("icinga", Snapshot(items=(Item("svc/node1!disk", "node1 disk", Severity.CRIT, "92% used"),)))
+    s.tick()
+    return s
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8)])
+@pytest.mark.parametrize("name", sorted(PAGES))
+def test_renders(name, cols, rows):
+    s = _store(FakeClock(T0))
+    g = render_page(s, name, cols, rows, LINUX, 0, info(page_name=name, page_count=1, now=s.clock()))
+    text = "\n".join(g.text_lines())
+    for bad in ("render error", "widget error", "does not exist", "no widget"):
+        assert bad not in text, f"{name} {cols}x{rows}: {bad}"
+    if cols >= 160:
+        check_golden(f"example_{name.removeprefix('example-')}_{cols}x{rows}", g)

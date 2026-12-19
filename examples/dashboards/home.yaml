@@ -1,0 +1,16 @@
+# Example: HOME page (docs/architecture.md 7.3): Home Assistant entities by area, climate, weather, who is home
+# and pending updates. Source: ha (docs/plugins/homeassistant.md; the entities shown are the ones the source's
+# options select).
+pages:
+  example-home:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: ha.entities, at: [0, 0, 12, 12], options: {group: area}}
+      - {widget: ha.climate, at: [12, 0, 12, 4]}
+      - {widget: ha.weather, at: [12, 4, 12, 4]}
+      - {widget: ha.presence, at: [12, 8, 6, 4]}
+      - {widget: ha.updates, at: [18, 8, 6, 4]}
+
+dashboards:
+  example-home:
+    pages: [example-home]

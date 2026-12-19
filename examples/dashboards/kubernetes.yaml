@@ -1,0 +1,15 @@
+# Example: Kubernetes detail page (docs/architecture.md 7.2): cluster summary, nodes with meters, workloads,
+# unhealthy pods and the problem list. Source: k8s (docs/plugins/kubernetes.md).
+pages:
+  example-kubernetes:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: k8s.summary, at: [0, 0, 24, 2]}
+      - {widget: k8s.nodes, at: [0, 2, 14, 5]}
+      - {widget: k8s.workloads, at: [14, 2, 10, 5]}
+      - {widget: k8s.pods_unhealthy, at: [0, 7, 14, 5]}
+      - {widget: problems, at: [14, 7, 10, 5]}
+
+dashboards:
+  example-kubernetes:
+    pages: [example-kubernetes]
