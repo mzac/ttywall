@@ -1271,8 +1271,9 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
   Network checks (#364): per display binary_sensors `net_clock`, `net_gateway`, `net_dns` (`problem`, diagnostic; ON = the check
   failed) and sensor `net_link`, from `net` of the client's status frame (`_net_checks` in `control/mqtt.py`, state keys
   `net_*`); null (unknown) while the display is offline or did not report the value.
-  Clock skew (#376): sensor `clock_skew` (seconds, device minus server, diagnostic, `_clock_skew`); the Displays page flags a clock
-  from the smallest `clock_warn` of the enabled `displays` sources (`clock_warn_seconds` in `web/pages.py`; 0 = off); chart alert
+  Clock skew (#376): sensor `clock_skew` (whole seconds, device minus server, diagnostic, `_clock_skew`); the Displays page flags a
+  clock from the smallest threshold of the enabled `displays` sources, `clock_warn` or `clock_crit` when the warning is 0
+  (`clock_warn_seconds` in `web/pages.py`; 60 s without such a source, not flagged when both are 0); chart alert
   `TtywallDisplayClockOff` (`prometheusRule.clockSkewSeconds`).
   **Metric**: `ttywall_display_client_outdated{display}` (connected displays with a client hello).
 - Tests: `tests/core/test_clientver.py`, `tests/web/test_displays_api.py`, `tests/control/test_mqtt.py`,

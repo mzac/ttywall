@@ -186,14 +186,17 @@ async def sources_page(request: web.Request) -> web.Response:
 
 
 def clock_warn_seconds(cfg) -> float:
-    """The clock difference the Displays page flags (#376): the smallest ``clock_warn`` of the enabled ``displays``
-    sources (default 60 s); 0 when every source has it off."""
+    """The clock difference the Displays page flags (#376): the smallest threshold of the enabled ``displays`` sources,
+    each source's ``clock_warn`` or, with that off (0), its ``clock_crit``; 60 s without such a source; 0 when every
+    source has both off."""
+    def num(v, default):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
     vals = []
     for p in cfg.plugins:
         if p.type != "displays" or p.raw.get("enabled", True) is False:
             continue
-        v = p.raw.get("clock_warn")
-        vals.append(60.0 if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) else float(v))
+        warn, crit = num(p.raw.get("clock_warn"), 60.0), num(p.raw.get("clock_crit"), 3600.0)
+        vals.append(warn if warn > 0 else max(crit, 0.0))
     on = [v for v in vals if v > 0]
     return min(on) if on else (0.0 if vals else 60.0)
 

@@ -473,9 +473,9 @@ def test_net_checks_state_and_discovery(world):
 
 def test_clock_skew_entity(world):
     cfg, store, reg = world
-    reg.add("desk-1", status={"clock_skew": -12.5})
+    reg.add("desk-1", status={"clock_skew": -12.6})
     d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
-    assert d["clock_skew"] == -12.5
+    assert d["clock_skew"] == -13
     d = json.loads(_by_topic(state_messages(cfg, store, None, 15))["ttywall/display/desk-1/state"][0])
     assert d["clock_skew"] is None
     by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}

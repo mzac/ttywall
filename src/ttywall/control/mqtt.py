@@ -437,9 +437,10 @@ def _net_checks(status: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _clock_skew(status: Mapping[str, Any]) -> float | None:
-    """Device clock minus the server's, seconds (#376); None while offline or not reported."""
+    """Device clock minus the server's, whole seconds (#376: the 0.1 s jitter of each status frame would make a new
+    state message every time); None while offline or not reported."""
     v = status.get("clock_skew")
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else None
+    return round(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def _client_outdated(registry: Any, display: str) -> bool:
