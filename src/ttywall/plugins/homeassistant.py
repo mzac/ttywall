@@ -338,7 +338,7 @@ class HomeAssistantPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         # friendly names of cameras shown on a page that the registry has no name for (read from the entity's
-        # own state, one lookup per camera): see frames()
+        # own state, one reader per camera, re-read every CAMERA_NAME_REFRESH s): see frames()
         self._camera_extra: dict[str, str] = {}
         self._camera_looked: set[str] = set()
         self._wake: asyncio.Event | None = None
@@ -530,17 +530,20 @@ class HomeAssistantPlugin(Plugin):
 
         async def lookup_name() -> None:
             # Read now, then again every CAMERA_NAME_REFRESH s so a rename in Home Assistant shows without a
-            # restart. Only one reader per camera; a camera the registry names is not read.
-            if camera in self._camera_looked:
-                return
-            self._camera_looked.add(camera)
+            # restart. Only one reader per camera (two displays showing it share it; the other generator takes
+            # over when the reader's closes); a camera the registry names is not read.
+            owner = False
             try:
                 while True:
-                    if camera not in self._camera_names:
+                    if not owner and camera not in self._camera_looked:
+                        self._camera_looked.add(camera)
+                        owner = True
+                    if owner and camera not in self._camera_names:
                         await read_name()
                     await asyncio.sleep(CAMERA_NAME_REFRESH)
             finally:
-                self._camera_looked.discard(camera)
+                if owner:
+                    self._camera_looked.discard(camera)
 
         # In the background: the first picture never waits for the caption's extra round trip.
         lookup = asyncio.create_task(lookup_name())
