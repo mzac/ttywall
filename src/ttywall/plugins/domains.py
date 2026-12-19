@@ -22,6 +22,15 @@ from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, 
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table,
                                      notice, read_capped)
 
+def _agent() -> str:
+    try:
+        from importlib.metadata import version
+        return f"ttywall/{version('ttywall')}"
+    except Exception:  # noqa: BLE001 not installed as a package
+        return "ttywall"
+
+
+USER_AGENT = _agent()   # generic: registries ask clients to identify themselves, no contact details
 BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 MAX_DOMAINS = 100
 MAX_BODY = 2 * 1024 * 1024
@@ -125,6 +134,8 @@ class DomainsPlugin(Plugin):
         self._boot: dict[str, list[str]] = {}
         self._boot_at = 0.0
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}   # domain -> (fetched at, record)
+        self._loaded = False
+        self._saved: Any = None
         self._ns: dict[str, tuple[list[str], float | None]] = {}    # domain -> (nameservers, changed at)
         self._last_hit: dict[str, float] = {}                       # registry host -> time of its last request
         self._locks: dict[str, asyncio.Lock] = {}
@@ -133,7 +144,8 @@ class DomainsPlugin(Plugin):
     # ---- RDAP ----------------------------------------------------------------------------------------------
 
     async def _get_json(self, ctx: Context, url: str, what: str) -> Any:
-        async with ctx.http().get(url, headers={"Accept": "application/rdap+json, application/json"}) as r:
+        headers = {"Accept": "application/rdap+json, application/json", "User-Agent": USER_AGENT}
+        async with ctx.http().get(url, headers=headers) as r:
             if r.status == 404:
                 return None
             if r.status == 429:
@@ -229,6 +241,9 @@ class DomainsPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         names = self._names(ctx)
+        if not self._loaded:
+            self._loaded = True
+            self._ns = self._read_baseline(ctx)
         table = await self._bootstrap(ctx)
         now = self._now()
         cfg = ctx.config
@@ -266,8 +281,34 @@ class DomainsPlugin(Plugin):
             rows.append(row)
         if hard_fails and len(hard_fails) == len(names):  # nothing could be read: stale, not "all fine"
             raise ConnectionError("no domain could be looked up: " + hard_fails[0])
+        self._save_baseline(ctx, names)
         rows.sort(key=lambda r: (r[3] is None, r[3] if r[3] is not None else 0, r[0]))
         return Snapshot(items=tuple(items), facts={"domains": rows, "total": len(names), "warn_days": warn_d, "crit_days": crit_d})
+
+    @staticmethod
+    def _read_baseline(ctx: Context) -> dict[str, tuple[list[str], float | None]]:
+        """The nameserver sets and change times saved by an earlier run (a damaged value is ignored)."""
+        out: dict[str, tuple[list[str], float | None]] = {}
+        raw = ctx.load_state()
+        ns = raw.get("ns") if isinstance(raw, dict) else None
+        if not isinstance(ns, dict):
+            return out
+        for d, v in ns.items():
+            try:
+                names, at = v["ns"], v["changed"]
+                if isinstance(names, list) and all(isinstance(n, str) for n in names) \
+                        and (at is None or isinstance(at, (int, float))):
+                    out[str(d)] = (list(names), None if at is None else float(at))
+            except (KeyError, TypeError):
+                continue
+        return out
+
+    def _save_baseline(self, ctx: Context, names: list[str]) -> None:
+        """Keep the baseline of the watched domains (others are dropped) when it differs from what is saved."""
+        doc = {"ns": {d: {"ns": self._ns[d][0], "changed": self._ns[d][1]} for d in names if d in self._ns}}
+        if doc != self._saved:
+            self._saved = doc
+            ctx.save_state(doc)
 
     def _judge(self, d: str, rec: Mapping[str, Any], now: float, warn_d: int, crit_d: int, cfg: Mapping[str, Any],
                note: str) -> tuple[Item, list[Any]]:

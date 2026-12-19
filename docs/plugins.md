@@ -166,7 +166,9 @@ class Plugin:
     widgets = {}
 class Context:
     def http(self, **options: 'Any') -> 'Any'
+    def load_state(self) -> 'Any'
     def publish(self, snapshot: 'Snapshot') -> 'None'
+    def save_state(self, data: 'Any') -> 'None'
     def secret(self, name: 'str', *, required: 'bool' = False) -> 'str | None'
     def set_status(self, state: 'SourceState | str', error: 'str | None' = None) -> 'None'
     def value(self, name: 'str', default: 'str | None' = None) -> 'str | None'
@@ -563,6 +565,13 @@ loaded and shown under "Generic" with its title only.
 A plugin that runs a program outside ttywall lists it: `requires = ("talosctl",)`. The server checks each with
 `shutil.which` and the "Add a source" picker shows a "needs talosctl" badge (and the form a note) while it is missing;
 the type can still be added. Names only, no paths.
+
+### Keeping state across restarts (API 1.7)
+
+`ctx.save_state(data)` keeps a small JSON value (at most 64 KiB; no secrets) for this source instance and
+`ctx.load_state()` returns it, also after ttywall restarted. It is saved with the runtime state; a value that
+is too large or not JSON is dropped with a log line. Use it for what a restart must not forget (a baseline to
+compare against), not as a cache.
 
 ## 14. Versioning
 

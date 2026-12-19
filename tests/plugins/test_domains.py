@@ -105,6 +105,40 @@ async def test_nameserver_change_warns_then_clears(rdap):
     assert by_key(await poll(p2, rdap, warn_on_ns_change=False))["domain/example.com"].severity is Severity.OK
 
 
+async def test_baseline_survives_a_restart_and_own_user_agent(rdap):
+    t = [NOW]
+    p = DomainsPlugin(now=lambda: t[0])
+    p.pause = 0.0
+    cfg = {"domains": ["example.com"], "bootstrap_url": rdap.url + "/dns.json"}
+    h = Harness(p, cfg)
+    await p.poll(h.ctx)
+    saved = h.ctx.load_state()
+    assert saved["ns"]["example.com"]["changed"] is None
+    await h.sessions.close()
+    # ttywall restarts while the nameservers change: a new plugin object gets the saved state
+    rdap.domains["example.com"] = record("example.com", ns=("ns1.example.org",))
+    t[0] += 3600
+    p2 = DomainsPlugin(now=lambda: t[0])
+    p2.pause = 0.0
+    h2 = Harness(p2, cfg)
+    h2.ctx.save_state(saved)
+    snap = await p2.poll(h2.ctx)
+    await h2.sessions.close()
+    item = by_key(snap)["domain/example.com"]
+    assert item.severity is Severity.WARN and "nameservers changed" in item.detail
+    assert h2.ctx.load_state()["ns"]["example.com"]["changed"] == t[0]
+    assert rdap.agents and all(a.startswith("ttywall/") and "@" not in a for a in rdap.agents)
+
+
+async def test_damaged_saved_state_is_ignored(rdap):
+    p = plugin()
+    h = Harness(p, {"domains": ["example.com"], "bootstrap_url": rdap.url + "/dns.json"})
+    h.ctx.save_state({"ns": {"example.com": {"ns": "x"}, "example.net": 5}})
+    snap = await p.poll(h.ctx)
+    await h.sessions.close()
+    assert by_key(snap)["domain/example.com"].severity is Severity.OK
+
+
 async def test_missing_expiry_unknown_tld_and_not_found(rdap):
     rdap.domains["example.com"] = record("example.com", None)
     rdap.domains.pop("example.net")

@@ -28,9 +28,11 @@ class FakeRdap(FakeBase):
         self.raw: str | None = None
         self.status_override: dict[str, int] = {}   # path prefix -> HTTP status
         self.boot_raw: str | None = None
+        self.agents: list[str] = []                 # User-Agent of every request
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         path = request.path
+        self.agents.append(request.headers.get("User-Agent", ""))
         if path == "/dns.json":
             if self.boot_raw is not None:
                 return web.Response(text=self.boot_raw, content_type="application/json")

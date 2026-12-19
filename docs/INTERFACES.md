@@ -478,6 +478,7 @@ The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Chang
 #   big_number, big_size, fit_scale (1.1: big block digits, render/bignum.py),
 #   PixelCanvas (1.3: vector drawing flushed to cells, render/raster.py)
 #   CATEGORIES, Plugin.category / summary / keywords (1.5: source picker metadata, section 11.1a)
+#   Context.load_state / save_state (1.6: a source keeps a small JSON value across restarts, in the runtime state under "plugins")
 #   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",

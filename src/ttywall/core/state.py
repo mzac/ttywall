@@ -225,6 +225,7 @@ class Store:
         self._display: dict[str, dict[str, Any]] = {}
         # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
         self._prov: dict[str, dict[str, dict[str, Any]]] = {}
+        self.plugin_state: dict[str, Any] = {}  # source id -> what the instance keeps (plugin API 1.6 ``save_state``)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
@@ -792,6 +793,27 @@ class Store:
         self._stamp(display_id, prop, by, at)
         self._dirty_save()
 
+    def set_plugin_state(self, sid: str, data: Any) -> None:
+        """Keep (or with ``None`` drop) the state a source instance saved; limited to 64 KiB of JSON."""
+        if data is None:
+            if self.plugin_state.pop(sid, None) is not None:
+                self._dirty_save()
+            return
+        try:
+            size = len(json.dumps(data, sort_keys=True))
+        except (TypeError, ValueError):
+            log.warning("source %s: state is not JSON data, dropped", sid)
+            return
+        if size > 65536:
+            log.warning("source %s: state of %d bytes is over the 64 KiB limit, dropped", sid, size)
+            return
+        self.plugin_state[sid] = json.loads(json.dumps(data))
+        self._dirty_save()
+
+    def get_plugin_state(self, sid: str) -> Any:
+        v = self.plugin_state.get(sid)
+        return json.loads(json.dumps(v)) if v is not None else None
+
     def save_timers(self, state: dict[str, Any]) -> None:
         """Persist the timer engine's state (end times, quick timers) with the rest of the runtime state."""
         self.timers_state = state
@@ -845,6 +867,7 @@ class Store:
             "provenance": self._prov,
             "messages": self.messages.to_doc(),
             "timers": self.timers_state,
+            "plugins": self.plugin_state,
         }
         if self._runtime is not None:
             self._runtime.runtime_write(data)
@@ -880,6 +903,8 @@ class Store:
             self.messages.load(data.get("messages"))
             if isinstance(data.get("timers"), dict):
                 self.timers_state = data["timers"]
+            if isinstance(data.get("plugins"), dict):
+                self.plugin_state = {str(k): v for k, v in data["plugins"].items()}
             for did, props in (data.get("provenance") or {}).items():
                 self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}
                                         for k, v in props.items()}
