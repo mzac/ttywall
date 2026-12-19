@@ -1412,7 +1412,8 @@
       $('pe-note').hidden = !ok; if (!ok) return;
       NOTE_F.forEach(function (f) {
         var n = $(f[0]), v = o ? o[f[1]] : undefined;
-        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null ? '' : String(v);
+        // an explicit default (align left, valign top) shows as the empty choice that stands for it
+        if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') ? '' : String(v);
         n.disabled = o === null || pageLocked;
       });
       $('pe-note').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';

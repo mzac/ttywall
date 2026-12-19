@@ -37,6 +37,15 @@ def test_note_form(base, size, name):  # noqa: F811
             shot(pg, "note-form-" + name)
             pg.click("#pe-undo")
             assert json.loads(pg.locator(OPT).first.input_value()).get("align") == "center"
+            assert pg.locator("#pe-note-align").input_value() == "center"  # the form follows undo
+            # an explicit default from the options field shows as the default choice, not as a blank select
+            pg.click("#pe-adv > summary")
+            pg.locator(OPT).first.fill(json.dumps({"text": "x", "align": "left", "valign": "top", "bold": True}))
+            assert pg.locator("#pe-note-align").input_value() == ""
+            assert pg.evaluate("document.getElementById('pe-note-align').selectedIndex") == 0
+            assert pg.evaluate("document.getElementById('pe-note-valign').selectedIndex") == 0
+            assert pg.locator("#pe-note-bold").is_checked()
+            assert pg.locator("#pe-note-text").input_value() == "x"
             assert pg.errors == [], pg.errors
             ctx.close()
         finally:
