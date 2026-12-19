@@ -2204,7 +2204,7 @@
     function timelineEl(x) {
       var tl = x.timeline, span = tl.to - tl.from, wrap = el('div', { 'class': 'tl', role: 'group', 'aria-label': 'Schedules today on ' + x.display });
       var axis = el('div', { 'class': 'tl-axis', 'aria-hidden': 'true' });
-      [0, 6, 12, 18, 24].forEach(function (h) { axis.appendChild(at(el('span', { text: String(h).padStart(2, '0') }), h / 24 * 100)); });
+      (tl.hours || []).forEach(function (h) { axis.appendChild(at(el('span', { text: String(h[0]).padStart(2, '0') }), (h[1] - tl.from) / span * 100)); });
       wrap.appendChild(axis);
       if (!tl.lanes.length) { wrap.appendChild(el('p', { 'class': 'dim', text: 'No schedule applies to this display.' })); return wrap; }
       tl.lanes.forEach(function (ln) {

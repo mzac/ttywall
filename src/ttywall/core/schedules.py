@@ -269,7 +269,9 @@ def timeline(schedules: list[Schedule], display: str, tz: ZoneInfo, now: float) 
             wins.append({"from": max(st, day0), "to": min(en, day1), "starts": st, "ends": en,
                          "cut_before": st < day0, "cut_after": en > day1})
         lanes.append({"schedule": s.id, "title": s.title, "set": dict(s.set), "windows": wins})
-    return {"from": day0, "to": day1, "now": now, "lanes": lanes}
+    # the axis marks as instants: on a daylight saving day the local day is 23 or 25 hours long
+    hours = [[h, datetime.combine(today, dtime(h, 0), tzinfo=tz).timestamp()] for h in (0, 6, 12, 18)] + [[24, day1]]
+    return {"from": day0, "to": day1, "now": now, "hours": hours, "lanes": lanes}
 
 
 def schedules_enabled_state(cfg: Any, state: Mapping[str, Any], display: str) -> bool:

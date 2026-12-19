@@ -214,3 +214,30 @@ def test_server_down_across_the_start_with_an_older_command_is_dark_and_a_critic
     ScheduleEngine(s3, StoreController(s3, None), lambda: cfg, s3.clock).evaluate(at(11, 4))
     assert s3.display_state("d1")["screen"] is True
     assert s3.display_state("d2")["screen"] is False
+
+
+def test_timeline_clips_windows_to_the_local_day_and_keeps_only_this_display():
+    from ttywall.core.schedules import timeline
+    cfg = config({"night": {"start": "22:00", "end": "06:00", "set": {"screen": "off"}},
+                  "lunch": {"start": "12:00", "end": "13:30", "displays": ["d1"], "set": {"page": "b"}},
+                  "weekend": {"start": "08:00", "end": "09:00", "days": ["sat"], "set": {"page": "a"}},
+                  "other": {"start": "08:00", "end": "09:00", "displays": ["d2"], "set": {"page": "a"}}})
+    tl = timeline(list(cfg.schedules), "d1", TZ, at(10, 12, 30))   # 2026-03-10 is a Tuesday
+    assert tl["to"] - tl["from"] == 86400 and tl["from"] == at(10, 0)
+    lanes = {ln["schedule"]: ln["windows"] for ln in tl["lanes"]}
+    assert set(lanes) == {"night", "lunch", "weekend"}
+    assert lanes["weekend"] == []
+    first, last = lanes["night"]
+    assert (first["from"], first["to"], first["starts"], first["cut_before"], first["cut_after"]) == \
+        (at(10, 0), at(10, 6), at(9, 22), True, False)
+    assert (last["from"], last["to"], last["ends"], last["cut_before"], last["cut_after"]) == \
+        (at(10, 22), at(11, 0), at(11, 6), False, True)
+    assert [(w["from"], w["to"]) for w in lanes["lunch"]] == [(at(10, 12), at(10, 13, 30))]
+
+
+def test_timeline_axis_marks_follow_a_daylight_saving_day():
+    from ttywall.core.schedules import timeline
+    tl = timeline([], "d1", TZ, at(29, 12))   # Europe/Berlin springs forward on 2026-03-29: 23 hours
+    assert tl["to"] - tl["from"] == 23 * 3600
+    assert [h for h, _ in tl["hours"]] == [0, 6, 12, 18, 24]
+    assert tl["hours"][2][1] == at(29, 12) and tl["hours"][-1][1] == tl["to"]

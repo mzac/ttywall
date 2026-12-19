@@ -481,6 +481,7 @@ input.cam-crop { width:4.5rem; min-width:0; }
 .pe-b.cam-b .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
 .pe-b.cam-b .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
 /* #321: a display's keyboard / console-lock state in the Displays table opens its Keyboard settings */
+/* #222: Schedules page, today's windows of one display on a 24 hour axis (bars placed through the CSSOM) */
 .tl { margin:.4rem 0 .8rem; }
 .tl-axis { position:relative; height:1.1rem; margin-left:7rem; font-size:.75rem; color:var(--dim); }
 .tl-axis span { position:absolute; transform:translateX(-50%); }
