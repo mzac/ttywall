@@ -1,7 +1,7 @@
 """endoflife plugin: end-of-life dates of what you run (docs/plugins/endoflife.md).
 
 Read-only: only ``GET <url>/api/<product>.json`` of endoflife.date (public, no login), one request per product, in
-turn, with a pause between them and an in-memory cache, so a daily poll costs a handful of small requests.
+turn, with a pause between them and a cache that survives restarts (``ctx.save_state``), so a daily poll costs a handful of small requests.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ MAX_PRODUCTS = 50
 CACHE_SECONDS = 12 * 3600.0  # a product's release table is fetched at most twice a day
 PAUSE = 0.25  # seconds between two requests to the service
 MAX_BYTES = 2_000_000
+STATE_BUDGET = 60_000  # bytes of saved cache (ctx.save_state takes 64 KiB); the oldest tables are left out first
+KEPT_FIELDS = ("cycle", "eol", "support")  # all a row is read for; keeps the saved tables small
 PENDING_RETRY = 60.0
 PRODUCT_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
 CYCLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
@@ -127,9 +129,42 @@ class EndOfLifePlugin(Plugin):
         self._pause = pause
         self._pending = False  # a fact-linked entry had no version yet: ask again soon
         self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # "<url>/api/<product>.json" -> (fetched at, cycles)
+        self._loaded = False
+        self._dirty = False
+
+    def _load(self, ctx: Context) -> None:
+        """Once per start: the tables saved by an earlier run (with their fetch times), checked defensively."""
+        if self._loaded:
+            return
+        self._loaded = True
+        try:
+            saved = ctx.load_state()
+            tables = saved.get("tables") if isinstance(saved, dict) else None
+            for url, ent in (tables.items() if isinstance(tables, dict) else ()):
+                at, rows = ent
+                if (isinstance(url, str) and isinstance(at, (int, float)) and not isinstance(at, bool)
+                        and at <= self._now() + 60 and isinstance(rows, list) and rows
+                        and all(isinstance(r, dict) and "cycle" in r for r in rows)):
+                    self._cache[url] = (float(at), rows)
+        except Exception:  # a damaged saved state is just an empty cache
+            self._cache.clear()
+
+    def _save(self, ctx: Context) -> None:
+        if not self._dirty:
+            return
+        self._dirty = False
+        tables: dict[str, Any] = {}
+        used = 40
+        for url, (at, rows) in sorted(self._cache.items(), key=lambda kv: -kv[1][0]):  # newest first
+            size = len(json.dumps([at, rows])) + len(url) + 6
+            if used + size <= STATE_BUDGET:
+                tables[url] = [at, rows]
+                used += size
+        ctx.save_state({"tables": tables})
 
     async def _cycles(self, ctx: Context, product: str) -> tuple[list[dict[str, Any]], bool]:
         """The release table of a product and whether it came from an expired cache after a failed fetch."""
+        self._load(ctx)
         now = self._now()
         url = self._url(ctx, product)
         hit = self._cache.get(url)
@@ -154,7 +189,9 @@ class EndOfLifePlugin(Plugin):
             if isinstance(e, ValueError):
                 raise ValueError(f"unexpected answer from endoflife.date for {product}") from None
             raise
+        body = [{k: c[k] for k in KEPT_FIELDS if k in c} for c in body]
         self._cache[url] = (now, body)
+        self._dirty = True
         return body, False
 
     @staticmethod
@@ -177,9 +214,11 @@ class EndOfLifePlugin(Plugin):
             f = parse_fact_entry(e)
             entries.append((f[0], None, (f[1], f[2])) if f else (*parse_entry(e), None))
         today = datetime.fromtimestamp(self._now(), timezone.utc).date()
+        self._load(ctx)
         wanted = {self._url(ctx, p) for p, _, _ in entries}
         for url in [u for u in self._cache if u not in wanted]:  # removed products or a changed url
             del self._cache[url]
+            self._dirty = True
         items: list[Item] = []
         errors: list[Exception] = []
         stale = 0
@@ -223,6 +262,7 @@ class EndOfLifePlugin(Plugin):
                 errors.append(e)
                 items.append(Item(self._err_key(product, cycle, ref), label, Severity.UNKNOWN, "could not be fetched",
                                   labels={"kind": "product", "product": product, "cycle": cycle or ""}))
+        self._save(ctx)
         if errors and len(errors) == len(entries):
             raise errors[0]
         known = [i for i in items if i.labels.get("days")]
