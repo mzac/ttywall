@@ -267,8 +267,7 @@ def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T
                       rotating=rotating, camera_tiles=True, banner=banner, messages=messages)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
-    if remap != T.IDENTITY:
-        grid = T.recolour(grid, remap)
+    grid = T.recolour(grid, remap)
     return {"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
             "theme": theme.id}
 

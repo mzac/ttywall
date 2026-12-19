@@ -97,8 +97,8 @@ def test_border_styles():
     b = W.border_style(W.BoxState.CRIT_FLASH, 1)
     # the border itself is steady; only the accent (corners, titles) alternates
     assert (a.style, a.fg, a.bold) == (b.style, b.fg, b.bold) == ("double", 9, True)
-    assert a.accent == (15, 1, True) and b.accent == (9, 0, True)
-    assert W.border_style(W.BoxState.ACKED, 0).fg == 9
+    assert a.accent == (17, 18, True) and b.accent == (19, 20, True)  # theme role slots (render.term V_*)
+    assert W.border_style(W.BoxState.ACKED, 0).fg == 16
     assert W.border_style(W.BoxState.STALE, 0).style == "dotted"
 
 

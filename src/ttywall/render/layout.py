@@ -11,6 +11,7 @@ from ttywall.render import widgets as W
 from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
+from ttywall.render.themes import resolve_virtual
 
 log = logging.getLogger(__name__)
 
@@ -530,7 +531,17 @@ class _QuietStore:
         return False
 
 
-def render_page(
+def render_page(store: Store, page_name: str, cols: int, rows: int, profile: TermProfile, phase: int,
+                header_info: HeaderInfo, scroll: Mapping[int, int] | None = None, pixels: Any = None) -> Grid:
+    """The page as a grid of console slots. A theme's profile keeps the role slots for ``themes.recolour``; any
+    other resolves them to today's colours."""
+    grid = _render_page(store, page_name, cols, rows, profile, phase, header_info, scroll, pixels)
+    if not profile.virtual:
+        resolve_virtual(grid)
+    return grid
+
+
+def _render_page(
     store: Store,
     page_name: str,
     cols: int,

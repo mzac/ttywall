@@ -812,6 +812,10 @@ Design: architecture.md sections 9 (M11) and 17.
   `set_theme`, `set_schedules`, `set_flash`, `set_rotate_override`; `by=`/`at=` on `set_screen/set_page/rotate`. The rotate command is now persisted.
 - **`render/themes.py`**: `Theme` (palette, `roles` onto console slots, `lines` default|single|ascii), `BUILTIN` (dark16, light16,
   high-contrast, amber, green, colour-blind), `resolve(name, customs)` never fails (falls back to dark16), `apply_profile`, `recolour`.
+  Roles `acked`, `flash_a`, `flash_a_bg`, `flash_b`, `flash_b_bg`, `bar`, `bar_empty`, `spark` are slots 16-23 (`render.term` `V_*`,
+  defaults `VIRTUAL_DEFAULTS` = today's colours): widgets draw them, `render_page` resolves them unless the profile is a theme's
+  (`TermProfile.virtual`, set by `apply_profile`), which the viewer/preview then recolours; a role set in a theme is final, an unset one
+  follows the other roles. `bar`/`spark` apply where the widget passes no colour of its own.
   `render/diff.py: palette_sequence(profile, reset=False)`; `attach_sequence` sends the palette, `detach_sequence` resets it.
 - **`transport/viewers.py`**: per-viewer `font/fonts/caps/theme_key/pause_until`; `Registry.refresh/_reselect/sync_font/_retheme`; rotation is
   dashboard aware (`dwell`, pages with `min_size` bigger than the display skipped, hold on crit pauses; a manual page command pauses for one dwell).

@@ -184,10 +184,13 @@ def _run(br, server) -> None:
     pg.fill("#theme-id", "mine")
     pg.fill("#theme-palette input >> nth=1", "#ff0000")
     pg.select_option("#theme-roles select[data-role=crit]", "3")
+    assert pg.locator("#theme-roles select[data-role=acked]").input_value() == "3"  # amber's own ack role came with the copy
+    pg.select_option("#theme-roles select[data-role=bar_empty]", "5")  # the new roles are editable (17.3)
     pg.select_option("#theme-lines", "ascii")
     pg.click("#prev-go")
     pg.wait_for_selector("#preview:has-text('#= PROBLEMS')")
     assert "#= PROBLEMS" in pg.inner_text("#preview")  # the ascii line style reached the server rendering
+    shot(pg, "themes-editor")
     pg.click("#theme-id"); pg.fill("#theme-id", "")  # no name: refused with a message
     pg.click("#theme-form button[type=submit]")
     pg.wait_for_selector("#form-error:not(:empty)")
