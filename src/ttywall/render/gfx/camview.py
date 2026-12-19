@@ -50,7 +50,8 @@ def fit_image(img: Image.Image, w: int, h: int, fit: str = "fit", sharpen: bool 
         k = min(w / iw, h / ih)
     nw, nh = max(1, round(iw * k)), max(1, round(ih * k))
     if (nw, nh) != (iw, ih):
-        img = img.resize((nw, nh), Image.Resampling.BILINEAR, reducing_gap=2.0)
+        # reducing_gap 1.5: ~1.7x faster than 2.0 for 3x reductions, PSNR >37 dB against 2.0 (#348); 1.0 aliases (PSNR ~30)
+        img = img.resize((nw, nh), Image.Resampling.BILINEAR, reducing_gap=1.5)
     if sharpen:
         img = img.filter(ImageFilter.UnsharpMask(1, 60, 2))
     if (nw, nh) == (w, h):
