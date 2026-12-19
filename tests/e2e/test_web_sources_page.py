@@ -24,6 +24,16 @@ NAMES = ["zulu", "alpha", "Mike", "node-clock", "bravo", "node10", "node2", "yan
 
 @pytest.fixture(scope="module")
 def base(tmp_path_factory):
+    yield from _server(tmp_path_factory, [])
+
+
+@pytest.fixture(scope="module")
+def base_cats(tmp_path_factory):
+    # #254: two more sources of a second category (network)
+    yield from _server(tmp_path_factory, [{"id": "ntp-a", "type": "ntp", "targets": ["192.0.2.1"]}, {"id": "ntp-b", "type": "ntp", "targets": ["192.0.2.2"]}])
+
+
+def _server(tmp_path_factory, extra):
     tmp = tmp_path_factory.mktemp("e2esrc")
     port = free_port()
     data = tmp / "data"
@@ -32,6 +42,7 @@ def base(tmp_path_factory):
     plugins[1]["type"] = "selftest"
     plugins[1]["interval"] = "2s"
     plugins[3]["enabled"] = False
+    plugins += extra
     imp.write_text(yaml.safe_dump({
         "plugins": plugins,
         "pages": {"home": {"title": "Home", "grid": {"cols": 12, "rows": 12},
@@ -229,6 +240,41 @@ def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, reque
             pg.click("a[href^='/displays?page=broken']")
             pg.wait_for_selector("#page-box:visible")
             shot(pg, f"about-missing-{tag}")
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_sources_category_chips(base_cats, size, request):
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base_cats, size)
+            pg.goto(base_cats + "sources")
+            chips = pg.eval_on_selector_all("#src-cats [data-catchip]", "e => e.map(x => x.dataset.catchip)")
+            assert chips == ["all", "builtin", "network"]
+            assert pg.get_attribute("[data-catchip=all]", "aria-pressed") == "true"
+            assert pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden]) td:nth-child(3)", "e => new Set(e.map(x => x.textContent)).size") == 2
+            pg.click("[data-catchip=network]")
+            assert order(pg) == ["ntp-a", "ntp-b"] and "cat=network" in pg.evaluate("location.hash")
+            assert "(2)" in pg.inner_text("[data-catchip=network]")
+            shot(pg, f"sources-category-{tag}")
+            pg.reload()   # remembered
+            assert pg.get_attribute("[data-catchip=network]", "aria-pressed") == "true" and order(pg) == ["ntp-a", "ntp-b"]
+            pg.fill("#src-filter", "ntp-b")
+            assert order(pg) == ["ntp-b"]
+            pg.fill("#src-filter", "")
+            pg.click("[data-catchip=all]")
+            assert len(order(pg)) == len(NAMES) + 2
+            # the Category column sorts (by label, then by name)
+            pg.click("th[data-sort=category] button")
+            assert pg.get_attribute("th[data-sort=category]", "aria-sort") == "ascending"
+            assert order(pg)[:2] == ["alpha", "bravo"] and order(pg)[-2:] == ["ntp-a", "ntp-b"]
+            pg.click("th[data-sort=category] button")
+            assert order(pg)[:2] == ["ntp-a", "ntp-b"]
             assert pg.errors == []
             ctx.close()
         finally:

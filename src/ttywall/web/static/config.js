@@ -524,12 +524,26 @@
         var st = tr.dataset.state;
         return c === 'all' || (c === 'problems' && (st === 'failed' || st === 'auth_failed' || st === 'stale')) || (c === 'disabled' && st === 'disabled') || (c === 'file' && tr.dataset.origin === 'file');
       }
+      // #254: category chips, built from the categories the configured sources are in; kept like the other choices
+      var catKeys = ['all'], catLabels = {};
+      Array.prototype.forEach.call(document.querySelectorAll('#sources-body tr[data-cat]'), function (r) {
+        if (!catLabels[r.dataset.cat]) { catLabels[r.dataset.cat] = r.dataset.category; catKeys.push(r.dataset.cat); }
+      });
+      catKeys = ['all'].concat(catKeys.slice(1).sort(function (a, b) { return catLabels[a].localeCompare(catLabels[b]); }));
+      var catBox = $('src-cats');
+      if (catBox && catKeys.length > 2) {
+        catBox.hidden = false;
+        catKeys.forEach(function (k) {
+          var b = el('button', { type: 'button', 'class': 'chip', 'aria-pressed': 'false' }, [(k === 'all' ? 'All categories' : catLabels[k]) + ' ', el('span', { 'class': 'chipn', 'data-catn': k })]);
+          b.dataset.catchip = k; catBox.appendChild(b); catBox.appendChild(document.createTextNode(' '));
+        });
+      }
       var h = window.TTYSort.attach({
         table: tbl, key: 'sources', input: inp, select: $('src-sortsel'), num: { age: 1, items: 1 },
         cmp: { state: function (x, y) { var rx = x in RANK ? RANK[x] : 3.5, ry = y in RANK ? RANK[y] : 3.5; return rx - ry || x.localeCompare(y); } },
-        params: { show: { def: 'all', values: CHIPS } },
+        params: { show: { def: 'all', values: CHIPS }, cat: { def: 'all', values: catKeys } },
         visible: function (tr, view, q) {
-          return inChip(tr, view.show) && (!q || [tr.dataset.id, tr.dataset.type, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; }));
+          return inChip(tr, view.show) && (view.cat === 'all' || tr.dataset.cat === view.cat) && (!q || [tr.dataset.id, tr.dataset.type, tr.dataset.category, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; }));
         },
         onApply: function (rows, n, q, view) {
           var cnt = {}; CHIPS.forEach(function (c) { cnt[c] = rows.filter(function (tr) { return inChip(tr, c); }).length; });
@@ -537,12 +551,17 @@
             b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
             b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
           });
-          $('src-count').textContent = rows.length ? (q || view.show !== 'all' ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
+          Array.prototype.forEach.call(document.querySelectorAll('#src-cats [data-catchip]'), function (b) {
+            b.setAttribute('aria-pressed', b.dataset.catchip === view.cat ? 'true' : 'false');
+            b.querySelector('[data-catn]').textContent = '(' + rows.filter(function (tr) { return b.dataset.catchip === 'all' || tr.dataset.cat === b.dataset.catchip; }).length + ')';
+          });
+          $('src-count').textContent = rows.length ? (q || view.show !== 'all' || view.cat !== 'all' ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
           $('src-none').hidden = !(rows.length && !n);
         }
       });
       Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) { b.addEventListener('click', function () { h.view.show = b.dataset.chip; h.apply(); }); });
-      $('src-clear').addEventListener('click', function () { inp.value = h.view.filter = ''; h.view.show = 'all'; h.apply(); inp.focus(); });
+      Array.prototype.forEach.call(document.querySelectorAll('#src-cats [data-catchip]'), function (b) { b.addEventListener('click', function () { h.view.cat = b.dataset.catchip; h.apply(); }); });
+      $('src-clear').addEventListener('click', function () { inp.value = h.view.filter = ''; h.view.show = 'all'; h.view.cat = 'all'; h.apply(); inp.focus(); });
     })();
     // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where
     function inUse(id, d, eid) {
