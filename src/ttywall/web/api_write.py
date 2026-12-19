@@ -72,19 +72,21 @@ def _assign_field(e: Exception, did: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _path_field(e: Exception, skip: int) -> str | None:
-    """The refused setting's path inside its object or section: the segments a ConfigError carries without the
-    first ``skip`` ones (``plugins.0.`` / ``pages.<id>.`` / ``problems.``). None when it names nothing deeper."""
+def _path_field(e: Exception, prefix: tuple[Any, ...]) -> str | None:
+    """The refused setting's path inside the object or section being written: the segments a ConfigError carries
+    after ``prefix`` (``("plugins", <id>)``, ``("pages", <id>)``, ``("problems",)``). None when the path is about
+    another object (the whole configuration is checked on a write) or names nothing deeper."""
     path = getattr(e, "path", None)
-    if not path or len(path) <= skip:
+    n = len(prefix)
+    if not path or len(path) <= n or tuple(str(p) for p in path[:n]) != tuple(str(p) for p in prefix):
         return None
-    return ".".join(str(p) for p in path[skip:])[:120]
+    return ".".join(str(p) for p in path[n:])[:120]
 
 
-def _fail(e: Exception, field: str | None = None, skip: int | None = None) -> ApiError:
-    """``skip``: how many leading path segments of a ConfigError are the object itself (the field is the rest)."""
-    if field is None and skip is not None and isinstance(e, ConfigError):
-        field = _path_field(e, skip)
+def _fail(e: Exception, field: str | None = None, prefix: tuple[Any, ...] | None = None) -> ApiError:
+    """``prefix``: the path of the object being written; a ConfigError's path below it becomes ``error.field``."""
+    if field is None and prefix is not None and isinstance(e, ConfigError):
+        field = _path_field(e, prefix)
     if isinstance(e, SourceInUse):
         return _in_use(e)
     if isinstance(e, LockedError):
@@ -274,7 +276,7 @@ async def plugin_create(request: web.Request) -> web.Response:
             ctx.settings.delete_object("plugins", pid, actor=p.actor)
             raise
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e, skip=2) from None
+        raise _fail(e, prefix=("plugins", pid)) from None
     _audit(ctx, request, "source_add", pid)
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid), status=201)
@@ -309,7 +311,7 @@ async def plugin_put(request: web.Request) -> web.Response:
         for name, value in secrets.items():
             ctx.settings.set_secret("plugins", pid, name, value, actor=p.actor)
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e, skip=2) from None
+        raise _fail(e, prefix=("plugins", pid)) from None
     _audit(ctx, request, "source_edit", pid)
     await _changed(ctx)
     return web.json_response(_source_doc(ctx, pid))
@@ -742,7 +744,7 @@ async def section_put(request: web.Request) -> web.Response:
         for sname, value in secrets.items():
             ctx.settings.set_secret("settings", name, sname, value, actor=p.actor)
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e, skip=1) from None
+        raise _fail(e, prefix=(name,)) from None
     _audit(ctx, request, "settings_edit", name)
     await _changed(ctx)
     return web.json_response(section_doc(ctx, name))

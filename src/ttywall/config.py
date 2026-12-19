@@ -900,7 +900,7 @@ def _dur(value: Any, *path: Any) -> float:
         raise ConfigError(str(e), path=path) from None
 
 
-def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> FlashPolicy:
+def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None, where: tuple[Any, ...] = ()) -> FlashPolicy:
     flash = FlashPolicy()
     if base is not None:
         flash.modes, flash.calm, flash.flash_decay = dict(base.modes), dict(base.calm), base.flash_decay
@@ -908,7 +908,7 @@ def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> F
         sev = Severity.parse(name)
         if isinstance(mode, Mapping):
             flash.modes[sev] = "until_ack"
-            flash.calm[sev] = parse_duration(mode["calm_after"])
+            flash.calm[sev] = _dur(mode["calm_after"], *where, name)
         else:
             flash.modes[sev] = mode
             flash.calm.pop(sev, None)
@@ -929,7 +929,7 @@ def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
         raise ConfigError("problems: mute_default is longer than mute_max", path=("problems", "mute_default"))
     if "stale_factor" in p:
         pol.stale_factor = float(p["stale_factor"])
-    pol.flash = _flash_policy(p.get("flash", {}))
+    pol.flash = _flash_policy(p.get("flash", {}), where=("problems", "flash"))
     if "flash_decay" in p:
         pol.flash.flash_decay = _dur(p["flash_decay"], "problems", "flash_decay")
     if "screen_signal" in p:
@@ -941,7 +941,7 @@ def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
     for sid, o in p.get("sources", {}).items():
         pol.sources[sid] = SourceAlertPolicy(
             never=bool(o.get("never_flash", False)),
-            flash=_flash_policy(o["flash"], pol.flash) if "flash" in o else None)
+            flash=_flash_policy(o["flash"], pol.flash, ("problems", "sources", sid, "flash")) if "flash" in o else None)
     for did, o in p.get("displays", {}).items():
         pol.displays[did] = DisplayAlertPolicy(never_flash=bool(o.get("never_flash", False)),
                                                screen_signal=o.get("screen_signal"))

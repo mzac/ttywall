@@ -193,7 +193,7 @@ def _put(kind: str):
         try:
             ctx.settings.put_object(kind, oid, doc, actor=request[PRINCIPAL].actor)
         except (ConfigError, LockedError, KeyError) as e:
-            raise _fail(e, skip=2) from None
+            raise _fail(e, prefix=(kind, oid)) from None
         if kind == "pages":
             ctx.settings.prune_page_secrets(oid, doc, actor=request[PRINCIPAL].actor)  # a removed box takes its password
         _audit(ctx, request, f"{label}_{'edit' if cur else 'add'}", oid)

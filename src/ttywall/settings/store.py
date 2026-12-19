@@ -274,7 +274,10 @@ class SettingsStore:
         if kind == "plugins":
             if not isinstance(doc, Mapping) or doc.get("id") != oid:
                 raise ConfigError("a plugin document must contain an 'id' equal to its id")
-            validate_dict({"plugins": [doc]})
+            try:
+                validate_dict({"plugins": [doc]})
+            except ConfigError as e:  # the path names the source by its id, as the snapshot check does
+                raise ConfigError(str(e), path=("plugins", oid) + e.path[2:] if e.path else None) from None
         else:
             validate_dict({FILE_KEY[kind]: {oid: doc}})
             if kind == "themes":
@@ -290,16 +293,15 @@ class SettingsStore:
     def check_page_options(self, pages: Mapping[str, Any], plugins: Sequence[Mapping[str, Any]] = ()) -> None:
         """Raise ``ConfigError`` naming page, box, option and allowed values when a box option is wrong for its
         widget. Source instances come from the store, then ``plugins`` (what an import declares)."""
-        from ttywall.core.pageoptions import check_pages, plugin_types_of
-
-        from ttywall.core.pageoptions import option_errors
+        from ttywall.core.pageoptions import format_error, option_errors, plugin_types_of
 
         types = plugin_types_of([o.doc for o in self.list_objects("plugins")])
         types.update(plugin_types_of(plugins))
-        bad = check_pages(pages, types, self.process.plugin_dirs or ())
-        if bad:
-            first = option_errors(pages, types, self.process.plugin_dirs or ())[0]
-            raise ConfigError("; ".join(bad)[:600], path=("pages", first[0], "boxes", first[1] - 1, "options") + tuple(first[2]))
+        errs = option_errors(pages, types, self.process.plugin_dirs or ())
+        if errs:
+            page, n, opt, _msg = errs[0]
+            raise ConfigError("; ".join(format_error(e, pages) for e in errs)[:600],
+                              path=("pages", page, "boxes", n - 1, "options") + tuple(opt))
 
     def list_objects(self, kind: str, *, only_enabled: bool = False) -> list[ObjectRow]:
         t = self._table(kind)

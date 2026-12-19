@@ -111,3 +111,22 @@ async def test_source_alert_rule_and_page_errors_name_the_field(wenv):
     assert st == 422 and d["error"]["field"] == "boxes.0", d
     st, d = await put(e, "pages/pg", {"boxes": [{"widget": "clock", "at": [0, 0, 4, 2], "options": {"collapse": "zzz"}}]}, "put")
     assert st == 422 and d["error"]["field"] == "boxes.0.options.collapse", d
+
+
+async def test_error_field_names_the_written_object_only(wenv):
+    """#373: the field is the path inside the source being written (by id, not its position in the list), a bad
+    "then solid after" duration names its severity, and a path about another object gives no field."""
+    from ttywall.web.api_write import _path_field
+    from ttywall.config import ConfigError
+
+    e = wenv
+    for pid in ("one", "two"):
+        st, d = await put(e, "plugins", {"id": pid, "type": "clock", "config": {}}, "post")
+        assert st == 201, d
+    st, d = await put(e, "plugins/two", {"config": {"interval": "soon"}}, "put")
+    assert st == 422 and d["error"]["field"] == "interval", d
+    st, d = await put(e, "settings/problems", {"settings": {"flash": {"crit": {"calm_after": "soon"}}}}, "put")
+    assert st == 422 and d["error"]["field"].startswith("flash.crit"), d
+    assert _path_field(ConfigError("x", path=("plugins", "one", "interval")), ("plugins", "two")) is None
+    assert _path_field(ConfigError("x", path=("pages", "p", "boxes", 1, "at")), ("pages", "p")) == "boxes.1.at"
+    assert _path_field(ConfigError("x", path=("problems",)), ("problems",)) is None
