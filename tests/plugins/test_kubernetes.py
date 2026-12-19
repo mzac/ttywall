@@ -1069,3 +1069,43 @@ def test_node_usage_uses_the_box_width_and_can_hide_roles(rich_view):
     assert "ROLES" not in no_roles.splitlines()[0]
     nodes = render(KubernetesPlugin.widgets["nodes"]({"roles": False}), rich_view, 100, 8, LINUX_BLOCKS)
     assert "ROLES" not in nodes.splitlines()[0] and "STATUS" in nodes.splitlines()[0]
+
+
+def test_node_usage_long_version_and_net_do_not_take_the_bars_width(rich_view):
+    import re
+    from dataclasses import replace
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+
+    def with_values(ver, rx, tx):
+        facts = dict(rich_view.facts)
+        for n in ("node1", "node2", "node3"):
+            facts[f"node/{n}/version"] = ver
+            facts[f"node/{n}/net_rx"], facts[f"node/{n}/net_tx"] = rx, tx
+        return replace(rich_view, facts=facts)
+
+    def bars(v, w=160, h=45):
+        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, w, h, LINUX_BLOCKS).splitlines()
+        return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
+
+    base = bars(rich_view)[1]
+    for ver, rx, tx, want in (("v1.31.4+k3s1", 1.5e6, 2.5e5, ("v1.31.4", "1.4M/244K")),
+                              ("v1.30.2-eks-1552ad0", 12e3, 3e3, ("v1.30.2", "12K/2.9K")),
+                              ("v1.32.0", 123e6, 45e6, ("v1.32.0", "117M/43M")),
+                              ("v1.31.4+k3s1-very-long", 123456789012, 987654321098, ("v1.31.4", "115G/920G"))):
+        v = with_values(ver, rx, tx)
+        for w, h in ((160, 45), (240, 67)):
+            rows, longest = bars(v, w, h)
+            assert "…" not in rows[1], (ver, w, rows[1])  # shortened, never cut
+            assert all(t in rows[1] for t in want), (want, rows[1])
+            assert "ROLES" in rows[0] and "DISK" in rows[0] and "UPTIME" in rows[0]
+        assert bars(v)[1] >= base  # long text costs the bars nothing at 160x45
+
+
+def test_short_version_and_net_text():
+    from ttywall.plugins.kubernetes import _hb_short, _short_version
+    assert _short_version("v1.31.4") == "v1.31.4" and _short_version("v1.31.10") == "v1.31.10"
+    assert _short_version("v1.31.4+k3s1") == "v1.31.4" and _short_version("v1.29.6-gke.1038001") == "v1.29.6"
+    assert _short_version("some-custom-build") == "some-custom-build"  # not a version: left for the ellipsis
+    assert [_hb_short(x) for x in (512, 1536, 42.9 * 2**20, 9.96 * 2**20, 1023.9 * 2**10)] == \
+        ["512B", "1.5K", "43M", "10M", "1024K"]
