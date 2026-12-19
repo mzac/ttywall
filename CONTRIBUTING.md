@@ -49,4 +49,16 @@ Start from [examples/plugin-template/](examples/plugin-template/) and read [docs
 - Commit messages: a short subject, a blank line, then what changed and why.
 - If you don't want your email address public, commit with your GitHub noreply address.
 
+## Making a release
+
+1. Collect the fragments: `scripts/changelog.py release X.Y.Z`; set `version` and `appVersion` in `charts/ttywall/Chart.yaml`
+   and the package version (`pyproject.toml`, `src/ttywall/__init__.py`) to `X.Y.Z`; merge that through a pull request.
+   The release jobs refuse a tag that does not match the chart or the package version.
+2. Tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/publish.yml` then publishes the image, pushes the
+   Helm chart and, in the job `release-assets`, builds the installer with `scripts/build-installer.py`, checks that the
+   pushed image serves byte-identical `/client/install.sh` and `/client/ttywall-tty`, and attaches
+   `ttywall-client-install.sh`, `ttywall-tty` and `SHA256SUMS` to the GitHub release (created with generated notes if it
+   does not exist; edit the notes afterwards).
+3. Update the app entry in `mzac/ha-apps` if the app changed.
+
 By contributing you agree that your work is released under the [MIT License](LICENSE).

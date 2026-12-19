@@ -50,7 +50,7 @@ the first connection to the new certificate, trusts only that one.
 
 The pin is shown in the web interface (About, and the pairing dialog). Compare it before you trust it: `-k` above only
 fetches the script, and the script itself checks the certificate against the pin before anything else. The same file is a
-release asset (`ttywall-client-install.sh`, built by `scripts/build-installer.py`) with `SHA256SUMS`.
+release asset (`ttywall-client-install.sh`, built by `scripts/build-installer.py`) with `SHA256SUMS`, attached automatically by the release workflow after it checked the bytes equal what the image serves.
 
 Modes: install (default, also repairs), `--upgrade`, `--pair`, `--status`, `--uninstall [--purge]`. `--dry-run` prints
 what would change. `--root DIR` works on a copy of the file tree (tests). `--key-file F` stores a key made in the web

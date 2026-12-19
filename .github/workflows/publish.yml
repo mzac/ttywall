@@ -1,7 +1,8 @@
 name: Publish image
 # ghcr.io/mzac/ttywall for linux/amd64 and linux/arm64 (Home Assistant calls the second aarch64).
 #   push to main  -> :edge
-#   tag vX.Y.Z    -> :X.Y.Z, :X.Y and :latest, and the Helm chart as oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z
+#   tag vX.Y.Z    -> :X.Y.Z, :X.Y and :latest, and the Helm chart as oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z,
+#                    and the GitHub release assets ttywall-client-install.sh, ttywall-tty and SHA256SUMS
 on:
   push:
     branches: [main]
@@ -31,6 +32,8 @@ jobs:
   image:
     name: Build and push
     needs: test
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     # a manual run from another branch would have no tag to push
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -116,3 +119,68 @@ jobs:
           printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
           helm push .dist/ttywall-*.tgz "oci://ghcr.io/$owner/charts"
           helm registry logout ghcr.io
+  release-assets:
+    name: Attach the installer to the release
+    needs: image
+    # release tags only
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release and upload assets; nothing else
+      packages: read    # pull the image that was just pushed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: The package version equals the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          have="$(PYTHONPATH=src python -c 'import ttywall; print(ttywall.__version__)')"
+          if [ "$have" != "${TAG#v}" ]; then
+            echo "src/ttywall/__init__.py has __version__ '$have'; tag $TAG wants ${TAG#v} (the installer carries it)" >&2
+            exit 1
+          fi
+      - name: Build the installer and checksums
+        run: python scripts/build-installer.py --out dist
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The pushed image serves the same bytes at /client/*
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -eu
+          docker run -d --name served -p 127.0.0.1:18080:8080 "$IMAGE@$DIGEST"
+          ok=
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/livez >/dev/null 2>&1; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker logs served >&2; echo "the image did not become live" >&2; exit 1; fi
+          mkdir -p .served
+          curl -fsS -o .served/ttywall-client-install.sh http://127.0.0.1:18080/client/install.sh
+          curl -fsS -o .served/ttywall-tty http://127.0.0.1:18080/client/ttywall-tty
+          curl -fsS -o .served/SHA256SUMS http://127.0.0.1:18080/client/SHA256SUMS
+          docker rm -f served >/dev/null
+          cmp .served/ttywall-client-install.sh dist/ttywall-client-install.sh
+          cmp .served/ttywall-tty dist/ttywall-tty
+          cmp .served/SHA256SUMS dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Attach to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/ttywall-client-install.sh dist/ttywall-tty dist/SHA256SUMS --clobber
