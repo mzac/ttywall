@@ -87,8 +87,8 @@
             el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + st[1] })]);
           if (isCustom() && !on && !locked && sel.length < MAX) {
             row.draggable = true; row.classList.add('cam-drag'); row.title = 'Drag onto the grid to place ' + c.label;
-            row.addEventListener('dragstart', function (ev) { dragCam = c; ev.dataTransfer.effectAllowed = 'copy'; try { ev.dataTransfer.setData('text/plain', key(c)); } catch (e) { /* ignore */ } });
-            row.addEventListener('dragend', function () { dragCam = null; hidePh(); });
+            row.addEventListener('dragstart', function (ev) { dragCam = c; dimTiles(true); ev.dataTransfer.effectAllowed = 'copy'; try { ev.dataTransfer.setData('text/plain', key(c)); } catch (e) { /* ignore */ } });
+            row.addEventListener('dragend', function () { dragCam = null; dimTiles(false); hidePh(); });
             row.appendChild(placeButton(c));
           }
           g.appendChild(row);
@@ -132,6 +132,8 @@
       var ph = phEl(); ph.hidden = false; ph.classList.toggle('blocked', !plan);
       placeAt(ph, plan ? plan.at : [x, y, 1, 1]);   // no room: the red outline marks the cell itself
     }
+    // while a camera is dragged in from the list the preview's tiles are dimmed (as during a box drag): they only catch up after the drop
+    function dimTiles(on) { if (dom.stage) dom.stage.classList.toggle('dragging', on || !!cdrag); }
     function hidePh() { var ph = dom.stage.querySelector('.pe-ph'); if (ph && !cdrag) ph.hidden = true; }
     function dropCamera(c, x, y) {
       if (locked || !isCustom() || sel.length >= MAX || sel.some(function (s) { return key(s) === key(c); })) return false;
@@ -618,7 +620,7 @@
     dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) hidePh(); });
     dom.ov.addEventListener('drop', function (ev) {
       if (!dragCam) return;
-      ev.preventDefault(); var c = dragCam, cl = cellAt(ev); dragCam = null; hidePh(); dropCamera(c, cl[0], cl[1]);
+      ev.preventDefault(); var c = dragCam, cl = cellAt(ev); dragCam = null; dimTiles(false); hidePh(); dropCamera(c, cl[0], cl[1]);
     });
     dom.undo = el('button', { type: 'button', title: 'Ctrl+Z', text: 'Undo', disabled: true }); dom.undo.addEventListener('click', undo);
     dom.redo = el('button', { type: 'button', title: 'Ctrl+Shift+Z or Ctrl+Y', text: 'Redo', disabled: true }); dom.redo.addEventListener('click', redo);
