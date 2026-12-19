@@ -91,4 +91,5 @@ by a check where one is possible.
 - `scripts/plugin-check <name>` has no FAIL (items marked REVIEW are for a human), and the full suite passes.
 - No secret or real address appears in code, tests, fixtures, docs, logs or commit messages.
 - Public docs describe what you built; `docs/INTERFACES.md` and `CLAUDE.md` "Commands"/"Current state" stay true.
+- A changelog fragment `changelog.d/<issue>.<type>.md` describes it (`changelog.d/README.md`); `CHANGELOG.md` itself is not edited.
 - You did not touch what was not yours: other modules' files, `ARCHITECTURE.private.md`, `.gitignore`.

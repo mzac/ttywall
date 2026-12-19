@@ -5,6 +5,6 @@
 ## Checklist
 
 - [ ] Tests added or updated; `scripts/dev.sh test` passes
-- [ ] Docs and CHANGELOG (`Unreleased`) updated for anything a user sees
+- [ ] Docs updated, and a changelog fragment `changelog.d/<issue>.<type>.md` added, for anything a user sees
 - [ ] No real host names, addresses, domains, tokens or screenshots of a real network
 - [ ] Sources stay read-only; secrets only through `ctx.secret()`

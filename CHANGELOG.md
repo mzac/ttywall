@@ -3,6 +3,8 @@
 All notable changes to ttywall are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant app's `version` follows them.
+Changes not yet released are also in [`changelog.d/`](changelog.d/): one file per pull request, collected here at release time
+(`scripts/changelog.py preview` shows them together).
 
 ## [Unreleased]
 
