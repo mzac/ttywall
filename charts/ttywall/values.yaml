@@ -107,15 +107,16 @@ ingress:
   hosts: []              # [{host: ttywall.example.com, path: /}]
   tls: []
 
-# Gateway API alternative to the Ingress (needs the Gateway API CRDs and a Gateway; off by default). The web interface and
-# the live updates (server-sent events) go through it; displays connect to service.display, not through the route.
+# Gateway API alternative to the Ingress (needs the Gateway API CRDs and a Gateway; off by default). It carries the web
+# interface, its live updates (server-sent events) and, if displays are pointed at https://<hostname> (the Gateway's public
+# certificate, no pin), their WebSocket; service.display stays available. Put the Gateway's addresses in trustedProxies.
 httpRoute:
   enabled: false
   parentRefs: []         # required when enabled, e.g. [{name: shared-gateway, namespace: gateway-system}]
   hostnames: []          # e.g. [ttywall.example.com]
   path: /
-  # Gateway API request timeouts, only if your Gateway implementation supports them. A long-lived stream
-  # (server-sent events) needs the request timeout off or long: {request: 0s}
+  # Gateway API request timeouts, only if your Gateway implementation supports them. Long-lived streams
+  # (server-sent events, display WebSocket) need the request timeout off or long: {request: 0s}
   timeouts: {}
   labels: {}
   annotations: {}
