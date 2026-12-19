@@ -52,7 +52,8 @@ Start from [examples/plugin-template/](examples/plugin-template/) and read [docs
 ## Making a release
 
 1. Collect the fragments: `scripts/changelog.py release X.Y.Z`; set `version` and `appVersion` in `charts/ttywall/Chart.yaml`
-   and the package version to `X.Y.Z`; merge that through a pull request.
+   and the package version (`pyproject.toml`, `src/ttywall/__init__.py`) to `X.Y.Z`; merge that through a pull request.
+   The release jobs refuse a tag that does not match the chart or the package version.
 2. Tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/publish.yml` then publishes the image, pushes the
    Helm chart and, in the job `release-assets`, builds the installer with `scripts/build-installer.py`, checks that the
    pushed image serves byte-identical `/client/install.sh` and `/client/ttywall-tty`, and attaches
