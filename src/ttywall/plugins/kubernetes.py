@@ -34,7 +34,8 @@ from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
-                                     ProblemsWidget, bar, draw_table, fmt_age, notice, plan_columns)
+                                     ProblemsWidget, bar, draw_table, fmt_age, notice, plan_columns, read_since,
+                                     write_since)
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"  # module level so tests can point it elsewhere
 MIN_PUBLISH = 0.25
@@ -643,6 +644,7 @@ class KubernetesPlugin(Plugin):
         self.dirty = asyncio.Event()
         self.annotation = "ttywall/maintenance"
         self._first: dict[str, tuple[Severity, float]] = {}
+        self._first_saved: dict[str, Any] = {}
         self._tmp: list[str] = []
         self._rhist: dict[str, list[tuple[float, int]]] = {}
         self._net: dict[str, tuple[float, float, float]] = {}
@@ -702,7 +704,8 @@ class KubernetesPlugin(Plugin):
     async def run(self, ctx: Context) -> None:
         self.annotation = str(ctx.config.get("maintenance_annotation") or "ttywall/maintenance")
         self.dirty = asyncio.Event()
-        self._first = {}
+        self._first = read_since(ctx)  # when an item first had its severity: survives a restart
+        self._first_saved = {}
         self._rhist, self._net = {}, {}
         self.metrics = ({"status": {"nodes": "pending", "pods": "pending", "kubelet": "pending"}}
                         if ctx.config.get("metrics", True) else {})
@@ -755,6 +758,7 @@ class KubernetesPlugin(Plugin):
             caches = {k: {key: o for i in inf if i.kind == k for key, o in i.cache.items()} for k in KINDS}
             items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation,
                                     self.metrics, self._rhist)
+            write_since(ctx, self._first, self._first_saved)
             sig = (tuple((i.key, i.severity, i.detail) for i in items), facts)
             mono = time.monotonic()
             if sig != last_sig:

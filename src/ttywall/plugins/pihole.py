@@ -57,7 +57,7 @@ class PiholePlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._sid: str | None = None
-        self._off_since: float | None = None
+        self._off = D.OffSince()
         self._logged_in = False
 
     # -- v6 session --
@@ -140,17 +140,11 @@ class PiholePlugin(Plugin):
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Pi-hole ({type(e).__name__})") from None
 
-    def _track(self, now: float, protection: bool) -> None:
-        if protection:
-            self._off_since = None
-        elif self._off_since is None:
-            self._off_since = now
-
     def _finish(self, ctx: Context, sev: Mapping[str, str], now: float, running: bool, protection: bool,
                 facts: dict[str, Any], back_in: float | None = None) -> Snapshot:
-        self._track(now, protection)
+        off_since = self._off.track(ctx, now, protection)
         facts.update({"kind": "pihole", "running": running, "protection": protection})
-        items = D.protection_items("pihole", now, running, protection, self._off_since,
+        items = D.protection_items("pihole", now, running, protection, off_since,
                                    float(ctx.config.get("protection_crit_after", 3600)), sev,
                                    down_detail="blocking failed: FTL is not filtering", back_in=back_in)
         age = facts.get("gravity_age")

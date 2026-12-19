@@ -53,7 +53,7 @@ class AdGuardPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
-        self._off_since: float | None = None
+        self._off = D.OffSince()
 
     async def _get(self, ctx: Context, path: str) -> Mapping[str, Any]:
         headers = {"Accept": "application/json"}
@@ -91,10 +91,7 @@ class AdGuardPlugin(Plugin):
         if "protection_enabled" not in status or "running" not in status:
             raise ValueError("status fields missing")
         protection, running = bool(status["protection_enabled"]), bool(status["running"])
-        if protection:
-            self._off_since = None
-        elif self._off_since is None:
-            self._off_since = now
+        off_since = self._off.track(ctx, now, protection)
         queries = D.num(stats.get("num_dns_queries", stats.get("dns_queries")))
         blocked = D.num(stats.get("num_blocked_filtering", stats.get("blocked_filtering")))
         facts: dict[str, Any] = {
@@ -109,7 +106,7 @@ class AdGuardPlugin(Plugin):
         # newer AdGuard Home versions report a timed pause in ms ("disable for 1 hour" in its interface)
         pause = status.get("protection_disabled_duration")
         back_in = D.num(pause) / 1000 if not protection and isinstance(pause, (int, float)) and pause > 0 else None
-        items = D.protection_items("adguard", now, running, protection, self._off_since,
+        items = D.protection_items("adguard", now, running, protection, off_since,
                                    float(ctx.config.get("protection_crit_after", 3600)), sev, back_in=back_in)
         return Snapshot(items=tuple(items), facts=facts)
 

@@ -271,3 +271,22 @@ async def test_widgets_survive_tiny_empty_and_stale_views(ph):
         for w in PiholePlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_blocking_off_clock_survives_a_restart(ph):
+    t = [NOW]
+    h = mk(ph, now=lambda: t[0])
+    ph.blocking = "disabled"
+    try:
+        await h.plugin.poll(h.ctx)
+        saved = h.ctx.load_state()
+    finally:
+        await h.sessions.close()
+    assert saved == {"off_since": NOW}
+    t[0] += 4000
+    h2 = mk(ph, now=lambda: t[0])
+    h2.ctx.save_state(saved)
+    try:
+        assert by_key(await h2.plugin.poll(h2.ctx))["protection"].severity is Severity.CRIT
+    finally:
+        await h2.sessions.close()

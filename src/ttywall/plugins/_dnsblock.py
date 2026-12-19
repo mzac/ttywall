@@ -30,6 +30,31 @@ def num(v: Any, default: float = 0.0) -> float:
         raise ValueError("number expected") from None
 
 
+class OffSince:
+    """Since when protection has been off; kept with ``ctx.save_state`` so a restart of ttywall does not
+    restart the "off for N minutes" clock (a damaged saved value is ignored)."""
+
+    def __init__(self) -> None:
+        self.at: float | None = None
+        self._loaded = False
+
+    def track(self, ctx: Any, now: float, protection: bool) -> float | None:
+        if not self._loaded:
+            self._loaded = True
+            raw = ctx.load_state()
+            at = raw.get("off_since") if isinstance(raw, dict) else None
+            if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 < at <= now:
+                self.at = float(at)
+        before = self.at
+        if protection:
+            self.at = None
+        elif self.at is None:
+            self.at = now
+        if self.at != before:
+            ctx.save_state({"off_since": self.at})
+        return self.at
+
+
 def protection_items(kind: str, now: float, running: bool, protection: bool, off_since: float | None,
                      crit_after: float, sev: Mapping[str, str], down_detail: str = "DNS is not running",
                      back_in: float | None = None) -> list[Item]:

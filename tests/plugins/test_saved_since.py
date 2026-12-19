@@ -1,0 +1,39 @@
+"""``read_since``/``write_since``: severity start times that sources keep across a restart (issue #297)."""
+
+from __future__ import annotations
+
+from ttywall.plugin_api import Severity
+from ttywall.plugins._common import read_since, write_since
+
+
+class Ctx:
+    def __init__(self) -> None:
+        self.state = None
+        self.saves = 0
+
+    def load_state(self):
+        return self.state
+
+    def save_state(self, data) -> None:
+        self.state, self.saves = data, self.saves + 1
+
+
+def test_round_trip_and_save_only_on_change():
+    ctx, saved = Ctx(), {}
+    since = {"node/n1": (Severity.CRIT, 100.0), "entity/sensor.a": (Severity.WARN, 50.5)}
+    write_since(ctx, since, saved)
+    write_since(ctx, since, saved)
+    assert ctx.saves == 1
+    assert read_since(ctx) == since
+    since.pop("node/n1")
+    write_since(ctx, since, saved)
+    assert ctx.saves == 2 and read_since(ctx) == {"entity/sensor.a": (Severity.WARN, 50.5)}
+
+
+def test_damaged_values_are_ignored():
+    ctx = Ctx()
+    for bad in (None, [], {"since": 5}, {"since": {"a": "x", "b": [1, 2], "c": ["warn", "x"], "d": ["boom", 1],
+                                                   "e": ["warn", True], "f": ["crit", 7]}}):
+        ctx.state = bad
+        out = read_since(ctx)
+        assert out == ({"f": (Severity.CRIT, 7.0)} if isinstance(bad, dict) and isinstance(bad.get("since"), dict) else {})

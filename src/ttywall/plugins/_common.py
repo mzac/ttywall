@@ -16,6 +16,32 @@ from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermP
 from ttywall.plugin_api import SizeHints, big_number, big_size
 from ttywall.render.bignum import fit_best
 
+def read_since(ctx: Any, field: str = "since") -> dict[str, tuple[Severity, float]]:
+    """``key -> (severity, since)`` saved by an earlier run with ``write_since`` (a damaged value is ignored)."""
+    raw = ctx.load_state()
+    doc = raw.get(field) if isinstance(raw, dict) else None
+    out: dict[str, tuple[Severity, float]] = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            try:
+                sev, at = Severity.parse(v[0]), v[1]
+                if isinstance(at, (int, float)) and not isinstance(at, bool):
+                    out[str(k)] = (sev, float(at))
+            except (TypeError, ValueError, KeyError, IndexError):
+                continue
+    return out
+
+
+def write_since(ctx: Any, since: Mapping[str, tuple[Severity, float]], saved: dict[str, Any],
+                field: str = "since") -> None:
+    """Save ``since`` for the next start when it differs from ``saved`` (a dict the caller keeps; updated here).
+    Only keys, severity names and times go in, nothing from the source."""
+    doc = {k: [v[0].name.lower(), v[1]] for k, v in sorted(since.items())}
+    if doc != saved.get(field):
+        saved[field] = doc
+        ctx.save_state({field: doc})
+
+
 C_RED, C_GREEN, C_YELLOW, C_BLUE, C_CYAN, C_GREY, C_DIM, C_WHITE = 1, 2, 3, 4, 6, 7, 8, 15
 SEV_FG = {Severity.OK: C_GREEN, Severity.INFO: C_CYAN, Severity.WARN: C_YELLOW,
           Severity.UNKNOWN: C_GREY, Severity.CRIT: C_RED}
