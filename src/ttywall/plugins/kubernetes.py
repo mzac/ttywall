@@ -123,7 +123,8 @@ def slim(kind: str, obj: Mapping[str, Any], annotation: str) -> dict[str, Any]:
     if ann is not None:
         out.setdefault("metadata", {})["annotations"] = {annotation: str(ann)}
     if kind == "nodes":
-        roles = [k.split("/", 1)[1] for k in (meta.get("labels") or {}) if k.startswith("node-role.kubernetes.io/")]
+        roles = [role for prefix, sep, role in (k.partition("/") for k in (meta.get("labels") or {}))
+                 if sep and prefix == "node-role.kubernetes.io"]
         out.setdefault("metadata", {})["roles"] = sorted(r for r in roles if r)
     return out
 

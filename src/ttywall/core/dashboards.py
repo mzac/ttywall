@@ -155,20 +155,40 @@ def page_fits(config: Any, page: str, cols: int, rows: int) -> bool:
 # ---- console fonts (17.4) ----------------------------------------------------------------------------------
 
 _TERMINUS_W = {12: 6, 14: 8, 16: 8, 18: 10, 20: 10, 22: 11, 24: 12, 28: 14, 32: 16}
-_FONT_NUM = re.compile(r"(\d+)(?:x(\d+))?$")
 FONT_NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _trailing_digits(s: str) -> str:
+    i = len(s)
+    while i and s[i - 1].isdecimal():
+        i -= 1
+    return s[i:]
+
+
+def _font_num(name: str) -> tuple[int, int | None] | None:
+    """The trailing ``H`` or ``HxW`` of a font name, parsed from the end in one pass (no regex: a long run of digits
+    must not cost quadratic time)."""
+    last = _trailing_digits(name)
+    if not last:
+        return None
+    rest = name[:-len(last)]
+    if rest.endswith("x"):
+        first = _trailing_digits(rest[:-1])
+        if first:
+            return int(first), int(last)
+    return int(last), None
 
 
 def font_cell(name: str) -> tuple[int, int] | None:
     """(width, height) in pixels of a console font from its file name (``Uni2-Terminus16`` is 8x16,
     ``Uni2-Terminus24x12`` is 12 wide and 24 high), or None when the name does not say."""
-    m = _FONT_NUM.search(name or "")
-    if not m:
+    num = _font_num(name or "")
+    if num is None:
         return None
-    h = int(m.group(1))
+    h, w0 = num
     if not 6 <= h <= 64:
         return None
-    w = int(m.group(2)) if m.group(2) else _TERMINUS_W.get(h, (h + 1) // 2)
+    w = w0 if w0 is not None else _TERMINUS_W.get(h, (h + 1) // 2)
     return (w, h) if w >= 4 else None
 
 

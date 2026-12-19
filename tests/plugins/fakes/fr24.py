@@ -101,7 +101,7 @@ class FakeFr24(FakeBase):
             self.auth_headers.append(h)
         if not h.lower().startswith("digest "):
             return "none"
-        p = {k.lower(): (q or v) for k, q, v in re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,]*))', h[7:])}
+        p = _digest_params(h[7:])
         nonce = p.get("nonce", "")
         if nonce not in self.nonces:
             return "stale"
@@ -151,3 +151,29 @@ class FakeFr24(FakeBase):
         if path == "/":
             return web.Response(text=self.page, content_type="text/html")
         return web.Response(status=404, text="not found")
+
+
+def _digest_params(s: str) -> dict[str, str]:
+    """``k=v, k="v"`` pairs of a Digest Authorization header, parsed left to right in one pass (no backtracking)."""
+    out: dict[str, str] = {}
+    i, n = 0, len(s)
+    while i < n:
+        while i < n and s[i] in " \t,":
+            i += 1
+        j = i
+        while j < n and (s[j].isalnum() or s[j] == "_"):
+            j += 1
+        if j == i or j >= n or s[j] != "=":
+            i = j + 1
+            continue
+        key, j = s[i:j].lower(), j + 1
+        if j < n and s[j] == '"':
+            end = s.find('"', j + 1)
+            end = n if end < 0 else end
+            out[key], i = s[j + 1:end], end + 1
+        else:
+            end = j
+            while end < n and s[end] not in " \t\r\n,":
+                end += 1
+            out[key], i = s[j:end], end
+    return out
