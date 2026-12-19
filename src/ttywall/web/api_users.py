@@ -284,6 +284,11 @@ async def viewer_key_delete(request: web.Request) -> web.Response:
     if row is None:
         raise ApiError(404, "not_found", "no such viewer key")
     ctx.settings.db.execute("DELETE FROM viewer_keys WHERE id=?", (kid,))
+    if hasattr(ctx.registry, "forget_metrics"):
+        v = ctx.registry.get("viewer:" + row["name"]) if hasattr(ctx.registry, "get") else None
+        ctx.registry.forget_metrics("viewer:" + row["name"])
+        if v is not None and getattr(v, "close", None):
+            v.close()  # the registry no longer feeds it: end the SSH session instead of leaving a frozen screen
     _audit(ctx, request, "viewer_key_removed", row["name"])
     return web.json_response({"ok": True})
 

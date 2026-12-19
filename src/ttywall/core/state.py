@@ -798,13 +798,17 @@ class Store:
         self._dirty_save()
 
     def forget_display(self, display_id: str) -> None:
-        """Drop the runtime state and provenance of a deleted display (called by the delete path only: a display
-        that is merely missing from a reloaded config keeps its state)."""
+        """Drop the runtime state and provenance of a deleted display (called by the delete API at once and by
+        ``ViewerRegistry.prune_unknown_displays`` once a display has been missing from the config for PRUNE_GRACE)."""
         a = self._display.pop(display_id, None)
         b = self._prov.pop(display_id, None)
         if a is not None or b is not None:
             self._bump()
             self._dirty_save()
+
+    def display_ids(self) -> set[str]:
+        """Ids that have runtime state or provenance."""
+        return set(self._display) | set(self._prov)
 
     def display_prov(self, display_id: str) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._prov.get(display_id, {}).items()}

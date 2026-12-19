@@ -144,6 +144,9 @@ def _default_attach(profile: TermProfile) -> bytes:
     return attach_sequence(profile)
 
 
+PRUNE_GRACE = 3600.0  # seconds a display may be missing from the config before its runtime state is dropped
+
+
 class ViewerRegistry:
     """Implements ``control.controller.ViewerControl``."""
 
@@ -192,7 +195,30 @@ class ViewerRegistry:
         self.audit: Callable[[str, str, str | None], None] | None = None  # (actor, action, target)
         self._by_keyboard = False
         self.keyboard = Keyboard(self)
+        self._missing_since: dict[str, float] = {}
+        self._next_prune = 0.0
         self._init_display_metrics()
+        self.prune_unknown_displays()
+
+    def prune_unknown_displays(self) -> None:
+        """Drop the metric series of displays that are neither configured nor attached (removed from the bootstrap
+        file or by ``ttywall config delete``, or an SSH viewer key gone), and the runtime state of configured-away
+        displays that stayed missing for ``PRUNE_GRACE`` seconds (a display only briefly missing keeps its state)."""
+        known = set(self.config.displays)
+        seen = {k[self._m_conn.labelnames.index("display")] for k in list(self._m_conn._children)}
+        for d in seen:
+            if d not in known and d not in self._viewers:
+                self.forget_metrics(d)
+        now = self.clock()
+        gone = {d for d in self.store.display_ids() if d not in known and d not in self._viewers}
+        for d in list(self._missing_since):
+            if d not in gone:
+                del self._missing_since[d]
+        for d in gone:
+            since = self._missing_since.setdefault(d, now)
+            if now - since >= PRUNE_GRACE:
+                self.store.forget_display(d)
+                self._missing_since.pop(d, None)
 
     def _init_display_metrics(self) -> None:
         """Every configured display gets a ``ttywall_display_connected`` series
@@ -337,6 +363,9 @@ class ViewerRegistry:
             self._m_viewers.set(len(self._viewers))
             self._m_conn.set(0, display=v.display_id)
             self._m_outdated.remove(display=v.display_id)
+            if v.display_id.startswith("viewer:"):
+                # an SSH pty viewer is not a configured display: nothing keeps its series, so none outlive the session
+                self.forget_metrics(v.display_id)
 
     def client_update(self, display: str) -> dict | None:
         """Update tracking of the connected display's client (``core.clientver.assess``); None without a client hello."""
@@ -703,6 +732,9 @@ class ViewerRegistry:
         phase = (int(now) if self.store.policy.flash_rate >= 1 else int(now) // 2) % 2
         self._rotate_due(now)
         self.store.messages.prune()
+        if now >= self._next_prune:
+            self._next_prune = now + 60.0
+            self.prune_unknown_displays()
         crit = self._bell_crit()
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
