@@ -7,6 +7,7 @@ persistence: {enabled: true}
 rbac:
   extraResources:
     - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
+metricsAuth: {existingSecret: ttywall-metrics}
 serviceMonitor: {enabled: true}
 vmServiceScrape: {enabled: true}
 prometheusRule: {enabled: true}

@@ -122,6 +122,12 @@ httpRoute:
   labels: {}
   annotations: {}
 
+# Bearer token for /metrics from an existing Secret (never created or looked up here). It is given to the server
+# (TTYWALL_METRICS_TOKEN) and to the scrapers below, so /metrics is closed and still scraped.
+#   kubectl create secret generic ttywall-metrics --from-literal=token="$(openssl rand -hex 24)"
+metricsAuth:
+  existingSecret: ""
+  key: token
 serviceMonitor:
   enabled: false
   interval: 30s

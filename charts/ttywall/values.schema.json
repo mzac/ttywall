@@ -168,6 +168,11 @@
         "annotations": {"type": "object"}
       }
     },
+    "metricsAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}
+    },
     "serviceMonitor": {
       "type": "object",
       "additionalProperties": false,

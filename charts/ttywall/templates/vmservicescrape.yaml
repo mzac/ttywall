@@ -13,4 +13,9 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.vmServiceScrape.interval }}
+      {{- with .Values.metricsAuth.existingSecret }}
+      bearerTokenSecret:
+        name: {{ . }}
+        key: {{ $.Values.metricsAuth.key }}
+      {{- end }}
 {{- end }}

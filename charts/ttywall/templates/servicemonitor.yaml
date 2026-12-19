@@ -16,4 +16,11 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
+      {{- with .Values.metricsAuth.existingSecret }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ . }}
+          key: {{ $.Values.metricsAuth.key }}
+      {{- end }}
 {{- end }}

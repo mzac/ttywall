@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 from typing import Any, Callable
 
 from aiohttp import web
@@ -161,14 +162,36 @@ def _refresh_web_metrics(web_ctx: Any, metrics: Metrics) -> None:
         log.debug("could not collect the settings metrics", exc_info=True)
 
 
+def _read_token_file(path: str) -> str | None:
+    """The token in ``path`` (surrounding whitespace stripped), or the closed marker when unreadable or empty."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip() or "\x00empty"
+    except (OSError, UnicodeError):
+        return "\x00unreadable"  # a configured but unreadable file keeps /metrics closed
+
+
 def metrics_token(web_ctx: Any) -> str | None:
-    """The bearer token /metrics requires, or None (open). A stored token that cannot be decrypted keeps
-    /metrics closed (the string is never matched) rather than opening it."""
+    """The bearer token /metrics requires, or None (open). Order: ``TTYWALL_METRICS_TOKEN``,
+    ``TTYWALL_METRICS_TOKEN_FILE``, ``general.metrics_token_file`` of the bootstrap file, then the secret stored
+    under Settings > General. A token that cannot be read or decrypted keeps /metrics closed (the string is never
+    matched) rather than opening it. The value is never logged."""
+    env = os.environ.get("TTYWALL_METRICS_TOKEN")
+    if env is not None and env.strip():
+        return env.strip()
+    path = os.environ.get("TTYWALL_METRICS_TOKEN_FILE", "").strip()
+    if path:
+        return _read_token_file(path)
     if web_ctx is None:
         return None
     from ttywall.settings.secrets import NeedsReentry
 
     try:
+        sec = web_ctx.settings.get_section("general")
+        gen = sec[0] if sec else None
+        path = str((gen or {}).get("metrics_token_file") or "").strip() if isinstance(gen, dict) else ""
+        if path:
+            return _read_token_file(path)
         tok = web_ctx.settings.get_secret("settings", "general", "metrics_token")
     except NeedsReentry:
         return "\x00unreadable"

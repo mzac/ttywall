@@ -178,6 +178,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 # web sign-in sessions (14.2): end after this many days without use / after this many days at most
                 "session_idle_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365},
                 "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
+                # file holding the /metrics bearer token (same as TTYWALL_METRICS_TOKEN_FILE)
+                "metrics_token_file": {"type": "string", "maxLength": 512},
             },
         },
         "plugin_dirs": {"type": "array", "items": {"type": "string"}},
