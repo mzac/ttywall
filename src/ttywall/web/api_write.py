@@ -236,12 +236,12 @@ async def plugin_create(request: web.Request) -> web.Response:
     body = await read_json(request)
     pid, ptype = body.get("id"), body.get("type")
     if not isinstance(pid, str) or not ID_RE.match(pid):
-        raise ApiError(422, "invalid", "id: letters, digits, '-' and '_' (at most 64)")
+        raise ApiError(422, "invalid", "id: letters, digits, '-' and '_' (at most 64)", field="id")
     if not isinstance(ptype, str):
-        raise ApiError(422, "invalid", "type is required")
+        raise ApiError(422, "invalid", "type is required", field="type")
     cls = _plugin_cls(ctx, ptype)
     if ctx.settings.get_object("plugins", pid) is not None:
-        raise ApiError(409, "exists", f"a source named {pid!r} exists already")
+        raise ApiError(409, "exists", f"a source named {pid!r} exists already", field="id")
     names = set(cls.secrets)
     doc = _clean_config(body.get("config", {}), names)
     _no_new_refs(f"source {pid!r}", doc, None, _plugin_legit(cls))
@@ -681,7 +681,8 @@ def _section_or_404(name: str) -> str:
 def _check_timezone(value: Any) -> None:
     from ttywall.config import known_timezones
     if not isinstance(value, str) or value not in known_timezones():
-        raise ApiError(422, "invalid", "general.timezone: unknown time zone, use an IANA name such as Europe/Berlin or UTC")
+        raise ApiError(422, "invalid", "general.timezone: unknown time zone, use an IANA name such as Europe/Berlin or UTC",
+                       field="timezone")
 
 
 METRICS_TOKEN_MIN = 16
@@ -692,7 +693,7 @@ def _check_metrics_token(tok: str) -> None:
     (/metrics has no throttle)."""
     if not (METRICS_TOKEN_MIN <= len(tok) <= 512) or not all("!" <= c <= "~" for c in tok):
         raise ApiError(422, "invalid", f"the metrics token must be {METRICS_TOKEN_MIN} to 512 printable characters "
-                                       "without spaces")
+                                       "without spaces", field="metrics_token")
 
 
 @require("admin")
@@ -719,7 +720,7 @@ async def section_put(request: web.Request) -> web.Response:
     if "metrics_token" in secrets:
         _check_metrics_token(secrets["metrics_token"])
     if "username" in secrets and "username" in doc:
-        raise ApiError(422, "invalid", "give the MQTT user name once: as a plain option or as a secret")
+        raise ApiError(422, "invalid", "give the MQTT user name once: as a plain option or as a secret", field="username")
     p = request[PRINCIPAL]
     try:
         ctx.settings.set_section(name, doc, actor=p.actor)
@@ -1202,19 +1203,19 @@ async def user_create(request: web.Request) -> web.Response:
     body = await read_json(request)
     name, pw, role = body.get("name"), body.get("password"), body.get("role", "viewer")
     if not isinstance(name, str) or not USER_RE.match(name):
-        raise ApiError(422, "invalid", "name: 1-64 letters, digits and . _ @ -")
+        raise ApiError(422, "invalid", "name: 1-64 letters, digits and . _ @ -", field="name")
     if role not in ("admin", "viewer"):
-        raise ApiError(422, "invalid", "role: admin or viewer")
+        raise ApiError(422, "invalid", "role: admin or viewer", field="role")
     if not isinstance(pw, str) or not (passwords.MIN_LENGTH <= len(pw) <= passwords.MAX_LENGTH):
-        raise ApiError(422, "weak_password", f"the password needs at least {passwords.MIN_LENGTH} characters")
+        raise ApiError(422, "weak_password", f"the password needs at least {passwords.MIN_LENGTH} characters", field="password")
     if ctx.auth.user_by_name(name) is not None:
-        raise ApiError(409, "exists", "a user with this name exists")
+        raise ApiError(409, "exists", "a user with this name exists", field="name")
     h = await ctx.auth._hash(pw)
     try:  # a concurrent request may have taken the name while the password was hashed
         ctx.settings.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) "
                                 "VALUES (?,?,?,0,?)", (name, h, role, ctx.auth.clock()))
     except sqlite3.IntegrityError:
-        raise ApiError(409, "exists", "a user with this name exists") from None
+        raise ApiError(409, "exists", "a user with this name exists", field="name") from None
     _audit(ctx, request, "user_created", name)
     return web.json_response({"ok": True, "name": name, "role": role}, status=201)
 

@@ -29,12 +29,20 @@
     if (method !== 'GET') h['X-CSRF-Token'] = csrf;
     return fetch('api/v1/' + path, o).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
-        if (!r.ok) { var e = new Error((d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.code = d.error && d.error.code; throw e; }
+        if (!r.ok) { var e = new Error((d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.code = d.error && d.error.code; e.field = d.error && d.error.field; throw e; }
         return d;
       });
     });
   }
-  function showError(e) { var el = $('form-error'); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } }
+  // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it
+  function markField(e) {
+    var f = null, n = e && e.field;
+    if (!n || typeof n !== 'string') return;
+    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = document.getElementById(p + n.split('.')[0]); return f; });
+    if (f && f.setAttribute) { f.setAttribute('aria-invalid', 'true'); try { f.focus(); } catch (x) { /* hidden */ } }
+  }
+  function unmarkFields() { [].forEach.call(document.querySelectorAll('[aria-invalid="true"]'), function (x) { x.removeAttribute('aria-invalid'); }); }
+  function showError(e) { var el = $('form-error'); unmarkFields(); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } markField(e); }
   function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = visible(text); if (cls) td.className = cls; tr.appendChild(td); return td; }
   function fill(tbody, rows, cols, build) {
     tbody.textContent = '';

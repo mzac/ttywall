@@ -650,7 +650,7 @@ their own authentication) or `@public_open` (sign-in itself). `request[PRINCIPAL
 The middleware enforces, before the handler: sign-in (401), forced password change (403 `password_change_required`),
 scope (403 `forbidden`), and for POST/PUT/PATCH/DELETE: cross-site check (`Sec-Fetch-Site`, else `Origin` vs host; 403
 `cross_site`) and, for cookie sessions, the `X-CSRF-Token` header (403 `csrf`). Bearer-token requests carry no cookie and
-skip only the CSRF token. Errors are `{"error": {"code", "message"}}`; a refused setting adds `field` (`PUT /displays/{id}/assignment`: the name of the setting, a dotted path such as `fps` or `keyboard.idle`; the settings dialog marks the section from it). Write JSON-only handlers with
+skip only the CSRF token. Errors are `{"error": {"code", "message"}}`; a refused value adds `field` (also `POST /plugins` `id`/`type`, `PUT /settings/general` `timezone`/`metrics_token`, `PUT /settings/mqtt` `username`, `POST /users` `name`/`role`/`password`; forms mark and focus the input; `PUT /displays/{id}/assignment`: the name of the setting, a dotted path such as `fps` or `keyboard.idle`; the settings dialog marks the section from it). Write JSON-only handlers with
 `body = await read_json(request)` (415/400 on anything else) and audit with `ctx.settings.audit(p.actor, action, target,
 ctx.auth.client_ip(request))`. Pages are one level below the root and use only relative URLs (path prefix, ingress).
 `ctx.readonly` is `TTYWALL_CONFIG_READONLY`; write routes (M10) answer 409 `managed_by_file` for it and for `locked` objects.

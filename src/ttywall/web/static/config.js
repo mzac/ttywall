@@ -31,8 +31,16 @@
   function ask(title, message, confirmText, fn) {
     return M.confirm({ title: title, message: message, confirmText: confirmText || 'Delete', danger: true }).then(function (yes) { if (yes) return fn(); });
   }
-  function err(e) { var el = $('form-error'); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); }
-  function clearErr() { var el = $('form-error'); if (el) el.textContent = ''; }
+  // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it
+  function markField(e) {
+    var f = null, n = e && e.field;
+    if (!n || typeof n !== 'string') return;
+    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = document.getElementById(p + n.split('.')[0]); return f; });
+    if (f && f.setAttribute) { f.setAttribute('aria-invalid', 'true'); try { f.focus(); } catch (x) { /* hidden */ } }
+  }
+  function unmarkFields() { [].forEach.call(document.querySelectorAll('[aria-invalid="true"]'), function (x) { x.removeAttribute('aria-invalid'); }); }
+  function err(e) { var el = $('form-error'); unmarkFields(); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); markField(e); }
+  function clearErr() { var el = $('form-error'); if (el) el.textContent = ''; unmarkFields(); }
   function note(id, text) { var el = $(id); if (el) el.textContent = visible(text); }
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
