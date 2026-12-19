@@ -370,8 +370,7 @@ the map credit sits at its bottom left. The text mirror (`/view`, the web mirror
 
 Keys on a radar picture (display with a keyboard, docs/display-device.md "Keyboard"): the arrows change the page as
 everywhere until **Enter** takes radar control (the key bar shows `RADAR CONTROL`; Esc steps back, ending control last;
-2 idle minutes end it). `+` / `=` zoom in, `-` zoom out, `0` and `s` work with or without control. In control: Left / Right and Shift+arrows pan by a quarter of the range (PgUp / PgDn pan up and down too, which is how all four
-directions are reached on the Linux console, where Shift+arrows send plain arrows), `0` centres on the receiver at the
+2 idle minutes end it). `+` / `=` zoom in, `-` zoom out, `0` and `s` work with or without control. In control the focus starts on the **map**; **Tab** switches it to the **flight list** and back (Shift+Tab too), and a thin frame in the look's highlight colour round the scope or round the flight panel shows where it is. Map focus: all four arrows pan by a quarter of the range (Shift+arrows and PgUp / PgDn pan too); list focus: Up / Down select a flight and PgUp / PgDn page through the list (Left / Right still pan). `0` centres on the receiver at the
 page's range, `s` toggles the sweep, `<` `>` change page, `?` lists the keys. The view is the display's own, never saved, and gone after 2 minutes without such a
 key and on page change; the panel shows the range and `VIEW centred` or `VIEW offset 12 NM NE` (without a panel, at
 1024x768 or under 720 px of height, a line under the counts shows `RANGE 50 NM  offset 12 NM NE` while the view is
@@ -381,10 +380,10 @@ view that was left stops; after a zoom the scope has no tiles until they arrive,
 grey) under the display's keyboard `hints` setting; the scope is planned above that strip, so it never lies under the
 bar (checked at 1920x1080, 1280x720 and 1024x768). Without a keyboard, or with `hints: off`, there is no strip.
 
-Selecting a flight (in radar control): Up / Down move a selection through the flight list (the first press selects the top row; the list
+Selecting a flight (in radar control, Tab to the list): Up / Down move a selection through the flight list (the first press selects the top row; the list
 scrolls to keep the row visible and its header then reads `12-31 of 80`). The selected flight gets a bright ring, a full
 label (callsign; altitude, speed and type; squawk, distance and bearing from the receiver), a brighter history trail and
-its list row in reverse; the key bar then reads `up/down select  Enter follow  Esc clear` (arrows drawn as glyphs).
+its list row in reverse; the key bar then reads `Tab map  up/down select  Enter follow  Esc clear` (in map focus it reads `Tab list  arrows pan  +/- zoom  0 centre ...`) (arrows drawn as glyphs).
 The selection is keyed by the aircraft's hex, so it stays on the flight when the list re-sorts, and it is view state of
 the display like the zoom: never saved, gone on page change. Enter follows the selected flight: the view zooms to 10 NM
 (25 km in metric units), or keeps the current range if that is closer, and the scope's centre moves with the aircraft

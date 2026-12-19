@@ -1175,7 +1175,8 @@ class ViewerRegistry:
             if hasattr(scene, "set_hints"):  # a hint change is a picture change: the pump draws every tick
                 scene.set_hints(hints[0], hints[2], hints[1])
                 scene.set_help(help_rows)
-                scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep, gv.sel, gv.follow)
+                scene.set_view(gv.range_km, gv.de, gv.dn, gv.sweep, gv.sel, gv.follow,
+                               gv.focus if gv.control else "")
             if feed_facts:
                 if fresh:
                     scene.update(view.facts, float(view.status.last_ok or now))
@@ -1189,7 +1190,8 @@ class ViewerRegistry:
             # new facts: a selected flight that is no longer there ends the selection (and a follow) at once
             gv2 = self.keyboard.gfx_view(v, now)
             if gv2 is not gv:
-                self._feed_scene(v, lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow))
+                self._feed_scene(v, lambda sc: sc.set_view(gv2.range_km, gv2.de, gv2.dn, gv2.sweep, gv2.sel, gv2.follow,
+                                                                  gv2.focus if gv2.control else ""))
 
     # ---- pixel boxes over a text page (#149, docs/design/cameras.md 1.2 and 2.6) -------------------------------
 

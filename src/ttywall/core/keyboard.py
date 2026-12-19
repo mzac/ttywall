@@ -28,6 +28,7 @@ MAX_KEY_BYTES = 64  # a K payload is at most this long
 PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
 CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
+GFX_LIST = "gfx_list"  # radar control with the focus on the flight list (Tab): Up/Down select, PgUp/PgDn page
 GFX_OUT = "gfx_out"  # a radar picture outside radar control: the arrows change the page as on every page
 SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", "pgdn": "scroll_pgdn",
                "home": "scroll_home", "end": "scroll_end"}
@@ -47,12 +48,19 @@ _TABLE: dict[str, dict[str, str]] = {
         "a": "ack", "A": "ack_all", "m": "mute", "b": "screen_off", "x": "msg_dismiss",
     },
     # tried before PAGE on a graphics radar page IN radar control (Enter takes it, Esc steps back); digits 1-9 stay
-    # page jumps, 0 recentres. Up/Down select a flight, Left/Right and Shift+arrows pan; PgUp/PgDn pan up/down too
-    # (the Linux console has no distinct Shift+arrows)
+    # page jumps, 0 recentres. Tab / Shift+Tab switch the focus between the map and the flight list (#185). Map
+    # focus (the start): all four arrows pan, as do Shift+arrows and PgUp/PgDn; Enter follows the selected flight
     GFX: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep",
-          "left": "pan_left", "right": "pan_right", "sleft": "pan_left", "sright": "pan_right",
-          "sup": "pan_up", "sdown": "pan_down", "pgup": "pan_up", "pgdn": "pan_down",
-          "up": "gfx_sel_up", "down": "gfx_sel_down", "enter": "gfx_follow", "esc": "gfx_clear"},
+          "left": "pan_left", "right": "pan_right", "up": "pan_up", "down": "pan_down",
+          "sleft": "pan_left", "sright": "pan_right", "sup": "pan_up", "sdown": "pan_down",
+          "pgup": "pan_up", "pgdn": "pan_down", "tab": "gfx_focus", "btab": "gfx_focus",
+          "enter": "gfx_follow", "esc": "gfx_clear"},
+    # list focus: Up/Down select a flight, PgUp/PgDn page through the list, Enter follows; Left/Right still pan
+    GFX_LIST: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep",
+               "left": "pan_left", "right": "pan_right", "sleft": "pan_left", "sright": "pan_right",
+               "sup": "pan_up", "sdown": "pan_down", "up": "gfx_sel_up", "down": "gfx_sel_down",
+               "pgup": "gfx_sel_pgup", "pgdn": "gfx_sel_pgdn", "tab": "gfx_focus", "btab": "gfx_focus",
+               "enter": "gfx_follow", "esc": "gfx_clear"},
     # a radar picture outside radar control: only keys that clash with nothing, and Enter to take control
     GFX_OUT: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep", "enter": "gfx_control"},
     CAM: {"up": "cam_up", "down": "cam_down", "enter": "cam_enter", "esc": "cam_back"},
@@ -67,7 +75,7 @@ _TABLE: dict[str, dict[str, str]] = {
 }
 
 # where a custom key can act (no overlay open), and the keys every overlay shares: both stay reserved
-_CUSTOM_CONTEXTS = frozenset({PAGE, GFX, GFX_OUT, CAM})
+_CUSTOM_CONTEXTS = frozenset({PAGE, GFX, GFX_LIST, GFX_OUT, CAM})
 _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
 
 # the least mode an action needs; actions not listed need ``navigate``
@@ -84,10 +92,11 @@ def allowed(mode: str, action: str) -> bool:
 
 
 def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
-            cam: str | None = None, banner: bool = False) -> str | None:
+            cam: str | None = None, banner: bool = False, focus: str = "map") -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
-    follow only in radar ``control`` (Enter), so the arrows change the page until then. ``cam``: the page is a camera
+    follow only in radar ``control`` (Enter), so the arrows change the page until then. ``focus`` ("map" | "list"): in
+    control, where the arrows act (Tab switches): all four pan on the map, Up/Down select in the list. ``cam``: the page is a camera
     picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) | "override" (a
     camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
     something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
@@ -101,7 +110,7 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
         elif key != "esc" or cam != "grid":
             return _TABLE[CAM][key]
     if graphics and context == PAGE:
-        own = _TABLE[GFX] if control else _TABLE[GFX_OUT]
+        own = (_TABLE[GFX_LIST] if focus == "list" else _TABLE[GFX]) if control else _TABLE[GFX_OUT]
         if key in own:
             return own[key]
     return _TABLE.get(context, {}).get(key)
@@ -133,7 +142,7 @@ ACTION_LABELS = {
     "zoom_out": "radar zoom out", "gfx_centre": "radar centre", "sweep": "radar sweep", "pan_left": "radar pan",
     "pan_right": "radar pan", "pan_up": "radar pan", "pan_down": "radar pan", "gfx_sel_up": "radar select",
     "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
-    "gfx_control": "radar control", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
+    "gfx_control": "radar control", "gfx_focus": "radar focus", "gfx_sel_pgup": "radar select", "gfx_sel_pgdn": "radar select", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
     "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
@@ -285,7 +294,8 @@ TEXT_ONLY = frozenset({"details", "chooser", "focus_next", "focus_prev", "sel_up
                        "sel_pgdn", "sel_home", "sel_end", "ack", "ack_all"})
 _TEXT_ONLY_HINTS = frozenset({"^v", "</>", "Tab", "Enter", "d", "?", "a", "1-9"})
 GFX_ACTIONS = frozenset({"gfx_control", "zoom_in", "zoom_out", "gfx_centre", "sweep", "pan_left", "pan_right", "pan_up", "pan_down",
-                         "gfx_sel_up", "gfx_sel_down", "gfx_follow", "gfx_clear"})
+                         "gfx_sel_up", "gfx_sel_down", "gfx_sel_pgup", "gfx_sel_pgdn", "gfx_focus", "gfx_follow",
+                         "gfx_clear"})
 
 
 def picture_hints(mode: str, cam: str = "grid") -> list[Hint]:
@@ -311,21 +321,27 @@ def clock_hints(mode: str) -> list[Hint]:
 
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False,
-              graphics: bool = False, flight: bool = False, control: bool = False) -> list[Hint]:
+              graphics: bool = False, flight: bool = False, control: bool = False,
+              focus: str = "map") -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
-    selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on."""
+    selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on; ``focus``: "map" | "list" in control (#185)."""
     if graphics and not control:
         return [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3), ("Space", "pause", 4),
                 ("?", "help", 0)]
     if graphics:
         # ranks: a higher rank is dropped first on a narrow picture
-        if flight:
-            out = [("^v", "select", 1), ("Enter", "follow", 1), ("Esc", "clear", 1), ("+/-", "zoom", 3),
-                   ("</>", "pan", 4), ("0", "centre", 5), ("s", "sweep", 6), ("< >", "page", 2)]
+        if focus == "list":
+            out = [("Tab", "map", 1), ("^v", "select", 1)]
+            if flight:
+                out.append(("Enter", "follow", 1))
+            out += [("Esc", "clear" if flight else "back", 1), ("+/-", "zoom", 3), ("0", "centre", 5), ("s", "sweep", 6),
+                    ("< >", "page", 2)]
         else:
-            out = [("^v", "select", 2), ("+/-", "zoom", 2), ("</>", "pan", 3), ("0", "centre", 4), ("s", "sweep", 5),
-                   ("Esc", "back", 1), ("< >", "page", 2)]
+            out = [("Tab", "list", 1), ("<^v>", "pan", 1), ("+/-", "zoom", 2), ("0", "centre", 3)]
+            if flight:
+                out.append(("Enter", "follow", 2))
+            out += [("Esc", "clear" if flight else "back", 1), ("s", "sweep", 6), ("< >", "page", 2)]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             out.append(("m", "mute", 7))
         return out + [("Space", "pause", 6), ("?", "help", 0)]
@@ -380,11 +396,11 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
         return rows
     rows = [("Enter", "take radar control (the arrows then act on the radar; Left Right change the page until then)"),
             ("+  -  =", "zoom in / out (= is +), also outside control"),
-            ("Up Down", "select a flight in the list (radar control)"),
+            ("Tab  Shift+Tab", "in control: switch between the map and the flight list (a frame shows which)"),
+            ("Arrows", "map focus: pan the view by a quarter of the range (also Shift+arrows, PgUp PgDn)"),
+            ("Up Down", "list focus: select a flight; PgUp PgDn page through the list"),
             ("Enter", "in control: follow the selected flight (close range, kept centred)"),
             ("Esc", "step back: clear the follow, then the selection, then leave radar control"),
-            ("Left Right", "in control: pan the view by a quarter of the range"),
-            ("Shift+arrows", "pan (PgUp PgDn pan up / down on the Linux console)"),
             ("0", "centre on the receiver, default range"), ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("Space", "pause / resume rotation"),
             _WAKE_ROW, ("F5", "repaint this display"), ("x", "dismiss the message banner"),

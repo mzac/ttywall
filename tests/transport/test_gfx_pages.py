@@ -434,6 +434,9 @@ def test_key_bar_outside_and_inside_control(clock):
     assert out[0] == ("Enter", "radar control") and ("</>", "page") in out and ("+/-", "zoom") in out
     assert ("^v", "select") not in out
     _press(r, clock, "enter")
+    ins = [i[:2] for i in _shown(r)[0]]
+    assert ins[:2] == [("Tab", "list"), ("<^v>", "pan")] and ("^v", "select") not in ins
+    _press(r, clock, "tab")
     assert ("^v", "select") in [i[:2] for i in _shown(r)[0]]
 
 
