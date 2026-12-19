@@ -1112,22 +1112,28 @@ def test_short_version_and_net_text():
         ["512B", "1.5K", "43M", "10M", "1024K"]
 
 
-def test_node_usage_short_headers_give_the_bars_cells(rich_view):
+def test_node_usage_short_headers_give_the_bars_cells(rich_view, monkeypatch):
     import re
+    from dataclasses import replace
     from ttywall.plugins import kubernetes as k
     from tests.plugins.harness import render
     from ttywall.render.term import LINUX_BLOCKS
 
-    def longest(w):
-        rows = render(KubernetesPlugin.widgets["node_usage"]({}), rich_view, w, 8, LINUX_BLOCKS).splitlines()
-        return rows[0], max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
+    def longest(w, v=rich_view):
+        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, w, 8, LINUX_BLOCKS).splitlines()
+        return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
 
-    head, with_short = longest(160)
-    assert "NET" in head and "UPTIME" not in head and "…" not in head
-    old = k.SHORT_HEADERS_BELOW
-    k.SHORT_HEADERS_BELOW = 0
-    try:
-        head_full, with_full = longest(160)
-    finally:
-        k.SHORT_HEADERS_BELOW = old
-    assert "UPTIME" in head_full and with_short >= with_full
+    rows, with_short = longest(160)
+    assert "NET" in rows[0] and "UPTIME" not in rows[0] and "…" not in rows[0]
+    with monkeypatch.context() as m:
+        m.setattr(k, "SHORT_HEADERS_BELOW", 0)
+        rows_full, with_full = longest(160)
+    assert "UPTIME" in rows_full[0] and with_short > with_full
+
+    facts = dict(rich_view.facts)  # nodes up for hundreds of days: UP keeps "400d" whole on narrow boxes too
+    for n in ("node1", "node2", "node3"):
+        facts[f"node/{n}/started"] = rich_view.now - 400 * 86400
+    long_up = replace(rich_view, facts=facts)
+    for w in (80, 100, 120, 160):
+        rows, _ = longest(w, long_up)
+        assert "400d" in rows[1], (w, rows[1])

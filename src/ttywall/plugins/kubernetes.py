@@ -1390,7 +1390,7 @@ class NodeUsageWidget:
             spec.append((Column("NET" if short else "NET RX/TX", 9, 4, max_width=NET_WANT), net))
         spec.append((Column("VER" if short else "VERSION", 7, 2, max_width=VERSION_WANT), ver))
         if have("started"):
-            spec.append((Column("UP" if short else "UPTIME", 3 if short else 6, 3, "r"), up))
+            spec.append((Column("UP" if short else "UPTIME", 4 if short else 6, 3, "r"), up))  # 4: "400d" stays whole
         spec.append((Column("AGE", 3, 3, "r"), age))
         cols = tuple(c for c, _ in spec)
         cells = [[fn(n) for _, fn in spec] for n in names]
