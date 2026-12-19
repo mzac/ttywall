@@ -838,14 +838,15 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["messages"] = body["messages"]
         else:
             raise ApiError(422, "invalid", "messages is banner, widget-only or off")
+    clear_lock = False
     if "lock_vt" in body:
-        ctx.store.clear_display_state(did, "lock_vt")  # the setting just saved is what counts, not an older MQTT switch
         if body["lock_vt"] in (None, False, "", "false"):
             doc.pop("lock_vt", None)
         elif body["lock_vt"] in (True, "true"):
             doc["lock_vt"] = True
         else:
             raise ApiError(422, "invalid", "lock_vt is true or false")
+        clear_lock = True  # the setting just saved is what counts, not an older MQTT switch (cleared once saved)
     if "bell" in body:
         if body["bell"] in (None, "", "off"):
             doc.pop("bell", None)
@@ -885,6 +886,8 @@ async def display_assign(request: web.Request) -> web.Response:
         ctx.settings.put_object("display_configs", did, doc, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
         raise _fail(e) from None
+    if clear_lock:
+        ctx.store.clear_display_state(did, "lock_vt")
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),

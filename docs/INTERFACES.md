@@ -875,7 +875,10 @@ Design: architecture.md sections 9 (M11) and 17.
   CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']` (`light`/`dark`; absent = auto,
   follow `prefers-color-scheme`); the header button cycles auto -> light -> dark -> auto. `api_displays` adds the commands `dashboard`, `theme`,
   `schedules` and the `effective`, `fonts` (`options` with the grid each would give, `assumed`, `can_change`) and `too_small_pages` fields to a display document;
-  `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`.
+  `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`. #272: `lock_vt` (setting), `effective.lock_vt`
+  (with an MQTT override) and `console_lock` (`supported`: the client lists `vtlock`; `owned`; `locked`: in force at the last `S`, null
+  when not reported; `local`: client.conf decides); saving `lock_vt` drops the MQTT override, and the web form sends it only when
+  the box was changed. A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
 - **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,

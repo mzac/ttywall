@@ -535,9 +535,15 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     assert st == 200 and d["lock_vt"] is True and e.ctx.config_getter().displays[row.id].lock_vt is True
     g = (await call(e, "get", f"displays/{row.id}"))[1]
     assert g["lock_vt"] is True and g["effective"]["lock_vt"] is True
+    assert g["console_lock"] == {"supported": False, "owned": False, "locked": None, "local": False, "connected": False}
+    e.store.set_display_state(row.id, lock_vt=False)   # an MQTT switch: kept when a request is refused
     assert (await call(e, "put", f"displays/{row.id}/assignment", {"lock_vt": "maybe"}))[0] in (400, 422)
+    assert e.store.display_state(row.id)["lock_vt"] is False
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"theme": ""})   # without lock_vt: kept too
+    assert st == 200 and e.store.display_state(row.id)["lock_vt"] is False
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"lock_vt": False})
     assert st == 200 and "lock_vt" not in d and e.ctx.config_getter().displays[row.id].lock_vt is False
+    assert "lock_vt" not in e.store.display_state(row.id)   # the saved setting replaces the MQTT switch
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "text"})
     assert st == 200 and e.store.display_state(row.id)["mode"] == "text"
     st, d = await call(e, "get", f"displays/{row.id}")

@@ -13,7 +13,7 @@ UP_TO_DATE, UPDATE, NEWER, UNKNOWN, FEATURES = "up_to_date", "update_available",
 LABELS = {UP_TO_DATE: "up to date", UPDATE: "update available", NEWER: "newer than server",
           UNKNOWN: "unknown (old client)", FEATURES: "features missing"}
 FEATURE_TEXT = {"keys": "keyboard on the display", "gfx": "graphics pages", "layer": "pictures inside text pages",
-                "truecolour": "true-colour pictures (cameras)"}
+                "truecolour": "true-colour pictures (cameras)", "vtlock": "the console switching setting"}
 SHA = re.compile(r"^[0-9a-f]{64}$")
 BUILD = re.compile(r"^[0-9A-Za-z.+_-]{1,40}$")
 
@@ -49,6 +49,8 @@ def wanted(display: Any, mode: str | None = None) -> set[str]:
         out.add("gfx")
     if getattr(display, "bell", "off") != "off":
         out.add("bell")
+    if not getattr(display, "lock_vt", False):
+        out.add("vtlock")  # #272: switching allowed, but a client older than the setting locks it by itself
     return out
 
 
@@ -61,6 +63,8 @@ def missing_features(hello: dict, wants: set[str] | frozenset[str] = frozenset()
         out.append("keys")
     if "bell" in wants and "bell" not in caps:
         out.append("bell")
+    if "vtlock" in wants and caps and "vtlock" not in caps:  # no caps: a --view client, no console of its own
+        out.append("vtlock")
     if "gfx" in wants:
         g = hello.get("gfx") if isinstance(hello.get("gfx"), dict) else None
         if g is None:
@@ -79,6 +83,8 @@ def _why(feature: str, hello: dict) -> str:
             else "the client does not own its console (a --view client)"
     if feature == "bell":
         return "this client is older than the bell (update it)"
+    if feature == "vtlock":
+        return "this client is older than the setting and locks Ctrl-Alt-Fn unless its client.conf says lock_vt = no (update it)"
     if feature == "gfx":
         why = hello.get("gfx_error")
         return f"the client reported: {why}" if isinstance(why, str) and why else "the client offered no framebuffer"

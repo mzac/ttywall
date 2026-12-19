@@ -78,7 +78,6 @@
 <label>Mode <select id="assign-mode" aria-label="display mode"><option value="text">text</option><option value="graphics">graphics (pages with a graphics option)</option></select></label>
 <label>Messages <select id="assign-messages" aria-label="message board on this display"><option value="banner">banner and box</option><option value="widget-only">box only</option><option value="off">off</option></select></label>
 <label>Bell on critical <select id="assign-bell" aria-label="console bell when a problem turns critical"><option value="off">off</option><option value="once">once per new critical</option><option value="repeat">repeat until ack</option></select></label>
-<label class="inline"><input id="assign-lockvt" type="checkbox"> Lock console switching (Ctrl-Alt-Fn)</label>
 <label>Frames per second (at most) <input id="assign-fps" type="number" min="5" max="20" step="1" placeholder="15"></label>
 <label>Bandwidth cap (kB/s) <input id="assign-bw" type="number" min="50" step="50" placeholder="500"></label>
 </div>
@@ -95,6 +94,8 @@
 </div>
 <label class="inline"><input type="checkbox" id="kb-wake"> a key wakes a screen that is off</label>
 <span class="field-help" id="kb-info"></span>
+<label class="inline"><input type="checkbox" id="assign-lockvt"> lock console switching (Ctrl-Alt-Fn, Alt-Fn, chvt are refused)</label>
+<span class="field-help" id="assign-lockvt-info">Off (the default): Ctrl-Alt-F2 gives a login prompt for recovery at the device, Ctrl-Alt-F1 brings the dashboard back.</span>
 <h3>Custom keys</h3>
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>

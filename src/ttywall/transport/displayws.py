@@ -585,8 +585,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):
         del st["glyphs"]
-    if "gfx" in st and not isinstance(st["gfx"], bool):
-        del st["gfx"]
+    for k in ("gfx", "vt_lock", "vt_lock_local"):
+        if k in st and not isinstance(st[k], bool):
+            del st[k]
     if "cell" in st and _clean_cell(st["cell"]) is None:
         del st["cell"]
     if "font_error" in st:

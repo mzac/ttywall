@@ -46,3 +46,10 @@ def test_old_clients_are_not_sent_it(keys, clock):
     store.set_display_state("d1", lock_vt=False)
     reg.refresh("d1")
     assert sent(ctl) == []
+
+
+def test_status_fields_are_booleans_or_dropped():
+    from ttywall.transport.displayws import _clean_status
+
+    assert _clean_status({"vt_lock": True, "vt_lock_local": True}) == {"vt_lock": True, "vt_lock_local": True}
+    assert _clean_status({"vt_lock": "yes", "vt_lock_local": 1}) == {}

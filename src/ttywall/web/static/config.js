@@ -2151,7 +2151,14 @@
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
         $('assign-messages').value = info.messages || 'banner';
         $('assign-bell').value = info.bell || 'off';
-        $('assign-lockvt').checked = !!info.lock_vt;
+        var lockNow = !!(info.effective && info.effective.lock_vt !== undefined ? info.effective.lock_vt : info.lock_vt);
+        $('assign-lockvt').checked = lockNow; $('assign-lockvt').dataset.was = lockNow ? '1' : '';
+        var cl = info.console_lock || {}, lockTxt = 'Off (the default): Ctrl-Alt-F2 gives a login prompt for recovery at the device, Ctrl-Alt-F1 brings the dashboard back.';
+        if (lockNow !== !!info.lock_vt) lockTxt += ' Now ' + (lockNow ? 'locked' : 'allowed') + ' by a command (MQTT); saving a change here replaces it.';
+        if (cl.owned && !cl.supported) lockTxt += ' This client is older than the setting: it locks switching unless its client.conf says lock_vt = no (update it).';
+        else if (cl.local) lockTxt += ' On the device: ' + (cl.locked ? 'locked' : 'allowed') + ' by lock_vt in its client.conf, which wins over this setting.';
+        else if (cl.locked !== null && cl.locked !== undefined) lockTxt += ' On the device at its last report: ' + (cl.locked ? 'locked' : 'allowed') + '.';
+        $('assign-lockvt-info').textContent = visible(lockTxt);
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
         $('assign-gfx-info').textContent = visible(
@@ -2218,7 +2225,8 @@
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
-        schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value, lock_vt: $('assign-lockvt').checked,
+        schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value,
+        lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(reload, err);
