@@ -168,9 +168,10 @@ def collapsed_label(store: Store, box: Box) -> str | None:
 
 def _reflow(rects: list[tuple[Box, int, int, int, int]], collapsed: set[int]) -> list[tuple[Box, int, int, int, int]]:
     """Shrink the collapsed boxes (indexes into ``rects``) to one row and give the rows to a neighbour in the same
-    column: the box below it (which must lie within its columns) grows upwards, else the box above grows downwards
-    and the strip moves to the bottom. Without such a neighbour the strip stays where it is. Boxes are handled in
-    page order, so the result is stable."""
+    column: the boxes below it grow upwards, else the boxes above grow downwards and the strip moves to the
+    bottom. A neighbour may overlap the strip's columns only partly (#261) if the rows it grows into, in its own
+    columns, are free of other boxes; otherwise it stays as it is. Without such a neighbour the strip stays where
+    it is. Boxes are handled in page order, so the result is stable."""
     out = [list(r[1:]) for r in rects]
     for i in sorted(collapsed):
         x, y, w, h = out[i]
@@ -178,11 +179,27 @@ def _reflow(rects: list[tuple[Box, int, int, int, int]], collapsed: set[int]) ->
         if free <= 0:
             continue
 
-        def inside(j: int) -> bool:
-            return j != i and j not in collapsed and out[j][0] >= x and out[j][0] + out[j][2] <= x + w
+        def adjacent(j: int, edge: str) -> bool:
+            """j is another live box touching box i's lower/upper edge whose columns overlap i's."""
+            if j == i or j in collapsed:
+                return False
+            jx, jy, jw, jh = out[j]
+            if jx + jw <= x or jx >= x + w:
+                return False
+            return jy == y + h if edge == "below" else jy + jh == y
 
-        below = [j for j in range(len(out)) if inside(j) and out[j][1] == y + h]
-        above = [j for j in range(len(out)) if inside(j) and out[j][1] + out[j][3] == y]
+        def clear(j: int, top: int, bottom: int) -> bool:
+            """No box but i and j lies in j's columns on the rows ``top``..``bottom`` (half open): j may grow there."""
+            jx, _jy, jw, _jh = out[j]
+            for k, (kx, ky, kw, kh) in enumerate(out):
+                if k in (i, j):
+                    continue
+                if kx < jx + jw and kx + kw > jx and ky < bottom and ky + kh > top:
+                    return False
+            return True
+
+        below = [j for j in range(len(out)) if adjacent(j, "below") and clear(j, y + 1, y + h)]
+        above = [j for j in range(len(out)) if adjacent(j, "above") and clear(j, y, y + free)]
         if below:
             for j in below:
                 out[j][1] -= free

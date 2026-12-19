@@ -94,3 +94,47 @@ def test_expands_when_a_problem_appears_and_neighbour_grows():
     s.tick()
     g2 = render_page(s, "p", 80, 24, LINUX_BLOCKS, 0, info(s))
     assert "1 crit" in "\n".join(g2.text_lines()) and "all clear" not in "\n".join(g2.text_lines())
+
+
+@pytest.mark.parametrize("cols,rows", [(160, 45), (240, 67)])
+def test_reflow_partial_overlap(cols, rows):
+    a, b, c = Box("problems", 0, 0, 6, 4), Box("clock", 3, 4, 6, 4), Box("clock", 9, 0, 3, 4)
+    gw, gh = cols // 12, rows // 8
+    ha = 4 * gh
+    rects = [(a, 0, 0, 6 * gw, ha), (b, 3 * gw, ha, 6 * gw, 4 * gh), (c, 9 * gw, 0, 3 * gw, ha)]
+    out = _reflow(rects, {0})
+    assert out[0][1:] == (0, 0, 6 * gw, 1)
+    assert out[1][1:] == (3 * gw, 1, 6 * gw, 4 * gh + ha - 1)    # grows up, B's extra columns rows 1..ha are free
+    assert out[2][1:] == rects[2][1:]
+    # B would run into another box in its extra columns: stays
+    blocker = (Box("clock", 6 * gw, 1, 3 * gw, 2), 6 * gw, 1, 3 * gw, 2)
+    out = _reflow([rects[0], rects[1], blocker], {0})
+    assert out[1][1:] == rects[1][1:]
+    assert out[0][4] == 1
+
+
+def test_reflow_partial_overlap_above():
+    # B above A reaches past A's columns on the right; A collapses, B grows down, the strip goes to the bottom
+    a, b = Box("problems", 0, 0, 1, 1), Box("clock", 0, 0, 1, 1)
+    out = _reflow([(a, 0, 10, 20, 8), (b, 10, 0, 20, 10)], {0})
+    assert out[0][1:] == (0, 17, 20, 1) and out[1][1:] == (10, 0, 20, 17)
+    # a box in B's extra columns on the freed rows blocks it; the strip stays at the top
+    c = Box("clock", 0, 0, 1, 1)
+    out = _reflow([(a, 0, 10, 20, 8), (b, 10, 0, 20, 10), (c, 22, 12, 8, 6)], {0})
+    assert out[1][1:] == (10, 0, 20, 10) and out[0][1:] == (0, 10, 20, 1)
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8)])
+def test_partial_neighbour_grows_on_a_rendered_page(cols, rows):
+    # the example of #261: A collapses, B (below, reaching past A's columns) takes the rows, nothing overlaps
+    s = mk()
+    s.pages = {"p": {"boxes": [
+        {"widget": "problems", "at": [0, 0, 6, 6], "options": {"collapse": "auto"}},
+        {"widget": "demo.lines", "at": [3, 6, 6, 6], "title": "BELOW"},
+    ]}}
+    g = render_page(s, "p", cols, rows, LINUX_BLOCKS, 0, info(s))
+    lines = g.text_lines()
+    text = "\n".join(lines)
+    strip = next(k for k, ln in enumerate(lines) if "all clear" in ln)
+    below = next(k for k, ln in enumerate(lines) if "BELOW" in ln)
+    assert below == strip + 1 and "NOTE BODY" in text

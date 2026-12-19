@@ -1130,8 +1130,9 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 Every box takes `collapse: off|auto` (default `off`, #161). With `auto`, a box with nothing to show (a problems box without
 problems; a source box whose source is healthy and has no open problem among the items the box shows; values, notes and
 messages never collapse) is drawn as one line, `TITLE  all clear`, and the freed rows go to the boxes directly below it
-(which must lie within its columns), else to the boxes directly above it (the line then sits at the bottom of the area);
-with no such neighbour the line stays where it was. Decided per render from the same state, so the layout is stable
+whose columns overlap its own, else to the boxes directly above it (the line then sits at the bottom of the area). A
+neighbour wider than the collapsed box (#261) grows too, provided the rows it grows into are free of other boxes in all
+of its columns; one that would run into another box stays as it is. With no such neighbour the line stays where it was. Decided per render from the same state, so the layout is stable
 within a render, and the box expands as soon as something appears. Lists that cut show `+N more` (the shared table).
 The page editor has a "Collapse" field for the selected box (shown for problems and source widgets) that writes the option.
 
