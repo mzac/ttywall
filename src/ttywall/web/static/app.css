@@ -216,7 +216,14 @@ tr.box.missing td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .pe-group { margin:0; padding:.3rem .7rem .5rem; border:1px solid var(--line); min-width:0; }
 .pe-group legend { color:var(--cyan); padding:0 .3rem; }
 .pe-group p { margin:.35rem 0; }
-@media (min-width:901px) { .pe-tools { height:15.5rem; } .pe-tools > .pe-group { overflow-y:auto; } }  /* fixed: a form in the selected-box panel (note, QR) scrolls inside it and never takes the room of the preview (#317) */
+@media (min-width:901px) { .pe-tools { height:14rem; } .pe-tools > .pe-group { overflow-y:auto; } }  /* fixed: a form in the selected-box panel (note, QR) scrolls inside it and never takes the room of the preview (#317) */
+@media (min-width:901px) { .pe-tools select, .pe-tools input:not([type=checkbox]), .pe-tools textarea, .pe-tools button { padding:.15rem .4rem; margin-top:0; } .pe-tools .pe-group p { margin:.2rem 0; } .pe-tools fieldset.pe-note { padding:.1rem .5rem .3rem; margin:.2rem 0 0; } .pe-tools .actions label { margin:0 .3rem; } }  /* compact form controls under the preview (#353) */
+.pe-notegrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); gap:.2rem .8rem; align-items:start; }  /* text next to the controls: fewer rows (#353) */
+.pe-notegrid .pe-notetext { display:flex; flex-direction:column; }
+.pe-notegrid .pe-notetext textarea { resize:none; }
+.pe-notegrid textarea { width:100%; box-sizing:border-box; }
+.pe-notegrid p.actions { margin:.1rem 0; }
+@media (max-width:900px) { .pe-notegrid { grid-template-columns:1fr; } }
 #pe-status { height:2.6em; overflow:hidden; }  /* fixed: a message must not resize the preview under a drag */
 .pe-gap { margin-left:.6rem; }
 #pe-remove { margin-left:.6rem; }
