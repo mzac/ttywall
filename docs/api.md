@@ -61,6 +61,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/dashboards/{id}` | admin | Create or replace a dashboard |
 | DELETE | `/dashboards/{id}` | admin | Delete a dashboard |
 
+`GET /dashboards` returns 200: `dashboards`
+
+`PUT /dashboards/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`PUT /dashboards/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`DELETE /dashboards/{id}` returns 200: `deleted`
+
 ## display
 
 | Method | Path | Role | Summary |
@@ -82,6 +90,26 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/displays/{id}/key` | admin | Revoke a display's key |
 | GET | `/displays/{id}/screen` | read | Text mirror of what a display shows now |
 
+`GET /displays` returns 200: `displays`
+
+`POST /displays` returns 201: `display`, `api_key`
+
+`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `lock_vt`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `health`, `client_status`, `too_small_pages`, `radar_views`
+
+`PATCH /displays/{id}` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `net`, `clock_skew`, `temp_c`, `throttled`
+
+`DELETE /displays/{id}` returns 200: `deleted`
+
+`PUT /displays/{id}/assignment` returns 200: `id`, `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `lock_vt`
+
+`POST /displays/{id}/command` returns 200: `ok`
+
+`POST /displays/{id}/key` returns 200: `display`, `rotating`
+
+`DELETE /displays/{id}/key` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `net`, `clock_skew`, `temp_c`, `throttled`
+
+`GET /displays/{id}/screen` returns 200: `id`, `connected`, `cols`, `rows`, `lines`, `page`, `screen_on`, `graphics`, `camera`, `palette`
+
 ## events
 
 | Method | Path | Role | Summary |
@@ -99,6 +127,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | PUT | `/flashing` | control | Master flash switch |
+
+`PUT /flashing` returns 200: `flashing_enabled`
 
 ## fonts
 
@@ -162,7 +192,19 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/pages/{id}/secrets/{name}` | admin | Store the write-only Wi-Fi password of a qr box (value; never returned) |
 | DELETE | `/pages/{id}/secrets/{name}` | admin | Remove a stored qr box password |
 
+`GET /pages` returns 200: `pages`
+
+`POST /pages/delete` returns 200: `deleted`, `skipped`
+
+`PUT /pages/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`PUT /pages/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`DELETE /pages/{id}` returns 200: `deleted`
+
 `POST /pages/{id}/rename` body: `to` (string)
+
+`POST /pages/{id}/rename` returns 200: `id`, `updated`
 
 ## pair
 
@@ -225,6 +267,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/schedules/{id}` | admin | Create or replace a schedule |
 | DELETE | `/schedules/{id}` | admin | Delete a schedule |
 
+`GET /schedules` returns 200: `schedules`
+
+`PUT /schedules/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`PUT /schedules/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`DELETE /schedules/{id}` returns 200: `deleted`
+
 ## sessions
 
 | Method | Path | Role | Summary |
@@ -278,6 +328,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/themes/{id}` | admin | Create or replace a custom theme |
 | DELETE | `/themes/{id}` | admin | Delete a custom theme |
 
+`GET /themes` returns 200: `themes`, `roles`, `lines`
+
+`PUT /themes/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`PUT /themes/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
+
+`DELETE /themes/{id}` returns 200: `deleted`
+
 ## timers
 
 | Method | Path | Role | Summary |
@@ -294,6 +352,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/tls/activate` | admin | Switch to the staged TLS certificate |
 | POST | `/tls/next` | admin | Stage the next TLS certificate and announce its pin to the displays |
 | DELETE | `/tls/next` | admin | Drop the staged certificate and end the announcement |
+
+`GET /tls` returns 200: `current`, `next`, `announced_now`, `not_announced`
+
+`POST /tls/activate` returns 200: `current`, `next`, `announced_now`, `not_announced`
+
+`POST /tls/next` returns 201: `current`, `next`, `announced_now`, `not_announced`
+
+`DELETE /tls/next` returns 200: `current`, `next`, `announced_now`, `not_announced`
 
 ## tokens
 
