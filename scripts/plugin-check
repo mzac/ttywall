@@ -41,7 +41,8 @@ FORM_VALIDATION_ONLY = ("minLength", "maxLength", "pattern", "minItems", "maxIte
                         "exclusiveMaximum", "multipleOf")
 FORM_X_KEYS = {"order": "field order in the form", "group": "form section the field belongs to",
                "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)",
-               "choices": "name of a list the plugin offers through choices() (a Choose from the list button)"}
+               "choices": "name of a list the plugin offers through choices() (a Choose from the list button)",
+               "string_fields": "arrays of rows: the columns an entry written as one string (`a | b`) fills"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "ttywall.plugins._uptime", "ttywall.plugins._adsb", "ttywall.plugins._adsb_scope", "ttywall.plugins._aircraftdb", "ttywall.plugins._fr24", "ttywall.plugins._sbs", "ttywall.plugins._icmp", "ttywall.plugins._sntp", "ttywall.plugins._mqtt", "ttywall.plugins._camera", "ttywall.plugins._ffmpeg", "yaml"}  # built-ins may use these (yaml: a core dependency)
 THIRD_PARTY_ALLOWED = {"aiohttp"}
@@ -85,6 +86,18 @@ def load_plugin(name: str, file: str | None) -> tuple[Any, str]:
 # ---- schema / form --------------------------------------------------------------------------------
 
 
+def _rows_ok(it: dict[str, Any]) -> bool:
+    """Array items the form renders: strings, or objects of scalar properties (one row each; may be one of
+    ``anyOf`` string / object)."""
+    if it.get("type") == "string":
+        return True
+    alts = [it] if it.get("type") == "object" else [a for a in it.get("anyOf") or [] if a.get("type") == "object"]
+    if len(alts) != 1 or len(it.get("anyOf") or [None, None, None]) > 2:
+        return False
+    props = alts[0].get("properties") or {}
+    return bool(props) and all(p.get("type") in FORM_SCALARS or "enum" in p for p in props.values())
+
+
 def form_problems(schema: dict[str, Any]) -> list[str]:
     """Constructs the web form cannot render (docs/plugins.md, 'config_schema becomes a form')."""
     bad: list[str] = []
@@ -104,8 +117,8 @@ def form_problems(schema: dict[str, Any]) -> list[str]:
                     bad.append(f"{p}: unknown x-ttywall key {xk!r}")
             if sub.get("format") not in (None, "uri"):
                 bad.append(f"{p}: only format 'uri' is supported")
-            if t == "array" and (sub.get("items") or {}).get("type") != "string":
-                bad.append(f"{p}: only arrays of strings are supported")
+            if t == "array" and not _rows_ok(sub.get("items") or {}):
+                bad.append(f"{p}: only arrays of strings, or of objects with simple properties, are supported")
             if t == "object":
                 if depth >= 1:
                     bad.append(f"{p}: objects nest one level only")
@@ -229,11 +242,11 @@ def gen_signatures() -> str:
 
 def gen_form_keywords() -> str:
     rows = ["| Keyword | Form behaviour |", "|---|---|"]
-    notes = {"type": "`string`, `integer`, `number`, `boolean`, `array` (of strings only), `object` (one level)",
+    notes = {"type": "`string`, `integer`, `number`, `boolean`, `array` (of strings, or of objects as rows), `object` (one level)",
              "enum": "drop-down", "default": "pre-filled, and used when the option is absent",
              "title": "field label", "description": "help text under the field", "minimum": "number input bound",
              "maximum": "number input bound", "format": "only `uri` (checked as a URL)",
-             "items": "arrays: `{\"type\": \"string\"}`, one line per entry", "properties": "nested object, one level",
+             "items": "arrays: `{\"type\": \"string\"}`, one line per entry; an object with simple properties, one row (a column per property) with add, remove and reorder", "properties": "nested object, one level",
              "required": "marks fields as required", "additionalProperties": "set `false` on the root"}
     for k in FORM_KEYWORDS:
         rows.append(f"| `{k}` | {notes[k]} |")
@@ -249,7 +262,10 @@ def _type_of(s: dict[str, Any]) -> str:
     if "enum" in s:
         return " / ".join(f"`{e}`" for e in s["enum"])
     if t == "array":
-        return "list of text" if (s.get("items") or {}).get("type") == "string" else "list of groups"
+        it = s.get("items") or {}
+        if it.get("type") == "string":
+            return "list of text"
+        return "list of rows" if _rows_ok(it) else "list of groups"
     if t == "object":
         return "group"
     return str(t) + (" (uri)" if s.get("format") == "uri" else "")

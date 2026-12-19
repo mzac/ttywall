@@ -337,7 +337,7 @@ value.
 <!-- BEGIN GENERATED:form-keywords -->
 | Keyword | Form behaviour |
 |---|---|
-| `type` | `string`, `integer`, `number`, `boolean`, `array` (of strings only), `object` (one level) |
+| `type` | `string`, `integer`, `number`, `boolean`, `array` (of strings, or of objects as rows), `object` (one level) |
 | `enum` | drop-down |
 | `default` | pre-filled, and used when the option is absent |
 | `title` | field label |
@@ -345,7 +345,7 @@ value.
 | `minimum` | number input bound |
 | `maximum` | number input bound |
 | `format` | only `uri` (checked as a URL) |
-| `items` | arrays: `{"type": "string"}`, one line per entry |
+| `items` | arrays: `{"type": "string"}`, one line per entry; an object with simple properties, one row (a column per property) with add, remove and reorder |
 | `properties` | nested object, one level |
 | `required` | marks fields as required |
 | `additionalProperties` | set `false` on the root |
@@ -361,6 +361,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `advanced` | true: collapsed under 'Advanced' |
 | `unit` | text shown after the input (s, %, h) |
 | `choices` | name of a list the plugin offers through choices() (a Choose from the list button) |
+| `string_fields` | arrays of rows: the columns an entry written as one string (`a | b`) fills |
 <!-- END GENERATED:form-keywords -->
 
 Anything else (`oneOf`, `$ref`, arrays of objects, objects inside objects) does not render: `plugin-check` fails

@@ -527,3 +527,15 @@ form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 
 .pe-strip-order { list-style: none; margin: .4em 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4em .9em; }
 .pe-strip-order li { display: flex; align-items: center; gap: .2em; }
+
+/* arrays of objects in the generated source form (#393): one row per entry */
+.field-rows { margin:.6rem 0; }
+.rows-label { display:block; }
+.rows-scroll { overflow-x:auto; }
+.rows-table { width:100%; border-collapse:collapse; margin:.25rem 0; }
+.rows-table th { text-align:left; font-weight:600; font-size:.85rem; padding:.1rem .25rem; }
+.rows-table td { padding:.15rem .25rem; vertical-align:top; }
+.rows-table td input, .rows-table td select { margin-top:0; min-width:8rem; }
+.rows-tools { white-space:nowrap; }
+@media (max-width:600px) { .rows-table thead { display:none; } .rows-table, .rows-table tbody { display:block; } .rows-table tr { display:flex; flex-wrap:wrap; gap:.25rem; border-bottom:1px solid var(--line); padding:.4rem 0; } .rows-table td { padding:0; flex:1 1 100%; } .rows-table td input, .rows-table td select { min-width:0; } .rows-table td.rows-tools { flex:1 1 100%; }
+  .rows-table td[data-label]::before { content:attr(data-label); } }

@@ -282,6 +282,67 @@
       ['oneOf', 'anyOf'].forEach(function (k) { (s[k] || []).forEach(function (x) { if (x.enum) all = all.concat(x.enum); }); });
       return all.length ? all : null;
     }
+
+    // an array of objects (items an object with simple properties, or a string or such an object): one row per entry
+    function rowSchema(s) {
+      var it = s.items || {};
+      var o = it.type === 'object' ? it : (it.anyOf || []).filter(function (x) { return x.type === 'object'; })[0];
+      return o && o.properties && Object.keys(o.properties).length ? o : null;
+    }
+    function rowsField(name, s, value, required) {
+      var os = rowSchema(s), cols = Object.keys(os.properties), need = os.required || [];
+      var strFields = (s['x-ttywall'] || {}).string_fields || [];  // how an entry written as one string maps to the columns
+      var label = s.title || name;
+      function fromValue(v) {
+        if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+        var r = {}, text = String(v == null ? '' : v);
+        if (strFields.length === 2) {
+          var i = text.lastIndexOf('|');
+          if (i >= 0) { r[strFields[0]] = text.slice(0, i).trim(); r[strFields[1]] = text.slice(i + 1).trim(); } else r[strFields[1]] = text.trim();
+        } else if (strFields.length === 1) r[strFields[0]] = text.trim();
+        return r;
+      }
+      var rows = (Array.isArray(value) ? value : []).map(fromValue);
+      if (!rows.length) rows.push({});
+      var head = el('tr', {}, cols.map(function (c) { var p = os.properties[c]; return el('th', { text: (p.title || c) + (need.indexOf(c) >= 0 ? ' *' : '') }); }).concat([el('th', { text: '' })]));
+      var body = el('tbody', {});
+      var table = el('table', { 'class': 'rows-table' }, [el('thead', {}, [head]), body]);
+      var wrap = el('div', { id: 'f-' + name, 'data-name': name, 'data-kind': 'rows', 'class': 'rows-field', role: 'group', 'aria-label': label });
+      function cell(r, c, i) {
+        var p = os.properties[c], ty = schemaTypes(p), en = enumOf(p), inp, lab = (p.title || c) + ', row ' + (i + 1);
+        var cur = r[c] == null ? '' : r[c];
+        if (en) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); }))); inp.value = String(cur); }
+        else if (ty.indexOf('boolean') >= 0) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]); inp.value = String(cur); }
+        else if (ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0) { inp = el('input', { type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', 'aria-label': lab, min: p.minimum, max: p.maximum }); inp.value = cur; }
+        else { inp = el('input', { type: 'text', 'aria-label': lab, placeholder: p.description || '' }); inp.value = cur; }
+        inp.dataset.col = c;
+        function upd() { var v = inp.value; r[c] = v === '' ? undefined : (inp.type === 'number' ? Number(v) : (inp.tagName === 'SELECT' && ty.indexOf('boolean') >= 0 ? v === 'true' : v)); }
+        inp.addEventListener('input', upd); inp.addEventListener('change', upd);
+        return el('td', {}, [inp]);
+      }
+      function render() {
+        body.textContent = '';
+        rows.forEach(function (r, i) {
+          var tools = el('td', { 'class': 'rows-tools' }, [
+            btn('Up', function () { if (i > 0) { rows.splice(i - 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-up'),
+            btn('Down', function () { if (i < rows.length - 1) { rows.splice(i + 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-down'),
+            btn('Remove', function () { rows.splice(i, 1); if (!rows.length) rows.push({}); render(); }, 'row-remove')]);
+          tools.querySelector('.row-up').disabled = i === 0; tools.querySelector('.row-down').disabled = i === rows.length - 1;
+          [].forEach.call(tools.querySelectorAll('button'), function (b) { b.setAttribute('aria-label', b.textContent + ' row ' + (i + 1)); });
+          body.appendChild(el('tr', { 'class': 'row-entry' }, cols.map(function (c) { return cell(r, c, i); }).concat([tools])));
+        });
+      }
+      render();
+      wrap.appendChild(el('div', { 'class': 'rows-scroll' }, [table]));
+      wrap.appendChild(btn('Add row', function () { rows.push({}); render(); var l = body.lastChild.querySelector('input,select'); if (l) l.focus(); }, 'row-add'));
+      // the entries as the option's value: rows with nothing in them are dropped, empty cells left out
+      wrap._rows = function () {
+        return rows.map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; })
+          .filter(function (o) { return Object.keys(o).length; });
+      };
+      return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }),
+        s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, wrap]);
+    }
     function field(name, s, value, required) {
       var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
       var label = s.title || name;
@@ -313,6 +374,8 @@
       } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
         input = el('select', { id: id, 'data-name': name, 'data-kind': 'bool' }, [el('option', { value: '', text: '(default)' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]);
         input.value = value == null ? '' : String(value);
+      } else if (ty.indexOf('array') >= 0 && rowSchema(s)) {
+        return rowsField(name, s, value, required);
       } else if (ty.indexOf('array') >= 0 && ((s.items || {}).type === 'string' || !(s.items || {}).type)) {
         input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'lines', rows: 3, placeholder: 'one per line' });
         input.value = Array.isArray(value) ? value.join('\n') : '';
@@ -418,6 +481,7 @@
       var out = {};
       root.querySelectorAll('[data-name]').forEach(function (n) {
         var k = n.dataset.name, kind = n.dataset.kind, v = n.value;
+        if (kind === 'rows') { var rr = n._rows(); if (rr.length) out[k] = rr; return; }
         if (v === '' || (kind === 'lines' && !v.trim())) return;
         if (kind === 'bool') out[k] = v === 'true';
         else if (kind === 'int') out[k] = parseInt(v, 10);

@@ -20,7 +20,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `pages` * | list of text |  | **Status pages.** One per line: 'Name / https://status.example.com' (Atlassian Statuspage); the name is optional (default: the host) |
+| `pages` * | list of rows |  | **Status pages.** A name and the address of an Atlassian Statuspage; the name is optional (default: the host). In a file, 'Name / https://status.example.com' also works |
 | `components` | list of text |  | **Components.** Only components with these names (patterns with * allowed, any page); empty: all |
 | `severity` | group |  | **Severity mapping.** What each component state means here *Advanced.* |
 | `severity.degraded` | `ok` / `info` / `warn` / `crit` | `"warn"` | **degraded performance.** |
@@ -32,7 +32,8 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
 
-Each entry of `pages` is `Name | https://status.example.com`; the name is optional and defaults to the host. The
+Each entry of `pages` is a name and an address (a row in the web form; in a file either `{name: Name, url: https://status.example.com}`
+or the text `Name | https://status.example.com`); the name is optional and defaults to the host. The
 address may also be the full `.../api/v2/summary.json` URL. `components` limits the components (names, `*`
 patterns allowed, not case-sensitive, on every page); with a filter, incidents that name no component are not shown.
 
