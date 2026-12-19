@@ -96,9 +96,9 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
     follow only in radar ``control`` (Enter), so the arrows change the page until then. ``focus`` ("map" | "list"): in
-    control, where the arrows act (Tab switches): all four pan on the map, Up/Down select in the list. ``cam``: the page is a camera
-    picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) | "override" (a
-    camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
+    control, where the arrows act (Tab switches): all four pan on the map, Up/Down select in the list. ``cam``: the
+    page is a camera picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) |
+    "override" (a camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
     something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
     dismisses it first (``x`` always does; docs/messages.md)."""
     if banner and context == PAGE and key == "esc":
@@ -142,7 +142,8 @@ ACTION_LABELS = {
     "zoom_out": "radar zoom out", "gfx_centre": "radar centre", "sweep": "radar sweep", "pan_left": "radar pan",
     "pan_right": "radar pan", "pan_up": "radar pan", "pan_down": "radar pan", "gfx_sel_up": "radar select",
     "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
-    "gfx_control": "radar control", "gfx_focus": "radar focus", "gfx_sel_pgup": "radar select", "gfx_sel_pgdn": "radar select", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
+    "gfx_control": "radar control", "gfx_focus": "radar focus", "gfx_sel_pgup": "radar select",
+    "gfx_sel_pgdn": "radar select", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
     "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
@@ -325,7 +326,8 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
               focus: str = "map") -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
-    selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on; ``focus``: "map" | "list" in control (#185)."""
+    selected on the radar (Enter follows it, Esc clears). ``control``: radar control is on; ``focus``: "map" | "list"
+    in control (#185)."""
     if graphics and not control:
         return [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3), ("Space", "pause", 4),
                 ("?", "help", 0)]

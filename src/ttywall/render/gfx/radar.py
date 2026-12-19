@@ -388,7 +388,7 @@ class RadarScene:
         self._steady: tuple[tuple, Image.Image] | None = None
         self.sel = ""                                        # the selected flight's hex (set_view); follow: it is the centre
         self.follow = False
-        self.focus = ""                                      # radar control's focus (set_view): "map" | "list" | "" (not in control)
+        self.focus = ""                                      # radar control's focus (set_view): "map" | "list" | ""
         self.list_rows = 0                                   # rows the flight list shows (a PgUp/PgDn step)
         self._primed = False
         self._list_off = 0                                   # first listed row while a selection scrolls the list
@@ -432,7 +432,8 @@ class RadarScene:
         """The attached display's view (docs/INTERFACES.md 16): a range other than the page's, the centre of the
         scope ``de`` / ``dn`` km east / north of the receiver, a sweep choice, the selected flight (its hex) and
         whether the view follows it. While following, the scene moves the centre itself (``de`` / ``dn`` are only the
-        start). ``focus``: "map" | "list" in radar control (a thin frame shows it), "" outside it. Never saved; the static layer, the map and the blips follow."""
+        start). ``focus``: "map" | "list" in radar control (a thin frame shows it), "" outside it. Never saved; the
+        static layer, the map and the blips follow."""
         focus = focus if focus in ("map", "list") else ""
         if focus != self.focus:
             self.focus, self._steady = focus, None
@@ -1332,7 +1333,8 @@ class RadarScene:
                     shown.append((tr, [(tr.t_fix, tr.ac.e, tr.ac.n)]))
         crit, warn = self.alert[:2]
         phase = (int(t) % 2 if self.flash else 1) if (crit or warn) else 0
-        key = (self._static_key, self._gen, self.sel, self.focus, tuple((tr.key, tr.coasting(t)) for tr, _ in shown), self.no_data_since,
+        key = (self._static_key, self._gen, self.sel, self.focus, tuple((tr.key, tr.coasting(t)) for tr, _ in shown),
+               self.no_data_since,
                self.alert, phase, self._hints, int(t) // 60, self._help,
                self._banner[:5], (int(t) % 2 if self._banner and self._banner[3] else 0), self._emg_phase(t, shown))
         if self._steady is not None and self._steady[0] == key:

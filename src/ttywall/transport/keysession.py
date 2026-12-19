@@ -685,7 +685,8 @@ class Keyboard:
             elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
                 self._say(ks, f"lost {g.sel_cs or g.sel}", now)
                 ks.message_until = now + LOST_NOTE_S
-                ks.gfx = g = GfxView(sweep=g.sweep, at=g.at, control=g.control, focus=g.focus) if g.follow else dataclasses.replace(g, sel="", sel_cs="")
+                ks.gfx = g = (GfxView(sweep=g.sweep, at=g.at, control=g.control, focus=g.focus) if g.follow
+                              else dataclasses.replace(g, sel="", sel_cs=""))
         return g
 
     def _do_chooser(self, v, ks, now, action) -> None:
