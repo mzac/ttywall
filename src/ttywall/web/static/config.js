@@ -1258,6 +1258,7 @@
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
+      $('dash-goto').value = d.goto_key || '';
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
@@ -1274,6 +1275,7 @@
       var id = $('dash-id').value.trim(); if (!id) return err(new Error('give the dashboard a name'));
       var doc = { pages: dashPages.map(function (p) { return p.name; }), every: toSeconds($('dash-every').value), hold_on_problem: $('dash-hold').checked };
       try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
+      if ($('dash-goto').value.trim()) doc.goto_key = $('dash-goto').value.trim();
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
@@ -2415,6 +2417,7 @@
         $('kb-wake').checked = kb.wake !== false;
         fillSelect($('kb-dashboards'), dd.dashboards.map(function (n) { return { value: n, label: n }; }), '');
         Array.prototype.forEach.call($('kb-dashboards').options, function (o) { o.selected = (kb.dashboards || []).indexOf(o.value) >= 0; });
+        $('kb-goto').value = kb.goto_key || '';
         kbKeys = KeyTable($('kb-keys'), kb.keys, { pages: kbPages, dashboards: dd.dashboards });
         $('kb-info').textContent = visible(
           (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
@@ -2458,6 +2461,7 @@
         dashboards: Array.prototype.filter.call($('kb-dashboards').options, function (o) { return o.selected; }).map(function (o) { return o.value; }) };
       if (!kb.dashboards.length) kb.dashboards = null;
       kb.keys = kbKeys ? kbKeys.get() : null;
+      kb.goto_key = $('kb-goto').value.trim() || null;
       return kb;
     }
     // ---- sections of the settings dialog (issue #298): one form, one Save, a left menu; marks for unsaved changes and errors

@@ -257,6 +257,32 @@ def parse_bindings(where: str, raw: Any) -> dict[str, KeyBinding]:
     return out
 
 
+GOTO_DEFAULT = "G"
+
+
+def parse_goto_key(where: str, raw: Any, bindings: Mapping[str, Any] | None = None) -> str | None:
+    """The ``goto_key`` setting (#273): another key that opens the go-to page list (``G`` always does too). A letter
+    or F2-F4 / F6-F12 that nothing built in uses and that is not one of the same object's custom keys. None = unset."""
+    if raw in (None, ""):
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{where}.goto_key: give one key name")
+    key = norm_key(raw)
+    if key == GOTO_DEFAULT:
+        return None
+    err = key_error(key)
+    if err:
+        raise ValueError(f"{where}.goto_key: {err}")
+    if bindings and key in bindings:
+        raise ValueError(f"{where}.goto_key: {key} is also a custom key")
+    return key
+
+
+def goto_text(goto_key: str | None) -> str:
+    """The go-to key as the help and hints write it: ``G``, or ``g  G`` when another key was chosen."""
+    return GOTO_DEFAULT if not goto_key or goto_key == GOTO_DEFAULT else f"{key_text(goto_key)}  {GOTO_DEFAULT}"
+
+
 def norm_key(key: str) -> str:
     """``F6`` and ``f6`` name the same function key; a single letter keeps its case (``f`` is not ``F``)."""
     return key.lower() if len(key) > 1 and key[:1] in "fF" and key[1:].isdigit() else key
@@ -307,7 +333,7 @@ GFX_ACTIONS = frozenset({"gfx_control", "zoom_in", "zoom_out", "gfx_centre", "sw
                          "gfx_clear"})
 
 
-def picture_hints(mode: str, cam: str = "grid") -> list[Hint]:
+def picture_hints(mode: str, cam: str = "grid", *, pages: int = 0, goto_key: str | None = None) -> list[Hint]:
     """Keys on a picture that is not a radar (a camera page): pick a camera, full screen, back, page change, pause,
     help; mute in operate. ``cam`` is the camera state (see ``resolve``): an override shows one camera only."""
     out: list[Hint] = [("Esc", "back", 1), ("< >", "page", 3), ("Space", "pause", 4)]
@@ -316,14 +342,18 @@ def picture_hints(mode: str, cam: str = "grid") -> list[Hint]:
                ("< >", "page", 3), ("Space", "pause", 4)]
     if cam == "grid":
         out.append(("1-9", "page", 7))
+    if pages > 9:  # the digits reach only nine pages (#232)
+        out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 8))
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         out.append(("m", "mute", 6))
     return out + [("?", "help", 0)]
 
 
-def clock_hints(mode: str) -> list[Hint]:
+def clock_hints(mode: str, *, pages: int = 0, goto_key: str | None = None) -> list[Hint]:
     """Keys on the studio clock: page change, pause, help; mute in operate (there is nothing to pick on a clock)."""
     out: list[Hint] = [("< >", "page", 3), ("Space", "pause", 4), ("1-9", "page", 7)]
+    if pages > 9:
+        out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 8))
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         out.append(("m", "mute", 6))
     return out + [("?", "help", 0)]
@@ -331,7 +361,7 @@ def clock_hints(mode: str) -> list[Hint]:
 
 def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool = False, pages: int = 0,
               graphics: bool = False, flight: bool = False, control: bool = False,
-              focus: str = "map", reset: bool = False) -> list[Hint]:
+              focus: str = "map", reset: bool = False, goto_key: str | None = None) -> list[Hint]:
     """Only keys that work in this mode and context, in display order. ``graphics``: the page is a picture, so the
     keys that need a text layer (select, box, details, dashboard, help, ack) are left out. ``flight``: a flight is
     selected on the radar (Enter follows it, Esc clears). ``reset``: the radar shows a remembered zoom/pan (Esc resets it
@@ -341,6 +371,8 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
         out = [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3)]
         if reset:
             out.append(("Esc", "reset view", 2))
+        if pages > 9:
+            out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 7))
         return out + [("Space", "pause", 4), ("?", "help", 0)]
     if graphics:
         # ranks: a higher rank is dropped first on a narrow picture
@@ -367,7 +399,7 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
         if chooser:
             out.append(("d", "dashboard", 9))
         if pages > 9:  # the digits reach only nine pages (#232)
-            out.append(("G", "pages", 7))
+            out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 7))
         out.append(("?", "help", 0))
         return out
     if context == GOTO:
@@ -388,10 +420,11 @@ _WAKE_ROW = ("b", "screen off (any key turns it back on)")
 
 
 def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True,
-                 clock: bool = False) -> list[tuple[str, str]]:
+                 clock: bool = False, goto_key: str | None = None) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
+    g = goto_text(goto_key)
     if clock:
-        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), ("G", "list of all pages (type a number to jump)"),
+        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
@@ -403,7 +436,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
         rows = [("Up Down", "camera pages: pick a camera (a frame shows the pick); in full screen the previous / next"),
                 ("Enter", "camera pages: show the picked camera full screen, again to go back"),
                 ("Esc", "camera pages: back to the grid (also ends a camera shown by a command)"),
-                ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), ("G", "list of all pages (type a number to jump)"),
+                ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
@@ -420,7 +453,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             ("Esc", "step back: clear the follow, then the selection, then leave radar control"),
             ("0", "reset: centre on the receiver, the page's range and sweep (also Esc outside control)"),
             ("s", "sweep on / off (this display only)"),
-            ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), ("G", "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
+            ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
             _WAKE_ROW, ("F5", "repaint this display"), ("x", "dismiss the message banner"),
             ("?  F1  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
@@ -430,13 +463,14 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
     return rows
 
 
-def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, str]] = ()) -> list[tuple[str, str]]:
+def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, str]] = (),
+             goto_key: str | None = None) -> list[tuple[str, str]]:
     """(keys, what it does) for the help overlay: only what this display's mode allows."""
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]
     rows = [
         ("Left Right  < >  p n", "previous / next page"),
         ("1-9", "jump to page 1-9"),
-        ("G", "list of all pages: Up Down, Enter, or type the number (also 10 and up)"),
+        (goto_text(goto_key), "list of all pages: Up Down, Enter, or type the number (also 10 and up)"),
     ]
     if chooser:
         rows.append(("d", "choose a dashboard"))

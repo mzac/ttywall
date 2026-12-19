@@ -1090,8 +1090,10 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 
 - `G` (page context, `navigate` mode; `core.keyboard.GOTO` is the overlay context) opens the list of every page of the
   display's dashboard (`ViewerRegistry.pages_for`, including pages that do not fit the screen: the digits reach them too),
-  the cursor on the page shown. `g` stays free for custom keys; `G` is reserved (not bindable, `key_error`). The key is
-  not configurable. Names are the page names; `(shown)` marks the current page, `>` and reverse video the cursor.
+  the cursor on the page shown. `g` stays free for custom keys; `G` is reserved (not bindable, `key_error`). `G` always opens the list; `goto_key`
+  (a dashboard setting and `displays.<id>.keyboard.goto_key`, the display's wins; `core.keyboard.parse_goto_key`: a letter
+  or F2-F4/F6-F12 that is not built in and not a custom key of the same object) adds a second key, written as `g  G` in
+  the help and named in the hint bars. A custom key of the other object on the same key loses to it. Names are the page names; `(shown)` marks the current page, `>` and reverse video the cursor.
 - In the list: Up/Down, PgUp/PgDn, Home/End move; Enter jumps; Esc/`q` closes; `?` opens help; F5 repaints. Digits
   jump by number: `1` then `2` within `keysession.GOTO_TYPE_GAP` (0.8 s) is page 12; the cursor follows the typed
   number and the typed digits show at the right of the title. A digit jumps at once when no page number can continue it
@@ -1099,7 +1101,9 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   says `pages start at 1`. Outside the list digits 1-9 are unchanged (immediate).
 - On a graphics page (radar, cameras, clock) the list is drawn by the picture like the help: `Keyboard.gfx_help` returns
   `goto_picture` rows (a window of at most 20 pages around the cursor). Any other overlay is still dropped there.
-- The hint bar shows `G pages` when the dashboard has more than 9 pages (`hints_for(..., pages=N)`, rank 7); the help
+- The hint bar shows `G pages` when the dashboard has more than 9 pages (`hints_for(..., pages=N, goto_key=)`, rank 7; the
+  radar and camera hint bars too, `picture_hints`; `clock_hints` has it, but the clock scene draws no bar); the studio clock draws the help and the list
+  like the other pictures (it had no help box before; `tests/render/gfx/test_goto_picture.py` measures the box on all three scenes); the help
   overlay (`?`) always lists `G`. The client already knows `G` (uppercase letters are in the key set), nothing changes there.
 - Tests: `tests/transport/test_keys_goto.py`, goldens `tests/golden/keys/goto_*`.
 

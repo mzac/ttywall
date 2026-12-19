@@ -138,3 +138,68 @@ def test_golden(cols, rows, prof):
             rows=rows, **many())
     r.key("G", "down", "down", "down")
     check(f"goto_{cols}x{rows}_{prof}", r.v.last_grid)
+
+
+# ---- a chosen key, the hints on pictures (#273) -------------------------------------------------------------------
+
+
+def test_goto_key_parse_rules():
+    assert K.parse_goto_key("d", None) is None and K.parse_goto_key("d", "") is None and K.parse_goto_key("d", "G") is None
+    assert K.parse_goto_key("d", "g") == "g" and K.parse_goto_key("d", "F6") == "f6"
+    for bad in ("a", "s", "1", "enter", "?", "gg"):
+        with pytest.raises(ValueError):
+            K.parse_goto_key("d", bad)
+    with pytest.raises(ValueError, match="custom key"):
+        K.parse_goto_key("d", "g", {"g": object()})
+    assert K.goto_text(None) == "G" and K.goto_text("g") == "g  G" and K.goto_text("f6") == "F6  G"
+
+
+def test_goto_key_config_errors():
+    from ttywall.config import ConfigError, build_config
+
+    with pytest.raises(ConfigError, match="goto_key"):
+        build_config({"pages": {"a": {"boxes": []}}, "dashboards": {"m": {"pages": ["a"], "goto_key": "a"}}})
+    with pytest.raises(ConfigError, match="goto_key"):
+        build_config({"pages": {"a": {"boxes": []}}, "displays": {"d": {"keyboard": {"goto_key": "m"}}}})
+
+
+def test_dashboard_goto_key_opens_the_list(clock):
+    d = many()
+    d["dashboards"]["main"]["goto_key"] = "g"
+    r = Rig(clock, {"mode": "navigate", "hints": "always"}, **d)
+    assert "g" in r.v.sent_keys and "G" in r.v.sent_keys
+    r.key("g")
+    assert r.v.keys.overlay is not None and r.v.keys.overlay.kind == K.GOTO
+    r.key("esc", "G")
+    assert r.v.keys.overlay is not None  # G still works
+    r.key("esc")
+    assert "g" in r.screen_text()  # the hint bar names the chosen key
+
+
+def test_display_goto_key_wins_and_beats_a_custom_key(clock):
+    d = many()
+    d["dashboards"]["main"]["goto_key"] = "g"
+    d["dashboards"]["main"]["keys"] = {"h": "pg3"}
+    r = Rig(clock, {"mode": "navigate", "hints": "always", "goto_key": "h"}, **d)
+    r.key("h")
+    assert r.v.keys.overlay is not None and r.v.keys.overlay.kind == K.GOTO and r.v.page != "pg3"
+    r.key("esc", "g")
+    assert r.v.keys.overlay is None  # the dashboard's g is shadowed by the display's h
+
+
+def test_goto_key_in_hints_and_help():
+    assert any(h[0] == "g" for h in K.hints_for(K.PAGE, K.NAVIGATE, pages=10, goto_key="g"))
+    assert any(k == "g  G" for k, _ in K.key_help(K.NAVIGATE, goto_key="g"))
+    for kw in ({}, {"radar": False}, {"clock": True}):
+        assert any(k == "F6  G" for k, _ in K.gfx_key_help(K.NAVIGATE, goto_key="f6", **kw))
+
+
+def test_picture_hint_bars_show_pages_with_more_than_nine():
+    for fn in (K.picture_hints, K.clock_hints):
+        assert any(h[0] == "G" for h in fn(K.NAVIGATE, pages=10))
+        assert not any(h[0] == "G" for h in fn(K.NAVIGATE, pages=9))
+        assert any(h[0] == "g" for h in fn(K.NAVIGATE, pages=10, goto_key="g"))
+    assert any(h[0] == "G" for h in K.picture_hints(K.NAVIGATE, "full", pages=12))
+    # the radar bar outside control
+    assert any(h[0] == "G" for h in K.hints_for(K.PAGE, K.NAVIGATE, pages=10, graphics=True))
+    assert not any(h[0] == "G" for h in K.hints_for(K.PAGE, K.NAVIGATE, pages=9, graphics=True))

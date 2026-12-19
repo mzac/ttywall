@@ -27,6 +27,7 @@ class Dashboard:
     hold_on_problem: bool = True
     theme: str | None = None
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys (#155)
+    goto_key: str | None = None  # another key for the go-to page list (#273)
 
     def rotation_pages(self) -> tuple[str, ...]:
         return self.rotate_pages if self.rotate_pages else self.pages
@@ -36,6 +37,7 @@ class Dashboard:
 
 
 def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboard:
+    keys = _bindings(f"dashboards.{did}", doc.get("keys"))
     return Dashboard(
         id=did,
         pages=tuple(doc.get("pages", ())),
@@ -45,8 +47,20 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         rotate_pages=tuple(doc["rotate_pages"]) if doc.get("rotate_pages") else None,
         hold_on_problem=bool(doc.get("hold_on_problem", True)),
         theme=doc.get("theme"),
-        keys=_bindings(f"dashboards.{did}", doc.get("keys")),
+        keys=keys,
+        goto_key=_goto_key(f"dashboards.{did}", doc.get("goto_key"), keys),
     )
+
+
+def _goto_key(where: str, raw: Any, keys: Mapping[str, Any]) -> str | None:
+    from ttywall.core.keyboard import parse_goto_key
+
+    try:
+        return parse_goto_key(where, raw, keys)
+    except ValueError as e:
+        from ttywall.config import ConfigError
+
+        raise ConfigError(str(e)) from None
 
 
 def _bindings(where: str, raw: Any) -> dict[str, KeyBinding]:

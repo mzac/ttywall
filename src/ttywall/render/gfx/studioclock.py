@@ -244,6 +244,8 @@ class ClockScene:
         self._dirty = True
         self._banner: tuple = ()                  # the message board's banner (#130), drawn over the top edge
         self._out_bkey: Any = None
+        self._help: tuple | None = None
+        self._out_help: tuple | None = None
         self._layout()
         self._static = Image.new("RGB", self.size, self.c_bg)
         self._build()
@@ -261,7 +263,8 @@ class ClockScene:
         pass
 
     def set_help(self, rows: Any = None) -> None:
-        pass
+        """Key help rows ``(keys, what)`` (the help, or the go-to page list, #273) drawn as a box over the clock."""
+        self._help = tuple(rows) if rows else None
 
     def set_banner(self, banner: tuple = ()) -> None:
         """The message board's banner of this display: ``(severity, title, text, flash, more, id)`` or ``()`` (#130)."""
@@ -811,13 +814,36 @@ class ClockScene:
             for nm in ("bt", "bb", "bl", "br"):
                 self._set(nm, col)
         bkey = (self._banner[:5], int(t) % 2 if self._banner[3] else 0) if self._banner else None
-        if self._out is None or self._dirty or bkey != self._out_bkey:
+        if self._out is None or self._dirty or bkey != self._out_bkey or self._help != self._out_help:
             self._out = self._canvas.copy()
             if bkey is not None:
                 self._draw_banner(self._out, bkey[1])
-            self._out_bkey = bkey
+            if self._help:
+                self._draw_help(self._out)
+            self._out_bkey, self._out_help = bkey, self._help
             self._dirty = False
         return self._out
+
+    def _draw_help(self, out: Image.Image) -> None:
+        """The key list as a framed box in the middle of the picture (a picture has no text layer)."""
+        w, h = self.size
+        f = font(max(14, min(22, h // 40)), False)
+        fb = font(f.size, True)
+        rows = self._help or ()
+        kw = max([f.getlength(k) for k, _ in rows] + [0]) + f.size * 2
+        tw = max([f.getlength(x) for _, x in rows] + [0])
+        lh = f.size + 8
+        bw, bh = min(w - 16, round(kw + tw) + 48), min(h - 16, lh * (len(rows) + 2) + 16)
+        x0, y0 = (w - bw) // 2, (h - bh) // 2
+        d = ImageDraw.Draw(out)
+        d.rectangle([x0, y0, x0 + bw - 1, y0 + bh - 1], fill=(0, 0, 0), outline=(120, 140, 120), width=2)
+        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=(255, 176, 0))
+        for i, (k, x) in enumerate(rows):
+            y = y0 + 12 + lh * (i + 2)
+            if y + lh > y0 + bh:
+                break
+            d.text((x0 + 24, y), k, font=fb if not x else f, fill=(255, 176, 0))
+            d.text((x0 + 24 + kw, y), x, font=f, fill=(200, 215, 200))
 
     def _draw_banner(self, out: Image.Image, phase: int) -> None:
         """A bar across the top, as on the radar and camera pages: filled, or (flash phase 1) outlined."""
