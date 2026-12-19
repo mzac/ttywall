@@ -247,7 +247,29 @@ class ScheduleEngine:
                   if start_of_day <= b.ts < start_of_day + 86400]
         return {"display": display, "properties": props,
                 "active": [s.id for s in active_at(scheds, display, tz, now)], "today": events,
+                "timeline": timeline(scheds, display, tz, now),
                 "schedules_on": schedules_enabled_state(cfg, state, display)}
+
+
+def timeline(schedules: list[Schedule], display: str, tz: ZoneInfo, now: float) -> dict[str, Any]:
+    """Today's windows of the schedules that apply to ``display``, clipped to the local day (one lane per schedule;
+    a window that began yesterday or ends tomorrow is cut at midnight and says so). Read only, computed from the
+    schedule definitions: nothing is stored."""
+    today = datetime.fromtimestamp(now, tz).date()
+    day0 = datetime.combine(today, dtime(0, 0), tzinfo=tz).timestamp()
+    day1 = datetime.combine(today + timedelta(days=1), dtime(0, 0), tzinfo=tz).timestamp()
+    lanes = []
+    for s in schedules:
+        if not s.applies_to(display):
+            continue
+        wins = []
+        for st, en in s.windows(tz, today - timedelta(days=1), today):
+            if en <= day0 or st >= day1:
+                continue
+            wins.append({"from": max(st, day0), "to": min(en, day1), "starts": st, "ends": en,
+                         "cut_before": st < day0, "cut_after": en > day1})
+        lanes.append({"schedule": s.id, "title": s.title, "set": dict(s.set), "windows": wins})
+    return {"from": day0, "to": day1, "now": now, "lanes": lanes}
 
 
 def schedules_enabled_state(cfg: Any, state: Mapping[str, Any], display: str) -> bool:

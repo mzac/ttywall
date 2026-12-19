@@ -481,3 +481,16 @@ input.cam-crop { width:4.5rem; min-width:0; }
 .pe-b.cam-b .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
 .pe-b.cam-b .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
 /* #321: a display's keyboard / console-lock state in the Displays table opens its Keyboard settings */
+.tl { margin:.4rem 0 .8rem; }
+.tl-axis { position:relative; height:1.1rem; margin-left:7rem; font-size:.75rem; color:var(--dim); }
+.tl-axis span { position:absolute; transform:translateX(-50%); }
+.tl-axis span:first-child { transform:none; }
+.tl-axis span:last-child { transform:translateX(-100%); }
+.tl-lane { display:flex; align-items:center; gap:.5rem; margin:.15rem 0; }
+.tl-name { flex:0 0 6.5rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem; }
+.tl-track { position:relative; flex:1 1 auto; height:1.6rem; background:var(--panel); border:1px solid var(--line); border-radius:4px; }
+.tl-win { position:absolute; top:2px; bottom:2px; min-width:3px; overflow:hidden; white-space:nowrap; font-size:.72rem; line-height:1.3rem; text-align:center; background:var(--line); color:var(--fg); border-radius:3px; border:1px solid var(--dim); }
+.tl-win.on { border-color:var(--green); background:var(--warn-bg); color:var(--green); }
+.tl-none { position:absolute; left:.4rem; top:0; font-size:.75rem; line-height:1.5rem; }
+.tl-now { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--red); }
+@media (max-width: 600px) { .tl-axis { margin-left:0; } .tl-lane { flex-wrap:wrap; gap:0; } .tl-name { flex-basis:100%; } .tl-track { flex-basis:100%; } .tl-win { font-size:0; } }

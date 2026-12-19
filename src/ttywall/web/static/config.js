@@ -2197,6 +2197,35 @@
     // times are shown in the server's time zone: the one schedules run in (a browser elsewhere would shift them)
     function tzOpt(o) { try { new Date().toLocaleString([], { timeZone: layout.timezone }); o.timeZone = layout.timezone; } catch (e) { /* unknown zone: the browser's */ } return o; }
     function when(ts) { return ts ? new Date(ts * 1000).toLocaleString([], tzOpt({})) : '-'; }
+    // issue #222: today's windows of one display on a 24 hour axis, one lane per schedule (read only)
+    function hhmm(ts) { return new Date(ts * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })); }
+    // positions are set through the CSSOM: the page's CSP forbids style attributes
+    function at(e, left, width) { e.style.left = left + '%'; if (width != null) e.style.width = width + '%'; return e; }
+    function timelineEl(x) {
+      var tl = x.timeline, span = tl.to - tl.from, wrap = el('div', { 'class': 'tl', role: 'group', 'aria-label': 'Schedules today on ' + x.display });
+      var axis = el('div', { 'class': 'tl-axis', 'aria-hidden': 'true' });
+      [0, 6, 12, 18, 24].forEach(function (h) { axis.appendChild(at(el('span', { text: String(h).padStart(2, '0') }), h / 24 * 100)); });
+      wrap.appendChild(axis);
+      if (!tl.lanes.length) { wrap.appendChild(el('p', { 'class': 'dim', text: 'No schedule applies to this display.' })); return wrap; }
+      tl.lanes.forEach(function (ln) {
+        var lane = el('div', { 'class': 'tl-lane' }), track = el('div', { 'class': 'tl-track' });
+        ln.windows.forEach(function (w) {
+          var l = (w.from - tl.from) / span * 100, wd = (w.to - w.from) / span * 100;
+          var txt = hhmm(w.starts) + ' - ' + hhmm(w.ends) + ': ' + setSummary(ln.set);
+          var b = el('span', { 'class': 'tl-win' + (ln.schedule && x.active.indexOf(ln.schedule) >= 0 && w.from <= tl.now && tl.now < w.to ? ' on' : ''), title: txt,
+            text: hhmm(w.starts) + '-' + hhmm(w.ends) });
+          at(b, l, wd);
+          b.setAttribute('data-window', ln.schedule);
+          track.appendChild(b);
+        });
+        if (!ln.windows.length) track.appendChild(el('span', { 'class': 'tl-none dim', text: 'does not act today' }));
+        track.appendChild(at(el('i', { 'class': 'tl-now', title: 'now' }), (tl.now - tl.from) / span * 100));
+        lane.appendChild(el('span', { 'class': 'tl-name', title: ln.title || ln.schedule, text: ln.schedule }));
+        lane.appendChild(track);
+        wrap.appendChild(lane);
+      });
+      return wrap;
+    }
     function renderWhy(d) {
       var box = $('why'); box.textContent = '';
       d.displays.forEach(function (x) {
@@ -2207,6 +2236,7 @@
         var t = el('table', {}, [el('thead', {}, [el('tr', {}, ['Property', 'Now', 'Set by', 'When'].map(function (h) { return el('th', { text: h }); }))]), el('tbody', {}, rows)]);
         var tl = (x.today || []).map(function (e) { return new Date(e.at * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })) + ' ' + e.kind + ' ' + e.schedule + (e.kind === 'start' ? ' (' + setSummary(e.set) + ')' : ' (back to baseline)'); });
         box.appendChild(el('h3', { text: x.display + (x.schedules_on ? '' : ' (schedules switched off)') }));
+        box.appendChild(timelineEl(x));
         box.appendChild(t);
         box.appendChild(el('p', { 'class': 'dim', text: 'Active now: ' + (x.active.join(', ') || 'none') + '. Today: ' + (tl.join('; ') || 'nothing') }));
       });

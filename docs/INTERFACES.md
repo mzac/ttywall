@@ -881,7 +881,7 @@ Design: architecture.md sections 9 (M11) and 17.
   the Schedules page are shown in the server's time zone; the text mirror answers `screen_on` also before the first frame.
 - **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the
   bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes`, `GET /widgets` (read scope),
-  `GET /schedules/status` (the "why" table), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
+  `GET /schedules/status` (the "why" table; per display `timeline`: `from`/`to` of the local day, `now`, and per applicable schedule a lane of today's windows clipped to the day with `starts`/`ends`/`cut_before`/`cut_after`, drawn as a 24 hour bar above the table), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
   user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
   browser to rotate; the header names the page, the status line says `display browser`. The HTML page `/view?dashboard=|page=&size=COLSxROWS` (`web/static/view.js`;
