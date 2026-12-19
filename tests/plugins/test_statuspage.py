@@ -1,0 +1,216 @@
+"""statuspage plugin against the fake Atlassian Statuspage (synthetic data only)."""
+
+from __future__ import annotations
+
+import logging
+
+import aiohttp
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.uptime import FakeStatuspage
+from tests.plugins.harness import Harness, check_golden, render, view_of
+from ttywall.core.state import Snapshot, SourceState
+from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugins.base import validate_options
+from ttywall.plugins.statuspage import StatuspagePlugin, parse_pages
+
+NOW = 1_800_000_000.0
+
+
+async def poll(plugin, fakes, **config):
+    fakes = fakes if isinstance(fakes, list) else [fakes]
+    pages = config.pop("pages", None) or [f"{f.name} | {f.url}" for f in fakes]
+    h = Harness(plugin, {"pages": pages, **config})
+    try:
+        return await plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def by_key(snap):
+    return {i.key: i for i in snap.items}
+
+
+@pytest.fixture
+async def sp():
+    f = FakeStatuspage()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def test_schema_is_valid_and_strict():
+    jsonschema.Draft202012Validator.check_schema(StatuspagePlugin.config_schema)
+    validate_options(StatuspagePlugin, {"id": "a", "type": "statuspage", "pages": ["https://status.example.com"]})
+    for bad in ({"id": "a", "type": "statuspage"}, {"id": "a", "type": "statuspage", "pages": []},
+                {"id": "a", "type": "statuspage", "pages": ["x"], "severity": {"major": "boom"}},
+                {"id": "a", "type": "statuspage", "pages": ["x"], "bogus": 1}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(StatuspagePlugin, bad)
+    assert StatuspagePlugin.api == 1 and not StatuspagePlugin.secrets
+
+
+def test_parse_pages():
+    got = parse_pages(["Example | https://status.example.com/", "https://status.example.net/foo",
+                       "Raw | https://status.example.org/api/v2/summary.json"])
+    assert got == [("Example", "https://status.example.com/api/v2/summary.json"),
+                   ("status.example.net", "https://status.example.net/foo/api/v2/summary.json"),
+                   ("Raw", "https://status.example.org/api/v2/summary.json")]
+    for bad in ([], ["ftp://x.example.com"], ["Name | nothing"], ["a | https://x.example.com", "a | https://y.example.com"]):
+        with pytest.raises(ValueError):
+            parse_pages(bad)
+
+
+async def test_healthy_page(sp):
+    snap = await poll(StatuspagePlugin(), sp)
+    assert all(i.severity is Severity.OK for i in snap.items) and len(snap.items) == 3
+    assert snap.facts["total"] == 1 and snap.facts["ok"] == 1 and snap.facts["pages"][0]["state"] == "ok"
+    assert snap.facts["pages"][0]["text"] == "All Systems Operational"
+
+
+async def test_states_incident_and_maintenance(sp):
+    sp.components = [sp.comp("c1", "API", "major_outage"), sp.comp("c2", "Dashboard", "degraded_performance"),
+                     sp.comp("c3", "Webhooks", "partial_outage"), sp.comp("c4", "Jobs", "under_maintenance"),
+                     sp.comp("g1", "Group", group=True)]
+    sp.incidents = [{"name": "Elevated API errors", "impact": "major", "created_at": "2026-01-01T09:00:00Z",
+                     "components": [{"id": "c1", "name": "API"}]}]
+    snap = await poll(StatuspagePlugin(), sp)
+    k = by_key(snap)
+    assert set(k) == {f"Example Cloud/{n}" for n in ("API", "Dashboard", "Webhooks", "Jobs")}  # groups skipped
+    assert k["Example Cloud/API"].severity is Severity.CRIT and k["Example Cloud/API"].detail == "Elevated API errors"
+    assert k["Example Cloud/API"].since is not None
+    assert k["Example Cloud/Dashboard"].severity is Severity.WARN and k["Example Cloud/Dashboard"].detail == "degraded"
+    assert k["Example Cloud/Webhooks"].severity is Severity.WARN
+    assert k["Example Cloud/Jobs"].severity is Severity.INFO
+    row = snap.facts["pages"][0]
+    assert row["state"] == "outage" and row["incident"] == "Elevated API errors" and row["problems"] == 4
+    k = by_key(await poll(StatuspagePlugin(), sp, severity={"major": "warn", "partial": "crit"}))
+    assert k["Example Cloud/API"].severity is Severity.WARN and k["Example Cloud/Webhooks"].severity is Severity.CRIT
+
+
+async def test_component_filter_and_componentless_items(sp):
+    sp.components[0] = sp.comp("c1", "API", "major_outage")
+    k = by_key(await poll(StatuspagePlugin(), sp, components=["Dash*"]))
+    assert set(k) == {"Example Cloud/Dashboard"} and k["Example Cloud/Dashboard"].severity is Severity.OK
+    sp.incidents = [{"name": "DNS trouble", "impact": "minor", "components": []}]
+    sp.maintenances = [{"name": "Database upgrade", "status": "in_progress", "components": [],
+                        "scheduled_for": "2026-01-01T08:00:00Z"},
+                       {"name": "Later", "status": "scheduled", "components": []}]
+    k = by_key(await poll(StatuspagePlugin(), sp))
+    assert k["Example Cloud/incident"].severity is Severity.WARN
+    assert k["Example Cloud/maintenance"].severity is Severity.INFO and "Later" not in str(k)
+
+
+async def test_several_pages_one_unreachable(sp):
+    other = FakeStatuspage("Other Net")
+    await other.start()
+    try:
+        pages = [f"Example Cloud | {sp.url}", f"Other Net | {other.url}"]
+        other.components[1] = other.comp("c2", "Dashboard", "degraded_performance")
+        snap = await poll(StatuspagePlugin(), [sp, other], pages=pages)
+        assert [r["name"] for r in snap.facts["pages"]] == ["Other Net", "Example Cloud"]  # worst first
+        other.status_override = 503
+        snap = await poll(StatuspagePlugin(), [sp, other], pages=pages)
+        k = by_key(snap)
+        assert k["Other Net"].severity is Severity.UNKNOWN and "503" in k["Other Net"].detail
+        assert snap.facts["pages"][0]["state"] == "unreachable" and snap.facts["ok"] == 1
+        sp.status_override = 500
+        with pytest.raises(ConnectionError):
+            await poll(StatuspagePlugin(), [sp, other], pages=pages)
+    finally:
+        await other.stop()
+
+
+async def test_errors_and_read_only(sp):
+    for raw in ("<html>x</html>", '{"a": 1}', "[]", '{"components": [{"name": "x", "status": "weird"}]}',
+                '{"components": [{"name": "x", "status": "operational"}], "incidents": 5}'):
+        sp.raw = raw
+        with pytest.raises((ValueError, TypeError)):
+            await poll(StatuspagePlugin(), sp)
+    sp.raw = None
+    sp.status_override = 404
+    with pytest.raises(ConnectionError, match="404"):
+        await poll(StatuspagePlugin(), sp)
+    sp.status_override = None
+    assert (await poll(StatuspagePlugin(), sp)).facts["total"] == 1
+    assert sp.violations == []
+
+
+async def test_etag_revalidation_and_problem_clears(sp):
+    plugin = StatuspagePlugin()
+    h = Harness(plugin, {"pages": [f"X | {sp.url}"]})
+    try:
+        first = await plugin.poll(h.ctx)
+        second = await plugin.poll(h.ctx)
+        assert sp.not_modified == 1 and len(second.items) == len(first.items) == 3
+        sp.components[0] = sp.comp("c1", "API", "major_outage")
+        sp.etag = '"v2"'
+        assert by_key(await plugin.poll(h.ctx))["X/API"].severity is Severity.CRIT
+        sp.components[0] = sp.comp("c1", "API")
+        sp.etag = '"v3"'
+        assert by_key(await plugin.poll(h.ctx))["X/API"].severity is Severity.OK
+        await sp.stop()
+        with pytest.raises(aiohttp.ClientError):
+            await plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_test_method(sp):
+    h = Harness(StatuspagePlugin(), {"pages": [f"X | {sp.url}"]})
+    try:
+        assert await StatuspagePlugin().test(h.ctx) == "connected; 1 page"
+    finally:
+        await h.sessions.close()
+
+
+async def test_widget_golden_frames(sp):
+    sp.components[0] = sp.comp("c1", "API", "major_outage")
+    sp.incidents = [{"name": "Elevated API errors", "impact": "major", "created_at": "2026-01-01T09:00:00Z",
+                     "components": [{"id": "c1"}]}]
+    other = FakeStatuspage("Other Net")
+    await other.start()
+    try:
+        snap = await poll(StatuspagePlugin(), [sp, other])
+    finally:
+        await other.stop()
+    # since is derived from the fixture's fixed date: pin it relative to NOW
+    for r in snap.facts["pages"]:
+        if r["since"]:
+            r["since"] = NOW - 5400
+    view = view_of(snap, now=NOW)
+    for wn in ("list", "tiles", "problems"):
+        check_golden(f"statuspage_{wn}", StatuspagePlugin.widgets[wn]({}), view)
+
+
+async def test_widgets_survive_tiny_empty_and_stale_views(sp):
+    from ttywall.render.term import LINUX
+
+    snap = await poll(StatuspagePlugin(), sp)
+    for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300),
+                 view_of(snap, state=SourceState.STALE, age=300), view_of(snap)):
+        for w in StatuspagePlugin.widgets.values():
+            for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+                render(w({}), view, *size, LINUX)
+        render(StatuspagePlugin.widgets["list"]({"only_problems": True, "max": 2}), view, 80, 24, LINUX)
+
+
+async def test_private_page_is_auth_failed(sp, caplog):
+    caplog.set_level(logging.DEBUG)
+    sp.status_override = 401
+    with pytest.raises(AuthError):
+        await poll(StatuspagePlugin(), sp)
+    assert "synthetic" not in caplog.text and sp.violations == []
+
+
+async def test_no_leak_of_url_userinfo_or_query_marker(sp, caplog):
+    caplog.set_level(logging.DEBUG)
+    url = sp.url.replace("http://", "http://user:marker-pass-9999@") + "/?token=marker-token-9999"
+    sp.status_override = 503
+    with pytest.raises(ConnectionError) as err:
+        await poll(StatuspagePlugin(), sp, pages=[f"X | {url}"])
+    assert "marker" not in str(err.value) and "marker" not in caplog.text
+    sp.status_override = None
+    snap = await poll(StatuspagePlugin(), sp, pages=[f"X | {url}"])
+    assert "marker" not in repr(snap) and sp.violations == []

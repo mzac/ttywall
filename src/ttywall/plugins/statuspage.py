@@ -1,0 +1,303 @@
+"""statuspage plugin: the status pages of the SaaS you depend on (docs/plugins/statuspage.md).
+
+Reads the public Atlassian Statuspage summary (``GET <page>/api/v2/summary.json``) of every page listed, with ETag
+revalidation, at most once a minute. Read-only, no credentials: these pages are public.
+
+Facts: ``pages`` (one ``{name, state, text, incident, since, problems, components}`` per page, worst first; ``state``
+is ``ok | maintenance | degraded | outage | unreachable``, ``since`` epoch seconds or null), ``total``, ``ok``,
+``problems``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import json
+from typing import Any, Mapping
+from urllib.parse import urlsplit
+
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import SizeHints
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
+                                     Tile, draw_table, draw_tiles, fmt_age, notice, parse_iso, read_capped)
+
+SEV_CHOICES = ["ok", "info", "warn", "crit"]
+SEVERITY_DEFAULTS = {"degraded": "warn", "partial": "warn", "major": "crit", "maintenance": "info"}
+COMPONENT_STATE = {"operational": "ok", "degraded_performance": "degraded", "partial_outage": "partial",
+                   "major_outage": "major", "under_maintenance": "maintenance"}
+COMPONENT_WORD = {"degraded": "degraded", "partial": "partial outage", "major": "major outage",
+                  "maintenance": "maintenance"}
+IMPACT_SEVERITY = {"none": "info", "maintenance": "info", "minor": "warn", "major": "crit", "critical": "crit"}
+# page state from the worst severity among its problems
+ORDER = {"unreachable": 0, "outage": 1, "degraded": 2, "maintenance": 3, "ok": 4}
+FG = {"unreachable": C_GREY, "outage": C_RED, "degraded": C_YELLOW, "maintenance": C_CYAN, "ok": C_GREEN}
+WORD = {"unreachable": "UNREACH", "outage": "OUTAGE", "degraded": "DEGRADED", "maintenance": "MAINT", "ok": "OK"}
+MAX_PAGES = 30
+MAX_COMPONENTS = 200
+MAX_BODY = 4 * 1024 * 1024
+MIN_INTERVAL = 60.0
+
+
+def parse_pages(lines: Any) -> list[tuple[str, str]]:
+    """``["Name | https://status.example.com", "https://status.example.net"]`` -> ``[(name, summary url)]``.
+    Errors name the line number, never the value."""
+    out: list[tuple[str, str]] = []
+    names: set[str] = set()
+    entries = [str(x).strip() for x in (lines or []) if str(x).strip()]
+    if not entries:
+        raise ValueError("option pages needs at least one entry")
+    if len(entries) > MAX_PAGES:
+        raise ValueError(f"at most {MAX_PAGES} pages")
+    for n, text in enumerate(entries, 1):
+        name, bar, url = text.rpartition("|")
+        name, url = name.strip(), url.strip()
+        if not bar:
+            name = ""
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"option pages, entry {n}: expected 'Name | https://status.example.com'")
+        if not name:
+            name = parts.hostname
+        name = name[:60]
+        if name in names:
+            raise ValueError(f"option pages, entry {n}: names must be unique")
+        names.add(name)
+        path = parts.path.rstrip("/")
+        if not path.endswith(".json"):
+            path += "/api/v2/summary.json"
+        out.append((name, parts._replace(path=path, query="", fragment="").geturl()))
+    return out
+
+
+def _since(*texts: Any) -> float | None:
+    for t in texts:
+        dt = parse_iso(t)
+        if dt is not None:
+            return dt.timestamp()
+    return None
+
+
+class StatuspagePlugin(Plugin):
+    api = 1
+    name = "statuspage"
+    title = "Status pages"
+    default_interval = 120.0
+    config_schema = {
+        "type": "object", "additionalProperties": False, "required": ["pages"],
+        "properties": {
+            "pages": {"type": "array", "items": {"type": "string", "maxLength": 300}, "minItems": 1,
+                      "maxItems": MAX_PAGES, "title": "Status pages",
+                      "description": "One per line: 'Name | https://status.example.com' (Atlassian Statuspage); "
+                                     "the name is optional (default: the host)",
+                      "x-ttywall": {"order": 1}},
+            "components": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 50,
+                           "title": "Components",
+                           "description": "Only components with these names (patterns with * allowed, any page); "
+                                          "empty: all",
+                           "x-ttywall": {"order": 2}},
+            "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
+                         "description": "What each component state means here",
+                         "properties": {
+                             "degraded": {"enum": SEV_CHOICES, "default": "warn", "title": "degraded performance"},
+                             "partial": {"enum": SEV_CHOICES, "default": "warn", "title": "partial outage"},
+                             "major": {"enum": SEV_CHOICES, "default": "crit", "title": "major outage"},
+                             "maintenance": {"enum": SEV_CHOICES, "default": "info",
+                                             "title": "maintenance in progress"}},
+                         "x-ttywall": {"order": 3, "advanced": True}},
+        },
+    }
+
+    def __init__(self) -> None:
+        self._cache: dict[str, tuple[str, Mapping[str, Any]]] = {}  # url -> (ETag, parsed answer)
+
+    async def _summary(self, ctx: Context, url: str) -> Mapping[str, Any]:
+        headers = {"Accept": "application/json"}
+        cached = self._cache.get(url)
+        if cached:
+            headers["If-None-Match"] = cached[0]
+        async with ctx.http().get(url, headers=headers) as r:
+            if r.status == 304 and cached:
+                return cached[1]
+            if r.status in (401, 403):
+                raise AuthError(f"the status page asks for a login (HTTP {r.status}); only public pages are supported")
+            if r.status != 200:
+                raise ConnectionError(f"the status page answered HTTP {r.status}")
+            raw = await read_capped(r, MAX_BODY, "the status page answer")
+            etag = r.headers.get("ETag", "")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            raise ValueError("the status page answered non-JSON") from None
+        if not isinstance(body, dict) or not isinstance(body.get("components"), list):
+            raise ValueError("not an Atlassian Statuspage summary")
+        if etag:
+            self._cache[url] = (etag, body)
+        else:
+            self._cache.pop(url, None)
+        return body
+
+    def _page(self, page: str, body: Mapping[str, Any], sev: Mapping[str, str], patterns: list[str]
+              ) -> tuple[list[Item], dict[str, Any]]:
+        incidents = [i for i in body.get("incidents") or [] if isinstance(i, dict)]
+        by_comp: dict[str, Mapping[str, Any]] = {}
+        for inc in incidents:
+            for c in inc.get("components") or []:
+                if isinstance(c, dict) and isinstance(c.get("id"), str):
+                    by_comp.setdefault(c["id"], inc)
+        items: list[Item] = []
+        seen: dict[str, int] = {}
+        problems: list[tuple[Severity, str, float | None]] = []
+
+        def add(key: str, level: Severity, detail: str, state: str, since: float | None) -> None:
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > 1:
+                key = f"{key} #{seen[key]}"
+            items.append(Item(key, key, level, detail[:120], since=since, labels={"kind": "statuspage", "state": state}))
+            if level is not Severity.OK:
+                problems.append((level, detail, since))
+
+        comps = [c for c in body["components"] if isinstance(c, dict) and not c.get("group")]
+        total = 0
+        for c in comps:
+            name = str(c.get("name") or "?")[:60]
+            if patterns and not any(fnmatch.fnmatchcase(name, p) for p in patterns):
+                continue
+            state = COMPONENT_STATE.get(c.get("status"))
+            if state is None:
+                raise ValueError("unexpected component status")
+            total += 1
+            if total > MAX_COMPONENTS:
+                break
+            if state == "ok":
+                add(f"{page}/{name}", Severity.OK, "", state, None)
+                continue
+            inc = by_comp.get(str(c.get("id")))
+            detail = str(inc.get("name") or "") if inc else ""
+            since = _since(inc.get("started_at") if inc else None, inc.get("created_at") if inc else None,
+                           c.get("updated_at"))
+            add(f"{page}/{name}", Severity.parse(sev[state]), detail or COMPONENT_WORD[state], state, since)
+        if not patterns:
+            # incidents that name no component, and maintenance in progress that names none
+            for inc in incidents:
+                if not inc.get("components"):
+                    level = Severity.parse(IMPACT_SEVERITY.get(str(inc.get("impact")), "warn"))
+                    add(f"{page}/incident", level, str(inc.get("name") or "incident"), "incident",
+                        _since(inc.get("started_at"), inc.get("created_at")))
+            for m in body.get("scheduled_maintenances") or []:
+                if isinstance(m, dict) and m.get("status") == "in_progress" and not m.get("components"):
+                    add(f"{page}/maintenance", Severity.parse(sev["maintenance"]),
+                        str(m.get("name") or "maintenance"), "maintenance", _since(m.get("scheduled_for")))
+        worst = max((p[0] for p in problems), default=Severity.OK)
+        state = ("outage" if worst >= Severity.CRIT else "degraded" if worst >= Severity.WARN
+                 else "maintenance" if problems else "ok")
+        top = max(problems, key=lambda p: (p[0], -(p[2] or 0)), default=None)
+        sinces = [p[2] for p in problems if p[2] is not None]
+        row = {"name": page, "state": state, "components": total, "problems": len(problems),
+               "text": str((body.get("status") or {}).get("description") or "")[:60] if isinstance(
+                   body.get("status"), dict) else "",
+               "incident": top[1][:60] if top else "", "since": min(sinces) if sinces else None}
+        return items, row
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
+        patterns = [str(p) for p in ctx.config.get("components") or []]
+        pages = parse_pages(ctx.config.get("pages"))
+        results = await asyncio.gather(*(self._summary(ctx, url) for _n, url in pages), return_exceptions=True)
+        items: list[Item] = []
+        rows: list[dict[str, Any]] = []
+        failed: list[BaseException] = []
+        for (name, _url), res in zip(pages, results):
+            if isinstance(res, asyncio.CancelledError):
+                raise res
+            if isinstance(res, BaseException):
+                if not isinstance(res, Exception):
+                    raise res
+                failed.append(res)
+                msg = str(res) if isinstance(res, (ConnectionError, ValueError)) else type(res).__name__
+                items.append(Item(name, name, Severity.UNKNOWN, f"not readable: {msg}"[:120],
+                                  labels={"kind": "statuspage", "state": "unreachable"}))
+                rows.append({"name": name, "state": "unreachable", "components": 0, "problems": 0, "text": "",
+                             "incident": msg[:60], "since": None})
+                continue
+            try:
+                its, row = self._page(name, res, sev, patterns)
+            except (KeyError, TypeError, AttributeError) as err:
+                raise ValueError(f"unexpected answer from {name} ({type(err).__name__})") from None
+            items += its
+            rows.append(row)
+        if len(failed) == len(pages):
+            raise failed[0]  # nothing readable: the source itself fails (stale, back-off)
+        rows.sort(key=lambda r: (ORDER[r["state"]], r["name"].lower()))
+        facts = {"kind": "statuspage", "total": len(rows), "ok": sum(r["state"] == "ok" for r in rows),
+                 "problems": sum(r["state"] != "ok" for r in rows), "pages": rows}
+        return Snapshot(items=tuple(items), facts=facts)
+
+    async def collect(self, ctx: Context) -> Any:
+        while True:
+            yield await self.poll(ctx)
+            await asyncio.sleep(max(MIN_INTERVAL, ctx.interval))  # polite: never faster than once a minute
+
+    async def test(self, ctx: Context) -> str:
+        pages = parse_pages(ctx.config.get("pages"))
+        results = await asyncio.gather(*(self._summary(ctx, url) for _n, url in pages), return_exceptions=True)
+        for res in results:
+            if isinstance(res, BaseException):
+                raise res
+        return f"connected; {len(pages)} page{'s' if len(pages) != 1 else ''}"
+
+
+class ListWidget:
+    """Table of the pages, worst first: service, status, the incident, since when. Option ``only_problems``."""
+
+    COLUMNS = (Column("STATUS", 6, 10), Column("SERVICE", 8, 9, max_width=30), Column("INCIDENT", 10, 3),
+               Column("SINCE", 4, 5, max_width=6))
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+        self.only_problems = bool(o.get("only_problems"))
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        pages = view.facts.get("pages")
+        if not isinstance(pages, list):
+            notice(canvas, view, "no data")
+            return
+        if self.only_problems:
+            pages = [p for p in pages if p["state"] != "ok"]
+        if not pages:
+            notice(canvas, view, "all operational" if view.facts.get("total") else "no pages")
+            return
+        if self.max:
+            pages = pages[: self.max]
+        rows = []
+        for p in pages:
+            since = fmt_age(view.now - p["since"]) if p.get("since") else ""
+            rows.append((Cell(WORD.get(p["state"], p["state"].upper()), FG.get(p["state"], C_GREY), True),
+                         Cell(p["name"], C_WHITE), Cell(p.get("incident") or p.get("text") or "", C_GREY),
+                         Cell(since, C_DIM)))
+        draw_table(canvas, self.COLUMNS, rows)
+
+
+class TilesWidget:
+    """One block per page: its name, a status word, the incident or the component count."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        pages = view.facts.get("pages")
+        if not isinstance(pages, list):
+            notice(canvas, view, "no data")
+            return
+        tiles = [Tile(p["name"], WORD.get(p["state"], "?"), FG.get(p["state"], C_GREY),
+                      p.get("incident") or (f"{p['components']} components" if p.get("components") else ""))
+                 for p in pages]
+        if not tiles:
+            notice(canvas, view, "no pages")
+            return
+        draw_tiles(canvas, tiles, 20 if canvas.w < 60 else 24)
+
+
+StatuspagePlugin.widgets = {"list": ListWidget, "tiles": TilesWidget, "problems": ProblemsWidget}
+ListWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+TilesWidget.size_hints = SizeHints((28, 6), (60, 9), (120, 20), "both")

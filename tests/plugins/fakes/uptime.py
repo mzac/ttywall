@@ -102,3 +102,45 @@ class FakeHealthchecks(FakeBase):
         tags = request.query.getall("tag", [])
         rows = [c for c in self.checks if all(t in c["tags"].split() for t in tags)]
         return web.json_response({"checks": rows})
+
+
+class FakeStatuspage(FakeBase):
+    """An Atlassian Statuspage ``/api/v2/summary.json`` (synthetic, GET only, ETag revalidation)."""
+
+    def __init__(self, name: str = "Example Cloud") -> None:
+        super().__init__()
+        self.name = name
+        self.components: list[dict[str, Any]] = [
+            self.comp("c1", "API"), self.comp("c2", "Dashboard"), self.comp("c3", "Webhooks")]
+        self.incidents: list[dict[str, Any]] = []
+        self.maintenances: list[dict[str, Any]] = []
+        self.raw: str | None = None
+        self.status_override: int | None = None
+        self.etag = '"v1"'
+        self.not_modified = 0
+
+    @staticmethod
+    def comp(cid: str, name: str, status: str = "operational", **extra: Any) -> dict[str, Any]:
+        return {"id": cid, "name": name, "status": status, "group": False,
+                "updated_at": "2026-01-01T10:00:00.000Z", **extra}
+
+    def body(self) -> dict[str, Any]:
+        worst = any(c["status"] != "operational" for c in self.components)
+        return {"page": {"id": "p1", "name": self.name, "url": "https://status.example.com"},
+                "status": {"indicator": "minor" if worst else "none",
+                           "description": "Partially Degraded Service" if worst else "All Systems Operational"},
+                "components": self.components, "incidents": self.incidents,
+                "scheduled_maintenances": self.maintenances}
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if self.status_override:
+            return web.Response(status=self.status_override)
+        if request.path != "/api/v2/summary.json":
+            return web.Response(status=404)
+        if self.raw is None and request.headers.get("If-None-Match") == self.etag:
+            self.not_modified += 1
+            return web.Response(status=304, headers={"ETag": self.etag})
+        import json
+
+        return web.Response(text=self.raw if self.raw is not None else json.dumps(self.body()),
+                            content_type="application/json", headers={"ETag": self.etag})
