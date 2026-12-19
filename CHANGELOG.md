@@ -14,6 +14,7 @@ Changes not yet released are also in [`changelog.d/`](changelog.d/): one file pe
 - About: where each plugin came from, data directory usage and the last 200 log lines (redacted), `GET /api/v1/system/log` (admin); Status warns while plaintext displays are allowed (part of #71).
 - The Helm chart is published on release tags as `oci://ghcr.io/mzac/charts/ttywall` (`helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z`); the publish workflow fails if `Chart.yaml` version or appVersion differ from the tag.
 - Settings database: `PRAGMA quick_check` at start with an error naming the newest backup in `<data dir>/backups`; a warning at start when the data directory is on NFS/SMB/CIFS.
+- Core `qr` widget: a QR code for a Wi-Fi network (password from `password_file`/`password_env`), link, text or contact; built-in encoder, half blocks (#132).
 - Core `note` widget: static multi-line text in a box (align, colour, big digits for numbers); part of #131 (`template` not built).
 - `docs/security.md`: security notes for operators (master key, first start, displays and TLS, metrics, SSH viewer, app mode, backups).
 - Helm chart: optional Gateway API `HTTPRoute` (`httpRoute.*`, off by default) as an alternative to the Ingress.

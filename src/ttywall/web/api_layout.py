@@ -41,6 +41,13 @@ def object_docs(ctx, kind: str) -> list[dict[str, Any]]:
     return [{"id": o.id, "origin": o.origin, "locked": o.locked, "doc": o.doc} for o in ctx.settings.list_objects(kind)]
 
 
+def _known_pages(ctx) -> dict[str, Any]:
+    """Stored pages and the ones the bootstrap file declares: the places a qr box's password reference may come from."""
+    known = dict(ctx.config_getter().pages)
+    known.update({o.id: o.doc for o in ctx.settings.list_objects("pages")})
+    return known
+
+
 def _put(kind: str):
     label = KINDS[kind]
 
@@ -56,6 +63,11 @@ def _put(kind: str):
         doc = await read_json(request)
         if kind == "pages" and isinstance(doc, dict):
             bad = PL.problems(doc, limit=True)
+            if bad:
+                raise ApiError(422, "invalid", "; ".join(bad)[:400])
+            from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file
+
+            bad = web_ref_errors({oid: doc}, _known_pages(ctx))
             if bad:
                 raise ApiError(422, "invalid", "; ".join(bad)[:400])
         if kind == "themes" and isinstance(doc, dict):
@@ -201,7 +213,9 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                  {"widget": "note", "source": None, "title": "Note (static text)",
                                   **PL.size_chars("note")},
                                  {"widget": "strip", "source": None, "title": "Status strip (one cell per source)",
-                                  **PL.size_chars("strip")}]
+                                  **PL.size_chars("strip")},
+                                 {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
+                                  **PL.size_chars("qr")}]
     reg = ctx.plugin_registry
     for p in ctx.config_getter().plugins:
         cls = None
@@ -296,7 +310,11 @@ def _page_arg(ctx, body: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise ApiError(400, "bad_request", 'send {"page": {...} or "<name>", "cols": 240, "rows": 67, "theme": ...}')
     from ttywall.config import validate_dict
+    from ttywall.render.qrwidget import web_ref_errors
 
+    bad = web_ref_errors({"preview": doc}, _known_pages(ctx))  # a preview reads the file: same rule as saving
+    if bad:
+        raise ApiError(422, "invalid", "; ".join(bad)[:400])
     try:
         validate_dict({"pages": {"preview": doc}})
         grid = doc.get("grid") or {}

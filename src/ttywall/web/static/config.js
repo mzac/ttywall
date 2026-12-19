@@ -1802,6 +1802,7 @@
     $('pe-widget').addEventListener('change', function () {
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
+      if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
       renderBoxes(); schedulePreview();
     });
     $('pe-title').addEventListener('input', function () {
@@ -1827,7 +1828,7 @@
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var widget = $('pe-newwidget').value || 'problems';
       api('POST', 'pages/layout', { op: 'add', page: doc, widget: widget }).then(function (d) {
-        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : '' });
+        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : d.box.widget === 'qr' ? '{"type": "url", "url": "https://example.com/"}' : '' });
         psel = pbox.length - 1; renderBoxes(); schedulePreview();
         say('added ' + boxName(psel) + ' at ' + atText(pbox[psel].at));
         var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();

@@ -1296,3 +1296,16 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 handler's `require`/`public` role) plus `SUMMARIES` and `BODIES` (field names only, no values). Served at
 `GET /api/v1/openapi.json` (read role). `scripts/gen-api-docs.py` renders `docs/api.md` from it; `tests/web/test_openapi.py`
 fails for a route without a summary and for a stale `docs/api.md`.
+
+### 16.z Core `qr` widget (issue #132)
+
+`render/qrencode.py` is a pure-Python QR encoder (byte mode, versions 1-10 = 271 bytes at level L, levels L/M/Q/H, all
+eight masks scored); `render/qrwidget.py` draws the core box `qr` (`render/layout.py` `_draw_qr_box`, `widget == "qr"` in
+`core/pageoptions.py`, `GET /api/v1/widgets` lists it with `source: null`). Half blocks (two modules per row) where
+`glyphs.half_blocks`, else a full block twice per module; light 7, dark 0 (usable as background everywhere); quiet zone 4,
+2 when the box is short, else the box says `qr: needs WxH`. The password is only ever a reference
+(`password_file`/`password_env`, read at draw time with `config.get_secret`); `qrwidget.web_ref_errors` makes page writes,
+imports and previews through the web interface refuse a reference no stored or file-declared page already has (a preview
+would otherwise print any readable file as a code). Tests: `tests/render/test_qrencode.py` and `tests/render/qrdecode.py`
+(a test-only decoder: format info, unmasking, zigzag, Reed-Solomon check, payload), `tests/render/test_qr_widget.py`
+(decodes the drawn grid on every profile), goldens `tests/golden/qr_*.txt`.
