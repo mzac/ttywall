@@ -66,6 +66,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
     "updates": "ttywall.plugins.updates:UpdatesPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
+    "github": "ttywall.plugins.github:GitHubPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
 }
