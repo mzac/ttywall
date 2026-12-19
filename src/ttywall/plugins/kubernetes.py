@@ -1201,6 +1201,27 @@ def _hb(v: float) -> str:
     return f"{v:.0f}B"
 
 
+def _hb_short(v: float) -> str:
+    """Like ``_hb`` with a decimal only below 10 (``42M``, not ``42.9M``): at most five cells, so ``rx/tx`` fits
+    in 11 cells and is never cut."""
+    t = _hb(v)
+    if "." in t and abs(float(t[:-1])) >= 10:
+        t = f"{float(t[:-1]):.0f}{t[-1]}"
+    return t
+
+
+_VERSION_CORE = re.compile(r"v?\d+\.\d+(?:\.\d+)?")
+
+
+def _short_version(v: str) -> str:
+    """A kubelet version longer than ``VERSION_WANT`` without its distribution suffix: ``v1.31.4+k3s1`` and
+    ``v1.30.2-eks-1552ad0`` become ``v1.31.4`` and ``v1.30.2``; other text is left as it is."""
+    if len(v) <= VERSION_WANT:
+        return v
+    m = _VERSION_CORE.match(v)
+    return m.group(0) if m else v
+
+
 def _cores(v: float) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".") if v < 10 else f"{v:.0f}"
 
@@ -1257,8 +1278,8 @@ def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, te
 
 
 BAR_WANT = 14  # bar width node_usage asks for before the text columns (STATUS, ROLES) grow past their minimum
-NET_WANT = 9  # NET RX/TX, VERSION and UPTIME ask for no more than this: longer text is cut so the bars keep the width
-VERSION_WANT = 10
+NET_WANT = 11  # NET RX/TX: the longest ``_hb_short`` pair ("1023M/1023M"); usual values take 8-9 cells
+VERSION_WANT = 8  # VERSION: "v1.31.10"; longer versions lose their suffix (``_short_version``)
 
 
 def _stretch_meters(plan: list[tuple[int, int]], cols: Sequence[Column], width: int,
@@ -1330,7 +1351,7 @@ class NodeUsageWidget:
 
         def net(n: str) -> str:
             rx, tx = g(n, "net_rx"), g(n, "net_tx")
-            return "-" if rx is None or tx is None else f"{_hb(rx)}/{_hb(tx)}"
+            return "-" if rx is None or tx is None else f"{_hb_short(rx)}/{_hb_short(tx)}"
 
         def up(n: str) -> str:
             t = g(n, "started")
@@ -1341,8 +1362,7 @@ class NodeUsageWidget:
             return fmt_age(view.now - t) if t else "-"
 
         def ver(n: str) -> str:
-            v = str(g(n, "version") or "-")
-            return v.split("+", 1)[0] if len(v) > VERSION_WANT else v  # v1.31.4+k3s1 -> v1.31.4 when space is short
+            return _short_version(str(g(n, "version") or "-"))
 
         def role(n: str) -> str:
             return _role_text(view, n, w.role_labels)
