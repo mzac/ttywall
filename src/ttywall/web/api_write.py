@@ -35,7 +35,12 @@ WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt")
 SECTION_SECRETS = {"mqtt": ("password", "username")}  # secret names a section accepts besides its own keys
 MAX_IMPORT_BYTES = 1024 * 1024
 TEST_TIMEOUT = 20.0
-_URL_CREDS = re.compile(r"://[^/@\s]*:[^/@\s]*@")
+_URL_AUTHORITY = re.compile(r"://([^/@\s]*)@")  # user info of a URL; linear: each match ends at the next "/"
+
+
+def _has_url_creds(v: str) -> bool:
+    """True when ``v`` holds ``scheme://user:password@...``."""
+    return any(":" in m.group(1) for m in _URL_AUTHORITY.finditer(v))
 _REF_SUFFIXES = ("_file", "_env")
 
 
@@ -99,7 +104,7 @@ def _clean_config(raw: Any, secret_names: set[str]) -> dict[str, Any]:
 
 
 def _no_url_creds(key: str, v: Any) -> None:
-    if isinstance(v, str) and _URL_CREDS.search(v):
+    if isinstance(v, str) and _has_url_creds(v):
         raise ApiError(422, "invalid", f"option {key!r} contains a password inside a URL: use a secret field instead")
     if isinstance(v, dict):
         for k2, v2 in v.items():

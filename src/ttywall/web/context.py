@@ -84,7 +84,12 @@ def visible(s: str) -> str:
 
 _SECRETISH = re.compile(r"(^|_)(password|passwd|pass|passphrase|token|secret|key|credential|credentials|auth|cookie)s?$",
                         re.I)
-_URL_CREDS = re.compile(r"(://)[^/@\s]*:[^/@\s]*@")
+_URL_AUTHORITY = re.compile(r"://([^/@\s]*)@")  # user info of a URL; linear: each match ends at the next "/"
+
+
+def _mask_url_creds(s: str) -> str:
+    """``scheme://user:password@host`` -> ``scheme://(hidden)@host``; user info without a colon stays."""
+    return _URL_AUTHORITY.sub(lambda m: "://(hidden)@" if ":" in m.group(1) else m.group(0), s)
 
 
 def redact(doc: Any, hidden: frozenset[str] = frozenset()) -> Any:
@@ -105,7 +110,7 @@ def redact(doc: Any, hidden: frozenset[str] = frozenset()) -> Any:
     if isinstance(doc, (list, tuple)):
         return [redact(v, hidden) for v in doc]
     if isinstance(doc, str):
-        return _URL_CREDS.sub(r"\1(hidden)@", doc)
+        return _mask_url_creds(doc)
     return doc
 
 
@@ -116,5 +121,5 @@ def redact_urls(doc: Any) -> Any:
     if isinstance(doc, (list, tuple)):
         return [redact_urls(v) for v in doc]
     if isinstance(doc, str):
-        return _URL_CREDS.sub(r"\1(hidden)@", doc)
+        return _mask_url_creds(doc)
     return doc

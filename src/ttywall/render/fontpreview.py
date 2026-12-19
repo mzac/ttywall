@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import gzip
 import io
+import os
 import struct
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
-from ttywall.core.dashboards import font_cell
+from ttywall.core.dashboards import FONT_NAME, font_cell
 from ttywall.render import themes as T
 
 # standard panel resolutions the grid of a font is shown for
@@ -94,8 +95,14 @@ def read_psf(data: bytes) -> PsfFont:
 
 def bundled(name: str) -> Path | None:
     """The bundled PSF file of console font ``name``, or None (only the console-setup Terminus set is bundled)."""
-    p = CONSOLE_DIR / f"{name}.psf.gz"
-    return p if "/" not in name and "\\" not in name and p.is_file() else None
+    if not isinstance(name, str) or not FONT_NAME.match(name):
+        return None
+    base = os.path.realpath(CONSOLE_DIR)
+    full = os.path.realpath(os.path.join(base, name + ".psf.gz"))
+    if not full.startswith(base + os.sep):  # never outside the bundled font directory
+        return None
+    p = Path(full)
+    return p if p.is_file() else None
 
 
 @lru_cache(maxsize=32)
