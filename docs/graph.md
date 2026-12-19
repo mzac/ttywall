@@ -49,7 +49,7 @@ equal to its default is not written, other keys in the box options are kept.
   `graph_up`, `graph_latency` and `graph_loss` (defaults cyan, amber, green, red; a theme sets one to a palette entry).
 - **Text displays, the web mirror and `/view`**: the same structure in characters: big digits (from 26 rows and 56 columns,
   else one line of numbers), a half-block mirrored graph with a time label (HH:MM, local time) every 3 hours under it (from 8 graph rows), a latency
-  line with a red `!` where packets were lost ("! = loss"). It renders from 40x8 up.
+  line over the whole range (the highest value per column) with a red `!` where packets were lost ("! = loss"). It renders from 40x8 up.
 
 ## Not yet
 

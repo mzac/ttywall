@@ -146,3 +146,15 @@ def test_text_version_has_time_labels_and_loss_ticks():
     assert "!" in strip and "! = loss" in strip
     small = _frame(40, 8)                                   # too small for the axis labels: none
     assert not any(":00" in ln for ln in small)
+
+
+def test_text_strip_covers_the_whole_range():
+    from types import SimpleNamespace
+
+    lat = tuple((i * 300.0, 10.0 + (30.0 if i == 5 else 0.0)) for i in range(288))    # 24 h of 5 min points
+    loss = ((5 * 300.0, 2.0), (280 * 300.0, 1.0), (100 * 300.0, 0.1))                    # 0.1 % is under the tick limit
+    vals, ticks = GraphWidget._strip_columns(SimpleNamespace(latency=lat, loss=loss, step=300.0), 48, 0.5)
+    assert len(vals) == 48 and max(vals) == 40.0 and vals[0] == 40.0                     # the early spike is not cut off
+    assert ticks == [0, 46]
+    vals, ticks = GraphWidget._strip_columns(SimpleNamespace(latency=lat[:10], loss=loss, step=300.0), 48, 0.5)
+    assert len(vals) == 10 and ticks == [5]

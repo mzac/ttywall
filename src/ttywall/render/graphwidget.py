@@ -179,18 +179,40 @@ class GraphWidget:
             if labels:
                 self._cells_time_axis(canvas, d, y + gh - 1, w)
         if strip:
-            lat = [v for _t, v in d.latency]
             lw = max(1, w - 30)
-            W.spark(canvas, 0, h - 1, min(lw, w), lat[-lw:], W.C_LIGHTGREEN)
-            lost = [t for t, v in d.loss if v >= G.LOSS_MIN]
-            if lost:
-                half = d.step / 2
-                for i, (t, _v) in enumerate(d.latency[-lw:][-w:]):
-                    if any(abs(t - lt) <= half for lt in lost):
-                        canvas.text(i, h - 1, "!", W.C_RED, bold=True)
-            txt = f"{min(lat):.0f}-{max(lat):.0f} ms" + (" ! = loss" if lost else "")
+            lat, ticks = self._strip_columns(d, min(lw, w), G.LOSS_MIN)
+            W.spark(canvas, 0, h - 1, len(lat), lat, W.C_LIGHTGREEN)
+            for i in ticks:
+                canvas.text(i, h - 1, "!", W.C_RED, bold=True)
+            raw = [v for _t, v in d.latency]
+            txt = f"{min(raw):.0f}-{max(raw):.0f} ms" + (" ! = loss" if ticks else "")
             if w > lw + 4:
                 canvas.text(lw + 1, h - 1, txt, W.C_DIM, max_w=w - lw - 1)
+
+    @staticmethod
+    def _strip_columns(d: Any, n: int, loss_min: float) -> tuple[list[float], list[int]]:
+        """The latency strip over the whole range in ``n`` columns (the highest value of each column, as the picture
+        has it) and the columns with packet loss (a loss point at or above ``loss_min`` falls in that column)."""
+        pts = list(d.latency)
+        ta, tb = pts[0][0], pts[-1][0]
+        if len(pts) <= n or tb <= ta:
+            pts, half = pts[-n:], d.step / 2               # one point per column
+            lost = [t for t, v in d.loss if v >= loss_min]
+            return [v for _t, v in pts], [i for i, (t, _v) in enumerate(pts) if any(abs(t - lt) <= half for lt in lost)]
+
+        def at(t: float) -> int:
+            return min(n - 1, max(0, int((t - ta) / (tb - ta) * n)))
+        out: list[float | None] = [None] * n
+        for t, v in pts:
+            c = at(t)
+            out[c] = v if out[c] is None else max(out[c], v)
+        prev = pts[0][1]
+        for c in range(n):                                   # a column without a point keeps the one before it
+            prev = out[c] if out[c] is not None else prev
+            out[c] = prev
+        half = d.step / 2
+        ticks = sorted({at(t) for t, v in d.loss if v >= loss_min and ta - half <= t <= tb + half})
+        return [float(v) for v in out if v is not None], ticks
 
     @staticmethod
     def _cells_time_axis(canvas: Canvas, d: Any, y: int, w: int) -> None:
