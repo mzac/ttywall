@@ -38,6 +38,8 @@ def nullable(s: Schema) -> Schema:
 
 
 _Y: Schema = {"type": "object", "additionalProperties": True}
+# #256: a display's quiet hours for the bell ({"from": "HH:MM", "to": "HH:MM", "mode": "off|once"})
+_QUIET: Schema = {"type": "object", "properties": {"from": STR, "to": STR, "mode": STR}}
 SEVERITY = {"type": "string", "enum": ["ok", "info", "warn", "crit", "unknown"]}
 
 COMPONENTS: dict[str, Schema] = {
@@ -75,7 +77,8 @@ COMPONENTS: dict[str, Schema] = {
                    size=nullable(arr(INT)), net=nullable(_Y), clock_skew=nullable(NUM), temp_c=nullable(NUM),
                    throttled=nullable({}), connected=BOOL, page=nullable(STR), screen_on=BOOL,
                    pages=arr(STR), dashboard=nullable(STR), theme=nullable(STR), font=nullable(STR),
-                   mode=STR, schedules=BOOL, rekey_pending=BOOL, rotate=NUM, messages=STR, bell=STR, lock_vt=BOOL,
+                   mode=STR, schedules=BOOL, rekey_pending=BOOL, rotate=NUM, messages=STR, bell=STR,
+                   bell_quiet=nullable(_QUIET), lock_vt=BOOL,
                    fps=NUM, bandwidth=NUM, effective=_Y,
                    keyboard=_Y, graphics=_Y, fonts=_Y, console_lock=_Y, health=_Y,
                    client_status=nullable(_Y), too_small_pages=arr(_Y), radar_views=arr(_Y)),
@@ -143,7 +146,8 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "POST /displays/{id}/command": (200, OK),
     "PUT /displays/{id}/assignment": (200, obj("id pages rotate", id=STR, pages=arr(STR), rotate=NUM,
                                                dashboard=STR, font=STR, theme=STR, schedules=BOOL, mode=STR, fps=NUM,
-                                               bandwidth=NUM, keyboard=_Y, messages=STR, bell=STR, lock_vt=BOOL)),
+                                               bandwidth=NUM, keyboard=_Y, messages=STR, bell=STR,
+                                               bell_quiet=nullable(_QUIET), lock_vt=BOOL)),
     "GET /displays/{id}/screen": (200, obj("id connected lines", id=STR, connected=BOOL, cols=nullable(INT),
                                            rows=nullable(INT), lines=arr(arr(arr({}))), page=nullable(STR),
                                            screen_on=nullable(BOOL), graphics=BOOL, camera=nullable({}),
