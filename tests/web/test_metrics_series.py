@@ -80,3 +80,34 @@ async def test_metrics_token_rules(env):
     assert (await env.client.get("/metrics")).status == 401
     ok = await env.client.get("/metrics", headers={"Authorization": "bearer  0123456789abcdef "})
     assert ok.status == 200
+
+
+async def test_metrics_token_from_env_and_general_file(env, monkeypatch, tmp_path):
+    monkeypatch.delenv("TTYWALL_METRICS_TOKEN", raising=False)
+    monkeypatch.delenv("TTYWALL_METRICS_TOKEN_FILE", raising=False)
+    r = await env.client.put("/api/v1/settings/general", headers=env.hdr(),
+                             json={"settings": {}, "secrets": {"metrics_token": "stored-token-0123456789"}})
+    assert r.status == 200
+    # the environment wins over the stored token, and the settings page says where the token comes from
+    monkeypatch.setenv("TTYWALL_METRICS_TOKEN", "env-token-0123456789")
+    assert (await env.client.get("/metrics", headers={"Authorization": "Bearer stored-token-0123456789"})).status == 401
+    assert (await env.client.get("/metrics", headers={"Authorization": "Bearer env-token-0123456789"})).status == 200
+    page = await (await env.client.get("/settings")).text()
+    assert 'data-metrics-from="TTYWALL_METRICS_TOKEN"' in page and "env-token-0123456789" not in page
+    monkeypatch.delenv("TTYWALL_METRICS_TOKEN")
+    # general.metrics_token_file (bootstrap file or CLI; the web interface cannot add it)
+    r = await env.client.put("/api/v1/settings/general", headers=env.hdr(),
+                             json={"settings": {"metrics_token_file": str(tmp_path / "tok")}})
+    assert r.status == 422
+    f = tmp_path / "tok"
+    f.write_text("file-token-0123456789\n")
+    env.settings.set_section("general", {"metrics_token_file": str(f)})
+    assert (await env.client.get("/metrics", headers={"Authorization": "Bearer file-token-0123456789"})).status == 200
+    assert (await env.client.get("/metrics", headers={"Authorization": "Bearer stored-token-0123456789"})).status == 401
+    # saving the general form keeps the reference it cannot show
+    r = await env.client.put("/api/v1/settings/general", headers=env.hdr(), json={"settings": {"instance": "wall"}})
+    assert r.status == 200, await r.text()
+    assert env.settings.get_section("general")[0]["metrics_token_file"] == str(f)
+    f.unlink()  # unreadable: closed, never open
+    assert (await env.client.get("/metrics")).status == 401
+    assert (await env.client.get("/metrics", headers={"Authorization": "Bearer stored-token-0123456789"})).status == 401
