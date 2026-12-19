@@ -218,3 +218,14 @@ def test_forget_metrics_drops_every_series_incl_key_counter(keys, clock):
     reg.remove(v)
     reg.forget_metrics("d1")
     assert 'display="d1"' not in reg.metrics.exposition()
+
+
+def test_forget_metrics_while_attached_leaves_no_series_after_the_session_ends(keys, clock):
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer()
+    reg.add(v)
+    reg.render_pass()
+    reg.forget_metrics("d1")               # deleted while connected: the session closes later
+    reg.remove(v)                          # the session's own detach on its way out
+    reg.render_pass()
+    assert 'display="d1"' not in reg.metrics.exposition()

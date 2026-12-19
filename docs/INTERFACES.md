@@ -293,6 +293,9 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
 - Routes: admin `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST/DELETE /displays/{id}/key`, `POST /displays/{id}/command`,
   `GET /pairing/requests`, `POST /pairing/window`, `POST /pairing/requests/{id}/approve|deny`; device (`@public`) `POST /pair/start`,
   `POST /pair/poll`, `GET /display/ws`; `@public_open` `GET /client/{install.sh,ttywall-tty,SHA256SUMS}`.
+- `DELETE /displays/{id}` closes the session, then drops the display's runtime state and provenance (`Store.forget_display`) and
+  every metric series labelled with it (`ViewerRegistry.forget_metrics`, which detaches a viewer still attached). A display that is
+  only missing from a reloaded config keeps its state.
 - TLS: `ensure_certificate(data_dir, cert_file, key_file)` makes an ECDSA P-256 certificate (10 years) in `<data>/tls/` once;
   `TlsMaterial.pin` is `sha256:<hex of DER>`. The listener is `server.https.listen` (default 8443, `""` disables). Displays over plain HTTP are
   refused unless `general.allow_plaintext_displays` or a trusted proxy says `X-Forwarded-Proto: https`.
