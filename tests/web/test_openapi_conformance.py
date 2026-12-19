@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from tests.web.conftest import env  # noqa: F401
 from tests.web.test_m11 import PAGE, PAGE2, PAL, wenv  # noqa: F401
 from tests.web.test_users_tokens import KEY
@@ -48,6 +50,7 @@ def check(value: Any, schema: dict, where: str = "$") -> list[str]:
 
 
 SEEN: set[str] = set()
+DONE: set[str] = set()  # the exercising tests that ran to the end
 
 
 async def test_typed_responses_match_the_handlers(env):  # noqa: F811
@@ -105,7 +108,7 @@ async def test_typed_responses_match_the_handlers(env):  # noqa: F811
     await hit("POST", "/auth/login", json={"username": "admin", "password": "a new admin password"})
     await hit("GET", "/openapi.json")
     SEEN.update(seen)
-
+    DONE.add("handlers")
 
 
 class _Hub:
@@ -189,9 +192,13 @@ async def test_layout_and_display_responses_match_the_handlers(wenv):  # noqa: F
     await hit("DELETE", "/tls/next")
     await hit("PUT", "/flashing", json={"on": False})
     SEEN.update(seen)
+    DONE.add("layout")
 
 
 def test_every_typed_route_was_exercised():
-    """Runs after both tests above (file order): a typed route nobody calls would drift unnoticed."""
+    """Runs after both tests above (file order): a typed route nobody calls would drift unnoticed. Run alone or
+    with a subset (-k), the routes were not all called: nothing to judge (a failing test above fails already)."""
+    if DONE != {"handlers", "layout"}:
+        pytest.skip("needs both exercising tests above to have run in this session")
     untested = set(RESPONSES) - SEEN
     assert not untested, sorted(untested)
