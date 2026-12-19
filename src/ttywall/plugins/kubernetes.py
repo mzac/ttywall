@@ -744,6 +744,7 @@ class KubernetesPlugin(Plugin):
         self._first_saved = {}
         self._rhist = self._read_rhist(ctx) if int(ctx.config.get("restart_threshold", 5)) else {}
         self._net = {}
+        self.server_version = ""
         self.metrics = ({"status": {"nodes": "pending", "pods": "pending", "kubelet": "pending"}}
                         if ctx.config.get("metrics", True) else {})
         tasks: list[asyncio.Task] = []
@@ -758,12 +759,25 @@ class KubernetesPlugin(Plugin):
             tasks = [asyncio.create_task(i.run(), name=f"k8s:{i.kind}") for i in inf]
             if ctx.config.get("metrics", True):
                 tasks.append(asyncio.create_task(self._metrics_loop(ctx, ep, inf), name="k8s:metrics"))
+            tasks.append(asyncio.create_task(self._version_loop(ctx, ep), name="k8s:version"))
             await self._loop(ctx, inf, tasks)
         finally:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._cleanup()
+
+    async def _version_loop(self, ctx: Context, ep: Endpoint) -> None:
+        """Read ``/version`` (read-only, open to every client by system:public-info-viewer) now and then; it is
+        optional data: a failure keeps the last value (or none) and is never a source failure."""
+        session = ctx.http(**ep.http_options())
+        while True:
+            st, body = await self._get(ctx, session, ep, "/version")
+            v = str((body or {}).get("gitVersion") or "").strip() if st == "ok" and isinstance(body, dict) else ""
+            if v and v != self.server_version:
+                self.server_version = v
+                self.dirty.set()
+            await asyncio.sleep(60 if not self.server_version else 600)
 
     async def _loop(self, ctx: Context, inf: list[_Informer], tasks: list[asyncio.Task]) -> None:
         tick = max(0.2, min(ctx.interval / 3, 5.0))
@@ -795,6 +809,8 @@ class KubernetesPlugin(Plugin):
             caches = {k: {key: o for i in inf if i.kind == k for key, o in i.cache.items()} for k in KINDS}
             items, facts = evaluate(caches, self._now(), ctx.config, self._first, self.annotation,
                                     self.metrics, self._rhist)
+            if self.server_version:
+                facts["version"] = self.server_version
             self._write_rhist(ctx)
             write_since(ctx, self._first, self._first_saved)
             sig = (tuple((i.key, i.severity, i.detail) for i in items), facts)

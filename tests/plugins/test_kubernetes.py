@@ -1226,3 +1226,13 @@ async def test_restart_window_survives_a_restart(k8s):
         assert h3.item("pod/apps/flappy") is None
     finally:
         await h3.stop()
+
+
+async def test_server_version_fact(k8s):
+    h = mk(k8s, interval=0.6)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("version") == "v1.99.0")
+        assert h.last.facts["nodes/total"] == 3
+    finally:
+        await h.stop()
