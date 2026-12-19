@@ -92,7 +92,7 @@
       i.requires.forEach(function (r) {
         if (r.present) return;
         var bd = el('span', 'sp-badge sp-badge-need', 'needs ' + r.name);
-        bd.title = r.name + ' was not found on the server; you can still add the source';
+        bd.title = r.name + ' was not found on the server\'s PATH; you can still add the source';
         badges.appendChild(bd);
       });
       if (i.external) badges.appendChild(el('span', 'sp-badge', 'external plugin'));
