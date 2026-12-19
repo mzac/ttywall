@@ -353,7 +353,6 @@ def test_same_name_twice_gets_the_source_added():
         def display_state(self, d): return {}
     conf = NS(page_names_for=lambda d, dashboard=None: [], pages={})
     assert [c.name for c in camctl.choices(conf, Store(), "d")] == ["Door (a)", "Door (b)"]
-
     assert camctl.resolve(conf, Store(), "d", "b/1").source == "b"
     with pytest.raises(camctl.CameraRefused) as e:
         camctl.resolve(conf, Store(), "d", "1")
@@ -371,7 +370,7 @@ def test_camera_named_none_does_not_clash_with_the_clear_option():
     opts = camctl.options(conf, Store(), "d")
     assert opts[0] == "none" and "None (cams)" in opts and "none" not in opts[1:] and "None" not in opts
     assert camctl.resolve(conf, Store(), "d", "None (cams)").camera == "1"
-
+    assert camctl.resolve(conf, Store(), "d", "cams/1").camera == "1"
 
 
 def test_command_shows_a_camera_full_screen_on_any_page_and_expires(rig):
