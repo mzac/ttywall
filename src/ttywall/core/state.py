@@ -912,7 +912,9 @@ class Store:
                 }
             self.messages.load(data.get("messages"))
             if isinstance(data.get("display_missing"), dict):
-                self.display_missing = {str(k): float(v) for k, v in data["display_missing"].items()}
+                for k, v in data["display_missing"].items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace
+                        self.display_missing[str(k)] = float(v)
             if isinstance(data.get("timers"), dict):
                 self.timers_state = data["timers"]
             if isinstance(data.get("plugins"), dict):
@@ -928,6 +930,7 @@ class Store:
             self._acks.clear()
             self._muted_until = self._muted_at = None
             self._display.clear()
+            self.display_missing.clear()
             self._prov.clear()
 
 

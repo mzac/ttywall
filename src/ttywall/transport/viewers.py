@@ -205,11 +205,13 @@ class ViewerRegistry:
         """Drop the metric series of displays that are neither configured nor attached (removed from the bootstrap
         file or by ``ttywall config delete``, or an SSH viewer key gone), and the runtime state of configured-away
         displays that stayed missing for ``PRUNE_GRACE`` seconds (a display only briefly missing keeps its state)."""
-        known = set(self.config.displays) | set(getattr(self.config, "disabled_displays", ()))
+        known = set(self.config.displays)
         seen = {k[self._m_conn.labelnames.index("display")] for k in list(self._m_conn._children)}
         for d in seen:
             if d not in known and d not in self._viewers:
                 self.forget_metrics(d)
+        # a display settings object that is switched off keeps its runtime state (its metric series still go)
+        known |= set(getattr(self.config, "disabled_displays", ()))
         now = self.clock()
         gone = {d for d in self.store.display_ids() if d not in known and d not in self._viewers}
         for d in list(self._missing_since):
