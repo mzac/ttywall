@@ -636,8 +636,24 @@ async def test_strip_fact_from_strip_entities(ha):
     h.start()
     try:
         await h.until(lambda: h.snaps and "strip" in h.last.facts)
-        text = h.last.facts["strip"]
-        assert text and "None" not in text and len(text) <= 40
-        assert "%" in text
+        assert h.last.facts["strip"] == "64% 640 W"
     finally:
         await h.stop()
+
+
+def test_strip_text_formats_runtime_and_skips_missing():
+    from types import SimpleNamespace
+
+    from ttywall.plugins.homeassistant import _State
+
+    p = HomeAssistantPlugin()
+    p._states = {"sensor.ups_charge": _State("100", {"unit_of_measurement": "%"}),
+                 "sensor.ups_runtime": _State("3720", {"unit_of_measurement": "s"}),
+                 "sensor.ups_minutes": _State("25.5", {"unit_of_measurement": "min"}),
+                 "sensor.gone": _State("unavailable", {"unit_of_measurement": "%"})}
+    ctx = SimpleNamespace(config={"strip_entities": ["sensor.ups_charge", "sensor.ups_runtime", "sensor.nothing"]})
+    assert p._strip_text(ctx) == "100% 1h"
+    ctx.config["strip_entities"] = ["sensor.ups_minutes", "sensor.gone"]
+    assert p._strip_text(ctx) == "25m --"
+    ctx.config["strip_entities"] = []
+    assert p._strip_text(ctx) == ""

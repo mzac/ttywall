@@ -1616,6 +1616,54 @@
         schedulePreview();
       });
     });
+    // #270: the strip widget's options as a form (hide_ok, compact, sources); other keys and labels are kept
+    function stripSid(s) { return s && typeof s === 'object' ? String(s.source || '') : String(s || ''); }
+    function stripWrite(o) {
+      pbox[psel].opt = Object.keys(o).length ? JSON.stringify(o) : '';
+      var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt;
+      syncStrip(); schedulePreview();
+    }
+    function syncStrip() {
+      var b = psel >= 0 ? pbox[psel] : null, ok = !!b && b.widget === 'strip', o = ok ? optObject(b) : null;
+      $('pe-strip').hidden = !ok; if (!ok) return;
+      var off = o === null || pageLocked, all = !o || !Array.isArray(o.sources);
+      $('pe-strip-hideok').checked = !!(o && o.hide_ok === true); $('pe-strip-compact').checked = !!(o && o.compact === true);
+      $('pe-strip-all').checked = all;
+      ['pe-strip-hideok', 'pe-strip-compact', 'pe-strip-all'].forEach(function (id) { $(id).disabled = off; });
+      var picked = all ? [] : o.sources.map(stripSid), have = (layout.sources || []).slice();
+      picked.forEach(function (sid) { if (sid && have.indexOf(sid) < 0) have.push(sid); });
+      var box = $('pe-strip-srcs'); box.textContent = '';
+      if (!have.length) { var e = document.createElement('span'); e.className = 'dim'; e.textContent = 'no sources yet'; box.appendChild(e); }
+      have.forEach(function (sid) {
+        var l = document.createElement('label'), c = document.createElement('input'), n = picked.indexOf(sid);
+        c.type = 'checkbox'; c.checked = all || n >= 0; c.disabled = off || all; c.dataset.sid = sid;
+        c.setAttribute('aria-label', 'source ' + sid + ' on the strip');
+        l.appendChild(c);
+        l.appendChild(document.createTextNode(' ' + visible(sid) + (!all && n >= 0 ? ' (' + (n + 1) + ')' : '') + ((layout.sources || []).indexOf(sid) < 0 ? ' (missing)' : '')));
+        box.appendChild(l); box.appendChild(document.createTextNode(' '));
+      });
+      $('pe-strip').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
+    }
+    [['pe-strip-hideok', 'hide_ok'], ['pe-strip-compact', 'compact']].forEach(function (f) {
+      $(f[0]).addEventListener('change', function () {
+        if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+        pushUndo(); if ($(f[0]).checked) o[f[1]] = true; else delete o[f[1]]; stripWrite(o);
+      });
+    });
+    $('pe-strip-all').addEventListener('change', function () {
+      if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
+      pushUndo();
+      if ($('pe-strip-all').checked) delete o.sources; else o.sources = (layout.sources || []).slice(0, 40);
+      stripWrite(o);
+    });
+    $('pe-strip-srcs').addEventListener('change', function (ev) {
+      var sid = ev.target && ev.target.dataset ? ev.target.dataset.sid : '';
+      if (!sid || psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null || !Array.isArray(o.sources)) return;
+      pushUndo();
+      if (ev.target.checked) { if (o.sources.length < 40) o.sources.push(sid); }
+      else o.sources = o.sources.filter(function (s) { return stripSid(s) !== sid; });
+      stripWrite(o);
+    });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
     function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
@@ -1860,7 +1908,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncQr(); syncGraph(); syncOverlay();
+      syncCollapse(); syncNote(); syncQr(); syncGraph(); syncStrip(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -1891,7 +1939,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); syncGraph(); } schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncQr(); syncGraph(); syncStrip(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -2057,7 +2105,7 @@
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote(); syncQr(); syncGraph();
+      renderBoxes(); schedulePreview(); syncNote(); syncQr(); syncGraph(); syncStrip();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;
