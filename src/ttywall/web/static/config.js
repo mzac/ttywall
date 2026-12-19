@@ -1328,26 +1328,39 @@
       ask('Delete ' + o.id, o.id + ' is still used by: ' + u.map(function (r) { return r.detail; }).join(', ') + '. Delete it anyway?', 'Delete',
         function () { return api('DELETE', 'pages/' + encodeURIComponent(o.id)).then(reload, err); });
     }
-    function delUnused() {   // #299: the unused pages in view, as one change (the server checks each again)
-      var rows = Array.prototype.filter.call(document.querySelectorAll('#pages tbody tr[data-id]'), function (tr) {
-        return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui';
+    var pagePick = {};   // #336: the unused pages ticked for the bulk delete (by id; survives a re-render)
+    function pickRows(all) {   // the unused ui rows in view; the ticked ones unless all
+      return Array.prototype.filter.call(document.querySelectorAll('#pages tbody tr[data-id]'), function (tr) {
+        return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui' && (all || pagePick[tr.dataset.id]);
       }).map(function (tr) { return tr.dataset.id; });
+    }
+    function delUnused() {   // #299, #336: the ticked unused pages, as one change (the server checks each again)
+      var rows = pickRows(false);
       if (!rows.length) return;
       ask('Delete ' + rows.length + ' unused page' + (rows.length === 1 ? '' : 's'),
         'Delete ' + rows.join(', ') + '? It is one change in Settings > History: reverting it brings them all back.', 'Delete ' + rows.length,
         function () {
           return api('POST', 'pages/delete', { ids: rows }).then(function (r) {
+            pagePick = {};
             var sk = Object.keys(r.skipped || {});
             if (!sk.length) return reload();
             return M.confirm({ title: 'Some pages were kept', message: r.deleted.length + ' deleted. Kept: ' + sk.map(function (k) { return k + ' (' + r.skipped[k] + ')'; }).join('; '), confirmText: 'OK' }).then(reload);
           }, err);
         });
     }
+    function pageNameCell(o) {   // the name, with a tick box on an unused ui page (shown in the "Not used" view only)
+      var name = o.id + lockNote(o);
+      if (o.locked || ro || (o.used_by || []).length) return name;
+      var cb = el('input', { type: 'checkbox', 'class': 'page-pick', 'aria-label': 'pick ' + o.id + ' for deletion', hidden: 'hidden' });
+      cb.checked = !!pagePick[o.id];
+      cb.addEventListener('change', function () { if (cb.checked) pagePick[o.id] = true; else delete pagePick[o.id]; listSorts.pages.apply(); });
+      return el('span', { 'class': 'pick-name' }, [cb, document.createTextNode(name)]);
+    }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
-        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, usedBy(o), o.locked ? 'file' : 'ui',
+        tb.appendChild(mark(tr([pageNameCell(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, usedBy(o), o.locked ? 'file' : 'ui',
           el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delPage(o); }, 'act')]))]),
           o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, used: usedCount(o), origin: o.locked ? 'file' : 'ui',
             usedtext: (o.used_by || []).map(function (r) { return r.detail; }).join(' ') || 'not used' }));
@@ -1361,11 +1374,19 @@
         },
         onApply: function (rows, n, q, view) {
           var cnt = { all: rows.length, unused: rows.filter(function (tr) { return tr.dataset.used === '0'; }).length };
-          var del = $('page-delunused');
+          var del = $('page-delunused'), pk = $('page-pickall');
+          var inView = rows.filter(function (tr) { return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui'; });
+          var shown = !ro && view.show === 'unused' && inView.length > 0;
+          Array.prototype.forEach.call(document.querySelectorAll('#pages input.page-pick'), function (cb) { cb.hidden = !shown; });
+          var n2 = pickRows(false).length;
           if (del) {
-            var n2 = rows.filter(function (tr) { return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui'; }).length;
-            del.hidden = ro || view.show !== 'unused' || !n2;
-            del.textContent = 'Delete these ' + n2 + ' page' + (n2 === 1 ? '' : 's') + '...';
+            del.hidden = !shown;
+            del.disabled = !n2;
+            del.textContent = n2 ? 'Delete ' + n2 + ' picked page' + (n2 === 1 ? '' : 's') + '...' : 'Delete picked pages...';
+          }
+          if (pk) {
+            pk.hidden = !shown;
+            pk.textContent = n2 === inView.length ? 'Pick none' : 'Pick all ' + inView.length;
           }
           Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
             b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
@@ -1375,6 +1396,12 @@
       if (!pageChipsOn) {
         pageChipsOn = true;
         if ($('page-delunused')) $('page-delunused').addEventListener('click', delUnused);
+        if ($('page-pickall')) $('page-pickall').addEventListener('click', function () {
+          var all = pickRows(true), on = pickRows(false).length !== all.length;
+          all.forEach(function (id) { if (on) pagePick[id] = true; else delete pagePick[id]; });
+          Array.prototype.forEach.call(document.querySelectorAll('#pages input.page-pick'), function (cb) { cb.checked = !!pagePick[cb.closest('tr').dataset.id]; });
+          listSorts.pages.apply();
+        });
         Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
           b.addEventListener('click', function () { var h = listSorts.pages; h.view.show = b.dataset.chip; h.apply(); });
         });
