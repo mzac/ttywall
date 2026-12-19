@@ -13,8 +13,10 @@ import random
 import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping
+from typing import Any, AsyncIterator, Callable, Mapping
 from urllib.parse import quote, urlsplit
+
+import aiohttp
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table,
@@ -28,6 +30,8 @@ CACHE_MAX_AGE = 3 * 86400.0  # a failed lookup shows the last good answer (its d
 REGISTRY_PAUSE = 1.0      # seconds between two requests to the same registry server
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
 HOLDS = {"clienthold", "serverhold"}
+JITTER_SHARE, JITTER_MAX = 0.1, 3600.0  # the next poll starts up to 10 % of the interval (at most 1 h) later
+NET_ERRORS = (ConnectionError, ValueError, OSError, asyncio.TimeoutError, aiohttp.ClientError)
 
 
 class DomainLookupError(Exception):
@@ -144,6 +148,16 @@ class DomainsPlugin(Plugin):
     async def _bootstrap(self, ctx: Context) -> dict[str, list[str]]:
         if self._boot and self._now() - self._boot_at < BOOTSTRAP_TTL:
             return self._boot
+        try:
+            table = await self._fetch_bootstrap(ctx)
+        except NET_ERRORS:
+            if self._boot:  # an older copy still names the right servers: keep using it, ask again next poll
+                return self._boot
+            raise
+        self._boot, self._boot_at = table, self._now()
+        return table
+
+    async def _fetch_bootstrap(self, ctx: Context) -> dict[str, list[str]]:
         body = await self._get_json(ctx, str(ctx.config.get("bootstrap_url") or BOOTSTRAP_URL), "the RDAP bootstrap file")
         services = body.get("services") if isinstance(body, dict) else None
         if not isinstance(services, list):
@@ -159,7 +173,6 @@ class DomainsPlugin(Plugin):
                     table[tld.lower()] = urls
         if not table:
             raise ValueError("the RDAP bootstrap file lists no servers")
-        self._boot, self._boot_at = table, self._now()
         return table
 
     def _server(self, table: Mapping[str, list[str]], domain: str) -> str | None:
@@ -201,6 +214,16 @@ class DomainsPlugin(Plugin):
                 names.append(d)
         return names
 
+    async def collect(self, ctx: Context) -> AsyncIterator[Snapshot]:
+        """The default poll loop with jitter, so several ttywall servers do not ask the registries at the same moment."""
+        while True:
+            yield await self.poll(ctx)
+            await asyncio.sleep(self.next_wait(ctx.interval))
+
+    @staticmethod
+    def next_wait(interval: float) -> float:
+        return interval + random.uniform(0, min(interval * JITTER_SHARE, JITTER_MAX))
+
     async def poll(self, ctx: Context) -> Snapshot:
         names = self._names(ctx)
         table = await self._bootstrap(ctx)
@@ -225,7 +248,7 @@ class DomainsPlugin(Plugin):
                 items.append(Item(f"domain/{d}", d, Severity.CRIT, str(e), labels={"kind": "domain"}))
                 rows.append([d, "", None, None, "crit"])
                 continue
-            except (ConnectionError, ValueError, OSError, asyncio.TimeoutError) as e:
+            except NET_ERRORS as e:
                 cached = self._cache.get(d)
                 if cached and now - cached[0] < CACHE_MAX_AGE:
                     rec, note = cached[1], " (lookup failed, earlier answer)"

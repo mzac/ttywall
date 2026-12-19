@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+import aiohttp
 import jsonschema
 import pytest
 
@@ -135,6 +136,43 @@ async def test_one_failing_domain_uses_cache_then_unknown(rdap):
     k = by_key(await poll(p, rdap))
     assert k["domain/example.com"].severity is Severity.UNKNOWN and "429" in k["domain/example.com"].detail
     assert k["domain/example.net"].severity is Severity.OK
+
+
+async def test_dropped_connection_uses_cache(rdap):
+    # aiohttp's own errors (a dropped connection is not an OSError) count as a failed lookup, not a failed poll
+    t = [NOW]
+    p = DomainsPlugin(now=lambda: t[0])
+    p.pause = 0.0
+    await poll(p, rdap)
+    real = p._get_json
+
+    async def flaky(ctx, url, what):
+        if url.endswith("/domain/example.com"):
+            raise aiohttp.ServerDisconnectedError()
+        return await real(ctx, url, what)
+
+    p._get_json = flaky
+    t[0] += 86400
+    k = by_key(await poll(p, rdap))
+    assert k["domain/example.com"].severity is Severity.OK and "earlier answer" in k["domain/example.com"].detail
+
+
+async def test_old_bootstrap_kept_when_refresh_fails(rdap):
+    t = [NOW]
+    p = DomainsPlugin(now=lambda: t[0])
+    p.pause = 0.0
+    await poll(p, rdap)
+    t[0] += 2 * 86400  # the cached copy is due again
+    rdap.boot_raw = "<html>"
+    k = by_key(await poll(p, rdap))
+    assert k["domain/example.com"].severity is Severity.OK
+    assert [path for _, path in rdap.requests].count("/dns.json") == 2  # it did ask again
+
+
+def test_next_poll_has_jitter():
+    waits = [DomainsPlugin.next_wait(86400.0) for _ in range(200)]
+    assert all(86400.0 <= w <= 86400.0 + 3600.0 for w in waits) and len(set(waits)) > 1
+    assert all(60.0 <= DomainsPlugin.next_wait(60.0) <= 66.0 for _ in range(50))
 
 
 async def test_nothing_readable_raises(rdap):

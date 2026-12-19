@@ -13,7 +13,10 @@ None. RDAP is public and needs no account, key or permission; nothing secret is 
 
 1. `GET https://data.iana.org/rdap/dns.json` once a day (cached): which RDAP server serves which top-level domain.
 2. `GET <registry RDAP server>/domain/<name>` for each domain, one request at a time per registry server with a
-   pause between two (registries rate-limit RDAP). The default interval is one day.
+   pause between two (registries rate-limit RDAP). The default interval is one day; each next poll starts up to
+   10 % of the interval (at most an hour) later, at random, so several servers do not ask at the same moment.
+
+If the daily refresh of the bootstrap file fails, the copy already fetched keeps being used.
 
 Top-level domains without an RDAP server in the bootstrap file (some country-code domains) are shown as `unknown`
 with that reason. Registries that do not publish an expiry date (some ccTLDs) are `unknown`: "no expiry date
@@ -49,7 +52,7 @@ is `failed`, not "all fine".
 | Nameservers differ from the previous lookup (option `warn_on_ns_change`), for `ns_change_days` (default 7) | warn |
 | Domain not found at the registry | crit |
 | No RDAP server for the top-level domain, no expiry published, lookup failed for days | unknown |
-| IANA or every registry not reachable, malformed answer | the source is `failed`; the last data stays on screen with its age |
+| IANA not reachable at the first lookup, every registry not reachable, malformed answer | the source is `failed`; the last data stays on screen with its age |
 
 The nameserver comparison starts when ttywall starts: the first lookup is the baseline, nothing is stored on disk.
 A change is a warning for `ns_change_days` and then becomes the new normal.
@@ -63,4 +66,5 @@ A change is a warning for `ns_change_days` and then becomes the new normal.
 
 ## Request rate
 
-One bootstrap file a day and one RDAP request per domain per poll (default once a day). Do not set a short interval.
+One bootstrap file a day and one RDAP request per domain per poll (default once a day, plus jitter). Do not set a
+short interval.
