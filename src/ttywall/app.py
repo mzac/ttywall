@@ -262,7 +262,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     from ttywall.core.rules import RuleSet
     from ttywall.core.scheduler import Scheduler
     from ttywall.plugins.base import load_registry
-    from ttywall.transport.sshd import SshContext, start_ssh_server, viewer_keys, viewer_modes
+    from ttywall.transport.sshd import (
+        SshContext, close_removed_viewers, start_ssh_server, viewer_keys, viewer_modes)
     from ttywall.transport.viewers import ViewerRegistry
 
     store = Store(runtime=settings, policy=config.problems) if settings is not None \
@@ -373,6 +374,16 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
             except Exception:  # noqa: BLE001
                 log.exception("settings watcher failed")
 
+    async def watch_viewer_keys() -> None:
+        """A viewer key deleted by another process (``ttywall config viewer-key delete``) ends its attached SSH
+        session, like the API delete does."""
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL)
+            try:
+                close_removed_viewers(registry, settings.db)
+            except Exception:  # noqa: BLE001
+                log.exception("viewer key watcher failed")
+
     def reload() -> None:
         if not config_path or settings is None:
             return
@@ -462,6 +473,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     ]
     if settings is not None:
         tasks.append(asyncio.create_task(watch_revision(), name="settings-watch"))
+        if ssh_ctx is not None:
+            tasks.append(asyncio.create_task(watch_viewer_keys(), name="viewer-key-watch"))
         if config_path:
             tasks.append(asyncio.create_task(watch_file(config_path, file_changed), name="config-file-watch"))
         if settings.process.data_dir:
