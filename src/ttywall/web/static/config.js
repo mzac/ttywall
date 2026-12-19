@@ -33,11 +33,19 @@
   }
   // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
   // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
+  // where a refusal's text goes: after the input, or after its label when the label goes on past the input (a checkbox's
+  // words, a unit), so the text does not split the label
+  function msgAnchor(f) {
+    var l = f.parentElement;
+    if (!l || l.tagName !== 'LABEL') return f;
+    for (var n = f.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1 || /\S/.test(n.textContent)) return l;
+    return f;
+  }
   function markEl(f, msg) {
     if (!f) return;
     if (msg) {   // the refusal's text next to the input as well (a long dialog scrolls the top line out of sight)
       var m = document.createElement('span'); m.className = 'field-msg'; m.setAttribute('data-field-msg', ''); m.textContent = visible(msg);
-      f._fieldMsg = m; f.insertAdjacentElement('afterend', m);
+      f._fieldMsg = m; msgAnchor(f).insertAdjacentElement('afterend', m);
     }
     for (var d = f.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;   // an option in a folded group
     f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
@@ -817,9 +825,10 @@
     }
     // the server names an override's setting as sources.<id>.flash.<sev> (ids may hold dots): the id of its input in the dialog
     function overrideId(field) {
-      var m = /^(?:sources|displays)\.(.+?)\.(flash\.(\w+)|screen_signal|never_flash)(?:\..*)?$/.exec(String(field || ''));
+      var m = /^(sources|displays)\.(.+?)\.(flash\.(\w+)(\.calm_after)?|screen_signal|never_flash)(?:\..*)?$/.exec(String(field || ''));
       if (!m) return field;
-      var id = m[3] ? 'ovs-' + m[3] : m[2] === 'screen_signal' ? 'ovd-signal' : ($('ovs-never') && $('ovs-never').offsetParent ? 'ovs-never' : 'ovd-never');
+      var src = m[1] === 'sources';
+      var id = m[4] ? 'ovs-' + m[4] + (m[5] ? '-min' : '') : m[3] === 'screen_signal' ? 'ovd-signal' : src ? 'ovs-never' : 'ovd-never';
       return $(id) ? id : field;
     }
     function storeOverride(kind, id, o, msg) {

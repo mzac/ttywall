@@ -36,6 +36,14 @@
   }
   // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
   // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
+  // where a refusal's text goes: after the input, or after its label when the label goes on past the input (a checkbox's
+  // words, a unit), so the text does not split the label
+  function msgAnchor(f) {
+    var l = f.parentElement;
+    if (!l || l.tagName !== 'LABEL') return f;
+    for (var n = f.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1 || /\S/.test(n.textContent)) return l;
+    return f;
+  }
   function markField(e) {
     var n = e && e.field, M0 = window.TTYModal, t = M0 && M0.isOpen() && M0.top(), root = (t && t.body) || document, f = null;
     if (!n || typeof n !== 'string') return;
@@ -43,7 +51,7 @@
     if (!key) return;
     ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('#' + p + key); return f; });
     if (!f) return;
-    if (e.message) { var m = document.createElement('span'); m.className = 'field-msg'; m.setAttribute('data-field-msg', ''); m.textContent = visible(e.message); f._fieldMsg = m; f.insertAdjacentElement('afterend', m); }
+    if (e.message) { var m = document.createElement('span'); m.className = 'field-msg'; m.setAttribute('data-field-msg', ''); m.textContent = visible(e.message); f._fieldMsg = m; msgAnchor(f).insertAdjacentElement('afterend', m); }
     f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
     f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
     try { f.focus(); } catch (x) { /* hidden */ }
