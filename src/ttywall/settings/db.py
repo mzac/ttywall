@@ -119,6 +119,8 @@ def _migration_1() -> Sequence[str]:
 # Numbered steps: index + 1 is the schema version reached. Append only.
 MIGRATIONS: list[Sequence[str] | None] = [None]
 MIGRATIONS[0] = _migration_1()
+# #192: a keyboard mode per SSH viewer key; existing and new keys are view-only ('off') until an admin sets one
+MIGRATIONS.append(("ALTER TABLE viewer_keys ADD COLUMN keyboard TEXT NOT NULL DEFAULT 'off'",))
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

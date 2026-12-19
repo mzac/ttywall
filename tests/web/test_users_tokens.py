@@ -228,6 +228,14 @@ async def test_viewer_keys(env):
     assert (await call(env, "post", "viewer-keys", json={"name": "k1", "public_key": KEY})).status == 409
     d = await (await call(env, "get", "viewer-keys")).json()
     assert d["viewer_keys"][0]["type"] == "ssh-ed25519" and "public_key" not in d["viewer_keys"][0]
+    kid = d["viewer_keys"][0]["id"]
+    assert d["viewer_keys"][0]["keyboard"] == "off"  # view only unless set
+    assert (await call(env, "patch", f"viewer-keys/{kid}", json={"keyboard": "root"})).status == 422
+    assert (await call(env, "patch", f"viewer-keys/{kid}", json={"keyboard": "operate"})).status == 200
+    assert (await call(env, "patch", "viewer-keys/99", json={"keyboard": "off"})).status == 404
+    d = await (await call(env, "get", "viewer-keys")).json()
+    assert d["viewer_keys"][0]["keyboard"] == "operate"
+    assert (await call(env, "post", "viewer-keys", json={"name": "k2", "public_key": KEY, "keyboard": "x"})).status == 422
     assert (await call(env, "delete", f"viewer-keys/{d['viewer_keys'][0]['id']}")).status == 200
     assert (await call(env, "delete", "viewer-keys/99")).status == 404
     acts = [r["action"] for r in env.settings.db.query("SELECT action FROM audit")]

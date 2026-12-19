@@ -127,6 +127,11 @@ def build_parser() -> argparse.ArgumentParser:
     va = vs.add_parser("add", help="public key from a file, or - for stdin")
     va.add_argument("name")
     va.add_argument("file")
+    va.add_argument("--keyboard", choices=("off", "navigate", "operate"), default="off",
+                    help="what the key may do: off = view only (default), navigate = change page, operate = also acknowledge")
+    vm = vs.add_parser("set-keyboard", help="change the keyboard mode of a viewer key")
+    vm.add_argument("name")
+    vm.add_argument("mode", choices=("off", "navigate", "operate"))
     vs.add_parser("list")
     vd = vs.add_parser("delete")
     vd.add_argument("name")
@@ -164,8 +169,13 @@ def _display_cmd(args: argparse.Namespace, st: SettingsStore, out) -> int:
 def _viewer_key_cmd(args: argparse.Namespace, st: SettingsStore, out) -> int:
     db = st.db
     if args.vcmd == "list":
-        for r in db.query("SELECT name, public_key FROM viewer_keys ORDER BY id"):
-            out.write(f"{r['name']}\t{' '.join(r['public_key'].split()[:2])[:60]}...\n")
+        for r in db.query("SELECT name, public_key, keyboard FROM viewer_keys ORDER BY id"):
+            out.write(f"{r['name']}\t{r['keyboard']}\t{' '.join(r['public_key'].split()[:2])[:60]}...\n")
+        return 0
+    if args.vcmd == "set-keyboard":
+        if db.execute("UPDATE viewer_keys SET keyboard=? WHERE name=?", (args.mode, args.name)).rowcount == 0:
+            raise KeyError(args.name)
+        out.write("ok\n")
         return 0
     if args.vcmd == "delete":
         if db.execute("DELETE FROM viewer_keys WHERE name=?", (args.name,)).rowcount == 0:
@@ -185,7 +195,8 @@ def _viewer_key_cmd(args: argparse.Namespace, st: SettingsStore, out) -> int:
     except Exception:  # noqa: BLE001
         raise ConfigError("that is not an SSH public key (one line: 'ssh-ed25519 AAAA... comment')") from None
     try:
-        db.execute("INSERT INTO viewer_keys (name, public_key, created) VALUES (?,?,?)", (args.name, text, time.time()))
+        db.execute("INSERT INTO viewer_keys (name, public_key, created, keyboard) VALUES (?,?,?,?)",
+                   (args.name, text, time.time(), args.keyboard))
     except sqlite3.IntegrityError:
         raise ConfigError(f"a viewer key called {args.name!r} exists") from None
     out.write("ok\n")

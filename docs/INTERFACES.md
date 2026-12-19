@@ -236,14 +236,20 @@ class ViewerRegistry:   # implements control.controller.ViewerControl
 ```python
 async def start_ssh_server(config, registry, store, ctx: SshContext | None = None, host_key_file: str | None = None) -> asyncssh.SSHAcceptor: ...
 def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_keys table
+def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|operate), column viewer_keys.keyboard
 ```
 
 - Started only when `server.ssh.listen` (or `TTYWALL_SSH_LISTEN`) is given; off by default. Public-key auth only; the key
-  must be in `viewer_keys` (`ttywall config viewer-key add|list|delete`). Registry ids are `viewer:<name>`; one session per
+  must be in `viewer_keys` (`ttywall config viewer-key add|list|delete|set-keyboard`). Registry ids are `viewer:<name>`; one session per
   viewer name replaces the older. Host key: `server.ssh.host_key_file`, else `<data>/ssh_host_key` (made once, 0600).
 - Always refused: exec, SFTP/SCP, agent/X11/port forwarding, every subsystem (the old `ttywall` framed subsystem included),
   shell without a pty.
-- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges.
+- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges. The
+  keys act by the key's **keyboard mode** (#192, schema 2: `viewer_keys.keyboard`, default and migration value `off` = view
+  only), asked from `SshContext.modes` at every key press and checked with `core/keyboard.allowed` (digits and `n`:
+  `page_*` needs `navigate`; `a`: `ack_all` needs `operate`). A key with no entry or an unknown value is `off`; `q` always
+  quits. Set with `ttywall config viewer-key add --keyboard M` / `set-keyboard NAME M`, `POST /viewer-keys` `{keyboard}`,
+  `PATCH /viewer-keys/{id}` `{keyboard}` (audit `viewer_key_keyboard`), and the Settings table.
 - Non-blocking sends: a write buffer over 256 kB drops the viewer.
 
 ## 6-gfx-pages. Graphics pages (D26, step 3: `transport/viewers.py`)
