@@ -14,8 +14,10 @@ of them:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import sqlite3
+from collections import OrderedDict
 from typing import Any, Collection, Mapping
 
 import yaml
@@ -902,8 +904,33 @@ async def display_assign(request: web.Request) -> web.Response:
                                  if k in doc}})
 
 
+_RUNS_CACHE: "OrderedDict[bytes, list[list[list[Any]]]]" = OrderedDict()
+_RUNS_CACHE_MAX = 8
+
+
 def grid_runs(grid) -> list[list[list[Any]]]:
-    """The cells of a grid as rows of styled text runs ``[text, fg, bg, bold]`` (what the browser shows in a <pre>)."""
+    """The cells of a grid as rows of styled text runs ``[text, fg, bg, bold]`` (what the browser shows in a <pre>).
+
+    Several open mirrors of one display ask for the same cells every second: the answer is kept per cell content
+    (a digest, so a grid changed in place or rendered again with the same cells is handled alike). The result is
+    shared, callers only serialise it."""
+    h = hashlib.blake2b(digest_size=16)
+    h.update(b"%d,%d;" % (grid.cols, grid.rows))
+    for part in (grid.cp, grid.fg, grid.bg, grid.attrs):
+        h.update(part)
+    key = h.digest()
+    hit = _RUNS_CACHE.get(key)
+    if hit is not None:
+        _RUNS_CACHE.move_to_end(key)
+        return hit
+    rows = _grid_runs(grid)
+    _RUNS_CACHE[key] = rows
+    while len(_RUNS_CACHE) > _RUNS_CACHE_MAX:
+        _RUNS_CACHE.popitem(last=False)
+    return rows
+
+
+def _grid_runs(grid) -> list[list[list[Any]]]:
     rows = []
     cols = grid.cols
     for y in range(grid.rows):
