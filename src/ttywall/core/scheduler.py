@@ -162,6 +162,7 @@ class Scheduler:
         for sid in removed:
             self.store.remove_source(sid)
             self.rules.forget(sid)
+            self._durations.pop(sid, None)
             if self.metrics is not None:
                 for m in (self._m_up, self._m_ok):
                     m.remove(source=sid)

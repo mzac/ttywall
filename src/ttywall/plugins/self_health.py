@@ -118,10 +118,10 @@ COLUMNS = (
     Column("SOURCE", 6, 10, max_width=24),
     Column("STATE", 5, 9),
     Column("LAST OK", 7, 7, "r"),
-    Column("TOOK", 5, 5, "r"),
+    Column("TOOK", 5, 3, "r"),
     Column("EVERY", 5, 2, "r"),
     Column("TYPE", 4, 1, max_width=14),
-    Column("LAST ERROR", 10, 4, max_width=MAX_ERROR),
+    Column("LAST ERROR", 10, 6, max_width=MAX_ERROR),
 )
 
 
@@ -133,7 +133,7 @@ def _took(d: Any) -> str:
 
 class CollectorsWidget:
     """One row per source: state, time since the last success, duration of the last poll, interval, type, last error
-    (redacted). Failed sources come first. Narrow boxes drop the error, then type and interval."""
+    (redacted). Failed sources come first. Narrow boxes drop type, interval and duration first, so a 40-column box still shows the error."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass

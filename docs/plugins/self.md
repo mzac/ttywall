@@ -32,7 +32,7 @@ Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `of
 
 | Widget | Shows |
 |---|---|
-| `collectors` | One row per source, failed first: SOURCE, STATE, LAST OK, TOOK, EVERY, TYPE, LAST ERROR. Renders from 40x8 (narrow boxes drop the error, type and interval first) |
+| `collectors` | One row per source, failed first: SOURCE, STATE, LAST OK, TOOK, EVERY, TYPE, LAST ERROR. Renders from 40x8 (narrow boxes drop TYPE, EVERY and TOOK first, so the last error still shows at 40 columns) |
 | `summary` | A KPI block: sources fresh, failed, stale, viewers, MQTT, uptime, version. From 24x5 |
 | `problems` | The problems of this source |
 
