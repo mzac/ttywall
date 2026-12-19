@@ -68,13 +68,14 @@ def test_bulk_delete_unused(base, size, request):  # noqa: F811
             assert pg.is_visible("#page-delunused")
             assert pg.is_disabled("#page-delunused")   # nothing picked yet
             a, b = "tmp-" + tag + "-a", "tmp-" + tag + "-b"
-            pg.check(f"#pages tr[data-id='{a}'] input.page-pick")   # #336: keep b, delete a and the other tmp pages picked
+            pg.check(f"#pages tr[data-id='{a}'] input.page-pick")   # #336: pick a, try all/none, keep b
             pg.click("#page-pickall")
             assert pg.is_checked(f"#pages tr[data-id='{b}'] input.page-pick")
             pg.click("#page-pickall")
             assert not pg.is_checked(f"#pages tr[data-id='{b}'] input.page-pick")
             pg.check(f"#pages tr[data-id='{a}'] input.page-pick")
             assert "1 picked page" in pg.inner_text("#page-delunused")
+            assert not pg.is_visible("#pages tr[data-id='mid']")   # a used page is out of the "Not used" view, cards too
             shot(pg, f"bulk-delete-{tag}")
             pg.click("#page-delunused")
             pg.wait_for_selector("dialog[open], [role=dialog], [role=alertdialog]")

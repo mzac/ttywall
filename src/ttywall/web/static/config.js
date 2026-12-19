@@ -1354,7 +1354,7 @@
       var cb = el('input', { type: 'checkbox', 'class': 'page-pick', 'aria-label': 'pick ' + o.id + ' for deletion', hidden: 'hidden' });
       cb.checked = !!pagePick[o.id];
       cb.addEventListener('change', function () { if (cb.checked) pagePick[o.id] = true; else delete pagePick[o.id]; listSorts.pages.apply(); });
-      return el('span', { 'class': 'pick-name' }, [cb, document.createTextNode(name)]);
+      return el('span', { 'class': 'page-pickname' }, [cb, document.createTextNode(name)]);
     }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';

@@ -336,7 +336,11 @@ td.acts-cell { white-space:nowrap; }
   table.cards td.who-cell::before, table.cards td.acts-cell::before, table.cards td.empty::before { content:none; }
   table.cards td.health { white-space:normal; }
   table.cards .row-acts { max-width:none; flex-wrap:wrap; }
+  table.cards .page-pickname input { width:1.3rem; height:1.3rem; vertical-align:middle; }
 }
+/* a row the list filter hides stays hidden as a card too (display:grid/block above would show it) */
+table.cards tr[hidden], table.cards tr[data-id][hidden] { display:none; }
+.page-pickname input { margin:0 .45rem 0 0; }
 /* phones: the page list of the dashboard dialog, one row per page without sideways scrolling */
 @media (max-width:640px) {
   #dash-pages, #dash-pages tbody { display:block; overflow:visible; border:0; background:none; }
