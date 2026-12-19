@@ -265,18 +265,25 @@ def test_viewer_modes_from_db_default_view_only(tmp_path):
     assert viewer_modes(db) == {"old": "off"}
 
 
-async def test_key_deleted_elsewhere_ends_the_attached_session(env, monkeypatch):
+async def test_key_deleted_elsewhere_ends_the_attached_session(env):
     # the CLI deletes the row in another process: the server's watcher notices it and closes the pty session
     from ttywall.transport import sshd
 
-    present = {"fp": "d1"}
-    monkeypatch.setattr(sshd, "viewer_keys", lambda db: dict(present))
+    class Db:
+        names = ["d1"]
+        looks = 0
+
+        def query(self, sql):
+            Db.looks += 1
+            return [{"name": n} for n in Db.names]
+
+    assert sshd.close_removed_viewers(env.registry, Db()) == [] and Db.looks == 0  # no pty viewer: no database read
     async with await env.connect() as conn:
         chan, s = await pty(conn)
         await settle(lambda: env.registry.get("viewer:d1") is not None)
-        assert sshd.close_removed_viewers(env.registry, None) == []
+        assert sshd.close_removed_viewers(env.registry, Db()) == []
         assert env.registry.get("viewer:d1") is not None
-        present.clear()
-        assert sshd.close_removed_viewers(env.registry, None) == ["viewer:d1"]
+        Db.names = []
+        assert sshd.close_removed_viewers(env.registry, Db()) == ["viewer:d1"]
         await settle(lambda: env.registry.get("viewer:d1") is None)
         await settle(lambda: chan.is_closing() or conn.is_closed(), 3.0)

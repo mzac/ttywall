@@ -70,10 +70,13 @@ def viewer_modes(db: Any) -> dict[str, str]:
 
 def close_removed_viewers(registry: Any, db: Any) -> list[str]:
     """End the attached SSH sessions whose viewer key is no longer in the database (deleted by another process,
-    e.g. the ``ttywall config`` CLI). Returns the closed viewer ids."""
-    names = set(viewer_keys(db).values())
-    gone = [v.display_id for v in registry.viewers()
-            if v.display_id.startswith(VIEWER_PREFIX) and v.display_id[len(VIEWER_PREFIX):] not in names]
+    e.g. the ``ttywall config`` CLI). Returns the closed viewer ids. Reads only the names (no key parsing, so an
+    unusable key row is not logged on every look) and skips the database while no pty viewer is attached."""
+    attached = [v.display_id for v in registry.viewers() if v.display_id.startswith(VIEWER_PREFIX)]
+    if not attached:
+        return []
+    names = {r["name"] for r in db.query("SELECT name FROM viewer_keys")}
+    gone = [d for d in attached if d[len(VIEWER_PREFIX):] not in names]
     for d in gone:
         registry.close_viewer(d)
     return gone
