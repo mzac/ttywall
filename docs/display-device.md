@@ -342,7 +342,7 @@ Whatever the setting, a keyboard can press keys the kernel or systemd act on. Th
 `--keep-console-keys` skips all of it, `--uninstall` removes every file. SysRq and Ctrl-Alt-Del are closed at once; the power keys after the next reboot (or `systemctl restart systemd-logind`), and after `--uninstall` the running system keeps SysRq off until it reboots. **Console switching** is allowed by
 default: Ctrl-Alt-F2 gives a login prompt and Ctrl-Alt-F1 brings the dashboard back, so a device whose network is down
 can still be recovered at the keyboard (there is no special key combination). To refuse switching on a kiosk, turn on
-"Lock console switching" in Displays > Settings (or the MQTT switch of the same name); it applies at once, without a
+"lock console switching" in Displays > Settings, section "Keyboard on the device" (or the MQTT switch "Lock console switching"); it applies at once, without a
 restart. `lock_vt = yes|no` in `/etc/ttywall/client.conf` is the device owner's choice and wins over the server;
 `--status` and the Displays page show what is in force. The client also restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
 access always gives: the power plug, the SD card, the network cable.
