@@ -180,10 +180,26 @@ async def sessions(request: web.Request) -> web.Response:
          "address": r["address"], "current": r["id_hash"] == me.session_hash} for r in rows]})
 
 
+_USAGE_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
+
+
 def data_usage(path: str | None) -> dict[str, Any] | None:
-    """Bytes under the data directory (files only, by top-level name) and the free space of its volume."""
+    """Bytes under the data directory (files only, by top-level name) and the free space of its volume.
+
+    Cached for 30 s: the walk is blocking and About/system info may be reloaded often."""
     if not path:
         return None
+    import time
+
+    hit = _USAGE_CACHE.get(path)
+    if hit and time.monotonic() - hit[0] < 30:
+        return hit[1]
+    res = _data_usage(path)
+    _USAGE_CACHE[path] = (time.monotonic(), res)
+    return res
+
+
+def _data_usage(path: str) -> dict[str, Any] | None:
     import os
     import shutil
 
