@@ -18,6 +18,8 @@ Open `http://127.0.0.1:8080`, sign in as `admin` with that password, and add sou
 - `TTYWALL_SECRET_KEY` is the master key for stored secrets (AES-256-GCM). Without it a key is generated in the
   volume next to the database, which only protects against a leak of the database file alone.
   `TTYWALL_SECRET_KEY_FILE` (a Docker secret) works too. `ttywall secrets rekey` changes it.
+- `TTYWALL_LOG_FORMAT=json` writes one JSON object per log line (`time`, `level`, `logger`, `message`, `source` = the plugin instance id on lines from a plugin task, `exc` = exception type only, no traceback); credentials in the message are redacted as in the log tail;
+  `TTYWALL_LOG_LEVEL` sets the level.
 - `TTYWALL_ADMIN_PASSWORD[_FILE]` presets the first administrator. Without it the first sign-in is `admin` / `admin`
   and must be changed at once; pairing and the API stay off until then. Only an IP address or `localhost` may sign in
   with the default password (DNS rebinding guard); `TTYWALL_ALLOWED_HOSTS` lists host names to allow.

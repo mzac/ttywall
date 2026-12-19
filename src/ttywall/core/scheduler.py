@@ -262,6 +262,10 @@ class Scheduler:
     # ---- per-instance task ---------------------------------------------------------
 
     async def _run_instance(self, cfg: PluginConfig) -> None:
+        # every log line of this task (and of tasks it starts) carries the instance id in the JSON log format
+        from ttywall.logfmt import current_source
+
+        current_source.set(cfg.id)
         try:
             await self._run_instance_inner(cfg)
         finally:

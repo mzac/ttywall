@@ -37,6 +37,7 @@ only reads. A dedicated user's token is the least-privilege choice.
 | Option | Default | Meaning |
 |---|---|---|
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `log_format` | `text` | `json` for one JSON object per log line |
 | `ha_admins` | none | Home Assistant user names that are ttywall administrators; others are viewers. Empty: every Home Assistant administrator |
 | `homeassistant_via_supervisor` | off | Allows a Home Assistant source to use the Supervisor's proxy instead of a token |
 

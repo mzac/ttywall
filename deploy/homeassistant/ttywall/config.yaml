@@ -25,10 +25,12 @@ ports:
   2222/tcp: null
 options:
   log_level: INFO
+  log_format: text
   ha_admins: []
   homeassistant_via_supervisor: false
 schema:
   log_level: list(DEBUG|INFO|WARNING|ERROR)
+  log_format: list(text|json)
   ha_admins:
     - str
   homeassistant_via_supervisor: bool

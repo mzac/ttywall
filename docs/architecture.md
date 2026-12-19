@@ -528,6 +528,7 @@ value there would lock the administrator out, and most need a restart):
 | `TTYWALL_PLUGIN_DIRS` | unset | Directories of extra plugin files. Code is never loaded from a path set in the web interface. |
 | `TTYWALL_HA_MODE` | `auto` | Home Assistant app mode (5.4): `auto` = on when `SUPERVISOR_TOKEN` is set and `/data/options.json` exists. |
 | `TTYWALL_LOG_LEVEL` | `INFO` | |
+| `TTYWALL_LOG_FORMAT` | `text` | `json`: one JSON object per log line (`time`, `level`, `logger`, `message`, `source` = the plugin instance id on lines from a plugin task, `exc` = exception type only, no traceback). Messages are redacted as in the log tail (About page). |
 
 **Application settings** are everything else: sources, dashboards, pages, themes, schedules, displays, alert
 behaviour, rules, MQTT, login methods, backup. They live in the settings store and are edited in the web

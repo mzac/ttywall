@@ -44,6 +44,11 @@ class HaMode:
         return self.enabled and self.options.get("homeassistant_via_supervisor") is True
 
     @property
+    def log_format(self) -> str | None:
+        v = self.options.get("log_format")
+        return v.lower() if isinstance(v, str) and v.lower() in ("text", "json") else None
+
+    @property
     def log_level(self) -> str | None:
         v = self.options.get("log_level")
         return v.upper() if isinstance(v, str) and v.upper() in ("DEBUG", "INFO", "WARNING", "ERROR") else None

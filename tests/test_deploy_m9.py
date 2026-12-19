@@ -42,9 +42,9 @@ def test_app_options_are_the_ones_the_server_reads():
     from ttywall.hamode import HaMode
 
     cfg = yaml.safe_load((APP / "config.yaml").read_text())
-    assert set(cfg["options"]) == set(cfg["schema"]) == {"log_level", "ha_admins", "homeassistant_via_supervisor"}
+    assert set(cfg["options"]) == set(cfg["schema"]) == {"log_level", "log_format", "ha_admins", "homeassistant_via_supervisor"}
     m = HaMode(True, cfg["options"])
-    assert m.log_level == "INFO" and m.admins == frozenset() and m.supervisor_proxy is False
+    assert m.log_level == "INFO" and m.log_format == "text" and m.admins == frozenset() and m.supervisor_proxy is False
     tr = yaml.safe_load((APP / "translations" / "en.yaml").read_text())
     assert set(tr["configuration"]) == set(cfg["schema"])
     assert set(tr["network"]) == set(cfg["ports"])
