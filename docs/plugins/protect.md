@@ -5,6 +5,9 @@ and snapshots (or, optionally, the RTSPS live stream through ffmpeg) for camera 
 ([camera.md](camera.md#a-camera-page)). Read-only: the plugin has one request function that can only issue `GET`, and
 only for four paths. The same API has `PATCH`, PTZ and a `POST` that creates streams: none of them is reachable.
 
+**Needs `ffmpeg`** (in the container image) only when `stream` is not `off`; snapshots work without it. The source picker
+shows a needs-tool badge when `ffmpeg` is not on the server's PATH.
+
 Checked against Ubiquiti's published OpenAPI document for UniFi Protect 7.2.105 (`developer.ui.com/protect`):
 
 | Use | Request |
