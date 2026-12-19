@@ -66,17 +66,26 @@ def test_bulk_delete_unused(base, size, request):  # noqa: F811
             assert pg.is_hidden("#page-delunused")
             pg.click("#page-chips [data-chip='unused']")
             assert pg.is_visible("#page-delunused")
-            assert "Delete these" in pg.inner_text("#page-delunused")
+            assert pg.is_disabled("#page-delunused")   # nothing picked yet
+            a, b = "tmp-" + tag + "-a", "tmp-" + tag + "-b"
+            pg.check(f"#pages tr[data-id='{a}'] input.page-pick")   # #336: pick a, try all/none, keep b
+            pg.click("#page-pickall")
+            assert pg.is_checked(f"#pages tr[data-id='{b}'] input.page-pick")
+            pg.click("#page-pickall")
+            assert not pg.is_checked(f"#pages tr[data-id='{b}'] input.page-pick")
+            pg.check(f"#pages tr[data-id='{a}'] input.page-pick")
+            assert "1 picked page" in pg.inner_text("#page-delunused")
+            assert not pg.is_visible("#pages tr[data-id='mid']")   # a used page is out of the "Not used" view, cards too
             shot(pg, f"bulk-delete-{tag}")
             pg.click("#page-delunused")
             pg.wait_for_selector("dialog[open], [role=dialog], [role=alertdialog]")
             shot(pg, f"bulk-delete-confirm-{tag}")
             assert "tmp-" in pg.inner_text("[role=dialog], [role=alertdialog]")
             pg.click("[role=dialog] button:has-text('Delete'), [role=alertdialog] button:has-text('Delete')")
-            pg.wait_for_selector("#pages tr[data-id^='tmp-']", state="detached")
+            pg.wait_for_selector(f"#pages tr[data-id='{a}']", state="detached")
             pg.wait_for_selector("#pages tbody tr[data-id]", state="attached")
             ids = pg.eval_on_selector_all("#pages tbody tr[data-id]", "rs => rs.map(r => r.dataset.id)")
-            assert "zeta" not in ids and not [i for i in ids if i.startswith("tmp-")]
+            assert a not in ids and b in ids and "zeta" in ids   # picked gone, unpicked kept
             assert "mid" in ids
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             ctx.close()
