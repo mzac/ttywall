@@ -50,6 +50,7 @@ adsb = "ttywall.plugins.adsb:AdsbPlugin"
 ping = "ttywall.plugins.ping:PingPlugin"
 ntp = "ttywall.plugins.ntp:NtpPlugin"
 statuspage = "ttywall.plugins.statuspage:StatuspagePlugin"
+domains = "ttywall.plugins.domains:DomainsPlugin"
 camera = "ttywall.plugins.camera:CameraPlugin"
 protect = "ttywall.plugins.protect:ProtectPlugin"
 
