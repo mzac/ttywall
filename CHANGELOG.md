@@ -10,6 +10,7 @@ Versions are the image tags (`ghcr.io/mzac/ttywall:X.Y.Z`); the Home Assistant a
 - The Helm chart is published on release tags as `oci://ghcr.io/mzac/charts/ttywall` (`helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z`); the publish workflow fails if `Chart.yaml` version or appVersion differ from the tag.
 - Settings database: `PRAGMA quick_check` at start with an error naming the newest backup in `<data dir>/backups`; a warning at start when the data directory is on NFS/SMB/CIFS.
 - Core `note` widget: static multi-line text in a box (align, colour, big digits for numbers); part of #131 (`template` not built).
+- `docs/security.md`: security notes for operators (master key, first start, displays and TLS, metrics, SSH viewer, app mode, backups).
 - Radar page option `look: atc|tracker|phosphor` (default `atc`) and `colour_by: altitude|none`. `atc`: dark blue scope, aircraft as an
   open square with a centre dot (grey diamond on the ground), data block `340↓45 A320` (level in hundreds, trend, speed in tens, type),
   cyan selection. `tracker`: plane icons with a dark outline coloured by altitude band (eight bands, a colour key at the bottom left, a
