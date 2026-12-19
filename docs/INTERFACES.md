@@ -920,7 +920,7 @@ Design: architecture.md sections 9 (M11) and 17.
   additive, the plugin API stays 1); `pagelayout._SIZES` is the fallback. `GET /widgets` lists `min`, `default` (preferred), `max` and `grow`.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
-- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26), `select` bell (off|once|repeat, #135, `Controller.set_bell`, `core.dashboards.effective_bell`); the page select lists the union of all dashboards' pages.
+- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26), `select` bell (off|once|repeat, #135, `Controller.set_bell`, `core.dashboards.effective_bell`), `switch` "Lock console switching" (#272, `Controller.set_vt_lock`, `core.dashboards.effective_vt_lock`; setting `displays.<id>.lock_vt`, default off; `ViewerRegistry.sync_vt_lock` sends `C {"vt_lock"}`); the page select lists the union of all dashboards' pages.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
@@ -1019,7 +1019,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
 - **MQTT**: binary sensor "Keyboard active" per display (`keyboard_active` in the display state topic).
 - **Client** (`client/ttywall-tty`): `KeyParser` (`feed`, `timeout`; table `KEY_SEQUENCES`), `KeyBucket` (20/s),
   `Tty.in_fd/read_input/flow_on`, `Client.set_keys/on_input/on_key/start_keys/setup_vt_lock`, `Vt.refuse`;
-  settings `keys` / `--no-keys`, `lock_vt`.
+  settings `keys` / `--no-keys`, `lock_vt` (unset: the server's `C {"vt_lock"}` decides, default off; #272: `Client.set_server_vt_lock/apply_vt_lock`).
 - **Installer**: `step_console_keys`, `--keep-console-keys`, `console_keys_status` lines in `--status`.
 - **Not built**: the SSH pty viewer with the same parser and a mode per viewer key (it still has its own small key
   handling, `a` acknowledges all).

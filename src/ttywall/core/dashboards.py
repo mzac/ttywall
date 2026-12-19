@@ -136,6 +136,12 @@ def effective_mode(config: Any, state: Mapping[str, Any], display_id: str) -> st
     return m if m in ("text", "graphics") else "text"
 
 
+def effective_vt_lock(config: Any, state: Mapping[str, Any], display_id: str) -> bool:
+    """#272: refuse console switching on the display: an override (MQTT) > the display's own setting (default off)."""
+    d = config.displays.get(display_id)
+    return bool(state["lock_vt"]) if "lock_vt" in state else bool(d.lock_vt if d else False)
+
+
 def effective_bell(config: Any, state: Mapping[str, Any], display_id: str) -> str:
     """#135: ``off`` (the default), ``once`` or ``repeat``: an override (MQTT) > the display's own setting."""
     d = config.displays.get(display_id)

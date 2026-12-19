@@ -165,7 +165,7 @@ The console is only in graphics while a graphics page is shown. On a page change
 page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
 returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted
 (even `kill -9`: a small guard process puts the console back in text mode and says the client stopped). With the keyboard lock on
-(`lock_vt`, the default, see Keyboard) switching consoles is refused; with `lock_vt = no`, switching (`chvt`,
+(display setting "Lock console switching" or `lock_vt = yes`, see Console keys) switching consoles is refused; otherwise (the default) switching (`chvt`,
 Ctrl+Alt+Fn) works while a picture shows and the picture comes back when you return.
 
 **Camera pictures (#150).** A page with `graphics: {scene: cameras}` shows pictures of cameras (Home Assistant
@@ -339,14 +339,20 @@ Whatever the setting, a keyboard can press keys the kernel or systemd act on. Th
 `--status` reports each): `kernel.sysrq = 0` (`/etc/sysctl.d/ttywall-keys.conf`), `ctrl-alt-del.target` masked and
 `CtrlAltDelBurstAction=none` (`/etc/systemd/system.conf.d/ttywall-keys.conf`), `HandlePowerKey`, `HandleSuspendKey`,
 `HandleHibernateKey` and `HandleRebootKey` set to `ignore` (`/etc/systemd/logind.conf.d/ttywall-keys.conf`);
-`--keep-console-keys` skips all of it, `--uninstall` removes every file. SysRq and Ctrl-Alt-Del are closed at once; the power keys after the next reboot (or `systemctl restart systemd-logind`), and after `--uninstall` the running system keeps SysRq off until it reboots. The client itself refuses VT switching
-(`lock_vt = yes`) and restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
+`--keep-console-keys` skips all of it, `--uninstall` removes every file. SysRq and Ctrl-Alt-Del are closed at once; the power keys after the next reboot (or `systemctl restart systemd-logind`), and after `--uninstall` the running system keeps SysRq off until it reboots. **Console switching** is allowed by
+default: Ctrl-Alt-F2 gives a login prompt and Ctrl-Alt-F1 brings the dashboard back, so a device whose network is down
+can still be recovered at the keyboard (there is no special key combination). To refuse switching on a kiosk, turn on
+"Lock console switching" in Displays > Settings (or the MQTT switch of the same name); it applies at once, without a
+restart. `lock_vt = yes|no` in `/etc/ttywall/client.conf` is the device owner's choice and wins over the server;
+`--status` and the Displays page show what is in force. The client also restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
 access always gives: the power plug, the SD card, the network cable.
 
 **Checklist on the device** (these cannot be tested without hardware; tick them on the reference Pi with a real USB
 keyboard in each mode):
 
-- [ ] Alt-F2, Alt-F3, Alt-Left/Right and Ctrl-Alt-F2: the dashboard stays and keeps updating (also in graphics mode);
+- [ ] Default (lock off): Ctrl-Alt-F2 shows a login prompt, Ctrl-Alt-F1 brings the dashboard back (also from graphics
+      mode); turning "Lock console switching" on in the web interface or MQTT takes effect without a restart.
+- [ ] With the lock on: Alt-F2, Alt-F3, Alt-Left/Right and Ctrl-Alt-F2: the dashboard stays and keeps updating (also in graphics mode);
       no login prompt appears on any VT; `sudo chvt 2` from ssh is refused.
 - [ ] Ctrl-Alt-Del once and seven times within two seconds: nothing happens.
 - [ ] Alt-SysRq-B (and -S, -O): nothing happens; `cat /proc/sys/kernel/sysrq` says 0.

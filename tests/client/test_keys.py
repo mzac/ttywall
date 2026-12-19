@@ -390,6 +390,7 @@ async def test_client_vt_lock_uses_the_graphics_vt_when_there_is_one(tt, tmp_pat
             refuse = False
 
     c.gfx = G()
+    c.s.lock_vt = True
     c.setup_vt_lock()
     assert G.vt.refuse is True and c.vt_lock is G.vt
     c.vt_lock = None
@@ -404,7 +405,7 @@ async def test_client_takes_its_own_vt_in_process_mode(tt, tmp_path, monkeypatch
     io = FakeVtIoctl()
     real = tt.Vt
     monkeypatch.setattr(tt, "Vt", lambda fd, name: real(fd, name, ioctl=io))
-    c, _ = mk_client(tt, tmp_path)
+    c, _ = mk_client(tt, tmp_path, lock_vt=True)
     c.setup_vt_lock()
     try:
         assert c.vt_lock is not None and c.vt_lock.refuse
@@ -420,7 +421,7 @@ async def test_the_lock_survives_graphics_closing_mid_run(tt, tmp_path, monkeypa
     io = FakeVtIoctl()
     real = tt.Vt
     monkeypatch.setattr(tt, "Vt", lambda fd, name: real(fd, name, ioctl=io))
-    c, _ = mk_client(tt, tmp_path)
+    c, _ = mk_client(tt, tmp_path, lock_vt=True)
     shared = real(c.tty.fd, "tty1", ioctl=FakeVtIoctl())
     closed = []
 
@@ -450,7 +451,7 @@ def test_settings_keys_and_lock_vt(tt, tmp_path):
     s, a = tt.load_settings(["--config", str(conf)])
     assert s.keys is False and s.lock_vt is False
     s, a = tt.load_settings(["--config", str(tmp_path / "none"), "--server", "https://192.0.2.10:8443", "--no-keys"])
-    assert s.keys is False and s.lock_vt is True
+    assert s.keys is False and s.lock_vt is None  # not set: the server decides (#272)
     s, a = tt.load_settings(["--config", str(tmp_path / "none"), "--server", "https://192.0.2.10:8443"])
     assert s.keys is True
 
@@ -754,3 +755,45 @@ async def test_view_terminal_is_restored_on_a_signal(srv, tmp_path, tt, sig):
             proc.kill()
         os.close(master)
         os.close(slave)
+
+
+async def test_server_vt_lock_applies_live_and_conf_wins(tt, tmp_path, monkeypatch):
+    """#272: C {"vt_lock"} takes and gives back the VT live; lock_vt in client.conf wins; old clients ignore it."""
+    io = FakeVtIoctl()
+    real = tt.Vt
+    monkeypatch.setattr(tt, "Vt", lambda fd, name: real(fd, name, ioctl=io))
+    c, _ = mk_client(tt, tmp_path)
+    assert "vtlock" in json.loads(c.hello()[1:])["caps"]
+    c.setup_vt_lock()
+    assert c.vt_lock is None  # default: switching allowed
+    await c.handle_control(b'{"vt_lock": true}')
+    try:
+        assert c.vt_lock is not None and c.vt_lock.refuse and c.status()["vt_lock"] is True
+        await c.handle_control(b'{"vt_lock": false}')
+        assert c.vt_lock is None and tt.VT_MODE.unpack(io.calls[-1][1])[0] == tt.VT_AUTO
+        assert c.status()["vt_lock"] is False and "vt_lock_local" not in c.status()
+    finally:
+        c.close_vt_lock()
+    c2, _ = mk_client(tt, tmp_path, lock_vt=False)
+    await c2.handle_control(b'{"vt_lock": true}')
+    assert c2.vt_lock is None and c2.status()["vt_lock_local"] is True
+    await c.handle_control(b'{"vt_lock": "yes"}')  # junk is ignored
+    assert c.vt_lock is None or c.close_vt_lock() is None
+
+
+async def test_unlocking_keeps_the_graphics_vt_process_mode(tt, tmp_path):
+    c, _ = mk_client(tt, tmp_path)
+
+    class G:
+        class vt:
+            watching = True
+            refuse = False
+
+        def close(self):
+            pass
+
+    c.gfx = G()
+    await c.handle_control(b'{"vt_lock": true}')
+    assert G.vt.refuse is True and c.vt_lock is G.vt
+    await c.handle_control(b'{"vt_lock": false}')
+    assert G.vt.refuse is False and c.vt_lock is None and G.vt.watching is True

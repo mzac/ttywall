@@ -1,0 +1,48 @@
+"""Console switching lock (#272): the server sends the effective setting at attach and on change."""
+from __future__ import annotations
+
+import dataclasses
+
+from tests.transport.test_viewers import mk, viewer
+from ttywall.core.dashboards import effective_vt_lock
+
+
+def setup(keys, clock, lock=False, caps=("vtlock",)):
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], lock_vt=lock)
+    ctl: list = []
+    v, _ = viewer(ctl=ctl)
+    v.caps = caps
+    reg.add(v)
+    return store, cfg, reg, v, ctl
+
+
+def sent(ctl):
+    return [c["vt_lock"] for c in ctl if "vt_lock" in c]
+
+
+def test_sent_at_attach_and_on_change(keys, clock):
+    store, cfg, reg, v, ctl = setup(keys, clock)
+    assert sent(ctl) == [False]
+    store.set_display_state("d1", lock_vt=True)
+    reg.refresh("d1")
+    reg.refresh("d1")  # unchanged: not sent again
+    assert sent(ctl) == [False, True]
+    store.clear_display_state("d1", "lock_vt")
+    reg.refresh("d1")
+    assert sent(ctl) == [False, True, False]
+
+
+def test_setting_and_override(keys, clock):
+    store, cfg, reg, v, ctl = setup(keys, clock, lock=True)
+    assert sent(ctl) == [True]
+    assert effective_vt_lock(cfg, {}, "d1") is True
+    assert effective_vt_lock(cfg, {"lock_vt": False}, "d1") is False
+    assert effective_vt_lock(cfg, {}, "nope") is False
+
+
+def test_old_clients_are_not_sent_it(keys, clock):
+    store, cfg, reg, v, ctl = setup(keys, clock, lock=True, caps=())
+    store.set_display_state("d1", lock_vt=False)
+    reg.refresh("d1")
+    assert sent(ctl) == []

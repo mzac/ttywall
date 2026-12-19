@@ -796,11 +796,11 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                            "keyboard", "messages", "bell"}
+                            "keyboard", "messages", "bell", "lock_vt"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "lock_vt" (true|false) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -838,6 +838,14 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["messages"] = body["messages"]
         else:
             raise ApiError(422, "invalid", "messages is banner, widget-only or off")
+    if "lock_vt" in body:
+        ctx.store.clear_display_state(did, "lock_vt")  # the setting just saved is what counts, not an older MQTT switch
+        if body["lock_vt"] in (None, False, "", "false"):
+            doc.pop("lock_vt", None)
+        elif body["lock_vt"] in (True, "true"):
+            doc["lock_vt"] = True
+        else:
+            raise ApiError(422, "invalid", "lock_vt is true or false")
     if "bell" in body:
         if body["bell"] in (None, "", "off"):
             doc.pop("bell", None)
@@ -881,7 +889,7 @@ async def display_assign(request: web.Request) -> web.Response:
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
                               **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                                           "keyboard", "messages", "bell")
+                                           "keyboard", "messages", "bell", "lock_vt")
                                  if k in doc}})
 
 

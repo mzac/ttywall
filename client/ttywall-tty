@@ -486,7 +486,7 @@ class Settings:
     graphics_fps: float = GFX_DEFAULT_FPS  # the ceiling sent in the hello; the server may ask for less
     framebuffer: str = "/dev/fb0"
     keys: bool = True  # read the keyboard and send the keys the server asks for (17.8); --no-keys = passive
-    lock_vt: bool = True  # refuse switching away from the console (Alt-F2, Ctrl-Alt-Fn)
+    lock_vt: bool | None = None  # None: the server decides (display setting, default off); yes/no here wins (#272)
 
 
 def parse_conf(text: str) -> dict[str, str]:
@@ -2282,6 +2282,7 @@ class Client:
         self._keyparser = KeyParser(ctrl_c=not getattr(tty, "owned", True))
         self._esc_timer: asyncio.TimerHandle | None = None
         self.vt_lock: Vt | None = None
+        self.server_vt_lock = False  # the display setting from the server (#272); lock_vt in client.conf wins
 
     # -- trust
     def trust(self) -> Trust:
@@ -2308,7 +2309,7 @@ class Client:
                              "rows": self.rows, "term": term, "caps": [], "hostname": socket.gethostname()}
         h.update(identity(self.s.state_dir))   # sha256 of this file and the installer's build id (#154)
         if self.tty.owned:
-            h["caps"] = ["blank", "font", "rekey", "bell"]
+            h["caps"] = ["blank", "font", "rekey", "bell", "vtlock"]
             if self.keys_capable:
                 h["caps"].append("keys")
             fonts = list_fonts()
@@ -2338,6 +2339,9 @@ class Client:
         if self.font:
             st["font"] = self.font
         if getattr(self.tty, "owned", False):
+            st["vt_lock"] = self.vt_lock is not None  # what is in force (#272); "local": client.conf decides
+            if self.s.lock_vt is not None:
+                st["vt_lock_local"] = True
             st["glyphs"] = "blocks" if self.blocks else "basic"
         if self.gfx is not None:
             st["gfx"] = self.gfx.drawing
@@ -2367,7 +2371,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -2397,6 +2401,8 @@ class Client:
                 await self._send(encode_frame("R"))
         if isinstance(msg.get("keys"), dict):
             self.set_keys(msg["keys"].get("send"))
+        if isinstance(msg.get("vt_lock"), bool):
+            self.set_server_vt_lock(msg["vt_lock"])
         if isinstance(msg.get("rekey"), dict):
             self.rekey(msg["rekey"].get("api_key"))
         if isinstance(msg.get("pin"), str) and self.trust().mode == "pin":
@@ -3052,7 +3058,7 @@ class Client:
         """The console's VT in process-controlled mode, every request to switch away refused (Alt-F2, Ctrl-Alt-Fn,
         chvt): a keyboard must not take the dashboard away. ``lock_vt = no`` leaves switching alone."""
         tty = self.tty
-        if not self.s.lock_vt or not getattr(tty, "owned", False):
+        if not self.vt_locked or not getattr(tty, "owned", False):
             return
         if self.gfx is not None and getattr(self.gfx.vt, "watching", False):
             self.gfx.vt.refuse = True  # the picture's VT_PROCESS mode already exists: refuse in it
@@ -3069,6 +3075,32 @@ class Client:
             return
         vt.refuse = True
         self.vt_lock = vt
+
+    @property
+    def vt_locked(self) -> bool:
+        """The effective lock: ``lock_vt`` in client.conf if set, else what the server last said (off until then)."""
+        return self.server_vt_lock if self.s.lock_vt is None else self.s.lock_vt
+
+    def set_server_vt_lock(self, on: bool) -> None:
+        """``C {"vt_lock": bool}``: apply the display setting live. A ``lock_vt`` in client.conf still wins."""
+        self.server_vt_lock = on
+        if self.s.lock_vt is not None or not getattr(self.tty, "owned", False):
+            return
+        self.apply_vt_lock()
+        self._status_now.set()
+
+    def apply_vt_lock(self) -> None:
+        """Make the VT match ``vt_locked`` now. Unlocking keeps the graphics VT_PROCESS mode (the picture needs it)
+        and only stops refusing."""
+        if self.vt_locked:
+            if self.vt_lock is None:
+                self.setup_vt_lock()
+        elif self.vt_lock is not None:
+            if self.gfx is not None and self.vt_lock is self.gfx.vt:
+                self.vt_lock.refuse = False
+                self.vt_lock = None
+            else:
+                self.close_vt_lock()
 
     def close_vt_lock(self) -> None:
         vt, self.vt_lock = self.vt_lock, None

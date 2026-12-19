@@ -196,6 +196,10 @@ class StoreController:
         """#135: ``off``, ``once`` or ``repeat`` for this display now; None goes back to its setting."""
         self._override(display, "bell", bell, by, at)
 
+    def set_vt_lock(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
+        """#272: refuse console switching on this display now; None goes back to its setting."""
+        self._override(display, "lock_vt", on, by, at)
+
     def set_flash(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
         self._override(display, "flash", on, by, at)
 
