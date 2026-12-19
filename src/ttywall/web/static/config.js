@@ -1646,6 +1646,20 @@
         l.appendChild(document.createTextNode(' ' + visible(sid) + (!all && n >= 0 ? ' (' + (n + 1) + ')' : '') + ((layout.sources || []).indexOf(sid) < 0 ? ' (missing)' : '')));
         box.appendChild(l); box.appendChild(document.createTextNode(' '));
       });
+      var ol = $('pe-strip-order'); ol.textContent = ''; ol.hidden = all || !picked.length;
+      picked.forEach(function (sid, i) {
+        var li = document.createElement('li'), lab = document.createElement('input'), cur = o.sources[i];
+        li.appendChild(document.createTextNode(visible(sid) + ' '));
+        [['up', '\u2191', -1], ['down', '\u2193', 1]].forEach(function (d) {
+          var bt = document.createElement('button'); bt.type = 'button'; bt.className = 'small'; bt.textContent = d[1];
+          bt.dataset.move = d[2]; bt.dataset.i = i; bt.setAttribute('aria-label', 'move ' + sid + ' ' + d[0]);
+          bt.disabled = off || i + d[2] < 0 || i + d[2] >= picked.length; li.appendChild(bt); li.appendChild(document.createTextNode(' '));
+        });
+        lab.type = 'text'; lab.maxLength = 12; lab.size = 10; lab.placeholder = 'label'; lab.disabled = off; lab.dataset.i = i;
+        lab.value = cur && typeof cur === 'object' && cur.label ? String(cur.label) : '';
+        lab.setAttribute('aria-label', 'label of ' + sid + ' on the strip');
+        li.appendChild(lab); ol.appendChild(li);
+      });
       $('pe-strip').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
     }
     [['pe-strip-hideok', 'hide_ok'], ['pe-strip-compact', 'compact']].forEach(function (f) {
@@ -1666,6 +1680,22 @@
       pushUndo();
       if (ev.target.checked) { if (o.sources.length < 40) o.sources.push(sid); }
       else o.sources = o.sources.filter(function (s) { return stripSid(s) !== sid; });
+      stripWrite(o);
+    });
+    $('pe-strip-order').addEventListener('click', function (ev) {
+      var bt = ev.target && ev.target.closest ? ev.target.closest('button[data-move]') : null;
+      if (!bt || psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null || !Array.isArray(o.sources)) return;
+      var i = +bt.dataset.i, j = i + +bt.dataset.move; if (j < 0 || j >= o.sources.length) return;
+      pushUndo(); var t = o.sources[i]; o.sources[i] = o.sources[j]; o.sources[j] = t; stripWrite(o);
+    });
+    $('pe-strip-order').addEventListener('change', function (ev) {
+      var t = ev.target; if (!t || t.tagName !== 'INPUT' || psel < 0 || pageLocked) return;
+      var o = optObject(pbox[psel]); if (o === null || !Array.isArray(o.sources)) return;
+      var i = +t.dataset.i, sid = stripSid(o.sources[i]), lab = t.value.trim(); if (!sid) return;
+      pushUndo(); var cur = o.sources[i], rest = cur && typeof cur === 'object' ? Object.assign({}, cur) : {};
+      delete rest.source; delete rest.label;
+      if (lab) o.sources[i] = Object.assign({ source: sid, label: lab }, rest);
+      else o.sources[i] = Object.keys(rest).length ? Object.assign({ source: sid }, rest) : sid;
       stripWrite(o);
     });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }

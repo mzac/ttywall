@@ -445,7 +445,7 @@ The box has a quiet grey border and the box title. A `template` widget (text wit
 (`render/stripwidget.py` `OPTIONS_SCHEMA`): `sources` (the order; each an id or `{source, label}`; default every source)
 `compact` (two spaces instead of the dot between cells) and `hide_ok` (leave out the sources that are ok; `all ok` when none is left).
 The page editor shows these as a form when a strip box is selected (Hide ok sources, Compact, All sources, and one tick per
-source in the order ticked; labels stay in the box options JSON). The text of a cell is the source's **fact `strip`** when it
+source in the order ticked; up and down buttons and a label field per ticked source). The text of a cell is the source's **fact `strip`** when it
 publishes one (an optional convention of a plugin: a short string of at most 40 characters, no API change), else the
 state and open problems (`ok`, `4c 8w`: crit, warn, `u` unknown; `1c(ack)` for acknowledged ones; `stale`, `failed`,
 `auth failed`). The colour follows the worst severity: green, amber, red (not bold when every open problem is acknowledged); a stale or

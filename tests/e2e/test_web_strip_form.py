@@ -41,6 +41,14 @@ def test_strip_form(base, size, name):  # noqa: F811
             assert opts(pg)["sources"] == []
             pg.check(src)
             assert opts(pg)["sources"] == ["clk"]
+            # order and labels (#377)
+            pg.fill("#pe-strip-order input[aria-label='label of clk on the strip']", "TIME")
+            pg.press("#pe-strip-order input[aria-label='label of clk on the strip']", "Tab")
+            assert opts(pg)["sources"] == [{"source": "clk", "label": "TIME"}]
+            pg.fill("#pe-strip-order input[aria-label='label of clk on the strip']", "")
+            pg.press("#pe-strip-order input[aria-label='label of clk on the strip']", "Tab")
+            assert opts(pg)["sources"] == ["clk"]
+            assert pg.locator("#pe-strip-order button[aria-label='move clk up']").is_disabled()
             shot(pg, "strip-form-" + name)
             pg.uncheck("#pe-strip-compact")
             assert opts(pg) == {"hide_ok": True, "sources": ["clk"]}
@@ -52,6 +60,9 @@ def test_strip_form(base, size, name):  # noqa: F811
             assert pg.locator("#pe-strip-srcs").inner_text().count("missing") == 1
             pg.click("#pe-strip-srcs input[data-sid='gone']")  # a missing source leaves the list once unticked
             assert opts(pg) == {"sources": [{"source": "clk", "label": "TIME"}]}
+            pg.locator(OPT).first.fill(json.dumps({"sources": ["gone", "clk"]}))
+            pg.click("#pe-strip-order button[aria-label='move clk up']")
+            assert opts(pg)["sources"] == ["clk", "gone"]
             assert pg.errors == [], pg.errors
             ctx.close()
         finally:

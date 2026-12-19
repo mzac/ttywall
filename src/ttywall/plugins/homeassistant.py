@@ -299,7 +299,8 @@ class HomeAssistantPlugin(Plugin):
                          "x-ttywall": {"order": 4, "group": "Selection", "choices": "entities"}},
             "strip_entities": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "title": "Strip entities",
                                "description": "Up to 4 sensor entity ids for the core strip widget, such as the "
-                                              "battery level and the runtime of a UPS: shown as '100% 1h'",
+                                              "battery level and the runtime of a UPS: shown as '100% 1h'. "
+                                              "A glob (sensor.ups_*) expands in sorted order; 4 in all",
                                "x-ttywall": {"order": 4.5, "group": "Display", "choices": "entities"}},
             "unavailable_after": {"type": "number", "minimum": 0, "default": 120, "title": "Unavailable after",
                                   "description": "Seconds an alert entity may be unavailable before it is a problem",
@@ -662,7 +663,7 @@ class HomeAssistantPlugin(Plugin):
         if we:
             aux.add(we)
         aux |= {v for v in (self._opt(ctx, "energy", {}) or {}).values() if v}
-        aux |= {e for e in (self._opt(ctx, "strip_entities", []) or []) if isinstance(e, str) and e}
+        aux |= set(self._strip_ids(ctx, known))
         if self._opt(ctx, "updates", True):
             aux |= {e for e in known if _domain(e) == "update"}
         if self._opt(ctx, "presence", False):
@@ -799,10 +800,21 @@ class HomeAssistantPlugin(Plugin):
         n = st.attrs.get("friendly_name") or (self._reg.entities.get(eid) or {}).get("name") or eid
         return str(n)[:60]
 
+    def _strip_ids(self, ctx: Context, known: Any = None) -> list[str]:
+        """The ``strip_entities`` ids in order, globs (``sensor.ups_*``) expanded sorted, at most 4 in all."""
+        known = self._states if known is None else known
+        out: list[str] = []
+        for pat in self._opt(ctx, "strip_entities", []) or []:
+            if not isinstance(pat, str) or not pat:
+                continue
+            hits = sorted(e for e in known if fnmatch.fnmatchcase(e, pat)) if any(c in pat for c in "*?[") else [pat]
+            out += [e for e in hits if e not in out]
+        return out[:4]
+
     def _strip_text(self, ctx: Context) -> str:
         """The ``strip`` fact: the ``strip_entities`` values with their units, such as ``100% 1h``."""
         bits = []
-        for eid in (self._opt(ctx, "strip_entities", []) or [])[:4]:
+        for eid in self._strip_ids(ctx):
             st = self._states.get(eid)
             if st is None:
                 continue
