@@ -14,6 +14,19 @@ FONT_REGULAR = FONT_DIR / "DejaVuSansMono.ttf"
 FONT_BOLD = FONT_DIR / "DejaVuSansMono-Bold.ttf"
 
 
+# the scenes' own accent colours; a theme (themes.Theme.scene_colours, #404) replaces the ones it names
+SCENE_DEFAULTS = {"crit": (235, 64, 52), "warn": (255, 176, 0), "ok": (60, 200, 90), "info": (90, 140, 220),
+                  "cyan": (53, 214, 255)}
+
+
+def scene_colours(tc: object = ()) -> dict[str, tuple[int, int, int]]:
+    """``SCENE_DEFAULTS`` with the theme's colours (``tc``: pairs name, rgb; empty = the default look) laid over them.
+    Also ``flash_hi`` / ``flash_lo`` when the theme gave them (else absent)."""
+    out: dict = dict(SCENE_DEFAULTS)
+    out.update({k: tuple(v) for k, v in (tc or ())})  # type: ignore[attr-defined]
+    return out
+
+
 @lru_cache(maxsize=64)
 def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT_BOLD if bold else FONT_REGULAR), size)

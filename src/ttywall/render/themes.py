@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from ttywall.render.cells import Grid
-from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, VIRTUAL_DEFAULTS, TermProfile
+from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, V_FLASH_A_BG, V_FLASH_B, VIRTUAL_DEFAULTS, TermProfile
 
 # role -> the console colour slots widgets use for it (ANSI order, see render/widgets.py and plugins/_common.py)
 ROLE_SLOTS: dict[str, tuple[int, ...]] = {
@@ -55,6 +55,16 @@ PIXEL_ROLE_DEFAULTS: dict[str, tuple[int, int, int]] = {
 LINE_STYLES = ("default", "single", "ascii")
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 THEME_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+
+
+def _visible(c: tuple[int, int, int], floor: float = 110.0) -> tuple[int, int, int]:
+    """Blend ``c`` towards white until its luma is at least ``floor`` (the pictures have a black ground; a light theme's
+    dark red would vanish on it). A colour that already shows is returned unchanged."""
+    y = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    if y >= floor:
+        return c
+    k = (floor - y) / (255.0 - y)
+    return tuple(round(v + (255 - v) * k) for v in c)  # type: ignore[return-value]
 
 
 class ThemeError(ValueError):
@@ -92,6 +102,29 @@ class Theme:
             if role in PIXEL_ROLE_DEFAULTS:
                 hx = self.palette[idx].lstrip("#")
                 out.append((role, (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))))
+        return tuple(out)
+
+    def scene_colours(self) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+        """The accent colours the graphics scenes (radar, cameras, studio clock) take from this theme (#404): crit, warn, ok,
+        info (the scenes' own blue), cyan, and, when the theme sets the flash roles, flash_hi / flash_lo (the border of a
+        critical alert in its two phases). Each goes through the roles like the text cells and is lightened until it shows
+        on the dark picture. Empty for the default look (no roles, the dark16 palette): the scenes keep their own colours."""
+        if self.palette == DARK16_PALETTE and not self.roles:
+            return ()
+        remap = self.remap()
+
+        def rgb(slot: int) -> tuple[int, int, int]:
+            hx = self.palette[remap[slot]].lstrip("#")
+            return _visible((int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)))
+        # a colour the theme leaves as dark16 has it (same entry, not remapped) keeps the scene's own tuned colour,
+        # so a theme that only sets e.g. `bar` does not change the pictures
+        out = [(name, rgb(slot)) for name, slot in (("crit", 9), ("ok", 10), ("warn", 11), ("info", 12), ("cyan", 14))
+               if self.palette[remap[slot]].lstrip("#").lower() != DARK16_PALETTE[slot]]
+        set_ = {r for r, _ in self.roles}
+        if "flash_a_bg" in set_:
+            out.append(("flash_hi", rgb(V_FLASH_A_BG)))
+        if "flash_b" in set_:
+            out.append(("flash_lo", rgb(V_FLASH_B)))
         return tuple(out)
 
     @property

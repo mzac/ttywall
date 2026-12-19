@@ -259,7 +259,7 @@ class RadarScene:
                  map_brightness: float = 0.7, tile_cache: str | None = None, sweep: bool = True,
                  map_detail: str = "normal", map_labels: bool = True, map_refresh_days: float = 30,
                  overpass_url: str | None = None, map_file: str | None = None, osm_cache: str | None = None,
-                 list_size: str = "small", keybar: bool = False, scope: str = "square") -> None:
+                 list_size: str = "small", keybar: bool = False, scope: str = "square", tc: tuple = ()) -> None:
         if w < 64 or h < 64:
             raise ValueError("picture too small")
         self.size = (w, h)
@@ -270,7 +270,7 @@ class RadarScene:
         self.look = looks_mod.get(look if look in looks_mod.LOOKS else "atc").name
         lk = self.lk = looks_mod.get(self.look)
         self.modern = lk.flat
-        self.pal = looks_mod.palette(lk, kind)
+        self.pal = looks_mod.themed(looks_mod.palette(lk, kind), tc)    # accents from the display's theme (#404)
         self.fast_deg = fast_deg
         self.bg = bg
         self.labels_on, self.max_labels, self.hide_ground = labels, max_labels, hide_ground

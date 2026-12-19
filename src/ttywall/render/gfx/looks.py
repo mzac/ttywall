@@ -121,3 +121,18 @@ def palette(look: Look, kind: str = "p7") -> bytes:
             pal += bytes(round(c * lv) for c in base)
     assert len(pal) == 768
     return bytes(pal)
+
+
+def themed(pal: bytes, tc: object = ()) -> bytes:
+    """``pal`` with the accent entries (240..255) a theme replaces (#404, ``Theme.scene_colours``): amber -> warn,
+    red -> crit, cyan -> cyan, four levels each. Empty ``tc`` (the default look) returns ``pal`` itself."""
+    cols = dict(tc or ())
+    if not cols:
+        return pal
+    out = bytearray(pal)
+    for i, name in enumerate(("warn", "crit", "cyan")):     # AMBER, RED, CYAN (palette.py), WHITE stays
+        if name in cols:
+            for j, lv in enumerate(LEVELS):
+                o = 3 * (RAMP + 4 * i + j)
+                out[o:o + 3] = bytes(round(c * lv) for c in cols[name])
+    return bytes(out)

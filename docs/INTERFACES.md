@@ -861,6 +861,7 @@ Design: architecture.md sections 9 (M11) and 17.
   (`TermProfile.virtual`, set by `apply_profile`), which the viewer/preview then recolours; a role set in a theme is final, an unset one
   follows the other roles. `bar`/`spark` apply where the widget passes no colour of its own; the source plugins' helpers (`plugins/_common.py` `bar`/`spark`) default to them
   and draw `C_GREEN` bars as `V_BAR` (state colours red/yellow stay), `ntp`/`ping`/`speedtest` sparklines use `V_SPARK` unless the row is down/failed.
+  Graphics scenes (#404): `Theme.scene_colours()` (empty for the default look) gives the accent colours (`crit`, `warn`, `ok`, `info`, `cyan` from slots 9-12/14 through the roles, lightened to show on the dark picture, each only when the theme changes it from dark16; `flash_hi`/`flash_lo` only when the theme sets `flash_a_bg`/`flash_b`) as the scene option `tc`: the radar replaces its amber/red/cyan accent palette entries (`looks.themed`), the camera and studio clock scenes their alert border, header counts, banner and key text (`gfx.scene.scene_colours`). A scene with no `tc` keeps its own colours (pixel-identical).
   `render/diff.py: palette_sequence(profile, reset=False)`; `attach_sequence` sends the palette, `detach_sequence` resets it.
 - **`transport/viewers.py`**: per-viewer `font/fonts/caps/theme_key/pause_until`; `Registry.refresh/_reselect/sync_font/_retheme`; rotation is
   dashboard aware (`dwell`, pages with `min_size` bigger than the display skipped, hold on crit pauses; a manual page command pauses for one dwell).

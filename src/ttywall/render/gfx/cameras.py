@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw
 
 from ttywall.render.gfx import camview
-from ttywall.render.gfx.scene import font
+from ttywall.render.gfx.scene import font, scene_colours
 
 HEADER_H = 24
 FOOT_H = 20
@@ -87,9 +87,10 @@ class CameraScene:
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", cameras: Sequence[tuple[str, str, str]] = (),
                  layout: str = "auto", fit: str = "fit", sharpen: bool = False, captions: bool = True,
-                 tz: str = "UTC", title: str = "", tile_opts: Sequence[tuple] = (), grid: Sequence[int] = (12, 8), at: Sequence[Sequence[int]] = (), **_ignored: Any) -> None:
+                 tz: str = "UTC", title: str = "", tile_opts: Sequence[tuple] = (), grid: Sequence[int] = (12, 8), at: Sequence[Sequence[int]] = (), tc: Sequence = (), **_ignored: Any) -> None:
         self.size = (w, h)
         self.fmt = fmt
+        self.tc = scene_colours(tc)               # accent colours: the theme's (#404) or the scene's own
         self.cameras = list(cameras)[:MAX_TILES]
         self.grid = (int(grid[0]), int(grid[1]))
         self.at = [tuple(a) for a in at][:len(self.cameras)]    # layout custom: cells per camera
@@ -164,9 +165,14 @@ class CameraScene:
     # ---- drawing ----------------------------------------------------------------------------------------------------
     def _border_colour(self, t: float) -> tuple | None:
         crit, warn, muted, unknown = self.alert
-        col = RED if crit else AMBER if warn else GREY if unknown else None
+        tc = self.tc
+        col = tc["crit"] if crit else tc["warn"] if warn else GREY if unknown else None
         if col is None:
             return None
+        if crit and "flash_hi" in tc:                # the theme's own flash colours for a critical border
+            if self.flash and not muted and int(t) % 2:
+                return tc.get("flash_lo") or (col[0] // 4, col[1] // 4, col[2] // 4)
+            return tc["flash_hi"]
         if self.flash and not muted and (crit or warn) and int(t) % 2:
             return (col[0] // 4, col[1] // 4, col[2] // 4)
         return col
@@ -227,7 +233,7 @@ class CameraScene:
         w, _h = self.size
         f = font(max(16, min(30, _h // 28)), True)
         bh = f.size + 14
-        col = {"crit": RED, "warn": AMBER}.get(sev, (90, 140, 220))
+        col = {"crit": self.tc["crit"], "warn": self.tc["warn"]}.get(sev, self.tc["info"])
         from ttywall.render.messages import picture_line
 
         room = w - 2 * BORDER - 24
@@ -259,7 +265,7 @@ class CameraScene:
         for j in range(HIGHLIGHT + 1):           # a tile of a few pixels (layout custom, fine grid) gets what fits
             if 2 * j >= w or 2 * j >= h:
                 break
-            d.rectangle([x + j, y + j, x + w - 1 - j, y + h - 1 - j], outline=AMBER if j < HIGHLIGHT else (0, 0, 0))
+            d.rectangle([x + j, y + j, x + w - 1 - j, y + h - 1 - j], outline=self.tc["warn"] if j < HIGHLIGHT else (0, 0, 0))
 
     def _draw_help(self, out: Image.Image) -> None:
         """The key list as a framed box in the middle of the picture (a picture has no text layer)."""
@@ -274,12 +280,12 @@ class CameraScene:
         x0, y0 = (w - bw) // 2, (h - bh) // 2
         d = ImageDraw.Draw(out)
         d.rectangle([x0, y0, x0 + bw - 1, y0 + bh - 1], fill=(0, 0, 0), outline=(120, 140, 120), width=2)
-        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=AMBER)
+        d.text((x0 + 24, y0 + 12), "KEYS", font=fb, fill=self.tc["warn"])
         for i, (k, x) in enumerate(rows):
             y = y0 + 12 + lh * (i + 2)
             if y + lh > y0 + bh:
                 break
-            d.text((x0 + 24, y), k, font=fb if not x else f, fill=AMBER)
+            d.text((x0 + 24, y), k, font=fb if not x else f, fill=self.tc["warn"])
             d.text((x0 + 24 + kw, y), x, font=f, fill=(200, 215, 200))
 
     def _draw_chrome(self, t: float, has_hints: bool) -> None:
@@ -294,13 +300,13 @@ class CameraScene:
         d.text((BORDER + 4, BORDER + 2), self.title[:40], font=f, fill=(200, 215, 200))
         parts = []
         if crit:
-            parts.append((f"CRIT {crit}", RED))
+            parts.append((f"CRIT {crit}", self.tc["crit"]))
         if warn:
-            parts.append((f"WARN {warn}", AMBER))
+            parts.append((f"WARN {warn}", self.tc["warn"]))
         if unknown:
             parts.append((f"? {unknown}", GREY))
         if not parts:
-            parts.append(("ALL OK", GREEN))
+            parts.append(("ALL OK", self.tc["ok"]))
         if muted:
             parts.append(("MUTED", GREY))
         try:
