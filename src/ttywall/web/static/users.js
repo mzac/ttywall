@@ -46,7 +46,13 @@
     return m;
   }
 
-  var me = null, usersSort = null;
+  var me = null, usersSort = null, tableSorts = {};
+  // #361: the small tables sort by header and filter (no tab in the URL: Users and Sessions share a panel); call after each rebuild
+  function sortTable(id, key, num) {
+    if (!window.TTYSort) return;
+    if (tableSorts[key]) tableSorts[key].apply();
+    else tableSorts[key] = window.TTYSort.attach({ table: $(id), key: key, filter: true, num: num, visible: window.TTYSort.rowText });
+  }
   function load() {
     api('GET', 'auth/me').then(function (d) { me = d.user && d.user.name; }, function () {}).then(function () {
       return Promise.all([api('GET', 'users'), api('GET', 'sessions'), api('GET', 'tokens'), api('GET', 'viewer-keys')]);
@@ -73,13 +79,17 @@
           visible: window.TTYSort.rowText });
       }
       rows('sessions-table', sessions, function (s) {
-        var tr = el('tr'); td(tr, s.user); td(tr, s.address || '-'); td(tr, ts(s.created));
+        var tr = el('tr'); tr.dataset.id = s.user; tr.dataset.address = s.address || ''; tr.dataset.started = s.created == null ? 0 : s.created; tr.dataset.sid = s.id;
+        td(tr, s.user); td(tr, s.address || '-'); td(tr, ts(s.created));
         var a = td(tr, s.current ? 'this session' : '');
         if (!s.current) a.appendChild(btn('Revoke', function () { api('DELETE', 'sessions/' + s.id).then(load, fail); }));
         return tr;
       }, 4);
+      sortTable('sessions-table', 'sessions', { started: 1 });
       rows('tokens-table', r[2].tokens, function (t) {
-        var tr = el('tr'); td(tr, t.name); td(tr, t.prefix + '...'); td(tr, t.scope); td(tr, ts(t.created)); td(tr, ts(t.last_used));
+        var tr = el('tr'); tr.dataset.id = t.name; tr.dataset.prefix = t.prefix; tr.dataset.scope = t.scope; tr.dataset.created = t.created == null ? 0 : t.created;
+        tr.dataset.used = t.last_used == null ? 0 : t.last_used; tr.dataset.expires = t.expires == null ? 1e15 : t.expires; tr.dataset.tid = t.id;
+        td(tr, t.name); td(tr, t.prefix + '...'); td(tr, t.scope); td(tr, ts(t.created)); td(tr, ts(t.last_used));
         td(tr, t.expires == null ? 'never' : ts(t.expires) + (t.expired ? ' (expired)' : ''));
         td(tr, '').appendChild(btn('Revoke', function () {
           window.TTYModal.confirm({ title: 'Revoke token', message: 'Revoke "' + t.name + '"? Anything using it stops working.', confirmText: 'Revoke', danger: true })
@@ -87,9 +97,11 @@
         }, 'danger'));
         return tr;
       }, 7);
+      sortTable('tokens-table', 'tokens', { created: 1, used: 1, expires: 1 });
       $('vk-note').dataset.enabled = r[3].ssh_enabled ? '1' : '0';
       rows('vk-table', r[3].viewer_keys, function (k) {
-        var tr = el('tr'); td(tr, k.name); td(tr, k.type); td(tr, k.fingerprint || 'unusable key').className = 'vk-fp'; td(tr, ts(k.created));
+        var tr = el('tr'); tr.dataset.id = k.name; tr.dataset.type = k.type; tr.dataset.fp = k.fingerprint || ''; tr.dataset.added = k.created == null ? 0 : k.created; tr.dataset.keyboard = k.keyboard;
+        td(tr, k.name); td(tr, k.type); td(tr, k.fingerprint || 'unusable key').className = 'vk-fp'; td(tr, ts(k.created));
         var km = select(['off', 'navigate', 'operate'], k.keyboard); km.setAttribute('aria-label', 'Keyboard mode of ' + k.name);
         km.title = 'off = view only, navigate = change page, operate = also acknowledge';
         km.addEventListener('change', function () { api('PATCH', 'viewer-keys/' + k.id, { keyboard: km.value }).then(load, fail); });
@@ -97,6 +109,7 @@
         td(tr, '').appendChild(btn('Remove', function () { api('DELETE', 'viewer-keys/' + k.id).then(load, fail); }, 'danger'));
         return tr;
       }, 6);
+      sortTable('vk-table', 'viewerkeys', { added: 1 });
     }, fail);
   }
 

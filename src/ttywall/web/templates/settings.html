@@ -102,7 +102,7 @@
 </div>
 <div class="subsection">
   <h2>Active sessions</h2>
-  <table id="sessions-table"><thead><tr><th>User</th><th>Address</th><th>Started</th><th></th></tr></thead><tbody></tbody></table>
+  <table id="sessions-table"><thead><tr><th data-sort="id">User</th><th data-sort="address">Address</th><th data-sort="started">Started</th><th></th></tr></thead><tbody></tbody></table>
 </div>
 <div id="user-box" hidden><h2>Add a local user</h2>
   <form id="user-form" novalidate>
@@ -117,14 +117,14 @@
 <h2>API tokens</h2>
   <p class="muted">Tokens are sent as <code>Authorization: Bearer ...</code>. Scope <code>read</code> changes nothing, <code>control</code> adds acknowledge, mute and display commands, <code>admin</code> everything. A token is shown once.</p>
   <p><button type="button" id="token-add">Create a token</button></p>
-  <table id="tokens-table"><thead><tr><th>Name</th><th>Prefix</th><th>Scope</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
+  <table id="tokens-table"><thead><tr><th data-sort="id">Name</th><th data-sort="prefix">Prefix</th><th data-sort="scope">Scope</th><th data-sort="created">Created</th><th data-sort="used">Last used</th><th data-sort="expires">Expires</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 
 <section id="tab-viewer-keys" data-tabpanel="viewer-keys" role="tabpanel" aria-labelledby="tabl-viewer-keys" hidden>
 <h2>SSH viewer keys</h2>
   <p class="muted" id="vk-note">Public keys allowed to watch the dashboard over SSH (the optional viewer, off unless <code>server.ssh.listen</code> is set). A key is view only unless you give it a keyboard: <code>navigate</code> changes pages, <code>operate</code> also acknowledges problems.</p>
   <p><button type="button" id="vk-add">Add a viewer key</button></p>
-  <table id="vk-table"><thead><tr><th>Name</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Keyboard</th><th></th></tr></thead><tbody></tbody></table>
+  <table id="vk-table"><thead><tr><th data-sort="id">Name</th><th data-sort="type">Type</th><th data-sort="fp">Fingerprint</th><th data-sort="added">Added</th><th data-sort="keyboard">Keyboard</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 </div>
 {% endblock %}

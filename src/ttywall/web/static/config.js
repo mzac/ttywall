@@ -748,9 +748,11 @@
           if (!alertsLocked) acts.push(btn('Remove', function () {
             ask('Remove override', 'Remove the override for ' + visible(id) + '?', 'Remove override', function () { return storeOverride(s[1], id, null, 'Override removed.'); });
           }, 'act'));
-          tb.appendChild(el('tr', { 'data-id': id }, [cell(s[2], [visible(id)]), cell('Behaviour', [s[3](map[id])]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]));
+          var eff = s[3](map[id]), row = el('tr', { 'data-id': id }, [cell(s[2], [visible(id)]), cell('Behaviour', [eff]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]);
+          row.dataset.behaviour = row.children[1].textContent; tb.appendChild(row);
         });
         if (!ids.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 3, 'class': 'empty', text: s[7] })]));
+        sortList(s[0], $(s[0]), { filter: true, visible: rowText });  // #361: no tab in the URL, two tables share the panel
         var add = $(s[8]), free = s[4].filter(function (x) { return !map[x]; });
         add.disabled = alertsLocked || !free.length;
         if (!s[4].length) add.title = s[6]; else if (!free.length) add.title = 'Every ' + s[5] + ' already has an override'; else add.removeAttribute('title');

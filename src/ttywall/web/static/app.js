@@ -105,6 +105,7 @@
   });
 
   // ---- displays: pairing window, requests, installer commands, per-display actions ----
+  var reqSort = null;
   function renderPairing(d) {
     var st = $('window-state');
     if (st) st.textContent = d.window.open ? 'open until ' + ts(d.window.until) : 'closed';
@@ -113,6 +114,7 @@
       var typing = tb.querySelector('input:focus');  // do not rebuild the row somebody is typing in
       if (!typing) fill(tb, d.requests, 6, function (r) {
         var tr = document.createElement('tr');
+        tr.dataset.id = r.code; tr.dataset.host = r.hostname || ''; tr.dataset.address = r.address || ''; tr.dataset.size = r.cols ? r.cols * 1000 + r.rows : 0;
         cell(tr, r.code, 'code').dataset.label = 'Code'; cell(tr, r.hostname || '-').dataset.label = 'Host name'; cell(tr, r.address).dataset.label = 'Address';
         cell(tr, r.cols ? r.cols + 'x' + r.rows : '-').dataset.label = 'Size';
         var td = document.createElement('td'), inp = document.createElement('input');
@@ -126,6 +128,10 @@
         });
         tr.appendChild(ta); return tr;
       });
+      if (window.TTYSort && !typing) {  // #361: sortable and filterable; rows are rebuilt every 3 s
+        if (reqSort) reqSort.apply();
+        else reqSort = window.TTYSort.attach({ table: $('requests'), key: 'requests', filter: true, num: { size: 1 }, visible: rowText });
+      }
     }
     var pre = $('install-cmds');
     if (pre) {
