@@ -261,6 +261,24 @@ async def test_without_the_events_permission_it_polls_instead(ic, status, caplog
     assert "events/*" in caplog.text and "polling" in caplog.text
 
 
+async def test_a_refused_stream_is_tried_again_at_the_next_resync(ic, caplog):
+    """After the permission is granted the stream comes back without a restart, and it is logged once."""
+    caplog.set_level(logging.INFO)
+    ic.stream_status = 403
+    ic.set_state(WEB, "http", 2, output="connection refused", event=False)
+    async with Run(ic) as r:
+        await r.sees(f"service/{WEB}!http", Severity.CRIT)
+        assert len(ic.stream_requests) == 1
+        ic.stream_status = 200  # the admin grants "events/*"
+        r.clock.advance(301)
+        await r.h.until(lambda: ic.streams, timeout=5)
+        assert ic.streams, "the subscription was not retried"
+        ic.set_state(WEB, "http", 0)  # an event now clears it quickly
+        await r.sees(f"service/{WEB}!http", gone=True)
+    assert caplog.text.count("event stream works again") == 1
+    assert caplog.text.count("not allowed for this API user") == 1
+
+
 async def test_filters_never_contain_spaces(ic):
     """A query string encodes spaces as "+", which Icinga 2 does not decode: "service.state != 0" would silently
     match nothing (the fake behaves the same way), so problems must still be seen."""
