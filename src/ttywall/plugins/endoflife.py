@@ -217,11 +217,11 @@ class EndOfLifePlugin(Plugin):
                 raise ValueError(str(e)) from None
             except (KeyError, TypeError, AttributeError, ValueError) as e:
                 errors.append(ValueError(f"unexpected answer from endoflife.date for {product} ({type(e).__name__})"))
-                items.append(Item(f"{product}/{cycle or 'latest'}", label, Severity.UNKNOWN, "could not be read",
+                items.append(Item(self._err_key(product, cycle, ref), label, Severity.UNKNOWN, "could not be read",
                                   labels={"kind": "product", "product": product, "cycle": cycle or ""}))
             except Exception as e:
                 errors.append(e)
-                items.append(Item(f"{product}/{cycle or 'latest'}", label, Severity.UNKNOWN, "could not be fetched",
+                items.append(Item(self._err_key(product, cycle, ref), label, Severity.UNKNOWN, "could not be fetched",
                                   labels={"kind": "product", "product": product, "cycle": cycle or ""}))
         if errors and len(errors) == len(entries):
             raise errors[0]
@@ -231,6 +231,11 @@ class EndOfLifePlugin(Plugin):
             soon = min(known, key=lambda i: int(i.labels["days"]))
             facts.update(next_eol_days=int(soon.labels["days"]), next_eol=soon.title)
         return Snapshot(items=tuple(items), facts=facts)
+
+    @staticmethod
+    def _err_key(product: str, cycle: str | None, ref: tuple[str, str] | None) -> str:
+        # a fact-linked entry keeps its own key, so it never collides with a plain 'product' entry's row
+        return f"{product}/fact/{ref[0]}.{ref[1]}" if ref else f"{product}/{cycle or 'latest'}"
 
     def _item(self, product: str, cycle: str | None, table: list[dict[str, Any]], sev: Mapping[str, str],
               warn_days: int, today: date) -> Item:

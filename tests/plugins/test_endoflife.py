@@ -237,3 +237,31 @@ async def test_fact_entry_reads_only_and_context_without_lookup():
         assert h.ctx.fact("x", "y") is None and h.ctx.fact("x", "y", 5) == 5
     finally:
         await h.sessions.close()
+
+
+async def test_fact_entry_that_cannot_be_read_keeps_its_own_row(eol):
+    eol.tables["postgresql"] = [{"cycle": "1", "eol": 5}]  # unreadable table: an unknown row, not a failure
+    snap = await poll(eol, ["postgresql", "postgresql:fact:a1.v", "debian:12"], facts={("a1", "v"): "1.2"})
+    keys = [i.key for i in snap.items]
+    assert keys == ["postgresql/latest", "postgresql/fact/a1.v", "debian/12"]  # no two rows share a key
+
+
+async def test_missing_fact_polls_again_soon(eol, monkeypatch):
+    import ttywall.plugins.endoflife as mod
+    slept: list[float] = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+    monkeypatch.setattr(mod.asyncio, "sleep", fake_sleep)
+    facts: dict = {}
+    h = make(eol, facts=facts, products=["debian:fact:a1.v"])
+    h.ctx.interval = 86400.0
+    try:
+        gen = h.plugin.collect(h.ctx)
+        await gen.__anext__()
+        facts[("a1", "v")] = "12.4"
+        await gen.__anext__()
+        await gen.__anext__()
+    finally:
+        await h.sessions.close()
+    assert slept == [mod.PENDING_RETRY, 86400.0]
