@@ -126,6 +126,14 @@ class Subscriber:
             raise MqttError("malformed packet length")
         if n > MAX_PACKET:
             left = n
+            if b0 >> 4 == PUBLISH and (b0 >> 1) & 3 == 1:
+                # a QoS 1 message too big to keep still needs its PUBACK, or it stays in the broker's in-flight
+                # window (Mosquitto stops delivering after 20 of them): read topic + packet id, then drop the rest
+                tlen = int.from_bytes(await self._r.readexactly(2), "big")
+                await self._r.readexactly(tlen)
+                pid = await self._r.readexactly(2)
+                left -= 4 + tlen
+                self._send(packet(PUBACK, 0, pid))
             while left:
                 left -= len(await self._r.readexactly(min(left, 65536)))
             return b0 >> 4, b0 & 15, None

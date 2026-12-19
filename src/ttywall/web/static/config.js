@@ -246,7 +246,8 @@
         filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
         return el('label', {}, [label + (required ? ' *' : ''), filt, input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
       } else if (en) {
-        input = el('select', { id: id, 'data-name': name, 'data-kind': 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
+        var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
+        input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
         input.value = value == null ? '' : String(value);
       } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
         input = el('select', { id: id, 'data-name': name, 'data-kind': 'bool' }, [el('option', { value: '', text: '(default)' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]);

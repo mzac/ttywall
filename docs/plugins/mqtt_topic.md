@@ -14,9 +14,10 @@ secret are this source's own. When the Settings > MQTT broker changes, sources t
 ## QoS and the protocol
 
 The client speaks MQTT 3.1.1, which every broker understands (MQTT 5 is not implemented). Subscriptions ask for QoS 0
-(`qos: 0`, the default) or QoS 1 (`qos: 1`): with QoS 1 the broker resends a message it did not get a PUBACK for while
-the connection is up. The session is clean, so nothing is queued while ttywall is disconnected; retained messages give
-the start values either way.
+(`qos: 0`, the default) or QoS 1 (`qos: 1`): with QoS 1 the broker sends messages published at QoS 1 or 2 as QoS 1
+and ttywall answers each with a PUBACK. The session is clean, so the broker keeps nothing for ttywall while it is
+disconnected and does not resend after a reconnect; retained messages give the start values either way. QoS 1 is for
+brokers or ACLs that expect it; for a status display QoS 0 is enough.
 
 ## Watching the broker itself (`$SYS`)
 
@@ -71,7 +72,7 @@ Payload text is untrusted: only printable characters are shown.
 | `tls` | boolean |  | **TLS.** Connect with TLS (verified like every source: the common options ca_file and verify apply) |
 | `username` | string |  | **User name.** Only when the broker needs a login to read |
 | `stale_after` | number | `0` | **Stale after.** A topic with no message for this long becomes unknown. 0: never (a per-topic stale= wins) (s) |
-| `qos` | `0` / `1` | `0` | **QoS.** Subscription quality of service: 0 (at most once) or 1 (at least once; the broker resends what was not acknowledged while connected) |
+| `qos` | `0` / `1` | `0` | **QoS.** Subscription quality of service: 0 (at most once) or 1 (each message is acknowledged; the session is clean, so nothing is kept for ttywall while it is disconnected) |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

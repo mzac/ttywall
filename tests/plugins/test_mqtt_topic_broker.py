@@ -1,6 +1,7 @@
 """mqtt_topic's client against a real broker. Runs only with TTYWALL_TEST_MQTT=host:port (a throwaway Mosquitto)."""
 from __future__ import annotations
 
+import asyncio
 import os
 
 import aiomqtt
@@ -55,11 +56,14 @@ async def test_sys_topics_need_an_explicit_filter():
     sub = Subscriber(host, port, client_id="ttwtest-" + os.urandom(3).hex(), qos=1)
     try:
         await sub.connect()
-        await sub.subscribe(["#"])
-        # "#" does not match $SYS/..., so nothing starts with "$"
-        msgs = []
-        while (m := await sub.next(0.5)) is not None:
-            msgs.append(m)
-        assert not [m for m in msgs if m[0].startswith("$")]
+        assert await sub.subscribe(["#", "$SYS/broker/version"]) == []
+        # "#" does not match $SYS/..., the explicit filter does (Mosquitto keeps the version retained)
+        loop = asyncio.get_running_loop()
+        end, sys_topics = loop.time() + 15, set()
+        while loop.time() < end and "$SYS/broker/version" not in sys_topics:
+            m = await sub.next(1.0)
+            if m is not None and m[0].startswith("$"):
+                sys_topics.add(m[0])
+        assert sys_topics == {"$SYS/broker/version"}
     finally:
         await sub.close()

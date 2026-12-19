@@ -22,6 +22,8 @@ class FakeMqtt:
         self.wq: dict[int, int] = {}      # id(writer) -> QoS requested in its SUBSCRIBE
         self.requested: list[int] = []    # every QoS byte seen in a SUBSCRIBE
         self._pid = 0
+        self.sent_pids: list[int] = []    # packet ids of QoS 1 deliveries
+        self.acked: list[int] = []        # packet ids the client answered with PUBACK
         self.garbage = False
         self.server: asyncio.AbstractServer | None = None
         self.host, self.port = "127.0.0.1", 0
@@ -42,6 +44,7 @@ class FakeMqtt:
         if not qos:
             return packet(3, 1 if retain else 0, _str(topic) + payload)
         self._pid = self._pid % 65535 + 1
+        self.sent_pids.append(self._pid)
         return packet(3, (1 if retain else 0) | (qos << 1), _str(topic) + self._pid.to_bytes(2, "big") + payload)
 
     async def publish(self, topic: str, payload: bytes | str, retain: bool = False) -> None:
@@ -115,6 +118,8 @@ class FakeMqtt:
                     if self.garbage:
                         w.write(b"\xf0\xff\xff\xff\xff\xff")
                     self.subs.append((w, filters))
+                elif t == 4:
+                    self.acked.append(int.from_bytes(body[:2], "big"))
                 elif t == 12:
                     w.write(packet(13, 0))
                 elif t == 14:

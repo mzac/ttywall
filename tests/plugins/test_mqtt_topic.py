@@ -327,6 +327,7 @@ async def test_qos1_subscription_is_acknowledged_and_still_read_only(broker):
         await h.until(lambda: "topic/q/b" in by_key(h.last))
         assert set(broker.requested) == {1}
         assert broker.packets.count(4) == 2          # one PUBACK per QoS 1 delivery
+        assert broker.acked == broker.sent_pids
         assert broker.violations == [] and 3 not in broker.packets
     finally:
         await h.stop()
@@ -349,3 +350,18 @@ def test_qos_option_is_validated():
     validate_options(MqttTopicPlugin, {**base, "qos": 1})
     with pytest.raises(jsonschema.ValidationError):
         validate_options(MqttTopicPlugin, {**base, "qos": 2})
+
+
+async def test_qos1_oversized_message_is_still_acknowledged(broker):
+    # an un-acked QoS 1 message would sit in the broker's in-flight window for the whole connection
+    h = await started(broker, "big/#", qos=1)
+    try:
+        await h.until(lambda: h.snaps and broker.subs)
+        await broker.publish("big/x", b"x" * (_mqtt.MAX_PACKET + 10))
+        await broker.publish("big/y", "7")
+        await h.until(lambda: "topic/big/y" in by_key(h.last))
+        assert h.last.facts["dropped"] == 1 and "topic/big/x" not in by_key(h.last)
+        assert broker.acked == broker.sent_pids and len(broker.acked) == 2
+        assert broker.violations == []
+    finally:
+        await h.stop()
