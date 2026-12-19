@@ -597,6 +597,34 @@ class Store:
                 return True
         return False
 
+    def ack_many(self, keys: Any, by: str | None = None) -> list[str]:
+        """Acknowledge several open problems in one pass: one problem list, one save, one bump.
+
+        Returns the keys that are open problems (newly acknowledged or already acknowledged); the rest are
+        unknown. ``by`` names who acknowledged, for the ones newly acknowledged by ttywall."""
+        wanted = list(dict.fromkeys(keys))
+        if not wanted:
+            return []
+        open_ = {p.key: p for p in self.problems()}
+        now = self.clock()
+        found: list[str] = []
+        changed = False
+        for k in wanted:
+            p = open_.get(k)
+            if p is None:
+                continue
+            found.append(k)
+            if not p.acked:
+                a = _Ack(p.source_id, int(p.severity), now)
+                if by is not None:
+                    a.by = by[:80]
+                self._acks[k] = a
+                changed = True
+        if changed:
+            self._dirty_save()
+            self._bump()
+        return found
+
     def set_ack_by(self, keys: Any, by: str) -> None:
         """Say who acknowledged (the keyboard of a display); only for acknowledgements of ttywall's own."""
         for k in keys:

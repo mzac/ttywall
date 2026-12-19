@@ -9,7 +9,7 @@ import time
 
 from aiohttp import web
 
-from ttywall.control.http import build_state
+from ttywall.control.http import build_problems, build_state
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 
@@ -45,8 +45,7 @@ async def state(request: web.Request) -> web.Response:
 
 @require("read")
 async def problems(request: web.Request) -> web.Response:
-    d = state_doc(request.app[CTX])
-    return web.json_response({k: d[k] for k in ("problems", "counts", "muted_until", "flashing_enabled", "now")})
+    return web.json_response(build_problems(request.app[CTX].store))
 
 
 @require("control")
@@ -62,7 +61,8 @@ async def ack(request: web.Request) -> web.Response:
     keys = body.get("keys")
     if not isinstance(keys, list) or not keys or len(keys) > MAX_ACK_KEYS or not all(isinstance(k, str) for k in keys):
         raise ApiError(400, "bad_request", 'send {"keys": [...]} or {"all": true}')
-    unknown = [k for k in keys if not ctx.controller.ack(k)]
+    found = set(ctx.controller.ack_many(keys))
+    unknown = [k for k in keys if k not in found]
     ctx.settings.audit(p.actor, "ack", f"{len(keys) - len(unknown)} problem(s)", addr)
     return web.json_response({"acked": len(keys) - len(unknown), "unknown": unknown})
 
