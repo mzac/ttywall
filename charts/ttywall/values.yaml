@@ -131,6 +131,7 @@ vmServiceScrape:
 prometheusRule:
   enabled: false
   labels: {}
+  backupMaxAgeSeconds: 172800  # TtywallBackupStale fires when the newest backup is older than this
 
 resources:
   requests: {cpu: 20m, memory: 128Mi}

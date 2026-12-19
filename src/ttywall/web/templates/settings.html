@@ -19,7 +19,7 @@
 <section id="tab-general" data-tabpanel="general" role="tabpanel" aria-labelledby="tabl-general">
 <h2>General</h2>
 {% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}
-<form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" novalidate>
+<form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" data-secrets="{{ general_secrets|tojson|forceescape }}" novalidate>
 <label>Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
 <label>Find a time zone <input id="g-tzfilter" type="search" placeholder="for example Europe or Toronto" autocomplete="off" aria-controls="g-timezone" aria-describedby="g-tzcount"></label>
 <label>Time zone (IANA name)
@@ -33,7 +33,9 @@
 <label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
 <label>Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
 <label>Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
-<p><button type="submit">Save general settings</button></p>
+<label>Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
+<p class="note" id="g-metrics_token-state" role="status"></p>
+<p><button type="submit">Save general settings</button> <button type="button" id="g-metrics-clear">Remove the metrics token</button></p>
 </form>
 </section>
 

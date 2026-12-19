@@ -107,3 +107,7 @@ with `ttywall tokens revoke backup-job`.
 - The first administrator exists only while the database has no user; changing the Secret later does not change the password.
 - Update: a new image tag; the database migrates at start. Back up the PVC (volume snapshot) with the Secret's key.
 - Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`.
+
+## Metrics
+
+`/metrics` is open by default, like `/livez` and `/readyz`. To require a token, set one under Settings > General ("Token for /metrics"; it is stored encrypted and never shown again) and let the scraper send `Authorization: Bearer <token>` (ServiceMonitor: `authorization.credentials` from a Secret). The probes stay open either way. The optional `PrometheusRule` (`prometheusRule.enabled`) includes `TtywallBackupStale`, which fires when `ttywall_backup_last_success_timestamp_seconds` is older than `prometheusRule.backupMaxAgeSeconds` (default two days); the series exists once a manual or scheduled backup was made.

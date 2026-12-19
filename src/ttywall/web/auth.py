@@ -171,6 +171,7 @@ class AuthService:
         # set by the app to follow general.session_idle_days / session_absolute_days (#70); else the fixed values
         self.timeouts_getter: Callable[[], tuple[float, float]] | None = None
         self.throttle = Throttle(clock)
+        self.failures: dict[str, int] = {}  # kind -> failed attempts since start (ttywall_auth_failures_total)
         self.allowed_hosts = frozenset(h.lower().rstrip(".") for h in allowed_hosts)
         self._hash_sem: asyncio.Semaphore | None = None
         self.ha = ha
@@ -394,6 +395,9 @@ class AuthService:
     def user_by_name(self, name: str):
         return self.db.one("SELECT * FROM users WHERE name=?", (name,))
 
+    def count_failure(self, kind: str) -> None:
+        self.failures[kind] = self.failures.get(kind, 0) + 1
+
     async def login(self, name: str, password: str, address: str) -> tuple[Any, str]:
         """Check the credentials (throttled); returns (user row, new raw session id)."""
         key = name[:128]
@@ -407,6 +411,7 @@ class AuthService:
         self.throttle.fail(key, address)
         ok = await self._verify(password, row["password_hash"] if usable else None)
         if not (usable and ok):
+            self.count_failure("login")
             self.settings.audit(key, "login_failed", None, address)
             raise ApiError(401, "invalid_credentials", "wrong user name or password")
         self.throttle.ok(key, address)
@@ -479,7 +484,10 @@ class AuthService:
                 return p
         auth = request.headers.get("Authorization", "")
         if auth[:7].lower() == "bearer " and not self.setup_pending:
-            return self.token_principal(auth[7:].strip())
+            p = self.token_principal(auth[7:].strip())
+            if p is None:
+                self.count_failure("token")
+            return p
         return None
 
     def needs_no_reauth(self, p: Principal) -> bool:
@@ -509,6 +517,7 @@ class AuthService:
         row = self.db.one("SELECT password_hash FROM users WHERE id=?", (p.user_id,))
         self.throttle.fail(key, address)
         if row is None or not await self._verify(password, row["password_hash"]):
+            self.count_failure("password")
             self.settings.audit(p.name, "reauth_failed", None, address)
             raise ApiError(403, "wrong_password", "the password is wrong")
         self.throttle.ok(key, address)
@@ -525,6 +534,7 @@ class AuthService:
         row = self.db.one("SELECT password_hash FROM users WHERE id=?", (p.user_id,))
         self.throttle.fail(key, address)  # charged before the check (concurrent guesses), cleared on success
         if row is None or not await self._verify(current, row["password_hash"]):
+            self.count_failure("password")
             raise ApiError(403, "wrong_password", "the current password is wrong")
         self.throttle.ok(key, address)
         if not (passwords.MIN_LENGTH <= len(new) <= passwords.MAX_LENGTH):
@@ -581,7 +591,7 @@ def _is_page(request: web.Request) -> bool:
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
-UNGUARDED_PATHS = frozenset({"/livez", "/readyz", "/metrics"})  # 15.3: always open (metrics token: later)
+UNGUARDED_PATHS = frozenset({"/livez", "/readyz", "/metrics"})  # 15.3: always open (the optional metrics token is checked by the /metrics handler)
 
 
 def _unguarded(request: web.Request) -> bool:

@@ -585,6 +585,7 @@ async def display_ws(request: web.Request) -> web.StreamResponse:
     key = bearer(request)
     found = ctx.displays.authenticate(key) if key else None
     if found is None:
+        ctx.auth.count_failure("display_key")
         raise ApiError(401, "key_unknown", "the API key is not accepted")
     row, used_previous = found
     if not row.enabled:

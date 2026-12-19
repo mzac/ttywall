@@ -66,8 +66,11 @@ people you trust with that.
 ## Metrics and probes
 
 `/livez`, `/readyz` and `/metrics` need no sign-in. `/metrics` lists source ids, display ids and counts, no secrets, and
-today it is open to anyone who can reach the port. A bearer-token option for `/metrics` is coming (Settings > General);
-until then, limit it with the network or the proxy (for example, only answer `/metrics` to your Prometheus).
+by default it is open to anyone who can reach the port. To close it, set a token under Settings > General ("Token for
+/metrics", 16 or more characters without spaces; stored encrypted, never shown again): `/metrics` then answers 401
+unless the scraper sends `Authorization: Bearer <token>`. Failed attempts count in
+`ttywall_auth_failures_total{kind="metrics_token"}`; there is no throttle, so use a long random token (for example
+`openssl rand -hex 24`). The probes stay open either way. Removing the token opens `/metrics` again.
 
 ## The SSH viewer
 

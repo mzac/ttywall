@@ -32,7 +32,7 @@ from ttywall.web.context import CTX, redact
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt")
-SECTION_SECRETS = {"mqtt": ("password", "username")}  # secret names a section accepts besides its own keys
+SECTION_SECRETS = {"mqtt": ("password", "username"), "general": ("metrics_token",)}  # secret names a section accepts besides its own keys
 MAX_IMPORT_BYTES = 1024 * 1024
 TEST_TIMEOUT = 20.0
 _URL_AUTHORITY = re.compile(r"://([^/@\s]*)@")  # user info of a URL; linear: each match ends at the next "/"
@@ -672,6 +672,17 @@ def _check_timezone(value: Any) -> None:
         raise ApiError(422, "invalid", "general.timezone: unknown time zone, use an IANA name such as Europe/Berlin or UTC")
 
 
+METRICS_TOKEN_MIN = 16
+
+
+def _check_metrics_token(tok: str) -> None:
+    """A bearer token Prometheus can send as is: printable ASCII without spaces, long enough not to be guessed
+    (/metrics has no throttle)."""
+    if not (METRICS_TOKEN_MIN <= len(tok) <= 512) or not all("!" <= c <= "~" for c in tok):
+        raise ApiError(422, "invalid", f"the metrics token must be {METRICS_TOKEN_MIN} to 512 printable characters "
+                                       "without spaces")
+
+
 @require("admin")
 async def section_put(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -693,6 +704,8 @@ async def section_put(request: web.Request) -> web.Response:
         _no_new_refs(f"the {name!r} settings", doc, cur[0] if cur and isinstance(cur[0], dict) else None,
                      SECTION_LEGIT.get(name, set()))
     secrets = _secrets_in(body, set(SECTION_SECRETS.get(name, ())))
+    if "metrics_token" in secrets:
+        _check_metrics_token(secrets["metrics_token"])
     if "username" in secrets and "username" in doc:
         raise ApiError(422, "invalid", "give the MQTT user name once: as a plain option or as a secret")
     p = request[PRINCIPAL]

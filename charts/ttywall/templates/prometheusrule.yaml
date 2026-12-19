@@ -30,4 +30,11 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "ttywall has been disconnected from MQTT for 10 minutes"
+        # only exists once a backup has been made; it needs Settings > Backup (a schedule) switched on
+        - alert: TtywallBackupStale
+          expr: time() - ttywall_backup_last_success_timestamp_seconds > {{ int (.Values.prometheusRule.backupMaxAgeSeconds | default 172800) }}
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "the newest ttywall backup is {{ "{{ $value | humanizeDuration }}" }} old"
 {{- end }}

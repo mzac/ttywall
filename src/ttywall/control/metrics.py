@@ -66,6 +66,11 @@ class Counter(_Metric):
         k = self._key(labels)
         self._children[k] = self._children.get(k, 0.0) + amount  # type: ignore[operator]
 
+    def set_total(self, value: float, **labels: str) -> None:
+        """Mirror a count kept elsewhere (never lower than what was exported)."""
+        k = self._key(labels)
+        self._children[k] = max(float(value), self._children.get(k, 0.0))  # type: ignore[type-var]
+
     def value(self, **labels: str) -> float:
         return self._children.get(self._key(labels), 0.0)  # type: ignore[return-value]
 

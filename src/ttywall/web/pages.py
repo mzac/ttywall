@@ -332,6 +332,7 @@ async def settings_page(request: web.Request) -> web.Response:
                   timezone_groups=timezone_groups(), default_timezone=fallback_timezone(ctx.config_getter().raw),
                   current_timezone=ctx.config_getter().timezone,
                   mqtt_from_supervisor=bool(getattr(st, "mqtt_auto", None)) and not mqtt,
+                  general_secrets=[{k: x[k] for k in ("name", "needs_reentry")} for x in st.secret_info("settings", "general")],
                   mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")],
                   ask_password=not ctx.auth.needs_no_reauth(request[PRINCIPAL]))
 
