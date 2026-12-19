@@ -363,6 +363,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `unit` | text shown after the input (s, %, h) |
 | `choices` | name of a list the plugin offers through choices() (a Choose from the list button) |
 | `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
+| `fact_refs` | list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>) |
 <!-- END GENERATED:form-keywords -->
 
 An array whose `items` is an object of simple properties (each a string, number, integer, boolean or `enum`; or

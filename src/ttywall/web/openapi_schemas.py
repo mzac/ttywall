@@ -126,6 +126,7 @@ PENDING: frozenset[str] = frozenset({
     "DELETE /tls/next",
     "GET /audit",
     "GET /cameras",
+    "GET /facts",
     "GET /config/export",
     "GET /config/history",
     "GET /config/history/{rev}",

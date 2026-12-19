@@ -110,7 +110,7 @@ class EndOfLifePlugin(Plugin):
                                         "just 'product' for its newest cycle. Names as in endoflife.date/<product>. "
                                         "'product:fact:<source id>.<fact key>' takes the running version from "
                                         "another source's fact (kubernetes:fact:k8s1.node/node1/version)",
-                         "x-ttywall": {"order": 1}},
+                         "x-ttywall": {"order": 1, "fact_refs": "{product}:fact:{ref}"}},
             "warn_days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 90, "title": "Warn before EOL",
                           "description": "A cycle whose end of life is closer than this is a problem",
                           "x-ttywall": {"order": 2, "unit": "days"}},

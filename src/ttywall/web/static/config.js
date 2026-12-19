@@ -438,7 +438,42 @@
         // a list the source can read (entities, labels...): the typed value stays editable, the button picks from the list
         pick = el('button', { type: 'button', 'class': 'pick-choices', 'data-choices': xt.choices, 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose from the list...' });
       }
+      if (xt.fact_refs && input.dataset.kind === 'lines') {
+        // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
+        pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
+      }
       return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, pick]);
+    }
+    // the fact picker: one fact of a configured source, plus the name the entry needs; the line is added to the field
+    function openFactPicker(btn) {
+      var input = $(btn.dataset.for), old = btn.textContent; btn.disabled = true; btn.textContent = 'reading the facts...'; clearErr();
+      api('GET', 'facts').then(function (d) {
+        var opts = [];
+        (d.sources || []).forEach(function (src) {
+          (src.facts || []).forEach(function (f) {
+            opts.push({ value: src.source + '.' + f.key, label: f.key, detail: f.value, group: src.source + ' (' + src.type + ')', facets: { source: [src.source] } });
+          });
+        });
+        var prodErr = el('span', { 'class': 'field-help pick-extra-err', id: 'pick-extra-err', text: 'Type the product name: letters, digits, . _ + - (as in endoflife.date/<product>).' });
+        prodErr.hidden = true;
+        var prod = el('input', { type: 'text', 'class': 'pick-extra', placeholder: 'product, e.g. kubernetes', autocomplete: 'off', 'aria-label': 'product name', 'aria-describedby': 'pick-extra-err', maxlength: 64 });
+        prod.addEventListener('input', function () { prod.removeAttribute('aria-invalid'); prodErr.hidden = true; });
+        showPicker(input, false, btn.dataset.title, opts, false, {
+          node: el('label', { 'class': 'pick-extra-row' }, ['Product name (as on endoflife.date) ', prod, prodErr]),
+          apply: function (vals) {
+            var p = prod.value.trim().toLowerCase();
+            if (!vals.length) return true;
+            if (!/^[a-z0-9][a-z0-9._+-]{0,63}$/.test(p)) { prod.setAttribute('aria-invalid', 'true'); prodErr.hidden = false; prod.focus(); return false; }
+            var line = btn.dataset.template.replace('{product}', p).replace('{ref}', vals[0]);
+            var lines = input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+            if (lines.indexOf(line) < 0) lines.push(line);
+            input.value = lines.join('\n');
+            input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          },
+          none: 'No source publishes a fact yet: sources show their facts after the first collection.'
+        });
+      }, err).then(function () { btn.disabled = false; btn.textContent = old; });
     }
     // the picker: a searchable, filterable list with checkboxes (several values) or radio buttons (one), in its own dialog
     function openPicker(btn) {
@@ -450,10 +485,11 @@
         showPicker(input, multi, btn.dataset.title || t.title, d.choices || [], !!d.truncated);
       }, err).then(function () { btn.disabled = false; btn.textContent = old; });
     }
-    function showPicker(input, multi, title, options, truncated) {
+    function showPicker(input, multi, title, options, truncated, extra) {
       var chosen = {}, order = [];
       function setVals(list) { chosen = {}; order = []; list.forEach(function (v) { if (!chosen[v]) { chosen[v] = true; order.push(v); } }); }
-      var cur = multi ? input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) : (input.value.trim() ? [input.value.trim()] : []);
+      // with an extra step (the fact picker) the field's lines are not choices of the list: nothing is preselected
+      var cur = extra ? [] : multi ? input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) : (input.value.trim() ? [input.value.trim()] : []);
       setVals(cur);
       var known = {}; options.forEach(function (o) { known[o.value] = true; });
       var unknown = cur.filter(function (v) { return !known[v]; });  // saved values the source does not list (globs, removed entities): kept
@@ -491,14 +527,14 @@
           });
           list.appendChild(el('label', { 'class': 'pick-row' }, [inp, el('span', { 'class': 'pick-name', text: o.label }), el('span', { 'class': 'pick-detail dim', text: o.detail || o.value })]));
         });
-        if (!vis.length) list.appendChild(el('p', { 'class': 'dim', text: options.length ? 'Nothing matches.' : 'The source lists nothing.' }));
+        if (!vis.length) list.appendChild(el('p', { 'class': 'dim', text: options.length ? 'Nothing matches.' : ((extra && extra.none) || 'The source lists nothing.') }));
         if (vis.length > shown.length) list.appendChild(el('p', { 'class': 'dim', text: (vis.length - shown.length) + ' more: narrow the search or the filters.' }));
         tally(vis.length);
       }
       var lastVis = 0;
       function tally(n) { if (typeof n === 'number') lastVis = n; count.textContent = order.length + ' selected, ' + lastVis + ' shown of ' + all.length + (truncated ? ' (list cut off)' : ''); }
       q.addEventListener('input', render);
-      var body = el('div', { 'class': 'pick' }, [bar, list]);
+      var body = el('div', { 'class': 'pick' }, [extra ? extra.node : null, bar, list]);
       var foot = el('div', { 'class': 'pick-foot' });
       var apply = el('button', { type: 'button', 'class': 'pick-apply', text: 'Use selection' });
       var cancel = el('button', { type: 'button', text: 'Cancel' });
@@ -514,6 +550,7 @@
       foot.appendChild(count); foot.appendChild(cancel); foot.appendChild(apply);
       cancel.addEventListener('click', function () { M.close(m, true); });
       apply.addEventListener('click', function () {
+        if (extra) { if (extra.apply(order)) M.close(m, true); return; }
         input.value = multi ? order.join('\n') : (order[0] || '');
         input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
         M.close(m, true);
@@ -673,6 +710,7 @@
       if (!b) return;
       if (b.id === 'src-cancel') { M.close(box); return; }
       if (b.classList.contains('pick-choices')) { openPicker(b); return; }
+      if (b.classList.contains('pick-facts')) { openFactPicker(b); return; }
       if (b.classList.contains('read-contexts')) {
         var ta2 = form.querySelector('[data-secret="' + b.dataset.secretName + '"]');
         readContexts(byType[current.type], ta2, !!(current.src && current.src.secrets.filter(function (x) { return x.name === b.dataset.secretName; })[0]));
