@@ -48,3 +48,18 @@ def test_deployment_meets_pod_security_restricted():
     assert {m["mountPath"] for m in c["volumeMounts"]} == {"/tmp", "/data"}
     assert {p["containerPort"] for p in c["ports"]} == {8080, 8443}
     assert any("persistentVolumeClaim" in v for v in pod["volumes"])
+
+
+def test_httproute_is_optional_and_matches_the_chart():
+    text = (K / "kustomization.yaml").read_text()
+    k = yaml.safe_load(text)
+    assert "httproute.yaml" not in k["resources"] and "# - httproute.yaml" in text
+    route = docs("httproute.yaml")[0]
+    assert route["kind"] == "HTTPRoute" and route["apiVersion"] == "gateway.networking.k8s.io/v1"
+    assert route["spec"]["parentRefs"] and route["spec"]["hostnames"] == ["ttywall.example.com"]
+    rule = route["spec"]["rules"][0]
+    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
+    assert rule["timeouts"] == {"request": "0s"}
+    ref = rule["backendRefs"][0]
+    svc = docs("service-http.yaml")[0]
+    assert ref["name"] == svc["metadata"]["name"] and ref["port"] == svc["spec"]["ports"][0]["port"]

@@ -54,6 +54,12 @@ The same objects without Helm: namespace (with the `restricted` label), ServiceA
 Deployment, the two Services. `ingress.yaml` and `service-ssh.yaml` are optional (uncomment them in `kustomization.yaml`
 after editing). Change the image tag in `kustomization.yaml`.
 
+`httproute.yaml` is the Gateway API alternative to `ingress.yaml` (the same route as the chart's `httpRoute`; needs the
+Gateway API CRDs and a Gateway): set the Gateway in `parentRefs` and the host name, then uncomment it in
+`kustomization.yaml`. It turns the request timeout off (`timeouts: {request: 0s}`) for live updates and the display
+WebSocket; remove that block if your Gateway does not support timeouts. Add the Gateway's addresses to
+`TTYWALL_TRUSTED_PROXIES`.
+
 ## Pulling backups with a CronJob
 
 Besides volume snapshots, a job can copy the newest backup (manual or scheduled, made in Settings > Backup) out of the
