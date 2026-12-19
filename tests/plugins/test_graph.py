@@ -124,6 +124,19 @@ def test_free_text_subtitle():
     assert GraphWidget({"subtitle": "Backup line via node1"}).data(view()).subtitle == "Backup line via node1"
     assert GraphWidget({"subtitle": ""}).data(view()).subtitle.startswith("WAN  203.0.113.7")
     assert GraphWidget({"subtitle": "A\x1bB"}).subtitle == "AB"
+    assert len(GraphWidget({"subtitle": "x" * 200}).subtitle) == 80
+
+
+def test_long_subtitle_stops_before_updated_in_pixels():
+    from ttywall.render.gfx import graphpic as G
+
+    d = GraphWidget({"title": "T" * 40, "subtitle": "S" * 80}).data(view())
+    plain = GraphWidget({"title": "T" * 40, "subtitle": "S" * 80}).data(view())
+    plain.subtitle = ""
+    img, ref = G.draw(1920, 1080, d), G.draw(1920, 1080, plain)
+    upd = G.ImageDraw.Draw(ref).textlength(d.updated, font=G._font(26))
+    box = (int(1920 - 48 - upd - 4), 30, 1920 - 48, 80)  # around "updated HH:MM" on the right of the header
+    assert img.crop(box).tobytes() == ref.crop(box).tobytes()
 
 
 def test_link_name_in_the_subtitle():
