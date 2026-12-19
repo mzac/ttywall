@@ -2410,6 +2410,14 @@ class Client:
         self._save()
         self._status_now.set()  # the confirmation: the next status frame carries the new key id
 
+    def accept_seen_pin(self, trust: "Trust", fingerprint: str) -> None:
+        """The server presented an announced extra pin and the key was accepted: from now on that is THE pin
+        and the others are dropped (docs/wire.md 2.5), so the old certificate is no longer trusted."""
+        seen = "sha256:" + fingerprint
+        if trust.mode == "pin" and fingerprint and seen != self.creds.pin and seen in self.creds.extra_pins:
+            self.creds.pin, self.creds.extra_pins = seen, []
+            self._save()
+
     def add_pin(self, pin: str) -> None:
         if not PIN_RE.match(pin) or pin == self.creds.pin or pin in self.creds.extra_pins:
             return
@@ -2622,6 +2630,7 @@ class Client:
             except BaseException:
                 conn.writer.transport.abort()
                 raise
+            self.accept_seen_pin(trust, conn.fingerprint)
         except IdentityChanged as e:
             self.fatal = ("identity", e.seen)
             self.last_error = "SERVER IDENTITY CHANGED"

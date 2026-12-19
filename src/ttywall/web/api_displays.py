@@ -235,6 +235,84 @@ async def key_rotate(request: web.Request) -> web.Response:
     return web.json_response({"display": row.public(), "rotating": True})  # the key is never shown
 
 
+def _tls_doc(ctx) -> dict[str, Any]:
+    from ttywall.web.api_config import tls_next_doc
+    cur = ctx.tls
+    return {"current": ({"pin": cur.pin, "fingerprint_sha256": cur.fingerprint, "self_signed": cur.self_signed}
+                        if cur is not None else None), "next": tls_next_doc(ctx)}
+
+
+@require("admin")
+async def tls_get(request: web.Request) -> web.Response:
+    return web.json_response(_tls_doc(request.app[CTX]))
+
+
+@require("admin")
+async def tls_stage(request: web.Request) -> web.Response:
+    """Stage the next certificate (generated, or ``{"cert": pem, "key": pem}``) and announce its pin to every
+    connected display (and to each one that connects until it goes live)."""
+    from ttywall.web import tls as T
+    ctx = request.app[CTX]
+    if ctx.tls is None or not ctx.data_dir:
+        raise ApiError(409, "tls_off", "the TLS listener is off or there is no data directory")
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except ValueError:
+        raise ApiError(400, "bad_json", "the body must be JSON") from None
+    if not isinstance(body, dict):
+        raise ApiError(400, "bad_request", "the body must be an object")
+    cert, key = body.get("cert"), body.get("key")
+    if (cert is not None and not isinstance(cert, str)) or (key is not None and not isinstance(key, str)):
+        raise ApiError(400, "bad_request", "cert and key are PEM text")
+    try:
+        nxt = T.stage(ctx.data_dir, cert, key)
+    except ValueError as e:
+        raise ApiError(400, "bad_certificate", str(e)) from None
+    if nxt.pin == ctx.tls.pin:
+        T.discard(ctx.data_dir)
+        raise ApiError(400, "same_certificate", "that is the certificate already in use")
+    told = ctx.hub.announce_pin(nxt.pin)
+    out = _tls_doc(ctx)
+    out["announced_now"] = told
+    return web.json_response(out, status=201)
+
+
+@require("admin")
+async def tls_unstage(request: web.Request) -> web.Response:
+    from ttywall.web import tls as T
+    ctx = request.app[CTX]
+    T.discard(ctx.data_dir)
+    ctx.hub.announce_pin("")
+    return web.json_response(_tls_doc(ctx))
+
+
+@require("admin")
+async def tls_activate(request: web.Request) -> web.Response:
+    """Switch to the staged certificate: new TLS handshakes use it at once; connected displays keep their stream.
+    A certificate given by TTYWALL_TLS_CERT_FILE comes back after a restart unless the environment is changed too."""
+    from ttywall.web import tls as T
+    ctx = request.app[CTX]
+    nxt = T.staged(ctx.data_dir)
+    if nxt is None or ctx.tls is None:
+        raise ApiError(409, "nothing_staged", "no certificate is staged")
+    told = set(ctx.hub.announced_to) if ctx.hub.announced_pin == nxt.pin else set()
+    known = {s.row.id for s in ctx.hub.sessions.values()}
+    try:
+        if ctx.tls.self_signed:
+            new = T.promote(ctx.data_dir)
+        else:
+            new = nxt  # the operator's own files stay as they are; the staged ones serve until a restart
+        if ctx.tls_context is not None:
+            ctx.tls_context.load_cert_chain(new.cert_file, new.key_file)
+    except (OSError, ValueError) as e:
+        raise ApiError(500, "activate_failed", f"could not switch: {e}") from None
+    ctx.tls = new
+    ctx.hub.announce_pin("")
+    out = _tls_doc(ctx)
+    out["not_announced"] = sorted(known - told)
+    return web.json_response(out)
+
+
 @require("admin")
 async def key_revoke(request: web.Request) -> web.Response:
     ctx, p = request.app[CTX], request[PRINCIPAL]
@@ -447,6 +525,10 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_delete(prefix + "/displays/{id}", display_delete)
     r.add_post(prefix + "/displays/{id}/key", key_rotate)
     r.add_delete(prefix + "/displays/{id}/key", key_revoke)
+    r.add_get(prefix + "/tls", tls_get)
+    r.add_post(prefix + "/tls/next", tls_stage)
+    r.add_delete(prefix + "/tls/next", tls_unstage)
+    r.add_post(prefix + "/tls/activate", tls_activate)
     r.add_post(prefix + "/displays/{id}/command", display_command)
     r.add_get(prefix + "/pairing/requests", pairing_state)
     r.add_post(prefix + "/pairing/window", pairing_window)

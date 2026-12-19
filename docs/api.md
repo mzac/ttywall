@@ -242,6 +242,15 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/timers/quick` | control | Start a quick timer |
 | POST | `/timers/{source}/{id}/{action}` | control | Operate a timer (start, pause, reset, ...) |
 
+## tls
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/tls` | admin | The served TLS certificate and the staged next one |
+| POST | `/tls/activate` | admin | Switch to the staged TLS certificate |
+| POST | `/tls/next` | admin | Stage the next TLS certificate and announce its pin to the displays |
+| DELETE | `/tls/next` | admin | Drop the staged certificate and end the announcement |
+
 ## tokens
 
 | Method | Path | Role | Summary |

@@ -227,6 +227,18 @@ def _data_usage(path: str) -> dict[str, Any] | None:
     return {"total": sum(parts.values()), "free": free, "parts": dict(sorted(parts.items(), key=lambda kv: -kv[1])[:10])}
 
 
+def tls_next_doc(ctx) -> dict[str, Any] | None:
+    """The staged certificate (3.7) and the displays it was announced to; None when nothing is staged."""
+    from ttywall.web import tls as T
+    nxt = T.staged(ctx.data_dir)
+    if nxt is None:
+        return None
+    hub = ctx.hub
+    told = sorted(hub.announced_to) if hub is not None and hub.announced_pin == nxt.pin else []
+    return {"fingerprint_sha256": nxt.fingerprint, "pin": nxt.pin,
+            "announced_to": told, "connected": sorted(hub.sessions) if hub is not None else []}
+
+
 def system_doc(ctx) -> dict[str, Any]:
     cfg = ctx.config_getter()
     reg = ctx.plugin_registry
@@ -241,6 +253,7 @@ def system_doc(ctx) -> dict[str, Any]:
                       **ctx.listeners},
         "tls": ({"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
                 if ctx.tls is not None else None),
+        "tls_next": tls_next_doc(ctx),
         "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {}),
                     "origins": dict(getattr(reg, "origins", {}) or {})},
         "data_usage": data_usage(ctx.data_dir),

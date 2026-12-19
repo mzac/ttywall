@@ -35,6 +35,7 @@ class WebContext:
     pairing: Any = None  # transport.pairing.Pairing
     hub: Any = None  # transport.displayws.DisplayHub
     tls: Any = None  # web.tls.TlsMaterial of the https listener, or None
+    tls_context: Any = None  # the ssl.SSLContext of the https listener (reloaded when a staged certificate goes live)
     client_pack: Any = None  # web.clientpack.ClientPack (the installer and client this server serves)
     # M10: ``await reapply("web")`` makes the server apply the stored configuration now (app.py sets it)
     reapply: Callable[[str], Any] | None = None

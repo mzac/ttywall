@@ -440,3 +440,39 @@ async def test_install_commands_use_the_address_the_browser_used(srv):
                             headers={"Host": "displays.example.com:18443"}) as r:
         assert r.status == 200
         assert (await r.json())["server"]["https_url"] == "https://displays.example.com:18443"
+
+
+async def test_planned_certificate_change_is_announced_and_followed(srv, term, tt):
+    """3.7: stage -> the connected display stores the extra pin; activate -> it reconnects to the new
+    certificate (still paired) and the new pin replaces the old one."""
+    screen, tty, state = term
+    old = await srv.pin()
+    client, task = await srv.pair("desk-1", tty, tt, state, pin=old)
+    try:
+        await until(lambda: client.connected, 15, "connected")
+        st, doc = await srv.api("POST", "tls/next", {})
+        assert st == 201 and doc["next"]["pin"] != old
+        new = doc["next"]["pin"]
+        await until(lambda: new in client.creds.extra_pins, 10, "extra pin stored")
+        assert client.creds.pin == old
+        st, doc = await srv.api("GET", "tls")
+        assert doc["next"]["announced_to"] == ["desk-1"]
+        st, doc = await srv.api("POST", "tls/activate")
+        assert st == 200 and doc["current"]["pin"] == new and doc["next"] is None and doc["not_announced"] == []
+        await srv.api("POST", "displays/desk-1/command", {"command": "reconnect"})
+        await until(lambda: client.creds.pin == new, 15, "pin replaced")
+        assert client.creds.extra_pins == []
+        await until(lambda: client.connected, 15, "connected again")
+    finally:
+        await stop(client, task)
+
+
+async def test_unstage_ends_the_announcement(srv):
+    st, doc = await srv.api("POST", "tls/next", {})
+    assert st == 201
+    st, doc = await srv.api("DELETE", "tls/next")
+    assert st == 200 and doc["next"] is None
+    st, doc = await srv.api("POST", "tls/activate")
+    assert st == 409
+    st, doc = await srv.api("POST", "tls/next", {"cert": "x", "key": "y"})
+    assert st == 400
