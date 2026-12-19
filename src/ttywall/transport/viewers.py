@@ -758,8 +758,7 @@ class ViewerRegistry:
                         kw["scroll"] = dict(scroll)
                     grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info, **kw)
                     remap = theme.remap()
-                    if remap != themes.IDENTITY:
-                        grid = themes.recolour(grid, remap)
+                    grid = themes.recolour(grid, remap)
                     cache[key] = grid
                 if gfx_on:  # the text layout is painted when the page leaves graphics (full); the mirror keeps it
                     v.mirror_grid, v.mirror_at, v.last_grid = grid, now, None
@@ -1311,7 +1310,7 @@ class ViewerRegistry:
         if v.mirror_at + 1.0 <= now < v.mirror_wanted_until:       # the text mirror (only while it is looked at) shows the placeholders (never sent to the display)
             tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
             remap = theme.remap()
-            v.mirror_grid = themes.recolour(tgrid, remap) if remap != themes.IDENTITY else tgrid
+            v.mirror_grid = themes.recolour(tgrid, remap)
             v.mirror_at = now
 
     def _gfx_export(self, v: Viewer) -> None:

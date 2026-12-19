@@ -107,3 +107,45 @@ def test_dashboards_themes_schedules_in_the_config():
                      ({"dashboards": {"d": {"pages": []}}}, "non-empty|too short|minItems|\\[\\]")):
         with pytest.raises(ConfigError, match=msg):
             build_config({**base, **bad})
+
+
+def test_role_slots_default_to_todays_colours():
+    from ttywall.render.term import VIRTUAL_DEFAULTS
+
+    for name in ("dark16", "light16", "high-contrast"):
+        m = T.BUILTIN[name].remap()
+        assert len(m) == 24 and m[:16] == tuple(range(16)) and m[16:] == VIRTUAL_DEFAULTS
+    assert T.IDENTITY == T.DEFAULT.remap()
+    # a default is seen through the other roles (today's red ack border follows a ``crit`` role) ...
+    t = T.theme_from_doc("r", {"palette": ["000000"] * 16, "roles": {"crit": 3}})
+    assert t.remap()[16] == 3 and t.remap()[18] == 3
+    # ... but a role the theme sets is final
+    t = T.theme_from_doc("r", {"palette": ["000000"] * 16, "roles": {"crit": 3, "acked": 5, "bar_empty": 1}})
+    assert t.remap()[16] == 5 and t.remap()[22] == 1
+
+
+def test_acked_flash_and_bars_follow_the_roles():
+    from ttywall.render import widgets as W
+    from ttywall.render.cells import Canvas
+
+    g = Grid(10, 3)
+    c = Canvas(g)
+    W.bar(c, 0, 0, 10, 0.5)
+    W.spark(c, 0, 1, 5, [1, 2, 3])
+    c.put(0, 2, "x", *W.flash_colors(0)[:2])
+    t = T.theme_from_doc("r", {"palette": ["000000"] * 16, "roles": {"bar": 4, "bar_empty": 5, "spark": 6, "flash_a": 7,
+                                                                       "flash_a_bg": 8}})
+    out = T.recolour(g, t.remap())
+    assert (out.fg[0], out.fg[9], out.fg[10], out.fg[20], out.bg[20]) == (4, 5, 6, 7, 8)
+    from ttywall.render.layout import resolve_virtual
+
+    resolve_virtual(g)
+    assert (g.fg[0], g.fg[9], g.fg[10], g.fg[20], g.bg[20]) == (2, 8, 6, 15, 1)
+
+
+def test_monochrome_and_colour_blind_ack_differs_from_crit():
+    for name in ("amber", "green", "colour-blind"):
+        t = T.BUILTIN[name]
+        m = t.remap()
+        assert t.palette[m[16]] != t.palette[m[9]]  # acknowledged is not the crit colour
+        assert t.palette[m[17]] != t.palette[m[18]]  # flash A text is readable on its background

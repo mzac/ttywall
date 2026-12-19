@@ -24,6 +24,8 @@ from ttywall.core.severity import Severity
 from ttywall.core.state import Problem, Store, SourceState, SourceView
 from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.info import HeaderInfo
+from ttywall.render.term import (V_ACKED, V_BAR, V_BAR_EMPTY, V_FLASH_A, V_FLASH_A_BG, V_FLASH_B, V_FLASH_B_BG,
+                                 V_SPARK)
 
 # ---- palette names (ANSI 0-15) -------------------------------------------------
 C_BLACK = 0
@@ -107,8 +109,8 @@ class BorderStyle:
 def flash_colors(phase: int) -> tuple[int, int, bool]:
     """(fg, bg, bold) of flashing cells: phase A inverted red, phase B red."""
     if phase % 2 == 0:
-        return C_WHITE, C_DARKRED, True
-    return C_RED, C_BLACK, True
+        return V_FLASH_A, V_FLASH_A_BG, True
+    return V_FLASH_B, V_FLASH_B_BG, True
 
 
 def box_state(problems: Sequence[Problem], store: Store) -> BoxState:
@@ -134,7 +136,7 @@ def border_style(state: BoxState, phase: int) -> BorderStyle:
     if state is BoxState.WARN:
         return BorderStyle("single", C_AMBER, C_BLACK, False)
     if state is BoxState.ACKED:
-        return BorderStyle("single", C_RED, C_BLACK, False)
+        return BorderStyle("single", V_ACKED, C_BLACK, False)
     if state is BoxState.STALE:
         return BorderStyle("dotted", C_DIM, C_BLACK, False)
     return BorderStyle("single", C_DIM, C_BLACK, False)
@@ -311,7 +313,7 @@ def kv(
     return n
 
 
-def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GREEN, bg: int = C_BLACK) -> None:
+def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = V_BAR, bg: int = C_BLACK) -> None:
     """Horizontal bar ``w`` cells wide filled to ``fraction`` (0..1)."""
     if w <= 0:
         return
@@ -323,7 +325,7 @@ def bar(canvas: Canvas, x: int, y: int, w: int, fraction: float, fg: int = C_GRE
         if i < filled:
             canvas.put(x + i, y, full, fg, bg)
         else:
-            canvas.put(x + i, y, empty, C_DIM, bg)
+            canvas.put(x + i, y, empty, V_BAR_EMPTY, bg)
 
 
 class SparkBuffer:
@@ -346,7 +348,7 @@ class SparkBuffer:
         return len(self._d)
 
 
-def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = C_CYAN) -> None:
+def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: int = V_SPARK) -> None:
     """Sparkline of the last ``w`` values scaled to their own min..max, using the
     canvas glyph set's ``spark`` levels (ASCII fallback comes from the profile)."""
     if w <= 0 or not values:

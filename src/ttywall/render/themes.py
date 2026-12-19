@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from ttywall.render.cells import Grid
-from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, TermProfile
+from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, VIRTUAL_DEFAULTS, TermProfile
 
 # role -> the console colour slots widgets use for it (ANSI order, see render/widgets.py and plugins/_common.py)
 ROLE_SLOTS: dict[str, tuple[int, ...]] = {
@@ -37,6 +37,15 @@ ROLE_SLOTS: dict[str, tuple[int, ...]] = {
     "warn": (3, 11),
     "info": (4, 6, 12, 14),
     "accent": (5, 13),
+    # 17.3: slots above the console's 16 (render.term V_*); the default is today's colour, left out = unchanged
+    "acked": (16,),  # the border of a box whose problems are all acknowledged
+    "flash_a": (17,),  # flashing cells, phase A: text ...
+    "flash_a_bg": (18,),  # ... and background
+    "flash_b": (19,),  # phase B: text ...
+    "flash_b_bg": (20,),  # ... and background
+    "bar": (21,),  # the filled part of a bar (when the widget does not colour it by state)
+    "bar_empty": (22,),  # the empty part of a bar
+    "spark": (23,),  # sparklines (when the widget does not colour them by state)
 }
 LINE_STYLES = ("default", "single", "ascii")
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
@@ -61,7 +70,14 @@ class Theme:
         table = list(range(16))
         for role, idx in self.roles:
             for slot in ROLE_SLOTS[role]:
-                table[slot] = idx
+                if slot < 16:
+                    table[slot] = idx
+        # the role slots: a role the theme sets is final; else today's colour, seen through the other roles
+        table += [table[d] for d in VIRTUAL_DEFAULTS]
+        for role, idx in self.roles:
+            for slot in ROLE_SLOTS[role]:
+                if slot >= 16:
+                    table[slot] = idx
         return tuple(table)
 
     @property
@@ -109,9 +125,9 @@ BUILTIN: dict[str, Theme] = {t.id: t for t in (
     _make("dark16", "Dark (default)", DARK16_PALETTE, builtin=True),
     _make("light16", "Light", _LIGHT, builtin=True),
     _make("high-contrast", "High contrast", _CONTRAST, builtin=True),
-    _make("amber", "Amber monochrome", _mono((255, 176, 0)), builtin=True),
-    _make("green", "Green monochrome", _mono((51, 255, 102)), builtin=True),
-    _make("colour-blind", "Colour-blind safe (blue and orange)", _COLOURBLIND, builtin=True),
+    _make("amber", "Amber monochrome", _mono((255, 176, 0)), (("acked", 3),), builtin=True),
+    _make("green", "Green monochrome", _mono((51, 255, 102)), (("acked", 3),), builtin=True),
+    _make("colour-blind", "Colour-blind safe (blue and orange)", _COLOURBLIND, (("acked", 1),), builtin=True),
 )}
 DEFAULT = BUILTIN["dark16"]
 
@@ -186,16 +202,23 @@ def apply_profile(profile: TermProfile, theme: Theme) -> TermProfile:
         g = dataclasses.replace(g, double=g.single)
     is_linux = profile.name.startswith("linux")
     palette = theme.palette if (is_linux or not theme.is_default_palette) else None
-    return dataclasses.replace(profile, palette=palette, glyphs=g)
+    return dataclasses.replace(profile, palette=palette, glyphs=g, virtual=True)
 
 
 def recolour(grid: Grid, remap: tuple[int, ...]) -> Grid:
     """A copy of ``grid`` with fg and bg slots mapped through ``remap`` (the role mapping)."""
     out = grid.copy()
-    table = bytes(remap) + bytes(range(16, 256))
+    table = bytes(remap) + bytes(range(len(remap), 256))
     out.fg = bytearray(out.fg.translate(table))
     out.bg = bytearray(out.bg.translate(table))
     return out
 
 
-IDENTITY = tuple(range(16))
+IDENTITY = tuple(range(16)) + VIRTUAL_DEFAULTS  # what a render without a theme means (the default theme's remap)
+
+
+def resolve_virtual(grid: Grid) -> None:
+    """Replace the role slots by their default colours in place (a render nobody recolours)."""
+    table = bytes(range(16)) + bytes(VIRTUAL_DEFAULTS) + bytes(range(24, 256))
+    grid.fg = bytearray(grid.fg.translate(table))
+    grid.bg = bytearray(grid.bg.translate(table))

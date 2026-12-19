@@ -34,7 +34,7 @@ real cluster is still open everywhere):
   reset-password`, `ttywall secrets rekey`), `TTYWALL_ALLOWED_HOSTS` guards the default login.
 - M11 dashboards, rotation, themes, fonts, schedules: `core/dashboards.py`, `core/schedules.py` (a boundary acts
   only if it is later than the property's last command; provenance in `Store._prov`), `render/themes.py` (dark16 +
-  five built-in looks, custom palettes, `ESC ] P` on linux, OSC 4/104 on xterm), `web/api_layout.py` (CRUD +
+  five built-in looks, custom palettes, theme roles incl. acked/flash A+B/bar/spark as slots 16-23 (`render.term` `V_*`, resolved by `render_page` unless the profile is a theme's, else by `themes.recolour`), `ESC ] P` on linux, OSC 4/104 on xterm), `web/api_layout.py` (CRUD +
   server-rendered previews), per-display dashboard/theme/font/schedules and MQTT entities, console font applied by
   the client with `setfont` (server waits 2 s for its `S` frame; the client remembers it in `<state dir>/font`);
   docs/INTERFACES.md section 15.
@@ -69,7 +69,7 @@ real cluster is still open everywhere):
 - Timers (#105): `core/timers.py` (engine: countdowns with daily/weekly repeat, timers, stopwatches, quick timers; END times kept in the runtime state), source `timer` (`plugins/timer.py`, widgets `big`/`list`/`tile`, optional finished/last-minutes items), Home Assistant `timer.*` and timestamps as read-only rows (`from:`), MQTT entities per timer + quick timer + finished event, `controller.timer_command`/`quick_timer`, `/api/v1/timers` + Timers page, keys `s`/`p`/`c`/`+` in a timer box's details (operate); docs/plugins/timer.md, INTERFACES 21.
 
 Not built: M13 (OIDC, trusted proxy header, signed images/installer), S3 plugins, M0
-(device bring-up), and the theme roles for acknowledged/flash A/B/bars of 17.3. Released: 1.0.0 (image `ghcr.io/mzac/ttywall`, from the next tag on the chart `oci://ghcr.io/mzac/charts/ttywall` too (Chart.yaml version/appVersion must equal the tag), GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
+(device bring-up). Released: 1.0.0 (image `ghcr.io/mzac/ttywall`, from the next tag on the chart `oci://ghcr.io/mzac/charts/ttywall` too (Chart.yaml version/appVersion must equal the tag), GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by

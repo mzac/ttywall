@@ -10,6 +10,7 @@ Changes not yet released are also in [`changelog.d/`](changelog.d/): one file pe
 
 ### Added
 - Box option `collapse: auto` (off by default): a box with nothing to show (no open problem, source healthy) shrinks to one line and its rows go to the box above or below it in the same column; #161 (a page-editor field is not built: set it in the box options JSON).
+- Theme roles `acked`, `flash_a`/`flash_a_bg`, `flash_b`/`flash_b_bg`, `bar`, `bar_empty` and `spark` (docs/architecture.md 17.3), editable on the Themes page; the built-in looks are unchanged except that the monochrome and colour-blind themes draw acknowledged borders in their own colour.
 - The Helm chart is published on release tags as `oci://ghcr.io/mzac/charts/ttywall` (`helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z`); the publish workflow fails if `Chart.yaml` version or appVersion differ from the tag.
 - Settings database: `PRAGMA quick_check` at start with an error naming the newest backup in `<data dir>/backups`; a warning at start when the data directory is on NFS/SMB/CIFS.
 - Core `note` widget: static multi-line text in a box (align, colour, big digits for numbers); part of #131 (`template` not built).
