@@ -968,15 +968,33 @@ def read_throttled(runner: Callable[[list[str]], str] | None = None) -> dict[str
     }
 
 
-def link_state() -> str:
+def link_state(base: str = "/sys/class/net", route: str = "/proc/net/route") -> str:
+    """`eth0 up, ethernet 1000 Mb/s` / `wlan0 up, wifi`; `no link` when no interface is up. The default route's
+    interface wins, then a physical one, so a container bridge (docker0, br-*) is not taken for the link."""
     try:
-        for name in sorted(os.listdir("/sys/class/net")):
+        up = []
+        for name in sorted(os.listdir(base)):
             if name == "lo":
                 continue
-            with open(f"/sys/class/net/{name}/operstate") as fh:
-                state = fh.read().strip()
-            if state == "up":
-                return f"{name} up"
+            with open(f"{base}/{name}/operstate") as fh:
+                if fh.read().strip() == "up":
+                    up.append(name)
+        if up:
+            via = default_route_iface(route)
+            name = via if via in up else next((n for n in up if os.path.exists(f"{base}/{n}/device")), up[0])
+            wifi = os.path.isdir(f"{base}/{name}/wireless") or os.path.isdir(f"{base}/{name}/phy80211")
+            if wifi:
+                return f"{name} up, wifi"
+            if not os.path.exists(f"{base}/{name}/device"):
+                return f"{name} up"  # virtual (bridge, tunnel, VLAN): no kind or speed to tell
+            detail = "ethernet"
+            try:
+                speed = int((_read_first(f"{base}/{name}/speed") or "").strip())
+                if speed > 0:
+                    detail += f" {speed} Mb/s"
+            except ValueError:
+                pass
+            return f"{name} up, {detail}"
         return "no link"
     except OSError:
         return ""
@@ -1008,6 +1026,18 @@ def clock_synced(flag: str = "/run/systemd/timesync/synchronized") -> bool | Non
         return None
 
 
+def default_route_iface(route: str = "/proc/net/route") -> str:
+    text = _read_first(route) or ""
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        try:
+            if len(f) > 3 and f[1] == "00000000" and int(f[3], 16) & 1:
+                return f[0]
+        except ValueError:
+            continue
+    return ""
+
+
 def default_gateway(route: str = "/proc/net/route") -> str:
     text = _read_first(route) or ""
     for line in text.splitlines()[1:]:
@@ -1020,9 +1050,23 @@ def default_gateway(route: str = "/proc/net/route") -> str:
     return ""
 
 
-def gateway_ok(gateway: str, timeout: float = 1.0) -> bool | None:
-    """A TCP connect to the default gateway: connected or refused both prove it answers; a timeout or
-    'no route' does not. None when there is no default route to ask."""
+def neighbour_reachable(gateway: str, arp: str = "/proc/net/arp") -> bool:
+    """Is there a completed neighbour (ARP) entry for the gateway? A gateway that drops port 80 still answers ARP."""
+    text = _read_first(arp) or ""
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        try:
+            if len(f) > 3 and f[0] == gateway and int(f[2], 16) & 2 and f[3] != "00:00:00:00:00:00":
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def gateway_ok(gateway: str, timeout: float = 1.0, arp: str = "/proc/net/arp") -> bool | None:
+    """Does the default gateway answer? A TCP connect to port 80: connected or refused both prove it. On a
+    timeout (a gateway that drops the port) the neighbour table decides: a resolved entry means the gateway
+    answered ARP. None when there is no default route to ask."""
     if not gateway:
         return None
     try:
@@ -1031,7 +1075,7 @@ def gateway_ok(gateway: str, timeout: float = 1.0) -> bool | None:
     except ConnectionRefusedError:
         return True
     except OSError:
-        return False
+        return neighbour_reachable(gateway, arp)
 
 
 def dns_ok(host: str) -> bool | None:
