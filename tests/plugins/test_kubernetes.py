@@ -1174,6 +1174,6 @@ def test_node_usage_age_of_1000_days_is_not_cut(rich_view):
         facts[f"node/{n}/created"] = rich_view.now - 1400 * 86400
     old = replace(rich_view, facts=facts)
     for name in ("node_usage", "nodes"):
-        for w in (80, 100, 120, 160):
+        for w in (80, 100, 120, 160, 240):
             rows = render(KubernetesPlugin.widgets[name]({}), old, w, 8, LINUX_BLOCKS).splitlines()
             assert "1400d" in rows[1], (name, w, rows[1])
