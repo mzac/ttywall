@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
 from datetime import date, datetime, timezone
@@ -139,15 +140,17 @@ class EndOfLifePlugin(Plugin):
         self._loaded = True
         try:
             saved = ctx.load_state()
-            tables = saved.get("tables") if isinstance(saved, dict) else None
-            for url, ent in (tables.items() if isinstance(tables, dict) else ()):
-                at, rows = ent
-                if (isinstance(url, str) and isinstance(at, (int, float)) and not isinstance(at, bool)
-                        and at <= self._now() + 60 and isinstance(rows, list) and rows
-                        and all(isinstance(r, dict) and "cycle" in r for r in rows)):
-                    self._cache[url] = (float(at), rows)
         except Exception:  # a damaged saved state is just an empty cache
-            self._cache.clear()
+            return
+        tables = saved.get("tables") if isinstance(saved, dict) else None
+        for url, ent in (tables.items() if isinstance(tables, dict) else ()):
+            if not (isinstance(ent, list) and len(ent) == 2):  # one damaged entry does not cost the others
+                continue
+            at, rows = ent
+            if (isinstance(url, str) and isinstance(at, (int, float)) and not isinstance(at, bool)
+                    and math.isfinite(at) and at <= self._now() + 60 and isinstance(rows, list) and rows
+                    and all(isinstance(r, dict) and "cycle" in r for r in rows)):
+                self._cache[url] = (float(at), rows)
 
     def _save(self, ctx: Context) -> None:
         if not self._dirty:

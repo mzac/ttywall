@@ -292,10 +292,16 @@ async def test_cache_survives_a_restart_within_the_state_limit(eol):
 
 async def test_damaged_or_oversized_saved_state_is_ignored_or_trimmed(eol):
     h = make(eol, products=["debian:12"])
-    h.ctx.save_state({"tables": {"x": "bad", f"{eol.url}/api/debian.json": [NOW + 10**6, [{"cycle": "1"}]]}})
+    h.ctx.save_state({"tables": {"x": "bad", "y": [1], f"{eol.url}/api/debian.json": [NOW + 10**6, [{"cycle": "1"}]]}})
     await h.plugin.poll(h.ctx)
     assert eol.count("debian") == 1  # the future-dated entry was not trusted
     await h.sessions.close()
+    good = h.ctx.load_state()  # what that poll saved: a sound entry next to damaged ones still counts
+    h = make(eol, products=["debian:12"])
+    h.ctx.save_state({"tables": {"x": "bad", "z": [float("nan"), [{"cycle": "1"}]], **good["tables"]}})
+    await h.plugin.poll(h.ctx)
+    await h.sessions.close()
+    assert eol.count("debian") == 1  # served from the saved table, no new request
     from ttywall.plugins import endoflife as m
     p = EndOfLifePlugin(now=lambda: NOW, pause=0)
     h = make(eol, p, products=["debian:12"])
