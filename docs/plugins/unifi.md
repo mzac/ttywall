@@ -101,3 +101,5 @@ Classic: `stat/health` every `interval` (10 s), `stat/device` every `device_inte
 `client_interval` (60 s), about 0.2 requests per second. Integration: devices every 30 s (one request per 200
 devices), clients every 60 s, and the site id once. **At most 2 requests are in flight at any time** (the gateway
 times out under bursts). Not a stream. `Test` makes one request.
+
+The source publishes the fact `strip` for the core `strip` widget, such as `ok 14 ms` (WAN status and latency; `down` or `degraded` when not ok; `2 off` added when devices are offline).

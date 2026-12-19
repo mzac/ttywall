@@ -629,3 +629,15 @@ async def test_threshold_start_time_survives_a_restart(ha):
         await h2.until(lambda: set((h2.ctx.load_state() or {}).get("since", {})) == {"sensor.rack_temperature"})
     finally:
         await h2.stop()
+
+
+async def test_strip_fact_from_strip_entities(ha):
+    h = mk(ha, config={"strip_entities": ["sensor.battery_level", "sensor.house_power"], "updates": False})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and "strip" in h.last.facts)
+        text = h.last.facts["strip"]
+        assert text and "None" not in text and len(text) <= 40
+        assert "%" in text
+    finally:
+        await h.stop()

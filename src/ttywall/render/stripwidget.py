@@ -2,7 +2,8 @@
 ``K8S 8/8 · NET ok 14 ms · ICINGA 8w 4c(ack) · UPS 100% 1h``. No border: it is meant to sit in one or two rows.
 
 Options (``OPTIONS_SCHEMA``): ``sources`` (the order; each an id or ``{source, label}``; default every source in
-registration order) and ``compact`` (no ``·`` separators, two spaces between cells).
+registration order), ``compact`` (no ``·`` separators, two spaces between cells) and ``hide_ok`` (leave out the
+sources that are ok, green; stale, failed, missing and problem sources stay; ``all ok`` when none is left).
 
 The text of a cell is the source's fact ``strip`` when it publishes one (a short string, the optional hook: a plugin
 needs no API change to offer it), else the state and the open problems: ``ok``, ``2c 1w`` (crit, warn; ``u``
@@ -37,6 +38,7 @@ OPTIONS_SCHEMA: dict[str, Any] = {
     "properties": {
         "sources": {"type": "array", "maxItems": MAX_SOURCES, "items": _SRC},
         "compact": {"type": "boolean"},
+        "hide_ok": {"type": "boolean"},
     },
 }
 
@@ -118,6 +120,11 @@ def draw_strip(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> None
     if not cells:
         canvas.text_ellipsis(0, 0, "strip: no sources", canvas.w, W.C_DIM)
         return
+    if options.get("hide_ok"):
+        cells = [c for c in cells if not (c[2] == W.C_LIGHTGREEN and not c[3])]
+        if not cells:
+            canvas.text_ellipsis(0, 0, "all ok", canvas.w, W.C_LIGHTGREEN)
+            return
     lines = min(MAX_LINES, canvas.h)
     x, y = 0, 0
     for i, (label, text, fg, dim) in enumerate(cells):

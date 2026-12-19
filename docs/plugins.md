@@ -443,14 +443,14 @@ The box has a quiet grey border and the box title. A `template` widget (text wit
 **`strip`** (core, no source prefix, issue #159) is one line (two when narrow) with one coloured cell per source, such as
 `K8S 8/8 · NET ok 14 ms · ICINGA 4c 8w 1c(ack) · UPS 100% 1h`. It has no border and fits in one or two rows. Options
 (`render/stripwidget.py` `OPTIONS_SCHEMA`): `sources` (the order; each an id or `{source, label}`; default every source)
-and `compact` (two spaces instead of the dot between cells). The text of a cell is the source's **fact `strip`** when it
+`compact` (two spaces instead of the dot between cells) and `hide_ok` (leave out the sources that are ok; `all ok` when none is left). The text of a cell is the source's **fact `strip`** when it
 publishes one (an optional convention of a plugin: a short string of at most 40 characters, no API change), else the
 state and open problems (`ok`, `4c 8w`: crit, warn, `u` unknown; `1c(ack)` for acknowledged ones; `stale`, `failed`,
 `auth failed`). The colour follows the worst severity: green, amber, red (not bold when every open problem is acknowledged); a stale or
 failed source is dim. When the cells
 do not fit in two lines the rest becomes `+N`. A page holds on a crit when a strip shows a source that has one.
 
-The `strip` fact stays a convention (no plugin API change; decided in #209). Built in: `kubernetes` (ready nodes), `ping`, `nut`, `speedtest`; other
+The `strip` fact stays a convention (no plugin API change; decided in #209). Built in: `kubernetes` (ready nodes), `ping`, `nut`, `speedtest`, `unifi` (`ok 14 ms`), `homeassistant` (the `strip_entities` option, such as `100% 1h` for a UPS); `icinga` keeps the problem counts, which already match; other
 sources show the problem counts. A plugin author sets `facts["strip"]` in the snapshot: a short
 string, at most 40 characters are shown (comment in `examples/plugin-template/example.py`).
 
