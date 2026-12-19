@@ -666,8 +666,8 @@ class HomeAssistantPlugin(Plugin):
         sel = self._select(ctx)
         if self._sub_id is not None and sel == self._sel:
             return
+        self.state_drop_unselected(sel)  # on the first call: start times saved for entities no longer watched
         if self._sub_id is not None:
-            self.state_drop_unselected(sel)
             try:
                 await conn.call({"type": "unsubscribe_events", "subscription": self._sub_id})
             except HAError:

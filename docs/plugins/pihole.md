@@ -47,7 +47,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Condition | Severity (key in `severity`) |
 |---|---|
 | Blocking disabled (`/api/dns/blocking` is `disabled`, or v5 `status`); a timed disable adds "back on in 5m" | warn (`protection_off`) |
-| Blocking disabled for longer than `protection_crit_after` (default 1 hour, from first seen) | crit (`protection_long`) |
+| Blocking disabled for longer than `protection_crit_after` (default 1 hour, from when ttywall first saw it off; kept in the runtime state across a ttywall restart) | crit (`protection_long`) |
 | Blocking `failed` (FTL runs but cannot filter) | crit (`dns_down`) |
 | Gravity list older than `gravity_max_age_days` (default 14) | warn (`gravity_old`) |
 | Pi-hole / FTL not reachable (the web server is FTL itself) | the source is `failed`: an unknown problem, last data stays with its age |

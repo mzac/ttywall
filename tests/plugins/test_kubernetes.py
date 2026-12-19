@@ -1137,3 +1137,28 @@ def test_node_usage_short_headers_give_the_bars_cells(rich_view, monkeypatch):
     for w in (80, 100, 120, 160):
         rows, _ = longest(w, long_up)
         assert "400d" in rows[1], (w, rows[1])
+
+
+async def test_problem_start_time_survives_a_restart(k8s):
+    clock = Clock()
+    h = mk(k8s, clock)
+    k8s.add("pods", pod("web-crash", waiting="CrashLoopBackOff"))
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and sev(h, "pod/apps/web-crash") is Severity.CRIT)
+        since = h.item("pod/apps/web-crash").since
+        await h.until(lambda: "pod/apps/web-crash" in ((h.ctx.load_state() or {}).get("since") or {}))
+        saved = h.ctx.load_state()
+    finally:
+        await h.stop()
+    clock.t += 900  # ttywall restarted fifteen minutes later: the problem keeps its start time
+    h2 = mk(k8s, clock)
+    h2.ctx.save_state(saved)
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and sev(h2, "pod/apps/web-crash") is Severity.CRIT)
+        assert h2.item("pod/apps/web-crash").since == since
+        k8s.delete("pods", "apps", "web-crash")  # recovered: its saved start time goes too
+        await h2.until(lambda: "pod/apps/web-crash" not in ((h2.ctx.load_state() or {}).get("since") or {}))
+    finally:
+        await h2.stop()

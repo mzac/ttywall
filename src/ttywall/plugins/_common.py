@@ -7,6 +7,7 @@ third-party plugin copies what it needs (``examples/plugin-template/`` does).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -15,6 +16,9 @@ from typing import Any, Mapping, Sequence
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints, big_number, big_size
 from ttywall.render.bignum import fit_best
+
+SINCE_BUDGET = 48 * 1024  # bytes of JSON (roughly) that write_since saves at most
+
 
 def read_since(ctx: Any, field: str = "since") -> dict[str, tuple[Severity, float]]:
     """``key -> (severity, since)`` saved by an earlier run with ``write_since`` (a damaged value is ignored)."""
@@ -36,7 +40,14 @@ def write_since(ctx: Any, since: Mapping[str, tuple[Severity, float]], saved: di
                 field: str = "since") -> None:
     """Save ``since`` for the next start when it differs from ``saved`` (a dict the caller keeps; updated here).
     Only keys, severity names and times go in, nothing from the source."""
-    doc = {k: [v[0].name.lower(), v[1]] for k, v in sorted(since.items())}
+    doc: dict[str, list[Any]] = {}
+    size = 0
+    for k, v in sorted(since.items(), key=lambda kv: (kv[1][1], kv[0])):  # the oldest first: they matter most
+        size += len(json.dumps(k)) + 40
+        if size > SINCE_BUDGET:  # stay well under the 64 KiB of save_state: the newest are left out
+            break
+        doc[k] = [v[0].name.lower(), v[1]]
+    doc = dict(sorted(doc.items()))
     if doc != saved.get(field):
         saved[field] = doc
         ctx.save_state({field: doc})

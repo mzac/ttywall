@@ -93,7 +93,7 @@ Only entities with the alert label (or matched by a threshold) are checked.
 | `update.*` entity that is `on` | info | When `updates` is true; `severity.update`. Not a problem. |
 | Websocket down | the source becomes `failed`/`stale` | Old values stay, marked with their age. |
 
-Item keys are `entity/<entity_id>` and `update/<entity_id>`, stable across restarts.
+Item keys are `entity/<entity_id>` and `update/<entity_id>`, stable across restarts. A threshold item has no time from Home Assistant, so its "since" is when ttywall first saw that severity; that time is kept in the runtime state and survives a ttywall restart.
 
 ## Widgets
 

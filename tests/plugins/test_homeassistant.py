@@ -605,3 +605,27 @@ def test_dropping_unselected_entities_also_drops_their_history(ha):
         p._series[k], p._series_at[k], p._since[k] = [1.0], 1.0, (None, 1.0)
     p.state_drop_unselected((frozenset({"sensor.a"}),))
     assert set(p._states) == set(p._series) == set(p._series_at) == set(p._since) == {"sensor.a"}
+
+
+async def test_threshold_start_time_survives_a_restart(ha):
+    h = mk(ha)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.item("entity/sensor.rack_temperature"))
+        first = h.item("entity/sensor.rack_temperature")
+        assert first.severity is Severity.WARN and first.since == ha.clock.t
+        saved = h.ctx.load_state()
+    finally:
+        await h.stop()
+    assert set(saved["since"]) == {"sensor.rack_temperature"}
+    ha.clock.t += 600  # ttywall restarted ten minutes later; a stale key for an entity no longer watched is dropped
+    saved["since"]["sensor.gone"] = ["crit", 1.0]
+    h2 = mk(ha)
+    h2.ctx.save_state(saved)
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and h2.item("entity/sensor.rack_temperature"))
+        assert h2.item("entity/sensor.rack_temperature").since == first.since
+        await h2.until(lambda: set((h2.ctx.load_state() or {}).get("since", {})) == {"sensor.rack_temperature"})
+    finally:
+        await h2.stop()

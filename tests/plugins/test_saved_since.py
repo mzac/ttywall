@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ttywall.plugin_api import Severity
 from ttywall.plugins._common import read_since, write_since
 
@@ -37,3 +39,13 @@ def test_damaged_values_are_ignored():
         ctx.state = bad
         out = read_since(ctx)
         assert out == ({"f": (Severity.CRIT, 7.0)} if isinstance(bad, dict) and isinstance(bad.get("since"), dict) else {})
+
+
+def test_a_large_map_keeps_the_oldest_under_the_budget():
+    ctx, saved = Ctx(), {}
+    since = {f"pod/ns/{'p' * 200}-{i:05d}": (Severity.WARN, 1000.0 + i) for i in range(2000)}
+    write_since(ctx, since, saved)
+    back = read_since(ctx)
+    assert 0 < len(back) < len(since)
+    assert len(json.dumps(ctx.state)) < 64 * 1024
+    assert min(t for _, t in back.values()) == 1000.0  # the oldest are the ones kept

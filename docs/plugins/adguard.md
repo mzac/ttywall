@@ -40,7 +40,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Condition | Severity (key in `severity`) |
 |---|---|
 | Protection (blocking) disabled; a timed pause (`protection_disabled_duration`) adds "back on in 10m" | warn (`protection_off`) |
-| Protection disabled for longer than `protection_crit_after` (default 1 hour; measured from when ttywall first saw it off, so a ttywall restart restarts the clock) | crit (`protection_long`) |
+| Protection disabled for longer than `protection_crit_after` (default 1 hour; measured from when ttywall first saw it off; that time is kept in the runtime state, so a ttywall restart does not restart the clock) | crit (`protection_long`) |
 | DNS server not running | crit (`dns_down`) |
 | AdGuard Home not reachable | the source is `failed`: an unknown problem, and the last data stays on screen with its age |
 | Wrong user or password | `auth failed`, not retried quickly |
