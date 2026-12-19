@@ -31,8 +31,9 @@ which ttywall generates (mode 0600) on first start.
 
 A new instance accepts `admin` / `admin` and forces a new password at the first sign-in. Until it is changed, pairing and
 the API are off and the log warns on every start. Set `TTYWALL_ADMIN_PASSWORD` (or `_FILE`) to skip the default; the Helm
-chart requires it. `TTYWALL_ALLOWED_HOSTS` (a list of host names) restricts the default login, while the password is
-still unchanged, to requests carrying those names in the `Host` header. Do not publish the port before the first login.
+chart requires it. While the password is still unchanged, the default login is accepted only when the page is opened by IP
+address or as `localhost` (protection against DNS rebinding); `TTYWALL_ALLOWED_HOSTS` (a list of host names) adds names
+that may be used as well. Do not publish the port before the first login.
 
 Sign-in uses scrypt password hashes, server-side sessions, CSRF and cross-site checks, login throttling, and two roles:
 admin and viewer. API tokens have a scope (`read`, `control`, `admin`); see [INTERFACES.md](INTERFACES.md) section 12.
@@ -49,8 +50,9 @@ Every change and sign-in is in the audit log.
   it off: the API key would cross the network in clear. A switched-on option is shown as a warning.
 - The server cannot run commands on a display or update it. The display accepts a closed set of server commands. Anyone
   with the device can read the key it stores: revoke it if the device is lost.
-- A keyboard on a display has no login. The per-display mode `off`, `navigate` (default) or `operate` (acknowledge, mute,
-  screen off) decides what a person at the device may do; use `operate` only where the device is in a place you trust.
+- A keyboard on a display has no login. The per-display mode decides what a person at the device may do: `off`,
+  `navigate` (default: change pages, open details, blank the screen) or `operate` (also acknowledge, mute and run
+  timers). Use `operate` only where the device is in a place you trust.
 
 ## The web interface and the proxy
 
@@ -70,16 +72,18 @@ until then, limit it with the network or the proxy (for example, only answer `/m
 ## The SSH viewer
 
 An optional pty viewer, off unless `server.ssh.listen` is set. It takes public keys only (Settings > Users, viewer keys),
-refuses shell, exec, forwarding and file transfer, and shows the dashboard read-only. Displays do not use it. Leave it
-off unless you want it; if you enable it, it is one more open port.
+gives an interactive pty only (no command execution, forwarding, subsystems or file transfer) and shows the dashboard. Its keys are
+not limited by a keyboard mode: digits and `n` change the page, and `a` acknowledges all problems, so treat every viewer
+key as an operator. Displays do not use it. Leave it off unless you want it; if you enable it, it is one more open port.
 
 ## Home Assistant app mode
 
 In app mode ttywall trusts the user name headers sent by Home Assistant's ingress, but only from the Supervisor's address
 (`172.30.32.2`), judged by the TCP peer. A forged header on the direct port (8443) is ignored and signs nobody in. Roles
-come from the `ha_admins` option (empty: every Home Assistant administrator who reaches the panel is an administrator,
-others are viewers). The Supervisor token is held in memory, never
-stored. The display port is on your network: pairing and the pin protect it as in any deployment. Details: [home-assistant.md](home-assistant.md).
+come from the `ha_admins` option: users named there are administrators, others viewers; with the list empty everyone who
+reaches the panel is an administrator (the panel is admin-only in Home Assistant). There is no first-run `admin` /
+`admin` in app mode: the direct port takes local accounts only. The Supervisor token is held in memory, never stored.
+The display port is on your network: pairing and the pin protect it as in any deployment. Details: [home-assistant.md](home-assistant.md).
 
 ## Backups
 
