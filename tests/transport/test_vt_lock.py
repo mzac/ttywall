@@ -64,3 +64,9 @@ def test_status_net_checks_are_validated():
         "link": "a[31mb" + "z" * 74}
     for bad in ("up", [], {}, {"clock": None}, {"link": ""}):
         assert "net" not in _clean_status({"net": bad})
+
+
+def test_status_time_is_cleaned():
+    from ttywall.transport.displayws import _clean_status
+
+    assert "time" not in _clean_status({"time": "x"}) and "time" not in _clean_status({"time": -12})

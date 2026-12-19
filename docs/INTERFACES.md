@@ -294,6 +294,9 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   aiohttp's frame reader (`install_mask_guard`, right after `prepare`): an unmasked client frame closes with 1002 (RFC 6455 5.1).
 - Network checks (#310): `S` may carry `net {clock, gateway, dns: bool, link: str}` (client, every 5 min while connected, with the
   health keys); `displayws._clean_net` validates, `record_seen` stores it, `DisplayRow.public()` exposes `net`, the Displays page shows it while the display is connected.
+- Clock check (#278): `S` carries `time` (epoch seconds); `DisplaySession._status` turns it into `clock_skew` (device minus server at receipt),
+  stored in `displays.last_status`, exposed by `DisplayRow.public()`, gauge `ttywall_display_clock_skew_seconds{display}` (removed on disconnect),
+  read by the `displays` plugin (`clock_warn`/`clock_crit`) and shown on the Displays page.
 - Health: `S` frames may carry `cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime` (with `temp_c`, `throttled`);
   `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and
   `DisplayRow.public()` exposes `health`. The `displays` plugin reads them through `plugins.displays.set_provider`

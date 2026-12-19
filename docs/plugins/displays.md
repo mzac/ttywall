@@ -14,6 +14,8 @@ Add one instance (type `displays`). Every enabled, paired display gets one item 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `clock_crit` | number | `3600` | **Clock off critical.** Critical when the difference is this many seconds (0 = off) |
+| `clock_warn` | number | `60` | **Clock off warning.** Warning when a display's clock differs from the server's by this many seconds (0 = off). The server's own clock is the reference |
 | `disk_crit` | number | `97` | **Disk critical.** |
 | `disk_warn` | number | `90` | **Disk warning.** Percent of the root file system used |
 | `load_factor` | number | `2` | **Load per core.** Warning when the one-minute load is above this many times the CPU cores (0 = off) |
@@ -36,6 +38,7 @@ Add one instance (type `displays`). Every enabled, paired display gets one item 
 | Root file system used at or above `disk_warn` (90 %) / `disk_crit` (97 %) | warn / crit |
 | Memory in use (without caches) at or above `mem_warn` (90 %) / `mem_crit` (97 %) | warn / crit |
 | One-minute load above `load_factor` (2) x the CPU cores the device reports | warn |
+| The display's clock differs from the server's by `clock_warn` (60 s) / `clock_crit` (3600 s) or more (the client sends its time in every status frame; the server compares at receipt, so network delay of a second or two is the noise floor) | warn / crit (0 turns a level off) |
 | Raspberry Pi reports under-voltage or throttling right now | `throttled` (default warn; `ok` ignores it) |
 | No status frame for `offline_after` (300 s) | no health item (its readings are stale; the table marks it with `!`) |
 | No status frame for `offline_unknown` seconds (0 = never, the default) | unknown ("offline (no status for over ...)") |

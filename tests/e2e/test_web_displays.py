@@ -176,3 +176,39 @@ def test_network_checks_line(server, size):  # noqa: F811
             assert pg.locator("tr", has_text=name).locator(".sub.net").count() == 0
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_clock_off_line(server, size):  # noqa: F811
+    """#278: a display whose reported time is 10 minutes behind is flagged on the Displays page."""
+    import time
+
+    from tests.e2e.test_web_m10 import shot
+
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            name = f"clk{size['width']}"
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))
+            stop = threading.Event()
+            fake_display(server["https"], key, stop, status={"screen": "on", "time": time.time() - 600})
+            try:
+                line = None
+                for _ in range(60):
+                    pg.goto(base + "displays")
+                    line = pg.locator("tr", has_text=name).locator(".clock-off")
+                    if line.count():
+                        break
+                    pg.wait_for_timeout(100)
+                assert line.inner_text().startswith("clock behind by 10m")
+                shot(pg, f"clock-off-{size['width']}")
+                assert pg.evaluate(NOSCROLL)
+            finally:
+                stop.set()
+        finally:
+            br.close()

@@ -183,6 +183,8 @@ class ViewerRegistry:
         self._m_screen = m.gauge("ttywall_display_screen_on", "Display screen state", ["display"])
         self._m_outdated = m.gauge("ttywall_display_client_outdated",
                                    "The connected display's client differs from the one this server serves (1) or not (0)", ["display"])
+        self._m_skew = m.gauge("ttywall_display_clock_skew_seconds",
+                               "The display's clock minus the server's, seconds, as of its last status frame (#278)", ["display"])
         self._m_gfx_frames = m.counter("ttywall_gfx_frames_total", "Graphics pictures sent", ["display"])
         self._m_gfx_skipped = m.counter("ttywall_gfx_skipped_total", "Graphics ticks skipped (window, queue or cap)",
                                         ["display"])
@@ -246,6 +248,7 @@ class ViewerRegistry:
                 self.remove(v)
                 self._m_conn.remove(display=v.display_id)
                 self._m_outdated.remove(display=v.display_id)
+                self._m_skew.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
                            self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen):
                     mm.remove(display=v.display_id)
@@ -357,7 +360,7 @@ class ViewerRegistry:
         v = self._viewers.get(display_id)
         if v is not None:
             self.remove(v)
-        for mm in (self._m_conn, self._m_outdated, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
+        for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
                    self._m_gfx_render, self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen,
                    self.keyboard._m_keys):
             mm.remove_matching(display=display_id)
@@ -384,6 +387,7 @@ class ViewerRegistry:
             self._m_viewers.set(len(self._viewers))
             self._m_conn.set(0, display=v.display_id)
             self._m_outdated.remove(display=v.display_id)
+            self._m_skew.remove(display=v.display_id)
             if v.display_id.startswith("viewer:"):
                 # an SSH pty viewer is not a configured display: nothing keeps its series, so none outlive the session
                 self.forget_metrics(v.display_id)
@@ -439,6 +443,8 @@ class ViewerRegistry:
             v.last_grid = None
             self._wake.set()
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
+        if isinstance(status.get("clock_skew"), (int, float)):
+            self._m_skew.set(status["clock_skew"], display=v.display_id)
 
     # ---- page control -------------------------------------------------------------------
 

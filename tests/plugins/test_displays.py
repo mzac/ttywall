@@ -130,3 +130,25 @@ def test_cores_is_validated():
     assert _clean_status({"cores": 4})["cores"] == 4
     for bad in (-1, 5000, "4", True):
         assert "cores" not in _clean_status({"cores": bad})
+
+
+def test_clock_skew_thresholds():
+    def one(skew, cfg=None):
+        it = D.build_snapshot([{"id": "x", "name": "x", "last_seen": NOW, "status": {"clock_skew": skew}}],
+                              cfg or {}, NOW).items[0]
+        return it.severity, it.detail
+    assert one(2.0)[0] is Severity.OK
+    assert one(59.9)[0] is Severity.OK
+    assert one(60)[0] is Severity.WARN and "ahead" in one(60)[1]
+    assert one(-120)[0] is Severity.WARN and "behind" in one(-120)[1]
+    assert one(-3600)[0] is Severity.CRIT
+    assert one(-3600, {"clock_warn": 0, "clock_crit": 0})[0] is Severity.OK
+    assert one(90, {"clock_warn": 120})[0] is Severity.OK
+
+
+def test_status_time_becomes_skew_only_when_plausible():
+    assert _clean_status({"time": 1_800_000_000.5})["time"] == 1_800_000_000.5
+    assert _clean_status({"time": 30.0})["time"] == 30.0  # a Pi without a real-time clock, before NTP
+    for bad in ("now", True, -1, float("nan"), float("inf"), 1e12, None):
+        assert "time" not in _clean_status({"time": bad})
+    assert "clock_skew" not in _clean_status({"clock_skew": 5})
