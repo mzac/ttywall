@@ -1,0 +1,9 @@
+# Optional: a Gateway API HTTPRoute for the web interface instead of ingress.yaml (docs/kubernetes.md).
+# Copy and edit httproute.yaml (the Gateway in parentRefs, the host name), then in deploy/kubernetes/kustomization.yaml add:
+#   components:
+#     - components/httproute
+# Needs the Gateway API CRDs and a Gateway. Not part of the default build.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - httproute.yaml

@@ -1,0 +1,24 @@
+# Same route as the chart's httpRoute (charts/ttywall/templates/httproute.yaml): the web interface through a Gateway.
+# Displays can connect as https://<hostname> with the Gateway's certificate, or to the ttywall-display Service.
+# Add the Gateway's addresses to the server's trusted proxies.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ttywall
+spec:
+  parentRefs:
+    - name: example-gateway
+      namespace: gateway-system
+  hostnames:
+    - ttywall.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      # Live updates and the display WebSocket are long-lived: no request timeout where the Gateway supports it.
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: ttywall-http
+          port: 8080

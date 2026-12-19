@@ -53,6 +53,16 @@ The same objects without Helm: namespace (with the `restricted` label), ServiceA
 Deployment, the two Services. `ingress.yaml` and `service-ssh.yaml` are optional (uncomment them in `kustomization.yaml`
 after editing). Change the image tag in `kustomization.yaml`.
 
+For the Gateway API instead of an Ingress there is an optional component, `components/httproute` (the same route as the
+chart's `httpRoute`; not in the default build). Edit `components/httproute/httproute.yaml` (the Gateway in `parentRefs`,
+the host name), then add to `kustomization.yaml`:
+
+```yaml
+components:
+  - components/httproute
+```
+
+
 ## Pulling backups with a CronJob
 
 Besides volume snapshots, a job can copy the newest backup (manual or scheduled, made in Settings > Backup) out of the
