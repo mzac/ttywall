@@ -306,3 +306,26 @@ async def test_session_timeouts_are_settings(env):
         assert (await call(env, "get", "auth/me")).status == 200
     env.clock.advance(40000)
     assert (await call(env, "get", "auth/me")).status == 401
+
+
+async def test_viewer_key_delete_ends_attached_session_and_drops_series(env):
+    from tests.transport.conftest import fake_diff, fake_render
+    from ttywall.config import build_config
+    from ttywall.core.state import Store
+    from ttywall.render.term import XTERM
+    from ttywall.transport.viewers import Viewer, ViewerRegistry
+    from ttywall.web.context import CTX
+    await env.login()
+    r = await call(env, "post", "viewer-keys", json={"name": "k1", "public_key": KEY})
+    kid = (await r.json())["id"]
+    reg = ViewerRegistry(Store(), build_config({}), render=fake_render, differ=fake_diff, attach=lambda p: b"A")
+    closed = []
+    v = Viewer("viewer:k1", 40, 10, XTERM, "", lambda b: None)
+    v.close = lambda: closed.append(1)
+    reg.add(v)
+    reg._m_conn.set(1, display="viewer:k1")
+    assert 'display="viewer:k1"' in reg.metrics.exposition()
+    env.app[CTX].registry = reg
+    assert (await call(env, "delete", f"viewer-keys/{kid}")).status == 200
+    assert closed == [1]
+    assert 'display="viewer:k1"' not in reg.metrics.exposition()
