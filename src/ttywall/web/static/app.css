@@ -224,6 +224,7 @@ tr.box.missing td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .pe-notegrid textarea { width:100%; box-sizing:border-box; }
 .pe-notegrid p.actions { margin:.1rem 0; }
 @media (max-width:900px) { .pe-notegrid { grid-template-columns:1fr; } }
+@media (min-width:901px) { .pe-notegrid .pe-notelabel { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); } }  /* the legend "Note text" names it: one row less in the fixed-height tools */
 #pe-status { height:2.6em; overflow:hidden; }  /* fixed: a message must not resize the preview under a drag */
 .pe-gap { margin-left:.6rem; }
 #pe-remove { margin-left:.6rem; }
