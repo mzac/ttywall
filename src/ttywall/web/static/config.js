@@ -508,7 +508,7 @@
       var NUM = { age: 1, items: 1 };
       var view = { sort: 'id', dir: 'ascending', filter: '', show: 'all' };
       var SHOWS = { all: 1, problems: 1, disabled: 1, file: 1 };
-      function take(sv) { if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; view.dir = sv.dir === 'descending' ? 'descending' : 'ascending'; if (typeof sv.filter === 'string') view.filter = sv.filter; view.show = sv.show in SHOWS ? sv.show : 'all'; } }
+      function take(sv) { if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; view.dir = sv.dir === 'descending' ? 'descending' : 'ascending'; if (typeof sv.filter === 'string') view.filter = sv.filter; view.show = typeof sv.show === 'string' && Object.prototype.hasOwnProperty.call(SHOWS, sv.show) ? sv.show : 'all'; } }
       try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
       // a link such as sources#sort=state&q=failed wins over the remembered view
       function fromHash() {
