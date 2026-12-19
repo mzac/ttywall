@@ -215,7 +215,7 @@ def _run(br, base: str, server) -> None:
     pg.wait_for_selector("#test-result:has-text('Failed')")
     assert SECRET not in pg.inner_text("#test-result")
     shot(pg, "sources-form")
-    with pg.expect_navigation():
+    with pg.expect_event("load"):
         pg.click("#source-form button[type=submit]")
     pg.wait_for_selector("tr[data-id=ha1]")
     assert SECRET not in pg.content()
@@ -224,14 +224,14 @@ def _run(br, base: str, server) -> None:
     assert pg.input_value("input[data-secret=token]") == ""
     assert "stored (leave blank to keep it)" in pg.inner_text("#source-form")
     pg.fill("#f-url", "http://192.0.2.10:8123")
-    with pg.expect_navigation():
+    with pg.expect_event("load"):
         pg.click("#source-form button[type=submit]")
     pg.click("tr[data-id=ha1] button[data-act=edit]")
     pg.wait_for_selector("#f-url")
     assert pg.input_value("#f-url") == "http://192.0.2.10:8123"
     assert "stored (leave blank" in pg.inner_text("#source-form")  # saving blank kept the secret
     pg.click("#src-cancel")
-    with pg.expect_navigation():
+    with pg.expect_event("load"):
         pg.click("tr[data-id=ha1] button[data-act=disable]")
     assert "disabled" in pg.inner_text("tr[data-id=ha1]")
     # a disabled source stands out: its row is tinted, Enable is a filled button, Disable (on others) is amber
@@ -330,6 +330,8 @@ def _run(br, base: str, server) -> None:
         vp = pg.context.new_page()
         vp.goto(base + href)
         vp.wait_for_selector("#view-info:has-text('100x30')", timeout=10000)
+        # the info line is set before the first picture arrives: wait for the picture, not for a time
+        vp.wait_for_function("() => document.querySelector('#view-screen').textContent.includes('renamed')", timeout=10000)
         mirror = vp.inner_text("#view-screen")
         assert "renamed" in mirror and "\x1b" not in mirror  # the rule saved above renamed the problem
         shot(vp, "displays-open")
@@ -338,7 +340,7 @@ def _run(br, base: str, server) -> None:
         pg.click("#asec-tab-content")
         pg.check("#assign-pages input[value=spare]")
         pg.fill("#assign-rotate", "30")
-        with pg.expect_navigation():
+        with pg.expect_event("load"):
             pg.click("#assign-form button[type=submit]")
         r = pg.request.get(base + f"api/v1/displays/{did}")
         assert r.ok
@@ -417,7 +419,7 @@ def test_paste_kubeconfig_and_choose_context(server):
             pg.wait_for_selector("#f-context option[value=prod]", state="attached")
             pg.select_option("#f-context", "prod")
             pg.fill("#src-id", "kpaste")
-            with pg.expect_navigation():
+            with pg.expect_event("load"):
                 pg.click("#source-form button[type=submit]")
             pg.wait_for_selector("tr[data-id=kpaste]")
             assert "e2e-kubeconfig-leak-31337" not in pg.content()

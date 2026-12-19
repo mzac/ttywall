@@ -25,6 +25,54 @@ jobs:
       - run: pip install -e ".[dev]" pyyaml jsonschema
       - run: python -m pytest -q
 
+  browser:
+    name: Browser tests
+    # tests/e2e drives Chromium with Playwright at 1280x800 and 390x844; runs in parallel with Tests. Not a required
+    # check (the owner decides). Locally: see CONTRIBUTING.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TTYWALL_E2E_SCREENS: ${{ github.workspace }}/e2e-screens
+      TTYWALL_E2E_REQUIRE: "1"  # a missing browser fails the job instead of skipping every test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+      - run: pip install -e ".[dev]" pyyaml jsonschema playwright
+      - id: pw
+        run: |
+          echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium (the download is cached, the system libraries are not)
+        run: |
+          if [ "${{ steps.browsers.outputs.cache-hit }}" = true ]; then
+            playwright install-deps chromium
+          else
+            playwright install --with-deps chromium
+          fi
+      - name: The tests look for /usr/bin/chromium
+        run: |
+          exe=$(python -c 'from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()')
+          sudo ln -sf "$exe" /usr/bin/chromium
+          chromium --version
+      - run: python -m pytest -q -rs --maxfail=5 tests/e2e
+      - name: Screenshots (synthetic data only)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screens
+          path: e2e-screens
+          if-no-files-found: ignore
+          retention-days: 7
+
   image:
     name: Image builds and starts
     runs-on: ubuntu-latest

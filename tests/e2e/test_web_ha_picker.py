@@ -103,7 +103,7 @@ def test_pick_entities_labels_and_weather(server, fake_ha):
             pg.check(".pick-list input[value='ttywall-alert']")
             pg.click(".pick-apply")
             assert pg.input_value("#f-alert_label") == "ttywall-alert"
-            with pg.expect_navigation():
+            with pg.expect_event("load"):
                 pg.click("#source-form button[type=submit]")
             pg.wait_for_selector("tr[data-id=hapick]")
             assert TOKEN not in pg.content()

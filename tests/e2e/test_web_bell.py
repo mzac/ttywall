@@ -43,8 +43,9 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             shot(pg, f"bell-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
-                pg.click("#assign-form button[type=submit]")
+            with pg.expect_event("load"):  # a saved dialog reloads the page: wait for it, or the next goto is aborted
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200
             _open_settings(pg, base, name, phone)  # the dialog reopens on the section last used
             assert pg.is_visible("#assign-bell")

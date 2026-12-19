@@ -162,10 +162,10 @@ def test_alerts_tabs(srv, size):
             # 5. the master switch
             pg.goto(base + "alerts")
             assert "Flashing is on" in pg.inner_text("#flash-state")
-            with pg.expect_navigation():
+            with pg.expect_event("load"):
                 pg.click("#flash-now")
             assert "Flashing is off" in pg.inner_text("#flash-state")
-            with pg.expect_navigation():
+            with pg.expect_event("load"):
                 pg.click("#flash-now")
             assert "Flashing is on" in pg.inner_text("#flash-state")
 
