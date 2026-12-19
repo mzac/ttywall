@@ -60,6 +60,12 @@ async def test_online_is_all_ok_and_only_reads(nut):
     f = snap.facts["ups"][0]
     assert (f["name"], f["charge"], f["load"], f["runtime"]) == ("ups-rack", 100.0, 23.0, 1800.0)
     assert nut.commands == ["LIST UPS", "LIST VAR ups-rack", "LOGOUT"] and nut.violations == []
+    assert snap.facts["strip"] == "100% 30m"
+
+
+async def test_strip_text_on_battery(nut):
+    nut.ups["ups-rack"].update({"ups.status": "OB DISCHRG", "battery.charge": "71"})
+    assert (await poll(nut)).facts["strip"] == "on battery 71% 30m"
 
 
 async def test_on_battery_is_critical_and_clears(nut):

@@ -235,11 +235,31 @@ class NutPlugin(Plugin):
                             "desc": descr.get(name, "")[:40]})
         facts: dict[str, Any] = {"kind": "nut", "count": len(listing), "ups": listing,
                                  "on_battery": sum(1 for u in listing if "OB" in str(u["status"]).split())}
+        facts["strip"] = _strip(listing)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
         descr, vars_ = await self._session(ctx)
         return f"connected; {len(vars_)} UPS: {', '.join(sorted(vars_)[:5])}"
+
+
+def _strip(listing: list[dict[str, Any]]) -> str:
+    """Short text for the core strip widget: the lowest charge and its runtime (``100% 1h``), ``on battery`` first."""
+    if not listing:
+        return ""
+    if any("OB" in str(u.get("status", "")).split() for u in listing):
+        pre = "on battery "
+    else:
+        pre = ""
+    cs = [u for u in listing if u.get("charge") is not None]
+    if not cs:
+        return pre.strip()
+    u = min(cs, key=lambda x: x.get("charge"))
+    rt = u.get("runtime")
+    run = ""
+    if isinstance(rt, (int, float)) and rt > 0:
+        run = f" {rt / 3600:.0f}h" if rt >= 3600 else f" {rt / 60:.0f}m"
+    return f"{pre}{u["charge"]:g}%{run}"
 
 
 def _word(u: Mapping[str, Any]) -> tuple[str, int]:

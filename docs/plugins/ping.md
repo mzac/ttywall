@@ -80,6 +80,10 @@ set (a link to a satellite should not warn at 600 ms unless you say so).
 
 One item per target (`target/<name>`), cleared by the next good poll.
 
+## Strip text
+
+The source publishes the fact `strip` for the core `strip` widget, such as `2/2 14 ms` (targets up of all, average round trip).
+
 ## Widgets
 
 | Widget | Shows |

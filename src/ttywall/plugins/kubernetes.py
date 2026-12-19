@@ -944,6 +944,7 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
                       p + "created": ts(meta(n).get("creationTimestamp")) or 0.0})
         add(f"node/{name}", name, sev, detail, n, since, {"kind": "Node"})
     facts["nodes/total"], facts["nodes/ready"] = len(nodes), ready_n
+    facts["strip"] = f"{ready_n}/{len(nodes)}"  # ready nodes, for the core strip widget
 
     # pods
     counts = {"running": 0, "pending": 0, "failed": 0, "completed": 0, "total": 0}

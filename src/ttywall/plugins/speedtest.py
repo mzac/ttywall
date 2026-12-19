@@ -154,6 +154,8 @@ class SpeedtestPlugin(Plugin):
                               since=done[0]["at"], labels={"kind": "run"}))
         elif done:
             items.append(Item("last_run", "last run", Severity.OK, "completed", labels={"kind": "run"}))
+        if "down" in facts:
+            facts["strip"] = f"{facts['down']:.0f}/{facts['up']:.0f} Mbit/s" if facts.get("up") is not None else f"{facts['down']:.0f} Mbit/s"
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
