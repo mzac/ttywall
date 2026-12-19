@@ -476,7 +476,10 @@ pages:
 - **Safe**: no `eval`, no Jinja, no attribute access to Python objects. An expression reads only the state store (facts,
   items, problems, source status), never settings or secrets.
 - `POST /api/v1/pages/template-preview` (`{"text": "..."}`) returns the filled text and the mistakes of each placeholder
-  from the live state (admin).
+  from the live state (admin), plus `syntax` (the placeholders that do not parse). The page editor has a form for the
+  box: the text, a live preview next to it (refreshed 0.3 s after typing), align, vertical align, colour and bold. A page
+  save is refused (422, `field: boxes.<n>.options.text`) when a placeholder does not parse; a typo already stored shows
+  as an inline error and never drops the text.
 
 The box has a quiet grey border. Deleting a source that a template reads is refused like for a `value` box.
 

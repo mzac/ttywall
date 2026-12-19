@@ -235,6 +235,14 @@
 <label>Colour <select id="pe-note-colour" aria-label="note colour"><option value="">default</option><option>white</option><option>grey</option><option>dim</option><option>green</option><option>amber</option><option>red</option><option>cyan</option><option>blue</option></select></label>
 <label><input type="checkbox" id="pe-note-bold"> Bold</label>
 <label title="a short text of digits only (a phone number) is drawn in big digits"><input type="checkbox" id="pe-note-big"> Big digits</label></p></div></fieldset>
+<fieldset class="pe-note" id="pe-tpl" hidden><legend>Template text</legend>
+<div class="pe-notegrid"><label class="pe-notetext"><span class="pe-notelabel">Text</span> <textarea id="pe-tpl-text" rows="4" cols="24" maxlength="2000" aria-label="template text" spellcheck="false"></textarea></label>
+<div class="pe-tplprev"><pre id="pe-tpl-out" class="pe-tplout" aria-label="template preview, filled from the live state"></pre><ul id="pe-tpl-errs" class="pe-tplerrs warn-text" role="status" aria-live="polite"></ul></div></div>
+<p class="actions"><label>Align <select id="pe-tpl-align" aria-label="template align"><option value="">left</option><option value="center">center</option><option value="right">right</option></select></label>
+<label>Vertical <select id="pe-tpl-valign" aria-label="template vertical align"><option value="">top</option><option value="middle">middle</option><option value="bottom">bottom</option></select></label>
+<label>Colour <select id="pe-tpl-colour" aria-label="template colour"><option value="">default</option><option>white</option><option>grey</option><option>dim</option><option>green</option><option>amber</option><option>red</option><option>cyan</option><option>blue</option></select></label>
+<label><input type="checkbox" id="pe-tpl-bold"> Bold</label>
+<span class="dim">Values go in <code>&#123;&#123; source.fact &#125;&#125;</code>; the preview shows them now.</span></p></fieldset>
 <fieldset class="pe-note" id="pe-qrscale" hidden><legend>QR code</legend>
 <p class="actions"><label>Scale <select id="pe-qr-scale" aria-label="qr scale" title="text displays: each module is drawn N x N (half-block) cells; auto = the largest that fits the box"><option value="">default (1)</option><option value="auto">auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
 <label>Graphics displays <select id="pe-qr-pixels" aria-label="qr pixels" title="auto: drawn in pixels, as large as the box allows, on graphics displays that support it; off: always text"><option value="">pixels (auto)</option><option value="off">text (off)</option></select></label></p></fieldset>
