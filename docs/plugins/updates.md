@@ -61,6 +61,8 @@ without any release is a grey `unknown` row.
 | An update is available | info (`update`) |
 | The update was published `warn_days` (default 30; 0 = never) or more days ago, or it is a new major version and `warn_major` is on | warn (`stale`) |
 | GitHub release notes mention a CVE or a security fix | warn (`security`) |
+
+When more than one condition applies, the row takes the highest severity and its detail names every reason.
 | Up to date (GitHub rows only; WUD lists updates only) | ok |
 | One repository could not be fetched (others could) | that row is `unknown`; if all fail the source is `failed` |
 | Wrong password or token | `auth failed`; HTTP 403/429 from GitHub is a rate-limit error with back-off |
@@ -72,7 +74,7 @@ tag names) is shortened and treated as untrusted.
 
 | Widget | Shows |
 |---|---|
-| `list` | Name, current, latest and age of the new version, warnings first then oldest first. Renders from 32x5. Option `max` limits the rows |
+| `list` | Name, current, latest and age of the new version, warnings first then oldest first; below them (grey) GitHub repositories listed without a version, with their latest release, and rows that could not be fetched. Renders from 32x5. Option `max` limits the rows |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts: `updates` (how many have an update), `checked` (containers or repositories looked at), `oldest_days`.

@@ -48,7 +48,8 @@ def is_newer(latest: str, current: str) -> bool:
     """Whether ``latest`` is a newer version than ``current`` (dotted numbers; otherwise: just different)."""
     a, b = _nums(latest), _nums(current)
     if a is not None and b is not None:
-        return a > b
+        n = max(len(a), len(b))  # 1.2 == 1.2.0
+        return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
     return latest.strip().lstrip("vV") != current.strip().lstrip("vV")
 
 
@@ -189,6 +190,9 @@ class UpdatesPlugin(Plugin):
                         rel = json.loads(raw)
                         if not isinstance(rel, dict) or not isinstance(rel.get("tag_name"), str):
                             raise ValueError("unexpected answer from GitHub")
+                        # keep only what is used: release notes can be large
+                        rel = {"tag_name": rel["tag_name"], "published_at": rel.get("published_at"),
+                               "body": rel["body"][:20000] if isinstance(rel.get("body"), str) else ""}
                         etag = r.headers.get("ETag")
                         if etag:
                             self._etags[url] = (etag, rel)
@@ -239,16 +243,14 @@ class UpdatesPlugin(Plugin):
             labels.update(update="1", age="" if days is None else str(days))
             if days is not None:
                 oldest = max(oldest, days)
-            severity, why = Severity.parse(sev["update"]), ""
+            severity, why = Severity.parse(sev["update"]), []
             if r.get("security"):
-                severity, why = Severity.parse(sev["security"]), "; security fix mentioned"
-            elif warn_major and r.get("major"):
-                severity, why = Severity.parse(sev["stale"]), "; new major version"
-            elif warn_days and days is not None and days >= warn_days:
-                severity, why = Severity.parse(sev["stale"]), f"; published {days} days ago"
-            if why:
-                severity = max(severity, Severity.parse(sev["update"]))
-            detail = f"{r['current'] or '?'} -> {r['latest'] or '?'}{why}"
+                severity, why = max(severity, Severity.parse(sev["security"])), why + ["security fix mentioned"]
+            if warn_major and r.get("major"):
+                severity, why = max(severity, Severity.parse(sev["stale"])), why + ["new major version"]
+            if warn_days and days is not None and days >= warn_days:
+                severity, why = max(severity, Severity.parse(sev["stale"])), why + [f"published {days} days ago"]
+            detail = f"{r['current'] or '?'} -> {r['latest'] or '?'}" + "".join(f"; {w}" for w in why)
             items.append(Item(r["key"], r["name"], severity, detail, labels=labels))
         n = sum(1 for i in items if i.labels.get("update") == "1")
         return Snapshot(items=tuple(items), facts={"updates": n, "checked": checked, "oldest_days": oldest})
@@ -269,7 +271,8 @@ COLUMNS = (
 
 
 class ListWidget:
-    """Updates available: name, current -> latest, age of the new version. Options: ``max`` (rows)."""
+    """Updates available: name, current -> latest, age of the new version; then GitHub repositories listed without
+    a version (latest release only) and rows that could not be fetched. Options: ``max`` (rows)."""
 
     size_hints = SizeHints((32, 5), (60, 12), None, "both")
 
@@ -282,7 +285,10 @@ class ListWidget:
             notice(canvas, view, "no data")
             return
         ups = [i for i in view.items if i.labels.get("update") == "1"]
-        if not ups:
+        # GitHub entries without a running version (latest release only) and rows that could not be fetched
+        extra = [i for i in view.items if i.labels.get("update") != "1"
+                 and (i.severity is Severity.UNKNOWN or (not i.labels.get("current") and i.labels.get("latest")))]
+        if not ups and not extra:
             notice(canvas, view, "everything is up to date")
             return
 
@@ -297,6 +303,10 @@ class ListWidget:
             rows.append((Cell(it.title, fg, it.severity >= Severity.WARN), Cell(it.labels.get("current") or "-", C_GREY),
                          Cell(it.labels.get("latest") or "-", C_WHITE),
                          Cell("-" if a < 0 else "today" if a == 0 else f"{a}d" if a < 1000 else f"{a // 365}y", C_GREY)))
+        for it in sorted(extra, key=lambda i: (i.severity is not Severity.UNKNOWN, i.title)):
+            unknown = it.severity is Severity.UNKNOWN
+            rows.append((Cell(it.title, C_GREY), Cell(it.labels.get("current") or "-", C_GREY),
+                         Cell(_clip(it.detail, 40) if unknown else it.labels.get("latest") or "-", C_GREY), Cell("", C_GREY)))
         draw_table(canvas, COLUMNS, rows[: self.max] if self.max else rows)
 
 

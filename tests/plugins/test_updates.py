@@ -51,6 +51,7 @@ def test_schema_and_options():
 
 def test_versions_and_entries():
     assert is_newer("v1.3.0", "1.2.9") and not is_newer("1.2", "1.2.0") and not is_newer("1.0", "1.1")
+    assert not is_newer("1.2.0", "1.2") and is_newer("1.2.1", "1.2")
     assert is_newer("nightly-2", "nightly-1") and not is_newer("latest", "latest")
     assert is_major("2.0.0", "1.9") and not is_major("1.9", "1.2")
     assert parse_repo("example/app:1.0") == ("example/app", "1.0") and parse_repo("example/app") == ("example/app", None)
@@ -78,6 +79,8 @@ async def test_warn_days_major_and_severity_mapping(fake):
     assert k["wud/c2"].severity is Severity.INFO
     k = by_key(await poll(fake, warn_days=0, warn_major=True))
     assert k["wud/c2"].severity is Severity.WARN and "major" in k["wud/c2"].detail
+    k = by_key(await poll(fake, warn_days=30, warn_major=True))  # both reasons are named
+    assert "new major version" in k["wud/c2"].detail and "published 79 days ago" in k["wud/c2"].detail
     k = by_key(await poll(fake, warn_days=1, severity={"update": "warn", "stale": "crit"}))
     assert k["wud/c1"].severity is Severity.CRIT and k["wud/c2"].severity is Severity.CRIT
 
@@ -184,3 +187,15 @@ def test_widget_empty_clean_and_tiny_views():
     assert "up to date" in render(UpdatesPlugin.widgets["list"]({}), view_of(clean), 40, 8, LINUX)
     for w, h in ((40, 8), (1, 1), (0, 0)):
         render(UpdatesPlugin.widgets["list"]({}), view_of(Snapshot()), w, h, LINUX)
+
+
+async def test_widget_shows_latest_only_and_unfetched_rows(fake):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    snap = await poll(fake, backend="github", repositories=["example/app:v2.3.0", "example/tool", "example/none"])
+    out = render(UpdatesPlugin.widgets["list"]({}), view_of(snap, now=NOW), 60, 8, LINUX)
+    assert "example/app" in out and "example/tool" in out and "3.1.0" in out
+    assert "example/none" in out and "no release found" in out
+    only = await poll(fake, backend="github", repositories=["example/tool"])
+    out = render(UpdatesPlugin.widgets["list"]({}), view_of(only, now=NOW), 40, 8, LINUX)
+    assert "example/tool" in out and "up to date" not in out
