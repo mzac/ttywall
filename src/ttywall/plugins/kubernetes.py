@@ -1257,6 +1257,8 @@ def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, te
 
 
 BAR_WANT = 14  # bar width node_usage asks for before the text columns (STATUS, ROLES) grow past their minimum
+NET_WANT = 9  # NET RX/TX, VERSION and UPTIME ask for no more than this: longer text is cut so the bars keep the width
+VERSION_WANT = 10
 
 
 def _stretch_meters(plan: list[tuple[int, int]], cols: Sequence[Column], width: int,
@@ -1339,7 +1341,8 @@ class NodeUsageWidget:
             return fmt_age(view.now - t) if t else "-"
 
         def ver(n: str) -> str:
-            return str(g(n, "version") or "-")
+            v = str(g(n, "version") or "-")
+            return v.split("+", 1)[0] if len(v) > VERSION_WANT else v  # v1.31.4+k3s1 -> v1.31.4 when space is short
 
         def role(n: str) -> str:
             return _role_text(view, n, w.role_labels)
@@ -1362,8 +1365,8 @@ class NodeUsageWidget:
         if have("disk_used"):
             spec.append((Column("DISK", 9, 6, max_width=BAR_WANT + 16), disk))
         if have("net_rx"):
-            spec.append((Column("NET RX/TX", 9, 4, max_width=20), net))
-        spec.append((Column("VERSION", 7, 2, max_width=16), ver))
+            spec.append((Column("NET RX/TX", 9, 4, max_width=NET_WANT), net))
+        spec.append((Column("VERSION", 7, 2, max_width=VERSION_WANT), ver))
         if have("started"):
             spec.append((Column("UPTIME", 6, 3, "r"), up))
         spec.append((Column("AGE", 3, 3, "r"), age))

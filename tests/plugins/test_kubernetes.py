@@ -1069,3 +1069,24 @@ def test_node_usage_uses_the_box_width_and_can_hide_roles(rich_view):
     assert "ROLES" not in no_roles.splitlines()[0]
     nodes = render(KubernetesPlugin.widgets["nodes"]({"roles": False}), rich_view, 100, 8, LINUX_BLOCKS)
     assert "ROLES" not in nodes.splitlines()[0] and "STATUS" in nodes.splitlines()[0]
+
+
+def test_node_usage_long_version_and_net_do_not_take_the_bars_width(rich_view):
+    import re
+    from dataclasses import replace
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+    facts = dict(rich_view.facts)
+    for n in ("node1", "node2", "node3"):
+        facts[f"node/{n}/version"] = "v1.31.4+k3s1-very-long"
+        facts[f"node/{n}/net_rx"], facts[f"node/{n}/net_tx"] = 123456789012, 987654321098
+    long = replace(rich_view, facts=facts)
+
+    def bars(v):
+        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, 160, 45, LINUX_BLOCKS).splitlines()
+        return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
+
+    rows, longest = bars(long)
+    assert longest >= bars(rich_view)[1] - 1  # long text costs the bars (almost) nothing
+    assert "v1.31.4" in rows[1] and "k3s1" not in rows[1]
+    assert "ROLES" in rows[0] and "DISK" in rows[0] and "UPTIME" in rows[0]
