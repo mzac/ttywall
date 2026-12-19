@@ -154,9 +154,12 @@ def metrics_token(web_ctx: Any) -> str | None:
     from ttywall.settings.secrets import NeedsReentry
 
     try:
-        return web_ctx.settings.get_secret("settings", "general", "metrics_token")
+        tok = web_ctx.settings.get_secret("settings", "general", "metrics_token")
     except NeedsReentry:
         return "\x00unreadable"
+    if tok is None:
+        return None
+    return tok.strip() or "\x00empty"  # the header value is stripped too; an empty stored token never matches
 
 
 Probe = Callable[[], "str | None"]  # None = healthy, else a short reason

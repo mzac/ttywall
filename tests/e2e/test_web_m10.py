@@ -348,9 +348,10 @@ def _run(br, base: str, server) -> None:
     pg.goto(base + "settings#general")
     pg.click("#settings-tabs a[data-tab=general]")
     assert "No token" in pg.inner_text("#g-metrics_token-state")
-    pg.fill("#g-metrics_token", "scrape-token-1"); pg.click("#general-form button[type=submit]")
+    assert not pg.is_visible("#g-metrics-clear")  # nothing to remove
+    pg.fill("#g-metrics_token", "scrape-token-00001"); pg.click("#general-form button[type=submit]")
     pg.wait_for_selector("#g-metrics_token-state:has-text('A token is stored')")
-    assert "scrape-token-1" not in pg.content() and pg.input_value("#g-metrics_token") == ""
+    assert "scrape-token-00001" not in pg.content() and pg.input_value("#g-metrics_token") == ""
     shot(pg, "metrics-token")
     pg.click("#g-metrics-clear"); pg.click(".modal button:has-text('Remove')")
     pg.wait_for_selector("#g-metrics_token-state:has-text('No token')")

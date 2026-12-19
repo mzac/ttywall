@@ -991,6 +991,7 @@
     var gsec = attrJson(gf, 'secrets') || [];
     var tokStored = gsec.filter(function (x) { return x.name === 'metrics_token'; })[0];
     $('g-metrics_token-state').textContent = tokStored ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
+    $('g-metrics-clear').hidden = !tokStored;
     lockAll(gf);
     $('g-metrics-clear').addEventListener('click', function () {
       ask('Remove the metrics token', 'Remove the token? /metrics is then open again.', 'Remove', function () { return api('DELETE', 'settings/general/secrets/metrics_token').then(reload, err); });
@@ -1002,7 +1003,7 @@
       if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
       ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });
       var tok = $('g-metrics_token').value;
-      var p = (Object.keys(out).length || tok) ? api('PUT', 'settings/general', tok ? { settings: out, secrets: { metrics_token: tok } } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
+      var p = (Object.keys(out).length || tok || tokStored) ? api('PUT', 'settings/general', tok ? { settings: out, secrets: { metrics_token: tok } } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
       p.then(function () { note('save-result', 'General settings saved.'); g = out; if (tok) { $('g-metrics_token').value = ''; reload(); } }, err);
     });
   }
