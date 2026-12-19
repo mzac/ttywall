@@ -54,7 +54,7 @@ is `failed`, not "all fine".
 | No RDAP server for the top-level domain, no expiry published, lookup failed for days | unknown |
 | IANA not reachable at the first lookup, every registry not reachable, malformed answer | the source is `failed`; the last data stays on screen with its age |
 
-The nameserver comparison starts when ttywall starts: the first lookup is the baseline, nothing is stored on disk.
+The nameserver comparison needs a baseline: the first lookup is the baseline only when no saved one exists. The baseline (nameservers and change time per domain) is kept in the runtime state in the database and survives restarts.
 A change is a warning for `ns_change_days` and then becomes the new normal. The last nameserver set of each domain
 is kept in the runtime state, so a change made while ttywall was down is reported after it starts. Requests to the
 registries send the User-Agent `ttywall/<version>` and nothing else that identifies you.

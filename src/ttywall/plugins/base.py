@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 6)
+API_VERSION: tuple[int, int] = (1, 7)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -338,8 +338,8 @@ class Context:
         return self._http_factory(self, **options)
 
     def load_state(self) -> Any:
-        """What the instance last saved with ``save_state`` (plugin API 1.6), or ``None``. Survives a restart of
-        ttywall (kept in the runtime state, never in a backup of secrets). Plain JSON data only."""
+        """What the instance last saved with ``save_state`` (plugin API 1.7), or ``None``. Survives a restart of
+        ttywall (kept in the runtime state in the settings database, included in backups and exports of the runtime state; never put secrets in it). Plain JSON data only."""
         if self._state_load is None:
             return self._state_mem
         return self._state_load()

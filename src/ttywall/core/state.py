@@ -313,6 +313,8 @@ class Store:
         self._facts_ro.pop(source_id, None)
         self._status.pop(source_id, None)
         self._widgets.pop(source_id, None)
+        if self.plugin_state.pop(source_id, None) is not None:
+            self._dirty_save()
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
         for k in acks:
             del self._acks[k]
