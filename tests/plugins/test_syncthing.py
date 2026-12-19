@@ -103,6 +103,43 @@ async def test_folder_errors_are_a_warning_at_once(st, run):
     assert by_key(await run().poll())["folder/docs-1"].severity is Severity.WARN
 
 
+async def test_folder_error_keeps_its_start_time(st, run):
+    st.dbs["docs-1"] = db("error", errors=1)
+    r = run()
+    first = by_key(await r.poll())["folder/docs-1"]
+    r.clock.advance(600)
+    again = by_key(await r.poll())["folder/docs-1"]
+    assert first.since == again.since == NOW and again.detail == "1 error"
+    st.dbs["docs-1"] = db()
+    assert by_key(await r.poll())["folder/docs-1"].since is None
+    st.dbs["docs-1"] = db("error", errors=1)
+    assert by_key(await r.poll())["folder/docs-1"].since == NOW + 600
+
+
+async def test_folder_status_requests_are_limited(st, run):
+    import asyncio
+    from ttywall.plugins import syncthing
+    st.folders = [{"id": f"f{n}", "label": f"F{n}", "paused": False} for n in range(12)]
+    st.dbs = {f"f{n}": db() for n in range(12)}
+    busy = peak = 0
+    handle = st.handle
+
+    async def slow(request):
+        nonlocal busy, peak
+        if request.path != "/rest/db/status":
+            return await handle(request)
+        busy += 1
+        peak = max(peak, busy)
+        await asyncio.sleep(0.01)
+        busy -= 1
+        return await handle(request)
+
+    st.handle = slow
+    snap = await run().poll()
+    assert len([i for i in snap.items if i.key.startswith("folder/")]) == 12
+    assert 1 < peak <= syncthing.DB_PARALLEL
+
+
 async def test_paused_folder_is_info_and_not_asked(st, run):
     st.folders[0]["paused"] = True
     st.dbs.clear()

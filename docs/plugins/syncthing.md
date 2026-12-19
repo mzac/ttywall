@@ -34,7 +34,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Condition | Severity |
 |---|---|
-| Folder with errors (`errors` or `pullErrors`, or state `error`) | warn, at once |
+| Folder with errors (`errors` or `pullErrors`, or state `error`) | warn, at once (its age counts from the first poll that saw the error) |
 | Folder that still needs files for longer than `out_of_sync_minutes` | warn (the time is counted from the first poll that saw it behind) |
 | Folder behind for less than that, or syncing normally | ok, the detail says what is needed |
 | Folder paused | info |
@@ -60,4 +60,5 @@ over the whole instance, from the change of the byte counters between two polls)
 ## Request rate
 
 Per poll: five requests plus one `GET /rest/db/status` per folder that is not paused (so 5 + N). The folder
-requests run together.
+requests run at most four at a time, because Syncthing documents `/rest/db/status` as an expensive call; with
+many folders, raise `interval`.

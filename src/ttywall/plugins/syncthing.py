@@ -19,6 +19,7 @@ from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_Y
 
 MAX_FOLDERS = 200
 MAX_DEVICES = 200
+DB_PARALLEL = 4  # /rest/db/status is expensive for Syncthing: a few at a time
 
 
 def _num(v: Any) -> float:
@@ -85,6 +86,7 @@ class SyncthingPlugin(Plugin):
         self._now = now
         self._need_since: dict[str, float] = {}
         self._off_since: dict[str, float] = {}
+        self._err_since: dict[str, float] = {}
         self._bytes: tuple[float, float, float] | None = None  # time, in, out
 
     async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None) -> Any:
@@ -111,8 +113,13 @@ class SyncthingPlugin(Plugin):
                 or not isinstance(conns, dict) or not isinstance(stats, dict):
             raise ValueError("unexpected answer from Syncthing")
         folders = [f for f in folders if isinstance(f, dict) and f.get("id")][:MAX_FOLDERS]
-        dbs = await asyncio.gather(*(self._get(ctx, "/rest/db/status", {"folder": str(f["id"])})
-                                     for f in folders if not f.get("paused")))
+        gate = asyncio.Semaphore(DB_PARALLEL)
+
+        async def db_status(fid: str) -> Any:
+            async with gate:
+                return await self._get(ctx, "/rest/db/status", {"folder": fid})
+
+        dbs = await asyncio.gather(*(db_status(str(f["id"])) for f in folders if not f.get("paused")))
         db_of = {str(f["id"]): d for f, d in zip((f for f in folders if not f.get("paused")), dbs)}
         try:
             return self._build(ctx, folders, devices[:MAX_DEVICES + 1], db_of, status, conns, stats)
@@ -148,12 +155,17 @@ class SyncthingPlugin(Plugin):
                 since = self._need_since.setdefault(fid, now)
             else:
                 self._need_since.pop(fid, None)
+            failing = not paused and (state == "error" or errors > 0)
+            if failing:
+                err_since = self._err_since.setdefault(fid, now)
+            else:
+                self._err_since.pop(fid, None)
             sev, detail = Severity.OK, "up to date"
             if paused:
                 sev, detail = Severity.INFO, "paused"
             elif state == "error" or errors:
                 sev, detail = Severity.WARN, f"{errors} error{'s' if errors != 1 else ''}" if errors else "folder error"
-                since = since or now
+                since = min(since, err_since) if since else err_since
             elif behind:
                 detail = f"needs {need_f} files, {fmt_bytes(need_b)}"
                 if now - (since or now) >= grace:
@@ -169,6 +181,8 @@ class SyncthingPlugin(Plugin):
                           "behind_since": self._need_since.get(fid), "severity": sev.name.lower()})
         for k in set(self._need_since) - seen_f:
             del self._need_since[k]
+        for k in set(self._err_since) - seen_f:
+            del self._err_since[k]
 
         cmap = conns.get("connections") if isinstance(conns.get("connections"), dict) else {}
         drows: list[dict[str, Any]] = []
@@ -261,7 +275,7 @@ class FoldersWidget:
             fg = _SEV_FG.get(r["severity"], C_GREY)
             need = "-" if r["paused"] else "up to date" if not (r["need_files"] or r["need_bytes"]) else f"{r['need_files']} files, {fmt_bytes(r['need_bytes'])}"
             if r["errors"]:
-                need = f"{r['errors']} errors"
+                need = f"{r['errors']} error{'s' if r['errors'] != 1 else ''}"
             rows.append((Cell(r["label"], C_WHITE), Cell(r["state"], fg, r["severity"] == "warn"), Cell(need, C_GREY)))
         draw_table(canvas, (Column("FOLDER", 6, 9, max_width=30), Column("STATE", 5, 8), Column("NEEDS", 8, 3)), rows)
 

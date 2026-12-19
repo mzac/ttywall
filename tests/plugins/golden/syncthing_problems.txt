@@ -2,7 +2,7 @@
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen …
 WARN  Folder Documents   1m  needs 12 f…
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -20,7 +20,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen …
 WARN  Folder Documents   1m  needs 12 f…
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -38,7 +38,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen …
 WARN  Folder Documents   1m  needs 12 f…
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -56,7 +56,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen 2d ago
 WARN  Folder Documents   1m  needs 12 files, 3.4 MB
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -106,7 +106,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen 2d ago
 WARN  Folder Documents   1m  needs 12 files, 3.4 MB
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -156,7 +156,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen 2d ago
 WARN  Folder Documents   1m  needs 12 files, 3.4 MB
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
@@ -206,7 +206,7 @@ WARN  Folder Photos      0s  2 errors
 SEV   OBJECT            AGE  DETAIL
 WARN  Device node3       2d  last seen 2d ago
 WARN  Folder Documents   1m  needs 12 files, 3.4 MB
-WARN  Folder Photos      0s  2 errors
+WARN  Folder Photos      1m  2 errors
 
 
 
