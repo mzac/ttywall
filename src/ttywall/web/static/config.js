@@ -2664,11 +2664,14 @@
     // the key that opens the page list here: this display's own, else its dashboard's
     function kbGotoWarn() {
       var dash = $('assign-dashboard').value, o = dash ? layout.dashboards.filter(function (x) { return x.id === dash; })[0] : null;
-      var g = normKey($('kb-goto').value.trim() || (o && o.doc.goto_key) || '');
-      var clash = g && kbKeys && kbKeys.keys().some(function (k) { return normKey(k) === g; });
-      $('kb-goto-warn').textContent = visible(clash ? 'Key ' + g + ' is also a custom key here: the custom key wins, so it does not open the page list (G still does).' : '');
+      var own = normKey($('kb-goto').value.trim()), g = own || normKey((o && o.doc.goto_key) || '');
+      var clash = g && g !== 'G' && kbKeys && kbKeys.keys().some(function (k) { return normKey(k) === g; });
+      // the display's own go-to key on its own custom key is refused when saving; the dashboard's loses to it (keysession.goto_key)
+      $('kb-goto-warn').textContent = visible(!clash ? '' : own
+        ? 'Key ' + g + ' is also a custom key here: saving is refused, pick another go-to key or custom key.'
+        : 'Key ' + g + ' (the go-to key of dashboard ' + dash + ') is also a custom key here: the custom key wins, so it does not open the page list (G still does).');
     }
-    ['kb-goto'].forEach(function (id) { $(id).addEventListener('input', kbGotoWarn); });
+    $('kb-goto').addEventListener('input', kbGotoWarn);
     $('kb-keys').addEventListener('input', kbGotoWarn);
     $('kb-keys').addEventListener('click', function () { setTimeout(kbGotoWarn, 0); });
     $('assign-dashboard').addEventListener('change', kbGotoWarn);

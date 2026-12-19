@@ -57,6 +57,10 @@ def test_goto_key_clash_warning(server, size):
                 pg.click("#kb-keys-add")
                 _key_row(pg, "kb-keys", 0, "j", "page", "main")
                 assert "custom key here" in pg.inner_text("#kb-goto-warn")
+                assert f"dashboard {dash}" in pg.inner_text("#kb-goto-warn")
+                pg.fill("#kb-goto", "j")  # the display's own go-to key on its own custom key: refused on save
+                assert "saving is refused" in pg.inner_text("#kb-goto-warn")
+                pg.fill("#kb-goto", "")
                 shot(pg, f"goto-clash-display-{tag}")
                 assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 _key_row(pg, "kb-keys", 0, "h", "page", "main")
