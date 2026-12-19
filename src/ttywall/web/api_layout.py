@@ -357,6 +357,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("messages")},
                                  {"widget": "note", "source": None, "title": "Note (static text)",
                                   **PL.size_chars("note")},
+                                 {"widget": "template", "source": None, "title": "Template (text with values from sources)",
+                                  **PL.size_chars("template")},
                                  {"widget": "strip", "source": None, "title": "Status strip (one cell per source)",
                                   **PL.size_chars("strip")},
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
@@ -705,6 +707,22 @@ async def clock_preview(request: web.Request) -> web.Response:
                               "width": w, "height": w * 9 // 16})
 
 
+@require("admin")
+async def template_preview(request: web.Request) -> web.Response:
+    """#200: the filled text of a ``template`` box for the page editor, now, from the live state (``{"text": "..."}``;
+    read-only, nothing is stored). Answers the result, the lines and the mistakes of each placeholder."""
+    from ttywall.core import template as T
+
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    text = body.get("text")
+    if not isinstance(text, str) or len(text) > 2000:
+        raise ApiError(400, "bad_request", 'send {"text": "..."} (at most 2000 characters)')
+    res = T.render(text, ctx.store, ctx.store.clock())
+    return web.json_response({"text": res.text, "lines": res.text.split("\n"), "errors": res.errors,
+                              "sources": sorted(res.sources)})
+
+
 @require("read")
 async def font_preview(request: web.Request) -> web.Response:
     """Issue #146: a sample dashboard drawn on the cell grid of a console font, as a PNG (``?theme=NAME``)."""
@@ -748,5 +766,6 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_get(prefix + "/view", view)
     r.add_post(prefix + "/pages/preview", preview)
     r.add_post(prefix + "/pages/clock-preview", clock_preview)
+    r.add_post(prefix + "/pages/template-preview", template_preview)
     r.add_post(prefix + "/pages/layout", layout_op)
     r.add_post(prefix + "/themes/preview", theme_preview)

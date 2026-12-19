@@ -149,6 +149,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/pages/delete` | admin | Delete several unused pages as one change (ids; pages in use or managed by the file are skipped) |
 | POST | `/pages/layout` | admin | Layout rules of the page editor |
 | POST | `/pages/preview` | admin | Server-rendered preview of a page document |
+| POST | `/pages/template-preview` | admin | Filled text of a template box from the live state, with the mistakes of each placeholder |
 | PUT | `/pages/{id}` | admin | Create or replace a page |
 | DELETE | `/pages/{id}` | admin | Delete a page |
 | POST | `/pages/{id}/rename` | admin | Rename a page and every reference to it |

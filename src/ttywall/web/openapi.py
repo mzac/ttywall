@@ -51,6 +51,7 @@ SUMMARIES: dict[str, str] = {
     "POST /pages/delete": "Delete several unused pages as one change (ids; pages in use or managed by the file are skipped)",
     "POST /pages/preview": "Server-rendered preview of a page document",
     "POST /pages/clock-preview": "Studio clock picture for the page editor",
+    "POST /pages/template-preview": "Filled text of a template box from the live state, with the mistakes of each placeholder",
     "POST /pages/layout": "Layout rules of the page editor",
     "GET /dashboards": "Dashboards",
     "PUT /dashboards/{id}": "Create or replace a dashboard",
