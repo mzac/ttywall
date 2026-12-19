@@ -195,6 +195,7 @@ button.primary { color:var(--on-accent); background:var(--green); }
 .pe-stage.dragging pre.mirror { opacity:.25; }
 .pe-stage.pv-stale pre.mirror { opacity:.25; transition:opacity .15s; }
 .pe-stage.dragging .pe-b:not(.lift) { background:rgba(13,17,23,.92); }
+.pe-stage.dragging .pe-b.cam-b:not(.lift) { background:#12303a; }   /* camera tiles drawn in the browser while a box is dragged */
 .pe-stage.blocked .pe-b.lift { cursor:not-allowed; }
 .pe-h { position:absolute; width:var(--hs,12px); height:var(--hs,12px); margin:calc(var(--hs,12px) / -2) 0 0 calc(var(--hs,12px) / -2); background:var(--green); border:1px solid #000; border-radius:2px; touch-action:none; z-index:2; box-sizing:border-box; }
 .pe-h[data-z=nw] { left:0; top:0; cursor:nwse-resize; } .pe-h[data-z=n] { left:50%; top:0; cursor:ns-resize; } .pe-h[data-z=ne] { left:100%; top:0; cursor:nesw-resize; }
