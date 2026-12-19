@@ -94,3 +94,20 @@ def test_expands_when_a_problem_appears_and_neighbour_grows():
     s.tick()
     g2 = render_page(s, "p", 80, 24, LINUX_BLOCKS, 0, info(s))
     assert "1 crit" in "\n".join(g2.text_lines()) and "all clear" not in "\n".join(g2.text_lines())
+
+
+@pytest.mark.parametrize("cols,rows", [(160, 45), (240, 67)])
+def test_reflow_partial_overlap(cols, rows):
+    a, b, c = Box("problems", 0, 0, 6, 4), Box("clock", 3, 4, 6, 4), Box("clock", 9, 0, 3, 4)
+    gw, gh = cols // 12, rows // 8
+    ha = 4 * gh
+    rects = [(a, 0, 0, 6 * gw, ha), (b, 3 * gw, ha, 6 * gw, 4 * gh), (c, 9 * gw, 0, 3 * gw, ha)]
+    out = _reflow(rects, {0})
+    assert out[0][1:] == (0, 0, 6 * gw, 1)
+    assert out[1][1:] == (3 * gw, 1, 6 * gw, 4 * gh + ha - 1)    # grows up, B's extra columns rows 1..ha are free
+    assert out[2][1:] == rects[2][1:]
+    # B would run into another box in its extra columns: stays
+    blocker = (Box("clock", 6 * gw, 1, 3 * gw, 2), 6 * gw, 1, 3 * gw, 2)
+    out = _reflow([rects[0], rects[1], blocker], {0})
+    assert out[1][1:] == rects[1][1:]
+    assert out[0][4] == 1
