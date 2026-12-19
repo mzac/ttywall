@@ -205,7 +205,8 @@ async def displays_page(request: web.Request) -> web.Response:
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
               "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
-              "sources": [r.id for r in ctx.settings.list_objects("plugins")]}
+              "sources": [r.id for r in ctx.settings.list_objects("plugins")],
+              "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),

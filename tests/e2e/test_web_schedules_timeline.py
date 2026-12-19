@@ -1,5 +1,6 @@
-"""Issue #222 in a real browser at 1280x800 and 390x844: the Schedules page draws today's windows per display on a
-24 hour axis (one lane per schedule), and the status API carries the same as ``timeline``."""
+"""Issues #222 and #359 in a real browser at 1280x800 and 390x844: the Schedules page draws today's windows per display
+on a 24 hour axis (one lane per schedule), the status API carries the same as ``timeline``, the display's settings on
+the Displays page show it too, and a bar opens that schedule's editor."""
 
 from __future__ import annotations
 
@@ -69,6 +70,8 @@ def test_schedules_timeline(base, size, request):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
+            # a browser in another zone still shows the server's (UTC) times
+            ctx.new_cdp_session(pg).send("Emulation.setTimezoneOverride", {"timezoneId": "Asia/Tokyo"})
             pg.goto(base + "schedules")
             pg.wait_for_selector("#why .tl")
             # lobby: night + lunch; other schedules (for another display) are not drawn
@@ -87,6 +90,30 @@ def test_schedules_timeline(base, size, request):
             pg.locator("#why .tl").first.scroll_into_view_if_needed()
             shot(pg, f"schedules-timeline-{tag}")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            # a bar opens that schedule's editor
+            pg.locator("#why .tl-win[data-window='lunch']").click()
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            assert pg.input_value("#sched-id") == "lunch"
+            pg.keyboard.press("Escape")
+            # the same timeline in the display's settings; its bars link to the schedule
+            pg.goto(base + "displays")
+            pg.locator("#displays button[data-act='assign']").first.click()
+            pg.wait_for_selector("#assign-tl .tl-win")
+            link = pg.locator("#assign-tl a.tl-win[data-window='lunch']")
+            assert link.get_attribute("href") == "schedules#schedule=lunch"
+            # 90 minutes is a narrow bar: the start only, in the server's zone; the tooltip has all of it
+            assert link.text_content() == "12:00"
+            assert link.get_attribute("title").startswith("12:00 - 13:30: page: main")
+            shot(pg, f"displays-timeline-{tag}")
+            # an unsaved change in the dialog: following the bar asks first, "Keep editing" stays
+            pg.fill("#assign-rotate", "17")
+            link.click()
+            pg.click("button:has-text('Keep editing')")
+            assert pg.is_visible("#assign-box") and "/displays" in pg.url
+            link.click()
+            pg.click("button:has-text('Discard changes')")
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            assert pg.input_value("#sched-id") == "lunch"
             assert pg.errors == []
             ctx.close()
         finally:

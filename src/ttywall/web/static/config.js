@@ -135,6 +135,46 @@
     var p = v.split('x'); return { cols: Number(p[0]), rows: Number(p[1]) };
   }
   var layout = json('layout-data');
+  // issue #222/#359: today's windows of one display on a 24 hour axis (Schedules page and the display's settings)
+  function setSummary(set) { return Object.keys(set || {}).map(function (k) { return k + ': ' + (set[k] === true ? 'on' : set[k] === false ? 'off' : set[k]); }).join(', '); }
+  // times are shown in the server's time zone: the one schedules run in (a browser elsewhere would shift them)
+  function tzOpt(o) { var z = layout && layout.timezone; if (!z) return o; try { new Date().toLocaleString([], { timeZone: z }); o.timeZone = z; } catch (e) { /* unknown zone: the browser's */ } return o; }
+  function when(ts) { return ts ? new Date(ts * 1000).toLocaleString([], tzOpt({})) : '-'; }
+  // issue #222: today's windows of one display on a 24 hour axis, one lane per schedule (read only)
+  function hhmm(ts) { return new Date(ts * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })); }
+  // positions are set through the CSSOM: the page's CSP forbids style attributes
+  function at(e, left, width) { e.style.left = left + '%'; if (width != null) e.style.width = width + '%'; return e; }
+  function timelineEl(x, open) {   // open(id) -> {href} or {onclick}: the bars open that schedule's editor (issue #359)
+    var tl = x.timeline, span = tl.to - tl.from, wrap = el('div', { 'class': 'tl', role: 'group', 'aria-label': 'Schedules today on ' + x.display });
+    var axis = el('div', { 'class': 'tl-axis', 'aria-hidden': 'true' });
+    (tl.hours || []).forEach(function (h) { axis.appendChild(at(el('span', { text: String(h[0]).padStart(2, '0') }), (h[1] - tl.from) / span * 100)); });
+    wrap.appendChild(axis);
+    if (!tl.lanes.length) { wrap.appendChild(el('p', { 'class': 'dim', text: 'No schedule applies to this display.' })); return wrap; }
+    tl.lanes.forEach(function (ln) {
+      var lane = el('div', { 'class': 'tl-lane' }), track = el('div', { 'class': 'tl-track' });
+      ln.windows.forEach(function (w) {
+        var l = (w.from - tl.from) / span * 100, wd = (w.to - w.from) / span * 100;
+        var txt = hhmm(w.starts) + ' - ' + hhmm(w.ends) + ': ' + setSummary(ln.set);
+        // a narrow bar (90 minutes at 1280 px is about 6% of the track) shows the start only, a very narrow one nothing; the tooltip has it all
+        var label = wd < 3 ? '' : wd < 9 ? hhmm(w.starts) : hhmm(w.starts) + '-' + hhmm(w.ends);
+        var o = open ? open(ln.schedule) : null;
+        var attrs = { 'class': 'tl-win' + (o ? ' link' : '') + (ln.schedule && x.active.indexOf(ln.schedule) >= 0 && w.from <= tl.now && tl.now < w.to ? ' on' : ''), title: txt + (o ? ' (open the schedule)' : ''), text: label };
+        if (o && o.href) attrs.href = o.href; else if (o) attrs.type = 'button';
+        var b = el(o && o.href ? 'a' : o ? 'button' : 'span', attrs);
+        if (o) b.setAttribute('aria-label', ln.schedule + ' ' + txt);
+        if (o && o.onclick) b.addEventListener('click', o.onclick);
+        at(b, l, wd);
+        b.setAttribute('data-window', ln.schedule);
+        track.appendChild(b);
+      });
+      if (!ln.windows.length) track.appendChild(el('span', { 'class': 'tl-none dim', text: 'does not act today' }));
+      track.appendChild(at(el('i', { 'class': 'tl-now', title: 'now' }), (tl.now - tl.from) / span * 100));
+      lane.appendChild(el('span', { 'class': 'tl-name', title: ln.title || ln.schedule, text: ln.schedule }));
+      lane.appendChild(track);
+      wrap.appendChild(lane);
+    });
+    return wrap;
+  }
 
   // ---- custom keys (#155): a key / action / target table with inline validation ----
   var KEY_ACTIONS = [['page', 'go to page'], ['dashboard', 'switch dashboard'], ['screen', 'screen'], ['rotate', 'rotation'], ['identify', 'identify']];
@@ -2333,7 +2373,6 @@
   if (page === 'schedules' && layout) {
     var DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], ro2 = layout.readonly, schedLocked = false;
     $('tz').textContent = visible(layout.timezone);
-    function setSummary(set) { return Object.keys(set || {}).map(function (k) { return k + ': ' + (set[k] === true ? 'on' : set[k] === false ? 'off' : set[k]); }).join(', '); }
     function renderSchedList() {
       var tb = $('schedules').querySelector('tbody'); tb.textContent = '';
       layout.schedules.forEach(function (o) {
@@ -2392,38 +2431,6 @@
       var days = chosenOf($('sched-days')); if (days.length && days.length < 7) doc.days = days;
       api('PUT', 'schedules/' + encodeURIComponent(id), doc).then(reload, err);
     });
-    // times are shown in the server's time zone: the one schedules run in (a browser elsewhere would shift them)
-    function tzOpt(o) { try { new Date().toLocaleString([], { timeZone: layout.timezone }); o.timeZone = layout.timezone; } catch (e) { /* unknown zone: the browser's */ } return o; }
-    function when(ts) { return ts ? new Date(ts * 1000).toLocaleString([], tzOpt({})) : '-'; }
-    // issue #222: today's windows of one display on a 24 hour axis, one lane per schedule (read only)
-    function hhmm(ts) { return new Date(ts * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })); }
-    // positions are set through the CSSOM: the page's CSP forbids style attributes
-    function at(e, left, width) { e.style.left = left + '%'; if (width != null) e.style.width = width + '%'; return e; }
-    function timelineEl(x) {
-      var tl = x.timeline, span = tl.to - tl.from, wrap = el('div', { 'class': 'tl', role: 'group', 'aria-label': 'Schedules today on ' + x.display });
-      var axis = el('div', { 'class': 'tl-axis', 'aria-hidden': 'true' });
-      (tl.hours || []).forEach(function (h) { axis.appendChild(at(el('span', { text: String(h[0]).padStart(2, '0') }), (h[1] - tl.from) / span * 100)); });
-      wrap.appendChild(axis);
-      if (!tl.lanes.length) { wrap.appendChild(el('p', { 'class': 'dim', text: 'No schedule applies to this display.' })); return wrap; }
-      tl.lanes.forEach(function (ln) {
-        var lane = el('div', { 'class': 'tl-lane' }), track = el('div', { 'class': 'tl-track' });
-        ln.windows.forEach(function (w) {
-          var l = (w.from - tl.from) / span * 100, wd = (w.to - w.from) / span * 100;
-          var txt = hhmm(w.starts) + ' - ' + hhmm(w.ends) + ': ' + setSummary(ln.set);
-          var b = el('span', { 'class': 'tl-win' + (ln.schedule && x.active.indexOf(ln.schedule) >= 0 && w.from <= tl.now && tl.now < w.to ? ' on' : ''), title: txt,
-            text: hhmm(w.starts) + '-' + hhmm(w.ends) });
-          at(b, l, wd);
-          b.setAttribute('data-window', ln.schedule);
-          track.appendChild(b);
-        });
-        if (!ln.windows.length) track.appendChild(el('span', { 'class': 'tl-none dim', text: 'does not act today' }));
-        track.appendChild(at(el('i', { 'class': 'tl-now', title: 'now' }), (tl.now - tl.from) / span * 100));
-        lane.appendChild(el('span', { 'class': 'tl-name', title: ln.title || ln.schedule, text: ln.schedule }));
-        lane.appendChild(track);
-        wrap.appendChild(lane);
-      });
-      return wrap;
-    }
     function renderWhy(d) {
       var box = $('why'); box.textContent = '';
       d.displays.forEach(function (x) {
@@ -2434,7 +2441,7 @@
         var t = el('table', {}, [el('thead', {}, [el('tr', {}, ['Property', 'Now', 'Set by', 'When'].map(function (h) { return el('th', { text: h }); }))]), el('tbody', {}, rows)]);
         var tl = (x.today || []).map(function (e) { return new Date(e.at * 1000).toLocaleTimeString([], tzOpt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })) + ' ' + e.kind + ' ' + e.schedule + (e.kind === 'start' ? ' (' + setSummary(e.set) + ')' : ' (back to baseline)'); });
         box.appendChild(el('h3', { text: x.display + (x.schedules_on ? '' : ' (schedules switched off)') }));
-        box.appendChild(timelineEl(x));
+        box.appendChild(timelineEl(x, function (id) { var o = layout.schedules.filter(function (z) { return z.id === id; })[0]; return o ? { onclick: function () { editSched(o); } } : null; }));
         box.appendChild(t);
         box.appendChild(el('p', { 'class': 'dim', text: 'Active now: ' + (x.active.join(', ') || 'none') + '. Today: ' + (tl.join('; ') || 'nothing') }));
       });
@@ -2472,6 +2479,23 @@
       img.onload = function () { var z = Number($('font-zoom').value); img.style.width = img.naturalWidth * z + 'px'; img.style.height = img.naturalHeight * z + 'px'; };
       img.src = previewUrl(f);
       $('font-preview-note').textContent = visible('Cells ' + (o.cell ? o.cell[0] + 'x' + o.cell[1] : '?') + ' px, grid at ' + gridText(o) + (o.preview_exact ? '. Drawn from the font\'s own bitmaps (bundled Terminus), as the console shows it.' : '. Approximation: this font is not on the server, so the cell size, grid and colours are exact but the letter shapes are drawn with DejaVu Sans Mono.'));
+    }
+    // issue #359: today's schedule windows of this display; a bar opens the schedule in the editor on the Schedules page
+    function showTimeline(id) {
+      var box = $('assign-tl'); if (!box) return; box.textContent = '';
+      api('GET', 'schedules/status').then(function (d) {
+        if (assignFor !== id) return;
+        var x = d.displays.filter(function (z) { return z.display === id; })[0]; box.textContent = '';
+        // following the link leaves the page: the dialog asks first when its form has unsaved changes
+        if (x) box.appendChild(timelineEl(x, function (sid) {
+          var href = 'schedules#schedule=' + encodeURIComponent(sid);
+          return { href: href, onclick: function (ev) {
+            if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;   // a new tab leaves the dialog alone
+            ev.preventDefault();
+            M.close($('assign-box')).then(function (closed) { if (closed) location.href = href; });
+          } };
+        }));
+      }, function () { /* the timeline is a hint only */ });
     }
     $('assign-font').addEventListener('change', showPreview);
     $('assign-theme').addEventListener('change', showPreview);
@@ -2516,6 +2540,7 @@
         fillSelect($('assign-theme'), [{ value: '', label: '(the dashboard\'s)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), info.theme || '');
         ownPagesState();
         $('assign-schedules').checked = info.schedules !== false;
+        showTimeline(id);
         var fo = info.fonts || { options: [] }, fopts = [{ value: '', label: '(leave the device\'s font)' }];
         fo.options.forEach(function (f) { fopts.push({ value: f.file, label: f.file + (f.grid ? ' -> ' + f.grid[0] + 'x' + f.grid[1] : '') }); });
         fillSelect($('assign-font'), fopts, info.font || '');
