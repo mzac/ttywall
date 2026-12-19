@@ -22,6 +22,14 @@ FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "icinga.json"
 ALLOWED_GET = {"/v1/objects/hosts", "/v1/objects/services", "/v1/status/CIB"}
 
 
+# attributes each object type has (a subset of Icinga 2's): anything else in attrs= gets an error row per object
+_FIELDS = {
+    "host": {"name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
+             "last_check_result"},
+    "service": {"name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
+                "last_check_result", "host_name"},
+}
+
 class FakeIcinga(FakeBase):
     def __init__(self, user: str = "ttywall-ro", password: str = "synthetic-icinga-pass-0001") -> None:
         super().__init__()
@@ -122,6 +130,12 @@ class FakeIcinga(FakeBase):
             rows = self._rows("host" if request.path.endswith("hosts") else "service")
             if "+" in request.query_string.split("filter=", 1)[-1] and "filter=" in request.query_string:
                 rows = []  # like Icinga 2: "+" in a query string is not a space, so such a filter matches nothing
+            kind = "host" if request.path.endswith("hosts") else "service"
+            bad = [a for a in request.query.getall("attrs", []) if a not in _FIELDS[kind]]
+            if bad and rows:
+                # what Icinga 2 really does with an attribute the type does not have: one error row per object
+                rows = [{"code": 400, "name": r["name"], "status": f"Invalid field specified: {bad[0]}",
+                         "type": r["type"]} for r in rows]
             if not rows and "filter" in request.query:
                 # what Icinga 2 really answers when a filter matches nothing
                 return web.json_response({"error": 404, "status": "No objects found."}, status=404)
