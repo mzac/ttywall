@@ -177,14 +177,17 @@ class Scheduler:
                     started.append(sid)
         return {"removed": removed, "restarted": restarted, "started": started}
 
-    async def restart_server_mqtt_users(self) -> list[str]:
-        """Restart the instances that use the server's own MQTT broker (it changed)."""
+    async def restart_server_mqtt_users(self, skip: Any = ()) -> list[str]:
+        """Restart the instances that use the server's own MQTT broker (it changed); ``skip``: ids that were just
+        (re)started anyway."""
         from ttywall.plugins.base import inherits_server_mqtt
 
         ids: list[str] = []
         cfgs: list[PluginConfig] = []
         stopping: list[asyncio.Task] = []
         for sid, inst in list(self._instances.items()):
+            if sid in skip:
+                continue
             try:
                 cls = self.registry.get(inst.cfg.type)
             except Exception:  # noqa: BLE001 unknown type: nothing to restart

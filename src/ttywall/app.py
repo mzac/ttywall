@@ -144,9 +144,9 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
     from ttywall.control.mqtt import MqttBridge as _Bridge
 
     if _Bridge.connection_signature(new) != _Bridge.connection_signature(old):
-        for sid in await scheduler.restart_server_mqtt_users():
-            if sid not in changes.get("restarted", []) and sid not in changes.get("started", []):
-                applied.append(f"plugin {sid} restarted (the MQTT broker changed)")
+        fresh = set(changes.get("restarted", [])) | set(changes.get("started", []))
+        for sid in await scheduler.restart_server_mqtt_users(skip=fresh):
+            applied.append(f"plugin {sid} restarted (the MQTT broker changed)")
     for k, ids in changes.items():
         if ids:
             applied.append(f"plugins {k}: {', '.join(ids)}")

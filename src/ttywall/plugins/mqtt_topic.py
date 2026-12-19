@@ -152,7 +152,7 @@ def judge(rule: Mapping[str, Any], text: str, num: float | None) -> tuple[Severi
     hit = table.get(text.strip().lower(), table.get("*")) if table else None
     if hit is not None:
         sev = Severity.parse(hit)
-        return sev, "" if sev is Severity.OK else f"is {text[:40]}"
+        return sev, "" if sev is Severity.OK else f"is {_clean(text)[:40]}"
     if num is not None and ("warn" in rule or "crit" in rule):
         sev = threshold_severity(num, rule.get("warn"), rule.get("crit"), rule.get("dir", "above"))
         lim = rule.get("crit") if sev is Severity.CRIT else rule.get("warn")

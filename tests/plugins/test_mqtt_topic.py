@@ -246,6 +246,16 @@ def test_server_broker_is_the_default():
     assert own["host"] == "other.example.net" and "username" not in own and look is None
     same, _ = inherit_server_mqtt(MqttTopicPlugin, {"topics": ["a"]}, None, None)
     assert "host" not in same                       # no MQTT configured: the source reports "no broker"
+    # an instance with its own user name (in any form) never gets the server's password
+    for key in ("username", "username_file", "username_env"):
+        _raw, look = inherit_server_mqtt(MqttTopicPlugin, {"topics": ["a"], key: "x"}, None, (mqtt, lookup))
+        assert look({}, "password") is None
+
+
+def test_mapped_reason_is_cleaned():
+    from ttywall.plugins.mqtt_topic import judge
+    sev, why = judge({"map": {"*": "warn"}}, "bad\x1b[2Jvalue", None)
+    assert sev is Severity.WARN and "\x1b" not in why
 
 
 def _facts_view(state=SourceState.FRESH, age=0.0):

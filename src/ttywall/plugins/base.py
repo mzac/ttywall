@@ -124,7 +124,7 @@ def inherit_server_mqtt(cls: type["Plugin"], raw: Mapping[str, Any], lookup: Any
 
     def merged(config: Mapping[str, Any], name: str) -> str | None:
         own = lookup(config, name) if lookup is not None else get_secret(config, name)
-        if own is not None or name != "password" or "username" in raw:
+        if own is not None or name != "password" or any(k in raw for k in ("username", "username_file", "username_env")):
             return own     # an instance with its own user name never gets the server's password
         return resolve_credentials(mqtt, mqtt_lookup)[1]
 
