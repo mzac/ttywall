@@ -312,7 +312,7 @@ def make_app(...same...) -> aiohttp.web.Application
 
 - Unauthenticated, always: `GET /livez` (200 `ok` while the core loops run; 503 with a reason from the optional
   `alive` callback), `GET /readyz` (200 once the config is loaded and SSH listens; sources in their startup grace
-  never hold it back), `GET /metrics` (`metrics.exposition()` as `text/plain; version=0.0.4`).
+  never hold it back), `GET /metrics` (`metrics.exposition()` as `text/plain; version=0.0.4`). With a web context it adds `ttywall_config_revision`, `ttywall_secrets_undecryptable`, `ttywall_pairing_requests`, `ttywall_auth_failures_total{kind=login|password|token|display_key|metrics_token}` (`AuthService.failures`) and `ttywall_backup_last_success_timestamp_seconds` (newest manual or scheduled backup file; absent without one). If Settings > General holds the secret `metrics_token`, `/metrics` answers 401 unless `Authorization: Bearer <token>` matches (a token that cannot be decrypted keeps it closed); `/livez` and `/readyz` are always open.
 - `build_state(config, store, registry)` is the document of `/api/v1/state` (`{version, now, starting_sources,
   counts, muted_until, flashing_enabled, sources, problems, displays}`); no secrets, no config echo.
 - With `web_ctx` the web interface and `/api/v1` are mounted (section 12). Without it nothing else is served.
@@ -603,7 +603,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
 | `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/messages`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
 
-**Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics`, `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
+**Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics` (which checks its own optional bearer token), `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
 the first-run default password is unchanged: use it for `/pair/start`, `/pair/poll`, `/display/ws`, which then do
 their own authentication) or `@public_open` (sign-in itself). `request[PRINCIPAL]` is the `Principal` (`name`, `role`,

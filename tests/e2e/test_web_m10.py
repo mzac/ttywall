@@ -344,6 +344,17 @@ def _run(br, base: str, server) -> None:
     shot(pg, "history")
     assert w.take() == []
 
+    # ---- settings: the metrics token is write-only ---------------------------------------------------------------
+    pg.goto(base + "settings#general")
+    pg.click("#settings-tabs a[data-tab=general]")
+    assert "No token" in pg.inner_text("#g-metrics_token-state")
+    pg.fill("#g-metrics_token", "scrape-token-1"); pg.click("#general-form button[type=submit]")
+    pg.wait_for_selector("#g-metrics_token-state:has-text('A token is stored')")
+    assert "scrape-token-1" not in pg.content() and pg.input_value("#g-metrics_token") == ""
+    shot(pg, "metrics-token")
+    pg.click("#g-metrics-clear"); pg.click(".modal button:has-text('Remove')")
+    pg.wait_for_selector("#g-metrics_token-state:has-text('No token')")
+
     # ---- every page at desktop and phone size: no sideways scrolling of the page, nothing broken ----------------
     for size, (wd, ht) in {"desktop": (1280, 800), "phone": (390, 844)}.items():
         pg.set_viewport_size({"width": wd, "height": ht})

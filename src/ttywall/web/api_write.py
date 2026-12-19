@@ -32,7 +32,7 @@ from ttywall.web.context import CTX, redact
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt")
-SECTION_SECRETS = {"mqtt": ("password", "username")}  # secret names a section accepts besides its own keys
+SECTION_SECRETS = {"mqtt": ("password", "username"), "general": ("metrics_token",)}  # secret names a section accepts besides its own keys
 MAX_IMPORT_BYTES = 1024 * 1024
 TEST_TIMEOUT = 20.0
 _URL_AUTHORITY = re.compile(r"://([^/@\s]*)@")  # user info of a URL; linear: each match ends at the next "/"

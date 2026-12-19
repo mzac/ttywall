@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from typing import Any, Callable
 
@@ -109,6 +110,55 @@ def _refresh_metrics(store: Store, metrics: Metrics) -> None:
         log.debug("metric registered with different labels elsewhere; skipping derived gauges")
 
 
+def _newest_backup(data_dir: str) -> float | None:
+    """Modification time of the newest manual or scheduled backup file (file names only: no archive is opened)."""
+    from ttywall.settings import backup
+
+    try:
+        times = [p.stat().st_mtime for p in backup.backups_dir(data_dir, create=False).iterdir()
+                 if backup.valid_name(p.name) and backup.kind_of(p.name) in ("manual", "scheduled")]
+    except OSError:
+        return None
+    return max(times) if times else None
+
+
+def _refresh_web_metrics(web_ctx: Any, metrics: Metrics) -> None:
+    """Series that come from the settings store, the sign-in service and pairing (docs/architecture.md 8)."""
+    try:
+        settings = web_ctx.settings
+        metrics.gauge("ttywall_config_revision", "Configuration revision").set(settings.revision)
+        metrics.gauge("ttywall_secrets_undecryptable", "Stored secrets that cannot be decrypted (need re-entry)").set(
+            sum(1 for s in settings.secret_info() if s["needs_reentry"]))
+        fails = metrics.counter("ttywall_auth_failures_total", "Failed authentication attempts", ("kind",))
+        counts = dict.fromkeys(("login", "password", "token", "display_key", "metrics_token"), 0) | web_ctx.auth.failures
+        for kind, n in counts.items():
+            fails.set_total(n, kind=kind)
+        metrics.gauge("ttywall_pairing_requests", "Display pairing requests waiting for approval").set(
+            len(web_ctx.pairing.pending()))
+        if web_ctx.data_dir:
+            newest = _newest_backup(web_ctx.data_dir)
+            if newest is not None:
+                metrics.gauge("ttywall_backup_last_success_timestamp_seconds",
+                              "Time of the newest manual or scheduled backup").set(newest)
+    except ValueError:
+        log.debug("metric registered with different labels elsewhere; skipping")
+    except Exception:  # noqa: BLE001 a scrape never fails because of an extra series
+        log.debug("could not collect the settings metrics", exc_info=True)
+
+
+def metrics_token(web_ctx: Any) -> str | None:
+    """The bearer token /metrics requires, or None (open). A stored token that cannot be decrypted keeps
+    /metrics closed (the string is never matched) rather than opening it."""
+    if web_ctx is None:
+        return None
+    from ttywall.settings.secrets import NeedsReentry
+
+    try:
+        return web_ctx.settings.get_secret("settings", "general", "metrics_token")
+    except NeedsReentry:
+        return "\x00unreadable"
+
+
 Probe = Callable[[], "str | None"]  # None = healthy, else a short reason
 
 
@@ -131,8 +181,17 @@ def make_app(config: Config, store: Store, registry: Any, metrics: Metrics,
             return web.Response(status=503, text=f"not ready: {why}\n")
         return web.Response(text="ready\n")
 
-    async def metrics_h(_: web.Request) -> web.Response:
+    async def metrics_h(request: web.Request) -> web.Response:
+        token = metrics_token(web_ctx)
+        if token is not None:
+            sent = request.headers.get("Authorization", "")
+            if not (sent[:7].lower() == "bearer " and hmac.compare_digest(sent[7:].strip().encode(), token.encode())):
+                web_ctx.auth.count_failure("metrics_token")
+                return web.Response(status=401, text="metrics need a bearer token\n",
+                                    headers={"WWW-Authenticate": 'Bearer realm="ttywall metrics"'})
         _refresh_metrics(store, metrics)
+        if web_ctx is not None:
+            _refresh_web_metrics(web_ctx, metrics)
         return web.Response(body=metrics.exposition().encode(),
                             headers={"Content-Type": "text/plain; version=0.0.4; charset=utf-8"})
 

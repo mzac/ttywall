@@ -19,6 +19,7 @@ Changes not yet released are also in [`changelog.d/`](changelog.d/): one file pe
 - Sources page: filter chips (All / Problems / Disabled / File-managed, with counts, kept in the URL hash) and a "Sort by" select on phones.
 - The text mirror and `/view?display=` say `CAMERA: <name> (until HH:MM)` while a camera command is active (name only, no picture); `GET /api/v1/displays/<id>/screen` has `camera`.
 - Detailed radar map: build progress at INFO every few tiles and a per-tile checkpoint (`<key>.partial`) a restart resumes from.
+- `/metrics`: the series `ttywall_config_revision`, `ttywall_auth_failures_total{kind}`, `ttywall_pairing_requests`, `ttywall_backup_last_success_timestamp_seconds` and `ttywall_secrets_undecryptable`; an optional bearer token for `/metrics` (Settings > General, stored encrypted, open by default; `/livez` and `/readyz` stay open); chart alert `TtywallBackupStale` (`prometheusRule.backupMaxAgeSeconds`).
 - Radar page option `look: atc|tracker|phosphor` (default `atc`) and `colour_by: altitude|none`. `atc`: dark blue scope, aircraft as an
   open square with a centre dot (grey diamond on the ground), data block `340↓45 A320` (level in hundreds, trend, speed in tens, type),
   cyan selection. `tracker`: plane icons with a dark outline coloured by altitude band (eight bands, a colour key at the bottom left, a
