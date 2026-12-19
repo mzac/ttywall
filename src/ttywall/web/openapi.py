@@ -11,7 +11,7 @@ from typing import Any
 
 from aiohttp import web
 
-from ttywall.web.openapi_schemas import COMPONENTS, RESPONSES, ref
+from ttywall.web.openapi_schemas import ALSO_CREATED, COMPONENTS, RESPONSES, ref
 
 
 API = "/api/v1"
@@ -193,6 +193,9 @@ def build_spec(app: web.Application) -> dict[str, Any]:
             status, schema = typed
             op["responses"][str(status)] = {"description": "OK" if status == 200 else "Created",
                                             "content": {"application/json": {"schema": schema}}}
+            if _key(method, path) in ALSO_CREATED:
+                op["responses"]["201"] = {"description": "Created (the object is new)",
+                                          "content": {"application/json": {"schema": schema}}}
         else:
             op["responses"]["200"] = {"description": "OK"}
         op["responses"] = dict(sorted(op["responses"].items()))

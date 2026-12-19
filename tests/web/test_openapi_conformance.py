@@ -7,10 +7,12 @@ from __future__ import annotations
 from typing import Any
 
 from tests.web.conftest import env  # noqa: F401
+from tests.web.test_m11 import PAGE, PAGE2, PAL, wenv  # noqa: F401
 from tests.web.test_users_tokens import KEY
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot
-from ttywall.web.openapi_schemas import COMPONENTS, RESPONSES
+from ttywall.web import tls
+from ttywall.web.openapi_schemas import ALSO_CREATED, COMPONENTS, RESPONSES
 
 _PY = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list}
 
@@ -43,6 +45,9 @@ def check(value: Any, schema: dict, where: str = "$") -> list[str]:
         for i, v in enumerate(value):
             errs += check(v, schema["items"], f"{where}[{i}]")
     return errs
+
+
+SEEN: set[str] = set()
 
 
 async def test_typed_responses_match_the_handlers(env):  # noqa: F811
@@ -99,5 +104,94 @@ async def test_typed_responses_match_the_handlers(env):  # noqa: F811
     await hit("POST", "/auth/logout")
     await hit("POST", "/auth/login", json={"username": "admin", "password": "a new admin password"})
     await hit("GET", "/openapi.json")
-    untested = set(RESPONSES) - set(seen)
+    SEEN.update(seen)
+
+
+
+class _Hub:
+    announced_pin = ""
+    announced_to: set = set()
+    sessions: dict = {}
+
+    def announce_pin(self, pin):
+        return []
+
+    def close_display(self, *a):
+        pass
+
+    def connected(self, did):
+        return False
+
+    def caps(self, did):
+        return {"rekey"}
+
+    def rekey(self, *a):
+        pass
+
+    def send_control(self, *a):
+        pass
+
+
+async def test_layout_and_display_responses_match_the_handlers(wenv):  # noqa: F811
+    e = wenv
+    e.ctx.hub = _Hub()
+    e.ctx.tls = tls.ensure_certificate(e.ctx.data_dir, None, None)
+    seen: dict[str, Any] = {}
+
+    async def hit(method: str, path: str, url: str | None = None, **kw) -> Any:
+        key = f"{method} {path}"
+        r = await getattr(e.client, method.lower())("/api/v1" + (url or path), headers=e.hdr(), **kw)
+        status, schema = RESPONSES[key]
+        want = {status, 201} if key in ALSO_CREATED else {status}
+        assert r.status in want, (key, r.status, await r.text())
+        d = await r.json()
+        errs = check(d, schema)
+        assert not errs, (key, errs)
+        seen[key] = d
+        return d
+
+    await hit("PUT", "/pages/{id}", "/pages/main", json=PAGE)
+    await hit("PUT", "/pages/{id}", "/pages/net", json=PAGE2)
+    await hit("PUT", "/pages/{id}", "/pages/old", json=PAGE2)
+    await hit("PUT", "/dashboards/{id}", "/dashboards/day", json={"pages": ["main", "net"], "every": 20})
+    await hit("PUT", "/themes/{id}", "/themes/mine", json={"palette": PAL})
+    await hit("PUT", "/schedules/{id}", "/schedules/night", json={"start": "23:00", "end": "07:00",
+                                                                 "set": {"screen": "off"}})
+    await hit("GET", "/pages")
+    await hit("GET", "/dashboards")
+    await hit("GET", "/schedules")
+    await hit("GET", "/themes")
+    await hit("POST", "/pages/{id}/rename", "/pages/old/rename", json={"to": "older"})
+    await hit("POST", "/pages/delete", json={"ids": ["older"]})
+    await hit("DELETE", "/schedules/{id}", "/schedules/night")
+    await hit("DELETE", "/themes/{id}", "/themes/mine")
+    d = await hit("POST", "/displays", json={"name": "wall-a"})
+    did = d["display"]["id"]
+    await e.ctx.reapply("t")
+    await hit("GET", "/displays")
+    await hit("GET", "/displays/{id}", f"/displays/{did}")
+    await hit("PATCH", "/displays/{id}", f"/displays/{did}", json={"name": "wall-b"})
+    await hit("PUT", "/displays/{id}/assignment", f"/displays/{did}/assignment", json={"dashboard": "day"})
+    await hit("GET", "/displays/{id}/screen", f"/displays/{did}/screen")
+    await hit("POST", "/displays/{id}/command", f"/displays/{did}/command", json={"command": "dashboard",
+                                                                                    "dashboard": "day"})
+    await hit("POST", "/displays/{id}/key", f"/displays/{did}/key")
+    await hit("DELETE", "/displays/{id}/key", f"/displays/{did}/key")
+    await hit("DELETE", "/displays/{id}", f"/displays/{did}")
+    e.settings.delete_object("display_configs", did, actor="t")  # the assignment is its own object
+    await e.ctx.reapply("t")
+    await hit("DELETE", "/dashboards/{id}", "/dashboards/day")
+    await hit("DELETE", "/pages/{id}", "/pages/net")
+    await hit("GET", "/tls")
+    await hit("POST", "/tls/next")
+    await hit("POST", "/tls/activate")
+    await hit("POST", "/tls/next")
+    await hit("DELETE", "/tls/next")
+    await hit("PUT", "/flashing", json={"on": False})
+    SEEN.update(seen)
+
+
+def test_every_typed_route_was_exercised():
+    """Runs after both tests above (file order): a typed route nobody calls would drift unnoticed."""
+    untested = set(RESPONSES) - SEEN
     assert not untested, sorted(untested)
