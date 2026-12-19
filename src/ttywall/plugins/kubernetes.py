@@ -742,7 +742,8 @@ class KubernetesPlugin(Plugin):
         self.dirty = asyncio.Event()
         self._first = read_since(ctx)  # when an item first had its severity: survives a restart
         self._first_saved = {}
-        self._rhist, self._net = self._read_rhist(ctx), {}
+        self._rhist = self._read_rhist(ctx) if int(ctx.config.get("restart_threshold", 5)) else {}
+        self._net = {}
         self.metrics = ({"status": {"nodes": "pending", "pods": "pending", "kubelet": "pending"}}
                         if ctx.config.get("metrics", True) else {})
         tasks: list[asyncio.Task] = []
