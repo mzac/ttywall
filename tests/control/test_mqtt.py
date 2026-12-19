@@ -454,12 +454,18 @@ def test_mqtt_state_text():
 
 def test_net_checks_state_and_discovery(world):
     cfg, store, reg = world
-    reg.add("desk-1", status={"net": {"clock": True, "gateway": False, "dns": True, "link": "eth0 1000Mb/s"}})
+    reg.add("desk-1", status={"net": {"clock": True, "gateway": False, "dns": True, "link": "eth0 up, ethernet 1000 Mb/s"}})
     d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
-    assert (d["net_clock"], d["net_gateway"], d["net_dns"], d["net_link"]) == ("OFF", "ON", "OFF", "eth0 1000Mb/s")
+    assert (d["net_clock"], d["net_gateway"], d["net_dns"], d["net_link"]) == ("OFF", "ON", "OFF", "eth0 up, ethernet 1000 Mb/s")
     # offline: unknown, not the last values
     d = json.loads(_by_topic(state_messages(cfg, store, None, 15))["ttywall/display/desk-1/state"][0])
     assert d["net_clock"] is None and d["net_link"] is None
     from ttywall.control.mqtt import _net_checks
     assert _net_checks({"net": {"clock": "yes"}})["net_clock"] is None
     assert _net_checks({})["net_link"] is None
+    by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
+    for k in ("clock", "gateway", "dns"):
+        e = by[f"ttywall_desk-1_net_{k}"]
+        assert e["device_class"] == "problem" and e["entity_category"] == "diagnostic"
+        assert e["value_template"] == "{{ value_json.net_%s }}" % k and e["payload_on"] == "ON"
+    assert by["ttywall_desk-1_net_link"]["value_template"] == "{{ value_json.net_link }}"
