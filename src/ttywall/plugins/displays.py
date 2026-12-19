@@ -48,6 +48,11 @@ class DisplaysPlugin(Plugin):
             "load_factor": {"type": "number", "minimum": 0, "default": 2, "title": "Load per core",
                             "description": "Warning when the one-minute load is above this many times the CPU cores "
                                            "(0 = off)"},
+            "clock_warn": {"type": "number", "minimum": 0, "default": 60, "title": "Clock off warning",
+                           "description": "Warning when a display's clock differs from the server's by this many seconds "
+                                          "(0 = off). The server's own clock is the reference"},
+            "clock_crit": {"type": "number", "minimum": 0, "default": 3600, "title": "Clock off critical",
+                           "description": "Critical when the difference is this many seconds (0 = off)"},
             "throttled": {"enum": ["ok", "info", "warn", "crit"], "default": "warn", "title": "Under-voltage",
                           "description": "Severity while a Raspberry Pi reports under-voltage or throttling now"},
             "offline_after": {"type": "integer", "minimum": 30, "default": 300, "title": "Offline after",
@@ -101,6 +106,9 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
         th = st.get("throttled")
         if isinstance(th, int) and not isinstance(th, bool):
             entry["throttled"] = th
+        skew = _num(st, "clock_skew")
+        if skew is not None:
+            entry["clock_skew"] = skew
         table.append(entry)
         if not online:
             # silent for offline_after: its last readings are stale, so no health item; with offline_unknown set, a
@@ -119,6 +127,13 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
         load, cores, factor = entry.get("load1"), entry.get("cores"), g("load_factor", 2)
         if load is not None and cores and factor > 0 and load > cores * factor:
             bad.append((Severity.WARN, f"load {load:.1f}"))
+        skew = entry.get("clock_skew")
+        if skew is not None:
+            a = abs(skew)
+            cw, cc = g("clock_warn", 60), g("clock_crit", 3600)
+            sev = Severity.CRIT if cc > 0 and a >= cc else Severity.WARN if cw > 0 and a >= cw else Severity.OK
+            if sev > Severity.OK:
+                bad.append((sev, f"clock {'ahead' if skew > 0 else 'behind'} by {fmt_age(a)}"))
         if isinstance(th, int) and th & 0x5 and throttled_sev > Severity.OK:  # under-voltage or throttled now
             bad.append((throttled_sev, "under-voltage" if th & 0x1 else "throttled"))
         worst = max((s for s, _ in bad), default=Severity.OK)

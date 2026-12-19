@@ -481,6 +481,9 @@ class DisplaySession:
     def _status(self, v: Viewer, st: dict[str, Any]) -> None:
         reg, ctx = self.ctx.registry, self.ctx
         st = _clean_status(st)
+        t = st.pop("time", None)  # the device's clock (#278): kept as its difference to ours at receipt
+        if t is not None:
+            st["clock_skew"] = round(t - time.time(), 1)
         reg.set_status(v, st)
         if v.gfx is not None and v.gfx.get("layer"):    # the cell size changes with the console font (#149)
             cell = _clean_cell(st.get("cell"))
@@ -501,7 +504,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -602,6 +605,13 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     for k in ("gfx", "vt_lock", "vt_lock_local"):
         if k in st and not isinstance(st[k], bool):
             del st[k]
+    if "time" in st:  # seconds since the epoch, a plausible date (2020..2100)
+        t = st["time"]
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t != t or not 1.5e9 <= t <= 4.2e9:
+            del st["time"]
+        else:
+            st["time"] = float(t)
+    st.pop("clock_skew", None)  # only the server sets it
     if "net" in st:
         net = _clean_net(st["net"])
         if net is None:

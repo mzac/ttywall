@@ -2412,6 +2412,7 @@ class Client:
             net = self._poll_net_report()
             if net:
                 st["net"] = net
+        st["time"] = round(time.time(), 1)  # for the server's clock check (#278)
         return st
 
     def _poll_net_report(self) -> dict[str, Any]:

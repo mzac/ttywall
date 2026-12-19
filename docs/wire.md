@@ -206,6 +206,7 @@ All keys optional except `screen`; unknown keys are ignored.
 | `glyphs` | string | 2 | `blocks` or `basic`, as in `J`; a change makes the server repaint in full with the matching glyph set. |
 | `key_id` | string | 2 | Id of the key the client now holds (confirms a `rekey`). |
 | `net` | object | 2 | #310: the client's own network checks, made at most every 5 minutes while connected (the same as on its DISCONNECTED screen): `clock` (bool, system clock synchronised), `gateway` (bool, default gateway answers), `dns` (bool, the server's name resolves), `link` (string up to 80 characters, e.g. `eth0 up, ethernet 1000 Mb/s`). A check that cannot be made is left out. The server keeps the booleans and a printable `link` and drops the rest; the Displays page shows them. Sent with the health keys (`report_health = no` stops it). |
+| `time` | number | 2 | #278: the device's clock, seconds since the epoch (sent in every status frame). The server keeps only the difference to its own clock at receipt (`clock_skew`, device minus server), shows it on the Displays page from one minute on, raises a warn/crit problem through the `displays` source (`clock_warn`, `clock_crit`) and exports `ttywall_display_clock_skew_seconds`. A value outside 2017..2103 is dropped. Not affected by `report_health`. |
 | `blank_method` | string | 2 | Which blanking method works on this device (`tioclinux`, `fb`, `backlight`, `none`). |
 
 The health keys (`cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime`, with `temp_c` and `throttled`) are additive:
