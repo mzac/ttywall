@@ -281,6 +281,7 @@ The hint bar is at the bottom right of the footer: the key in bright bold, its l
 `glyphs: blocks`) and `< > ^ v` on the stock console font. On narrow screens footer fields yield first, then the least
 important hints; `? help` stays longest. On a graphics page (a radar picture) the hints are a key bar at the bottom of the picture
 (below), with a `PAUSED` / `HOLD m:ss` note. Selection, boxes, details, acknowledging (`a`, `A`) and the dashboard
+The studio clock draws the same bar as a strip over the bottom edge of its picture while the hints are shown (the clock does not move).
 chooser need the text layer, so those keys answer "text pages only" on a graphics page, and a details window left
 open from a text page is closed there (the go-to page list `G` is drawn by the picture like the help).
 
