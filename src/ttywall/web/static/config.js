@@ -31,8 +31,24 @@
   function ask(title, message, confirmText, fn) {
     return M.confirm({ title: title, message: message, confirmText: confirmText || 'Delete', danger: true }).then(function (yes) { if (yes) return fn(); });
   }
-  function err(e) { var el = $('form-error'); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); }
-  function clearErr() { var el = $('form-error'); if (el) el.textContent = ''; }
+  // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
+  // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
+  function markField(e) {
+    var n = e && e.field, M0 = window.TTYModal, t = M0 && M0.isOpen() && M0.top(), root = (t && t.body) || document, f = null;
+    if (!n || typeof n !== 'string') return;
+    var key = n.split('.')[0].replace(/[^A-Za-z0-9_-]/g, '');
+    if (!key) return;
+    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('#' + p + key); return f; });
+    if (!f) return;
+    f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
+    f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
+    try { f.focus(); } catch (x) { /* hidden */ }
+  }
+  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); } }
+  // only the marks set from error.field: a form's own checks keep theirs
+  function unmarkFields() { [].forEach.call(document.querySelectorAll('[data-field-err]'), unmark); }
+  function err(e) { var el = $('form-error'); unmarkFields(); if (el) el.textContent = visible(e.message || e); if (!M.isOpen()) window.scrollTo(0, 0); else if (el) el.scrollIntoView({ block: 'nearest' }); markField(e); }
+  function clearErr() { var el = $('form-error'); if (el) el.textContent = ''; unmarkFields(); }
   function note(id, text) { var el = $(id); if (el) el.textContent = visible(text); }
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);

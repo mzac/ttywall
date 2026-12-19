@@ -78,3 +78,19 @@ async def test_displays_table_shows_keyboard_state_as_plain_text(wenv):
     page = await (await e.client.get("/displays")).text()
     assert "keyboard operate &middot; console locked</span>" in page or "keyboard operate · console locked</span>" in page
     assert f'href="#display={row.id}&amp;section=keyboard"' not in page
+
+
+async def test_other_write_endpoints_name_the_field(wenv):
+    """#329: sources, general settings and users answer a refused value with the form's field."""
+    e = wenv
+
+    for method, path, body, field in (
+            ("post", "plugins", {"id": "bad id", "type": "clock"}, "id"),
+            ("post", "plugins", {"id": "ok", "type": 5}, "type"),
+            ("put", "settings/general", {"settings": {"timezone": "Mars/Base"}}, "timezone"),
+            ("put", "settings/general", {"settings": {}, "secrets": {"metrics_token": "short"}}, "metrics_token"),
+            ("post", "users", {"name": "x y", "password": "long-enough-password"}, "name"),
+            ("post", "users", {"name": "bob", "password": "long-enough-password", "role": "root"}, "role"),
+            ("post", "users", {"name": "bob", "password": "x"}, "password")):
+        st, d = await put(e, path, body, method)
+        assert st == 422 and d["error"]["field"] == field, (path, body, d)
