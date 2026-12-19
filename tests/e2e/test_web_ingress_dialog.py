@@ -73,3 +73,32 @@ def test_dialog_under_an_ingress_path_prefix(server, size):  # noqa: F811
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         finally:
             br.close()
+
+
+def test_refused_user_password_marks_the_dialog_input(server):  # noqa: F811
+    """error.field ``password`` marks the add-user dialog's input, not another password input on the page."""
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, SIZES[0])
+
+            def _short(route):  # the input's minlength stops a short one in the browser; the server must refuse it too
+                if route.request.method != "POST":
+                    return route.fallback()
+                doc = json.loads(route.request.post_data)
+                route.fallback(post_data=json.dumps({**doc, "password": "x"}))
+            pg.route("**/api/v1/users", _short)
+            pg.goto(base + "users")
+            pg.click("#user-add")
+            pg.wait_for_selector(".modal #nu-name")
+            pg.fill("#nu-name", "shortpw")
+            pg.fill("#nu-password", "a-long-enough-password")
+            pg.click("#user-form button[type=submit]")
+            pg.wait_for_selector("#nu-password[aria-invalid=true]")
+            assert pg.evaluate("document.activeElement.id") == "nu-password"
+            assert pg.locator("[aria-invalid=true]").count() == 1
+            pg.fill("#nu-password", "a-long-enough-password-2")
+            assert pg.get_attribute("#nu-password", "aria-invalid") is None
+        finally:
+            br.close()

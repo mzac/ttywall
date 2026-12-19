@@ -34,14 +34,22 @@
       });
     });
   }
-  // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it
+  // The server names the setting a refusal is about (error.field): mark that input and put the cursor in it. The search
+  // stays inside the open dialog (the users dialog and the MQTT form both have a password input on the Settings page).
   function markField(e) {
-    var f = null, n = e && e.field;
+    var n = e && e.field, M0 = window.TTYModal, t = M0 && M0.isOpen() && M0.top(), root = (t && t.body) || document, f = null;
     if (!n || typeof n !== 'string') return;
-    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = document.getElementById(p + n.split('.')[0]); return f; });
-    if (f && f.setAttribute) { f.setAttribute('aria-invalid', 'true'); try { f.focus(); } catch (x) { /* hidden */ } }
+    var key = n.split('.')[0].replace(/[^A-Za-z0-9_-]/g, '');
+    if (!key) return;
+    ['src-', 'f-', 'g-', 'm-', 'nu-', ''].some(function (p) { f = root.querySelector('#' + p + key); return f; });
+    if (!f) return;
+    f.setAttribute('aria-invalid', 'true'); f.setAttribute('data-field-err', '');
+    f.addEventListener('input', function un() { f.removeEventListener('input', un); unmark(f); });
+    try { f.focus(); } catch (x) { /* hidden */ }
   }
-  function unmarkFields() { [].forEach.call(document.querySelectorAll('[aria-invalid="true"]'), function (x) { x.removeAttribute('aria-invalid'); }); }
+  function unmark(x) { if (x.hasAttribute('data-field-err')) { x.removeAttribute('data-field-err'); x.removeAttribute('aria-invalid'); } }
+  // only the marks set from error.field: a form's own checks keep theirs
+  function unmarkFields() { [].forEach.call(document.querySelectorAll('[data-field-err]'), unmark); }
   function showError(e) { var el = $('form-error'); unmarkFields(); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } markField(e); }
   function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = visible(text); if (cls) td.className = cls; tr.appendChild(td); return td; }
   function fill(tbody, rows, cols, build) {
