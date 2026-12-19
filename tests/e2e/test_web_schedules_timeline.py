@@ -87,6 +87,21 @@ def test_schedules_timeline(base, size, request):
             pg.locator("#why .tl").first.scroll_into_view_if_needed()
             shot(pg, f"schedules-timeline-{tag}")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            # a bar opens that schedule's editor
+            pg.locator("#why .tl-win[data-window='lunch']").click()
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            assert pg.input_value("#sched-id") == "lunch"
+            pg.keyboard.press("Escape")
+            # the same timeline in the display's settings; its bars link to the schedule
+            pg.goto(base + "displays")
+            pg.locator("#displays button[data-act='assign']").first.click()
+            pg.wait_for_selector("#assign-tl .tl-win")
+            link = pg.locator("#assign-tl a.tl-win[data-window='lunch']")
+            assert link.get_attribute("href") == "schedules#schedule=lunch"
+            shot(pg, f"displays-timeline-{tag}")
+            link.click()
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            assert pg.input_value("#sched-id") == "lunch"
             assert pg.errors == []
             ctx.close()
         finally:
