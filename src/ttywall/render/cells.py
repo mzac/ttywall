@@ -143,6 +143,16 @@ class Grid:
             self.bg[i] = bg
             self.attrs[i] = ATTR_BOLD if bold else 0
 
+    def set_run(self, x: int, y: int, s: str, fg: int, bg: int, bold: bool) -> None:
+        """Write the characters of ``s`` (already one cell each, fully inside the grid) from (x, y)."""
+        n = len(s)
+        a = y * self.cols + x
+        b = a + n
+        self.cp[a:b] = array("I", map(ord, s))
+        self.fg[a:b] = bytes([fg]) * n
+        self.bg[a:b] = bytes([bg]) * n
+        self.attrs[a:b] = bytes([ATTR_BOLD if bold else 0]) * n
+
     def get(self, x: int, y: int) -> Cell:
         if not (0 <= x < self.cols and 0 <= y < self.rows):
             raise IndexError((x, y))
@@ -312,15 +322,12 @@ class Canvas:
             return 0
         s = sanitize(s)
         end = self.w if max_w is None else min(self.w, x + max_w)
-        written = 0
-        for i, ch in enumerate(s):
-            cx = x + i
-            if cx >= end:
-                break
-            if cx >= 0:
-                self.grid.set(self.x + cx, self.y + y, ch, fg, bg, bold)
-                written += 1
-        return written
+        lo = max(x, 0)
+        hi = min(end, x + len(s))
+        if hi <= lo:
+            return 0
+        self.grid.set_run(self.x + lo, self.y + y, s[lo - x : hi - x], fg, bg, bold)
+        return hi - lo
 
     def text_ellipsis(
         self, x: int, y: int, s: str, max_w: int, fg: int = DEFAULT_FG, bg: int = DEFAULT_BG, bold: bool = False
@@ -343,9 +350,7 @@ class Canvas:
         bg: int = DEFAULT_BG,
         bold: bool = False,
     ) -> None:
-        ch = self.glyphs.box(style).h
-        for i in range(w):
-            self.put(x + i, y, ch, fg, bg, bold)
+        self._run(x, y, w, 1, self.glyphs.box(style).h, fg, bg, bold)
 
     def vline(
         self,
@@ -357,9 +362,15 @@ class Canvas:
         bg: int = DEFAULT_BG,
         bold: bool = False,
     ) -> None:
-        ch = self.glyphs.box(style).v
-        for i in range(h):
-            self.put(x, y + i, ch, fg, bg, bold)
+        self._run(x, y, 1, h, self.glyphs.box(style).v, fg, bg, bold)
+
+    def _run(self, x: int, y: int, w: int, h: int, ch: str | int, fg: int, bg: int, bold: bool) -> None:
+        """A rectangle of one character, clipped, with the same character mapping as ``put``."""
+        if isinstance(ch, int):
+            ch = chr(ch) if 0 <= ch <= 0x10FFFF else PLACEHOLDER
+        if ch >= "\x7f" or ch < " ":
+            ch = cell_char(ch) or " "
+        self.fill(x, y, w, h, ch, fg, bg, bold)
 
     def box(
         self,
