@@ -508,8 +508,8 @@ form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 
 /* sources: a card per source on phones (#198) */
 @media (max-width:640px) {
+  table#sources-admin.cards tr[data-id] td.err-cell { grid-column:1 / -1; }
   table#sources-admin.cards tr[data-id] td.err-cell:empty { display:none; }
   table#sources-admin.cards tr[data-id] td { overflow-wrap:anywhere; }
   table#sources-admin.cards td.acts-cell button { margin:.15rem .3rem .15rem 0; min-height:2.2rem; }
-  table#sources-admin.cards td.empty { grid-column:1 / -1; }
 }
