@@ -91,6 +91,9 @@ class NtpPlugin(Plugin):
     api = 1
     name = "ntp"
     title = "NTP"
+    category = "network"
+    summary = "Clock offset and lock against an NTP server."
+    keywords = ('sntp', 'time sync', 'offset', 'lock')
     default_interval = 64.0
     secrets: Mapping[str, str] = {}
     config_schema = {

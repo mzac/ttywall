@@ -50,6 +50,9 @@ class LibreNMSPlugin(Plugin):
     api = 1
     name = "librenms"
     title = "LibreNMS"
+    category = "network"
+    summary = "Devices and alerts from LibreNMS."
+    keywords = ('snmp', 'devices', 'nms')
     default_interval = 60.0
     secrets = {"token": "API token (X-Auth-Token) of a dedicated user with the global read role"}
     config_schema = {

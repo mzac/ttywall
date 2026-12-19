@@ -103,6 +103,9 @@ class NutPlugin(Plugin):
     api = 1
     name = "nut"
     title = "UPS (NUT)"
+    category = "servers"
+    summary = "UPS status, battery and load from a NUT server."
+    keywords = ('ups', 'battery', 'power', 'mains')
     default_interval = 10.0
     secrets = {"password": "Password of the NUT user (optional; most set-ups allow reading without a login)"}
     config_schema = {

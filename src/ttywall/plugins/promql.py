@@ -66,6 +66,9 @@ class PromqlPlugin(Plugin):
     api = 1
     name = "promql"
     title = "PromQL queries"
+    category = "monitoring"
+    summary = "Values from Prometheus queries."
+    keywords = ('prometheus', 'metrics', 'query')
     default_interval = 30.0
     secrets = {"token": "Bearer token, when the endpoint needs one (optional)",
                "password": "Password for basic authentication, when a username is set (optional)"}

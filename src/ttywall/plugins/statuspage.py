@@ -81,6 +81,9 @@ class StatuspagePlugin(Plugin):
     api = 1
     name = "statuspage"
     title = "Status pages"
+    category = "cloud"
+    summary = "Status of the SaaS services you depend on, from their public status pages."
+    keywords = ("saas", "statuspage", "outage", "incident", "atlassian")
     default_interval = 120.0
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["pages"],

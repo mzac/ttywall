@@ -30,6 +30,14 @@ MQTT_PW = "e2e-mqtt-password-6060"
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def add_source(pg, type_):
+    """Open the source picker, search for the type and click its tile."""
+    pg.click("#new-source")
+    pg.wait_for_selector(".sp-search")
+    pg.fill(".sp-search", type_)
+    pg.click(f".sp-tile[data-type='{type_}']")
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -190,7 +198,7 @@ def _run(br, base: str, server) -> None:
 
     # ---- sources: generated form, validation, write-only secret, Test, disable, delete --------------------------
     pg.goto(base + "sources")
-    pg.select_option("#new-type", "homeassistant"); pg.click("#new-source")
+    add_source(pg, "homeassistant")
     pg.wait_for_selector("#f-url")
     assert pg.evaluate(UNLABELLED) == []
     pg.click("#source-form button[type=submit]")  # no name, no URL: refused with a message
@@ -396,7 +404,7 @@ def test_paste_kubeconfig_and_choose_context(server):
                 pg.click("button[type=submit]")
                 pg.wait_for_url(base)
             pg.goto(base + "sources")
-            pg.select_option("#new-type", "kubernetes"); pg.click("#new-source")
+            add_source(pg, "kubernetes")
             pg.wait_for_selector("textarea[data-secret=kubeconfig_data]")
             assert pg.evaluate("document.querySelector('#f-context').tagName") == "INPUT"  # free text until a file is read
             pg.fill("textarea[data-secret=kubeconfig_data]", kc)

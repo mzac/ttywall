@@ -16,7 +16,7 @@ from typing import Any
 from aiohttp import web
 
 from ttywall import __version__
-from ttywall.plugin_api import API_VERSION
+from ttywall.plugin_api import API_VERSION, CATEGORIES
 from ttywall.plugins.base import Plugin as _Base
 from ttywall.settings.refs import missing_source_boxes
 from ttywall.web.auth import PRINCIPAL, ApiError, require  # noqa: F401
@@ -40,7 +40,13 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
         return out
     for name in reg.names():
         cls = reg.get(name)
+        cat = getattr(cls, "category", "") or ""
+        if cat not in CATEGORIES:
+            cat = "generic"
         out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
+                    "category": cat, "category_label": CATEGORIES[cat], "summary": getattr(cls, "summary", "") or "",
+                    "keywords": list(getattr(cls, "keywords", ()) or ()),
+                    "external": (getattr(reg, "origins", {}) or {}).get(name, "built-in") != "built-in",
                     "config_schema": getattr(cls, "config_schema", {}),
                     "secrets": dict(getattr(cls, "secrets", {}) or {}),
                     "secrets_multiline": list(getattr(cls, "secrets_multiline", ()) or ()),

@@ -219,7 +219,7 @@ def gen_signatures() -> str:
             if m.__qualname__.split(".")[0] != cls.__name__:
                 continue
             out.append(f"    {'async ' if inspect.iscoroutinefunction(m) or inspect.isasyncgenfunction(m) else ''}def {n}{inspect.signature(m)}")
-        attrs = [a for a in ("api", "name", "title", "config_schema", "secrets", "default_interval", "widgets")
+        attrs = [a for a in ("api", "name", "title", "category", "summary", "keywords", "config_schema", "secrets", "default_interval", "widgets")
                  if cls is api.Plugin and hasattr(cls, a)]
         for a in attrs:
             out.append(f"    {a} = {getattr(cls, a)!r}")
@@ -287,6 +287,25 @@ def gen_options(cls: Any) -> str:
     return out
 
 
+def gen_index() -> str:
+    """The built-in source types grouped by category (plugin API 1.5), as the "Add a source" picker groups them."""
+    from ttywall.plugins.base import BUILTIN_PLUGINS, CATEGORIES, load_registry
+
+    reg = load_registry()
+    out = []
+    for key, label in CATEGORIES.items():
+        rows = []
+        for n in sorted(reg.names()):
+            cls = reg.get(n)
+            if n not in BUILTIN_PLUGINS or (cls.category or "generic") != key:
+                continue
+            page = f"[{cls.title or n}](plugins/{n}.md)" if (ROOT / "docs" / "plugins" / f"{n}.md").exists() else (cls.title or n)
+            rows.append(f"| `{n}` | {page} | {cls.summary.replace('|', '/')} |")
+        if rows:
+            out += [f"**{label}**", "", "| Type | Source | What it shows |", "|---|---|---|", *rows, ""]
+    return "\n".join(out).rstrip()
+
+
 def docs_state(write: bool) -> list[tuple[str, bool]]:
     """(file, up to date) for docs/plugins.md and each docs/plugins/<builtin>.md; writes when ``write``."""
     from ttywall.plugins.base import load_registry
@@ -297,7 +316,7 @@ def docs_state(write: bool) -> list[tuple[str, bool]]:
         text = f.read_text()
         new = text
         for id_, body in (("public-names", gen_names()), ("signatures", gen_signatures()),
-                          ("form-keywords", gen_form_keywords())):
+                          ("form-keywords", gen_form_keywords()), ("index", gen_index())):
             try:
                 new = replace_block(new, id_, body)
             except KeyError:
@@ -343,6 +362,15 @@ def check(name: str, a: argparse.Namespace) -> None:
         problems.append(f"api = {cls.api!r}, server provides {API_MAJOR}")
     if not cls.name or not cls.title:
         problems.append("name and title must be set")
+    from ttywall.plugin_api import CATEGORIES
+
+    if getattr(cls, "category", "") not in CATEGORIES:
+        problems.append(f"category must be one of {', '.join(CATEGORIES)} (plugin API 1.5)")
+    sm = getattr(cls, "summary", "")
+    if not sm or "\n" in sm or len(sm) > 100:
+        problems.append("summary must be one line of at most 100 characters (plugin API 1.5)")
+    if not isinstance(getattr(cls, "keywords", ()), tuple):
+        problems.append("keywords must be a tuple of strings")
     schema = cls.config_schema
     try:
         import jsonschema

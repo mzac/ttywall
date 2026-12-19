@@ -89,6 +89,9 @@ class DomainsPlugin(Plugin):
     api = 1
     name = "domains"
     title = "Domain registration"
+    category = "dns"
+    summary = "Registration expiry of your domain names, read over RDAP."
+    keywords = ("domain", "rdap", "whois", "registrar", "expiry", "renewal")
     default_interval = 86400.0
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["domains"],

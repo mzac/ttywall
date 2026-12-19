@@ -21,6 +21,9 @@ class GatusPlugin(Plugin):
     api = 1
     name = "gatus"
     title = "Gatus"
+    category = "monitoring"
+    summary = "Endpoint health from a Gatus status page."
+    keywords = ('uptime', 'endpoints', 'status page')
     default_interval = 30.0
     secrets = {"token": "Bearer token, only when Gatus sits behind an authenticating proxy (optional)"}
     config_schema = {

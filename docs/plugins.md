@@ -23,18 +23,106 @@ package with an entry point in group `ttywall.plugins`, or (in this repository) 
 `pyproject.toml`. Loading a plugin runs its code in the server process; plugin directories are a process setting
 that the web interface can never change.
 
+The built-in source types by category (the groups of "Add a source" in the web interface):
+
+<!-- BEGIN GENERATED:index -->
+**Monitoring**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `alerts` | [Alerts (Prometheus / Alertmanager)](plugins/alerts.md) | Firing alerts from Prometheus or Alertmanager. |
+| `gatus` | [Gatus](plugins/gatus.md) | Endpoint health from a Gatus status page. |
+| `healthchecks` | [Healthchecks](plugins/healthchecks.md) | Cron and job check-ins from Healthchecks. |
+| `icinga` | [Icinga 2](plugins/icinga.md) | Host and service problems from Icinga 2. |
+| `kuma` | [Uptime Kuma](plugins/kuma.md) | Monitors from an Uptime Kuma status page. |
+| `promql` | [PromQL queries](plugins/promql.md) | Values from Prometheus queries. |
+
+**Network**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
+| `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
+| `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
+| `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
+| `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
+| `unifi` | [UniFi Network](plugins/unifi.md) | Devices, clients and alerts of a UniFi Network controller. |
+
+**DNS**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `adguard` | [AdGuard Home](plugins/adguard.md) | AdGuard Home protection, queries and blocked share. |
+| `dns` | [DNS resolvers](plugins/dns.md) | Resolve names against chosen DNS servers and check answers. |
+| `domains` | [Domain registration](plugins/domains.md) | Registration expiry of your domain names, read over RDAP. |
+| `pihole` | [Pi-hole](plugins/pihole.md) | Pi-hole status, queries and blocked share. |
+
+**Containers**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `kubernetes` | [Kubernetes](plugins/kubernetes.md) | Nodes, pods and workloads of a Kubernetes cluster. |
+| `talos` | [Talos Linux](plugins/talos.md) | Nodes and services of a Talos Linux cluster (talosctl). |
+
+**Servers**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |
+| `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
+| `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
+| `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
+
+**Home**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
+| `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
+
+**Media**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
+| `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect cameras: pictures and status. |
+
+**Cloud**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `statuspage` | [Status pages](plugins/statuspage.md) | Status of the SaaS services you depend on, from their public status pages. |
+
+**Generic**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
+| `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+
+**Built-in**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
+| `displays` | [Display health](plugins/displays.md) | Health of ttywall's own displays. |
+| `selftest` | [selftest](plugins/selftest.md) | Synthetic items to try ttywall out. |
+| `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
+<!-- END GENERATED:index -->
+
 ## 2. The public surface
 
 Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anything else in the package is
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 4)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 5)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 4)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 5)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
+| `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
 | `Column` | class | Table column. |
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
@@ -69,6 +157,9 @@ class Plugin:
     api = None
     name = ''
     title = ''
+    category = ''
+    summary = ''
+    keywords = ()
     config_schema = {'type': 'object'}
     secrets = {}
     default_interval = 30.0
@@ -99,6 +190,9 @@ class MyPlugin(Plugin):
     api = 1                    # the major plugin API version this was written for
     name = "mything"           # the type name used in settings (lower case, no spaces)
     title = "My thing"         # shown in the web interface
+    category = "generic"       # 1.5: one of ttywall.plugin_api.CATEGORIES; groups the type in "Add a source"
+    summary = "One line about what it shows."   # 1.5: shown on the type's tile in the picker (<= 100 characters)
+    keywords = ("rest", "api")  # 1.5: optional extra search words
     config_schema = {...}      # JSON Schema of the instance's options (section 9)
     secrets = {"token": "API token of a read-only user"}   # secret option names -> label; never values
     default_interval = 30.0    # seconds; the instance can override it with `interval`
@@ -450,6 +544,15 @@ STALE/FAILED with its age") are about the whole chain, not just your `poll`: run
 does it in a few lines (secrets as `<name>_env` references; back-off sleeps parked so the failure stays visible).
 `tests/plugins/fakes/base.py` is a base class for fake servers (ephemeral port, request log, `violations`, in-flight
 counter) with an optional TLS listener (`self_signed`) for testing `ca_file` pinning.
+
+### Category, summary and keywords (API 1.5)
+
+"Add a source" in the web interface is a searchable picker. It lists each type by `category` and matches the
+search text against `title`, `name`, the category, `summary` and `keywords`. Categories are a closed list,
+`ttywall.plugin_api.CATEGORIES`: `monitoring`, `network`, `dns`, `containers`, `servers`, `home`, `ticketing`,
+`media`, `cloud`, `generic`, `builtin`. `scripts/plugin-check` fails a plugin without a valid `category` and a
+`summary` of one line (at most 100 characters). A plugin written for 1.4 or older without them is still
+loaded and shown under "Generic" with its title only.
 
 ## 14. Versioning
 

@@ -48,6 +48,9 @@ class UnifiPlugin(Plugin):
     api = 1
     name = "unifi"
     title = "UniFi Network"
+    category = "network"
+    summary = "Devices, clients and alerts of a UniFi Network controller."
+    keywords = ('ubiquiti', 'access points', 'switches', 'wifi')
     default_interval = 10.0
     secrets = {"api_key": "Local API key (X-API-KEY) made by a dedicated local View Only admin"}
     config_schema = {

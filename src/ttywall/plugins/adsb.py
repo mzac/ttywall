@@ -80,6 +80,9 @@ class AdsbPlugin(Plugin):
     api = 1
     name = "adsb"
     title = "ADS-B aircraft"
+    category = "home"
+    summary = "Aircraft near you from a local ADS-B receiver."
+    keywords = ('aircraft', 'radar', 'planes', 'sdr', 'flights')
     default_interval = 2.0
     secrets = {"location": "Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; "
                            "it never leaves ttywall: positions are converted to km from it on arrival)",

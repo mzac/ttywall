@@ -112,6 +112,9 @@ class PingPlugin(Plugin):
     api = 1
     name = "ping"
     title = "Ping"
+    category = "network"
+    summary = "Reachability and round-trip time of hosts."
+    keywords = ('icmp', 'latency', 'reachable')
     default_interval = 30.0
     secrets: Mapping[str, str] = {}
     config_schema = {

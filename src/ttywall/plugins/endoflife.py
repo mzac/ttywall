@@ -58,6 +58,9 @@ class EndOfLifePlugin(Plugin):
     api = 1
     name = "endoflife"
     title = "End of life (endoflife.date)"
+    category = "servers"
+    summary = "End-of-life and support dates of the software you run, from endoflife.date."
+    keywords = ("eol", "support", "lifecycle", "version", "upgrade")
     default_interval = 86400.0
     secrets: dict[str, str] = {}
     config_schema = {

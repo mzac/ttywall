@@ -79,6 +79,9 @@ class ExamplePlugin(Plugin):
     api = 1  # the major plugin API version this was written for
     name = "example"  # the type name used in settings
     title = "Example service"
+    category = "generic"
+    summary = "Services of an example HTTP API (the template to copy)."
+    keywords = ("template", "example")
     config_schema = SCHEMA
     secrets = {"api_key": "API key of a read-only exampled user"}  # names and labels; never values
     default_interval = 30.0

@@ -28,6 +28,9 @@ class ProtectPlugin(Plugin):
     api = 1
     name = "protect"
     title = "UniFi Protect cameras"
+    category = "media"
+    summary = "UniFi Protect cameras: pictures and status."
+    keywords = ('ubiquiti', 'cctv', 'nvr', 'video')
     default_interval = 30.0
     secrets = {"api_key": "Protect API key (X-API-KEY). VERIFY: the key may not be limitable to read-only; ttywall only sends GETs"}
     config_schema = {

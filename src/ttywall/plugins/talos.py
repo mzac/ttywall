@@ -149,6 +149,9 @@ class TalosPlugin(Plugin):
     api = 1
     name = "talos"
     title = "Talos Linux"
+    category = "containers"
+    summary = "Nodes and services of a Talos Linux cluster (talosctl)."
+    keywords = ('talosctl', 'kubernetes', 'os')
     default_interval = 30.0
     secrets: Mapping[str, str] = {"talosconfig": "Pasted talosconfig (YAML; or give the path of a mounted file)"}
     secrets_multiline = ("talosconfig",)

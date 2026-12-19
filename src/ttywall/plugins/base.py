@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 4)
+API_VERSION: tuple[int, int] = (1, 5)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -343,12 +343,23 @@ class Context:
         self._set_status(SourceState(state), error)
 
 
+CATEGORIES: dict[str, str] = {
+    "monitoring": "Monitoring", "network": "Network", "dns": "DNS", "containers": "Containers",
+    "servers": "Servers", "home": "Home", "ticketing": "Ticketing", "media": "Media", "cloud": "Cloud",
+    "generic": "Generic", "builtin": "Built-in",
+}
+"""Closed list of plugin categories (plugin API 1.5): key -> label shown in the source picker."""
+
+
 class Plugin:
     """Base class for source plugins. One instance per configured entry."""
 
     api: int | None = None  # major plugin API version this plugin was written for (set it: ``api = 1``)
     name: str = ""  # type name used in the config
     title: str = ""  # shown in the web interface (defaults to name)
+    category: str = ""  # plugin API 1.5: one of ``CATEGORIES``; groups the type in "Add a source" (empty = generic)
+    summary: str = ""  # plugin API 1.5: one line (<= 100 characters) shown on the type's tile
+    keywords: tuple[str, ...] = ()  # plugin API 1.5: extra search words ("ups", "vpn")
     config_schema: Mapping[str, Any] = {"type": "object"}  # extra keys of the entry
     secrets: Mapping[str, str] = {}  # secret name -> description (names only)
     secrets_multiline: tuple[str, ...] = ()  # secrets that are pasted files: the form shows a text area

@@ -54,6 +54,9 @@ class AlertsPlugin(Plugin):
     api = 1
     name = "alerts"
     title = "Alerts (Prometheus / Alertmanager)"
+    category = "monitoring"
+    summary = "Firing alerts from Prometheus or Alertmanager."
+    keywords = ('prometheus', 'alertmanager', 'alerting')
     default_interval = 30.0
     secrets = {"token": "Bearer token, when the endpoint needs one (optional)",
                "password": "Password for basic authentication, when a username is set (optional)"}
