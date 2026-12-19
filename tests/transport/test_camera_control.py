@@ -3,6 +3,7 @@ refusals, MQTT) and the per-camera settings. Synthetic pictures only."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -578,3 +579,20 @@ def test_choices_follow_the_dashboard_override_and_scan_each_source_once(clock, 
     monkeypatch.setattr(camctl, "_source_cameras", lambda st, s: calls.append(s) or real(st, s))
     camctl.choices(config, store, "d1")
     assert calls == ["cams"]
+
+
+def test_camera_note_for_the_mirror_names_the_camera_and_time_left(rig):
+    r = rig()
+    assert r.reg.camera_note("d1") is None
+    r.ctl.set_camera("d1", "Yard", 60)
+    note = r.reg.camera_note("d1")
+    assert (note["name"], note["seconds_left"]) == ("Yard", 60)
+    assert re.fullmatch(r"\d\d:\d\d", note["until"])
+    r.clock.advance(20)
+    assert r.reg.camera_note("d1")["seconds_left"] == 40
+    r.clock.advance(40)  # ran out, before the next render pass clears it: no note
+    assert r.reg.camera_note("d1") is None
+    r.ctl.set_camera("d1", "Yard", 0)
+    assert r.reg.camera_note("d1") == {"name": "Yard", "seconds_left": None, "until": None}
+    r.ctl.clear_camera("d1")
+    assert r.reg.camera_note("d1") is None

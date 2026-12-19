@@ -481,6 +481,27 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         return v.cam_override.name if v is not None and v.cam_override is not None else None
 
+    def camera_note(self, display: str) -> dict[str, Any] | None:
+        """What the mirror says while a camera command is active: the camera's name, the seconds left and the end
+        as ``HH:MM`` in the server's zone (both None = until cleared). Never a picture (docs/design/cameras.md)."""
+        v = self._viewers.get(display)
+        ov = v.cam_override if v is not None else None
+        now = self.clock()
+        if ov is None or (ov.until and now >= ov.until):  # ran out: the next render pass shows the page again
+            return None
+        if not ov.until:
+            return {"name": ov.name, "seconds_left": None, "until": None}
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+
+        try:
+            tz: Any = ZoneInfo(self.config.timezone or "UTC")
+        except Exception:  # noqa: BLE001 - an unknown zone name: UTC, like the schedules
+            tz = timezone.utc
+        # the end in the server's zone (the display's own clock uses it), not the browser's
+        until = datetime.fromtimestamp(time.time() + (ov.until - now), tz).strftime("%H:%M")
+        return {"name": ov.name, "seconds_left": max(1, int(ov.until - now + 0.999)), "until": until}
+
     def command_by_keyboard(self, fn: Callable[[Any], Any]) -> None:
         """Run a controller call as a keyboard command (origin ``keyboard``, 17.8): the latest command wins like
         any other; the keyboard's own hold on the page is not cleared by it."""

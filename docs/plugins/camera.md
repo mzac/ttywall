@@ -215,6 +215,8 @@ or `clear` ends it; Esc on the display's keyboard ends it too.
   sources list; a camera named `none` is offered as `none (<source>)`). Selecting a camera shows it for two
   minutes; `none` clears. To choose the time publish JSON to
   `<instance>/display/<id>/camera/set`: `{"camera": "Front Door", "seconds": 60}`.
+- While a command is active, `/view?display=<id>` (the text mirror) still shows the page's text version, with
+  `CAMERA: Front Door (until 12:30)` in its status line (the end in the server's time zone; name only).
 - Both are audited like the other display commands. Only camera names leave the server (the select's options); never a
   picture or a URL.
 
