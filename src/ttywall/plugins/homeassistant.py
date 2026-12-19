@@ -51,6 +51,7 @@ BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
 NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
 DOWN = {"unavailable", "unknown"}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
+STATE_BODY_LIMIT = 256 * 1024  # one entity state read for a camera caption
 BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
 DOMAIN_ATTRS = {
     "climate": ("current_temperature", "temperature", "current_humidity", "hvac_action"),
@@ -516,7 +517,10 @@ class HomeAssistantPlugin(Plugin):
                                           allow_redirects=False) as r:
                     if r.status != 200:
                         return
-                    body = await r.json(content_type=None)
+                    body = json.loads(await read_limited(r, STATE_BODY_LIMIT))
+            except asyncio.CancelledError:  # the generator closed first: let the next one look again
+                self._camera_looked.discard(camera)
+                raise
             except Exception:  # noqa: BLE001 - a caption is optional: never fail the picture for it
                 self._camera_looked.discard(camera)
                 return
@@ -526,9 +530,14 @@ class HomeAssistantPlugin(Plugin):
                 if self._wake is not None:
                     self._wake.set()
 
-        await lookup_name()
-        async for data in snapshot_loop(fetch, interval):
-            yield data
+        # In the background: the first picture never waits for the caption's extra round trip.
+        lookup = asyncio.create_task(lookup_name())
+        try:
+            async for data in snapshot_loop(fetch, interval):
+                yield data
+        finally:
+            lookup.cancel()
+            await asyncio.gather(lookup, return_exceptions=True)
 
     async def run(self, ctx: Context) -> None:
         self._reset()

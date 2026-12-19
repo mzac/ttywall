@@ -39,6 +39,7 @@ class FakeHA:
         self._subs: dict[Any, dict[int, set[str]]] = {}
         self._ev_subs: dict[Any, dict[int, str]] = {}
         self.server: TestServer | None = None
+        self.state_gate: asyncio.Event | None = None  # when set, /api/states answers only once it is set
 
     # -- lifecycle --
 
@@ -67,6 +68,8 @@ class FakeHA:
 
     async def _state(self, request: web.Request) -> web.StreamResponse:
         """REST state of one entity (GET only), as Home Assistant answers it."""
+        if self.state_gate is not None:
+            await self.state_gate.wait()
         if request.method != "GET":
             self.violations.append(f"{request.method} {request.path}")
             return web.Response(status=405)
