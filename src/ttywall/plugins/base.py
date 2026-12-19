@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 6)
+API_VERSION: tuple[int, int] = (1, 7)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -291,6 +291,8 @@ class Context:
         logger: logging.Logger | None = None,
         http_factory: Callable[..., Any] | None = None,
         secret_lookup: SecretLookup | None = None,
+        state_load: Callable[[], Any] | None = None,
+        state_save: Callable[[Any], None] | None = None,
     ) -> None:
         self.id = id
         # read-only view: a plugin must not change its own options
@@ -301,6 +303,9 @@ class Context:
         self._set_status = set_status
         self._http_factory = http_factory
         self._secret_lookup = secret_lookup
+        self._state_load = state_load
+        self._state_save = state_save
+        self._state_mem: Any = None
 
     def secret(self, name: str, *, required: bool = False) -> str | None:
         """The secret's value at call time: a ``<name>_file`` / ``<name>_env``
@@ -331,6 +336,21 @@ class Context:
         if self._http_factory is None:
             raise RuntimeError("http session factory is not wired yet")
         return self._http_factory(self, **options)
+
+    def load_state(self) -> Any:
+        """What the instance last saved with ``save_state`` (plugin API 1.7), or ``None``. Survives a restart of
+        ttywall (kept in the runtime state in the settings database, included in backups and exports of the runtime state; never put secrets in it). Plain JSON data only."""
+        if self._state_load is None:
+            return self._state_mem
+        return self._state_load()
+
+    def save_state(self, data: Any) -> None:
+        """Keep a small JSON-serialisable value (a dict, at most 64 KiB serialised; larger or unserialisable
+        values are dropped with a log line) for ``load_state``. Never put secrets in it."""
+        if self._state_save is None:
+            self._state_mem = data
+        else:
+            self._state_save(data)
 
     def publish(self, snapshot: Snapshot) -> None:
         """Replace (or with ``partial=True`` merge into) this instance's items."""

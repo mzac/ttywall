@@ -335,6 +335,8 @@ class Scheduler:
             interval=interval,
             http_factory=self.http_factory,
             secret_lookup=lookup,
+            state_load=lambda: self.store.get_plugin_state(sid),
+            state_save=lambda data: self.store.set_plugin_state(sid, data),
         )
         inst = self._instances.get(sid)
         if inst is not None:

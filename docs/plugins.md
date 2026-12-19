@@ -116,11 +116,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 6)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 7)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 6)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 7)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -166,7 +166,9 @@ class Plugin:
     widgets = {}
 class Context:
     def http(self, **options: 'Any') -> 'Any'
+    def load_state(self) -> 'Any'
     def publish(self, snapshot: 'Snapshot') -> 'None'
+    def save_state(self, data: 'Any') -> 'None'
     def secret(self, name: 'str', *, required: 'bool' = False) -> 'str | None'
     def set_status(self, state: 'SourceState | str', error: 'str | None' = None) -> 'None'
     def value(self, name: 'str', default: 'str | None' = None) -> 'str | None'
@@ -563,6 +565,13 @@ loaded and shown under "Generic" with its title only.
 A plugin that runs a program outside ttywall lists it: `requires = ("talosctl",)`. The server checks each with
 `shutil.which` and the "Add a source" picker shows a "needs talosctl" badge (and the form a note) while it is missing;
 the type can still be added. Names only, no paths.
+
+### Keeping state across restarts (API 1.7)
+
+`ctx.save_state(data)` keeps a small JSON value (at most 64 KiB; no secrets) for this source instance and
+`ctx.load_state()` returns it, also after ttywall restarted. It is saved with the runtime state; a value that
+is too large or not JSON is dropped with a log line. Use it for what a restart must not forget (a baseline to
+compare against), not as a cache.
 
 ## 14. Versioning
 

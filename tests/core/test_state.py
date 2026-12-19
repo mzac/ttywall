@@ -406,3 +406,11 @@ def test_remove_matching_drops_partial_label_match():
     c.inc(display="b", result="ok")
     c.remove_matching(display="a")
     assert list(c._children) == [("b", "ok")]
+
+
+def test_remove_source_drops_plugin_state():
+    store = Store()
+    store.set_plugin_state("s1", {"a": 1})
+    assert store.get_plugin_state("s1") == {"a": 1}
+    store.remove_source("s1")
+    assert store.get_plugin_state("s1") is None
