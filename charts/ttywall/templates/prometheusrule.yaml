@@ -24,6 +24,15 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "ttywall display {{ "{{ $labels.display }}" }} has been disconnected for 10 minutes"
+        # the display's own clock against the server's (#376); set clockSkewSeconds to 0 to leave it out
+        {{- if .Values.prometheusRule.clockSkewSeconds }}
+        - alert: TtywallDisplayClockOff
+          expr: abs(ttywall_display_clock_skew_seconds) > {{ int .Values.prometheusRule.clockSkewSeconds }}
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "ttywall display {{ "{{ $labels.display }}" }} has a clock {{ "{{ $value | humanizeDuration }}" }} off"
+        {{- end }}
         - alert: TtywallMqttDisconnected
           expr: ttywall_mqtt_connected == 0
           for: 10m

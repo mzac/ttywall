@@ -185,6 +185,19 @@ async def sources_page(request: web.Request) -> web.Response:
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 
+def clock_warn_seconds(cfg) -> float:
+    """The clock difference the Displays page flags (#376): the smallest ``clock_warn`` of the enabled ``displays``
+    sources (default 60 s); 0 when every source has it off."""
+    vals = []
+    for p in cfg.plugins:
+        if p.type != "displays" or p.raw.get("enabled", True) is False:
+            continue
+        v = p.raw.get("clock_warn")
+        vals.append(60.0 if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) else float(v))
+    on = [v for v in vals if v > 0]
+    return min(on) if on else (0.0 if vals else 60.0)
+
+
 @require("admin")
 async def displays_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -207,6 +220,7 @@ async def displays_page(request: web.Request) -> web.Response:
               "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
               "sources": [r.id for r in ctx.settings.list_objects("plugins")]}
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
+                  clock_warn=clock_warn_seconds(cfg),
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),
                   page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())

@@ -295,3 +295,9 @@ def test_helm_render_backup_missing_alert():
     assert r["expr"] == (f"absent_over_time(ttywall_backup_last_success_timestamp_seconds{sel}[3600s])"
                          f" and on(job, namespace) up{sel} == 1 and on(job, namespace) up{sel} offset 3600s == 1")
     assert r["for"] == "30m"
+
+
+def test_clock_skew_alert_is_in_the_rule():
+    text = (CHART / "templates" / "prometheusrule.yaml").read_text()
+    assert "TtywallDisplayClockOff" in text and "abs(ttywall_display_clock_skew_seconds)" in text
+    assert load("values.yaml")["prometheusRule"]["clockSkewSeconds"] == 60

@@ -125,7 +125,7 @@ def test_display_state(world):
     assert m["ttywall/display/desk-1/availability"] == ("online", True)
     d = json.loads(m["ttywall/display/desk-1/state"][0])
     assert d == {"connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
-                 "keyboard_active": "OFF", "update_available": "OFF",
+                 "keyboard_active": "OFF", "update_available": "OFF", "clock_skew": None,
                  "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None}
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
@@ -469,3 +469,15 @@ def test_net_checks_state_and_discovery(world):
         assert e["device_class"] == "problem" and e["entity_category"] == "diagnostic"
         assert e["value_template"] == "{{ value_json.net_%s }}" % k and e["payload_on"] == "ON"
     assert by["ttywall_desk-1_net_link"]["value_template"] == "{{ value_json.net_link }}"
+
+
+def test_clock_skew_entity(world):
+    cfg, store, reg = world
+    reg.add("desk-1", status={"clock_skew": -12.5})
+    d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
+    assert d["clock_skew"] == -12.5
+    d = json.loads(_by_topic(state_messages(cfg, store, None, 15))["ttywall/display/desk-1/state"][0])
+    assert d["clock_skew"] is None
+    by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
+    e = by["ttywall_desk-1_clock_skew"]
+    assert e["unit_of_measurement"] == "s" and e["value_template"] == "{{ value_json.clock_skew }}"
