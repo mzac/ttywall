@@ -30,7 +30,7 @@ def test_pages_used_by(base, size, request):  # noqa: F811
             assert "dashboard dash10" in cell("mid") and "dashboard dash2" in cell("mid")
             assert "Not used" not in cell("mid")
             assert pg.locator("#pages .badge.unused").count() == 1
-            assert pg.get_attribute("#pages tbody tr[data-id='mid'] a.used-dashboard", "href") == "#dashboards"
+            assert pg.get_attribute("#pages tbody tr[data-id='mid'] a.used-dashboard >> nth=0", "href") == "#dashboards&edit=dash10"
             api = pg.evaluate("fetch('/api/v1/pages').then(r => r.json())")
             by = {r["id"]: r["used_by"] for r in api["pages"]}
             assert by["zeta"] == []

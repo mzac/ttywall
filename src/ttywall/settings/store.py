@@ -416,6 +416,29 @@ class SettingsStore:
         self._notify(rev)
         return rev
 
+    def delete_pages(self, ids: list[str], keep: Callable[[str], str | None], *, actor: str = "system") -> tuple[list[str], dict[str, str]]:
+        """Delete several ``ui`` pages as ONE change (one revision, so one revert brings them all back). ``keep(id)`` is
+        asked inside the transaction and returns a reason to leave a page alone (None = delete it); a page that does
+        not exist or is managed by the configuration file is left alone too. Returns ``(deleted, {left alone: reason})``."""
+        deleted: list[str] = []
+        left: dict[str, str] = {}
+        with self.db.transaction():
+            for oid in dict.fromkeys(ids):
+                cur = self.get_object("pages", oid)
+                why = ("no such page" if cur is None else "managed by the configuration file" if cur.locked else keep(oid))
+                if why:
+                    left[oid] = why
+                    continue
+                self.db.execute("DELETE FROM pages WHERE id=?", (oid,))
+                self.db.execute("DELETE FROM secrets WHERE kind=? AND owner=?", ("pages", oid))
+                deleted.append(oid)
+            if not deleted:
+                return deleted, left
+            self._check()
+            rev = self._committed(f"delete {len(deleted)} page{'' if len(deleted) == 1 else 's'}: " + ", ".join(deleted), actor)
+        self._notify(rev)
+        return deleted, left
+
     def _strip_boxes(self, sid: str) -> int:
         """Inside a transaction: remove the page boxes that name source ``sid``. ``LockedError`` when such a page is
         managed by the configuration file. Returns how many boxes went."""

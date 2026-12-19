@@ -122,6 +122,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/pages` | admin | Pages, each with where it is used (used_by: kind, id, detail) |
 | POST | `/pages/clock-preview` | admin | Studio clock picture for the page editor |
+| POST | `/pages/delete` | admin | Delete several unused pages as one change (ids; pages in use or managed by the file are skipped) |
 | POST | `/pages/layout` | admin | Layout rules of the page editor |
 | POST | `/pages/preview` | admin | Server-rendered preview of a page document |
 | PUT | `/pages/{id}` | admin | Create or replace a page |

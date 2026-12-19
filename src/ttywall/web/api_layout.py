@@ -167,6 +167,40 @@ def _delete(kind: str):
 
 
 @require("admin")
+async def pages_delete(request: web.Request) -> web.Response:
+    """``{"ids": [...]}``: delete pages used nowhere as ONE change in the history (issue #299). Each page is checked
+    again at delete time: one that is used since, is managed by the configuration file or does not exist is left
+    alone and named in ``skipped`` with the reason; the others go. ``{"deleted": [...], "skipped": {id: reason}}``."""
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    body = await read_json(request)
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) or len(ids) > 500:
+        raise ApiError(422, "invalid", "ids: a list of one to 500 page names")
+    use: dict[str, list[dict[str, str]]] = {}
+
+    def keep(pid: str) -> str | None:
+        if not use:
+            use.update(page_usage(ctx))
+        refs = use.get(pid)
+        if refs:
+            return "used by " + ", ".join(r["detail"] for r in refs)
+        for o in ctx.settings.list_objects("display_configs"):  # a list a display keeps but does not show (it has a dashboard)
+            if isinstance(o.doc, dict) and pid in (o.doc.get("pages") or []):
+                return f"still in the page list of display {o.id}"
+        return None
+
+    try:
+        deleted, skipped = ctx.settings.delete_pages(ids, keep, actor=request[PRINCIPAL].actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e) from None
+    if deleted:
+        _audit(ctx, request, "page_delete", ", ".join(deleted))
+        await _changed(ctx)
+    return web.json_response({"deleted": deleted, "skipped": skipped})
+
+
+@require("admin")
 async def page_rename(request: web.Request) -> web.Response:
     """``{"to": "<new name>"}``: rename a page and every dashboard, display assignment and schedule that names it."""
     ctx = request.app[CTX]
@@ -640,6 +674,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     for kind in ("dashboards", "schedules"):
         r.add_get(f"{prefix}/{kind}", _list(kind))
     r.add_put(prefix + "/pages/{id}", _put("pages"))
+    r.add_post(prefix + "/pages/delete", pages_delete)
     r.add_post(prefix + "/pages/{id}/rename", page_rename)
     r.add_delete(prefix + "/pages/{id}", _delete("pages"))
     r.add_put(prefix + "/dashboards/{id}", _put("dashboards"))

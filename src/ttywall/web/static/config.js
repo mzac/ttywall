@@ -1283,22 +1283,54 @@
     }
     // issue #220: what uses a page (server-computed ``used_by``: dashboards, displays, custom keys, schedules), as chips
     // that lead to the object's list; a muted "Not used" badge when nothing refers to the page
-    var USED_HREF = { dashboard: '#dashboards', display: '#displays', schedule: 'schedules' };
+    // each chip opens the object itself: the dashboard's editor, the display's settings (at Content, or Keyboard for a
+    // custom key), the schedule's editor (issue #299)
+    function usedHref(r) {
+      var id = encodeURIComponent(r.id);
+      if (r.kind === 'schedule') return 'schedules#schedule=' + id;
+      if (r.kind === 'display') return '#display=' + id + '&section=content';
+      if (r.kind === 'key' && / on display /.test(r.detail)) return '#display=' + id + '&section=keyboard';
+      return '#dashboards&edit=' + id;   // a dashboard, or a custom key on one
+    }
     function usedCount(o) { return (o.used_by || []).length; }
     function usedBy(o) {
       var u = o.used_by || [];
       if (!u.length) return el('span', { 'class': 'badge off unused', title: 'No dashboard, display, custom key or schedule uses this page', text: 'Not used' });
       return el('span', { 'class': 'used-by' }, u.map(function (r) {
-        var href = r.kind === 'key' ? (/ on display /.test(r.detail) ? '#displays' : '#dashboards') : USED_HREF[r.kind] || '#';
-        return el('a', { 'class': 'badge used used-' + r.kind, href: href, text: r.detail });
+        return el('a', { 'class': 'badge used used-' + r.kind, href: usedHref(r), title: 'Open ' + r.detail, text: r.detail });
       }));
     }
+    function hashEdit() {   // #dashboards&edit=<id>: open that dashboard's editor
+      var segs = (location.hash || '').replace(/^#/, '').split('&');
+      if (segs[0] !== 'dashboards') return;
+      var m = /(?:^|&)edit=([^&]+)/.exec((location.hash || '').replace(/^#[^&]*/, '').replace(/^&/, '')); if (!m) return;
+      var id; try { id = decodeURIComponent(m[1]); } catch (e) { return; }
+      var o = layout.dashboards.filter(function (x) { return x.id === id; })[0];
+      history.replaceState(null, '', location.pathname + location.search + '#dashboards');
+      if (o && !M.isOpen()) editDash(o);
+    }
+    window.addEventListener('hashchange', hashEdit);
     var pageChipsOn = false;
     function delPage(o) {  // #220: a page still in use says where before it goes (the server refuses what would break the config)
       var u = o.used_by || [];
       if (!u.length) { delObj('pages', o); return; }
       ask('Delete ' + o.id, o.id + ' is still used by: ' + u.map(function (r) { return r.detail; }).join(', ') + '. Delete it anyway?', 'Delete',
         function () { return api('DELETE', 'pages/' + encodeURIComponent(o.id)).then(reload, err); });
+    }
+    function delUnused() {   // #299: the unused pages in view, as one change (the server checks each again)
+      var rows = Array.prototype.filter.call(document.querySelectorAll('#pages tbody tr[data-id]'), function (tr) {
+        return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui';
+      }).map(function (tr) { return tr.dataset.id; });
+      if (!rows.length) return;
+      ask('Delete ' + rows.length + ' unused page' + (rows.length === 1 ? '' : 's'),
+        'Delete ' + rows.join(', ') + '? It is one change in Settings > History: reverting it brings them all back.', 'Delete ' + rows.length,
+        function () {
+          return api('POST', 'pages/delete', { ids: rows }).then(function (r) {
+            var sk = Object.keys(r.skipped || {});
+            if (!sk.length) return reload();
+            return M.confirm({ title: 'Some pages were kept', message: r.deleted.length + ' deleted. Kept: ' + sk.map(function (k) { return k + ' (' + r.skipped[k] + ')'; }).join('; '), confirmText: 'OK' }).then(reload);
+          }, err);
+        });
     }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
@@ -1318,6 +1350,12 @@
         },
         onApply: function (rows, n, q, view) {
           var cnt = { all: rows.length, unused: rows.filter(function (tr) { return tr.dataset.used === '0'; }).length };
+          var del = $('page-delunused');
+          if (del) {
+            var n2 = rows.filter(function (tr) { return !tr.hidden && tr.dataset.used === '0' && tr.dataset.origin === 'ui'; }).length;
+            del.hidden = ro || view.show !== 'unused' || !n2;
+            del.textContent = 'Delete these ' + n2 + ' page' + (n2 === 1 ? '' : 's') + '...';
+          }
           Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
             b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
             b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
@@ -1325,6 +1363,7 @@
         } });
       if (!pageChipsOn) {
         pageChipsOn = true;
+        if ($('page-delunused')) $('page-delunused').addEventListener('click', delUnused);
         Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
           b.addEventListener('click', function () { var h = listSorts.pages; h.view.show = b.dataset.chip; h.apply(); });
         });
@@ -1984,7 +2023,7 @@
         say('saved ' + new Date().toLocaleTimeString() + ': the displays show it now');
       }, function (e) { b.disabled = false; err(e); });
     });
-    renderDashList(); renderPageList();
+    renderDashList(); renderPageList(); hashEdit();
     // issue #140: /displays?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor
     (function () {
       var q = new URLSearchParams(location.search), want = q.get('page');
@@ -2122,6 +2161,13 @@
       M.openBox($('sched-box'));
     }
     $('sched-new').addEventListener('click', function () { editSched(null); });
+    (function schedLink() {   // schedules#schedule=<id> (the chips of the Pages list): open that schedule's editor
+      var m = /^#schedule=([^&]+)/.exec(location.hash || ''); if (!m) return;
+      var id; try { id = decodeURIComponent(m[1]); } catch (e) { return; }
+      var o = layout.schedules.filter(function (x) { return x.id === id; })[0];
+      history.replaceState(null, '', location.pathname + location.search);
+      if (o) editSched(o);
+    })();
     $('sched-cancel').addEventListener('click', function () { M.close($('sched-box')); });
     $('sched-form').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
