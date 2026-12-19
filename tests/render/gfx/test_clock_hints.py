@@ -23,7 +23,9 @@ def test_hints_change_only_the_bottom_strip(size):
     after = sc.render(T)
     bbox = ImageChops.difference(before, after).getbbox()
     assert bbox is not None
-    assert bbox[1] >= size[1] - round(size[1] / 40 * 1.75) - 12, bbox
+    fs = max(13, min(26, round(size[1] / 40)))
+    assert bbox[1] >= size[1] - round(fs * 1.75) - 6 - max(2, size[1] // 160), bbox
+    assert bbox[3] <= size[1] - max(2, size[1] // 160), bbox             # the alert border's place is left alone
     sc.set_hints((), "", "")
     assert ImageChops.difference(before, sc.render(T)).getbbox() is None
 
@@ -35,3 +37,14 @@ def test_a_message_replaces_the_keys(size):
     a = sc.render(T).copy()
     sc.set_hints(HINTS, "", "not bound")
     assert ImageChops.difference(a, sc.render(T)).getbbox() is not None
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_alert_border_stays_whole_under_the_bar(size):
+    sc = ClockScene(*size)
+    sc.set_alert(1, 0, flash=False)
+    sc.set_hints(HINTS, "PAUSED")
+    img = sc.render(T)
+    w, h = size
+    assert img.getpixel((w // 2, h - 1)) == img.getpixel((w // 2, 0)) != (0, 0, 0)   # the bottom edge under the bar
+    assert img.getpixel((0, h - 5)) == img.getpixel((0, h // 2)) != (0, 0, 0)        # the left edge beside it

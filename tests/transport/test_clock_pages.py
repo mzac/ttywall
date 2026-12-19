@@ -202,3 +202,33 @@ def test_picture_kind_and_keys_of_the_clock():
     assert ("m", "mute", 6) in K.clock_hints(K.OPERATE) and ("m", "mute", 6) not in K.clock_hints(K.NAVIGATE)
     rows = K.gfx_key_help(K.NAVIGATE, clock=True)
     assert rows and not any("zoom" in x[1] or "camera" in x[1] for x in rows)
+
+
+def _kb_clock(clock, hints):
+    r = CamRig(clock, cfg(keyboard={"mode": "navigate", "hints": hints}))
+    r.v.caps = ("keys",)
+    r.reg.add(r.v)
+    r.go("studio")
+    return r
+
+
+def test_hints_and_help_reach_the_clock_picture(clock):
+    r = _kb_clock(clock, "always")                    # #369: the key bar, #273: the help box
+    sc = r.pumps[0].scene
+    assert isinstance(sc, ClockScene)
+    labels = {lab for _k, lab, _r in sc._hints[0]}
+    assert {"page", "help"} <= labels and not labels & {"zoom", "camera"}
+    r.reg.keyboard.on_key(r.v, "?")
+    clock.advance(0.3)
+    r.reg.render_pass()
+    assert sc._help
+    r.reg.keyboard.on_key(r.v, "esc")
+    clock.advance(0.3)
+    r.reg.render_pass()
+    assert not sc._help
+
+
+@pytest.mark.parametrize("hints", ["off", "auto"])
+def test_no_key_bar_on_the_clock_without_keys_or_with_hints_off(clock, hints):
+    r = _kb_clock(clock, hints)
+    assert r.pumps[0].scene._hints == ((), "", "")

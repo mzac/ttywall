@@ -264,7 +264,7 @@ class ClockScene:
     def set_hints(self, items: Any = (), note: str = "", message: str = "") -> None:
         """The keyboard hints ``(key, label, rank)``, the state note and the answer to the last key (#369). Drawn as a
         strip over the bottom edge; the clock's own layout does not move. The server passes nothing while the hints
-        are hidden (``hints: never``, or ``auto`` before a key)."""
+        are hidden (``hints: off``, or ``auto`` before a key)."""
         self._hints = (tuple(items), str(note), str(message))
 
     def set_help(self, rows: Any = None) -> None:
@@ -864,10 +864,11 @@ class ClockScene:
             if x <= w - 2 * f.size or message or not drop:
                 break
             chosen.remove(max(drop, key=lambda it: it[2]))
+        bt = max(2, h // 160) if self.alerts else 0   # inside the alert border: the frame stays whole while hints show
         d = ImageDraw.Draw(out)
-        d.rectangle([0, h - bh, w - 1, h - 1], fill=(0, 0, 0))
-        d.line([0, h - bh, w - 1, h - bh], fill=(60, 70, 60), width=1)
-        ty = h - bh + (bh - f.size) // 2 - 1
+        d.rectangle([bt, h - bh - bt, w - 1 - bt, h - 1 - bt], fill=(0, 0, 0))
+        d.line([bt, h - bh - bt, w - 1 - bt, h - bh - bt], fill=(60, 70, 60), width=1)
+        ty = h - bh - bt + (bh - f.size) // 2 - 1
         cols = {"k": (255, 255, 255), "l": (150, 170, 150), "n": (255, 176, 0), "m": (255, 176, 0)}
         for (kind, text), sx in zip(segs, xs):
             d.text((f.size + sx, ty), text, font=f if kind == "l" else fb, fill=cols[kind])
