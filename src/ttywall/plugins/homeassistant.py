@@ -51,6 +51,7 @@ BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
 NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
 DOWN = {"unavailable", "unknown"}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
+CAMERA_NAME_REFRESH = 600.0  # seconds between re-reads of a registry-less camera's friendly name
 STATE_BODY_LIMIT = 256 * 1024  # one entity state read for a camera caption
 BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
 DOMAIN_ATTRS = {
@@ -505,12 +506,9 @@ class HomeAssistantPlugin(Plugin):
                     raise ConnectionError(f"Home Assistant answered HTTP {r.status}")
                 return await read_limited(r)
 
-        async def lookup_name() -> None:
+        async def read_name() -> None:
             # One targeted read of this camera's own state (never get_states): the friendly name is the
             # caption of a camera that has no registry entry and is not otherwise selected.
-            if camera in self._camera_names or camera in self._camera_looked:
-                return
-            self._camera_looked.add(camera)
             try:
                 base, token = self._api_base(ctx)
                 async with ctx.http().get(f"{base}/api/states/{camera}", headers={"Authorization": f"Bearer {token}"},
@@ -518,17 +516,31 @@ class HomeAssistantPlugin(Plugin):
                     if r.status != 200:
                         return
                     body = json.loads(await read_limited(r, STATE_BODY_LIMIT))
-            except asyncio.CancelledError:  # the generator closed first: let the next one look again
-                self._camera_looked.discard(camera)
+            except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - a caption is optional: never fail the picture for it
-                self._camera_looked.discard(camera)
                 return
             n = (body.get("attributes") or {}).get("friendly_name") if isinstance(body, dict) else None
             if isinstance(n, str) and n.strip():
-                self._camera_extra[camera] = n.strip()[:60]
-                if self._wake is not None:
-                    self._wake.set()
+                n = n.strip()[:60]
+                if self._camera_extra.get(camera) != n:
+                    self._camera_extra[camera] = n
+                    if self._wake is not None:
+                        self._wake.set()
+
+        async def lookup_name() -> None:
+            # Read now, then again every CAMERA_NAME_REFRESH s so a rename in Home Assistant shows without a
+            # restart. Only one reader per camera; a camera the registry names is not read.
+            if camera in self._camera_looked:
+                return
+            self._camera_looked.add(camera)
+            try:
+                while True:
+                    if camera not in self._camera_names:
+                        await read_name()
+                    await asyncio.sleep(CAMERA_NAME_REFRESH)
+            finally:
+                self._camera_looked.discard(camera)
 
         # In the background: the first picture never waits for the caption's extra round trip.
         lookup = asyncio.create_task(lookup_name())

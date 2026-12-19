@@ -556,6 +556,25 @@ async def test_camera_name_lookup_body_is_capped(ha, monkeypatch):
         await h.sessions.close()
 
 
+async def test_camera_friendly_name_is_refreshed_after_a_rename(ha, monkeypatch):
+    import ttywall.plugins.homeassistant as mod
+
+    monkeypatch.setattr(mod, "CAMERA_NAME_REFRESH", 0.1)
+    ha.states["camera.yaml_cam"] = {"s": "idle", "a": {"friendly_name": "Yard cam"}}
+    h = mk(ha)
+    h.start()
+    gen = h.plugin.frames(h.ctx, "camera.yaml_cam", interval=1.0)
+    try:
+        await h.until(lambda: h.snaps)
+        await gen.__anext__()
+        await h.until(lambda: h.last.facts.get("camera/camera.yaml_cam/name") == "Yard cam")
+        ha.states["camera.yaml_cam"] = {"s": "idle", "a": {"friendly_name": "Garden cam"}}
+        await h.until(lambda: h.last.facts.get("camera/camera.yaml_cam/name") == "Garden cam")
+    finally:
+        await gen.aclose()
+        await h.stop()
+
+
 def test_dropping_unselected_entities_also_drops_their_history(ha):
     p = HomeAssistantPlugin(now=ha.clock)
     p._states["sensor.a"], p._states["sensor.b"] = object(), object()
