@@ -59,7 +59,7 @@ COMPONENTS: dict[str, Schema] = {
     "Problems": obj("problems counts", problems=arr(ref("Problem")), counts=ref("Counts"),
                     muted_until=nullable(TS), flashing_enabled=BOOL, now=TS),
     "Message": obj("id text severity", id=STR, text=STR, title=STR, severity={"type": "string", "enum": [
-        "info", "warn", "crit"]}, created=TS, expires=TS, flash=BOOL,
+        "info", "warn", "crit"]}, created=TS, expires=TS, flash=BOOL, bell=BOOL,
         target=obj("kind", kind=STR, name=STR), by=STR, origin=STR),
     "User": obj("id name role", id=INT, name=STR, role={"type": "string", "enum": ["admin", "viewer"]},
                 must_change=BOOL, disabled=BOOL, created=TS, last_login=nullable(TS)),

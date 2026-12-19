@@ -172,6 +172,29 @@ def effective_bell(config: Any, state: Mapping[str, Any], display_id: str) -> st
     return b if b in ("off", "once", "repeat") else "off"
 
 
+def bell_quiet_now(config: Any, display_id: str, now: float) -> str | None:
+    """#256: the bell mode forced by the display's quiet hours right now (``off`` or ``once``), or None outside them.
+    The window is in the server's time zone; an end at or before the start runs into the next day."""
+    d = config.displays.get(display_id)
+    q = getattr(d, "bell_quiet", None) if d else None
+    if not q:
+        return None
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    try:
+        tz = ZoneInfo(getattr(config, "timezone", None) or "UTC")
+    except Exception:  # noqa: BLE001 an unknown zone name: UTC
+        tz = ZoneInfo("UTC")
+    t = datetime.fromtimestamp(now, tz)
+    m = t.hour * 60 + t.minute
+    a, b, mode = q
+    if a == b:
+        return None
+    inside = a <= m < b if a < b else (m >= a or m < b)
+    return mode if inside else None
+
+
 def page_graphics(config: Any, page: str) -> Mapping[str, Any] | None:
     """The ``graphics`` option of a page (D26), or None."""
     g = (config.pages.get(page) or {}).get("graphics")

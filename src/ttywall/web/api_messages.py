@@ -13,7 +13,7 @@ from ttywall.core import messages as M
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 
-FIELDS = {"text", "title", "severity", "ttl", "until", "target", "flash"}
+FIELDS = {"text", "title", "severity", "ttl", "until", "target", "flash", "bell"}
 
 
 def _limits() -> dict:

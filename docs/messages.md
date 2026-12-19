@@ -16,6 +16,7 @@ build on this.)
 | `until` | Instead of `ttl`: a time, ISO 8601 (`2030-01-01T22:00:00`; without a zone it is the server's time zone) or epoch seconds. Not both with `ttl`. |
 | `target` | `"all"` (default), `{"display": "<id>"}` or `{"dashboard": "<id>"}` (every display showing that dashboard now). The string forms `display:<id>` and `dashboard:<id>` work too. An unknown display or dashboard is refused. |
 | `flash` | Optional. Default: `crit` flashes, the others do not. `true`/`false` overrides. |
+| `bell` | Optional, default `false`. `true` rings the bell of the displays it is shown on once (#256). |
 
 Flashing follows the normal flash rules: the whole of it stops while flashing is switched off (Alerts > Flashing, the
 MQTT switch) or the display never flashes, while muted, and a message stops flashing five minutes after it was posted
@@ -139,6 +140,8 @@ editor it is *Messages (the message board)*; its preview lists every active mess
 and box), `render/gfx/radar.py` / `cameras.py` / `studioclock.py` (`set_banner`), `transport/viewers.py` (`_messages`: what each display gets),
 `transport/keysession.py` (`msg_dismiss`). Interfaces: INTERFACES section 20.
 
-Not built: the bell (#135, a sound or a flash when a message arrives; `Message` is the place to add a `bell` field and
-the controller's `post_message` the one hook), video wall members (#134), and acknowledging a message back into Home
+The bell (#256): `bell: true` (web form "Bell", API, MQTT JSON) rings the console bell of the displays the message is shown on
+once, when it arrives, if their `bell` setting is not `off` (quiet hours and mute apply; docs/display-device.md).
+
+Not built: video wall members (#134), and acknowledging a message back into Home
 Assistant.

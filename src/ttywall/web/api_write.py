@@ -825,11 +825,11 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                            "keyboard", "messages", "bell", "lock_vt"}
+                            "keyboard", "messages", "bell", "bell_quiet", "lock_vt"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "lock_vt" (true|false) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -883,6 +883,24 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["bell"] = body["bell"]
         else:
             raise ApiError(422, "invalid", "bell is off, once or repeat", field="bell")
+    if "bell_quiet" in body:
+        bq = body["bell_quiet"]
+        if bq in (None, "", {}) or (isinstance(bq, dict) and not bq.get("from") and not bq.get("to")):
+            doc.pop("bell_quiet", None)
+        elif not isinstance(bq, dict) or set(bq) - {"from", "to", "mode"}:
+            raise ApiError(422, "invalid", "bell_quiet is an object with from, to (HH:MM) and mode (off|once)", field="bell_quiet")
+        else:
+            bq = {k: v for k, v in bq.items() if v not in (None, "")}
+            from ttywall.core.schedules import parse_hhmm
+
+            for k in ("from", "to"):
+                try:
+                    parse_hhmm(bq.get(k))
+                except ValueError:
+                    raise ApiError(422, "invalid", f"bell_quiet.{k} is a time of day (HH:MM)", field=f"bell_quiet.{k}") from None
+            if bq.get("mode", "off") not in ("off", "once"):
+                raise ApiError(422, "invalid", "bell_quiet.mode is off or once", field="bell_quiet.mode")
+            doc["bell_quiet"] = bq
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]
@@ -921,7 +939,7 @@ async def display_assign(request: web.Request) -> web.Response:
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
                               **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                                           "keyboard", "messages", "bell", "lock_vt")
+                                           "keyboard", "messages", "bell", "bell_quiet", "lock_vt")
                                  if k in doc}})
 
 

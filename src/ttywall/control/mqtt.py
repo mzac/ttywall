@@ -657,7 +657,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
 
 def _parse_message(display: str | None, payload: str) -> Command | None:
     """Plain text is an info message with the default time; a JSON object ``{"text", "title", "severity", "ttl" |
-    "until", "target", "flash"}`` sets the rest (docs/messages.md). On a display's entity the target is that display."""
+    "until", "target", "flash", "bell"}`` sets the rest (docs/messages.md). On a display's entity the target is that display."""
     p = payload.strip()
     if not p or len(p) > 2000:
         return None
@@ -667,7 +667,7 @@ def _parse_message(display: str | None, payload: str) -> Command | None:
         except ValueError:
             return None
         if not isinstance(doc, dict) or not isinstance(doc.get("text"), str) \
-                or set(doc) - {"text", "title", "severity", "ttl", "until", "target", "flash"}:
+                or set(doc) - {"text", "title", "severity", "ttl", "until", "target", "flash", "bell"}:
             return None
     else:
         doc = {"text": p}

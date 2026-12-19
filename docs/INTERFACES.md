@@ -1329,7 +1329,7 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 ## 20. Message board (issue #130; user documentation in `docs/messages.md`)
 
 - **`core/messages.py`**: `Message` (frozen: `id`, `text`, `title`, `severity` info|warn|crit, `created`, `expires`, `target`
-  `all|display:<id>|dashboard:<id>`, `flash`, `by`, `origin` web|api|mqtt; `matches(display, dashboard)`, `flashing(now)`,
+  `all|display:<id>|dashboard:<id>`, `flash`, `bell` (#256: displays it is shown on ring once), `by`, `origin` web|api|mqtt; `matches(display, dashboard)`, `flashing(now)`,
   `public()` for the API), `MessageBoard` (`post`, `delete`, `clear`, `active(now)` newest first, `prune`, `to_doc`/`load`;
   `on_change` saves and wakes the render loop), `MessageRefused(code, message, status)` (422 `invalid`, 409 `board_full`,
   429 `rate_limited`), `banner_for(messages, now, flash_ok)` -> the hashable tuple `(severity, title, text, flash, more, id)` or `()`.
@@ -1373,7 +1373,7 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
   `command(key, action, value, by=)` (`start|pause|resume|cancel|add|label`, raises `TimerError(code, message)`),
   `quick(label, seconds, source=, by=)`, `tick() -> [Event]` (idempotent: fires what finished, drops quick timers ten
   minutes after they finished), `rows(source)` / `row(def)`, `items(source)`, `live()`, `snapshot()` / `flush()` (the state,
-  saved through `save`), `add_listener(fn)` (events), `add_waker(fn)`. `describe(row, now)` gives `state`, `value`, `progress`,
+  saved through `save`), `add_listener(fn)` (events; `Event.bell` from `TimerDef.bell`, quick timers true: `ViewerRegistry.on_timer_event` rings, #256), `add_waker(fn)`. `describe(row, now)` gives `state`, `value`, `progress`,
   `digits` (the days alone from a day on), `text`, `days` (the line under day digits) for any row (an engine row or a Home Assistant one). `countdown_window(def, now)` does the repeat
   arithmetic in wall-clock time (DST-safe). `install(engine)` / `engine()` are the process-wide instance.
 - **Key** of a timer: `<source>/<id>`; quick timers are `<source>/q<n>`.

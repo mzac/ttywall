@@ -531,6 +531,16 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     assert (await call(e, "put", f"displays/{row.id}/assignment", {"bell": "loud"}))[0] in (400, 422)
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell": "off"})
     assert st == 200 and "bell" not in d
+    q = {"from": "22:00", "to": "07:00", "mode": "once"}   # #256 quiet hours
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": q})
+    assert st == 200 and e.ctx.config_getter().displays[row.id].bell_quiet == (1320, 420, "once")
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["bell_quiet"] == q
+    for bad in ({"from": "25:00", "to": "07:00"}, {"from": "22:00"}, {"from": "22:00", "to": "07:00", "mode": "loud"},
+                {"from": "22:00", "to": "07:00", "x": 1}, "22:00"):
+        r = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": bad})
+        assert r[0] in (400, 422) and r[1]["error"].get("field", "").startswith("bell_quiet"), (bad, r)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": {"from": "", "to": "", "mode": "off"}})
+    assert st == 200 and "bell_quiet" not in d and e.ctx.config_getter().displays[row.id].bell_quiet is None
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"lock_vt": True})   # #272
     assert st == 200 and d["lock_vt"] is True and e.ctx.config_getter().displays[row.id].lock_vt is True
     g = (await call(e, "get", f"displays/{row.id}"))[1]

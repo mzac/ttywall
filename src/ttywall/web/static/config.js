@@ -2787,6 +2787,8 @@
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
         $('assign-messages').value = info.messages || 'banner';
         $('assign-bell').value = info.bell || 'off';
+        var bq = info.bell_quiet || {};
+        $('assign-bq-from').value = bq.from || ''; $('assign-bq-to').value = bq.to || ''; $('assign-bq-mode').value = bq.mode || 'off';
         var lockNow = !!(info.effective && info.effective.lock_vt !== undefined ? info.effective.lock_vt : info.lock_vt);
         $('assign-lockvt').checked = lockNow; $('assign-lockvt').dataset.was = lockNow ? '1' : '';
         var cl = info.console_lock || {}, lockTxt = 'Off (the default): Ctrl-Alt-F2 gives a login prompt for recovery at the device, Ctrl-Alt-F1 brings the dashboard back.';
@@ -2933,7 +2935,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', mode: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -2976,6 +2978,7 @@
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
         schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value,
+        bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),

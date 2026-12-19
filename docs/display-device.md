@@ -415,3 +415,8 @@ device's console beep gives: the Linux console beep (PC speaker, or the sound th
 most mini PCs; a Raspberry Pi without a speaker is silent. The bell never rings while the wall is muted, and never for
 problems that were already open when the display connected. The client must be new enough to list `bell` in its hello (the
 Displays page shows "update available" when it is not).
+
+Quiet hours (Displays > Settings > "Quiet hours", `displays.<id>.bell_quiet: {from: "22:00", to: "07:00", mode: off|once}`, in
+the server's time zone): inside the window the bell is off, or with `mode: once` it rings once and does not repeat. A
+message posted with "Bell: ring once" and a timer with "Ring the bell when finished" also ring the console of displays whose
+bell is not `off` (never in the quiet window with `mode: off`, never while muted).

@@ -114,7 +114,7 @@
     $('def-title').textContent = i == null ? 'New timer' : 'Timer ' + visible(t.id);
     $('d-id').value = t.id || ''; $('d-id').disabled = i != null; $('d-label').value = t.label || ''; $('d-kind').value = t.kind || 'timer';
     $('d-duration').value = t.duration == null ? '' : t.duration; $('d-target').value = t.target || ''; $('d-start').value = t.start || '';
-    $('d-repeat').value = t.repeat || 'none'; $('d-role').value = t.role || 'accent'; $('d-seconds').checked = t.seconds !== false;
+    $('d-repeat').value = t.repeat || 'none'; $('d-role').value = t.role || 'accent'; $('d-seconds').checked = t.seconds !== false; $('d-bell').checked = t.bell === true;
     $('d-finish').value = t.finish_item || 'off'; $('d-hold').value = t.finish_hold == null ? 10 : t.finish_hold;
     $('d-last').value = t.last_minutes || 0; $('d-last-sev').value = t.last_severity || 'info';
     kindShown(); $('def-edit').hidden = false; $('def-edit').scrollIntoView({ block: 'nearest' });
@@ -133,6 +133,7 @@
       t.target = $('d-target').value.trim(); if ($('d-start').value.trim()) t.start = $('d-start').value.trim();
       if ($('d-repeat').value !== 'none') t.repeat = $('d-repeat').value;
     }
+    if ($('d-bell').checked) t.bell = true;
     if ($('d-finish').value !== 'off') { t.finish_item = $('d-finish').value; t.finish_hold = Number($('d-hold').value); }
     if (Number($('d-last').value) > 0) { t.last_minutes = Number($('d-last').value); t.last_severity = $('d-last-sev').value; }
     if (editing == null) { if (list.some(function (x) { return x.id === t.id; })) return err(new Error('there is a timer with this id already')); list.push(t); }

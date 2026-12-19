@@ -39,6 +39,8 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             pg.click("#asec-tab-alerts")
             assert pg.input_value("#assign-bell") == "off"  # off by default
             pg.select_option("#assign-bell", "repeat")
+            pg.fill("#assign-bq-from", "22:00"); pg.fill("#assign-bq-to", "07:00")  # #256 quiet hours
+            pg.select_option("#assign-bq-mode", "once")
             pg.locator("#assign-bell").scroll_into_view_if_needed()
             shot(pg, f"bell-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
@@ -50,5 +52,7 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)  # the dialog reopens on the section last used
             assert pg.is_visible("#assign-bell")
             assert pg.input_value("#assign-bell") == "repeat"
+            assert pg.input_value("#assign-bq-from") == "22:00" and pg.input_value("#assign-bq-to") == "07:00"
+            assert pg.input_value("#assign-bq-mode") == "once"
         finally:
             br.close()

@@ -143,7 +143,7 @@ BODIES: dict[str, dict[str, str]] = {
     "POST /auth/password": {"current_password": "string", "new_password": "string"},
     "POST /mute": {"minutes": "integer"},
     "POST /messages": {"text": "string", "title": "string", "severity": "info|warn|crit", "ttl": "seconds",
-                       "until": "timestamp", "target": "all | {display} | {dashboard}", "flash": "boolean"},
+                       "until": "timestamp", "target": "all | {display} | {dashboard}", "flash": "boolean", "bell": "boolean"},
     "POST /tokens": {"name": "string", "scope": "read|control|admin", "expires_days": "integer"},
     "POST /users": {"name": "string", "password": "string", "role": "admin|viewer"},
     "POST /config/import": {"yaml": "string", "replace": "boolean", "dry_run": "boolean"},

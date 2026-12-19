@@ -210,6 +210,10 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "messages": {"enum": ["banner", "widget-only", "off"]},  # #130: how the message board shows here
                     "lock_vt": {"type": "boolean"},  # #272: refuse console switching (Ctrl-Alt-Fn) on this display; default off
                     "bell": {"enum": ["off", "once", "repeat"]},  # #135: ring the console bell when a problem turns critical
+                    "bell_quiet": {  # #256: quiet hours: between from and to (server time zone) the bell is off, or down to once
+                        "type": "object", "additionalProperties": False,
+                        "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "mode": {"enum": ["off", "once"]}},
+                    },
                     "fps": {"type": "integer", "minimum": 5, "maximum": 20},
                     "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
                     "keyboard": {
@@ -512,6 +516,24 @@ _VALIDATOR = jsonschema.Draft202012Validator(CONFIG_SCHEMA)
 # ---- typed config ----------------------------------------------------------------
 
 
+def parse_bell_quiet(did: str, raw: Any) -> tuple[int, int, str] | None:
+    """#256: ``displays.<id>.bell_quiet`` = ``{from: "22:00", to: "07:00", mode: off|once}`` -> (minutes, minutes, mode)."""
+    if not raw:
+        return None
+    from ttywall.core.schedules import parse_hhmm
+
+    if not isinstance(raw, dict) or "from" not in raw or "to" not in raw:
+        raise ConfigError(f"displays.{did}.bell_quiet: needs from and to (\"HH:MM\")")
+    try:
+        a, b = parse_hhmm(raw["from"]), parse_hhmm(raw["to"])
+    except ValueError as e:
+        raise ConfigError(f"displays.{did}.bell_quiet: {e}") from None
+    mode = raw.get("mode", "off")
+    if mode not in ("off", "once"):
+        raise ConfigError(f"displays.{did}.bell_quiet.mode: off or once")
+    return (a, b, mode)
+
+
 @functools.cache
 def known_timezones() -> frozenset[str]:
     """IANA zone names of this machine's tz database (empty without one); read once."""
@@ -590,6 +612,7 @@ class DisplayConfig:
     messages: str = "banner"  # #130: banner | widget-only | off
     lock_vt: bool = False  # #272: the client refuses VT switching (Ctrl-Alt-Fn); off = a login prompt stays reachable
     bell: str = "off"  # #135: off | once (rings when a problem turns crit) | repeat (and again until ack)
+    bell_quiet: tuple[int, int, str] | None = None  # #256: (from, to minutes after midnight, "off" | "once"); None = no quiet hours
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
 
 
@@ -748,6 +771,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             bandwidth=float(d.get("bandwidth", 500)),
             messages=d.get("messages", "banner"),
             bell=d.get("bell", "off"),
+            bell_quiet=parse_bell_quiet(did, d.get("bell_quiet")),
             lock_vt=bool(d.get("lock_vt", False)),
             keyboard=parse_keyboard(did, d.get("keyboard") or {}),
         )

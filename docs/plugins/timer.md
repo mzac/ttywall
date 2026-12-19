@@ -38,6 +38,7 @@ Each entry of `timers`:
 | `seconds` | show seconds (default true); off shows `H:MM` rounded up |
 | `role` | colour: `accent` (default), `ok`, `info`, `warn`, `crit`; a finished timer is red, a paused one grey |
 | `finish_item` | `off` (default), `info`, `warn` or `crit`: an item while the timer is finished, so the wall flashes "Tea: finished" until it is acknowledged (ttywall's own acknowledge) |
+| `bell` | `true`: when it finishes, ring the console bell of every display whose `bell` setting is not `off` (not in its quiet hours, not while muted; docs/display-device.md). Default false; quick timers ring |
 | `finish_hold` | minutes the finished item stays (default 10; `0` = until the timer is started again or cancelled; on a repeating countdown, which shows "finished" for half a minute and then counts to its next moment, `0` means 10) |
 | `last_minutes`, `last_severity` | an item (`info` default, or `warn`) during the last N minutes of a running timer or countdown (0 = off) |
 

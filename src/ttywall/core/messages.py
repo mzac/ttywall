@@ -58,6 +58,7 @@ class Message:
     expires: float
     target: str = "all"          # "all" | "display:<id>" | "dashboard:<id>"
     flash: bool = False
+    bell: bool = False           # #256: ring the display's console bell once when it arrives (displays with a bell setting)
     by: str = ""                 # who posted (web user, token, "MQTT")
     origin: str = ""             # "web" | "api" | "mqtt"
 
@@ -76,12 +77,12 @@ class Message:
         """The API document. Posted text and title only: nothing else about the poster than its label."""
         kind, name = self.kind()
         return {"id": self.id, "text": self.text, "title": self.title, "severity": self.severity,
-                "created": self.created, "expires": self.expires, "flash": self.flash,
+                "created": self.created, "expires": self.expires, "flash": self.flash, "bell": self.bell,
                 "target": {"kind": kind, **({"name": name} if name else {})}, "by": self.by, "origin": self.origin}
 
     def to_doc(self) -> dict[str, Any]:
         return {"id": self.id, "text": self.text, "title": self.title, "severity": self.severity,
-                "created": self.created, "expires": self.expires, "target": self.target, "flash": self.flash,
+                "created": self.created, "expires": self.expires, "target": self.target, "flash": self.flash, "bell": self.bell,
                 "by": self.by, "origin": self.origin}
 
     @classmethod
@@ -90,7 +91,7 @@ class Message:
         return cls(id=clean(d["id"], 16), text=clean(d["text"], MAX_TEXT), title=clean(d.get("title", ""), MAX_TITLE),
                    severity=sev if sev in SEVERITIES else "info", created=float(d["created"]),
                    expires=float(d["expires"]), target=clean(d.get("target", "all"), 120) or "all",
-                   flash=bool(d.get("flash", False)), by=clean(d.get("by", ""), 80), origin=clean(d.get("origin", ""), 16))
+                   flash=bool(d.get("flash", False)), bell=bool(d.get("bell", False)), by=clean(d.get("by", ""), 80), origin=clean(d.get("origin", ""), 16))
 
 
 def parse_target(raw: Any) -> str:
@@ -197,7 +198,7 @@ class MessageBoard:
                 self._posts.pop(k, None)
 
     def post(self, text: Any, *, title: Any = "", severity: Any = "info", ttl: Any = None, until: Any = None,
-             target: Any = None, flash: Any = None, by: str = "", origin: str = "api", config: Any = None) -> Message:
+             target: Any = None, flash: Any = None, bell: Any = None, by: str = "", origin: str = "api", config: Any = None) -> Message:
         """Check and store one message. ``flash``: None = by severity (``crit`` flashes), else the flag."""
         now = self.clock()
         if not isinstance(text, str) or not clean(text, MAX_TEXT):
@@ -209,6 +210,8 @@ class MessageBoard:
             raise MessageRefused("invalid", "title: text")
         if flash is not None and not isinstance(flash, bool):
             raise MessageRefused("invalid", "flash: true or false")
+        if bell is not None and not isinstance(bell, bool):
+            raise MessageRefused("invalid", "bell: true or false")
         if ttl is not None and until is not None:
             raise MessageRefused("invalid", "give ttl or until, not both")
         if until is not None:
@@ -233,6 +236,7 @@ class MessageBoard:
             mid = secrets.token_hex(4)
         m = Message(id=mid, text=clean(text, MAX_TEXT), title=clean(title or "", MAX_TITLE), severity=sev, created=now,
                     expires=expires, target=tgt, flash=(sev == "crit") if flash is None else flash,
+                    bell=bool(bell),
                     by=clean(by, 80), origin=origin)
         self._items[mid] = m
         if self.on_change:

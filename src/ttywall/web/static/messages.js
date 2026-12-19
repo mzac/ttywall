@@ -76,6 +76,7 @@
         body.until = $('msg-until').value;       // no zone: the server's time zone
       } else body.ttl = Number($('msg-ttl').value);
       if ($('msg-flash').value) body.flash = $('msg-flash').value === 'true';
+      if ($('msg-bell').value) body.bell = true;
       api('POST', 'messages', body).then(function () { $('msg-text').value = ''; $('msg-title').value = ''; load(); }, err);
     });
     $('msg-clear').addEventListener('click', function () { api('DELETE', 'messages').then(load, err); });
