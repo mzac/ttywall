@@ -900,19 +900,20 @@ Design: architecture.md sections 9 (M11) and 17.
   they do not all fit (422 when even that fails); `fill` then grows them to use the page, up to each widget's maximum and only on the axes
   it grows on (the free width of each row is shared out among its boxes, the free height among the rows, the rest as `fill`); `leftover` =
   free cells. `{op: "fit", page, index, gravity}` puts one box at its preferred size, pushing neighbours.
-  `{op: "move", page, index, at: [x,y,w,h], gravity: true, direction: "auto"|"down"|"right"|"left"|"up", edge: ""|"n"|"s"|"e"|"w"|"se"...}` -> `{at: [...]}` for every box
+  `{op: "pack", page}` -> `{at: [...]}`: gravity once on demand (every box floats up, nothing else changes).
+  `{op: "move", page, index, at: [x,y,w,h], gravity: false, direction: "auto"|"down"|"right"|"left"|"up", edge: ""|"n"|"s"|"e"|"w"|"se"...}` -> `{at: [...]}` for every box
   (issue #91, `pagelayout.push`/`solve`): box `index` is placed at `at` and stays there (unless it trades places, see below); boxes it overlaps are pushed in `direction`
   (`auto`: sideways when the change is mostly horizontal, else down; falls back to the other directions) to its edge, cascading; on a
   move (not a resize) a box hit by box `index` itself first takes the free space on the other side of it (above it when pushing down), so a
   box dragged past its neighbour trades places with it; with
-  `gravity` every box, the moved one too, then floats up as far as it can. `edge` (resize: the dragged edges) makes a resize push towards that
+  `gravity: true` (default false: a box stays where it is dropped, gaps are allowed) every box, the moved one too, then floats up as far as it can. `edge` (resize: the dragged edges) makes a resize push towards that
   edge first; on a full page the neighbours on that edge then give up space, their far edge fixed, down to their minimum size, and a move whose
   middle is over another box trades places with it (top-left corners exchanged, each keeps its size) when nothing overlaps then. 422 when `at` leaves the grid, goes below the widget's minimum (unless the box
   already was smaller) or when nothing works ("no room"; nothing moves). The editor (`config.js`) runs the same
   algorithm (`web/static/pagelayout.js`, `tests/fixtures/pagelayout_vectors.json` runs through both) live while dragging: the box follows the pointer, a placeholder shows the nearest feasible
   cell rect, the others are laid out from the start of the drag (so they float back) and animate, no preview reload under a drag, Esc cancels,
   one undo step per drag (Ctrl+Z, Ctrl+Shift+Z redo), keyboard and buttons use the same rules, and the editor sends the dropped rect and
-  replaces its result with the server's answer after the drop (equal by construction). On touch only a selected box drags (handles on it). "Keep boxes where they are" turns gravity off.
+  replaces its result with the server's answer after the drop (equal by construction). On touch only a selected box drags (handles on it). Gravity is off by default; the editor has a **Pack up** button (op `pack`, one undo step) and an opt-in checkbox "Float boxes up" (`pe-float`, remembered in localStorage) that sends `gravity: true`. Auto-arrange and Fill gaps are unchanged.
   Every op takes `cols`+`rows` (or `display`) = the preview size: widget sizes (characters) are converted to cells of the grid for that
   size (without the header and footer lines), default the 160x43 reference.
   Widget sizes: a widget class declares `size_hints = SizeHints(min, preferred, max=None, grow="both")` (`ttywall.plugin_api`, characters;

@@ -398,15 +398,16 @@ async def layout_op(request: web.Request) -> web.Response:
       gives every box its widget's preferred size and packs them, ``fill`` grows those into the free space up to the
       widget's maximum).
     - ``{"op": "fill", "page": {...}}``: grow the boxes into the free cells next to them.
-    - ``{"op": "move", "page": {...}, "index": 2, "at": [x, y, w, h], "gravity": true, "direction": "auto", "edge": "se"}`` ->
+    - ``{"op": "pack", "page": {...}}`` -> ``{"at": [...]}``: every box floats up once (gravity on demand).
+    - ``{"op": "move", "page": {...}, "index": 2, "at": [x, y, w, h], "gravity": false, "direction": "auto", "edge": "se"}`` ->
       ``{"at": [...]}``: box 2 moved or resized to ``at``; boxes in the way are pushed (cascading), on a full page a resize
-      takes space from the neighbour on the dragged ``edge`` and a move trades places, with gravity every box floats up. 422 when the push would leave the grid or ``at`` is below the minimum size.
+      takes space from the neighbour on the dragged ``edge`` and a move trades places, with ``gravity: true`` every box floats up (default off: a box stays where it is dropped). 422 when the push would leave the grid or ``at`` is below the minimum size.
     - ``{"op": "fit", "page": {...}, "index": 2}``: box 2 at its widget's preferred size, neighbours pushed."""
     ctx = request.app[CTX]
     body = await read_json(request)
     doc, op = body.get("page"), body.get("op")
-    if not isinstance(doc, dict) or op not in ("add", "arrange", "fill", "move", "fit"):
-        raise ApiError(400, "bad_request", 'send {"op": "add" | "arrange" | "fill" | "move" | "fit", "page": {...}, ...}')
+    if not isinstance(doc, dict) or op not in ("add", "arrange", "fill", "pack", "move", "fit"):
+        raise ApiError(400, "bad_request", 'send {"op": "add" | "arrange" | "fill" | "pack" | "move" | "fit", "page": {...}, ...}')
     if isinstance(doc.get("boxes"), list) and len(doc["boxes"]) > PL.MAX_BOXES:
         raise ApiError(422, "invalid", f"boxes: at most {PL.MAX_BOXES}")
     ref = None
@@ -424,7 +425,7 @@ async def layout_op(request: web.Request) -> web.Response:
             i = body.get("index")
             if not isinstance(i, int) or isinstance(i, bool):
                 raise PL.LayoutError("index: the number of the box")
-            gravity = body.get("gravity", True) is not False
+            gravity = body.get("gravity", False) is True
             if op == "fit":
                 return web.json_response({"at": PL.fit_box(doc, i, hints, ref, gravity)})
             direction = body.get("direction", "auto")
@@ -435,6 +436,8 @@ async def layout_op(request: web.Request) -> web.Response:
                 raise PL.LayoutError("edge: the dragged edges of a resize, any of n, s, e, w")
             return web.json_response({"at": PL.push(doc, i, body.get("at"), gravity=gravity, direction=direction,
                                                     hints=hints, ref=ref, edge=edge)})
+        if op == "pack":
+            return web.json_response({"at": PL.pack_up(doc)})
         if op == "fill":
             return web.json_response({"at": PL.fill_gaps(doc, hints, ref)})
         mode = body.get("sizes", "keep")

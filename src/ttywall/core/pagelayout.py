@@ -378,7 +378,7 @@ def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | Non
 
 
 def fit_box(doc: dict[str, Any], i: int, hints: Hints | None = None, ref: Ref | None = None,
-            gravity: bool = True) -> list[list[int]]:
+            gravity: bool = False) -> list[list[int]]:
     """Box ``i`` at its widget's preferred size (same top-left corner, moved left/up only as far as the grid needs);
     boxes in the way are pushed (:func:`push`)."""
     gc, gr = grid_of(doc)
@@ -559,7 +559,17 @@ def solve(at: list[list[int]], mins: list[list[int]], i: int, a: list[int], gc: 
     return None
 
 
-def push(doc: dict[str, Any], i: int, at: list[int], *, gravity: bool = True, direction: str = "auto",
+def pack_up(doc: dict[str, Any]) -> list[list[int]]:
+    """New ``at`` for every box with gravity applied once (:func:`compact`): each box floats up as far as it can,
+    nothing else changes. Boxes that overlap or leave the grid are left alone."""
+    gc, gr = grid_of(doc)
+    at = [list(b["at"]) for b in _boxes(doc)]
+    bad = {k for k, a in enumerate(at) if a[2] < 1 or a[3] < 1 or a[0] < 0 or a[1] < 0 or a[0] + a[2] > gc or a[1] + a[3] > gr
+           or any(j != k and _overlap(a, o) for j, o in enumerate(at))}
+    return compact(at, tuple(bad))
+
+
+def push(doc: dict[str, Any], i: int, at: list[int], *, gravity: bool = False, direction: str = "auto",
          hints: Hints | None = None, ref: Ref | None = None, shrink_ok: bool = False, edge: str = "") -> list[list[int]]:
     """New ``at`` for every box (same order as ``boxes``) when box ``i`` is moved or resized to ``at`` (see
     :func:`solve`): the boxes in its way are pushed (down, sideways or up: ``direction``, ``auto`` picks by what changed
