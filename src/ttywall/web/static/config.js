@@ -94,6 +94,13 @@
     if (sel.value !== (value == null ? '' : String(value))) sel.value = opts.length ? (typeof opts[0] === 'string' ? opts[0] : opts[0].value) : '';
   }
   function tr(cells) { return el('tr', {}, cells.map(function (c) { return el('td', {}, c == null ? [] : [c instanceof Node ? c : String(c)]); })); }
+  // issues #199, #229: lists sorted by name by default, sortable by header; rows carry their sort values
+  function mark(row, o, vals) { row.dataset.id = o.id; Object.keys(vals).forEach(function (k) { row.dataset[k] = String(vals[k]); }); return row; }
+  var listSorts = {};
+  function sortList(name, tbl, opts) {
+    if (listSorts[name]) listSorts[name].apply();
+    else { opts.table = tbl; opts.key = name; opts.tab = opts.tab || ''; listSorts[name] = window.TTYSort.attach(opts); }
+  }
   function btn(text, fn, cls) { var b = el('button', { type: 'button', text: text, 'class': cls || '' }); b.addEventListener('click', fn); return b; }
   function lockNote(o) { return o.locked ? ' (managed by the configuration file)' : ''; }
   // preview sizes: the grid a 1920x1080 console gets per Terminus size (17.4), plus 4K and small screens
@@ -503,76 +510,36 @@
         }, function (e) { note('src-test-result', ''); err(e); });
       }
     });
-    // issue #142: sort by clicking (or Enter on) a header, filter by text; both are remembered
+    // issue #142: sort by clicking (or Enter on) a header, filter by text; both are remembered (shared helper, issue #199)
     (function () {
-      var tbl = $('sources-admin'), body = $('sources-body'), inp = $('src-filter'), KEY = 'ttywall.sources.view';
-      if (!tbl || !body || !inp) return;
-      var NUM = { age: 1, items: 1 };
-      var view = { sort: 'id', dir: 'ascending', filter: '', show: 'all' };
-      var SHOWS = { all: 1, problems: 1, disabled: 1, file: 1 };
-      function take(sv) { if (sv && typeof sv === 'object') { if (typeof sv.sort === 'string') view.sort = sv.sort; view.dir = sv.dir === 'descending' ? 'descending' : 'ascending'; if (typeof sv.filter === 'string') view.filter = sv.filter; view.show = typeof sv.show === 'string' && Object.prototype.hasOwnProperty.call(SHOWS, sv.show) ? sv.show : 'all'; } }
-      try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
-      // a link such as sources#sort=state&q=failed wins over the remembered view
-      function fromHash() {
-        var hp = new URLSearchParams((location.hash || '').replace(/^#/, ''));
-        if (!hp.has('sort') && !hp.has('q') && !hp.has('show')) return false;
-        take({ sort: hp.get('sort') || 'id', dir: hp.get('dir') || 'ascending', filter: hp.get('q') || '', show: hp.get('show') || 'all' });
-        return true;
-      }
-      fromHash();
-      var rows = Array.prototype.slice.call(body.querySelectorAll('tr[data-id]'));
-      var ths = Array.prototype.slice.call(tbl.querySelectorAll('th[data-sort]'));
-      function known() { if (!ths.some(function (t) { return t.dataset.sort === view.sort; })) view.sort = 'id'; }
-      known();
-      // state by meaning (worst first), not by spelling; names in natural order (node2 before node10)
+      var tbl = $('sources-admin'), inp = $('src-filter');
+      if (!tbl || !$('sources-body') || !inp) return;
+      // state by meaning (worst first), not by spelling
       var RANK = { failed: 0, auth_failed: 1, stale: 2, 'not running': 3, disabled: 4, fresh: 5 };
-      function val(tr, k) { return k === 'id' ? tr.dataset.id : (tr.dataset[k] || ''); }
-      function cmp(k, x, y) {
-        if (NUM[k]) return Number(x) - Number(y);
-        if (k === 'state') { var rx = x in RANK ? RANK[x] : 3.5, ry = y in RANK ? RANK[y] : 3.5; if (rx !== ry) return rx - ry; }
-        return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
+      var CHIPS = ['all', 'problems', 'disabled', 'file'];
+      function inChip(tr, c) {
+        var st = tr.dataset.state;
+        return c === 'all' || (c === 'problems' && (st === 'failed' || st === 'auth_failed' || st === 'stale')) || (c === 'disabled' && st === 'disabled') || (c === 'file' && tr.dataset.origin === 'file');
       }
-      function apply() {
-        var k = view.sort, sgn = view.dir === 'ascending' ? 1 : -1;
-        rows.slice().sort(function (a, b) {
-          var c = cmp(k, val(a, k), val(b, k));
-          return c ? c * sgn : cmp('id', a.dataset.id, b.dataset.id);
-        }).forEach(function (tr) { body.appendChild(tr); });
-        var q = view.filter.trim().toLowerCase(), n = 0, cnt = { all: 0, problems: 0, disabled: 0, file: 0 };
-        function inChip(tr, c) {
-          var st = tr.dataset.state;
-          return c === 'all' || (c === 'problems' && (st === 'failed' || st === 'auth_failed' || st === 'stale')) || (c === 'disabled' && st === 'disabled') || (c === 'file' && tr.dataset.origin === 'file');
+      var h = window.TTYSort.attach({
+        table: tbl, key: 'sources', input: inp, select: $('src-sortsel'), num: { age: 1, items: 1 },
+        cmp: { state: function (x, y) { var rx = x in RANK ? RANK[x] : 3.5, ry = y in RANK ? RANK[y] : 3.5; return rx - ry || x.localeCompare(y); } },
+        params: { show: { def: 'all', values: CHIPS } },
+        visible: function (tr, view, q) {
+          return inChip(tr, view.show) && (!q || [tr.dataset.id, tr.dataset.type, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; }));
+        },
+        onApply: function (rows, n, q, view) {
+          var cnt = {}; CHIPS.forEach(function (c) { cnt[c] = rows.filter(function (tr) { return inChip(tr, c); }).length; });
+          Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) {
+            b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
+            b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
+          });
+          $('src-count').textContent = rows.length ? (q || view.show !== 'all' ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
+          $('src-none').hidden = !(rows.length && !n);
         }
-        rows.forEach(function (tr) {
-          Object.keys(cnt).forEach(function (c) { if (inChip(tr, c)) cnt[c]++; });
-          var hit = inChip(tr, view.show) && (!q || [tr.dataset.id, tr.dataset.type, tr.dataset.state, tr.dataset.error].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; }));
-          tr.hidden = !hit; if (hit) n++;
-        });
-        ths.forEach(function (t) { t.setAttribute('aria-sort', t.dataset.sort === k ? view.dir : 'none'); });
-        Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) {
-          b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
-          b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
-        });
-        $('src-sortsel').value = k + ':' + view.dir;
-        $('src-count').textContent = rows.length ? (q || view.show !== 'all' ? n + ' of ' + rows.length + ' sources' : rows.length + ' sources') : '';
-        $('src-none').hidden = !(rows.length && !n);
-        try { localStorage.setItem(KEY, JSON.stringify(view)); } catch (e) { /* private mode */ }
-        var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter); if (view.show !== 'all') h.set('show', view.show);
-        history.replaceState(null, '', location.pathname + location.search + (view.sort === 'id' && view.dir === 'ascending' && !view.filter && view.show === 'all' ? '' : '#' + h.toString()));
-      }
-      ths.forEach(function (t) {
-        t.querySelector('button').addEventListener('click', function () {
-          if (view.sort === t.dataset.sort) view.dir = view.dir === 'ascending' ? 'descending' : 'ascending'; else { view.sort = t.dataset.sort; view.dir = 'ascending'; }
-          apply();
-        });
       });
-      inp.value = view.filter;
-      window.addEventListener('hashchange', function () { if (fromHash()) { known(); inp.value = view.filter; apply(); } });
-      inp.addEventListener('input', function () { view.filter = inp.value; apply(); });
-      Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) { b.addEventListener('click', function () { view.show = b.dataset.chip; apply(); }); });
-      $('src-sortsel').addEventListener('change', function () { var v = this.value.split(':'); view.sort = v[0]; view.dir = v[1]; apply(); });
-      $('src-clear').addEventListener('click', function () { inp.value = view.filter = ''; view.show = 'all'; apply(); inp.focus(); });
-      apply();
+      Array.prototype.forEach.call(document.querySelectorAll('#src-chips [data-chip]'), function (b) { b.addEventListener('click', function () { h.view.show = b.dataset.chip; h.apply(); }); });
+      $('src-clear').addEventListener('click', function () { inp.value = h.view.filter = ''; h.view.show = 'all'; h.apply(); inp.focus(); });
     })();
     // issue #140: a source that pages, dashboards or alert settings use cannot be deleted; say where
     function inUse(id, d, eid) {
@@ -919,7 +886,7 @@
     var st_panels = document.querySelectorAll('[data-tabpanel]');
     var st_names = [].map.call(st_links, function (a) { return a.getAttribute('data-tab'); });
     var st_showTab = function () {
-      var want = (location.hash || '').replace(/^#/, '');
+      var want = (location.hash || '').replace(/^#/, '').split('&')[0];
       var cur = st_names.indexOf(want) >= 0 ? want : (st_names.indexOf(st_tabs.getAttribute('data-default')) >= 0 ? st_tabs.getAttribute('data-default') : st_names[0]);
       [].forEach.call(st_panels, function (p) { p.hidden = p.getAttribute('data-tabpanel') !== cur; });
       [].forEach.call(st_links, function (a) {
@@ -1218,12 +1185,14 @@
       var tb = $('dashboards').querySelector('tbody'); tb.textContent = '';
       layout.dashboards.forEach(function (o) {
         var d = o.doc;
-        tb.appendChild(tr([o.id + lockNote(o), (d.pages || []).join(', '), d.every ? d.every + ' s' : 'no rotation',
+        tb.appendChild(mark(tr([o.id + lockNote(o), (d.pages || []).join(', '), d.every ? d.every + ' s' : 'no rotation',
           d.hold_on_problem === false ? 'no' : 'yes', d.theme || '-',
-          el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]));
+          el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]),
+          o, { pages: (d.pages || []).length, every: d.every || 0, hold: d.hold_on_problem === false ? 'no' : 'yes', theme: d.theme || '' }));
       });
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
       asCards($('dashboards'), layout.dashboards, 'dashboards');
+      sortList('dashboards', $('dashboards'), { tab: 'dashboards', num: { pages: 1, every: 1 } });
     }
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
@@ -1291,11 +1260,13 @@
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
-        tb.appendChild(tr([o.id + lockNote(o), (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length,
-          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]));
+        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, o.locked ? 'file' : 'ui',
+          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]),
+          o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, origin: o.locked ? 'file' : 'ui' }));
       });
-      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 4, 'class': 'empty', text: 'no pages yet' })]));
+      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no pages yet' })]));
       asCards($('pages'), layout.pages, 'pages');
+      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1 }, filter: true });
     }
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
     var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, predo = [], pstatusT = null;
@@ -1903,7 +1874,7 @@
       if (!want) return;
       var o = layout.pages.filter(function (x) { return x.id === want; })[0];
       if (!o) return;
-      if (location.hash !== '#pages') location.hash = 'pages';
+      if (location.hash.split('&')[0] !== '#pages') location.hash = 'pages';
       editPage(o);
       var n = parseInt(q.get('box') || '', 10);
       if (n >= 1 && n <= pbox.length) selectBox(n - 1, true);
@@ -1918,9 +1889,11 @@
       var tb = $('themes').querySelector('tbody'); tb.textContent = '';
       layout.themes.forEach(function (o) {
         var sw = el('span', {}, (o.doc.palette || []).map(function (c) { var s = el('span', { 'class': 'swatch', title: c }); s.style.background = '#' + c; return s; }));
-        tb.appendChild(tr([o.id + (o.builtin ? ' (built in)' : '') + lockNote(o.builtin ? {} : o), sw, o.doc.lines || 'default',
-          el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]));
+        tb.appendChild(mark(tr([o.id + (o.builtin ? ' (built in)' : '') + lockNote(o.builtin ? {} : o), sw, o.doc.lines || 'default',
+          el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]),
+          o, { lines: o.doc.lines || 'default' }));
       });
+      sortList('themes', $('themes'), {});
     }
     function delTheme(o) { ask('Delete theme', 'Delete ' + o.id + '?', 'Delete theme', function () { return api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }); }
     function paletteInputs() { return Array.prototype.slice.call($('theme-palette').querySelectorAll('input[type=color]')); }
@@ -2000,10 +1973,12 @@
       var tb = $('schedules').querySelector('tbody'); tb.textContent = '';
       layout.schedules.forEach(function (o) {
         var d = o.doc;
-        tb.appendChild(tr([o.id + lockNote(o), (d.displays || []).join(', ') || 'all', (d.days || DAYS).join(' '), d.start, d.end, setSummary(d.set),
-          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]));
+        tb.appendChild(mark(tr([o.id + lockNote(o), (d.displays || []).join(', ') || 'all', (d.days || DAYS).join(' '), d.start, d.end, setSummary(d.set),
+          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]),
+          o, { displays: (d.displays || []).join(', ') || 'all', start: d.start || '', end: d.end || '' }));
       });
       if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
+      sortList('schedules', $('schedules'), {});
     }
     function checks(box, names, labelOf, chosen) {
       box.textContent = '';

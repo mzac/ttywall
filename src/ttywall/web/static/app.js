@@ -133,7 +133,7 @@
         rows[i].classList.add('fresh'); rows[i].scrollIntoView({ block: 'nearest' }); break;
       }
     }
-    setInterval(function () { if (!/^#(dashboards|pages)$/.test(location.hash)) refreshPairing(); }, 3000);  // not while the dashboards or pages tab is open
+    setInterval(function () { if (!/^#(dashboards|pages)(&|$)/.test(location.hash)) refreshPairing(); }, 3000);  // not while the dashboards or pages tab is open
     $('window-open').addEventListener('click', function () { api('POST', 'pairing/window', { open: true }).then(renderPairing, showError); });
     $('window-close').addEventListener('click', function () { api('POST', 'pairing/window', { open: false }).then(renderPairing, showError); });
     $('create-key').addEventListener('click', function () {
@@ -206,6 +206,116 @@
       tr.appendChild(td); return tr;
     });
   }
+
+  // issues #199 and #229: one helper for sortable, filterable tables (Sources, Pages, Dashboards, Themes, Schedules ...).
+  // Header cells with data-sort="<column>" become buttons (aria-sort, keyboard); a row carries its sort values as data-<column>
+  // attributes (and data-id); names sort naturally and without case (node2 before node10); a "Sort by" select shows on phones.
+  // The view is kept in localStorage and in the URL hash (a page whose hash already names a tab keeps that name first:
+  // #pages&sort=title&dir=descending). TTYSort.attach(opts) returns { apply, view }; call apply() after the rows were rebuilt.
+  //   table, key (storage name), sort (default column, default 'id'), tab (hash prefix), num {col:1}, cmp {col:fn(x,y)},
+  //   params {name:{def, values}} (extra remembered choices), visible(tr, view, q), select (an existing select) | filter (true: add a
+  //   filter field), input (an existing filter field), onApply(rows, shown, q, view).
+  function hashParts() {
+    var segs = (location.hash || '').replace(/^#/, '').split('&'), prefix = segs[0].indexOf('=') < 0 ? segs.shift() : '';
+    return { prefix: prefix, params: new URLSearchParams(segs.join('&')) };
+  }
+  function attachSort(o) {
+    var tbl = o.table; if (!tbl) return null;
+    var KEY = 'ttywall.' + o.key + '.view', DEF = o.sort || 'id', tab = o.tab || '', NUM = o.num || {}, CMP = o.cmp || {}, P = o.params || {};
+    var view = { sort: DEF, dir: 'ascending', filter: '' };
+    Object.keys(P).forEach(function (k) { view[k] = P[k].def; });
+    var ths = Array.prototype.slice.call(tbl.querySelectorAll('th[data-sort]'));
+    ths.forEach(function (t) {
+      if (t.querySelector('button.sortbtn')) return;
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'sortbtn'; b.textContent = t.textContent; t.textContent = ''; t.appendChild(b);
+      t.setAttribute('aria-sort', 'none');
+    });
+    function take(sv) {
+      if (!sv || typeof sv !== 'object') return;
+      if (typeof sv.sort === 'string' && ths.some(function (t) { return t.dataset.sort === sv.sort; })) view.sort = sv.sort;
+      view.dir = sv.dir === 'descending' ? 'descending' : 'ascending';
+      if (typeof sv.filter === 'string') view.filter = sv.filter;
+      Object.keys(P).forEach(function (k) { view[k] = typeof sv[k] === 'string' && P[k].values.indexOf(sv[k]) >= 0 ? sv[k] : P[k].def; });
+    }
+    try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
+    function active() { return hashParts().prefix === tab; }
+    // a link such as sources#sort=state&q=failed wins over the remembered view
+    function fromHash() {
+      if (!active()) return false;
+      var hp = hashParts().params, any = hp.has('sort') || hp.has('q') || Object.keys(P).some(function (k) { return hp.has(k); });
+      if (!any) return false;
+      var sv = { sort: hp.get('sort') || DEF, dir: hp.get('dir') || 'ascending', filter: hp.get('q') || '' };
+      Object.keys(P).forEach(function (k) { sv[k] = hp.get(k) || P[k].def; });
+      take(sv); return true;
+    }
+    fromHash();
+    var bar = null, inp = o.input || null, sel = o.select || null, count = null;
+    if (!sel || (o.filter && !inp)) {
+      bar = document.createElement('p'); bar.className = 'actions';
+      if (o.filter && !inp) {
+        var fl = document.createElement('label'); fl.appendChild(document.createTextNode('Filter ')); inp = document.createElement('input');
+        inp.type = 'search'; inp.autocomplete = 'off'; inp.setAttribute('aria-label', 'filter the list'); if (tbl.id) inp.setAttribute('aria-controls', tbl.id);
+        fl.appendChild(inp); bar.appendChild(fl); count = document.createElement('span'); count.className = 'dim'; count.setAttribute('role', 'status'); bar.appendChild(document.createTextNode(' ')); bar.appendChild(count);
+      }
+      if (!sel) {
+        var sl = document.createElement('label'); sl.className = 'sortsel'; sl.appendChild(document.createTextNode('Sort by '));
+        sel = document.createElement('select'); sel.setAttribute('aria-label', 'sort by');
+        ths.forEach(function (t) {
+          [['ascending', 'up'], ['descending', 'down']].forEach(function (d) {
+            var op = document.createElement('option'); op.value = t.dataset.sort + ':' + d[0]; op.textContent = t.textContent.replace(/\s+/g, ' ').trim() + ' (' + d[1] + ')'; sel.appendChild(op);
+          });
+        });
+        sl.appendChild(sel); bar.appendChild(sl);
+      }
+      tbl.parentNode.insertBefore(bar, tbl);
+    }
+    function rows() { return Array.prototype.slice.call((tbl.tBodies[0] || tbl).querySelectorAll('tr[data-id]')); }
+    function val(tr, k) { return k === 'id' ? (tr.dataset.id || '') : (tr.dataset[k] || ''); }
+    function cmp(k, x, y) {
+      if (CMP[k]) return CMP[k](x, y);
+      if (NUM[k]) return Number(x) - Number(y);
+      return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
+    }
+    function visible(tr, q) {
+      if (o.visible) return o.visible(tr, view, q);
+      return !q || ths.some(function (t) { return val(tr, t.dataset.sort).toLowerCase().indexOf(q) >= 0; });
+    }
+    function apply() {
+      var body = tbl.tBodies[0] || tbl, rs = rows(), k = view.sort, sgn = view.dir === 'ascending' ? 1 : -1;
+      if (!ths.some(function (t) { return t.dataset.sort === k; })) k = view.sort = DEF;
+      rs.slice().sort(function (a, b) {
+        var c = cmp(k, val(a, k), val(b, k));
+        return c ? c * sgn : cmp(DEF, val(a, DEF), val(b, DEF)) || cmp('id', val(a, 'id'), val(b, 'id'));
+      }).forEach(function (tr) { body.appendChild(tr); });
+      var q = view.filter.trim().toLowerCase(), n = 0;
+      rs.forEach(function (tr) { var hit = visible(tr, q); tr.hidden = !hit; if (hit) n++; });
+      ths.forEach(function (t) { t.setAttribute('aria-sort', t.dataset.sort === k ? view.dir : 'none'); });
+      if (sel) sel.value = k + ':' + view.dir;
+      if (inp && inp.value !== view.filter) inp.value = view.filter;
+      if (count) count.textContent = rs.length ? (q ? n + ' of ' + rs.length : rs.length + ' in all') : '';
+      if (o.onApply) o.onApply(rs, n, q, view);
+      try { localStorage.setItem(KEY, JSON.stringify(view)); } catch (e) { /* private mode */ }
+      if (active()) {
+        var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter);
+        var plain = view.sort === DEF && view.dir === 'ascending' && !view.filter;
+        Object.keys(P).forEach(function (kk) { if (view[kk] !== P[kk].def) { h.set(kk, view[kk]); plain = false; } });
+        history.replaceState(null, '', location.pathname + location.search + (plain ? (tab ? '#' + tab : '') : '#' + (tab ? tab + '&' : '') + h.toString()));
+      }
+    }
+    ths.forEach(function (t) {
+      t.querySelector('button.sortbtn').addEventListener('click', function () {
+        if (view.sort === t.dataset.sort) view.dir = view.dir === 'ascending' ? 'descending' : 'ascending'; else { view.sort = t.dataset.sort; view.dir = 'ascending'; }
+        apply();
+      });
+    });
+    window.addEventListener('hashchange', function () { if (fromHash()) apply(); });
+    if (inp) inp.addEventListener('input', function () { view.filter = inp.value; apply(); });
+    sel.addEventListener('change', function () { var v = this.value.split(':'); view.sort = v[0]; view.dir = v[1] === 'descending' ? 'descending' : 'ascending'; apply(); });
+    apply();
+    return { apply: apply, view: view };
+  }
+  window.TTYSort = { attach: attachSort };
+
   var page = document.body.dataset.page;
   if ((page === 'status' || page === 'problems') && window.EventSource) {
     var es = new EventSource('api/v1/events');
