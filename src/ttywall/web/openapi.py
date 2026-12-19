@@ -40,7 +40,7 @@ SUMMARIES: dict[str, str] = {
     "PUT /plugins/{id}/secrets/{name}": "Set a write-only secret of a source",
     "DELETE /plugins/{id}/secrets/{name}": "Delete a secret of a source",
     "POST /plugin-types/{type}/contexts": "Context names of a pasted kubeconfig or talosconfig",
-    "GET /pages": "Pages",
+    "GET /pages": "Pages, each with where it is used (used_by: kind, id, detail)",
     "PUT /pages/{id}": "Create or replace a page",
     "POST /pages/{id}/rename": "Rename a page and every reference to it",
     "DELETE /pages/{id}": "Delete a page",

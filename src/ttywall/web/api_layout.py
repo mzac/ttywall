@@ -37,38 +37,63 @@ KINDS = {"dashboards": "dashboard", "pages": "page", "themes": "theme", "schedul
 # ---- generic object routes -----------------------------------------------------------------------
 
 
-def page_usage(ctx) -> dict[str, dict[str, list[str]]]:
-    """Where each page is used (issue #220): ``{page: {"dashboards": [...], "displays": [...], "schedules": [...]}}``.
-    A display counts through its own page list and through its dashboard; a schedule through ``set.page``."""
-    dashes = {o.id: o.doc for o in ctx.settings.list_objects("dashboards") if isinstance(o.doc, dict)}
-    out: dict[str, dict[str, set[str]]] = {}
+def _key_pages(keys: Any) -> list[tuple[str, str]]:
+    """(key, page) of the custom keys (#155) that go to a page: ``r: name`` or ``r: {page: name}``."""
+    out = []
+    for key, raw in (keys.items() if isinstance(keys, dict) else ()):
+        page = raw if isinstance(raw, str) else raw.get("page") if isinstance(raw, dict) and len(raw) == 1 else None
+        if isinstance(page, str) and page:
+            out.append((str(key), page))
+    return out
 
-    def add(page: Any, kind: str, who: str) -> None:
-        if isinstance(page, str):
-            out.setdefault(page, {"dashboards": set(), "displays": set(), "schedules": set()})[kind].add(who)
 
-    for did, d in dashes.items():
-        for p in d.get("pages") or []:
-            add(p, "dashboards", did)
+def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
+    """Where each page is used (issue #220), computed from the stored config, never stored:
+    ``{page: [{"kind": dashboard|display|key|schedule, "id": ..., "detail": ...}]}``. A display counts through
+    the pages it can show (``Config.page_names_for``: its dashboard, else its own list; a display with neither
+    shows every page and is not counted, so it cannot hide pages used nowhere else), a custom key through
+    ``keys:`` on a dashboard or ``displays.<id>.keyboard.keys``, a schedule through ``set.page``. Disabled
+    objects count too (re-enabling them needs the page); their detail says so. Pages that do not exist are
+    left in (the caller only looks up its own)."""
+    out: dict[str, list[dict[str, str]]] = {}
+    seen: set[tuple[str, str, str, str]] = set()
+
+    def add(page: Any, kind: str, oid: str, detail: str, enabled: bool) -> None:
+        detail = detail + (" (disabled)" if not enabled else "")
+        if isinstance(page, str) and page and (page, kind, oid, detail) not in seen:
+            seen.add((page, kind, oid, detail))
+            out.setdefault(page, []).append({"kind": kind, "id": oid, "detail": detail})
+
+    dashes = {o.id: o for o in ctx.settings.list_objects("dashboards") if isinstance(o.doc, dict)}
+    for did, o in dashes.items():
+        for p in o.doc.get("pages") or []:
+            add(p, "dashboard", did, f"dashboard {did}", o.enabled)
+        for key, p in _key_pages(o.doc.get("keys")):
+            add(p, "key", did, f"key {key} on dashboard {did}", o.enabled)
     for o in ctx.settings.list_objects("display_configs"):
         d = o.doc if isinstance(o.doc, dict) else {}
-        for p in d.get("pages") or []:
-            add(p, "displays", o.id)
-        dash = dashes.get(d.get("dashboard"))
-        for p in (dash or {}).get("pages") or []:
-            add(p, "displays", o.id)
+        dash = dashes.get(d.get("dashboard")) if isinstance(d.get("dashboard"), str) else None
+        if dash is not None:
+            for p in dash.doc.get("pages") or []:
+                add(p, "display", o.id, f"display {o.id} (dashboard {dash.id})", o.enabled)
+        else:
+            for p in d.get("pages") or []:
+                add(p, "display", o.id, f"display {o.id}", o.enabled)
+        kb = d.get("keyboard") if isinstance(d.get("keyboard"), dict) else {}
+        for key, p in _key_pages(kb.get("keys")):
+            add(p, "key", o.id, f"key {key} on display {o.id}", o.enabled)
     for o in ctx.settings.list_objects("schedules"):
         st = o.doc.get("set") if isinstance(o.doc, dict) else None
-        add(st.get("page") if isinstance(st, dict) else None, "schedules", o.id)
-    return {k: {kind: sorted(v) for kind, v in u.items()} for k, u in out.items()}
+        add(st.get("page") if isinstance(st, dict) else None, "schedule", o.id, f"schedule {o.id}", o.enabled)
+    return out
 
 
 def object_docs(ctx, kind: str) -> list[dict[str, Any]]:
     rows = [{"id": o.id, "origin": o.origin, "locked": o.locked, "doc": o.doc} for o in ctx.settings.list_objects(kind)]
-    if kind == "pages":  # issue #220: where each page is used; empty lists = not used anywhere
+    if kind == "pages":  # issue #220: where each page is used; [] = not used anywhere
         use = page_usage(ctx)
         for r in rows:
-            r["used_by"] = use.get(r["id"]) or {"dashboards": [], "displays": [], "schedules": []}
+            r["used_by"] = use.get(r["id"], [])
     return rows
 
 
