@@ -34,6 +34,7 @@ pages:
 | `strip` | true | the latency strip |
 | `pixels` | `auto` | `off` = always the text version |
 | `link` | `WAN` | the name before the address in the subtitle ("Fibre", "Backup line"); empty = none |
+| `subtitle` | empty | free text that replaces the whole subtitle ("Backup line via node1", also hides "N min averages"); empty = built as `<link>  <address>  ·  last <range>  ·  <N> min averages` |
 | `ip` | `wan/ip,wan2/ip` | fact keys of the source shown as the WAN address(es) in the header, comma separated; empty = none |
 | `down`, `up`, `down_peak`, `up_peak`, `latency`, `latency_max`, `loss` | `wan.rx`, `wan.tx`, `wan.rx_max`, `wan.tx_max`, `wan.latency`, `wan.latency_max`, `wan.loss` | names of the series to draw; empty = leave out |
 

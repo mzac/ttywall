@@ -120,6 +120,12 @@ def test_wan_address_in_the_header():
     assert GraphWidget({"hours": 12}).data(view()).span == "12 h"
 
 
+def test_free_text_subtitle():
+    assert GraphWidget({"subtitle": "Backup line via node1"}).data(view()).subtitle == "Backup line via node1"
+    assert GraphWidget({"subtitle": ""}).data(view()).subtitle.startswith("WAN  203.0.113.7")
+    assert GraphWidget({"subtitle": "A\x1bB"}).subtitle == "AB"
+
+
 def test_link_name_in_the_subtitle():
     assert GraphWidget({"link": "Backup line"}).data(view()).subtitle.startswith("Backup line  203.0.113.7  ·  last 24 h")
     assert GraphWidget({"link": ""}).data(view()).subtitle.startswith("203.0.113.7  ·  last 24 h")

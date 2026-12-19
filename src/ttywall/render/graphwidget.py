@@ -4,7 +4,7 @@ Any source can offer it: ``Plugin.widgets["graph"] = GraphWidget``. Options (``o
 ``hours`` (range shown, default 24), the series names ``down``, ``up``, ``down_peak``, ``up_peak``, ``latency``,
 ``latency_max``, ``loss`` (defaults ``wan.rx`` ... as the ``unifi`` source publishes them; an empty name turns a part
 off), ``ip`` (fact keys of the WAN addresses shown in the header, comma separated, default ``wan/ip,wan2/ip``; empty =
-none), ``link`` (the name before the address in the subtitle, default ``WAN``), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
+none), ``link`` (the name before the address in the subtitle, default ``WAN``), ``subtitle`` (free text that replaces the whole subtitle, default empty = built), ``stats`` (the big-number row), ``strip`` (the latency strip) and ``pixels`` (``auto`` | ``off``).
 
 On a graphics display whose client shows pixel boxes it is a ``PixelBox``: the picture of ``render.gfx.graphpic``,
 redrawn only when the data changes or the minute ticks. Everywhere else (text displays, the mirror, ``/view``) it
@@ -39,6 +39,8 @@ OPTIONS_SCHEMA: dict[str, Any] = {
                    "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
         "link": {"type": "string", "maxLength": 20, "default": "WAN", "title": "Link name",
                  "description": "the name before the address in the subtitle (WAN, Fibre, Backup line); empty = none"},
+        "subtitle": {"type": "string", "maxLength": 80, "default": "", "title": "Subtitle",
+                     "description": "free text instead of the built subtitle (link, address, range, averages); empty = built as usual"},
         "ip": {"type": "string", "maxLength": 128, "default": DEFAULT_IP, "title": "WAN address facts",
                "description": "fact keys of the source shown as the WAN address in the header, comma separated; empty = none"},
         **{p: {"type": "string", "maxLength": 64, "default": DEFAULT_SERIES[p], "title": f"Series: {p.replace('_', ' ')}",
@@ -63,6 +65,7 @@ class GraphWidget:
         px = "off" if px is False else str(px)  # YAML reads an unquoted ``off`` as false
         self.pixels = px if px in PIXELS else "auto"
         self.link = "".join(ch for ch in str(o.get("link", "WAN") or "") if ch.isprintable())[:20].strip()
+        self.subtitle = "".join(ch for ch in str(o.get("subtitle", "") or "") if ch.isprintable())[:80].strip()
         self.names = {p: str(o.get(p, DEFAULT_SERIES[p])) for p in PARTS}
         ip = o.get("ip", DEFAULT_IP)
         self.ip_facts = tuple(k.strip() for k in str(ip or "").split(",") if k.strip())[:4]
@@ -102,6 +105,8 @@ class GraphWidget:
         d.span = span
         head = "  ".join(x for x in (self.link, ip) if x)
         d.subtitle = f"{head + '  ·  ' if head else ''}last {span}  ·  {max(1, round(d.step / 60))} min averages"
+        if self.subtitle:
+            d.subtitle = self.subtitle
         d.updated = "updated " + W.format_hhmm(view.now, view.tz)
         return d
 
@@ -114,7 +119,7 @@ class GraphWidget:
             return None
         last = tuple((self.names[p], len(pts), pts[-1][0] if pts else 0, pts[-1][1] if pts else 0)
                      for p in PARTS for pts in (self._pts(view, p),))
-        return (last, self._ips(view), int(view.now // 60), env.timezone, self.title, self.link, self.hours, self.stats, self.strip, env.colours)
+        return (last, self._ips(view), int(view.now // 60), env.timezone, self.title, self.link, self.subtitle, self.hours, self.stats, self.strip, env.colours)
 
     def render_pixels(self, view: SourceView, env: Any, w: int, h: int, now: float) -> Any:
         from ttywall.render.gfx import graphpic as G
