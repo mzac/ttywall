@@ -257,3 +257,16 @@ async def test_features_missing_follows_the_display_mode(denv):
         assert 'data-status="features_missing"' in page and "an upgrade does not change this" in page
     finally:
         await ws.close()
+
+
+def test_clock_warn_seconds():
+    from types import SimpleNamespace as N
+    from ttywall.web.pages import clock_warn_seconds as f
+    P = lambda **raw: N(type="displays", raw=raw)  # noqa: E731
+    assert f(N(plugins=[])) == 60
+    assert f(N(plugins=[P(clock_warn=120)])) == 120
+    assert f(N(plugins=[P(clock_warn=0)])) == 3600  # default clock_crit
+    assert f(N(plugins=[P(clock_warn=0), P(clock_warn=30)])) == 30
+    assert f(N(plugins=[P(enabled=False, clock_warn=5)])) == 60
+    assert f(N(plugins=[P(clock_warn=0, clock_crit=600)])) == 600  # warning off: the page flags from critical
+    assert f(N(plugins=[P(clock_warn=0, clock_crit=0)])) == 0

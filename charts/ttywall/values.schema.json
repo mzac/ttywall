@@ -186,7 +186,7 @@
     "prometheusRule": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"enabled": {"type": "boolean"}, "labels": {"type": "object"}, "backupMaxAgeSeconds": {"type": "integer", "minimum": 60}, "backupExpected": {"type": "boolean"}}
+      "properties": {"enabled": {"type": "boolean"}, "labels": {"type": "object"}, "backupMaxAgeSeconds": {"type": "integer", "minimum": 60}, "clockSkewSeconds": {"type": "integer", "minimum": 0}, "backupExpected": {"type": "boolean"}}
     },
     "resources": {"type": "object"},
     "podAnnotations": {"type": "object"},

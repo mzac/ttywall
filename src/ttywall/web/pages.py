@@ -185,6 +185,22 @@ async def sources_page(request: web.Request) -> web.Response:
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 
+def clock_warn_seconds(cfg) -> float:
+    """The clock difference the Displays page flags (#376): the smallest threshold of the enabled ``displays`` sources,
+    each source's ``clock_warn`` or, with that off (0), its ``clock_crit``; 60 s without such a source; 0 when every
+    source has both off."""
+    def num(v, default):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+    vals = []
+    for p in cfg.plugins:
+        if p.type != "displays" or p.raw.get("enabled", True) is False:
+            continue
+        warn, crit = num(p.raw.get("clock_warn"), 60.0), num(p.raw.get("clock_crit"), 3600.0)
+        vals.append(warn if warn > 0 else max(crit, 0.0))
+    on = [v for v in vals if v > 0]
+    return min(on) if on else (0.0 if vals else 60.0)
+
+
 @require("admin")
 async def displays_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -208,6 +224,7 @@ async def displays_page(request: web.Request) -> web.Response:
               "sources": [r.id for r in ctx.settings.list_objects("plugins")],
               "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
+                  clock_warn=clock_warn_seconds(cfg),
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),
                   page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())

@@ -352,6 +352,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             add("binary_sensor", dev, dev_block, f"net_{key}", label, both, state_topic=n.d_state(d),
                 value_template="{{ value_json.net_%s }}" % key, payload_on="ON", payload_off="OFF",
                 device_class="problem", entity_category="diagnostic")
+        add("sensor", dev, dev_block, "clock_skew", "Clock skew", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.clock_skew }}", device_class="duration", unit_of_measurement="s",
+            state_class="measurement", entity_category="diagnostic", icon="mdi:clock-alert-outline")
         add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
             value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
@@ -431,6 +434,13 @@ def _net_checks(status: Mapping[str, Any]) -> dict[str, Any]:
     link = net.get("link")
     out["net_link"] = link if isinstance(link, str) and link else None
     return out
+
+
+def _clock_skew(status: Mapping[str, Any]) -> float | None:
+    """Device clock minus the server's, whole seconds (#376: the 0.1 s jitter of each status frame would make a new
+    state message every time); None while offline or not reported."""
+    v = status.get("clock_skew")
+    return round(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def _client_outdated(registry: Any, display: str) -> bool:
@@ -540,6 +550,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "keyboard_active": _onoff(bool(registry is not None and getattr(registry, "keyboard_active", None)
                                            and registry.keyboard_active(d))),
             "update_available": _onoff(_client_outdated(registry, d)),
+            "clock_skew": _clock_skew(status if v is not None else {}),
             **_net_checks(status if v is not None else {}),
         }
         out.append((n.d_availability(d), "online" if v is not None else "offline", True))

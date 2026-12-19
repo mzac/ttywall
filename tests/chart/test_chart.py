@@ -295,3 +295,24 @@ def test_helm_render_backup_missing_alert():
     assert r["expr"] == (f"absent_over_time(ttywall_backup_last_success_timestamp_seconds{sel}[3600s])"
                          f" and on(job, namespace) up{sel} == 1 and on(job, namespace) up{sel} offset 3600s == 1")
     assert r["for"] == "30m"
+
+
+def test_clock_skew_alert_is_in_the_rule():
+    text = (CHART / "templates" / "prometheusrule.yaml").read_text()
+    assert "TtywallDisplayClockOff" in text and "abs(ttywall_display_clock_skew_seconds)" in text
+    assert load("values.yaml")["prometheusRule"]["clockSkewSeconds"] == 60
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_render_clock_skew_alert():
+    def alerts(*extra):
+        cmd = [HELM, "template", "ttywall", str(CHART), "--namespace", "mon", "--set", "secretKey.existingSecret=k",
+               "--set", "adminPasswordSecret.existingSecret=a", "--set", "prometheusRule.enabled=true", *extra]
+        out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        rule = next(d for d in yaml.safe_load_all(out) if d and d["kind"] == "PrometheusRule")
+        return {r["alert"]: r for r in rule["spec"]["groups"][0]["rules"]}
+    r = alerts()["TtywallDisplayClockOff"]
+    assert r["expr"] == "abs(ttywall_display_clock_skew_seconds) > 60" and r["for"] == "10m"
+    assert alerts("--set", "prometheusRule.clockSkewSeconds=300")["TtywallDisplayClockOff"]["expr"].endswith("> 300")
+    off = alerts("--set", "prometheusRule.clockSkewSeconds=0")
+    assert "TtywallDisplayClockOff" not in off and "TtywallMqttDisconnected" in off

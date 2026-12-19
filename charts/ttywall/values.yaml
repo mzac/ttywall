@@ -139,6 +139,7 @@ prometheusRule:
   enabled: false
   labels: {}
   backupMaxAgeSeconds: 172800  # TtywallBackupStale fires when the newest backup is older than this
+  clockSkewSeconds: 60  # TtywallDisplayClockOff: a display's clock differs from the server's by more than this for 10 minutes; 0 turns it off
   backupExpected: true  # TtywallBackupMissing: no backup at all for backupMaxAgeSeconds; false turns it off (no backups wanted)
 
 resources:
