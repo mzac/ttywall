@@ -15,7 +15,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import jsonschema
 import yaml
@@ -30,7 +30,14 @@ from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, 
 
 
 class ConfigError(Exception):
-    """Invalid or unreadable configuration (message is safe to print)."""
+    """Invalid or unreadable configuration (message is safe to print).
+
+    ``path`` (when known) is where in the document the first refused value sits, as the segments of the path
+    (``("plugins", 0, "interval")``); the web interface turns it into ``error.field``."""
+
+    def __init__(self, *args: Any, path: tuple[Any, ...] | None = None) -> None:
+        super().__init__(*args)
+        self.path = tuple(path) if path else None
 
 
 _DURATION_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
@@ -682,7 +689,25 @@ def validate_dict(data: Any) -> None:
         # contain the offending instance, so cut them down
         lines = [_scrub(_fmt_error(e)) for e in errors[:20]]
         more = f"\n  ... and {len(errors) - 20} more" if len(errors) > 20 else ""
-        raise ConfigError("invalid configuration:\n  " + "\n  ".join(lines) + more)
+        raise ConfigError("invalid configuration:\n  " + "\n  ".join(lines) + more, path=_first_path(errors))
+
+
+def _first_path(errors: Sequence[jsonschema.ValidationError]) -> tuple[Any, ...] | None:
+    """Where the first error with a path of its own sits; for an unknown key the key itself is added."""
+    for e in errors:
+        path = tuple(e.absolute_path)
+        if e.validator == "additionalProperties" and isinstance(e.instance, Mapping):
+            known = set((e.schema.get("properties") or {}) if isinstance(e.schema, Mapping) else ())
+            extra = sorted(str(k) for k in e.instance if k not in known)
+            if extra:
+                path += (extra[0],)
+        if e.validator == "required":
+            m = re.match(r"'([^']+)' is a required property", e.message)
+            if m:
+                path += (m.group(1),)
+        if path:
+            return path
+    return None
 
 
 def _scrub(msg: str) -> str:
@@ -741,7 +766,8 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         for i, box in enumerate(page.get("boxes", [])):
             x, y, w, h = box["at"]
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
-                raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty")
+                raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty",
+                                  path=("pages", name, "boxes", i, "at"))
 
     from ttywall.core.camentry import parse_camera_page
 
@@ -866,7 +892,15 @@ def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays:
     return dashboards, themes, schedules
 
 
-def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> FlashPolicy:
+def _dur(value: Any, *path: Any) -> float:
+    """``parse_duration`` whose refusal says where in the document the value sits (``error.field``)."""
+    try:
+        return parse_duration(value)
+    except ConfigError as e:
+        raise ConfigError(str(e), path=path) from None
+
+
+def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None, where: tuple[Any, ...] = ()) -> FlashPolicy:
     flash = FlashPolicy()
     if base is not None:
         flash.modes, flash.calm, flash.flash_decay = dict(base.modes), dict(base.calm), base.flash_decay
@@ -874,7 +908,7 @@ def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> F
         sev = Severity.parse(name)
         if isinstance(mode, Mapping):
             flash.modes[sev] = "until_ack"
-            flash.calm[sev] = parse_duration(mode["calm_after"])
+            flash.calm[sev] = _dur(mode["calm_after"], *where, name)
         else:
             flash.modes[sev] = mode
             flash.calm.pop(sev, None)
@@ -884,20 +918,20 @@ def _flash_policy(spec: Mapping[str, Any], base: FlashPolicy | None = None) -> F
 def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
     pol = ProblemsPolicy()
     if "ack_ttl" in p:
-        pol.ack_ttl = parse_duration(p["ack_ttl"])
+        pol.ack_ttl = _dur(p["ack_ttl"], "problems", "ack_ttl")
     if "mute_default" in p:
-        pol.mute_default = parse_duration(p["mute_default"])
+        pol.mute_default = _dur(p["mute_default"], "problems", "mute_default")
     if "mute_max" in p:
-        pol.mute_cap = parse_duration(p["mute_max"])
+        pol.mute_cap = _dur(p["mute_max"], "problems", "mute_max")
     if "mute_breakthrough" in p:
-        pol.mute_break = parse_duration(p["mute_breakthrough"])
+        pol.mute_break = _dur(p["mute_breakthrough"], "problems", "mute_breakthrough")
     if pol.mute_cap is not None and pol.mute_default > pol.mute_cap:
-        raise ConfigError("problems: mute_default is longer than mute_max")
+        raise ConfigError("problems: mute_default is longer than mute_max", path=("problems", "mute_default"))
     if "stale_factor" in p:
         pol.stale_factor = float(p["stale_factor"])
-    pol.flash = _flash_policy(p.get("flash", {}))
+    pol.flash = _flash_policy(p.get("flash", {}), where=("problems", "flash"))
     if "flash_decay" in p:
-        pol.flash.flash_decay = parse_duration(p["flash_decay"])
+        pol.flash.flash_decay = _dur(p["flash_decay"], "problems", "flash_decay")
     if "screen_signal" in p:
         pol.screen_signal = p["screen_signal"]
     if "flash_rate" in p:
@@ -907,7 +941,7 @@ def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
     for sid, o in p.get("sources", {}).items():
         pol.sources[sid] = SourceAlertPolicy(
             never=bool(o.get("never_flash", False)),
-            flash=_flash_policy(o["flash"], pol.flash) if "flash" in o else None)
+            flash=_flash_policy(o["flash"], pol.flash, ("problems", "sources", sid, "flash")) if "flash" in o else None)
     for did, o in p.get("displays", {}).items():
         pol.displays[did] = DisplayAlertPolicy(never_flash=bool(o.get("never_flash", False)),
                                                screen_signal=o.get("screen_signal"))

@@ -157,6 +157,12 @@ async def page_secret_delete(request: web.Request) -> web.Response:
     return web.json_response({"stored": False})
 
 
+def _box_field(msg: str) -> str | None:
+    """The box a layout message names ("box 3 (clock): ...", "page 'p', box 3 (qr): ..."), as ``boxes.<n from 0>``."""
+    m = re.search(r"\bbox (\d+)\b", msg)
+    return f"boxes.{int(m.group(1)) - 1}" if m else ("boxes" if msg.startswith("boxes") else None)
+
+
 def _put(kind: str):
     label = KINDS[kind]
 
@@ -173,12 +179,12 @@ def _put(kind: str):
         if kind == "pages" and isinstance(doc, dict):
             bad = PL.problems(doc, limit=True)
             if bad:
-                raise ApiError(422, "invalid", "; ".join(bad)[:400])
+                raise ApiError(422, "invalid", "; ".join(bad)[:400], field=_box_field(bad[0]))
             from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file
 
             bad = web_ref_errors({oid: doc}, _known_pages(ctx), _owned(ctx))
             if bad:
-                raise ApiError(422, "invalid", "; ".join(bad)[:400])
+                raise ApiError(422, "invalid", "; ".join(bad)[:400], field=_box_field(bad[0]))
         if kind == "themes" and isinstance(doc, dict):
             try:  # stored the same way however it was typed (#AABBCC, aabbcc)
                 doc = {**doc, "palette": list(T.normalise_palette(doc.get("palette")))}
@@ -187,7 +193,7 @@ def _put(kind: str):
         try:
             ctx.settings.put_object(kind, oid, doc, actor=request[PRINCIPAL].actor)
         except (ConfigError, LockedError, KeyError) as e:
-            raise _fail(e) from None
+            raise _fail(e, prefix=(kind, oid)) from None
         if kind == "pages":
             ctx.settings.prune_page_secrets(oid, doc, actor=request[PRINCIPAL].actor)  # a removed box takes its password
         _audit(ctx, request, f"{label}_{'edit' if cur else 'add'}", oid)

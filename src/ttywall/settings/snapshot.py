@@ -97,14 +97,16 @@ def _refuse_clear_secrets(store: Any, plugins: Any) -> None:
             if name in doc:
                 raise ConfigError(
                     f"plugins/{doc.get('id')}: {name!r} is a secret and is never stored in clear: use "
-                    f"'ttywall config secret set plugins/{doc.get('id')} {name}' or {name}_file / {name}_env")
+                    f"'ttywall config secret set plugins/{doc.get('id')} {name}' or {name}_file / {name}_env",
+                    path=("plugins", str(doc.get("id")), name))
         if cls is None:
             continue
         try:
             validate_options(cls, doc)
         except jsonschema.ValidationError as e:
             # the message may quote values (a secret typed into the wrong field): location and rule only
-            raise ConfigError(f"plugins/{doc.get('id')}: invalid option {describe_invalid(e)}") from None
+            raise ConfigError(f"plugins/{doc.get('id')}: invalid option {describe_invalid(e)}",
+                              path=("plugins", str(doc.get("id"))) + tuple(e.absolute_path)) from None
 
 
 __all__ = ["ConfigError", "build_snapshot", "snapshot_data"]

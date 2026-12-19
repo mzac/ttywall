@@ -94,3 +94,39 @@ async def test_other_write_endpoints_name_the_field(wenv):
             ("post", "users", {"name": "bob", "password": "x"}, "password")):
         st, d = await put(e, path, body, method)
         assert st == 422 and d["error"]["field"] == field, (path, body, d)
+
+
+async def test_source_alert_rule_and_page_errors_name_the_field(wenv):
+    """#373: a bad source option, alerts setting, rule and page box name the refused input."""
+    e = wenv
+    st, d = await put(e, "plugins", {"id": "clk", "type": "clock", "config": {"interval": "soon"}}, "post")
+    assert st == 422 and d["error"]["field"] == "interval", d
+    st, d = await put(e, "settings/problems", {"settings": {"ack_ttl": "soon"}}, "put")
+    assert st == 422 and d["error"].get("field") == "ack_ttl", d
+    st, d = await put(e, "settings/problems", {"settings": {"flash": {"crit": "zzz"}}}, "put")
+    assert st == 422 and d["error"]["field"].startswith("flash.crit"), d
+    st, d = await put(e, "settings/rules", {"settings": [{"match": {"source": "a"}, "cap": "zzz"}]}, "put")
+    assert st == 422 and d["error"]["field"] == "0.cap", d
+    st, d = await put(e, "pages/pg", {"boxes": [{"widget": "clock", "at": [0, 0, 20, 2]}], "grid": {"cols": 12, "rows": 6}}, "put")
+    assert st == 422 and d["error"]["field"] == "boxes.0", d
+    st, d = await put(e, "pages/pg", {"boxes": [{"widget": "clock", "at": [0, 0, 4, 2], "options": {"collapse": "zzz"}}]}, "put")
+    assert st == 422 and d["error"]["field"] == "boxes.0.options.collapse", d
+
+
+async def test_error_field_names_the_written_object_only(wenv):
+    """#373: the field is the path inside the source being written (by id, not its position in the list), a bad
+    "then solid after" duration names its severity, and a path about another object gives no field."""
+    from ttywall.web.api_write import _path_field
+    from ttywall.config import ConfigError
+
+    e = wenv
+    for pid in ("one", "two"):
+        st, d = await put(e, "plugins", {"id": pid, "type": "clock", "config": {}}, "post")
+        assert st == 201, d
+    st, d = await put(e, "plugins/two", {"config": {"interval": "soon"}}, "put")
+    assert st == 422 and d["error"]["field"] == "interval", d
+    st, d = await put(e, "settings/problems", {"settings": {"flash": {"crit": {"calm_after": "soon"}}}}, "put")
+    assert st == 422 and d["error"]["field"].startswith("flash.crit"), d
+    assert _path_field(ConfigError("x", path=("plugins", "one", "interval")), ("plugins", "two")) is None
+    assert _path_field(ConfigError("x", path=("pages", "p", "boxes", 1, "at")), ("pages", "p")) == "boxes.1.at"
+    assert _path_field(ConfigError("x", path=("problems",)), ("problems",)) is None

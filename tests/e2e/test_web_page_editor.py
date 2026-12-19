@@ -370,3 +370,28 @@ def test_push_buttons_undo_and_arrange_choices_phone(base):
             ctx.close()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_refused_box_option_marks_its_input(base, size):
+    """#373: the server names the refused option (boxes.0.options.collapse): the editor opens Advanced, selects the
+    box and marks and focuses its options input."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM)
+        try:
+            ctx, pg = open_editor(br, base, size, "badopt")
+            pg.evaluate("document.querySelector('#pe-adv').open = true")
+            opts = "#page-boxes tbody tr >> nth=0 >> input[aria-label='box options as JSON']"
+            pg.fill(opts, '{"collapse": "zzz"}')
+            pg.evaluate("document.querySelector('#pe-adv').open = false")  # folded again: the refusal opens it
+            pg.click("#page-form button[type=submit]")
+            pg.wait_for_function("() => document.querySelector('#form-error').textContent.includes('collapse')")
+            assert pg.evaluate("document.querySelector('#pe-adv').open")
+            el = pg.locator(opts)
+            assert el.get_attribute("aria-invalid") == "true"
+            assert pg.evaluate("document.activeElement.getAttribute('aria-label')") == "box options as JSON"
+            shot(pg, f"373-page-option-{size['width']}")
+            assert [e for e in pg.errors if "422" not in e] == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

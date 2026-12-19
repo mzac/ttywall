@@ -102,3 +102,32 @@ def test_refused_user_password_marks_the_dialog_input(server):  # noqa: F811
             assert pg.get_attribute("#nu-password", "aria-invalid") is None
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_refused_source_option_marks_the_input(server, size):  # noqa: F811
+    """#373: error.field ``interval`` marks and focuses the source form's own input (``f-interval``)."""
+    from tests.e2e.test_web_m10 import add_source
+
+    base, tag = server["base"], f"{size['width']}"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+
+            def _bad(route):  # the form's own checks stop a bad number in the browser; the server must refuse it too
+                if route.request.method != "POST":
+                    return route.fallback()
+                doc = json.loads(route.request.post_data)
+                route.fallback(post_data=json.dumps({**doc, "config": {**doc.get("config", {}), "interval": "soon"}}))
+            pg.route("**/api/v1/plugins", _bad)
+            pg.goto(base + "sources")
+            add_source(pg, "clock")
+            pg.fill("#src-id", f"clk{tag}")
+            pg.click("#source-form button[type=submit]")
+            pg.wait_for_selector("#f-interval[aria-invalid=true]")
+            assert pg.evaluate("document.activeElement.id") == "f-interval"
+            shot(pg, f"source-option-error-{tag}")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        finally:
+            br.close()
