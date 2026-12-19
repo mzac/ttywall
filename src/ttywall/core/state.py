@@ -16,6 +16,7 @@ import asyncio
 import enum
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, field, replace
@@ -1000,10 +1001,12 @@ class Store:
                     ok = {}
                     for pg, e in list(r.items())[-self.RADAR_VIEWS_MAX:]:
                         try:
-                            ok[str(pg)] = [None if e[0] is None else float(e[0]), float(e[1]), float(e[2]),
-                                           None if e[3] is None else bool(e[3])]
+                            ent = [None if e[0] is None else float(e[0]), float(e[1]), float(e[2]),
+                                   None if e[3] is None else bool(e[3])]
                         except (TypeError, ValueError, IndexError, KeyError):
                             continue
+                        if all(x is None or math.isfinite(x) for x in ent[:3]) and (ent[0] is None or ent[0] > 0):
+                            ok[str(pg)] = ent
                     if ok:
                         self._display[str(did)]["radar"] = ok
             self.messages.load(data.get("messages"))

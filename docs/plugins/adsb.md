@@ -393,7 +393,7 @@ shown moved to the new centre, so the map does not blink off on each step, and t
 `following TTW5082`. Esc steps back one level per press: the follow (back to the view before it; the selection stays), then the selection, then radar control. Enter again
 stops the follow too, a pan key leaves it (the selection stays), moving the selection ends it. Following and the
 selection also end after 2 minutes without a key, and when the aircraft is no longer in the data: the key bar shows
-`lost <callsign>` for a few seconds and the view returns to the receiver.
+`lost <callsign>` for a few seconds and the view returns to the one before the follow (the remembered view, #339).
 
 Cost of the sweep, server side at 1920x1080 with 60 synthetic aircraft, 15 ticks a second, rgb565 with dither
 (render, diff and encode on one core; measured on the development machine, `time.process_time`):

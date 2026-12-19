@@ -721,7 +721,7 @@ class Keyboard:
             ready, cs = pump.with_scene(lambda sc: sc.track_state(g.sel))
             if cs is not None:
                 g.sel_cs = cs or g.sel_cs
-            elif ready:  # the aircraft is gone: a short note, then the receiver view (a plain selection just ends)
+            elif ready:  # the aircraft is gone: a short note, then the view before the follow (a plain selection just ends)
                 self._say(ks, f"lost {g.sel_cs or g.sel}", now)
                 ks.message_until = now + LOST_NOTE_S
                 if g.follow and g.pre is not None:

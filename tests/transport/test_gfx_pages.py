@@ -581,3 +581,17 @@ def test_no_bar_strip_when_the_keyboard_is_off_or_hints_are_off(clock):
     assert _scene(_kb_rig(clock, hints="off")).bar_h == 0
     assert _scene(_kb_rig(clock, mode="off")).bar_h == 0
     assert _scene(_kb_rig(clock, hints="auto")).bar_h > 0
+
+
+def test_remembered_views_are_capped_and_bad_entries_dropped_on_load(clock):
+    st = Store(clock=clock)
+    for i in range(Store.RADAR_VIEWS_MAX + 5):
+        st.set_radar_view("d1", f"p{i}", (50.0, 0.0, 0.0, None))
+    assert st.radar_view("d1", "p0") is None and st.radar_view("d1", f"p{Store.RADAR_VIEWS_MAX + 4}") is not None
+    doc = {"displays": {"d1": {"radar": {"ok": [25.0, 1.0, -2.0, True], "nan": [float("nan"), 0, 0, None],
+                                         "neg": [-5.0, 0, 0, None], "short": [1.0], "str": ["x", 0, 0, None],
+                                         "none": [None, 3.0, 0.0, None]}}}}
+    st2 = Store(clock=clock, runtime=type("R", (), {"runtime_write": lambda s, d: None, "runtime_read": lambda s: doc})())
+    assert st2.radar_view("d1", "ok") == (25.0, 1.0, -2.0, True)
+    assert st2.radar_view("d1", "none") == (None, 3.0, 0.0, None)
+    assert all(st2.radar_view("d1", p) is None for p in ("nan", "neg", "short", "str"))

@@ -993,7 +993,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   dead-reckoned with the sweep on, the latest report with it off, only after a drift of `FOLLOW_SLACK` = 2 % of the range);
   Esc restores `pre` and ends the follow (the selection stays; the next Esc clears it, the one after leaves control); Enter again, or moving the selection, stops the follow the same way; a pan key stops it and
   keeps the view and the selection; `0` stops it and recentres. `Keyboard.gfx_view` asks the scene (`track_state`) and, when the
-  flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and resets the view (a follow) or only the selection; `_gfx_feed`
+  flight is gone, says `lost <callsign>` (`LOST_NOTE_S`) and returns to the view before the follow (`pre`) or ends only the selection; `_gfx_feed`
   checks again right after new facts. `set_view(range, de, dn, sweep, sel, follow)`: while following, the scene keeps its own
   centre. Scene look: ring (`AMBER + 3`), three-line label (`_sel_line`), trail `TRAIL_SEL`, the list row in reverse, the list
   scrolled by `_list_off`. A `tiles` map whose new centre is still being fetched shows the last picture of the same range
