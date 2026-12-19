@@ -118,9 +118,48 @@ def staged(data_dir: str | None) -> TlsMaterial | None:
     if not (cert.exists() and key.exists()):
         return None
     try:
-        return TlsMaterial(str(cert), str(key), fingerprint_of_pem(str(cert)), self_signed=False)
+        return TlsMaterial(str(cert), str(key), fingerprint_of_pem(str(cert)), self_signed=_self_issued(cert))
     except (OSError, ValueError):
         return None
+
+
+def _self_issued(path: Path) -> bool:
+    try:
+        from cryptography import x509
+
+        c = x509.load_pem_x509_certificate(path.read_bytes())
+        return c.issuer == c.subject
+    except Exception:  # noqa: BLE001 - only a label on About
+        return False
+
+
+def in_data_dir(material: TlsMaterial, data_dir: str | None) -> bool:
+    """True when the served certificate is ttywall's own file in ``<data dir>/tls`` (not TTYWALL_TLS_CERT_FILE):
+    only then can a staged certificate be promoted in place and survive a restart."""
+    if not data_dir:
+        return False
+    try:
+        return Path(material.cert_file).resolve() == (Path(data_dir) / "tls" / CERT_NAME).resolve()
+    except OSError:
+        return False
+
+
+def resume_staged(data_dir: str | None, current: TlsMaterial | None) -> TlsMaterial | None:
+    """At start: the staged certificate whose pin must be announced again, or None. A staged certificate that is
+    already the one served (the operator pointed TTYWALL_TLS_CERT_FILE at it, or installed it there) is done: its
+    files are removed unless they are the served files themselves."""
+    nxt = staged(data_dir)
+    if nxt is None or current is None:
+        return None
+    if nxt.pin != current.pin:
+        return nxt
+    try:
+        same = Path(nxt.cert_file).resolve() == Path(current.cert_file).resolve()
+    except OSError:
+        same = True
+    if not same:
+        discard(data_dir)
+    return None
 
 
 def stage(data_dir: str, cert_pem: str | None = None, key_pem: str | None = None) -> TlsMaterial:
@@ -146,7 +185,8 @@ def stage(data_dir: str, cert_pem: str | None = None, key_pem: str | None = None
         _create(cert, key)
         self_signed = True
     m = staged(data_dir)
-    assert m is not None
+    if m is None:
+        raise ValueError("the staged certificate could not be read back")
     return TlsMaterial(m.cert_file, m.key_file, m.fingerprint, self_signed)
 
 

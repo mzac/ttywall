@@ -299,6 +299,13 @@ def viewer_keys(db) -> dict[str, str]    # fingerprint -> name, from the viewer_
 - TLS: `ensure_certificate(data_dir, cert_file, key_file)` makes an ECDSA P-256 certificate (10 years) in `<data>/tls/` once;
   `TlsMaterial.pin` is `sha256:<hex of DER>`. The listener is `server.https.listen` (default 8443, `""` disables). Displays over plain HTTP are
   refused unless `general.allow_plaintext_displays` or a trusted proxy says `X-Forwarded-Proto: https`.
+- Planned certificate change (3.7, #74): `tls.stage(data_dir, cert_pem=None, key_pem=None)` writes `<data>/tls/next.{crt,key}`
+  (generated, or the given pair after a load check), `staged()`, `discard()`, `promote()` (current files to `previous.*`, staged to
+  `server.*`), `in_data_dir(material, data_dir)`, `resume_staged()` at start. `DisplayHub.announce_pin(pin)` sends `C {"pin"}` to every
+  session and at each attach until cleared (`announced_to` = display ids told). API `GET /tls`, `POST|DELETE /tls/next`,
+  `POST /tls/activate` (admin, audited; reloads `WebContext.tls_context` in place; 409 `managed_by_env` for a
+  `TTYWALL_TLS_CERT_FILE` certificate). `system_doc()["tls_next"]` = `{fingerprint_sha256, pin, announced_to, connected}` or None.
+  A staged (not yet active) certificate is not part of backups.
 - `clientpack.build_installer(client_dir, version)` fills `client/install/install.sh.in` (`@@FILE name@@`, `@@VERSION@@`); the client files
   are found in `$TTYWALL_CLIENT_DIR`, else the repository `client/`, else `/app/client`.
 
