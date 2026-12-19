@@ -55,3 +55,14 @@ async def test_display_document_says_whether_the_client_can_send_keys(wenv):
     doc = next(x for x in (await r.json())["displays"] if x["id"] == row.id)
     kb = doc["keyboard"]
     assert kb["mode"] == "navigate" and kb["capable"] is False and kb["last_key"] is None and kb["active"] is False
+
+
+async def test_assignment_errors_name_the_field(wenv):
+    """#321: a refused value comes back with the setting's name, so the dialog marks the right section."""
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-f", actor="t")
+    await e.ctx.reapply("t")
+    for body, field in (({"fps": 99}, "fps"), ({"bell": "loud"}, "bell"), ({"keyboard": {"idle": 5}}, "keyboard.idle"),
+                        ({"keyboard": {"surprise": 1}}, "keyboard")):
+        st, d = await put(e, f"displays/{row.id}/assignment", body)
+        assert st == 422 and d["error"]["field"] == field, (body, d)

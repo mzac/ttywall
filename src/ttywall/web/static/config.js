@@ -21,7 +21,7 @@
     if (method !== 'GET') h['X-CSRF-Token'] = csrf;
     return fetch('api/v1/' + path, o).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
-        if (!r.ok) { var e = new Error((d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.code = d.error && d.error.code; throw e; }
+        if (!r.ok) { var e = new Error((d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.code = d.error && d.error.code; e.field = d.error && d.error.field; throw e; }
         return d;
       });
     });
@@ -2349,9 +2349,13 @@
     });
     ['input', 'change'].forEach(function (t) { $('assign-form').addEventListener(t, secMarks); });
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
-    // which section a failed save belongs to (the server names the field in its message)
-    function secOfError(msg) {
-      msg = String(msg || '').toLowerCase();
+    // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
+    // message are only the fallback for an answer without one
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', mode: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    function secOfError(e) {
+      var f = e && e.field;
+      if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
+      var msg = String((e && e.message) || e || '').toLowerCase();
       if (/keyboard|\bkeys?\b|hint|idle|hold|wake|lock_vt|console switching/.test(msg)) return 'keyboard';
       if (/messages|bell/.test(msg)) return 'alerts';
       if (/\bfps\b|bandwidth|font|\bmode\b|graphics/.test(msg)) return 'screen';
@@ -2393,7 +2397,7 @@
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
-        keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e.message), e); });
+        keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

@@ -53,8 +53,10 @@ PUBLIC = "public"
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str, *, headers: dict[str, str] | None = None) -> None:
+    def __init__(self, status: int, code: str, message: str, *, headers: dict[str, str] | None = None,
+                 field: str | None = None) -> None:
         super().__init__(message)
+        self.field = field  # the refused setting's name (a dotted path such as keyboard.idle), when one is known
         self.status, self.code, self.message, self.headers = status, code, message, headers or {}
         self.refs: list[Any] | None = None  # in_use: where a source is used
 
@@ -62,6 +64,8 @@ class ApiError(Exception):
         err: dict[str, Any] = {"code": self.code, "message": self.message}
         if self.refs is not None:
             err["references"] = self.refs
+        if self.field:
+            err["field"] = self.field
         return web.json_response({"error": err}, status=self.status, headers=self.headers)
 
 

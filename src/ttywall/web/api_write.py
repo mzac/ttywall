@@ -64,7 +64,13 @@ def _in_use(e: Any) -> ApiError:
     return err
 
 
-def _fail(e: Exception) -> ApiError:
+def _assign_field(e: Exception, did: str) -> str | None:
+    """The setting a ConfigError names (``displays.<id>.keyboard.idle: ...`` gives ``keyboard.idle``)."""
+    m = re.match(r"displays\.%s\.([\w.]+)" % re.escape(did), str(e))
+    return m.group(1) if m else None
+
+
+def _fail(e: Exception, field: str | None = None) -> ApiError:
     if isinstance(e, SourceInUse):
         return _in_use(e)
     if isinstance(e, LockedError):
@@ -72,7 +78,7 @@ def _fail(e: Exception) -> ApiError:
     if isinstance(e, KeyError):
         return ApiError(404, "not_found", "no such object")
     if isinstance(e, ConfigError):
-        return ApiError(422, "invalid", str(e)[:600])
+        return ApiError(422, "invalid", str(e)[:600], field=field)
     raise e
 
 
@@ -806,7 +812,7 @@ async def display_assign(request: web.Request) -> web.Response:
     if "pages" in body:
         pages = body["pages"]
         if not isinstance(pages, list) or not all(isinstance(x, str) for x in pages):
-            raise ApiError(422, "invalid", "pages must be a list of page names")
+            raise ApiError(422, "invalid", "pages must be a list of page names", field="pages")
         if pages:
             doc["pages"] = pages
         else:
@@ -823,21 +829,21 @@ async def display_assign(request: web.Request) -> web.Response:
             elif isinstance(body[key], str):
                 doc[key] = body[key]
             else:
-                raise ApiError(422, "invalid", f"{key} is a name")
+                raise ApiError(422, "invalid", f"{key} is a name", field=key)
     if "mode" in body:
         if body["mode"] in (None, "", "text"):
             doc.pop("mode", None)
         elif body["mode"] == "graphics":
             doc["mode"] = "graphics"
         else:
-            raise ApiError(422, "invalid", "mode is text or graphics")
+            raise ApiError(422, "invalid", "mode is text or graphics", field="mode")
     if "messages" in body:
         if body["messages"] in (None, "", "banner"):
             doc.pop("messages", None)
         elif body["messages"] in ("widget-only", "off"):
             doc["messages"] = body["messages"]
         else:
-            raise ApiError(422, "invalid", "messages is banner, widget-only or off")
+            raise ApiError(422, "invalid", "messages is banner, widget-only or off", field="messages")
     clear_lock = False
     if "lock_vt" in body:
         if body["lock_vt"] in (None, False, "", "false"):
@@ -845,7 +851,7 @@ async def display_assign(request: web.Request) -> web.Response:
         elif body["lock_vt"] in (True, "true"):
             doc["lock_vt"] = True
         else:
-            raise ApiError(422, "invalid", "lock_vt is true or false")
+            raise ApiError(422, "invalid", "lock_vt is true or false", field="lock_vt")
         clear_lock = True  # the setting just saved is what counts, not an older MQTT switch (cleared once saved)
     if "bell" in body:
         if body["bell"] in (None, "", "off"):
@@ -853,14 +859,14 @@ async def display_assign(request: web.Request) -> web.Response:
         elif body["bell"] in ("once", "repeat"):
             doc["bell"] = body["bell"]
         else:
-            raise ApiError(422, "invalid", "bell is off, once or repeat")
+            raise ApiError(422, "invalid", "bell is off, once or repeat", field="bell")
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]
             if v in (None, ""):
                 doc.pop(key, None)
             elif isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
-                raise ApiError(422, "invalid", f"{key} is a number from {lo} to {hi}")
+                raise ApiError(422, "invalid", f"{key} is a number from {lo} to {hi}", field=key)
             else:
                 doc[key] = int(v) if key == "fps" else v
     if "keyboard" in body:
@@ -870,14 +876,14 @@ async def display_assign(request: web.Request) -> web.Response:
         elif not isinstance(kb, dict) or set(kb) - {"mode", "hints", "idle", "hold", "wake", "wake_for", "dashboards",
                                                            "keys"}:
             raise ApiError(422, "invalid", "keyboard is an object with mode, hints, idle, hold, wake, wake_for, "
-                                           "dashboards, keys")
+                                           "dashboards, keys", field="keyboard")
         else:
             doc["keyboard"] = {k: v for k, v in kb.items() if v not in (None, "")}
             if not doc["keyboard"]:
                 doc.pop("keyboard")
     if "schedules" in body:
         if not isinstance(body["schedules"], bool):
-            raise ApiError(422, "invalid", "schedules is true or false")
+            raise ApiError(422, "invalid", "schedules is true or false", field="schedules")
         if body["schedules"]:
             doc.pop("schedules", None)
         else:
@@ -885,7 +891,7 @@ async def display_assign(request: web.Request) -> web.Response:
     try:
         ctx.settings.put_object("display_configs", did, doc, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
-        raise _fail(e) from None
+        raise _fail(e, _assign_field(e, did)) from None
     if clear_lock:
         ctx.store.clear_display_state(did, "lock_vt")
     _audit(ctx, request, "display_assign", did)
