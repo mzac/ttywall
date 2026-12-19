@@ -66,6 +66,8 @@ async def test_online_is_all_ok_and_only_reads(nut):
 async def test_strip_text_on_battery(nut):
     nut.ups["ups-rack"].update({"ups.status": "OB DISCHRG", "battery.charge": "71"})
     assert (await poll(nut)).facts["strip"] == "on battery 71% 30m"
+    nut.ups["ups-rack"].update({"battery.runtime": "5399"})  # 89 minutes: rounded down, never more than is left
+    assert (await poll(nut)).facts["strip"] == "on battery 71% 1h"
 
 
 async def test_on_battery_is_critical_and_clears(nut):

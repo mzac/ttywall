@@ -108,6 +108,8 @@ class ExamplePlugin(Plugin):
             version = str(body.get("version", ""))
         except (KeyError, TypeError) as e:  # a malformed answer is a failure, not an empty healthy wall
             raise ValueError(f"unexpected answer from exampled ({type(e).__name__})") from None
+        # Optional: a short text for the core `strip` widget (one cell per source, docs/plugins.md), such as "8/8";
+        # without it the cell shows the state and the open problem counts. Add it as facts["strip"].
         return Snapshot(items=items, facts={"version": version, "services": len(items)})
 
     async def test(self, ctx: Context) -> str:

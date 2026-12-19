@@ -447,7 +447,8 @@ failed source is dim. When the cells
 do not fit in two lines the rest becomes `+N`. A page holds on a crit when a strip shows a source that has one.
 
 The `strip` fact stays a convention (no plugin API change; decided in #209). Built in: `kubernetes` (ready nodes), `ping`, `nut`, `speedtest`; other
-sources show the problem counts. A plugin author sets `facts["strip"]` in the snapshot.
+sources show the problem counts. A plugin author sets `facts["strip"]` in the snapshot: a short
+string, at most 40 characters are shown (comment in `examples/plugin-template/example.py`).
 
 **`qr`** (core, no source, issue #132) draws a QR code: join a Wi-Fi network, open the browser view, save a contact.
 Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page editor):

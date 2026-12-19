@@ -256,9 +256,7 @@ def _strip(listing: list[dict[str, Any]]) -> str:
         return pre.strip()
     u = min(cs, key=lambda x: x.get("charge"))
     rt = u.get("runtime")
-    run = ""
-    if isinstance(rt, (int, float)) and rt > 0:
-        run = f" {rt / 3600:.0f}h" if rt >= 3600 else f" {rt / 60:.0f}m"
+    run = f" {fmt_age(rt)}" if isinstance(rt, (int, float)) and rt > 0 else ""  # rounded down, never more than left
     return f"{pre}{u["charge"]:g}%{run}"
 
 
