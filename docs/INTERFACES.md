@@ -902,7 +902,7 @@ Design: architecture.md sections 9 (M11) and 17.
   additive, the plugin API stays 1); `pagelayout._SIZES` is the fallback. `GET /widgets` lists `min`, `default` (preferred), `max` and `grow`.
   Tests: `tests/core/test_pagelayout.py`, `tests/web/test_m11.py`, `tests/e2e/test_web_page_editor.py` (drag, arrows, add, auto-arrange at 1280x800;
   arrows and buttons at 390x844).
-- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26); the page select lists the union of all dashboards' pages.
+- **MQTT** per display: `select` dashboard (only when dashboards exist), `select` theme, `switch` schedules, `select` mode (text|graphics, D26), `select` bell (off|once|repeat, #135, `Controller.set_bell`, `core.dashboards.effective_bell`); the page select lists the union of all dashboards' pages.
 - Web: tabs Dashboards and Pages (with the page editor) of the Displays page, pages Themes, Schedules; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.

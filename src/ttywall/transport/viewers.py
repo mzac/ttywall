@@ -23,6 +23,7 @@ from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
 from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.plugins._adsb import home_of
+from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 from ttywall.render import themes
 from ttywall.render.term import profile_for_term
@@ -37,6 +38,10 @@ MIN_PASS_INTERVAL = 0.1  # at most 10 render passes per second
 FULL_REPAINT_EVERY = 300.0  # seconds
 MAX_LAYER_BOXES = 16  # pixel boxes per page (docs/wire.md 5.5)
 IDENTIFY_SECONDS = 5.0
+BELL_COUNT = 3  # BELs per ring (#135)
+BELL_REPEAT_EVERY = 60.0  # bell "repeat": seconds between rings while a critical problem is unacknowledged
+BELL_REPEAT_MAX = 10  # ... and at most this many rings per episode
+BELL_MIN_GAP = 10.0  # seconds between two rings of one display: a flapping problem waits instead of ringing each return
 FONT_WAIT = 2.0  # seconds a viewer is not painted while its client loads a new console font (17.4)
 
 
@@ -103,6 +108,10 @@ class Viewer:
     cam_override: Any = None  # CamOverride: a camera command is showing one camera on every page (docs/plugins/camera.md)
     msg_banner: tuple = ()  # the message banner shown now (core.messages.banner_for), () when none (#130)
     msg_dismissed: set = field(default_factory=set)  # ids of messages put away on this display (memory only)
+    bell_seen: set | None = None  # crit problem keys this display has rung for (None: not initialised, #135)
+    bell_next: float = 0.0  # repeat: the next ring while a critical problem stays unacknowledged
+    bell_rung: int = 0  # repeat: rings of the current episode
+    bell_last: float = -1e9  # when this display last rang
     cam_count: int = 0  # cameras of the camera page on screen (the keyboard's Up/Down range)
     cam_tiles: int = 0  # ... of which the grid shows
     gfx_retry_at: float = 0.0  # a pump that died is not restarted before this time (the page shows its text)
@@ -694,8 +703,10 @@ class ViewerRegistry:
         phase = (int(now) if self.store.policy.flash_rate >= 1 else int(now) // 2) % 2
         self._rotate_due(now)
         self.store.messages.prune()
+        crit = self._bell_crit()
         cache: dict[tuple, Grid] = {}
         for v in list(self._viewers.values()):
+            self._bell_tick(v, now, crit)
             ov = v.cam_override
             if ov is not None and ov.until and now >= ov.until:
                 v.cam_override, v.last_grid = None, None  # the camera command ran out: the page shows again
@@ -788,6 +799,52 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    # ---- bell on critical (#135, docs/wire.md 2.5) -----------------------------------------------------------
+
+    def _bell_crit(self) -> set[str] | None:
+        """Keys of the open, unacknowledged critical problems; None while the wall is muted (it never rings then)."""
+        if self.store.is_muted:
+            return None
+        return {p.key for p in self.store.problems() if p.severity is Severity.CRIT and not p.acked}
+
+    def _bell_tick(self, v: Viewer, now: float, crit: set[str] | None) -> None:
+        """``once``: one ring when a problem turns critical. ``repeat``: and again every BELL_REPEAT_EVERY s while a
+        critical problem stays unacknowledged, at most BELL_REPEAT_MAX times. The server decides, the client only
+        rings; an ack, a resolve or a mute ends it by itself. A display that attaches does not ring for what is
+        already open."""
+        mode = dash.effective_bell(self.config, self.store.display_state(v.display_id), v.display_id)
+        if mode == "off" or not v.send_control or "bell" not in v.caps:
+            v.bell_seen = None
+            return
+        if crit is None:  # muted: nothing rings, and what turns critical now stays quiet after the mute ends
+            seen = set(v.bell_seen or ())
+            v.bell_seen = seen | {p.key for p in self.store.problems() if p.severity is Severity.CRIT}
+            v.bell_rung = 0
+            return
+        if v.bell_seen is None:
+            v.bell_seen = set(crit)
+            return
+        new = crit - v.bell_seen
+        if new and now - v.bell_last < BELL_MIN_GAP:
+            v.bell_seen = (v.bell_seen & crit)  # too soon after the last ring: these stay new and ring when the gap is over
+            return
+        v.bell_seen = set(crit)  # resolved ones drop out, so a return rings again
+        if not crit:
+            v.bell_rung = 0
+            return
+        ring = False
+        if new:
+            ring = True
+            v.bell_rung = 1
+            v.bell_next = now + BELL_REPEAT_EVERY
+        elif mode == "repeat" and now >= v.bell_next and v.bell_rung < BELL_REPEAT_MAX:
+            ring = True
+            v.bell_rung += 1
+            v.bell_next = now + BELL_REPEAT_EVERY
+        if ring:
+            v.bell_last = now
+            self._safe_control(v, {"bell": {"count": BELL_COUNT}})
 
     # ---- message board (#130, docs/messages.md) ---------------------------------------------------------------
 

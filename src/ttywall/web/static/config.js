@@ -2148,6 +2148,7 @@
         var gx = info.graphics || {};
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
         $('assign-messages').value = info.messages || 'banner';
+        $('assign-bell').value = info.bell || 'off';
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
         $('assign-gfx-info').textContent = visible(
@@ -2214,7 +2215,7 @@
       var rot = $('assign-rotate').value.trim();
       api('PUT', 'displays/' + encodeURIComponent(assignFor) + '/assignment', { pages: pages, rotate: rot === '' ? 0 : Number(rot),
         dashboard: $('assign-dashboard').value, theme: $('assign-theme').value, font: $('assign-font').value,
-        schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value,
+        schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(reload, err);

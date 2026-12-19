@@ -380,3 +380,14 @@ pixel-exact from the PSF bitmaps, including the glyphs the client patches into t
 its own `▼ ▶`) and the font's own stand-ins (Terminus draws `▲` as `↑`). Any other font (`Uni2-VGA16`, `Uni2-Fixed16`, ...)
 is not on the server: its preview keeps the exact cell size, grid and palette, but the letters come from the bundled
 DejaVu Sans Mono (an approximation, labelled as such in the page).
+
+## Bell on critical
+
+An audible alert for a critical problem (issue #135). Off by default. Set Displays > Settings > "Bell on critical"
+(`displays.<id>.bell`, or the MQTT select "Bell on critical", which overrides the setting): `once` rings when a problem turns
+critical, `repeat` rings again every minute (at most 10 times) until the problem is acknowledged. The server sends
+`C {"bell": {"count": 3}}` (docs/wire.md 2.5) and the client writes BEL three times to its console, so the sound is what the
+device's console beep gives: the Linux console beep (PC speaker, or the sound the machine's driver maps to it) works on
+most mini PCs; a Raspberry Pi without a speaker is silent. The bell never rings while the wall is muted, and never for
+problems that were already open when the display connected. The client must be new enough to list `bell` in its hello (the
+Displays page shows "update available" when it is not).

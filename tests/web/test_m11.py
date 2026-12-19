@@ -525,6 +525,12 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     assert (c.mode, c.fps, c.bandwidth) == ("graphics", 10, 300.0)
     for bad in ({"mode": "3d"}, {"fps": 2}, {"fps": 40}, {"bandwidth": 5}, {"fps": True}, {"bandwidth": "x"}):
         assert (await call(e, "put", f"displays/{row.id}/assignment", bad))[0] in (400, 422), bad
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell": "repeat"})   # #135
+    assert st == 200 and d["bell"] == "repeat" and e.ctx.config_getter().displays[row.id].bell == "repeat"
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["bell"] == "repeat"
+    assert (await call(e, "put", f"displays/{row.id}/assignment", {"bell": "loud"}))[0] in (400, 422)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell": "off"})
+    assert st == 200 and "bell" not in d
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "text"})
     assert st == 200 and e.store.display_state(row.id)["mode"] == "text"
     st, d = await call(e, "get", f"displays/{row.id}")

@@ -145,7 +145,7 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `client` | 1, 2 | Client name and version. |
 | `cols`, `rows` | 1, 2 | tty size. |
 | `term` | 1, 2 | `linux` or an xterm name; selects the terminal profile. |
-| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5). A `--view` client in a terminal window sends none. |
+| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5), `bell` (v2: ring the console bell, 2.5). The server sends `C {"bell"}` only to a client that lists `bell`. A `--view` client in a terminal window sends none. |
 | `gfx` | 2 | Present with the `gfx` capability: the framebuffer, see section 5.1. A server that finds it unusable drops the capability and shows text. |
 | `gfx_error` | 2 | Without the capability: why this client has none (no `/dev/fb0`, unsupported depth, `graphics = off`); a short printable text for the Displays page. |
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
@@ -170,6 +170,16 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"rekey": {"api_key": "ttw_..."}}` | 2 | Stores the new key in place of the old one (atomic replace), then sends `S` with `key_id` set to the new key's id. |
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. The server sends it for a staged certificate (`POST /api/v1/tls/next`) to every connected display and again to each display that connects while it is staged. After the switch, the first successful connection that presented an extra pin makes it the pin and drops the rest. |
 | `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
+| `{"bell": {"count": 3}}` | 2 | Rings the console bell: writes BEL (`0x07`) to the tty `count` times (an integer 1 to 5, default 1, 0.3 s apart; the Linux console turns BEL into a beep). The client rings at most once per 2 s whatever it is sent and ignores `{"bell": true}`. The server decides when (see below); the client has no timers of its own and nothing to stop: an acknowledge or a mute just stops the server sending. |
+
+**Bell (#135).** Display setting `bell` (`displays.<id>.bell`): `off` (default), `once` (one ring, `count` 3, when a problem
+turns critical: a critical problem that is not acknowledged and was not open when the display attached) or `repeat` (also
+every 60 s while a critical problem stays unacknowledged, at most 10 rings per episode). A display rings at most once per
+10 s: a problem that turns critical sooner after the last ring (a flapping one) rings when the 10 s are over, if it is still
+critical. Never while the wall is muted (with `once`, critical problems that start during a mute stay quiet after it ends;
+with `repeat`, any critical problem still unacknowledged when it ends resumes the repeat). A server that does not know `bell` never sends it; a client without the `bell` capability is
+never sent it. Not built: a buzzer on a GPIO pin (configured on the device), quiet hours, bell for message board posts
+and finished timers.
 
 ### 2.6 `S` payload
 
