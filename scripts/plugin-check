@@ -259,6 +259,10 @@ def gen_options(cls: Any) -> str:
     rq = getattr(cls, "requires", ())
     if not isinstance(rq, tuple) or not all(isinstance(x, str) and x and "/" not in x and " " not in x for x in rq):
         problems.append("requires must be a tuple of program names (no path, no spaces; plugin API 1.6)")
+    rw = getattr(cls, "requires_when", {})
+    if not isinstance(rw, dict) or not all(k in rq and isinstance(v, dict) and isinstance(v.get("field"), str)
+                                           and isinstance(v.get("pattern"), str) for k, v in rw.items()):
+        problems.append("requires_when must map a name from requires to {'field': option, 'pattern': regex} (plugin API 1.9)")
     schema = cls.config_schema
     props = schema.get("properties") or {}
     req = set(schema.get("required") or [])

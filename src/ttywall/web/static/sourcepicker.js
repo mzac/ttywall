@@ -1,7 +1,7 @@
 // ttywall web: the "Add a source" picker (issue #93). A searchable, grouped list of source types in one dialog.
 //
 //   TTYSourcePicker.open({types, refused, counts, onPick(type)})
-//     types    [{type, title, category, category_label, summary, keywords, requires: [{name, present}], external}]   (GET /api/v1/plugin-types)
+//     types    [{type, title, category, category_label, summary, keywords, requires: [{name, present, when: {field, pattern}|null}], external}]   (GET /api/v1/plugin-types)
 //     refused  {type: reason}   types that could not be loaded: shown greyed, not pickable
 //     counts   {type: n}        instances already configured
 //   The search box has the focus on open and matches title, type, category, summary and keywords (every word must
@@ -91,8 +91,8 @@
       if (counts[i.type]) badges.appendChild(el('span', 'sp-badge', 'added: ' + counts[i.type]));
       i.requires.forEach(function (r) {
         if (r.present) return;
-        var bd = el('span', 'sp-badge sp-badge-need', 'needs ' + r.name);
-        bd.title = r.name + ' was not found on the server\'s PATH; you can still add the source';
+        var bd = el('span', 'sp-badge sp-badge-need', 'needs ' + r.name + (r.when ? ' for some options' : ''));
+        bd.title = r.name + ' was not found on the server\'s PATH' + (r.when ? '; only some options need it' : '') + '; you can still add the source';
         badges.appendChild(bd);
       });
       if (i.external) badges.appendChild(el('span', 'sp-badge', 'external plugin'));

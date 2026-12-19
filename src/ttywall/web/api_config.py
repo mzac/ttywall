@@ -36,7 +36,13 @@ def _limit(request: web.Request, default: int = 50) -> int:
 
 def missing_programs(cls) -> list[dict[str, Any]]:
     """``[{"name", "present"}]`` for the programs a plugin type declares in ``requires`` (plugin API 1.6)."""
-    return [{"name": str(n), "present": shutil.which(str(n)) is not None} for n in (getattr(cls, "requires", ()) or ())]
+    when = getattr(cls, "requires_when", None) or {}
+    out = []
+    for n in (getattr(cls, "requires", ()) or ()):
+        w = when.get(n)
+        cond = {"field": str(w["field"]), "pattern": str(w["pattern"])} if w and "field" in w and "pattern" in w else None
+        out.append({"name": str(n), "present": shutil.which(str(n)) is not None, "when": cond})
+    return out
 
 
 def plugin_type_docs(ctx) -> list[dict[str, Any]]:
