@@ -65,6 +65,7 @@
     // ---- the list of cameras the sources have -----------------------------------------------------------
     var now = Date.now() / 1000;
     function drawAvailable() {
+      if (placing) stopPlacing();             // the Place button that started it is about to be replaced
       var box = dom.avail; box.textContent = '';
       if (!loaded) { box.appendChild(el('p', { 'class': 'dim', text: 'Loading cameras...' })); return; }
       if (!listed.length) { box.appendChild(el('p', { 'class': 'dim', text: 'No source lists a camera yet. Add a camera, protect or homeassistant source (with camera entities) under Sources.' })); return; }
@@ -127,9 +128,9 @@
       var rc = dom.ov.getBoundingClientRect();
       return [Math.max(0, Math.min(grid[0] - 1, Math.floor((ev.clientX - rc.left) / rc.width * grid[0]))), Math.max(0, Math.min(grid[1] - 1, Math.floor((ev.clientY - rc.top) / rc.height * grid[1])))];
     }
-    function showPh(plan) {
+    function showPh(plan, x, y) {
       var ph = phEl(); ph.hidden = false; ph.classList.toggle('blocked', !plan);
-      if (plan) placeAt(ph, plan.at);
+      placeAt(ph, plan ? plan.at : [x, y, 1, 1]);   // no room: the red outline marks the cell itself
     }
     function hidePh() { var ph = dom.stage.querySelector('.pe-ph'); if (ph && !cdrag) ph.hidden = true; }
     function dropCamera(c, x, y) {
@@ -148,14 +149,14 @@
     function placeButton(c) {
       var b = el('button', { type: 'button', 'class': 'cam-place', 'aria-label': 'place ' + c.label + ' on the grid', title: 'Place on the grid: arrow keys choose the cell, Enter drops it, Escape cancels', text: 'Place' });
       function look() {
-        var plan = dropPlan(placing.x, placing.y); showPh(plan);
+        var plan = dropPlan(placing.x, placing.y); showPh(plan, placing.x, placing.y);
         o.say('place ' + c.label + ' at column ' + (placing.x + 1) + ', row ' + (placing.y + 1) + (plan ? '' : ': no room'));
       }
       b.addEventListener('click', function (ev) {
         ev.preventDefault();
         if (placing && placing.c === c) {
           var p = placing; stopPlacing(); dropCamera(c, p.x, p.y);
-        } else { placing = { c: c, x: 0, y: 0 }; look(); }
+        } else { placing = { c: c, x: 0, y: 0 }; look(); o.say('arrow keys choose the cell and Enter drops ' + c.label + ', or click or tap a cell of the grid'); }
       });
       b.addEventListener('keydown', function (ev) {
         if (!placing || placing.c !== c) return;
@@ -595,7 +596,7 @@
     dom.where = selectOf([['free', 'a free place, else half of the largest camera'], ['selected', 'half of the selected camera']], 'free', 'where a new camera goes');
     dom.half = selectOf([['second', 'the right or lower half'], ['first', 'the left or upper half']], 'second', 'which half the new camera takes');
     dom.custom = el('fieldset', { 'class': 'pe-group', hidden: true }, [el('legend', { text: 'Custom layout' }),
-      el('p', { 'class': 'dim pe-help', text: 'Drag a camera box to move it, drag its edges or corners to resize it, as on other pages; the other boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it. Drag a camera from the list onto the grid to place it there, or press its Place button, choose the cell with the arrow keys and press Enter. Empty cells stay black. On the display the keyboard picks cameras by row, then column.' }),
+      el('p', { 'class': 'dim pe-help', text: 'Drag a camera box to move it, drag its edges or corners to resize it, as on other pages; the other boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it. Drag a camera from the list onto the grid to place it there, or press its Place button, then choose the cell with the arrow keys and Enter, or click or tap the cell. Empty cells stay black. On the display the keyboard picks cameras by row, then column.' }),
       el('p', { 'class': 'actions' }, [field('Grid columns', dom.gc), field('Grid rows', dom.gr)]),
       el('p', { 'class': 'actions' }, [field('A new camera goes to', dom.where), field('and takes', dom.half)])]);
     // the boxes are drawn over the server's preview (the page editor's stage), which shows labelled tiles only
@@ -605,8 +606,15 @@
     dom.ov.addEventListener('keydown', histKey);
     dom.ov.addEventListener('dragover', function (ev) {
       if (!dragCam || locked) return;
-      ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; var cl = cellAt(ev); showPh(dropPlan(cl[0], cl[1]));
+      ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; var cl = cellAt(ev); showPh(dropPlan(cl[0], cl[1]), cl[0], cl[1]);
     });
+    // while a Place button is active, a click or tap on the grid drops the camera on that cell (the way on a phone);
+    // capture, so that it runs before the button's blur and before a box starts a drag
+    dom.ov.addEventListener('pointerdown', function (ev) {
+      if (!placing || ev.button > 0) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var c = placing.c, cl = cellAt(ev); stopPlacing(); dropCamera(c, cl[0], cl[1]);
+    }, true);
     dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) hidePh(); });
     dom.ov.addEventListener('drop', function (ev) {
       if (!dragCam) return;

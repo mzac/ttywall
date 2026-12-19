@@ -465,6 +465,16 @@ def test_custom_layout_drop_new_camera_on_spot(base):
                 assert any(b.startswith("camera Garage, column 1, row 1, 6 by 8") for b in boxes()), boxes()
                 pg.click("#pe-camform >> button:has-text('Undo')")
                 assert len(boxes()) == 1
+                # pointer or touch: Place, then a click on a grid cell drops it there
+                pg.click("[aria-label='place Garage on the grid']")
+                assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 1
+                ov.scroll_into_view_if_needed()
+                r = ov.bounding_box()
+                pg.mouse.click(r["x"] + r["width"] * 0.04, r["y"] + r["height"] * 0.06)
+                assert len(boxes()) == 2, boxes()
+                g = [b for b in boxes() if b.startswith("camera Garage")][0]
+                assert "column 1, row 1, 4 by 2" in g, g
+                assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 0
                 assert errors == [], errors
         finally:
             br.close()
