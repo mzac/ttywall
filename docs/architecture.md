@@ -475,7 +475,7 @@ class IcingaPlugin(Plugin):
 
 **`config_schema` drives the web form.** Settings are edited in the web interface (D17), so the schema is also
 the form definition. Supported: `type` string/integer/number/boolean, `enum`, `default`, `title`,
-`description`, `minimum`/`maximum`, `format: uri`, arrays of strings, one level of nested object, and `required`.
+`description`, `minimum`/`maximum`, `format: uri`, arrays of strings, arrays of objects with simple properties (as rows), one level of nested object, and `required`.
 Extensions under the `x-ttywall` key: `order` (field order), `group` (form section), `advanced: true` (collapsed),
 `unit`. Secret options are NOT in `config_schema`: they are listed in `secrets`, rendered as write-only
 password fields, stored encrypted (3.9), and in a bootstrap file given as `<name>_file` / `<name>_env`. The

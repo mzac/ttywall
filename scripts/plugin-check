@@ -42,7 +42,7 @@ FORM_VALIDATION_ONLY = ("minLength", "maxLength", "pattern", "minItems", "maxIte
 FORM_X_KEYS = {"order": "field order in the form", "group": "form section the field belongs to",
                "advanced": "true: collapsed under 'Advanced'", "unit": "text shown after the input (s, %, h)",
                "choices": "name of a list the plugin offers through choices() (a Choose from the list button)",
-               "string_fields": "arrays of rows: the columns an entry written as one string (`a | b`) fills"}
+               "string_fields": "arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar)"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "ttywall.plugins._uptime", "ttywall.plugins._adsb", "ttywall.plugins._adsb_scope", "ttywall.plugins._aircraftdb", "ttywall.plugins._fr24", "ttywall.plugins._sbs", "ttywall.plugins._icmp", "ttywall.plugins._sntp", "ttywall.plugins._mqtt", "ttywall.plugins._camera", "ttywall.plugins._ffmpeg", "yaml"}  # built-ins may use these (yaml: a core dependency)
 THIRD_PARTY_ALLOWED = {"aiohttp"}
@@ -87,15 +87,28 @@ def load_plugin(name: str, file: str | None) -> tuple[Any, str]:
 
 
 def _rows_ok(it: dict[str, Any]) -> bool:
-    """Array items the form renders: strings, or objects of scalar properties (one row each; may be one of
-    ``anyOf`` string / object)."""
+    """Array items the form renders: strings, or objects whose properties are all simple values (one row each, a
+    column per property); the items may also be ``anyOf`` a string and such an object."""
     if it.get("type") == "string":
         return True
-    alts = [it] if it.get("type") == "object" else [a for a in it.get("anyOf") or [] if a.get("type") == "object"]
-    if len(alts) != 1 or len(it.get("anyOf") or [None, None, None]) > 2:
-        return False
-    props = alts[0].get("properties") or {}
-    return bool(props) and all(p.get("type") in FORM_SCALARS or "enum" in p for p in props.values())
+    if it.get("type") == "object":
+        obj = it
+    else:
+        alts = it.get("anyOf") or []
+        objs = [a for a in alts if a.get("type") == "object"]
+        if len(objs) != 1 or any(a.get("type") not in ("object", "string") for a in alts):
+            return False
+        obj = objs[0]
+    props = obj.get("properties") or {}
+
+    def simple(p: dict[str, Any]) -> bool:
+        t = p.get("type")
+        ts = list(t) if isinstance(t, (list, tuple)) else [t] if t else []
+        for k in ("oneOf", "anyOf"):
+            ts += ["string" if "enum" in a and "type" not in a else a.get("type") for a in p.get(k) or []]
+        return "enum" in p or (bool(ts) and all(x in FORM_SCALARS for x in ts))
+
+    return bool(props) and all(simple(p) for p in props.values())
 
 
 def form_problems(schema: dict[str, Any]) -> list[str]:

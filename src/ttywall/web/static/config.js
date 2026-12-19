@@ -287,7 +287,13 @@
     function rowSchema(s) {
       var it = s.items || {};
       var o = it.type === 'object' ? it : (it.anyOf || []).filter(function (x) { return x.type === 'object'; })[0];
-      return o && o.properties && Object.keys(o.properties).length ? o : null;
+      if (!o || !o.properties || !Object.keys(o.properties).length) return null;
+      // every column must be a simple value (enum, string, number, integer, boolean); anything else stays JSON
+      var simple = Object.keys(o.properties).every(function (c) {
+        var p = o.properties[c], ty = schemaTypes(p);
+        return !!p.enum || (ty.length > 0 && ty.every(function (t) { return ['string', 'integer', 'number', 'boolean'].indexOf(t) >= 0; }));
+      });
+      return simple ? o : null;
     }
     function rowsField(name, s, value, required) {
       var os = rowSchema(s), cols = Object.keys(os.properties), need = os.required || [];
@@ -299,7 +305,7 @@
         if (strFields.length === 2) {
           var i = text.lastIndexOf('|');
           if (i >= 0) { r[strFields[0]] = text.slice(0, i).trim(); r[strFields[1]] = text.slice(i + 1).trim(); } else r[strFields[1]] = text.trim();
-        } else if (strFields.length === 1) r[strFields[0]] = text.trim();
+        } else if (text.trim()) r[strFields[0] || cols[0]] = text.trim();
         return r;
       }
       var rows = (Array.isArray(value) ? value : []).map(fromValue);
@@ -309,16 +315,25 @@
       var table = el('table', { 'class': 'rows-table' }, [el('thead', {}, [head]), body]);
       var wrap = el('div', { id: 'f-' + name, 'data-name': name, 'data-kind': 'rows', 'class': 'rows-field', role: 'group', 'aria-label': label });
       function cell(r, c, i) {
-        var p = os.properties[c], ty = schemaTypes(p), en = enumOf(p), inp, lab = (p.title || c) + ', row ' + (i + 1);
+        var p = os.properties[c], ty = schemaTypes(p), en = p.enum, inp, lab = (p.title || c) + ', row ' + (i + 1);
         var cur = r[c] == null ? '' : r[c];
         if (en) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); }))); inp.value = String(cur); }
-        else if (ty.indexOf('boolean') >= 0) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]); inp.value = String(cur); }
-        else if (ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0) { inp = el('input', { type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', 'aria-label': lab, min: p.minimum, max: p.maximum }); inp.value = cur; }
+        else if (ty.length && ty.every(function (t) { return t === 'boolean'; })) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]); inp.value = String(cur); }
+        else if (ty.length && ty.every(function (t) { return t === 'integer' || t === 'number'; })) { inp = el('input', { type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', 'aria-label': lab, min: p.minimum, max: p.maximum }); inp.value = cur; }
         else { inp = el('input', { type: 'text', 'aria-label': lab, placeholder: p.description || '' }); inp.value = cur; }
         inp.dataset.col = c;
-        function upd() { var v = inp.value; r[c] = v === '' ? undefined : (inp.type === 'number' ? Number(v) : (inp.tagName === 'SELECT' && ty.indexOf('boolean') >= 0 ? v === 'true' : v)); }
+        var numText = !en && inp.type === 'text' && (ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0);  // number or text (90 or 25m)
+        function upd() {
+          var v = inp.value;
+          if (v === '') r[c] = undefined;
+          else if (inp.type === 'number') r[c] = Number(v);
+          else if (numText) r[c] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
+          else if (en) { var m = en.filter(function (x) { return String(x) === v; })[0]; r[c] = m === undefined ? v : m; }
+          else if (inp.tagName === 'SELECT' && ty.indexOf('boolean') >= 0) r[c] = v === 'true';
+          else r[c] = v;
+        }
         inp.addEventListener('input', upd); inp.addEventListener('change', upd);
-        return el('td', {}, [inp]);
+        return el('td', { 'data-label': p.title || c }, [inp]);
       }
       function render() {
         body.textContent = '';

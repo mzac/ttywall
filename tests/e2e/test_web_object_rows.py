@@ -56,3 +56,45 @@ def test_rows(base, size, request):
             ctx.close()
         finally:
             br.close()
+
+
+@pytest.fixture()
+def tbase(tmp_path_factory):
+    yield from _server(tmp_path_factory, [{"id": "tm", "type": "timer",
+                                           "timers": [{"id": "tea", "kind": "timer", "duration": "25m"}]}])
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_rows_mixed_types(tbase, size, request):
+    """A column that takes a number or text (timer duration: 90 or 25m) is a text input: text survives, digits save
+    as a number; enum columns save the listed value."""
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, tbase, size)
+            pg.goto(tbase + "sources")
+            pg.click("tr[data-id=tm] button[data-act=edit]")
+            pg.wait_for_selector("#f-timers .row-entry")
+            first = pg.locator("#f-timers .row-entry").nth(0)
+            dur = first.locator("[data-col=duration]")
+            assert dur.get_attribute("type") == "text" and dur.input_value() == "25m"
+            pg.click("#f-timers .row-add")
+            last = pg.locator("#f-timers .row-entry").nth(1)
+            last.locator("[data-col=id]").fill("egg")
+            last.locator("[data-col=kind]").select_option("timer")
+            last.locator("[data-col=duration]").fill("90")
+            last.locator("[data-col=seconds]").select_option("false")
+            pg.locator("#f-timers").scroll_into_view_if_needed()
+            shot(pg, f"object-rows-timer-{tag}")
+            with pg.expect_navigation():
+                pg.click("#source-form button[type=submit]")
+            pg.wait_for_selector("tr[data-id=tm]")
+            doc = yaml.safe_load(pg.evaluate("fetch('/api/v1/config/export').then(r => r.text())"))
+            tm = [x for x in doc["plugins"] if x["id"] == "tm"][0]
+            assert tm["timers"] == [{"id": "tea", "kind": "timer", "duration": "25m"},
+                                    {"id": "egg", "kind": "timer", "duration": 90, "seconds": False}], tm
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

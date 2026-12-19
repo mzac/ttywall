@@ -361,10 +361,12 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `advanced` | true: collapsed under 'Advanced' |
 | `unit` | text shown after the input (s, %, h) |
 | `choices` | name of a list the plugin offers through choices() (a Choose from the list button) |
-| `string_fields` | arrays of rows: the columns an entry written as one string (`a | b`) fills |
+| `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
 <!-- END GENERATED:form-keywords -->
 
-Anything else (`oneOf`, `$ref`, arrays of objects, objects inside objects) does not render: `plugin-check` fails
+An array whose `items` is an object of simple properties (each a string, number, integer, boolean or `enum`; or
+`anyOf` a string and such an object) is edited as rows. Anything else (`oneOf`, `$ref`, objects inside objects, arrays
+of objects with nested properties) does not render: `plugin-check` fails
 on it. Give **every** option a `title` or `description`: they are the field label and help text. Use `enum` for
 choices, `default` for the value used when the option is absent, `x-ttywall.group` to make sections and
 `x-ttywall.advanced` for rarely used options.

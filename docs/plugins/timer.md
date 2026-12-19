@@ -17,7 +17,7 @@ source; see below.)
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `timers` | list of groups |  | **Timers.** Countdowns, timers and stopwatches (the Timers page edits these) |
+| `timers` | list of rows |  | **Timers.** Countdowns, timers and stopwatches (the Timers page edits these) |
 | `timezone` | string |  | **Time zone.** For countdown moments; default: the server's zone |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
