@@ -1259,17 +1259,54 @@
         api('POST', 'pages/' + encodeURIComponent(o.id) + '/rename', { to: n }).then(reload, err);
       });
     }
+    // issue #220: what uses a page (server-computed ``used_by``: dashboards, displays, custom keys, schedules), as chips
+    // that lead to the object's list; a muted "Not used" badge when nothing refers to the page
+    var USED_HREF = { dashboard: '#dashboards', display: '#displays', schedule: 'schedules' };
+    function usedCount(o) { return (o.used_by || []).length; }
+    function usedBy(o) {
+      var u = o.used_by || [];
+      if (!u.length) return el('span', { 'class': 'badge off unused', title: 'No dashboard, display, custom key or schedule uses this page', text: 'Not used' });
+      return el('span', { 'class': 'used-by' }, u.map(function (r) {
+        var href = r.kind === 'key' ? (/ on display /.test(r.detail) ? '#displays' : '#dashboards') : USED_HREF[r.kind] || '#';
+        return el('a', { 'class': 'badge used used-' + r.kind, href: href, text: r.detail });
+      }));
+    }
+    var pageChipsOn = false;
+    function delPage(o) {  // #220: a page still in use says where before it goes (the server refuses what would break the config)
+      var u = o.used_by || [];
+      if (!u.length) { delObj('pages', o); return; }
+      ask('Delete ' + o.id, o.id + ' is still used by: ' + u.map(function (r) { return r.detail; }).join(', ') + '. Delete it anyway?', 'Delete',
+        function () { return api('DELETE', 'pages/' + encodeURIComponent(o.id)).then(reload, err); });
+    }
     function renderPageList() {
       var tb = $('pages').querySelector('tbody'); tb.textContent = '';
       layout.pages.forEach(function (o) {
         var g = o.doc.grid || {};
-        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, o.locked ? 'file' : 'ui',
-          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delObj('pages', o); }, 'act')]))]),
-          o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, origin: o.locked ? 'file' : 'ui' }));
+        tb.appendChild(mark(tr([o.id + lockNote(o), o.doc.title || '-', (g.cols || 12) + ' x ' + (g.rows || 12), (o.doc.boxes || []).length, usedBy(o), o.locked ? 'file' : 'ui',
+          el('span', {}, [openLink('page', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editPage(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renamePage(o); }, 'act'), btn('Delete', function () { delPage(o); }, 'act')]))]),
+          o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, used: usedCount(o), origin: o.locked ? 'file' : 'ui',
+            usedtext: (o.used_by || []).map(function (r) { return r.detail; }).join(' ') || 'not used' }));
       });
-      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no pages yet' })]));
+      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no pages yet' })]));
       asCards($('pages'), layout.pages, 'pages');
-      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1 }, filter: true });
+      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1, used: 1 }, filter: true, params: { show: { def: 'all', values: ['all', 'unused'] } },
+        visible: function (tr, view, q) {
+          return (view.show !== 'unused' || tr.dataset.used === '0') &&
+            (!q || ['id', 'title', 'origin', 'usedtext'].some(function (k) { return (tr.dataset[k] || '').toLowerCase().indexOf(q) >= 0; }));
+        },
+        onApply: function (rows, n, q, view) {
+          var cnt = { all: rows.length, unused: rows.filter(function (tr) { return tr.dataset.used === '0'; }).length };
+          Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
+            b.setAttribute('aria-pressed', b.dataset.chip === view.show ? 'true' : 'false');
+            b.querySelector('[data-chipn]').textContent = '(' + cnt[b.dataset.chip] + ')';
+          });
+        } });
+      if (!pageChipsOn) {
+        pageChipsOn = true;
+        Array.prototype.forEach.call(document.querySelectorAll('#page-chips [data-chip]'), function (b) {
+          b.addEventListener('click', function () { var h = listSorts.pages; h.view.show = b.dataset.chip; h.apply(); });
+        });
+      }
     }
     // ---- the page editor (issue #15): a model of boxes, the server-rendered preview with a grid overlay on it ----
     var pbox = [], psel = -1, pundo = [], pvCols = 240, pvRows = 67, pdrag = null, predo = [], pstatusT = null;
@@ -1763,6 +1800,7 @@
       // a page with another graphics scene (radar) keeps it untouched: no kind choice
       $('pe-kindrow').hidden = otherScene();
       $('page-title').textContent = visible(o ? 'Page ' + o.id + lockNote(o) : 'New page');
+      var pu = $('page-usedby'); if (pu) { pu.textContent = ''; pu.hidden = !o; if (o) { pu.appendChild(document.createTextNode('Used by: ')); pu.appendChild(usedBy(o)); } }
       $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
       $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
       $('page-mincols').value = (d.min_size || {}).cols || ''; $('page-minrows').value = (d.min_size || {}).rows || '';

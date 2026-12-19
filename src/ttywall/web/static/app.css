@@ -288,6 +288,10 @@ table.cards details.menu > summary { padding:.1rem .5rem; margin:.1rem; }
 .badge.bad { color:var(--red); border-color:var(--red); }
 .badge.off { color:var(--dim); }
 .badge.warn { color:var(--amber); border-color:var(--amber); }
+/* #220: what uses a page, as chips that wrap (phones too) */
+.used-by { display:inline-flex; flex-wrap:wrap; gap:.25rem; vertical-align:middle; }
+a.badge.used { color:inherit; text-decoration:none; overflow-wrap:anywhere; }
+a.badge.used:hover, a.badge.used:focus-visible { border-color:var(--amber); }
 table.cards details.upgrade { margin-top:.3rem; font-size:.85rem; }
 table.cards details.upgrade summary { cursor:pointer; color:var(--dim); }
 table.cards details.upgrade pre.cmd { white-space:pre-wrap; overflow-wrap:anywhere; margin:.3rem 0; max-width:30rem; }

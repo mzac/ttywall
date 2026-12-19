@@ -142,7 +142,10 @@ async def plugin_one(request: web.Request) -> web.Response:
 
 
 def page_docs(ctx) -> list[dict[str, Any]]:
-    return [{"id": r.id, "origin": r.origin, "locked": r.locked, "enabled": r.enabled, "page": redact(r.doc)}
+    from ttywall.web.api_layout import page_usage
+    use = page_usage(ctx)  # issue #220: [] = the page is not used anywhere
+    return [{"id": r.id, "origin": r.origin, "locked": r.locked, "enabled": r.enabled, "page": redact(r.doc),
+             "used_by": use.get(r.id, [])}
             for r in ctx.settings.list_objects("pages")]
 
 
