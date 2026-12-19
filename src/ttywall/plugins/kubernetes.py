@@ -1279,6 +1279,7 @@ def _draw_meter(canvas: Canvas, x: int, y: int, w: int, m: Meter, full: bool, te
 
 BAR_WANT = 14  # bar width node_usage asks for before the text columns (STATUS, ROLES) grow past their minimum
 NET_WANT = 11  # NET RX/TX: the longest ``_hb_short`` pair ("1023M/1023M"); usual values take 8-9 cells
+SHORT_HEADERS_BELOW = 200  # node_usage boxes narrower than this use NET, VER and UP as headers
 VERSION_WANT = 8  # VERSION: "v1.31.10"; longer versions lose their suffix (``_short_version``)
 
 
@@ -1372,6 +1373,7 @@ class NodeUsageWidget:
             return Cell(t.replace("SchedulingDisabled", "Cordoned"), fg, bold)  # nodes and details keep the full text
 
         have = lambda key: any(f.get(f"node/{n}/{key}") is not None for n in names)  # noqa: E731
+        short = body.w < SHORT_HEADERS_BELOW  # shorter headers hand their cells to the bars
         spec: list[tuple[Column, Callable[[str], Any]]] = [
             (Column("NAME", 6, 10, max_width=24), lambda n: Cell(n, C_WHITE)),
             (Column("STATUS", 6, 9, max_width=34), status),
@@ -1385,10 +1387,10 @@ class NodeUsageWidget:
         if have("disk_used"):
             spec.append((Column("DISK", 9, 6, max_width=BAR_WANT + 16), disk))
         if have("net_rx"):
-            spec.append((Column("NET RX/TX", 9, 4, max_width=NET_WANT), net))
-        spec.append((Column("VERSION", 7, 2, max_width=VERSION_WANT), ver))
+            spec.append((Column("NET" if short else "NET RX/TX", 9, 4, max_width=NET_WANT), net))
+        spec.append((Column("VER" if short else "VERSION", 7, 2, max_width=VERSION_WANT), ver))
         if have("started"):
-            spec.append((Column("UPTIME", 6, 3, "r"), up))
+            spec.append((Column("UP" if short else "UPTIME", 4 if short else 6, 3, "r"), up))  # 4: "400d" stays whole
         spec.append((Column("AGE", 3, 3, "r"), age))
         cols = tuple(c for c, _ in spec)
         cells = [[fn(n) for _, fn in spec] for n in names]

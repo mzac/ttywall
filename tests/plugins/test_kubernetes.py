@@ -1063,7 +1063,7 @@ def test_node_usage_uses_the_box_width_and_can_hide_roles(rich_view):
         import re
         return max((len(m) for r in rows[:6] for m in re.findall(r"[█░▒▓]+", r)), default=0)
 
-    assert longest_bar(wide) >= longest_bar(narrow) + 15  # the bars grow with the box
+    assert longest_bar(wide) >= longest_bar(narrow) + 12  # the bars grow with the box
     assert "ROLES" in wide[0]
     no_roles = render(KubernetesPlugin.widgets["node_usage"]({"roles": False}), rich_view, 192, 8, LINUX_BLOCKS)
     assert "ROLES" not in no_roles.splitlines()[0]
@@ -1098,7 +1098,8 @@ def test_node_usage_long_version_and_net_do_not_take_the_bars_width(rich_view):
             rows, longest = bars(v, w, h)
             assert "…" not in rows[1], (ver, w, rows[1])  # shortened, never cut
             assert all(t in rows[1] for t in want), (want, rows[1])
-            assert "ROLES" in rows[0] and "DISK" in rows[0] and "UPTIME" in rows[0]
+            assert "ROLES" in rows[0] and "DISK" in rows[0]
+            assert ("UPTIME" in rows[0]) == (w >= 200) and ("  UP " in rows[0]) == (w < 200)  # short headers below 200
         assert bars(v)[1] >= base  # long text costs the bars nothing at 160x45
 
 
@@ -1109,3 +1110,30 @@ def test_short_version_and_net_text():
     assert _short_version("some-custom-build") == "some-custom-build"  # not a version: left for the ellipsis
     assert [_hb_short(x) for x in (512, 1536, 42.9 * 2**20, 9.96 * 2**20, 1023.9 * 2**10)] == \
         ["512B", "1.5K", "43M", "10M", "1024K"]
+
+
+def test_node_usage_short_headers_give_the_bars_cells(rich_view, monkeypatch):
+    import re
+    from dataclasses import replace
+    from ttywall.plugins import kubernetes as k
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+
+    def longest(w, v=rich_view):
+        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, w, 8, LINUX_BLOCKS).splitlines()
+        return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
+
+    rows, with_short = longest(160)
+    assert "NET" in rows[0] and "UPTIME" not in rows[0] and "…" not in rows[0]
+    with monkeypatch.context() as m:
+        m.setattr(k, "SHORT_HEADERS_BELOW", 0)
+        rows_full, with_full = longest(160)
+    assert "UPTIME" in rows_full[0] and with_short > with_full
+
+    facts = dict(rich_view.facts)  # nodes up for hundreds of days: UP keeps "400d" whole on narrow boxes too
+    for n in ("node1", "node2", "node3"):
+        facts[f"node/{n}/started"] = rich_view.now - 400 * 86400
+    long_up = replace(rich_view, facts=facts)
+    for w in (80, 100, 120, 160):
+        rows, _ = longest(w, long_up)
+        assert "400d" in rows[1], (w, rows[1])
