@@ -520,7 +520,50 @@ def test_custom_layout_tiles_follow_drag(base):
                 pg.wait_for_timeout(400)
                 assert pg.evaluate("document.querySelector('#pe-stage').classList.contains('dragging')") is True
                 moved = bx(1)
+                shot(pg, f"camera-tiles-follow-{size['width']}")
                 pg.mouse.up()
                 assert moved != b, (moved, b)
+        finally:
+            br.close()
+
+
+def test_custom_layout_tiles_follow_drag_in(base):
+    """#358: a camera dragged in from the list moves the boxes already on the grid live; leaving the grid puts them back."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", "followin")
+                pg.check("[aria-label='use camera Porch']")
+                pg.select_option("[aria-label='camera page layout']", "custom")
+                pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+                pg.wait_for_function("() => document.querySelector('#pe-stage .cam-ov').getBoundingClientRect().width > 50")
+                got = pg.evaluate("""([rowSel, fx, fy]) => {
+                    const row = document.querySelector(rowSel).closest('label'), ov = document.querySelector('#pe-stage .cam-ov'), r = ov.getBoundingClientRect();
+                    const dt = new DataTransfer(), at = (t, type, x, y) => t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+                    const box = () => { const s = document.querySelector('#pe-stage .cam-ov .pe-b').style; return [s.left, s.top, s.width, s.height].join(' '); };
+                    const before = box();
+                    at(row, 'dragstart', 0, 0); at(ov, 'dragover', r.left + r.width * fx, r.top + r.height * fy);
+                    const during = box();
+                    at(ov, 'dragleave', -10, -10);
+                    const after = box();
+                    at(row, 'dragend', 0, 0);
+                    return [before, during, after, box()];
+                }""", ["[aria-label='use camera Driveway']", 0.9, 0.9])
+                before, during, after, ended = got
+                assert during != before, got
+                assert after == before and ended == before, got
+                assert pg.locator("#pe-stage .cam-ov .pe-b").count() == 1
+                assert errors == [], errors
         finally:
             br.close()

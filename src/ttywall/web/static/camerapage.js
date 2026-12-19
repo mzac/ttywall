@@ -88,7 +88,7 @@
           if (isCustom() && !on && !locked && sel.length < MAX) {
             row.draggable = true; row.classList.add('cam-drag'); row.title = 'Drag onto the grid to place ' + c.label;
             row.addEventListener('dragstart', function (ev) { dragCam = c; dimTiles(true); ev.dataTransfer.effectAllowed = 'copy'; try { ev.dataTransfer.setData('text/plain', key(c)); } catch (e) { /* ignore */ } });
-            row.addEventListener('dragend', function () { dragCam = null; dimTiles(false); hidePh(); });
+            row.addEventListener('dragend', function () { var was = dragCam; dragCam = null; dimTiles(false); hidePh(); if (was) drawCanvas(); });
             row.appendChild(placeButton(c));
           }
           g.appendChild(row);
@@ -553,6 +553,11 @@
     function followTiles(P) {
       sel.forEach(function (s, k) { var d = dom.ov.children[k]; if (k !== P.i && d && P.res[k]) placeAt(d, P.res[k]); });
     }
+    // a camera dragged in from the list: the boxes already on the grid take the places the drop would give them
+    // (no room: they stay where they are; drawCanvas puts them back when the drag leaves the grid or ends)
+    function followPlan(plan) {
+      sel.forEach(function (s, k) { var d = dom.ov.children[k]; if (d) placeAt(d, plan && plan.ats[k] ? plan.ats[k] : (s.at || [0, 0, 1, 1])); });
+    }
     function endDrag(commit) {
       var P = cdrag; if (!P) return; cdrag = null;
       dom.stage.classList.remove('dragging');
@@ -613,7 +618,8 @@
     dom.ov.addEventListener('keydown', histKey);
     dom.ov.addEventListener('dragover', function (ev) {
       if (!dragCam || locked) return;
-      ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; var cl = cellAt(ev); showPh(dropPlan(cl[0], cl[1]), cl[0], cl[1]);
+      ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; var cl = cellAt(ev), plan = dropPlan(cl[0], cl[1]); showPh(plan, cl[0], cl[1]);
+      followPlan(plan);                      // the boxes already there make room live, as during a box drag (#358)
     });
     // while a Place button is active, a click or tap on the grid drops the camera on that cell (the way on a phone);
     // capture, so that it runs before the button's blur and before a box starts a drag
@@ -622,7 +628,7 @@
       ev.preventDefault(); ev.stopPropagation();
       var c = placing.c, cl = cellAt(ev); stopPlacing(); dropCamera(c, cl[0], cl[1]);
     }, true);
-    dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) hidePh(); });
+    dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) { hidePh(); drawCanvas(); } });
     dom.ov.addEventListener('drop', function (ev) {
       if (!dragCam) return;
       ev.preventDefault(); var c = dragCam, cl = cellAt(ev); dragCam = null; dimTiles(false); hidePh(); dropCamera(c, cl[0], cl[1]);
