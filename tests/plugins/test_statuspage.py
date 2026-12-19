@@ -230,3 +230,21 @@ async def test_unknown_status_and_one_malformed_page_stay_local(sp):
         assert "Example Cloud/API" in k and snap.facts["pages"][0]["state"] == "unreachable"
     finally:
         await other.stop()
+
+
+async def test_upcoming_maintenance(sp):
+    import time
+    from datetime import datetime, timezone
+
+    def iso(h):
+        return datetime.fromtimestamp(time.time() + h * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sp.maintenances = [{"name": "Soon", "status": "scheduled", "scheduled_for": iso(3), "components": []},
+                       {"name": "Far", "status": "scheduled", "scheduled_for": iso(72), "components": []},
+                       {"name": "Past", "status": "scheduled", "scheduled_for": iso(-3), "components": []}]
+    snap = await poll(StatuspagePlugin(), sp)
+    k = by_key(snap)
+    assert k["Example Cloud/upcoming: Soon"].severity is Severity.INFO and not any("Far" in x for x in k)
+    row = snap.facts["pages"][0]
+    assert row["state"] == "ok" and row["upcoming"] == 1 and row["next_name"] == "Soon"
+    assert not any("upcoming" in x for x in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=0)))
+    assert "Example Cloud/upcoming: Far" in by_key(await poll(StatuspagePlugin(), sp, upcoming_hours=100))

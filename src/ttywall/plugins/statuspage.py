@@ -4,7 +4,7 @@ Reads the public Atlassian Statuspage summary (``GET <page>/api/v2/summary.json`
 revalidation, at most once a minute. Read-only, no credentials: these pages are public.
 
 Facts: ``pages`` (one ``{name, state, text, incident, since, problems, components}`` per page, worst first; ``state``
-is ``ok | maintenance | degraded | outage | unreachable``, ``since`` epoch seconds or null), ``total``, ``ok``,
+is ``ok | maintenance | degraded | outage | unreachable``, ``since`` epoch seconds or null), ``upcoming``, ``next_name``, ``next_at`` (announced maintenance in the look-ahead window), ``total``, ``ok``,
 ``problems``.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import json
+import time
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
@@ -34,6 +35,7 @@ FG = {"unreachable": C_GREY, "outage": C_RED, "degraded": C_YELLOW, "maintenance
 WORD = {"unreachable": "UNREACH", "outage": "OUTAGE", "degraded": "DEGRADED", "maintenance": "MAINT", "ok": "OK"}
 MAX_PAGES = 30
 MAX_COMPONENTS = 200
+MAX_UPCOMING = 5
 MAX_BODY = 4 * 1024 * 1024
 MIN_INTERVAL = 60.0
 
@@ -107,6 +109,11 @@ class StatuspagePlugin(Plugin):
                              "maintenance": {"enum": SEV_CHOICES, "default": "info",
                                              "title": "maintenance in progress"}},
                          "x-ttywall": {"order": 3, "advanced": True}},
+            "upcoming_hours": {"type": "number", "minimum": 0, "maximum": 720, "default": 24,
+                               "title": "Upcoming maintenance (hours)",
+                               "description": "Show scheduled maintenance that starts within this many hours as "
+                                              "info items; 0 = off",
+                               "x-ttywall": {"order": 4}},
         },
     }
 
@@ -139,8 +146,8 @@ class StatuspagePlugin(Plugin):
             self._cache.pop(url, None)
         return body
 
-    def _page(self, page: str, body: Mapping[str, Any], sev: Mapping[str, str], patterns: list[str]
-              ) -> tuple[list[Item], dict[str, Any]]:
+    def _page(self, page: str, body: Mapping[str, Any], sev: Mapping[str, str], patterns: list[str],
+              look_ahead: float = 0.0, now: float = 0.0) -> tuple[list[Item], dict[str, Any]]:
         incidents = [i for i in body.get("incidents") or [] if isinstance(i, dict)]
         by_comp: dict[str, Mapping[str, Any]] = {}
         for inc in incidents:
@@ -192,6 +199,24 @@ class StatuspagePlugin(Plugin):
                 if isinstance(m, dict) and m.get("status") == "in_progress" and not m.get("components"):
                     add(f"{page}/maintenance", Severity.parse(sev["maintenance"]),
                         str(m.get("name") or "maintenance"), "maintenance", _since(m.get("scheduled_for")))
+        upcoming: list[tuple[float, str]] = []
+        if look_ahead > 0:
+            for m in body.get("scheduled_maintenances") or []:
+                if not isinstance(m, dict) or m.get("status") != "scheduled":
+                    continue
+                start = _since(m.get("scheduled_for"))
+                if start is None or not now <= start <= now + look_ahead:
+                    continue
+                names = [str(c.get("name") or "") for c in m.get("components") or [] if isinstance(c, dict)]
+                if patterns and not any(fnmatch.fnmatchcase(n.lower(), p) for n in names for p in patterns):
+                    continue
+                upcoming.append((start, str(m.get("name") or "maintenance")[:60]))
+            upcoming.sort()
+            for start, mname in upcoming[:MAX_UPCOMING]:
+                # info only: an announced window is not a problem, the page state stays as it is
+                key = f"{page}/upcoming: {mname}"
+                items.append(Item(key, key, Severity.INFO, "scheduled maintenance"[:120], since=start,
+                                  labels={"kind": "statuspage", "state": "scheduled"}))
         worst = max((p[0] for p in problems), default=Severity.OK)
         state = ("outage" if worst >= Severity.CRIT else "degraded" if worst >= Severity.WARN
                  else "maintenance" if problems else "ok")
@@ -200,13 +225,17 @@ class StatuspagePlugin(Plugin):
         row = {"name": page, "state": state, "components": total, "problems": len(problems),
                "text": str((body.get("status") or {}).get("description") or "")[:60] if isinstance(
                    body.get("status"), dict) else "",
-               "incident": top[1][:60] if top else "", "since": min(sinces) if sinces else None}
+               "incident": top[1][:60] if top else "", "since": min(sinces) if sinces else None,
+               "upcoming": len(upcoming), "next_name": upcoming[0][1] if upcoming else "",
+               "next_at": upcoming[0][0] if upcoming else None}
         return items, row
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         patterns = [str(p).lower() for p in ctx.config.get("components") or []]
         pages = parse_pages(ctx.config.get("pages"))
+        look_ahead = float(ctx.config.get("upcoming_hours", 24) or 0) * 3600.0
+        now = time.time()
         results = await asyncio.gather(*(self._summary(ctx, url) for _n, url in pages), return_exceptions=True)
         items: list[Item] = []
         rows: list[dict[str, Any]] = []
@@ -216,7 +245,7 @@ class StatuspagePlugin(Plugin):
                 raise res
             if not isinstance(res, BaseException):
                 try:
-                    its, row = self._page(name, res, sev, patterns)
+                    its, row = self._page(name, res, sev, patterns, look_ahead, now)
                 except (KeyError, TypeError, AttributeError, ValueError) as err:
                     # one page with a malformed answer is that page's problem, not the whole source's
                     res = ValueError(f"unexpected answer ({type(err).__name__})")
@@ -231,7 +260,7 @@ class StatuspagePlugin(Plugin):
             items.append(Item(name, name, Severity.UNKNOWN, f"not readable: {msg}"[:120],
                               labels={"kind": "statuspage", "state": "unreachable"}))
             rows.append({"name": name, "state": "unreachable", "components": 0, "problems": 0, "text": "",
-                         "incident": msg[:60], "since": None})
+                         "incident": msg[:60], "since": None, "upcoming": 0, "next_name": "", "next_at": None})
         if len(failed) == len(pages):
             raise failed[0]  # nothing readable: the source itself fails (stale, back-off)
         rows.sort(key=lambda r: (ORDER[r["state"]], r["name"].lower()))
@@ -264,6 +293,12 @@ class ListWidget:
         self.max = int(o["max"]) if o.get("max") else None
         self.only_problems = bool(o.get("only_problems"))
 
+    @staticmethod
+    def _next(p: Mapping[str, Any], now: float) -> str:
+        if not p.get("next_at"):
+            return ""
+        return f"maint in {fmt_age(max(0.0, p['next_at'] - now))}: {p.get('next_name', '')}"
+
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         pages = view.facts.get("pages")
         if not isinstance(pages, list):
@@ -280,7 +315,7 @@ class ListWidget:
         for p in pages:
             since = fmt_age(view.now - p["since"]) if p.get("since") else ""
             rows.append((Cell(WORD.get(p["state"], p["state"].upper()), FG.get(p["state"], C_GREY), True),
-                         Cell(p["name"], C_WHITE), Cell(p.get("incident") or p.get("text") or "", C_GREY),
+                         Cell(p["name"], C_WHITE), Cell(p.get("incident") or self._next(p, view.now) or p.get("text") or "", C_GREY),
                          Cell(since, C_DIM)))
         draw_table(canvas, self.COLUMNS, rows)
 

@@ -27,6 +27,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 | `severity.partial` | `ok` / `info` / `warn` / `crit` | `"warn"` | **partial outage.** |
 | `severity.major` | `ok` / `info` / `warn` / `crit` | `"crit"` | **major outage.** |
 | `severity.maintenance` | `ok` / `info` / `warn` / `crit` | `"info"` | **maintenance in progress.** |
+| `upcoming_hours` | number | `24` | **Upcoming maintenance (hours).** Show scheduled maintenance that starts within this many hours as info items; 0 = off |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
@@ -44,6 +45,7 @@ patterns allowed, not case-sensitive, on every page); with a filter, incidents t
 | Component `major_outage` | crit (`major`) |
 | Component `under_maintenance`, or a scheduled maintenance in progress that names no component | info (`maintenance`) |
 | An unresolved incident that names no component | by its impact: minor warn, major/critical crit, none info |
+| A scheduled maintenance (status `scheduled`) that starts within `upcoming_hours` (default 24, 0 = off) | info item `page/upcoming: name` (at most 5 per page); not a problem, the page stays `ok`; the list widget shows `maint in 3h: name` |
 | Component with a status this plugin does not know | unknown (detail `unknown status`) |
 | One page not readable (or its answer malformed) while others are | that page is an `unknown` item; the others stay current |
 | No page readable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
