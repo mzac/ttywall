@@ -51,7 +51,7 @@ All screenshots come from a throwaway instance with synthetic data (`scripts/scr
 </p>
 
 Displays in the optional graphics mode (framebuffer, no X11) can also show pictures: an ADS-B radar, live camera
-pages and a studio clock (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
+pages, a studio clock and a time-series graph (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
 
 <p align="center">
   <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: the atc look with a map, aircraft squares with data blocks, history dots and a flight list">
@@ -59,6 +59,9 @@ pages and a studio clock (`scripts/gfx-screenshots.py`; made-up flights, CC0 pho
 </p>
 <p align="center">
   <img src="docs/images/studio-clock.png" width="72%" alt="Studio clock page in graphics mode: blue segment digits, a red seconds ring, AM / PM, the date and time zone, two world clocks and an NTP LOCK lamp">
+</p>
+<p align="center">
+  <img src="docs/images/internet-graph.png" width="72%" alt="Internet page in graphics mode: big current download, upload, latency and 24 hour volume, a mirrored download and upload area graph with 5-minute averages and peaks, and a latency strip with packet-loss ticks">
 </p>
 
 ---

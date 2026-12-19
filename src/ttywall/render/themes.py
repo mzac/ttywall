@@ -46,7 +46,12 @@ ROLE_SLOTS: dict[str, tuple[int, ...]] = {
     "bar": (21,),  # the filled part of a bar (when the widget does not colour it by state)
     "bar_empty": (22,),  # the empty part of a bar
     "spark": (23,),  # sparklines (when the widget does not colour them by state)
+    # pixel roles (#319): true colours of the graph picture; no console slot, so only pixel boxes use them. A theme that
+    # leaves one out keeps PIXEL_ROLE_DEFAULTS; one that sets it gives the palette entry (0-15) as the colour.
+    "graph_down": (), "graph_up": (), "graph_latency": (), "graph_loss": (),
 }
+PIXEL_ROLE_DEFAULTS: dict[str, tuple[int, int, int]] = {
+    "graph_down": (64, 200, 255), "graph_up": (255, 176, 64), "graph_latency": (140, 220, 140), "graph_loss": (220, 60, 60)}
 LINE_STYLES = ("default", "single", "ascii")
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 THEME_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
@@ -79,6 +84,15 @@ class Theme:
                 if slot >= 16:
                     table[slot] = idx
         return tuple(table)
+
+    def pixel_colours(self) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+        """The RGB of the pixel roles this theme sets (the palette entry each names), for ``PixelEnv.colours``."""
+        out = []
+        for role, idx in self.roles:
+            if role in PIXEL_ROLE_DEFAULTS:
+                hx = self.palette[idx].lstrip("#")
+                out.append((role, (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))))
+        return tuple(out)
 
     @property
     def is_default_palette(self) -> bool:

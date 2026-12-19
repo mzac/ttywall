@@ -183,7 +183,7 @@ async def test_read_only_views_show_content(env):
     pt = await (await env.client.get("/api/v1/plugin-types")).json()
     assert any(t["type"] == "clock" for t in pt["types"])
     info_ = await (await env.client.get("/api/v1/system/info")).json()
-    assert info_["plugin_api"] == "1.7" and info_["version"]
+    assert info_["plugin_api"] == "1.8" and info_["version"]
     users = (await (await env.client.get("/api/v1/users")).json())["users"]
     assert users[0]["name"] == "admin" and "password_hash" not in users[0]
     ses = (await (await env.client.get("/api/v1/sessions")).json())["sessions"]

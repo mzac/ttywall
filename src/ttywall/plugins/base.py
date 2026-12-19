@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 7)
+API_VERSION: tuple[int, int] = (1, 8)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -226,6 +226,15 @@ class PixelEnv:
     fg: tuple[int, int, int] = (200, 200, 200)
     bg: tuple[int, int, int] = (0, 0, 0)
     accent: tuple[int, int, int] = (0, 200, 200)
+    colours: tuple[tuple[str, tuple[int, int, int]], ...] = ()  # theme pixel roles set by the theme (API 1.8), see ``role``
+
+    def role(self, name: str, default: tuple[int, int, int]) -> tuple[int, int, int]:
+        """The RGB colour of the theme's pixel role ``name`` (``graph_down``, ``graph_up``, ``graph_latency``,
+        ``graph_loss``), ``default`` when the theme leaves it alone."""
+        for k, v in self.colours:
+            if k == name:
+                return v
+        return default
 
 
 class PixelBox(Protocol):

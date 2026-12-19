@@ -38,6 +38,7 @@ admin keeps it read-only.
 | `mem_warn` | number | `90` | **Memory warning.** Gateway memory use in percent (%) |
 | `wan_loss_warn` | number | `2` | **WAN loss warning.** Percent loss (100 minus availability) over 3 polls; 0 turns it off (%) |
 | `wan_latency_warn` | number | `150` | **WAN latency warning.** Milliseconds over 3 polls; 0 turns it off (ms) |
+| `wan_history` | boolean | `true` | **WAN traffic history.** Read the 24 h WAN traffic and latency history every 5 minutes (classic API) for the graph widget *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.wan_down` | `ok` / `info` / `warn` / `crit` | `"crit"` | **wan down.** |
 | `severity.device_offline` | `ok` / `info` / `warn` / `crit` | `"crit"` | **device offline.** |
@@ -87,8 +88,14 @@ mean the facts and checks that need them are skipped.
 | `summary` | WAN state, address, latency and loss; devices online; clients (wired/wifi); gateway cpu, memory, temperature. | none |
 | `devices` | Adopted devices, offline first: state, kind, firmware. | `max` |
 | `problems` | This source's problem list. | `max` |
+| `graph` | The 24 h WAN traffic and latency graph (classic API; [docs/graph.md](../graph.md)). | see the page |
 
 ## Request rate
+
+The WAN history (`wan_history`, classic API only) is one more read-only `GET` on `/proxy/network/v2/api/site/<site>/aggregated-dashboard`
+(`historySeconds=86400`) every 5 minutes. If the key may not read it or the controller has no such endpoint, the graph stays
+empty and the source is not affected; set `wan_history: false` to stop asking.
+
 
 Classic: `stat/health` every `interval` (10 s), `stat/device` every `device_interval` (30 s), `stat/sta` every
 `client_interval` (60 s), about 0.2 requests per second. Integration: devices every 30 s (one request per 200

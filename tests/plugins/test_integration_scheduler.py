@@ -23,4 +23,4 @@ async def test_clock_and_selftest_via_scheduler(clock):
     assert store.view("clk").facts["tz"] == "UTC"
     assert store.view("clk").status.state is SourceState.FRESH
     assert any(i.key == "demo/flap" for i in store.view("st").items)
-    assert set(store.widget_factories("st")) == {"summary", "items"}
+    assert set(store.widget_factories("st")) == {"summary", "items", "graph"}

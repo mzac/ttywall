@@ -30,6 +30,7 @@ SOURCE_ITEM_KEY = "__source__"
 
 
 _NO_FACTS: Mapping[str, Any] = MappingProxyType({})
+_NO_SERIES: Mapping[str, Any] = MappingProxyType({})
 
 
 def _freeze(m: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -50,6 +51,36 @@ class Item:
         object.__setattr__(self, "labels", _freeze(self.labels))
 
 
+MAX_SERIES = 32            # series one source may hold
+MAX_SERIES_POINTS = 2000   # points of one series (the newest are kept)
+
+
+@dataclass(frozen=True)
+class Series:
+    """A bounded time series a source publishes next to its items and facts (plugin API 1.8): ``name`` (unique in
+    the source, e.g. ``wan.rx``), ``unit`` (``bit/s``, ``ms``, ``%``, free text up to 16 characters) and ``points``,
+    ``(epoch seconds, value)`` in time order. Longer than ``MAX_SERIES_POINTS`` keeps the newest; points that are not
+    finite numbers are dropped."""
+
+    name: str
+    unit: str = ""
+    points: tuple[tuple[float, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        pts = []
+        for p in self.points:
+            try:
+                t, v = float(p[0]), float(p[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if t == t and v == v and abs(v) != float("inf"):
+                pts.append((t, v))
+        pts.sort(key=lambda p: p[0])
+        object.__setattr__(self, "name", str(self.name)[:64])
+        object.__setattr__(self, "unit", str(self.unit)[:16])
+        object.__setattr__(self, "points", tuple(pts[-MAX_SERIES_POINTS:]))
+
+
 @dataclass(frozen=True)
 class Snapshot:
     """What a plugin publishes.
@@ -63,8 +94,10 @@ class Snapshot:
     facts: Mapping[str, Any] = field(default_factory=dict)
     partial: bool = False
     removed: tuple[str, ...] = ()
+    series: tuple[Series, ...] = ()  # plugin API 1.8; ``partial`` merges by name, else they replace the set
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "series", tuple(self.series)[:MAX_SERIES])
         object.__setattr__(self, "items", tuple(self.items))
         object.__setattr__(self, "facts", _freeze(self.facts))
         object.__setattr__(self, "removed", tuple(self.removed))
@@ -96,6 +129,7 @@ class SourceView:
     status: SourceStatus
     now: float
     tz: str = "UTC"  # IANA name of the zone the displays use (general.timezone), for widgets that show times
+    series: Mapping[str, Series] = _NO_SERIES  # the source's time series by name (plugin API 1.8)
 
     def item(self, key: str) -> Item | None:
         for it in self.items:
@@ -216,6 +250,8 @@ class Store:
         self._widgets: dict[str, Mapping[str, Callable[..., Any]]] = {}
         self._items: dict[str, dict[str, Item]] = {}
         self._facts: dict[str, dict[str, Any]] = {}
+        self._series: dict[str, dict[str, Series]] = {}
+        self._series_ro: dict[str, Mapping[str, Series]] = {}
         self._facts_ro: dict[str, Mapping[str, Any]] = {}  # read-only views of _facts (the dicts are replaced, never mutated)
         self._status: dict[str, SourceStatus] = {}
         self._acks: dict[str, _Ack] = {}
@@ -312,6 +348,8 @@ class Store:
         self._items.pop(source_id, None)
         self._facts.pop(source_id, None)
         self._facts_ro.pop(source_id, None)
+        self._series.pop(source_id, None)
+        self._series_ro.pop(source_id, None)
         self._status.pop(source_id, None)
         self._widgets.pop(source_id, None)
         if self.plugin_state.pop(source_id, None) is not None:
@@ -368,7 +406,15 @@ class Store:
             else:
                 since = it.since if it.since is not None else now
             new[it.key] = it if it.since == since else replace(it, since=since)
-        changed = new != old or facts != self._facts.get(source_id)
+        if snapshot.partial:
+            series = dict(self._series.get(source_id, {}))
+        else:
+            series = {}
+        series.update({sr.name: sr for sr in snapshot.series})
+        series = dict(list(series.items())[:MAX_SERIES])
+        changed = new != old or facts != self._facts.get(source_id) or series != self._series.get(source_id, {})
+        self._series[source_id] = series
+        self._series_ro[source_id] = MappingProxyType(series)
         self._items[source_id] = new
         self._facts[source_id] = facts
         self._facts_ro[source_id] = MappingProxyType(facts)
@@ -442,6 +488,7 @@ class Store:
             status=st,
             now=self.clock(),
             tz=self.timezone,
+            series=self._series_ro.get(source_id) or _NO_SERIES,
         )
 
     # ---- problems ----------------------------------------------------------------

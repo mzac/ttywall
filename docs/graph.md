@@ -1,0 +1,50 @@
+# Graphs (the `graph` widget)
+
+![Internet page in graphics mode](images/internet-graph.png)
+
+A source can publish **time series** (plugin API 1.8, [docs/plugins.md](plugins.md)); the core `graph` widget draws them.
+It is built for network traffic: the download above a centre axis, the upload below it with its own scale, the 5-minute
+average bright and the 5-minute peak faint, hourly gridlines with a time label every 3 hours, four big numbers on top
+(download now, upload now, latency, volume of the range) and a latency strip with red ticks for packet loss.
+
+## Showing your internet connection (UniFi)
+
+The [`unifi`](plugins/unifi.md) source reads the gateway's 24 hour WAN history (a read-only `GET`, every 5 minutes, with the
+API key it already has) and publishes it as series `wan.rx`, `wan.tx` (average) and `wan.rx_max`, `wan.tx_max` (peak) in
+bit/s, `wan.latency`, `wan.latency_max` in ms and `wan.loss` in percent. Add a page with one `graph` box:
+
+```yaml
+pages:
+  internet:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: gateway.graph, at: [0, 0, 12, 12], options: {title: INTERNET}}   # "gateway" = your unifi source id
+```
+
+`deploy/dev/demo.yaml` has the same page fed by made-up traffic (`selftest` with `wan_series: true`).
+
+## Options
+
+| option | default | meaning |
+|---|---|---|
+| `title` | `INTERNET` | the heading |
+| `hours` | 24 | range shown (0.5 to 168; at most what the source holds) |
+| `stats` | true | the row of big numbers |
+| `strip` | true | the latency strip |
+| `pixels` | `auto` | `off` = always the text version |
+| `down`, `up`, `down_peak`, `up_peak`, `latency`, `latency_max`, `loss` | `wan.rx`, `wan.tx`, `wan.rx_max`, `wan.tx_max`, `wan.latency`, `wan.latency_max`, `wan.loss` | names of the series to draw; empty = leave out |
+
+Rates are shown as kbit/s, Mbit/s or Gbit/s by the peak; the axes use round maxima (1, 2, 2.5, 5, 10, ...).
+
+## Where it looks how
+
+- **Graphics displays** (pixel box, like the clock): the smooth anti-aliased picture above, scaled to the box (the design is
+  1920x1080). It is redrawn only when the data changes or the minute ticks. Colours are theme roles `graph_down`,
+  `graph_up`, `graph_latency` and `graph_loss` (defaults cyan, amber, green, red; a theme sets one to a palette entry).
+- **Text displays, the web mirror and `/view`**: the same structure in characters: big digits (from 26 rows and 56 columns,
+  else one line of numbers), a half-block mirrored graph, a latency line. It renders from 40x8 up.
+
+## Not yet
+
+Prometheus range queries, an InfluxDB source, SNMP interface counters and a Telegraf recipe will publish the same series
+(follow-up issues); then the same widget draws them.

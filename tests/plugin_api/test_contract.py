@@ -12,12 +12,12 @@ import pytest
 
 import ttywall.plugin_api as api
 
-PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "Severity",
+PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "GraphWidget", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "Series", "Severity",
                 "SizeHints", "Snapshot", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 7)
+    assert api.API_VERSION == (1, 8)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -76,7 +76,7 @@ def test_needs_reentry_becomes_auth_error():
 def test_data_classes():
     assert [f.name for f in dataclasses.fields(api.Item)] == [
         "key", "title", "severity", "detail", "since", "upstream_ack", "labels"]
-    assert [f.name for f in dataclasses.fields(api.Snapshot)] == ["items", "facts", "partial", "removed"]
+    assert [f.name for f in dataclasses.fields(api.Snapshot)] == ["items", "facts", "partial", "removed", "series"]
     assert [(m.name, m.value) for m in api.Severity] == [("OK", 0), ("INFO", 1), ("WARN", 2), ("UNKNOWN", 3), ("CRIT", 4)]
     assert issubclass(api.AuthError, Exception)
     assert [f.name for f in dataclasses.fields(api.SizeHints)] == ["min", "preferred", "max", "grow"]
