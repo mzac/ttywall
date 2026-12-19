@@ -424,11 +424,10 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 input.cam-crop { width:4.5rem; min-width:0; }
 .cam-showrow { grid-column:1/-1; }
 /* layout custom: the camera boxes on a grid, drawn with the page editor's box look (.pe-b, .pe-h, .pe-ph) */
-.pe-camstage { flex:1; min-height:14rem; display:flex; align-items:flex-start; justify-content:center; padding:6px; box-sizing:border-box; overflow:hidden; }
-.pe-camstage[hidden] { display:none; }
-.cam-stage { background-color:#05080c; border:1px solid var(--line); box-sizing:content-box; flex:none;
-  background-image:linear-gradient(to right, rgba(86,212,221,.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(86,212,221,.16) 1px, transparent 1px);
+/* the camera boxes are drawn over the page editor's preview (.pe-stage), on a grid of the page's cells */
+.cam-ov { background-image:linear-gradient(to right, rgba(86,212,221,.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(86,212,221,.22) 1px, transparent 1px);
   background-size:calc(100% / var(--gc,12)) calc(100% / var(--gr,8)); }
+.cam-ov[hidden] { display:none; }
 .cam-b { display:block; }
 .pe-b.cam-b:not(.sel) { background:rgba(86,212,221,.18); }   /* a camera box stands out from the empty (black) cells */
 .cam-b span { display:flex; align-items:center; gap:.3rem; }
