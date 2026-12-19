@@ -172,11 +172,14 @@ Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a 
 - **Page**: layout (`auto`, `1`, `2x2`, `3x3`, `1+3`, **Custom (drag and resize)**), fit, interval, captions, sharpen.
   Keys the form does not know (for example `tolerance`, `resolution`) are kept as they are.
 - **Custom layout**: choosing it starts from where the current layout puts the cameras (converted to cells, so nothing
-  jumps) and shows a grid under the preview with one box per camera, labelled with its name and a status dot (never a
+  jumps) and draws a grid over the server's preview (the same stage as other pages, which shows labelled placeholder tiles; the grid covers the page's area between the header and footer rows) with one box per camera, labelled with its name and a status dot (never a
   picture). It follows the page editor's rules: drag a box to move it, drag its edges or corners to resize it, the other
   boxes make room. With the keyboard: Tab to a box, arrow keys move it, Shift + arrow keys resize it (the change is
   announced). A camera you add takes the first free spot; when the boxes fill the grid, the largest box gives up half
-  of its place (it says so). Removing a camera frees its cells. **Grid columns / rows** change the grid: the boxes keep
+  of its place (it says so). **A new camera goes to** can instead split the selected box even when there is room, and
+  **and takes** picks which half the new camera gets (right or lower, left or upper). **Undo** and **Redo** (buttons,
+  Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, up to 50 steps) cover adding, removing, ordering, moving, resizing, the grid and the
+  layout; typed settings keep their field's own undo. Removing a camera frees its cells. **Grid columns / rows** change the grid: the boxes keep
   their share of the screen (a 24-column grid doubles every box's columns); when that cannot be done exactly (a coarser
   grid), boxes outside it are brought in, or the change is refused with a message. Save writes `layout: custom`,
   `grid` and an `at` per camera, the cameras in reading order; choosing a preset again drops `grid` and `at`. The

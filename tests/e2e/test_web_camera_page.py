@@ -156,12 +156,12 @@ def test_camera_page_phone(base):
 # ---- layout custom: drag and resize the camera boxes ---------------------------------------------------------------
 
 def box_rect(pg, name):
-    return pg.evaluate("""(n) => { const b = Array.from(document.querySelectorAll('#pe-camstage .pe-b')).find(x => x.getAttribute('aria-label').startsWith('camera ' + n + ','));
+    return pg.evaluate("""(n) => { const b = Array.from(document.querySelectorAll('#pe-stage .cam-ov .pe-b')).find(x => x.getAttribute('aria-label').startsWith('camera ' + n + ','));
         const r = b.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }""", name)
 
 
 def cell_centre(pg, c, r, w, h):
-    s = pg.evaluate("""() => { const r = document.querySelector('#pe-camstage .cam-stage').getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }""")
+    s = pg.evaluate("""() => { const r = document.querySelector('#pe-stage').getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }""")
     cols, rows = int(pg.input_value("[aria-label='camera grid columns']")), int(pg.input_value("[aria-label='camera grid rows']"))
     return s["x"] + s["w"] * (c + w / 2) / cols, s["y"] + s["h"] * (r + h / 2) / rows
 
@@ -204,41 +204,42 @@ def run_custom(base, size, name):
             pg.fill("#page-id", name)
             for n in ("Driveway", "Porch", "Garage"):
                 pg.check(f"[aria-label='use camera {n}']")
-            assert pg.is_hidden("#pe-camstage")
+            assert pg.is_hidden("#pe-stage .cam-ov")
             pg.select_option("[aria-label='camera page layout']", "custom")
-            pg.wait_for_selector("#pe-camstage .pe-b")
-            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+            assert pg.locator("#pe-stage .cam-ov .pe-b").count() == 3
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Driveway')")
             assert pg.evaluate(UNLABELLED) == []
             # the auto layout of three cameras (2 x 2 cells of 6 x 4) is where they start: nothing jumped
             assert pg.input_value("[aria-label='camera grid columns']") == "12" and pg.input_value("[aria-label='camera grid rows']") == "8"
             d0, p0, g0 = (box_rect(pg, n) for n in ("Driveway", "Porch", "Garage"))
             assert abs(d0["w"] - p0["w"]) < 2 and abs(p0["x"] - (d0["x"] + d0["w"])) < 2 and abs(g0["y"] - (d0["y"] + d0["h"])) < 2
-            assert not pg.locator("#pe-camstage img, #pe-camstage canvas").count()
+            assert not pg.locator("#pe-stage .cam-ov img, #pe-stage .cam-ov canvas").count()
             # the labelled boxes carry the status dot (no picture)
-            assert "Porch" in pg.inner_text("#pe-camstage") and pg.locator("#pe-camstage .cam-dot").count() == 3
+            assert "Porch" in pg.inner_text("#pe-stage .cam-ov") and pg.locator("#pe-stage .cam-ov .cam-dot").count() == 3
             shot(pg, f"camera-custom-start-{size['width']}")
             # move Porch to the empty lower right (6, 4)
-            pg.locator("#pe-camstage").scroll_into_view_if_needed()
+            pg.locator("#pe-stage .cam-ov").scroll_into_view_if_needed()
             c = box_rect(pg, "Porch")
             x1, y1 = cell_centre(pg, 6, 4, 6, 4)
             pg.mouse.click(c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)     # select first (a touch screen needs it)
             c = box_rect(pg, "Porch")
             drag(pg, c["x"] + c["w"] / 2, c["y"] + c["h"] / 2, x1, y1)
-            assert "column 7, row 5, 6 by 4" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            assert "column 7, row 5, 6 by 4" in pg.get_attribute("#pe-stage .cam-ov .pe-b.sel", "aria-label")
             # resize Driveway wider by two cells with its east handle
             dr = box_rect(pg, "Driveway")
             pg.mouse.click(dr["x"] + dr["w"] / 2, dr["y"] + dr["h"] / 2)
-            h = pg.locator("#pe-camstage .pe-b.sel .pe-h[data-z=e]").bounding_box()
-            cw = pg.evaluate("() => document.querySelector('#pe-camstage .cam-stage').getBoundingClientRect().width") / 12
+            h = pg.locator("#pe-stage .cam-ov .pe-b.sel .pe-h[data-z=e]").bounding_box()
+            cw = pg.evaluate("() => document.querySelector('#pe-stage').getBoundingClientRect().width") / 12
             drag(pg, h["x"] + h["width"] / 2, h["y"] + h["height"] / 2, h["x"] + h["width"] / 2 + 2 * cw, h["y"] + h["height"] / 2)
-            assert "6 by 4" not in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
-            assert "column 1, row 1, 8 by 4 cells" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            assert "6 by 4" not in pg.get_attribute("#pe-stage .cam-ov .pe-b.sel", "aria-label")
+            assert "column 1, row 1, 8 by 4 cells" in pg.get_attribute("#pe-stage .cam-ov .pe-b.sel", "aria-label")
             # keyboard: Garage one cell right, then one cell narrower with Shift
-            pg.focus("#pe-camstage .pe-b[aria-label^='camera Garage,']")
+            pg.focus("#pe-stage .cam-ov .pe-b[aria-label^='camera Garage,']")
             pg.keyboard.press("ArrowDown")                               # at the bottom already: refused, said
             assert "edge of the grid" in pg.inner_text("#pe-camstatus")
             pg.keyboard.press("Shift+ArrowLeft")
-            assert "column 1, row 5, 5 by 4 cells" in pg.get_attribute("#pe-camstage .pe-b.sel", "aria-label")
+            assert "column 1, row 5, 5 by 4 cells" in pg.get_attribute("#pe-stage .cam-ov .pe-b.sel", "aria-label")
             shot(pg, f"camera-custom-edited-{size['width']}")
             # the preview of the server draws labelled placeholders at the places
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Driveway')")
@@ -246,7 +247,7 @@ def run_custom(base, size, name):
             # a grid of 12 x 6 does not fit the lower row at row 5..8: the boxes are brought in
             pg.fill("[aria-label='camera grid rows']", "6"); pg.keyboard.press("Tab")
             assert pg.input_value("[aria-label='camera grid rows']") == "6"
-            assert all("row 5" not in (b or "") or "by 4" not in b for b in pg.eval_on_selector_all("#pe-camstage .pe-b", "e => e.map(x => x.getAttribute('aria-label'))"))
+            assert all("row 5" not in (b or "") or "by 4" not in b for b in pg.eval_on_selector_all("#pe-stage .cam-ov .pe-b", "e => e.map(x => x.getAttribute('aria-label'))"))
             pg.fill("[aria-label='camera grid rows']", "8"); pg.keyboard.press("Tab")
             # save and reload: the YAML has layout custom, the grid and every at
             pg.click("#page-apply")
@@ -263,14 +264,14 @@ def run_custom(base, size, name):
             pg.reload()
             pg.goto(base + "displays#pages")
             pg.click(f"#pages tr[data-id='{name}'] button:has-text('Edit')")
-            pg.wait_for_selector("#pe-camstage .pe-b")
+            pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
             assert pg.input_value("[aria-label='camera page layout']") == "custom"
-            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            assert pg.locator("#pe-stage .cam-ov .pe-b").count() == 3
             assert box_rect(pg, "Driveway")["w"] > box_rect(pg, "Porch")["w"] * 1.2
             # switching back to a preset: positions and grid are not written
             shot(pg, f"camera-custom-reopened-{size['width']}")
             pg.select_option("[aria-label='camera page layout']", "2x2")
-            assert pg.is_hidden("#pe-camstage")
+            assert pg.is_hidden("#pe-stage .cam-ov")
             pg.click("#page-apply")
             pg.wait_for_selector("#page-id:disabled")
             g, ats = stored_at(pg, name)
@@ -310,11 +311,11 @@ def test_custom_layout_full_grid_add_and_grid_scale(base):
             for n in ("Porch", "Driveway"):
                 pg.check(f"[aria-label='use camera {n}']")
             pg.select_option("[aria-label='camera page layout']", "custom")
-            pg.wait_for_selector("#pe-camstage .pe-b")
-            labels = lambda: pg.eval_on_selector_all("#pe-camstage .pe-b", "e => e.map(x => x.getAttribute('aria-label'))")
+            pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+            labels = lambda: pg.eval_on_selector_all("#pe-stage .cam-ov .pe-b", "e => e.map(x => x.getAttribute('aria-label'))")
             assert any("column 1, row 1, 6 by 8" in x for x in labels()) and any("column 7, row 1, 6 by 8" in x for x in labels())
             pg.check("[aria-label='use camera Garage']")
-            assert pg.locator("#pe-camstage .pe-b").count() == 3
+            assert pg.locator("#pe-stage .cam-ov .pe-b").count() == 3
             assert "takes half of the place" in pg.inner_text("#pe-camstatus")
             assert any("Garage, column 1, row 5, 6 by 4" in x for x in labels()), labels()   # the box is taller than wide on screen: split across
             # numbered row by row (as the display picks them), no reorder buttons
@@ -328,5 +329,84 @@ def test_custom_layout_full_grid_add_and_grid_scale(base):
             assert pg.input_value("[aria-label='camera grid columns']") == "24"    # at most 24, the field says so
             shot(pg, "camera-custom-fullgrid-1280")
             assert errors == [], errors
+        finally:
+            br.close()
+
+
+def test_custom_layout_undo_redo_where_and_overlay(base):
+    """#173: the boxes are drawn over the server's preview, undo and redo (buttons and keys) cover add, remove, move and
+    layout, and a new camera can take a chosen half of the selected camera."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", "undopage")
+                pg.check("[aria-label='use camera Porch']")
+                pg.select_option("[aria-label='camera page layout']", "custom")
+                pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+                boxes = lambda: [b.replace(", selected", "") for b in pg.eval_on_selector_all("#pe-stage .cam-ov .pe-b", "e => e.map(x => x.getAttribute('aria-label'))")]
+                # over the preview: the same rectangle, and the preview shows the placeholder, no picture
+                pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Porch')")
+                pv, ov = (pg.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }", s)
+                          for s in ("#preview", "#pe-stage .cam-ov"))
+                # the page's area: the preview's width, without its header and footer rows (where the tiles are)
+                row = pv[3] / 67
+                want = [pv[0], pv[1] + row, pv[2], pv[3] - 2 * row]
+                assert all(abs(a - b) < 2 for a, b in zip(want, ov)), (want, ov)
+                assert not pg.locator("#pe-stage img, #pe-stage canvas").count()
+                # add Driveway: second half; undo takes it away, redo brings it back
+                pg.check("[aria-label='use camera Driveway']")
+                assert len(boxes()) == 2
+                pg.click("#pe-camform >> button:has-text('Undo')")
+                assert len(boxes()) == 1 and not pg.is_checked("[aria-label='use camera Driveway']")
+                pg.click("#pe-camform >> button:has-text('Redo')")
+                assert len(boxes()) == 2 and pg.is_checked("[aria-label='use camera Driveway']")
+                # the first half goes to the new camera when asked
+                pg.click("#pe-camform >> button:has-text('Undo')")
+                pg.select_option("[aria-label='which half the new camera takes']", "first")
+                pg.check("[aria-label='use camera Driveway']")
+                assert any("Driveway, column 1, row 1, 6 by 8" in b for b in boxes()), boxes()
+                assert any("Porch, column 7, row 1, 6 by 8" in b for b in boxes()), boxes()
+                # a camera added to a chosen (selected) box, while there is free room elsewhere
+                pg.locator("#pe-stage .cam-ov .pe-b[aria-label^='camera Porch,']").focus()
+                pg.select_option("[aria-label='where a new camera goes']", "selected")
+                pg.select_option("[aria-label='which half the new camera takes']", "second")
+                pg.check("[aria-label='use camera Garage']")
+                assert any("Porch, column 7, row 1, 3 by 8" in b or "Porch, column 7, row 1, 6 by 4" in b for b in boxes()), boxes()
+                # keyboard: Ctrl+Z (focus on a box) undoes, Ctrl+Y redoes; move a box, undo puts it back
+                pg.locator("#pe-stage .cam-ov .pe-b[aria-label^='camera Garage,']").focus()
+                before = boxes()
+                pg.keyboard.press("Shift+ArrowLeft")
+                assert boxes() != before
+                pg.keyboard.press("Control+z")
+                assert boxes() == before, (boxes(), before)
+                pg.keyboard.press("Control+y")
+                assert boxes() != before
+                after = boxes()
+                pg.keyboard.press("Control+z")
+                assert boxes() == before
+                pg.keyboard.press("Control+Shift+z")
+                assert boxes() == after
+                pg.keyboard.press("Control+z")
+                assert boxes() == before
+                # a bounded history: the Undo button is disabled again once all is undone
+                for _ in range(60):
+                    if pg.is_disabled("#pe-camform >> button:has-text('Undo')"):
+                        break
+                    pg.click("#pe-camform >> button:has-text('Undo')")
+                assert pg.is_disabled("#pe-camform >> button:has-text('Undo')")
+                shot(pg, f"camera-custom-overlay-{size['width']}")
+                assert errors == [], errors
+                pg.context.close()
         finally:
             br.close()

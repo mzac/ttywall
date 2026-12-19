@@ -1678,7 +1678,7 @@
     function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock'); }  // radar: kept as it is
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
-        root: $('pe-camform'), stageHost: $('pe-camstage'), el: el, visible: visible, api: api,
+        root: $('pe-camform'), stage: $('pe-stage'), el: el, visible: visible, api: api,
         displays: function () { return layout.displays || []; },
         onChange: schedulePreview,
         say: function (t) { var s = $('pe-camstatus'); s.hidden = false; s.textContent = visible(t); if (camSay) clearTimeout(camSay); camSay = setTimeout(function () { s.textContent = ''; }, 8000); },
@@ -1693,7 +1693,7 @@
     }
     function setKind(k) {
       pkind = k; $('page-form').dataset.kind = k; $('page-kind').value = k;
-      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras'; if (k !== 'cameras') $('pe-camstage').hidden = true; $('pe-clockform').hidden = k !== 'clock';
+      $('pe-camform').hidden = k !== 'cameras'; $('pe-camstatus').hidden = k !== 'cameras'; $('pe-clockform').hidden = k !== 'clock';
       if (k === 'cameras') {
         camForm().show(pgfx && pgfx.scene === 'cameras' ? pgfx : null, pageLocked);
       }
@@ -1735,6 +1735,8 @@
         pvCols = d.cols; pvRows = d.rows;
         $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
         drawRuns($('preview'), d.lines, d.palette);
+        // the page's area is the preview without its header and footer rows: the camera boxes (#173) use it too
+        var st = $('pe-stage').style; st.setProperty('--pv-top', (100 / pvRows) + '%'); st.setProperty('--pv-bot', (100 / pvRows) + '%');
         fit(); syncOverlay();
       }, function (e) { if (seq === previewSeq) $('prev-info').textContent = visible(e.message); });
     }
