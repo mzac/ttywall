@@ -101,6 +101,14 @@ def _value_sources(options: Any) -> set[str]:
     return {str((s.get("source") if isinstance(s, Mapping) else None) or top) for s in specs}
 
 
+def _strip_holds(store: Any, options: Any, sources: set[str]) -> bool:
+    """A core ``strip`` box holds when it shows a source with a crit (every source when it names none)."""
+    from ttywall.render.stripwidget import shown_sources
+
+    named = shown_sources(options if isinstance(options, Mapping) else None)
+    return bool((named or set(store.source_ids())) & sources)
+
+
 def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     """Pages (in order) that hold an unacknowledged crit: a ``problems`` box while any crit is open, or a box
     of a source that has one. Used for hold-on-problem."""
@@ -114,7 +122,8 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
-                    or (w == "value" and _value_sources(b.get("options")) & sources):
+                    or (w == "value" and _value_sources(b.get("options")) & sources) \
+                    or (w == "strip" and _strip_holds(store, b.get("options"), sources)):
                 out.append(name)
                 break
     return out

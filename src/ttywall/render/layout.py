@@ -248,6 +248,20 @@ def _draw_note_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], s
         _draw_notice(inner, ["note: render error"], W.C_RED)
 
 
+def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+                    scroll: Mapping[int, int]) -> None:
+    """The core ``strip`` widget (#159, render/stripwidget.py): one coloured cell per source, no border."""
+    from ttywall.render import stripwidget as S
+
+    canvas.fill()
+    _mark(marks, canvas, canvas, box, index, box.title or "strip", "", scroll)
+    try:
+        S.draw_strip(canvas, store, box.options)
+    except Exception:
+        log.exception("strip widget failed")
+        _draw_notice(canvas, ["strip: render error"], W.C_RED)
+
+
 def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> None:
     """The core ``messages`` widget (#130, render/messages.py): the messages this display gets, newest first."""
     from ttywall.render import messages as M
@@ -306,6 +320,10 @@ def _draw_box(
 
     if box.widget == "messages":
         _draw_messages_box(store, canvas, box, info)
+        return
+
+    if box.widget == "strip":
+        _draw_strip_box(store, canvas, box, index, marks, scroll)
         return
 
     plugin_id, _, wname = box.widget.partition(".")
@@ -510,7 +528,7 @@ def render_page(
     env = pixels if pixels is not None else PixelEnv(cameras=getattr(store, "cameras", None),
                                                      timezone=header_info.timezone)
     rects = box_rects(page, area.w, area.h)
-    fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= MIN_BOX_H]
+    fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= (1 if r[0].widget == "strip" else MIN_BOX_H)]
     has_problems = any(b.widget == "problems" for b in page.boxes)
     if not fit or (has_problems and not any(r[0].widget == "problems" for r in fit)):
         # terminal too small for this page: keep only the essential PROBLEMS box

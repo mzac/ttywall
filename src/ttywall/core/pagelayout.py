@@ -27,6 +27,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "summary": ((28, 6), (50, 10)),
     "alerts": ((32, 8), (80, 16)),
     "note": ((12, 3), (40, 8)),  # core static text widget
+    "strip": ((16, 1), (160, 2)),  # core status strip
     "messages": ((24, 5), (60, 10)),  # core message board widget
 }
 _OTHER = ((24, 6), (60, 12))

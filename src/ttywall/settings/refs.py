@@ -36,6 +36,10 @@ def box_sources(box: Any) -> set[str]:
         return set()
     if box.get("widget") == "value":
         return _value_sources(box.get("options"))
+    if box.get("widget") == "strip":
+        o = box.get("options")
+        raw = o.get("sources") if isinstance(o, dict) and isinstance(o.get("sources"), list) else []
+        return {x for x in ((s.get("source") if isinstance(s, dict) else s) for s in raw) if isinstance(x, str) and x}
     sid = _widget_source(box.get("widget"))
     return {sid} if sid else set()
 
