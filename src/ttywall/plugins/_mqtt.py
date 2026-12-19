@@ -1,8 +1,9 @@
 """A minimal, subscribe-only MQTT 3.1.1 client for the ``mqtt_topic`` plugin (docs/plugins/mqtt_topic.md).
 
 Read-only by construction: the only packets this module ever sends are CONNECT, SUBSCRIBE, PINGREQ, PUBACK (for a
-QoS 1 message a broker delivers anyway) and DISCONNECT. There is no function that sends a PUBLISH. Subscriptions
-ask for QoS 0, so brokers deliver at most once and nothing needs acknowledging in practice.
+QoS 1 message a broker delivers) and DISCONNECT. There is no function that sends a PUBLISH. Subscriptions ask for
+QoS 0 (at most once) or QoS 1 (at least once, answered with PUBACK, which is protocol, not a publish); QoS 2 is
+never requested. MQTT 5 is not implemented (3.1.1 is understood by every broker).
 """
 
 from __future__ import annotations
@@ -85,7 +86,10 @@ class Subscriber:
 
     def __init__(self, host: str, port: int, *, client_id: str, username: str | None = None,
                  password: str | None = None, tls: ssl.SSLContext | None = None, keepalive: int = 30,
-                 timeout: float = 10.0) -> None:
+                 timeout: float = 10.0, qos: int = 0) -> None:
+        if qos not in (0, 1):
+            raise ValueError("qos is 0 or 1")
+        self.qos = qos
         self.host, self.port, self.client_id = host, port, client_id
         self.username, self.password, self.tls = username, password, tls
         self.keepalive, self.timeout = keepalive, timeout
@@ -122,6 +126,14 @@ class Subscriber:
             raise MqttError("malformed packet length")
         if n > MAX_PACKET:
             left = n
+            if b0 >> 4 == PUBLISH and (b0 >> 1) & 3 == 1:
+                # a QoS 1 message too big to keep still needs its PUBACK, or it stays in the broker's in-flight
+                # window (Mosquitto stops delivering after 20 of them): read topic + packet id, then drop the rest
+                tlen = int.from_bytes(await self._r.readexactly(2), "big")
+                await self._r.readexactly(tlen)
+                pid = await self._r.readexactly(2)
+                left -= 4 + tlen
+                self._send(packet(PUBACK, 0, pid))
             while left:
                 left -= len(await self._r.readexactly(min(left, 65536)))
             return b0 >> 4, b0 & 15, None
@@ -221,11 +233,11 @@ class Subscriber:
             raise MqttError("unexpected packet from the broker")
 
     async def subscribe(self, filters: list[str]) -> list[str]:
-        """Subscribe (QoS 0). Returns the filters the broker refused (an ACL, usually)."""
+        """Subscribe (at the QoS given to the constructor). Returns the filters the broker refused (an ACL, usually)."""
         if not filters or len(filters) > MAX_FILTERS:
             raise ValueError("between 1 and %d topic filters" % MAX_FILTERS)
         pid = next(self._ids) & 0xFFFF or 1
-        body = pid.to_bytes(2, "big") + b"".join(_str(f) + b"\0" for f in filters)
+        body = pid.to_bytes(2, "big") + b"".join(_str(f) + bytes([self.qos]) for f in filters)
         self._send(packet(SUBSCRIBE, 2, body))
         # messages may arrive before the SUBACK (retained ones): _expect keeps them queued in order
         held: list[Any] = []

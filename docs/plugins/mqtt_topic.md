@@ -2,7 +2,7 @@
 
 Shows values and states from any MQTT topic: a temperature a sensor publishes, `online`/`offline` of a device, a
 battery level inside a JSON document. It connects to a broker, subscribes and listens. It is **read-only**: it never
-publishes (its MQTT client has no way to send a PUBLISH; it sends only CONNECT, SUBSCRIBE, ping and DISCONNECT), so it
+publishes (its MQTT client has no way to send a PUBLISH; it sends only CONNECT, SUBSCRIBE, ping, DISCONNECT and, for a QoS 1 delivery, the PUBACK the protocol requires), so it
 cannot change anything on the topics it watches. Retained messages give each topic its start value.
 
 ## Which broker
@@ -10,6 +10,20 @@ cannot change anything on the topics it watches. Retained messages give each top
 Leave `host` empty and the source uses the broker ttywall itself is connected to (Settings > MQTT): its host, port,
 TLS, user name and password. Name a `host` to read another broker; then `port`, `tls`, `username` and the `password`
 secret are this source's own. When the Settings > MQTT broker changes, sources that use it reconnect.
+
+## QoS and the protocol
+
+The client speaks MQTT 3.1.1, which every broker understands (MQTT 5 is not implemented). Subscriptions ask for QoS 0
+(`qos: 0`, the default) or QoS 1 (`qos: 1`): with QoS 1 the broker sends messages published at QoS 1 or 2 as QoS 1
+and ttywall answers each with a PUBACK. The session is clean, so the broker keeps nothing for ttywall while it is
+disconnected and does not resend after a reconnect; retained messages give the start values either way. QoS 1 is for
+brokers or ACLs that expect it; for a status display QoS 0 is enough.
+
+## Watching the broker itself (`$SYS`)
+
+A wildcard in the first level does not match topics that begin with `$` (the standard), so `#` never shows Mosquitto's
+statistics. Name them explicitly, e.g. `$SYS/broker/clients/connected title=Clients` or `$SYS/broker/load/+/1min`
+(the second level onwards can use wildcards). The broker user needs read access to `$SYS/#` in its ACL.
 
 ## The account to create
 
@@ -58,6 +72,7 @@ Payload text is untrusted: only printable characters are shown.
 | `tls` | boolean |  | **TLS.** Connect with TLS (verified like every source: the common options ca_file and verify apply) |
 | `username` | string |  | **User name.** Only when the broker needs a login to read |
 | `stale_after` | number | `0` | **Stale after.** A topic with no message for this long becomes unknown. 0: never (a per-topic stale= wins) (s) |
+| `qos` | `0` / `1` | `0` | **QoS.** Subscription quality of service: 0 (at most once) or 1 (each message is acknowledged; the session is clean, so nothing is kept for ttywall while it is disconnected) |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

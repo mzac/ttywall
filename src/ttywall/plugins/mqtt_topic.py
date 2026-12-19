@@ -289,6 +289,10 @@ class MqttTopicPlugin(Plugin):
             "stale_after": {"type": "number", "minimum": 0, "default": 0, "title": "Stale after",
                             "description": "A topic with no message for this long becomes unknown. 0: never (a per-topic stale= wins)",
                             "x-ttywall": {"order": 6, "unit": "s"}},
+            "qos": {"type": "integer", "enum": [0, 1], "default": 0, "title": "QoS",
+                    "description": "Subscription quality of service: 0 (at most once) or 1 (each message is acknowledged; "
+                                   "the session is clean, so nothing is kept for ttywall while it is disconnected)",
+                    "x-ttywall": {"order": 7}},
         },
     }
 
@@ -319,7 +323,8 @@ class MqttTopicPlugin(Plugin):
         user = ctx.value("username") or None
         pw = (ctx.secret("password") or None) if user else None
         return Subscriber(host, port, client_id=f"ttywall-src-{_secrets.token_hex(4)}", username=user, password=pw,
-                          tls=sslctx, timeout=float(ctx.config.get("timeout") or 10))
+                          tls=sslctx, timeout=float(ctx.config.get("timeout") or 10),
+                          qos=1 if int(ctx.config.get("qos") or 0) == 1 else 0)
 
     async def _open(self, ctx: Context, rules: list[dict[str, Any]]) -> Subscriber:
         sub = self._sub(ctx)
