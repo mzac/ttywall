@@ -18,6 +18,23 @@ from tests.plugins.fakes.base import FakeBase
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "unifi.json"
 
 
+def synthetic_history(n: int = 289, end_ms: int = 1_700_000_000_000) -> list[dict[str, Any]]:
+    """5-minute WAN history points (synthetic): a daily swell in download, small upload, a latency bump, some loss."""
+    import math
+
+    out = []
+    for i in range(n):
+        x = i / (n - 1)
+        swell = 0.5 + 0.5 * math.sin(6.28 * x * 2 - 1.0)
+        rx = (4 + 60 * swell ** 3 + (90 if i % 97 == 40 else 0)) * 1e6
+        tx = (0.3 + 3 * swell ** 2) * 1e6
+        out.append({"timestamp": end_ms - (n - 1 - i) * 300_000, "avg_rx_rate_bps": rx, "max_rx_rate_bps": rx * 1.6,
+                    "avg_tx_rate_bps": tx, "max_tx_rate_bps": tx * 1.8,
+                    "avg_latency_ms": 14 + 6 * swell + (25 if i % 120 == 60 else 0), "max_latency_ms": 20 + 10 * swell,
+                    "avg_packet_loss_pct": 1.5 if i % 70 == 35 else 0.0})
+    return out
+
+
 class FakeUnifi(FakeBase):
     def __init__(self, key: str = "synthetic-unifi-key-0001", site: str = "default") -> None:
         super().__init__()
@@ -43,12 +60,15 @@ class FakeUnifi(FakeBase):
         path = request.path
         if any(f in path for f in self.forbidden_paths):
             return web.json_response({"code": "FORBIDDEN"}, status=403)
-        for tail in ("stat/health", "stat/device", "stat/sta", "sites"):
+        for tail in ("stat/health", "stat/device", "stat/sta", "sites", "aggregated-dashboard"):
             if path.endswith(tail):
                 self.hits[tail] = self.hits.get(tail, 0) + 1
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
         d = self.data
+        if path == f"/proxy/network/v2/api/site/{self.site}/aggregated-dashboard":
+            self.history_query = dict(request.query)
+            return web.json_response({"wan_activity": {"total_activity": {"history": synthetic_history()}}})
         p = f"/proxy/network/api/s/{self.site}/stat/"
         if path == p + "health":
             return web.json_response({"meta": {"rc": "ok"}, "data": copy.deepcopy(d["health"])})

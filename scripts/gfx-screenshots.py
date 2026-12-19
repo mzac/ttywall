@@ -3,7 +3,7 @@
 
 Synthetic data only: the radar shows made-up traffic (tests/render/gfx/synth.py) around a public airport on the
 bundled vector map; the camera page shows four CC0 photos from Wikimedia Commons (docs/images/src, credits in
-docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment.
+docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment; the internet graph is seeded random traffic.
 
     PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images]
 """
@@ -95,6 +95,32 @@ def studio(out: Path) -> None:
     sc.render(T - 12 * 3600 + 37.4).convert("RGB").save(out / "studio-clock.png", optimize=True)   # 15:23 in Amsterdam
 
 
+def graph(out: Path) -> None:
+    """internet-graph.png: the ``graph`` widget as a pixel box over a whole 1080p screen, from synthetic WAN history
+    (seeded random traffic: an evening swell, a few downloads and uploads, a latency bump, a little packet loss)."""
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins.base import PixelEnv
+    from ttywall.plugins.unifi import parse_wan_history
+    from ttywall.render.graphwidget import GraphWidget
+
+    rnd = random.Random(7)
+    end, hist = int(T) * 1000, []
+    for i in range(289):
+        x = i / 288
+        evening = max(0.0, math.sin((x - 0.15) * math.pi * 1.5)) ** 2            # busier in the evening
+        rx = 2e6 + evening * 18e6 * rnd.random() + (rnd.random() < 0.05) * rnd.uniform(40e6, 220e6)
+        tx = 0.4e6 + rnd.random() * 1.5e6 + (rnd.random() < 0.03) * rnd.uniform(5e6, 14e6)
+        bump = 28 if 205 <= i <= 212 else 0
+        lat = 11 + rnd.random() * 4 + bump
+        hist.append({"timestamp": end - (288 - i) * 300_000, "avg_rx_rate_bps": rx, "max_rx_rate_bps": rx * rnd.uniform(1.4, 2.6),
+                     "avg_tx_rate_bps": tx, "max_tx_rate_bps": tx * rnd.uniform(1.3, 2.2), "avg_latency_ms": lat,
+                     "max_latency_ms": lat * rnd.uniform(1.2, 2.0), "avg_packet_loss_pct": 2.0 if rnd.random() < 0.04 else 0.0})
+    ser = parse_wan_history({"wan_activity": {"total_activity": {"history": hist}}})
+    view = SourceView("wan", (), {"wan/ip": "203.0.113.7"}, SourceStatus(state=SourceState.FRESH, last_ok=T), T, "UTC", {x.name: x for x in ser})
+    img = GraphWidget({}).render_pixels(view, PixelEnv(timezone="UTC"), 1920, 1080, T)
+    img.save(out / "internet-graph.png", optimize=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "images"))
@@ -103,7 +129,8 @@ def main() -> None:
     radar(out)
     cameras(out)
     studio(out)
-    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png")
+    graph(out)
+    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png and {out}/internet-graph.png")
 
 
 if __name__ == "__main__":

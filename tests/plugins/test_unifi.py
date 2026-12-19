@@ -76,7 +76,7 @@ async def test_healthy_classic_and_at_most_two_requests_in_flight(gw):
         f = snap.facts
         assert (f["devices"], f["devices_online"], f["clients"], f["clients_wired"], f["clients_wireless"]) == (4, 4, 5, 2, 3)
         assert f["wan/ip"] == "203.0.113.10" and f["gw/cpu"] == 7.5 and f["gw/temp"] == 58
-        assert set(gw.hits) == {"stat/health", "stat/device", "stat/sta"}
+        assert set(gw.hits) == {"stat/health", "stat/device", "stat/sta", "aggregated-dashboard"}
     assert 1 <= gw.max_inflight <= 2 and gw.violations == []
 
 
@@ -370,3 +370,42 @@ async def test_widgets_survive_tiny_empty_and_stale_views(gw):
         for w in UnifiPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_wan_history_series_and_graph_widget(gw):
+    async with Run(gw) as r:
+        await r.h.until(lambda: r.h.last.series)
+        ser = {s.name: s for s in r.h.last.series}
+        assert set(ser) == {"wan.rx", "wan.rx_max", "wan.tx", "wan.tx_max", "wan.latency", "wan.latency_max", "wan.loss"}
+        assert len(ser["wan.rx"].points) == 289 and ser["wan.rx"].unit == "bit/s"
+        assert ser["wan.rx"].points[-1][0] == 1_700_000_000.0
+        assert gw.history_query == {"historySeconds": "86400"}
+        assert gw.hits["aggregated-dashboard"] == 1
+        await r.step(60)            # polls again, the history only every 5 minutes
+        assert gw.hits["aggregated-dashboard"] == 1
+        await r.step(300)
+        assert gw.hits["aggregated-dashboard"] == 2
+    assert gw.violations == []
+
+
+async def test_wan_history_denied_does_not_fail_the_source(gw):
+    gw.forbidden_paths = {"aggregated-dashboard"}
+    async with Run(gw) as r:
+        assert r.h.last.items and not r.h.last.series
+        assert r.h.statuses == [] or all(str(s) != "failed" for s in r.h.statuses)
+
+
+async def test_wan_history_off_by_option(gw):
+    async with Run(gw, wan_history=False) as r:
+        assert "aggregated-dashboard" not in gw.hits and not r.h.last.series
+
+
+def test_graph_widget_golden():
+    from tests.plugins.fakes.unifi import synthetic_history
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins.unifi import parse_wan_history
+
+    ser = parse_wan_history({"wan_activity": {"total_activity": {"history": synthetic_history()}}})
+    v = SourceView("u", (), {"wan/ip": "203.0.113.10", "wan2/ip": "198.51.100.10"}, SourceStatus(state=SourceState.FRESH, last_ok=1.7e9), 1_700_000_000.0, "UTC",
+                   {s.name: s for s in ser})
+    check_golden("unifi_graph", UnifiPlugin.widgets["graph"]({}), v)

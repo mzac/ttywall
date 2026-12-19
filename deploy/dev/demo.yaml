@@ -3,7 +3,7 @@
 #   docker compose exec -u ttywall ttywall python -m ttywall config import /config/demo.yaml
 displays:
   view:
-    pages: [overview, detail]
+    pages: [overview, detail, internet]
   desk-1:
     pages: [overview, detail]
 
@@ -34,3 +34,7 @@ pages:
     boxes:
       - {widget: selftest.items, at: [0, 0, 12, 8]}
       - {widget: problems, at: [0, 8, 12, 4]}
+  internet:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: wan.graph, at: [0, 0, 12, 12], options: {title: INTERNET}}

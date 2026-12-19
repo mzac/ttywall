@@ -116,21 +116,23 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 7)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 8)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 7)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 8)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
 | `Column` | class | Table column. |
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
+| `GraphWidget` | class |  |
 | `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
 | `PixelBox` | class | A widget that can draw itself as pixels as well as text (plugin API 1.4, docs/plugins.md). |
 | `PixelCanvas` | class | `w` x `h` cells of pixels: `w` x `2h` on half-block profiles, `w` x `h` otherwise. |
 | `PixelEnv` | class | What a pixel box (`PixelBox`) is told about where it is drawn (plugin API 1.4). |
 | `Plugin` | class | Base class for source plugins. |
+| `Series` | class | A bounded time series a source publishes next to its items and facts (plugin API 1.8): `name` (unique in the source, e.g. |
 | `Severity` | class | Ordered severity. |
 | `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |
 | `Snapshot` | class | What a plugin publishes. |
@@ -572,6 +574,19 @@ the type can still be added. Names only, no paths.
 `ctx.load_state()` returns it, also after ttywall restarted. It is saved with the runtime state; a value that
 is too large or not JSON is dropped with a log line. Use it for what a restart must not forget (a baseline to
 compare against), not as a cache.
+
+### Time series (API 1.8)
+
+A source can publish bounded time series next to its items and facts: `Snapshot(items, facts, series=(Series("wan.rx",
+"bit/s", ((t0, v0), (t1, v1), ...)), ...))`. `name` is unique in the source (at most 64 characters), `unit` a short label,
+`points` are `(epoch seconds, value)`; the newest 2000 points of at most 32 series are kept, points that are not finite
+numbers are dropped. A `partial` snapshot merges series by name, any other replaces the set. Widgets read them from
+`view.series` (a read-only mapping name to `Series`). The core `graph` widget draws them (see `docs/graph.md`): add
+`"graph": GraphWidget` (from `ttywall.render.graphwidget`) to a plugin's `widgets` and publish series with the names
+the widget expects. Series are kept in memory only.
+
+`PixelEnv.role(name, default)` gives a pixel widget the colour its theme set for a pixel role (`graph_down`, `graph_up`,
+`graph_latency`, `graph_loss`), else `default`.
 
 ## 14. Versioning
 

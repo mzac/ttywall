@@ -25,7 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ttywall.config import parse_duration
 from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile, big_number, fit_scale)
-from ttywall.plugin_api import SizeHints
+from ttywall.plugin_api import GraphWidget, Series, SizeHints
 
 # private colour table (ANSI order); shared names live in render/widgets.py
 _SEV_FG = {
@@ -226,9 +226,12 @@ class SelfTestPlugin(Plugin):
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "properties": dict(SCENARIO_PROPS),
+        "properties": {**SCENARIO_PROPS,
+                       "wan_series": {"type": "boolean", "default": False, "title": "Synthetic WAN series",
+                                      "description": "Also publish 24 h of made-up WAN traffic and latency as series "
+                                                     "(wan.rx ...) and a WAN address fact (wan/ip, 203.0.113.7), for the graph widget (demo and screenshots)"}},
     }
-    widgets = {"summary": SummaryWidget, "items": ItemsWidget}
+    widgets = {"summary": SummaryWidget, "items": ItemsWidget, "graph": GraphWidget}
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         self._now = now
@@ -254,6 +257,11 @@ class SelfTestPlugin(Plugin):
         if out.snapshot is None:
             # stale window: wait without publishing. collect() sleeps afterwards.
             raise _Skip
+        if ctx.config.get("wan_series"):
+            from dataclasses import replace
+
+            facts = {**out.snapshot.facts, "wan/ip": "203.0.113.7"}  # a documentation address, like the unifi fact
+            return replace(out.snapshot, facts=facts, series=synthetic_wan_series(time.time()))
         return out.snapshot
 
     async def collect(self, ctx: Context):  # type: ignore[override]
@@ -265,6 +273,28 @@ class SelfTestPlugin(Plugin):
             except _Skip:
                 pass
             await asyncio.sleep(ctx.interval)
+
+
+def synthetic_wan_series(now: float) -> tuple[Series, ...]:
+    """24 h of made-up 5-minute WAN points ending at ``now``: an evening swell, short bursts, a latency bump."""
+    import math
+    import random
+
+    pts: dict[str, list[tuple[float, float]]] = {k: [] for k in ("rx", "rx_max", "tx", "tx_max", "latency", "latency_max", "loss")}
+    end = int(now // 300) * 300
+    for i in range(289):
+        t = end - (288 - i) * 300
+        r = random.Random(t)
+        x = i / 288
+        evening = max(0.0, math.sin((x - 0.15) * math.pi * 1.5)) ** 2
+        rx = 2e6 + evening * 18e6 * r.random() + (r.random() < 0.05) * r.uniform(40e6, 220e6)
+        tx = 0.4e6 + r.random() * 1.5e6 + (r.random() < 0.03) * r.uniform(5e6, 14e6)
+        lat = 11 + r.random() * 4 + (28 if 205 <= i <= 212 else 0)
+        for k, v in (("rx", rx), ("rx_max", rx * r.uniform(1.4, 2.6)), ("tx", tx), ("tx_max", tx * r.uniform(1.3, 2.2)),
+                     ("latency", lat), ("latency_max", lat * r.uniform(1.2, 2.0)), ("loss", 2.0 if r.random() < 0.04 else 0.0)):
+            pts[k].append((t, v))
+    units = {"rx": "bit/s", "rx_max": "bit/s", "tx": "bit/s", "tx_max": "bit/s", "latency": "ms", "latency_max": "ms", "loss": "%"}
+    return tuple(Series(f"wan.{k}", units[k], tuple(v)) for k, v in pts.items())
 
 
 class _Skip(Exception):

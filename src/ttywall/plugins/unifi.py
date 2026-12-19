@@ -16,12 +16,14 @@ from urllib.parse import quote
 
 import aiohttp
 
-from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, GraphWidget, Plugin, Series, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, notice)
 
 MAX_IN_FLIGHT = 2
+HISTORY_EVERY = 300.0  # seconds between reads of the WAN history (its points are 5-minute averages)
+HISTORY_SECONDS = 86400
 SEVERITY_DEFAULTS = {"wan_down": "crit", "device_offline": "crit", "ap_offline": "warn", "upgrading": "info",
                      "hot": "warn", "memory": "warn", "wan_quality": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -87,11 +89,14 @@ class UnifiPlugin(Plugin):
             "wan_latency_warn": {"type": "number", "default": 150, "title": "WAN latency warning",
                                  "description": "Milliseconds over 3 polls; 0 turns it off",
                                  "x-ttywall": {"order": 11, "group": "Problems", "unit": "ms"}},
+            "wan_history": {"type": "boolean", "default": True, "title": "WAN traffic history",
+                            "description": "Read the 24 h WAN traffic and latency history every 5 minutes (classic API) for the graph widget",
+                            "x-ttywall": {"order": 12, "group": "Rates", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 12, "group": "Problems", "advanced": True}},
+                         "x-ttywall": {"order": 13, "group": "Problems", "advanced": True}},
         },
     }
 
@@ -104,6 +109,7 @@ class UnifiPlugin(Plugin):
         self.devices: list[Mapping[str, Any]] | None = None
         self.clients: Mapping[str, int] | None = None
         self.breach: dict[str, int] = {}
+        self.series: tuple[Series, ...] = ()
         self._sid: str | None = None
         self._site_lock = asyncio.Lock()
         self._sem = asyncio.Semaphore(MAX_IN_FLIGHT)
@@ -127,6 +133,14 @@ class UnifiPlugin(Plugin):
                     return await r.json(content_type=None)
                 except ValueError:
                     raise ValueError(f"gateway answered non-JSON for {path}") from None
+
+    async def _wan_history(self, ctx: Context) -> tuple[Series, ...]:
+        """The 24 h WAN history of the dashboard API (read-only GET): 5-minute points with average and peak rates,
+        latency and packet loss, as series ``wan.rx``, ``wan.rx_max``, ``wan.tx``, ``wan.tx_max`` (bit/s),
+        ``wan.latency``, ``wan.latency_max`` (ms) and ``wan.loss`` (%)."""
+        site = quote(str(ctx.config.get("site", "default")), safe="")
+        body = await self._get(ctx, f"/v2/api/site/{site}/aggregated-dashboard", {"historySeconds": str(HISTORY_SECONDS)})
+        return parse_wan_history(body)
 
     async def _site_id(self, ctx: Context) -> str:
         async with self._site_lock:  # device and client polls may ask at the same time
@@ -174,8 +188,21 @@ class UnifiPlugin(Plugin):
         last = {k: -1e18 for k in every}
         failing: dict[str, float] = {}
         last_sig: Any = None
+        history = not integration and bool(cfg.get("wan_history", True))
+        hist_at = -1e18
         while True:
             now = self._now()
+            if history and now - hist_at >= HISTORY_EVERY - 1e-9:
+                hist_at = now
+                try:
+                    self.series = await self._wan_history(ctx)
+                except AuthError:
+                    history = False  # the key may read the rest but not this: the graph is off, the source stays up
+                    ctx.logger.warning("unifi: the API key may not read the WAN history; the graph has no data")
+                except (asyncio.CancelledError, KeyboardInterrupt):
+                    raise
+                except Exception as e:  # noqa: BLE001 an older controller without the endpoint must not fail the source
+                    ctx.logger.debug("unifi WAN history failed: %s", type(e).__name__)
             due = [k for k in every if now - last[k] >= every[k] - 1e-9]
             results = await asyncio.gather(*(self._fetch(ctx, k) for k in due), return_exceptions=True)
             for k, res in zip(due, results):
@@ -204,9 +231,10 @@ class UnifiPlugin(Plugin):
                     items, facts = self._evaluate(ctx)
                 except (KeyError, TypeError, AttributeError, ValueError) as e:
                     raise ValueError(f"unexpected answer from the gateway ({type(e).__name__})") from None
-                sig = (tuple((i.key, i.severity, i.detail) for i in items), tuple(sorted(facts.items(), key=str)))
+                sig = (tuple((i.key, i.severity, i.detail) for i in items), tuple(sorted(facts.items(), key=str)),
+                       tuple((x.name, len(x.points), x.points[-1] if x.points else None) for x in self.series))
                 if sig != last_sig:
-                    ctx.publish(Snapshot(items=tuple(items), facts=facts))
+                    ctx.publish(Snapshot(items=tuple(items), facts=facts, series=self.series))
                     last_sig = sig
                 else:
                     ctx.set_status("fresh")
@@ -347,6 +375,31 @@ class UnifiPlugin(Plugin):
         return kind, "offline" if st in CLASSIC_OFFLINE else "busy" if st in CLASSIC_BUSY else "online"
 
 
+def parse_wan_history(body: Any) -> tuple[Series, ...]:
+    """``wan_activity.total_activity.history`` of the aggregated dashboard answer as series (empty when absent)."""
+    try:
+        hist = body["wan_activity"]["total_activity"]["history"]
+    except (KeyError, TypeError):
+        return ()
+    if not isinstance(hist, list):
+        return ()
+    cols = (("wan.rx", "bit/s", "avg_rx_rate_bps"), ("wan.rx_max", "bit/s", "max_rx_rate_bps"),
+            ("wan.tx", "bit/s", "avg_tx_rate_bps"), ("wan.tx_max", "bit/s", "max_tx_rate_bps"),
+            ("wan.latency", "ms", "avg_latency_ms"), ("wan.latency_max", "ms", "max_latency_ms"),
+            ("wan.loss", "%", "avg_packet_loss_pct"))
+    out = []
+    for name, unit, key in cols:
+        pts = []
+        for h in hist:
+            if not isinstance(h, dict):
+                continue
+            t, v = _num(h.get("timestamp")), _num(h.get(key))
+            if t is not None and v is not None:  # a point without the value is a gap, not a zero
+                pts.append((t / 1000.0, v))
+        out.append(Series(name, unit, tuple(pts)))
+    return tuple(out) if any(x.points for x in out) else ()
+
+
 def _transient(e: BaseException) -> bool:
     """Failures that are normal on a busy gateway (timeouts, resets, 5xx): they count towards unreachable_after.
     A certificate that does not match (CA or pinned fingerprint) is never transient."""
@@ -432,7 +485,7 @@ class DevicesWidget:
                             Column("FIRMWARE", 8, 2)), rows)
 
 
-UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget}
+UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget, "graph": GraphWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)

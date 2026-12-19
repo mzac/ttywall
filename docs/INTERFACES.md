@@ -472,7 +472,7 @@ class Scheduler:
 The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Change them only deliberately;
 `tests/plugin_api/` pins the plugin side, `tests/settings/` the store side.
 
-### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 5))
+### 11.1 Plugin API (`ttywall.plugin_api`, API_VERSION = (1, 8))
 
 ```python
 # The ONLY module plugins import from. __all__ (pinned by tests/plugin_api/test_contract.py):
@@ -481,6 +481,7 @@ The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Chang
 #   PixelCanvas (1.3: vector drawing flushed to cells, render/raster.py)
 #   CATEGORIES, Plugin.category / summary / keywords (1.5: source picker metadata, section 11.1a)
 #   Context.load_state / save_state (1.7: a source keeps a small JSON value across restarts, in the runtime state under "plugins")
+#   Series, Snapshot.series, SourceView.series, PixelEnv.colours / role (1.8: bounded time series next to items and facts, section 23)
 #   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
@@ -1367,3 +1368,19 @@ would otherwise print any readable file as a code). Tests: `tests/render/test_qr
 (decodes the drawn grid on every profile), goldens `tests/golden/qr_*.txt`.
 
 The page editor shows these options as a form when a `note` box is selected (#201); other keys in the box options are kept.
+
+## 23. Time series and the `graph` widget (#319; user documentation in `docs/graph.md`)
+
+`core/state.py`: `Series(name, unit, points)` (points `(epoch s, value)`, sorted, finite, newest `MAX_SERIES_POINTS` = 2000 kept),
+`Snapshot.series` (at most `MAX_SERIES` = 32; `partial` merges by name, else replaces), `Store._series`, `SourceView.series`
+(read-only mapping). In memory only: not in the runtime state, backups or MQTT. `render/graphwidget.py` `GraphWidget` is a core
+widget a plugin lists in `widgets` (`unifi`, `selftest` do); its options are `OPTIONS_SCHEMA` (checked by `core/pageoptions.py`
+like any plugin widget). It is a `PixelBox`: `pixel_state` is a token of the series' lengths/last points, the minute, the
+zone, the options and `PixelEnv.colours`, so a quiet page redraws nothing and a minute tick redraws once;
+`render/gfx/graphpic.py` `draw(w, h, GraphData)` is the picture (the owner-approved look, scaled by `min(w/1920, h/1080)`).
+Text displays, the mirror and `/view` use `GraphWidget.render` (cells: big digits from 26 rows and 56 columns, a half-block
+mirrored graph from `PixelCanvas`, a latency line; from 40x8). Theme pixel roles `graph_down`, `graph_up`, `graph_latency`,
+`graph_loss` (`render/themes.py` `PIXEL_ROLE_DEFAULTS`, no console slot; `Theme.pixel_colours()` -> `PixelEnv.colours`).
+`unifi` (classic API, option `wan_history`, default on) publishes `wan.rx`, `wan.rx_max`, `wan.tx`, `wan.tx_max` (bit/s),
+`wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
+every 5 minutes; a failing or forbidden history never fails the source.
