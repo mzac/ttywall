@@ -116,7 +116,10 @@ class Theme:
         def rgb(slot: int) -> tuple[int, int, int]:
             hx = self.palette[remap[slot]].lstrip("#")
             return _visible((int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)))
-        out = [("crit", rgb(9)), ("ok", rgb(10)), ("warn", rgb(11)), ("info", rgb(12)), ("cyan", rgb(14))]
+        # a colour the theme leaves as dark16 has it (same entry, not remapped) keeps the scene's own tuned colour,
+        # so a theme that only sets e.g. `bar` does not change the pictures
+        out = [(name, rgb(slot)) for name, slot in (("crit", 9), ("ok", 10), ("warn", 11), ("info", 12), ("cyan", 14))
+               if self.palette[remap[slot]].lstrip("#").lower() != DARK16_PALETTE[slot]]
         set_ = {r for r, _ in self.roles}
         if "flash_a_bg" in set_:
             out.append(("flash_hi", rgb(V_FLASH_A_BG)))
