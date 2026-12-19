@@ -1,0 +1,196 @@
+"""endoflife plugin against the fake endoflife.date API (synthetic data only)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.endoflife import FakeEndOfLife
+from tests.plugins.harness import Harness, check_golden, view_of
+from ttywall.plugin_api import Severity
+from ttywall.plugins.base import validate_options
+from ttywall.plugins.endoflife import EndOfLifePlugin, parse_entry
+
+NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc).timestamp()
+
+
+@pytest.fixture
+async def eol():
+    f = FakeEndOfLife()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def make(eol, plugin=None, **config):
+    plugin = plugin or EndOfLifePlugin(now=lambda: NOW, pause=0)
+    return Harness(plugin, {"url": eol.url, **config})
+
+
+async def poll(eol, products, plugin=None, **config):
+    h = make(eol, plugin, products=products, **config)
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def by_key(snap):
+    return {i.key: i for i in snap.items}
+
+
+def test_schema_is_valid_and_strict():
+    jsonschema.Draft202012Validator.check_schema(EndOfLifePlugin.config_schema)
+    validate_options(EndOfLifePlugin, {"id": "e", "type": "endoflife", "products": ["debian:12"], "warn_days": 30,
+                                       "interval": "1d"})
+    for bad in ({"id": "e", "type": "endoflife"}, {"id": "e", "type": "endoflife", "products": []},
+                {"id": "e", "type": "endoflife", "products": ["a"], "warn_days": 0},
+                {"id": "e", "type": "endoflife", "products": ["a"], "severity": {"eol": "boom"}},
+                {"id": "e", "type": "endoflife", "products": ["a"], "token": "x"}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(EndOfLifePlugin, bad)
+    assert EndOfLifePlugin.api == 1 and EndOfLifePlugin.secrets == {}
+
+
+def test_entries():
+    assert parse_entry("Debian: 12") == ("debian", "12")
+    assert parse_entry("kubernetes:1.33") == ("kubernetes", "1.33")
+    assert parse_entry("postgresql") == ("postgresql", None)
+    for bad in ("", "../x", "a/b:1", "debian:1 2", ":12"):
+        with pytest.raises(ValueError):
+            parse_entry(bad)
+
+
+async def test_healthy_and_each_condition(eol):
+    snap = await poll(eol, ["debian:12", "debian:11", "debian:10", "postgresql", "examplelts:2", "examplelts:1"])
+    k = by_key(snap)
+    assert k["debian/12"].severity is Severity.INFO and "support ended 2026-06-10" in k["debian/12"].detail
+    assert k["debian/11"].severity is Severity.CRIT and "2026-08-31" in k["debian/11"].detail  # past EOL
+    assert k["debian/10"].severity is Severity.CRIT
+    assert k["postgresql/17"].severity is Severity.OK  # newest cycle
+    assert k["examplelts/2"].severity is Severity.OK and "no end of life" in k["examplelts/2"].detail
+    assert k["examplelts/1"].severity is Severity.CRIT
+    assert snap.facts["products"] == 6
+
+
+async def test_eol_soon_window_and_overrides(eol):
+    eol.tables["debian"][1]["eol"] = "2027-02-01"  # 44 days away
+    assert by_key(await poll(eol, ["debian:12"]))["debian/12"].severity is Severity.WARN
+    assert by_key(await poll(eol, ["debian:12"], warn_days=30))["debian/12"].severity is Severity.INFO
+    snap = await poll(eol, ["debian:12", "debian:10"], severity={"eol_soon": "info", "eol": "warn"})
+    assert by_key(snap)["debian/12"].severity is Severity.INFO and by_key(snap)["debian/10"].severity is Severity.WARN
+    eol.tables["debian"][1]["eol"] = "2028-06-10"  # clears
+    assert by_key(await poll(eol, ["debian:12"], warn_days=30))["debian/12"].severity is Severity.INFO
+
+
+async def test_cache_keeps_requests_few_and_is_polite(eol):
+    t = [NOW]
+    p = EndOfLifePlugin(now=lambda: t[0], pause=0)
+    await poll(eol, ["debian:12", "debian:11", "postgresql"], plugin=p)
+    await poll(eol, ["debian:12"], plugin=p)
+    assert eol.count("debian") == 1 and eol.count("postgresql") == 1  # one request per product
+    t[0] += 13 * 3600
+    await poll(eol, ["debian:12"], plugin=p)
+    assert eol.count("debian") == 2
+    assert eol.violations == [] and all(m == "GET" for m, _ in eol.requests)
+
+
+async def test_cache_follows_the_url_and_the_product_list(eol):
+    p = EndOfLifePlugin(now=lambda: NOW, pause=0)
+    await poll(eol, ["debian:12", "postgresql"], plugin=p)
+    await poll(eol, ["debian:12"], plugin=p)
+    assert list(p._cache) == [f"{eol.url}/api/debian.json"]  # postgresql dropped from the cache
+    other = FakeEndOfLife()
+    await other.start()
+    try:
+        await poll(other, ["debian:12"], plugin=p)  # a new url asks the new server, not the old cache
+        assert other.count("debian") == 1 and list(p._cache) == [f"{other.url}/api/debian.json"]
+    finally:
+        await other.stop()
+
+
+def test_list_shows_over_for_a_cycle_ended_without_a_date():
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot as S
+    from ttywall.plugin_api import Item
+    from ttywall.render.term import LINUX
+    items = (Item("x/1", "x 1", Severity.CRIT, "end of life (no date)",
+                  labels={"kind": "product", "product": "x", "cycle": "1", "eol": "", "days": "0"}),
+             Item("y/2", "y 2", Severity.CRIT, "end of life on 2026-01-01",
+                  labels={"kind": "product", "product": "y", "cycle": "2", "eol": "2026-01-01", "days": "-352"}))
+    text = render(EndOfLifePlugin.widgets["list"]({}), view_of(S(items=items), now=NOW), 40, 8, LINUX)
+    lines = [ln for ln in str(text).splitlines() if ln.startswith(("x ", "y "))]
+    assert lines[0].startswith("x ") and "over" in lines[0] and "today" not in str(text)
+
+
+async def test_stale_cache_survives_an_outage(eol):
+    t = [NOW]
+    p = EndOfLifePlugin(now=lambda: t[0], pause=0)
+    await poll(eol, ["debian:12"], plugin=p)
+    t[0] += 13 * 3600
+    eol.status_override = 503
+    snap = await poll(eol, ["debian:12"], plugin=p)
+    assert by_key(snap)["debian/12"].severity is Severity.INFO and snap.facts["stale"] == 1
+
+
+async def test_unreachable_and_http_errors_raise(eol):
+    eol.status_override = 500
+    with pytest.raises(ConnectionError):
+        await poll(eol, ["debian:12"])
+    await eol.stop()
+    with pytest.raises(Exception):
+        await poll(eol, ["debian:12"])
+
+
+async def test_unknown_product_or_cycle_is_a_loud_failure(eol):
+    del eol.tables["postgresql"]  # 404: configuration problem, loud
+    with pytest.raises(ValueError, match="does not know the product 'postgresql'"):
+        await poll(eol, ["debian:12", "postgresql"])
+    with pytest.raises(ValueError, match="no cycle '99'"):
+        await poll(eol, ["debian:99"])
+
+
+async def test_malformed_answer_raises(eol):
+    for raw in ("{}", "[]", "[1, 2]", "not json", '[{"cycle": "1", "eol": 5}]'):
+        eol.raw = raw
+        with pytest.raises(ValueError):
+            await poll(eol, ["debian:1"])
+
+
+async def test_test_method(eol):
+    h = make(eol, products=["debian:10", "debian:13"])
+    assert await h.plugin.test(h.ctx) == "connected; 2 products checked, 1 need attention"
+    await h.sessions.close()
+
+
+async def test_no_secret_or_log_leak(eol, caplog):
+    caplog.set_level(logging.DEBUG)
+    snap = await poll(eol, ["debian:12"])
+    assert "token" not in json.dumps([i.__dict__ for i in snap.items], default=str).lower() + caplog.text.lower()
+
+
+async def test_widget_golden_frames(eol):
+    snap = await poll(eol, ["debian:13", "debian:12", "debian:11", "debian:10", "postgresql:16", "examplelts:2", "examplelts:1"])
+    check_golden("endoflife_list", EndOfLifePlugin.widgets["list"]({}), view_of(snap, now=NOW))
+    check_golden("endoflife_problems", EndOfLifePlugin.widgets["problems"]({}), view_of(snap, now=NOW))
+
+
+def test_widget_survives_empty_and_tiny_views():
+    from ttywall.core.state import Snapshot
+    for w, h in ((40, 8), (1, 1), (0, 0)):
+        from tests.plugins.harness import render
+        from ttywall.render.term import LINUX
+        render(EndOfLifePlugin.widgets["list"]({}), view_of(Snapshot()), w, h, LINUX)
+
+
+async def test_no_login_so_no_auth_failed(eol):
+    """endoflife.date needs no credentials: a 401/403 is an ordinary failure (never auth_failed), with back-off."""
+    from ttywall.plugin_api import AuthError
+    eol.status_override = 403
+    with pytest.raises(ConnectionError) as e:
+        await poll(eol, ["debian:12"])
+    assert not isinstance(e.value, AuthError)
