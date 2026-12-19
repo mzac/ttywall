@@ -180,6 +180,7 @@
       if (!b) return;
       var id2 = encodeURIComponent(b.closest('tr').dataset.id), act = b.dataset.act, p;
       if (act === 'identify' || act === 'reconnect') p = api('POST', 'displays/' + id2 + '/command', { command: act });
+      else if (act === 'reset-radar') p = api('POST', 'displays/' + id2 + '/command', { command: 'reset_radar_view' });
       else if (act === 'rotate') p = api('POST', 'displays/' + id2 + '/key', {});
       else if (act === 'enable' || act === 'disable') p = api('PATCH', 'displays/' + id2, { enabled: act === 'enable' });
       else {

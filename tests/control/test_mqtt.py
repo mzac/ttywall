@@ -156,6 +156,7 @@ def test_stale_sources_attribute(world, clock):
     ("ttywall/display/wall.2/prev_page/set", "PRESS", ("prev_page", "wall.2", None)),
     ("ttywall/display/desk-1/rotate/set", "ON", ("rotate", "desk-1", True)),
     ("ttywall/display/desk-1/identify/set", "PRESS", ("identify", "desk-1", None)),
+    ("ttywall/display/desk-1/reset_radar_view/set", "PRESS", ("reset_radar_view", "desk-1", None)),
     ("ttywall/ack_all/set", "PRESS", ("ack_all", None, None)),
     ("ttywall/mute/set", "ON", ("mute", None, True)),
     ("ttywall/mute_minutes/set", "30", ("mute_minutes", None, 30.0)),

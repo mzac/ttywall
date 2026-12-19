@@ -541,6 +541,20 @@ class ViewerRegistry:
         self._wake.set()
         return True
 
+    def reset_radar_view(self, display: str, page: str | None = None, *, by: str = "") -> list[str]:
+        """Forget the remembered radar view of a display (one page or all) and show the page's own view at once (#365).
+        Works for a display that is offline too; returns the pages that had a remembered view."""
+        gone = self.store.reset_radar_views(display, page)
+        v = self._viewers.get(display)
+        ks = getattr(v, "keys", None) if v is not None else None
+        if ks is not None and (page is None or page == v.page):
+            g = ks.gfx
+            g.follow, g.pre = False, None
+            g.range_km, g.de, g.dn, g.sweep = None, 0.0, 0.0, None
+            v.last_grid = None
+            self._wake.set()
+        return gone
+
     def camera_of(self, display: str) -> str | None:
         """The name of the camera a command is showing on ``display`` now, or None."""
         v = self._viewers.get(display)

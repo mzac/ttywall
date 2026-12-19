@@ -167,6 +167,13 @@ class StoreController:
         if fn is not None:
             fn(display, by=self._by(by))
 
+    def reset_radar_view(self, display: str, page: str | None = None, *, by: str | None = None) -> list[str]:
+        """Forget the remembered radar zoom, pan and sweep of a display (one page, or all) (#365)."""
+        fn = getattr(self.viewers, "reset_radar_view", None)
+        if fn is not None:
+            return fn(display, page, by=self._by(by))
+        return self.store.reset_radar_views(display, page)
+
     # ---- M11: what a display shows now (an override of its assignment; None goes back to the assignment) -----
 
     def _refresh(self, display: str) -> None:

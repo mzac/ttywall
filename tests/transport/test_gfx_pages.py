@@ -595,3 +595,32 @@ def test_remembered_views_are_capped_and_bad_entries_dropped_on_load(clock):
     assert st2.radar_view("d1", "ok") == (25.0, 1.0, -2.0, True)
     assert st2.radar_view("d1", "none") == (None, 3.0, 0.0, None)
     assert all(st2.radar_view("d1", p) is None for p in ("nan", "neg", "short", "str"))
+
+
+def test_reset_radar_view_through_the_controller_clears_live_and_saved_view(clock):
+    from ttywall.control.controller import StoreController
+
+    r = _kb_rig(clock)
+    _press(r, clock, "+", "s")
+    assert r.store.radar_view("d1", "radar") is not None
+    gone = StoreController(r.store, r.reg).reset_radar_view("d1")
+    assert gone == ["radar"] and r.v.keys.gfx.view_default() and r.store.radar_view("d1", "radar") is None
+    assert r.reg.reset_radar_view("d1") == []
+    assert r.reg.reset_radar_view("nobody") == []        # an unknown or offline display: nothing, no error
+
+
+def test_a_held_pan_key_writes_the_database_about_once_a_second(clock):
+    r = _kb_rig(clock)
+    writes = []
+    orig = r.store._dirty_save
+    r.store._dirty_save = lambda: (writes.append(1), orig())[1]
+    _press(r, clock, "enter", "+")
+    n = len(writes)
+    for _ in range(10):
+        clock.advance(0.05)
+        r.reg.keyboard.on_key(r.v, "right")
+    assert 1 <= len(writes) - n <= 2
+    clock.advance(1.5)
+    r.reg.render_pass()
+    assert len(writes) - n <= 2 and r.store.radar_view("d1", "radar")[1] > 0
+    assert not r.v.keys.view_unsaved

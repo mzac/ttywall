@@ -337,6 +337,8 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
         add("button", dev, dev_block, "identify", "Identify", both,
             command_topic=n.d_entity_set(d, "identify"), payload_press="PRESS", icon="mdi:identifier")
+        add("button", dev, dev_block, "reset_radar_view", "Reset radar view", both,
+            command_topic=n.d_entity_set(d, "reset_radar_view"), payload_press="PRESS", icon="mdi:radar")
         add("sensor", dev, dev_block, "size", "Size", both, state_topic=n.d_state(d),
             value_template="{{ value_json.size }}", entity_category="diagnostic")
         add("sensor", dev, dev_block, "pi_temperature", "Pi temperature", both, state_topic=n.d_state(d),
@@ -606,7 +608,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "lock_vt", "camera", "message"}
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "lock_vt", "camera", "message",
+                 "reset_radar_view"}
     elif len(parts) == 4 and parts[0] == "timer":
         return _parse_timer(config, parts[1], parts[2], parts[3], payload.strip())
     elif len(parts) == 1:
@@ -623,7 +626,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return None if b is None else Command(entity, display, b)
     if entity == "message":
         return _parse_message(display, payload)
-    if entity in ("next_page", "prev_page", "identify", "ack_all", "clear_messages"):
+    if entity in ("next_page", "prev_page", "identify", "reset_radar_view", "ack_all", "clear_messages"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
         return Command(entity, display, p) if p in page_options(config, display or "") else None
@@ -904,6 +907,8 @@ class MqttBridge:
             c.rotate(d, v)  # type: ignore[arg-type]
         elif cmd.name == "identify":
             c.identify(d)  # type: ignore[arg-type]
+        elif cmd.name == "reset_radar_view":
+            c.reset_radar_view(d)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "dashboard":
             c.set_dashboard(d, v)  # type: ignore[arg-type]
         elif cmd.name == "theme":

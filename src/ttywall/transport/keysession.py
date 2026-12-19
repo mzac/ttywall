@@ -62,6 +62,7 @@ ZOOM_NM = (5.0, 10.0, 25.0, 50.0, 80.0, 100.0, 150.0, 200.0, 250.0)  # ... and i
 NM_KM = 1.852
 FOLLOW_KM = 25.0  # a follow zooms to this range (10 NM in aviation units), or keeps the current one if closer
 LOST_NOTE_S = 4.0
+VIEW_SAVE_EVERY = 1.0  # seconds between database writes of the radar view while keys keep changing it (#365)
 
 
 def zoom_step(cur_km: float, direction: int, units: str = "metric") -> float:
@@ -146,6 +147,8 @@ class KeyState:
     counts: dict[str, int] = field(default_factory=lambda: {r: 0 for r in WAKE_RESULTS})
     gfx: GfxView = field(default_factory=GfxView)
     cam: CamView = field(default_factory=CamView)
+    view_saved: float = -1e9  # when the radar view was last written to the database
+    view_unsaved: bool = False
 
     def active(self, now: float) -> bool:
         return self.last_key is not None and now - self.last_key < self.cfg.idle
@@ -354,7 +357,13 @@ class Keyboard:
         if ks.gfx.follow or not v.page:
             return
         g = ks.gfx
-        self.reg.store.set_radar_view(v.display_id, v.page, None if g.view_default() else g.view())
+        now = self.reg.clock()
+        quick = now - ks.view_saved < VIEW_SAVE_EVERY  # a held pan key: memory now, the database about once a second
+        self.reg.store.set_radar_view(v.display_id, v.page, None if g.view_default() else g.view(), save=not quick)
+        if quick:
+            ks.view_unsaved = True
+        else:
+            ks.view_saved, ks.view_unsaved = now, False
 
     def keyboard_active(self, v: "Viewer | None") -> bool:
         return bool(v is not None and v.keys is not None and v.keys.active(self.reg.clock()))
@@ -724,6 +733,9 @@ class Keyboard:
         if ks is None:
             return GfxView()
         self._sync_view(v, ks)
+        if ks.view_unsaved and now - ks.view_saved >= VIEW_SAVE_EVERY:
+            self.reg.store.flush_radar_views()
+            ks.view_saved, ks.view_unsaved = now, False
         if not ks.gfx.live_default() and now - ks.gfx.at >= GFX_VIEW_IDLE:
             # selection, follow and control end; the remembered view stays (#339)
             if ks.gfx.follow and ks.gfx.pre is not None:
