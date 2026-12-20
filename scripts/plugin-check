@@ -5,7 +5,7 @@
     scripts/plugin-check mything --file my/mything.py  # a plugin file (also: --tests, --golden, --docs)
     scripts/plugin-check example --template            # examples/plugin-template/
     scripts/plugin-check --all                         # every built-in plugin: docs page + current tables
-    scripts/plugin-check --write-docs                  # regenerate the generated parts of docs/plugins*.md
+    scripts/plugin-check --write-docs                  # regenerate the generated parts of docs/plugins*.md and llms.txt
 
 Prints every item with PASS / FAIL / SKIP and exits 1 when an automated item fails.
 Items that need a person (request rate, content of the docs page) are listed as REVIEW.
@@ -535,7 +535,10 @@ def main() -> int:
     if a.write_docs:
         for f, ok in docs_state(True):
             print(f"{'updated or current':>18}: {f}")
-        return 0
+        # llms.txt lists every docs/plugins page: keep it in step (tests/test_docs_checks.py).
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-llms-txt.py")])
+        print(f"{'updated or current' if r.returncode == 0 else 'FAILED':>18}: llms.txt")
+        return r.returncode
     if a.all:
         from ttywall.plugins.base import load_registry
 
@@ -544,6 +547,9 @@ def main() -> int:
             report("PASS" if page.exists() else "FAIL", f"{n}: docs/plugins/{n}.md exists", "")
         for f, ok in docs_state(False):
             report("PASS" if ok else "FAIL", f"{f} is current", "" if ok else "run scripts/plugin-check --write-docs")
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-llms-txt.py"), "--check"])
+        report("PASS" if r.returncode == 0 else "FAIL", "llms.txt is current",
+               "" if r.returncode == 0 else "run scripts/plugin-check --write-docs")
     elif a.name:
         check(a.name, a)
         for f, ok in docs_state(False):

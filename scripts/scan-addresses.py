@@ -48,6 +48,9 @@ DOMAIN_OK_SUFFIX = (
     "cnpg.io", "argoproj.io", "example.edu", "example.xyz", "tailnet-synthetic.ts.net", "a.b.ts.net",
     "json-schema.org", "iana.org", "crazymax.dev", "naturalearthdata.com", "ourairports.com", "naciscdn.org",
     "llmstxt.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
+    # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
+    "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "pagerduty.com",
+    "atlassian.com", "example.atlassian.net",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
 )
 # File-name-like tails that look like domains (module.attr, file.ext, ...).

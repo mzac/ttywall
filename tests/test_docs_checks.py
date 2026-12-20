@@ -182,14 +182,14 @@ def test_scrubber_cli_prints_nothing_when_it_refuses(tmp_path):
 
 def test_llms_txt_is_current():
     gen = _load("gen_llms_txt", "gen-llms-txt.py")
-    assert (ROOT / "llms.txt").read_text(encoding="utf-8") == gen.build(), "run scripts/gen-llms-txt.py"
+    assert (ROOT / "llms.txt").read_text(encoding="utf-8") == gen.build(), "run scripts/plugin-check --write-docs (or scripts/gen-llms-txt.py)"
 
 
 def test_llms_txt_lists_every_plugin_page_and_is_well_formed():
     text = (ROOT / "llms.txt").read_text(encoding="utf-8")
     assert text.startswith("# ttywall\n\n> ")
     for page in (ROOT / "docs/plugins").glob("*.md"):
-        assert f"docs/plugins/{page.name})" in text, f"llms.txt misses {page.name}"
+        assert f"docs/plugins/{page.name})" in text, f"llms.txt misses {page.name}: run scripts/plugin-check --write-docs"
 
 
 def test_scrubber_findings_name_the_place_not_the_value():
