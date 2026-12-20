@@ -1771,13 +1771,18 @@
     }
     $('page-id').addEventListener('input', syncQr);
     // a page not saved yet that is renamed after a password was typed: the server moves the pending password along
-    $('page-id').addEventListener('change', function () {
+    // (the saves wait for the move: a click on Apply straight from the Name field fires 'change' first)
+    var pwPageId = '', pwMove = Promise.resolve();  // the id a pending password was stored under (a page not saved yet)
+    function movePending() {
       var now = $('page-id').value.trim();
-      if (pageStored || !pwPageId || pwPageId === now || !now) return;
-      var from = pwPageId;
-      api('POST', 'pages/' + encodeURIComponent(from) + '/pending-secrets/move', { to: now }).then(function () { pwPageId = now; schedulePreview(); }, function (e) { say(e.message); });
-    });  // a new page's password can be typed once it has a name (#415)
-    var pwPageId = '';  // the id a pending password was stored under (a page not saved yet)
+      if (pageStored || !pwPageId || pwPageId === now || !now) return pwMove;
+      var from = pwPageId; pwPageId = now;
+      pwMove = pwMove.then(function () {
+        return api('POST', 'pages/' + encodeURIComponent(from) + '/pending-secrets/move', { to: now });
+      }).then(function () { schedulePreview(); }, function (e) { if (pwPageId === now) pwPageId = from; say(e.message); });
+      return pwMove;
+    }
+    $('page-id').addEventListener('change', movePending);  // a new page's password can be typed once it has a name (#415)
     function qrOptions(fn) {
       if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
       fn(o);
@@ -2363,7 +2368,7 @@
 
     function editPage(o, kind) {
       var d = o ? o.doc : kind === 'cameras' || kind === 'clock' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
-      pageLocked = !!(o && o.locked) || ro; pageStored = !!o;
+      pageLocked = !!(o && o.locked) || ro; pageStored = !!o; pwPageId = '';
       // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
       // below disables what this page needs
       $('page-form').querySelectorAll('input,select,textarea,button').forEach(function (n) { n.disabled = false; });
@@ -2502,7 +2507,7 @@
       ev.preventDefault(); clearErr();
       var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
       var doc; try { doc = collectPage(); } catch (e) { return err(e); }
-      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(reload, pageErr);
+      movePending().then(function () { return api('PUT', 'pages/' + encodeURIComponent(id), doc); }).then(reload, pageErr);
     });
     // Apply: save and keep editing (the dialog stays open; the page list behind it is brought up to date)
     $('page-apply').addEventListener('click', function () {
@@ -2510,7 +2515,7 @@
       var id = $('page-id').value.trim(); if (!id) return err(new Error('give the page a name'));
       var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var b = $('page-apply'); b.disabled = true;
-      api('PUT', 'pages/' + encodeURIComponent(id), doc).then(function () {
+      movePending().then(function () { return api('PUT', 'pages/' + encodeURIComponent(id), doc); }).then(function () {
         b.disabled = false; $('page-id').disabled = true; pageStored = true; syncQr();  // saved: from now on this is an existing page
         var o = layout.pages.filter(function (x) { return x.id === id; })[0];
         if (o) o.doc = doc; else layout.pages.push({ id: id, doc: doc, locked: false, origin: 'ui' });

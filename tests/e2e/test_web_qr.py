@@ -127,9 +127,7 @@ def test_pending_password_survives_a_rename_and_draws_in_the_preview(base, size,
                                  " || document.querySelector('#preview').textContent.includes('qr: needs')")
             assert pw not in pg.inner_text("#page-form")
             pg.fill("#page-id", "guest-wifi-" + name)
-            pg.press("#page-id", "Tab")
-            pg.wait_for_timeout(500)
-            pg.click("#page-apply")
+            pg.click("#page-apply")  # straight from the Name field: the save waits for the move
             pg.wait_for_function("() => document.querySelector('#page-apply') && !document.querySelector('#page-apply').disabled")
             pg.wait_for_function("() => /saved/.test(document.body.innerText)")
             body = pg.evaluate("() => fetch('api/v1/pages').then(r => r.text())")
