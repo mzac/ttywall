@@ -602,3 +602,271 @@ async def test_sensor_failure_holds_across_air_and_sky_packets():
     finally:
         await h.stop()
         hub.close()
+
+
+# ---- data for the weather graphics (#563): everything computed locally from synthetic packets ----------------------
+
+
+class _Cfg:
+    def __init__(self, **config):
+        self.config = config
+
+
+def direct(now=T0, **config):
+    """A plugin fed directly (no socket): set up like run() does, packets through ``feed``."""
+    p = WeatherFlowPlugin(now=lambda: now)
+    p._setup(_Cfg(timezone="UTC", **config))
+    p.started = now
+    p._roll_rain(now)
+    return p
+
+
+def put(p, raw, now):
+    p.feed(tp.parse_packet(raw), now)
+
+
+def test_beaufort_and_bands():
+    assert [tp.beaufort(v) for v in (0.0, 0.6, 3.0, 7.7, 15.0, 40.0)] == [0, 1, 2, 4, 7, 12]
+    assert [tp.band_of(v) for v in (0.5, 3.0, 5.0, 12.0, 20.0)] == [0, 0, 1, 2, 3]
+
+
+def test_dir_range_wraps_north_and_variable_rule():
+    assert tp.dir_range([350, 10, 0]) == (350.0, 10.0, 20.0)
+    assert tp.dir_range([90, 90]) == (90.0, 90.0, 0.0)
+    assert tp.dir_range([200, 230, 260]) == (200.0, 260.0, 60.0)
+    assert tp.wind_variable(2.0, 10) is True            # 3.9 kt: at 6 kt or less
+    assert tp.wind_variable(6.0, 30) is False           # 11.7 kt, a swing under 60
+    assert tp.wind_variable(6.0, 60) is True
+    assert tp.wind_variable(0.2, 90) is False           # calm is not variable
+
+
+def test_tendency_words_and_codes():
+    assert [tp.tendency_word(x) for x in (0.05, 1.0, -1.5, 2.0, -4.0, 7.0)] == [
+        "steady", "rising slowly", "falling slowly", "rising", "falling quickly", "rising very rapidly"]
+    assert tp.tendency_word(None) == ""
+    # (3 h ago, 1.5 h ago, now) -> WMO 0200
+    cases = {(1000, 1002, 1001): 0, (1000, 1002, 1002.2): 1, (1000, 1001, 1002): 2, (1000, 1000, 1002): 3,
+             (1000, 1000, 1000): 4, (1000, 998, 999.5): 5, (1000, 998, 998): 6, (1000, 999, 998): 7, (1000, 1000, 998): 8}
+    for (a, b, c), code in cases.items():
+        assert tp.tendency_code(a, b, c) == code, (a, b, c)
+    assert tp.tendency_code(None, 1, 1) is None
+
+
+def test_rain_bands():
+    assert [tp.rain_band(x) for x in (None, 0, 1.0, 2.5, 5.0, 20.0, 60.0)] == ["", "none", "light", "light", "moderate", "heavy", "violent"]
+
+
+def test_sun_times_and_altitude_against_known_values():
+    # London, 2027-06-21 (about 03:43 UTC sunrise, 20:21 UTC sunset); noon altitude about 62 degrees
+    ref = 1_813_579_200.0       # 2027-06-21 12:00 UTC (checked below)
+    assert datetime_utc(ref).startswith("2027-06-21 12:00")
+    st = tp.sun_times(ref, 51.5, -0.12)
+    assert abs(st["rise"] - (ref - 8 * 3600 - 17 * 60)) < 4 * 60
+    assert abs(st["set"] - (ref + 8 * 3600 + 21 * 60)) < 4 * 60
+    assert tp.sun_altitude(st["noon"], 51.5, -0.12) == pytest.approx(62, abs=1)
+    assert tp.sun_altitude(st["noon"] + 12 * 3600, 51.5, -0.12) < -10
+    assert tp.sun_times(ref, 78.0, 15.0)["polar"] == "day"                 # Svalbard in June
+    assert tp.sun_times(ref, -78.0, 15.0)["polar"] == "night"
+
+
+def datetime_utc(ts):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def test_wind_statistics_two_and_ten_minutes():
+    p = direct()
+    now = T0 + 600
+    for i in range(200):                                 # 10 minutes of samples every 3 s, direction swinging 200..260
+        t = T0 + i * 3
+        put(p, fk.rapid_wind(t, 6.0 + (i % 5), 200 + (i % 7) * 10), t)
+    put(p, fk.obs_st(now, avg=7.0, gust=10, wdir=230), now)
+    f = p.facts(now)
+    assert f["wind_dir_min"] == 200 and f["wind_dir_max"] == 260 and f["wind_dir_swing"] == 60
+    assert f["wind_variable"] is True and f["wind_variable_text"] == "200V260"
+    assert f["wind_10min_max"] == pytest.approx(10 * 3.6, abs=0.2) and f["wind_10min_min"] == pytest.approx(6 * 3.6, abs=0.2)
+    assert f["wind_2min"] == pytest.approx(8 * 3.6, abs=1.5) and 200 <= f["wind_2min_dir"] <= 260
+    assert sum(f["wind_dir_hist16"]) == sum(sum(b) for b in f["wind_dir_bands"]) > 0
+    assert f["wind_dir_hist16"][tp.COMPASS.index("SW")] > 0                # 225 degrees
+    assert f["wind_ms"] == 7.0 and f["wind_gust_ms"] == 10.0 and f["beaufort"] == 4 and "wind_now_ms" in f
+
+
+def test_calm_two_minute_direction_hidden():
+    p = direct()
+    for i in range(10):
+        put(p, fk.rapid_wind(T0 + i * 3, 0.2, 100), T0 + i * 3)
+    f = p.facts(T0 + 30)
+    assert "wind_2min_dir" not in f and f["wind_2min"] == pytest.approx(0.7, abs=0.1) and not f.get("wind_variable")
+
+
+def feed_day(p, start, temps, pressures=None, step=600, rain=None):
+    for i, t in enumerate(temps):
+        ts = start + i * step
+        put(p, fk.obs_st(ts, temp=t, pressure=pressures[i] if pressures else 1000.0, rain=rain(i) if rain else 0.0), ts)
+    return start + (len(temps) - 1) * step
+
+
+def test_high_low_with_times_and_changes_and_tendency():
+    start = T0 - 8 * 3600 + 3600        # 01:00 UTC on 2027-01-15
+    n = 3 * 60 // 10 + 1                # three hours in 10-minute observations
+    temps = [10 + i * 0.1 for i in range(n)]
+    pressures = [1000 + i * 0.1 for i in range(n)]       # rising 0.1 hPa per 10 min
+    p = direct(start)
+    end = feed_day(p, start, temps, pressures)
+    f = p.facts(end)
+    assert f["temp_high"] == pytest.approx(11.8, abs=0.01) and f["temp_high_time"] == "04:00"
+    assert f["temp_low"] == 10.0 and f["temp_low_time"] == "01:00"
+    assert f["temp_trend"] == pytest.approx(0.6, abs=0.01)
+    assert f["pressure_3h_ago"] == 1000.0 and f["pressure_change_3h"] == pytest.approx(1.8, abs=0.01)
+    assert f["trend_word"] == "rising" and f["tendency_code"] == 2
+    assert f["pressure_high"] == 1001.8 and f["pressure_low"] == 1000.0 and f["pressure_low_time"] == "01:00"
+    assert f["month"] == 1 and f["hemisphere"] == "north" and "temp_change_24h" not in f
+
+
+def test_temperature_change_over_24_hours_and_imperial():
+    p = direct(T0, units="imperial")
+    for i in range(0, 25):
+        ts = T0 - 24 * 3600 + i * 3600
+        put(p, fk.obs_st(ts, temp=10.0 if i == 0 else 15.0), ts)
+    f = p.facts(T0)
+    assert f["temp_change_24h"] == 9.0                       # 5 C is 9 F
+    assert f["temp_trend"] == 0.0
+
+
+def test_rain_rate_hourly_and_totals_across_days_months_and_years():
+    jan31 = 1_801_440_000.0 - 3600
+    assert datetime_utc(jan31) == "2027-01-31 23:00"
+    p = direct(jan31)
+    put(p, fk.obs_st(jan31, rain=1.0), jan31)
+    put(p, fk.obs_st(jan31 + 60, rain=0.5), jan31 + 60)
+    f = p.facts(jan31 + 60)
+    assert f["rain_rate"] == 30.0 and f["rain_rate_band"] == "heavy" and f["rain_today"] == 1.5
+    assert f["rain_1h"] == 1.5 and f["rain_hourly_24h"][-1] == 1.5 and len(f["rain_hourly_24h"]) == 24
+    assert f["rain_month"] == 1.5 and f["rain_year"] == 1.5 and f["rain_yesterday"] == 0.0
+    feb1 = jan31 + 3600 + 600                                # 00:10 on 1 February
+    p._roll_rain(feb1)
+    put(p, fk.obs_st(feb1, rain=2.0), feb1)
+    f = p.facts(feb1)
+    assert f["rain_today"] == 2.0 and f["rain_yesterday"] == 1.5
+    assert f["rain_month"] == 2.0 and f["rain_year"] == 3.5     # the month restarts, the year does not
+    assert f["rain_hourly_24h"][-1] == 2.0 and f["rain_hourly_24h"][-2] == 1.5 and f["rain_hourly_24h"][-3] == 0.0
+    dry = feb1 + 120
+    put(p, fk.obs_st(dry, rain=0.0), dry)
+    assert p.facts(dry)["rain_rate"] == 0.0 and p.facts(dry)["rain_rate_band"] == "none"
+    far = dry + 3 * 86400                                      # days without packets: yesterday is unknown, not copied
+    p._roll_rain(far)
+    assert p.facts(far)["rain_yesterday"] == 0.0 and p.facts(far)["rain_today"] == 0.0
+
+
+def test_lightning_lists_bands_and_totals():
+    p = direct()
+    for i, d in enumerate((3.0, 7.0, 12.0, 30.0, 55.0)):
+        t = T0 + i * 60
+        put(p, fk.evt_strike(t, d), t)
+    put(p, fk.obs_st(T0 + 300, strikes=2, dist=9), T0 + 300)
+    now = T0 + 600
+    f = p.facts(now)
+    assert f["lightning_bands"] == [1, 1, 1, 1, 1] and f["lightning_band_edges"] == [5, 10, 20, 40]
+    assert f["strikes"][0] == [6, 55.0] and f["strikes"][-1] == [10, 3.0] and len(f["strikes"]) == 5
+    assert f["lightning_today"] == 2 and f["lightning_month"] == 2 and f["lightning_3h"] >= 2
+    assert f["lightning_last"] == "2027-01-15 08:04" and f["lightning_last_ts"] == int(T0 + 240)
+    later = now + 4 * 3600
+    assert p.facts(later)["strikes"] == [] and p.facts(later)["lightning_bands"] == [0] * 5
+
+
+def test_sun_facts_need_latitude_and_longitude_and_peak_sun_hours():
+    p = direct(T0 + 6 * 3600)
+    f = p.facts(T0 + 6 * 3600)
+    assert "sunrise" not in f and f["sun_hours"] == 0.0
+    june = 1_813_579_200.0                                    # 2027-06-21 12:00 UTC
+    p = direct(june, latitude=51.5, longitude=-0.12)
+    for i in range(60):                                       # one hour at 800 W/m2
+        put(p, fk.obs_st(june + i * 60, solar=800), june + i * 60)
+    f = p.facts(june + 3540)
+    assert f["sun_hours"] == pytest.approx(0.8, abs=0.02)
+    assert f["sunrise"] == "03:43" or f["sunrise"] in ("03:41", "03:42", "03:44", "03:45")
+    assert f["sunset"] in ("20:19", "20:20", "20:21", "20:22", "20:23") and f["day_length"] in range(993, 1003)
+    assert f["sun_up"] is True and 55 < f["sun_altitude"] < 65 and f["daylight_left"] > 400
+    assert abs(f["day_length_change"]) < 2 and f["hemisphere"] == "north"
+    assert "latitude" not in repr(f) and "51.5" not in repr(f)
+    south = direct(june, latitude=-33.9, longitude=151.2).facts(june)
+    assert south["hemisphere"] == "south" and south["day_length"] < 600
+
+
+def test_hourly_observations_newest_first_and_capped():
+    p = direct()
+    for i in range(60 * 60 // 30 * 0 + 130):                   # 130 minutes
+        ts = T0 + i * 60
+        put(p, fk.obs_st(ts, temp=10 + i / 10, rh=60, pressure=1000 + i / 100, avg=2.0, gust=3 + i % 4, uv=i / 20, rain=0.1), ts)
+    f = p.facts(T0 + 129 * 60)
+    rows = f["obs_history"]
+    assert [r["time"] for r in rows] == ["10:00", "09:00", "08:00"] and rows[0]["partial"] is True and rows[1]["partial"] is False
+    assert rows[1]["temp"] == pytest.approx(10 + 89.5 / 10, abs=0.1) and rows[1]["rain"] == 6.0
+    assert rows[1]["wind"] == pytest.approx(7.2) and rows[1]["wind_gust"] == 21.6 and rows[1]["humidity"] == 60
+    assert rows[1]["dew_point"] is not None
+    for i in range(130, 130 + 60 * 60):                        # 60 more hours: the table keeps its cap
+        ts = T0 + i * 60
+        put(p, fk.obs_st(ts, temp=10.0), ts)
+    assert len(p.hourly) <= 48 and len(p.facts(T0 + 3900 * 60)["obs_history"]) == 24
+
+
+class _MemCtx:
+    def __init__(self):
+        self.state = None
+
+    def save_state(self, d):
+        self.state = json.loads(json.dumps(d))
+
+    def load_state(self):
+        return self.state
+
+
+def test_state_survives_restart_and_is_capped():
+    start = T0 - 8 * 3600 + 3600
+    p = direct(start)
+    n = 3 * 6 + 1
+    end = feed_day(p, start, [10 + i * 0.1 for i in range(n)], [1000 + i * 0.1 for i in range(n)],
+                   rain=lambda i: 0.2 if i == 2 else 0.0)
+    put(p, fk.evt_strike(end, 4.0), end)
+    ctx = _MemCtx()
+    p._save_rain(ctx, end, force=True)
+    assert len(json.dumps(ctx.state)) < 64 * 1024
+    q = WeatherFlowPlugin(now=lambda: end)
+    q._setup(_Cfg(timezone="UTC"))
+    q._restore(ctx.state, end)
+    q._roll_rain(end)
+    f = q.facts(end)
+    assert f["temp_high"] == p.facts(end)["temp_high"] and f["temp_high_time"] == "04:00" and f["rain_today"] == 0.2
+    assert f["rain_hourly_24h"][-4] == 0.2 and f["lightning_last"] == "2027-01-15 04:00"
+    assert f["obs_history"][0]["temp"] is not None
+    # the pressure and temperature history seeds the tendency: coarse points only, a new observation adds to them
+    put(q, fk.obs_st(end + 60, temp=11.9, pressure=1001.9), end + 60)
+    f = q.facts(end + 60)
+    assert f["pressure_3h_ago"] == 1000.0 and f["trend_word"]
+    # a state with bad values is ignored field by field
+    r = WeatherFlowPlugin(now=lambda: end)
+    r._setup(_Cfg(timezone="UTC"))
+    r._restore({"rain": {"day": 5}, "acc": {"thi": "x", "sun_wh": "y"}, "hours": [1, {"h": "z"}], "coarse": [[1], "q"]}, end)
+    assert r.facts(end)["rain_today"] == 0.0 and not r.hourly and not r.coarse
+
+
+def test_state_size_cap_drops_oldest_hours():
+    p = direct()
+    for i in range(48):
+        b = p._bucket(T0 + i * 3600)
+        b.update(n=60, t=600.0, tn=60, rh=3000.0, rhn=60, w=100.0, wn=60, g=9.0, d=200, p=1000.0, rain=1.0, uv=3.0, s=100.0, sn=60)
+    import ttywall.plugins.weatherflow as wf
+    old = wf.STATE_MAX
+    wf.STATE_MAX = 3000
+    try:
+        out = p._payload()
+    finally:
+        wf.STATE_MAX = old
+    assert 0 < len(out["hours"]) < 48 and out["hours"][-1]["h"] == max(p.hourly)
+
+
+def test_latitude_longitude_options_validate():
+    validate_options(WeatherFlowPlugin, {"id": "w", "type": "weatherflow", "latitude": 51.5, "longitude": -0.12})
+    for bad in ({"latitude": 91}, {"longitude": -181}):
+        with pytest.raises(Exception):
+            validate_options(WeatherFlowPlugin, {"id": "w", "type": "weatherflow", **bad})
