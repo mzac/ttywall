@@ -115,6 +115,14 @@ def _value_sources(options: Any) -> set[str]:
     return {str((s.get("source") if isinstance(s, Mapping) else None) or top) for s in specs}
 
 
+def _backups_holds(store: Any, options: Any, sources: set[str]) -> bool:
+    """A core ``backups`` box holds when it reads a source with a crit (every source when it names none)."""
+    from ttywall.render.backupswidget import shown_sources
+
+    named = shown_sources(options if isinstance(options, Mapping) else None)
+    return bool((named or set(store.source_ids())) & sources)
+
+
 def _template_sources(options: Any) -> set[str]:
     """Sources a core ``template`` box reads (core/template.py)."""
     from ttywall.core.template import referenced_sources
@@ -146,6 +154,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
                     or (w == "value" and _value_sources(b.get("options")) & sources) \
                     or (w == "template" and _template_sources(b.get("options")) & sources) \
+                    or (w == "backups" and _backups_holds(store, b.get("options"), sources)) \
                     or (w == "strip" and _strip_holds(store, b.get("options"), sources)):
                 out.append(name)
                 break

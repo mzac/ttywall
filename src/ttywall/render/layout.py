@@ -160,7 +160,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "template", "messages"):
+    if box.widget in ("value", "note", "template", "messages", "backups"):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():
@@ -399,6 +399,25 @@ def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks
         _draw_notice(inner, ["timeline: render error"], W.C_RED)
 
 
+def _draw_backups_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
+                      scroll: Mapping[int, int], now: float) -> None:
+    """The core ``backups`` widget (#49, render/backupswidget.py): the newest good backup per job; the border follows
+    the worst job."""
+    from ttywall.render import backupswidget as B
+
+    jobs = B.collect(store, box.options, now)
+    bs, right, right_fg = B.border(store, jobs, box.options, phase)
+    inner = canvas.box(bs.style, box.title or "BACKUPS", right, bs.fg, bs.bg, bs.bold, title_bold=True,
+                       accent=bs.accent)
+    _mark(marks, canvas, inner, box, index, box.title or "backups", "", scroll)
+    try:
+        B.draw_backups(inner, jobs, box.options)
+    except Exception:
+        log.exception("backups widget failed")
+        inner.fill()
+        _draw_notice(inner, ["backups: render error"], W.C_RED)
+
+
 def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
                     scroll: Mapping[int, int]) -> None:
     """The core ``strip`` widget (#159, render/stripwidget.py): one coloured cell per source, no border."""
@@ -503,6 +522,10 @@ def _draw_box(
 
     if box.widget == "messages":
         _draw_messages_box(store, canvas, box, info)
+        return
+
+    if box.widget == "backups":
+        _draw_backups_box(store, canvas, box, phase, index, marks, scroll, now)
         return
 
     if box.widget == "strip":
