@@ -77,6 +77,12 @@ async def test_gateway_down_degraded_and_filter(fw):
     assert k["gw/LTE_GW"].severity is Severity.WARN and "latency 350.5 ms" in k["gw/LTE_GW"].detail
     assert k["gw/PEND_GW"].severity is Severity.OK
     assert (snap.facts["gw_down"], snap.facts["gw_degraded"]) == (1, 2)
+    fw.gateways["items"] = [gw("OWN_GW", status="delay+loss", delay="150.0 ms", loss="5.0 %"),
+                            gw("LAT_GW", status="delay", delay="~", loss="~")]
+    k = by_key(await poll(fw))  # under ttywall's thresholds, over the gateway's own ones in OPNsense
+    assert k["gw/OWN_GW"].severity is Severity.WARN and k["gw/OWN_GW"].detail == "loss 5%, latency 150 ms"
+    assert k["gw/LAT_GW"].severity is Severity.WARN and k["gw/LAT_GW"].detail == "high latency"
+    fw.gateways["items"] = [gw("LTE_GW", delay="350.5 ms"), gw("WAN_GW")]
     k = by_key(await poll(fw, gateways=["LTE*"], delay_warn=400, severity={"gateway_down": "warn"}))
     assert set(k) == {"gw/LTE_GW", "firmware"} and k["gw/LTE_GW"].severity is Severity.OK
     fw.gateways["items"] = [gw("WAN_GW")]
@@ -105,6 +111,9 @@ async def test_interfaces_and_services_opt_in(fw):
     assert k["if/opt1"].severity is Severity.WARN and k["if/opt1"].detail == "no carrier"
     assert k["svc/unbound"].severity is Severity.OK and k["svc/openvpn"].severity is Severity.WARN
     assert "svc/dhcpd" not in k
+    fw.interfaces["rows"].append({"identifier": "opt2", "device": "igb3", "description": "SPARE", "status": "down",
+                                  "enabled": False})
+    assert "if/opt2" not in by_key(await poll(fw, interfaces=["*"]))
     assert (snap.facts["if_down"], snap.facts["svc_stopped"]) == (1, 1)
     fw.services["rows"][2]["running"] = 1
     fw.interfaces["rows"][2]["status"] = "up"

@@ -149,10 +149,12 @@ class OpnsensePlugin(Plugin):
                 s, detail = Severity.OK, "pending"
             else:
                 why = []
-                if loss is not None and loss >= loss_warn:
-                    why.append(f"loss {loss:g}%")
-                if delay is not None and delay >= delay_warn:
-                    why.append(f"latency {delay:g} ms")
+                # OPNsense's own per-gateway thresholds show as status loss / delay / delay+loss (dpinger)
+                own_loss, own_delay = "loss" in status, "delay" in status
+                if (loss is not None and loss >= loss_warn) or own_loss:
+                    why.append(f"loss {loss:g}%" if loss is not None else "packet loss")
+                if (delay is not None and delay >= delay_warn) or own_delay:
+                    why.append(f"latency {delay:g} ms" if delay is not None else "high latency")
                 if why:
                     degraded += 1
                     s, detail = Severity.parse(sev["gateway_degraded"]), ", ".join(why)
@@ -170,7 +172,8 @@ class OpnsensePlugin(Plugin):
             fstatus = str(fw.get("status") or "").lower()
             n_up = len(fw.get("upgrade_packages") or [])
             n_new = len(fw.get("new_packages") or [])
-            version = str((fw.get("product") or {}).get("product_version") or "")[:30] if isinstance(fw.get("product"), dict) else ""
+            product = fw.get("product") if isinstance(fw.get("product"), dict) else {}
+            version = str(product.get("product_version") or fw.get("product_version") or "")[:30]
             reboot = _flag(fw.get("needs_reboot"))
             facts.update(has_firmware=True, firmware_status=fstatus, version=version, needs_reboot=reboot,
                          updates=n_up + n_new)
@@ -197,6 +200,8 @@ class OpnsensePlugin(Plugin):
                 desc = str(row.get("description") or ident)
                 if not any(fnmatch.fnmatch(x, p) for p in iw for x in (ident, desc, str(row.get("device") or ""))):
                     continue
+                if row.get("enabled") in (False, 0, "0", "false"):
+                    continue  # a disabled interface is down on purpose
                 is_up = str(row.get("status") or "").lower() in ("up", "associated", "active")
                 if is_up:
                     if_up += 1

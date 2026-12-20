@@ -50,7 +50,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Condition | Severity (key in `severity`) |
 |---|---|
 | A gateway is `down` or forced down | crit (`gateway_down`) |
-| A gateway's packet loss is at `loss_warn` (10 %) or its latency at `delay_warn` (200 ms) | warn (`gateway_degraded`) |
+| OPNsense reports a gateway with packet loss or latency (over the gateway's own thresholds), or its loss is at `loss_warn` (10 %) or its latency at `delay_warn` (200 ms) | warn (`gateway_degraded`) |
 | A firmware update or upgrade is available | info (`firmware_update`) |
 | The firmware check reports an error | warn (`firmware_error`) |
 | The firewall needs a reboot | info (`reboot_required`) |
@@ -62,7 +62,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 Notes:
 
 - Interfaces and services are opt-in: nothing is requested until `interfaces` or `services` has an entry. Patterns use
-  `*` and `?`; interfaces match the identifier (`wan`, `opt1`), the device (`igb0`) or the description.
+  `*` and `?`; interfaces match the identifier (`wan`, `opt1`), the device (`igb0`) or the description. Disabled
+  interfaces are skipped.
 - A gateway that OPNsense reports as pending (no measurement yet) is shown as such and is not a problem.
 - The firmware status is what OPNsense last checked; the plugin never starts a check or an update.
 
