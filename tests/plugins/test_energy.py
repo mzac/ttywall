@@ -9,6 +9,7 @@ from tests.plugins.harness import SIZES, Harness, check_golden, view_of
 from ttywall.render.term import LINUX_BLOCKS
 from ttywall.plugin_api import Severity
 from ttywall.plugins.base import validate_options
+from ttywall.plugins import energy as energy_mod
 from ttywall.plugins.energy import EnergyPlugin, fmt_w
 
 SRC = "ha1"
@@ -96,9 +97,38 @@ async def test_unknown_unit_and_unavailable_are_not_guessed():
     assert snap.facts["battery_pct"] == 82
 
 
-async def test_no_data_is_grey_not_invented():
+@pytest.fixture
+def no_grace(monkeypatch):
+    monkeypatch.setattr(energy_mod, "START_GRACE_S", 0.0)
+
+
+async def test_no_data_is_grey_not_invented(no_grace):
     snap = await poll({})
     assert snap.facts == {"has_data": 0} and snap.items[0].severity is Severity.UNKNOWN
+
+
+async def test_no_data_waits_for_the_source_to_start():
+    """Sources start side by side: right after the start an empty Home Assistant source is not a problem yet."""
+    snap = await poll({})
+    assert snap.facts == {"has_data": 0} and not snap.items
+
+
+async def test_unknown_parts_are_not_taken_as_zero():
+    # import known, export unavailable: no grid value, so no load computed from it either
+    f = facts()
+    f.update(ent("sensor.example_imp", 100, "W"))
+    f.update(ent("sensor.example_exp", 500, "W", avail=0))
+    cfg = {k: v for k, v in CFG.items() if k != "grid"}
+    h = Harness(EnergyPlugin(), {**cfg, "grid_import": "sensor.example_imp", "grid_export": "sensor.example_exp"},
+                facts=f)
+    snap = await h.plugin.poll(h.ctx)
+    await h.sessions.close()
+    assert "grid_w" not in snap.facts and "load_w" not in snap.facts and snap.facts["pv_w"] == 3200
+    # battery power configured but unavailable: the house load is not computed as if the battery were idle
+    f = facts()
+    f.update(ent("sensor.example_batt", 1000, "W", avail=0))
+    snap = await poll(f)
+    assert "battery_w" not in snap.facts and "load_w" not in snap.facts
 
 
 async def test_battery_low_and_critical_appear_and_clear():
@@ -139,7 +169,7 @@ async def test_run_loop_publishes_and_never_connects():
 BIG = (*SIZES, ("160x45", 160, 45, (LINUX_BLOCKS,)))
 
 
-async def test_golden_frames():
+async def test_golden_frames(no_grace):
     snap = await poll(facts())
     view = view_of(snap)
     check_golden("energy_flow", EnergyPlugin.widgets["flow"](), view, BIG)
@@ -149,7 +179,7 @@ async def test_golden_frames():
     check_golden("energy_flow_empty", EnergyPlugin.widgets["flow"](), view_of(await poll({})))
 
 
-async def test_unreachable_source_malformed_value_and_auth_failed_do_not_apply(caplog):
+async def test_unreachable_source_malformed_value_and_auth_failed_do_not_apply(caplog, no_grace):
     """No connection of its own: no auth_failed or unreachable state exists. A malformed value is left out, a source
     that publishes nothing is grey, the plugin writes nothing (violations: none) and logs no entity values."""
     caplog.set_level("DEBUG")

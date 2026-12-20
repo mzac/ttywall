@@ -7,7 +7,7 @@ them into one set of power facts, a flow diagram and daily bars. Nothing is sent
 
 from __future__ import annotations
 
-import re
+import time
 from typing import Any, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
@@ -44,6 +44,9 @@ OTHER_OPTS = {
     "grid_online": "Grid on/off sensor (off, lost, outage = an outage)",
 }
 ENTITY_OPTS = {**POWER_OPTS, **ENERGY_OPTS, **OTHER_OPTS}
+# sources start side by side: the Home Assistant source may need a moment for its first states, so "no values yet"
+# becomes a grey problem only when nothing has arrived this long after the start
+START_GRACE_S = 60.0
 
 
 def _num(v: Any) -> float | None:
@@ -106,6 +109,9 @@ class EnergyPlugin(Plugin):
             return ("battery_critical_pct", "must not be above battery_low_pct")
         return None
 
+    def __init__(self) -> None:
+        self._started: float | None = None
+
     # ---- reading ---------------------------------------------------------------------------------------------
 
     def _read(self, ctx: Context, entity: str, units: Mapping[str, float], default_unit: str) -> float | None:
@@ -151,7 +157,11 @@ class EnergyPlugin(Plugin):
         facts: dict[str, Any] = {}
         items: list[Item] = []
         known = {k: v for k, v in r.items() if v is not None and k != "grid_online"}
+        if self._started is None:
+            self._started = time.monotonic()
         if not known and r.get("grid_online") is None:
+            if time.monotonic() - self._started < START_GRACE_S:
+                return Snapshot(items=[], facts={"has_data": 0})
             items.append(Item("data", "Energy", Severity.UNKNOWN,
                               f"no values yet from source {cfg['source']!r} (is it running, and does it select "
                               "these entities?)"))
@@ -161,12 +171,16 @@ class EnergyPlugin(Plugin):
         grid = r.get("grid")
         if grid is not None and cfg.get("grid_invert"):
             grid = -grid
-        if grid is None and (r.get("grid_import") is not None or r.get("grid_export") is not None):
-            grid = (r.get("grid_import") or 0.0) - (r.get("grid_export") or 0.0)
+        if not cfg.get("grid") and (cfg.get("grid_import") or cfg.get("grid_export")):
+            # every configured half must be known: a missing export is not taken as 0
+            halves = [r.get(k) for k in ("grid_import", "grid_export") if cfg.get(k)]
+            if all(v is not None for v in halves):
+                grid = (r.get("grid_import") or 0.0) - (r.get("grid_export") or 0.0)
         batt = r.get("battery_power")
         if batt is not None and cfg.get("battery_invert"):
             batt = -batt
-        if load is None and pv is not None and grid is not None:  # the house takes what is left
+        batt_known = batt is not None or not cfg.get("battery_power")
+        if load is None and pv is not None and grid is not None and batt_known:  # the house takes what is left
             load = max(0.0, pv + grid - (batt or 0.0))
         soc = r.get("battery_soc")
         facts["has_data"] = 1
@@ -182,11 +196,8 @@ class EnergyPlugin(Plugin):
         pvd, ld, imp = r.get("pv_today"), r.get("load_today"), r.get("import_today")
         if ld and ld > 0 and imp is not None:
             facts["self_sufficiency_pct"] = round(min(100.0, max(0.0, (ld - imp) / ld * 100.0)), 1)
-        if ld and ld > 0 and pvd is not None and r.get("export_today") is not None:
-            facts["self_consumption_pct"] = None if pvd <= 0 else round(
-                min(100.0, max(0.0, (pvd - r["export_today"]) / pvd * 100.0)), 1)
-            if facts["self_consumption_pct"] is None:
-                del facts["self_consumption_pct"]
+        if pvd and pvd > 0 and r.get("export_today") is not None:
+            facts["self_consumption_pct"] = round(min(100.0, max(0.0, (pvd - r["export_today"]) / pvd * 100.0)), 1)
 
         # problems
         outage = None
@@ -216,7 +227,9 @@ class EnergyPlugin(Plugin):
     async def test(self, ctx: Context) -> str:  # type: ignore[override]
         snap = await self.poll(ctx)
         if not snap.facts.get("has_data"):
-            raise ValueError(snap.items[0].detail if snap.items else "no values")
+            raise ValueError(snap.items[0].detail if snap.items else
+                             f"no values yet from source {ctx.config['source']!r} (is it running, and does it select "
+                             "these entities?)")
         return "reading " + ", ".join(sorted(k for k in snap.facts if k.endswith("_w") or k == "battery_pct"))
 
 
@@ -309,9 +322,9 @@ class FlowWidget:
         _centre(canvas, cx, ym + 1, node, fmt_w(load), C_WHITE, True)
         # battery
         bx = cx + node + gap
-        bfg = C_GREEN
-        if soc is not None and soc <= float(self.options.get("low", 20)):
-            bfg = C_RED if soc <= float(self.options.get("critical", 10)) else C_YELLOW
+        # the battery item carries the source's own levels and severity mapping (and the user's rules)
+        bit = view.item("battery")
+        bfg = {Severity.CRIT: C_RED, Severity.WARN: C_YELLOW}.get(bit.severity, C_GREEN) if bit else C_GREEN
         _centre(canvas, bx, ym, node, "BATTERY", bfg, True)
         has_batt = soc is not None or batt is not None
         _centre(canvas, bx, ym + 1, node, f"{fmt_num(soc)}%" if soc is not None else fmt_w(batt), bfg if has_batt else C_DIM, True)

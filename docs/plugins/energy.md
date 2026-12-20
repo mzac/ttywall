@@ -16,7 +16,9 @@ inverter sources (SolarEdge, Enphase, Fronius, Shelly, P1, Victron) are not buil
    leaves out what is not configured. When `load` is empty the house consumption is computed as solar + grid - battery.
 
 Units are converted by the unit Home Assistant reports (`W`, `kW`, `MW`; `Wh`, `kWh`, `MWh`; `V`, `%`); an unknown unit is
-not guessed, the value is left out. An unavailable entity is left out too.
+not guessed, the value is left out. An unavailable entity is left out too, and so is anything computed from it: with
+separate import and export sensors the grid power needs both, and the computed house load needs the battery power when
+`battery_power` is set.
 
 Signs: the single grid sensor is positive when importing (`grid_invert` turns it); import and export can be two sensors.
 The battery power sensor is positive when charging (`battery_invert` turns it).
@@ -80,14 +82,18 @@ and this plugin never sees it. There are no secrets in this plugin.
 | Grid outage: `grid_online` is off/lost/outage, or `grid_voltage` at or under `outage_below_v` | crit | when the grid is back |
 | Battery at or under `battery_critical_pct` | crit | above the level |
 | Battery at or under `battery_low_pct` | warn | above the level |
-| No value from the Home Assistant source yet | unknown (grey) | when values arrive |
+| No value from the Home Assistant source 60 s after the start | unknown (grey) | when values arrive |
 
 The severities can be changed with `severity`; a level of `0` disables that battery check.
+
+The values are the ones the Home Assistant source published last. This source cannot see that source's state: while
+the Home Assistant source is failed or stale, its own grey problem says so, and the energy values stay at their last
+reading.
 
 ## Widgets
 
 - `energy.flow`: the flow diagram, from 40x8. Arrows point the way the power goes and turn into dots when idle; the
-  battery turns yellow/red when low and the grid red on an outage. Arrows are ASCII (`->`, `v`) on a console font without arrows.
+  battery turns yellow/red with the severity of the `battery` item, and the grid red on an outage. Arrows are ASCII (`->`, `v`) on a console font without arrows.
 - `energy.today`: bars for solar produced, house consumption, grid import and export today, and the share of the house
   consumption not taken from the grid.
 
