@@ -1417,7 +1417,7 @@ does not fit falls back to a smaller one). The password is only ever a reference
 `qr_xxxx`; the value is stored encrypted as secret kind `pages`, owner the page id, written with
 `PUT/DELETE /api/v1/pages/{id}/secrets/{name}` `{"value"}`, never returned, read at draw time by `qrwidget.set_secret_lookup`
 = `SettingsStore.page_secret`; a page write refuses a name the page does not own, a box that is removed or a page that
-is deleted takes its value, a rename moves it; for a page that is not stored yet (#415) the PUT/DELETE answer 200 `{"stored": true, "pending": true}` and keep the value in `web/pending.py` `PendingSecrets` (memory only, per session or token, per page id, 1 h, at most 20), which the first `PUT /pages/{id}` moves into the settings store (a value no box names is dropped); the preview takes `page_id` for the page being edited) or
+is deleted takes its value, a rename moves it; for a page that is not stored yet (#415) the PUT/DELETE answer 200 `{"stored": true, "pending": true}` and keep the value in `web/pending.py` `PendingSecrets` (memory only, per session or token, per page id, 1 h or until sign-out, at most 20), which the first `PUT /pages/{id}` moves into the settings store (a value no box names is dropped); the preview takes `page_id` for the page being edited) or
 `password_file`/`password_env` (read at draw time with `config.get_secret`); `qrwidget.web_ref_errors` makes page writes,
 imports and previews through the web interface refuse a reference no stored or file-declared page already has (a preview
 would otherwise print any readable file as a code). Tests: `tests/render/test_qrencode.py` and `tests/render/qrdecode.py`
