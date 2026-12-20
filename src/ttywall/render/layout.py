@@ -787,7 +787,8 @@ def _render_page(
     bodies: dict | None = None,
 ) -> Grid:
     """``bodies``: one render pass's cache of page bodies, shared by displays that differ only in header, footer and
-    banner (#543); the store does not change inside a pass. ``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
+    banner height (#543); the store does not change inside a pass. Not used with ``pixels``, ``scroll`` or a game.
+    ``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
     drawn are listed in ``grid.marks``. ``pixels`` (a ``PixelEnv``, #149): the display can draw pixel boxes; their
     interiors are left blank and listed in ``grid.pixel_marks``. Without it every widget draws its text."""
     grid = Grid(cols, rows)
@@ -816,7 +817,8 @@ def _render_page(
         return grid
     if bodies is not None and pixels is None and not scroll and header_info.game is None:
         key = (page_name, area.x, area.y, area.w, area.h, profile.name, phase, header_info.no_flash, header_info.timezone,
-               header_info.time_format, header_info.camera_tiles, int(header_info.now))
+               header_info.time_format, header_info.camera_tiles, int(header_info.now),
+               tuple(getattr(m, "id", m) for m in header_info.messages))  # the messages widget is per display
         hit = bodies.get(key)
         if hit is not None:
             _paste(grid, hit[0], area)
@@ -929,4 +931,3 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
                 fill_box(area.sub(x, y, w, h))
         except Exception:
             log.exception("box %s failed", b.widget)
-    return
