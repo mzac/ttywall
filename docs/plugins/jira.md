@@ -1,0 +1,129 @@
+# Jira plugin (`jira`)
+
+Shows open Jira and Jira Service Management (JSM) issues next to the monitoring sources: one queue per JQL search,
+the priority as severity, and, for JSM, the state of the SLA clocks. Works with Jira Cloud and Jira Data Center /
+Server. Read-only: only `GET` requests to a closed list of paths (the search and `myself`).
+
+## The account to create
+
+A service account that can only browse the projects you want on the wall (permission **Browse projects**; for JSM
+queues also being an agent of the service project so the SLA fields are visible). It never writes.
+
+- **Cloud** (`flavour: cloud`, the default): the account's email in `email`, an API token (id.atlassian.com, Security,
+  API tokens) as the secret `token`. Sent as basic auth.
+- **Data Center** (`flavour: datacenter`): a personal access token of the account as the secret `token`. Sent as a
+  bearer token. No email.
+
+The URL is the base: `https://example.atlassian.net` or `https://jira.example.com` (with a context path if you have
+one, e.g. `https://example.com/jira`).
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `url` * | string (uri) |  | **Jira URL.** https://example.atlassian.net (Cloud) or https://jira.example.com (Data Center) |
+| `flavour` | `cloud` / `datacenter` | `"cloud"` | **Edition.** cloud: email + API token (basic auth); datacenter: personal access token (bearer) |
+| `email` | string |  | **Account email.** Cloud only: the account the API token belongs to |
+| `queues` | list of text |  | **Queues.** One per line: name / options / JQL, e.g. incidents / title=Incidents warn=5 / project = OPS AND statusCategory != Done. Options: title max (1-100) warn crit oldest=4h show=ids/titles/counts count_only=yes. ORDER BY created ASC is added when the JQL has no ORDER BY |
+| `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: key, priority, age; titles adds the summary (only then requested); counts: only per queue |
+| `sla_fields` | list of text |  | **SLA fields.** Jira Service Management: one custom field id per line (customfield_10030). A breached SLA counts as a problem, one close to breaching as a warning |
+| `sla_warn_within` | string | `"30m"` | **SLA at risk within.** e.g. 30m or 2h *Advanced.* |
+| `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: an issue somebody is assigned to does not flash (not when its SLA is at stake) *Advanced.* |
+| `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
+| `show_assignee` | boolean | `false` | **Show the assignee.** *Advanced.* |
+| `priority_map` | list of text |  | **Priority names.** One per line: Jira priority name = p1 (p1 to p5); adds to the defaults (Highest, Blocker, Critical = p1; High, Major = p2; Medium = p3; Low, Minor = p4; Lowest, Trivial = p5) *Advanced.* |
+| `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
+| `severity.p1` | `ok` / `info` / `warn` / `crit` | `"crit"` | **priority p1.** |
+| `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority p2.** |
+| `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unassigned for too long.** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **SLA breached.** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **SLA at risk.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `token` | Cloud: an API token of the account in `email`; Data Center: a personal access token. The account needs only Browse projects (read) | `token_file: /path` or `token_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+## Queues
+
+One line per queue: `name | options | JQL`. The JQL is sent only as the `jql` parameter of a search:
+
+```
+incidents | title=Incidents warn=5 | project = OPS AND statusCategory != Done AND priority in (Highest, High)
+desk      | title="Service desk" oldest=4h | project = HELP AND resolution = Unresolved
+```
+
+Line options: `title`, `max` (1 to 100, default 25), `warn` / `crit` (open count), `oldest` (such as `4h`, the oldest
+unassigned issue), `show` (`ids`, `titles`, `counts`; a queue may be stricter than the source, never looser),
+`count_only=yes`. At most 20 queues. `ORDER BY created ASC` is added when the JQL has no `ORDER BY`, so the oldest
+come first. Jira Cloud refuses unbounded JQL (a query with only an `ORDER BY`): that queue becomes unknown, the others
+keep working. An issue in two queues is listed once, under the first.
+
+Items `ticket/<KEY>` per listed issue and `queue/<name>` per queue; facts as for the other ticketing sources
+(`<queue>_open`, `_p1`..`_p5`, `_unassigned`, `_oldest_age`, `_truncated`, `_more`, `_history`; totals `open`, `p1`,
+`unassigned`, `queues`, `queues_failed`).
+
+**Counting.** Data Center answers a `total`. The current Cloud search (`/rest/api/3/search/jql`) has no total and is
+paged with `nextPageToken`: ttywall reads up to 500 issues (5 requests of 100) per queue and counts them; when more
+exist the fact `<queue>_capped` is 1 and the open count is "500 or more". Make the JQL narrower, or use `warn`/`crit`
+thresholds below 500.
+
+## Priority
+
+Jira's priority name is mapped (case-insensitive) over these defaults: Highest, Blocker, Critical, Urgent = p1; High,
+Major = p2; Medium, Normal = p3; Low, Minor = p4; Lowest, Trivial = p5. Add or change names with `priority_map` (lines
+`Name = p1`). An issue without a mapped priority has none and is `info`. An assigned issue is acknowledged upstream (does
+not flash) unless `acked_when` is `never` or its SLA is at stake.
+
+## SLA (Jira Service Management)
+
+JSM exposes each SLA as a custom field on the request. Give the field ids in `sla_fields` (one per line, e.g.
+`customfield_10030`; find them in Jira's field list or in `GET /rest/api/3/field`). For each listed issue the running
+cycle of every field is read: **breached** (or a negative remaining time) is `sla_breached` (crit), a remaining time of
+`sla_warn_within` (default 30m) or less is `sla_risk` (warn). A paused clock and cycles already finished are not
+problems. The worst field wins. Label `sla` (`breached` / `risk`) on the item, detail text "SLA breached", facts
+`sla_breached` and `sla_risk` (issues among the listed ones). Only issues that are listed (up to `max`) are judged, so
+keep `max` large enough for the SLA queue. Without `sla_fields` nothing about SLAs is requested.
+
+## What counts as a problem
+
+| Condition | Severity (key in `severity`) |
+|---|---|
+| Issue with priority p1 / p2 | crit (`p1`) / warn (`p2`) |
+| Other issues | info |
+| SLA breached / at risk | crit (`sla_breached`) / warn (`sla_risk`) |
+| Unassigned longer than `unassigned_after` | warn (`unassigned_long`) |
+| Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
+| A JQL Jira rejects (400) | that queue is unknown, the others keep working |
+| Credentials rejected (401, 403) | `auth failed`, not retried quickly |
+| Rate limited (429) | the poll fails and is retried with back-off |
+
+## Privacy
+
+`show: ids` (default) requests no summary: the search asks only for priority, assignee, created, project and the SLA
+fields, so titles and descriptions never leave Jira. `titles` adds the summary cut to 80 characters; `counts` creates no
+issue items. Assignee names only with `show_assignee` (without it only "has an assignee" is known). Test reports only
+"credentials accepted", not the account's name.
+
+## Widgets
+
+The shared ticket widgets, as for GitHub:
+
+| Widget | Shows |
+|---|---|
+| `tickets` | Table of issues: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE. Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`) |
+| `queues` | One row per queue: open, P1, P2, P3+, unassigned, oldest. Box option `max` |
+| `tiles` | One tile per queue with the open count and history sparkline. Box options `queue`, `max`, `size` |
+| `problems` | The problems of this source |
+
+All render from 40x8.
+
+## Request rate
+
+Per poll (default every 60 seconds): one `GET` per queue on Data Center; on Cloud one to five (pages of 100, at most
+500 issues). Test uses `GET /rest/api/{2,3}/myself`.

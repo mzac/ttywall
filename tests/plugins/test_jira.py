@@ -1,0 +1,262 @@
+"""jira plugin against the fake Jira API, Cloud and Data Center (synthetic data only)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.jira import EMAIL, SLA, TOKEN, FakeJira, issue, sla
+from tests.plugins.harness import Harness, check_golden, view_of
+from ttywall.plugin_api import AuthError, Severity
+import ttywall.plugins._tickets as T
+from ttywall.plugins.base import validate_options
+from ttywall.plugins.jira import JiraPlugin, sla_state
+
+NOW = 1_800_000_000.0
+QUEUES = ["incidents | title=Incidents warn=5 | project = OPS AND statusCategory != Done"]
+
+
+def ago(seconds: float) -> str:
+    return datetime.fromtimestamp(NOW - seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+
+
+def plugin() -> JiraPlugin:
+    p = JiraPlugin()
+    p.now = lambda: NOW
+    return p
+
+
+async def poll(p, fake, secrets=None, **config):
+    cfg = {"url": fake.url, "flavour": fake.flavour, **({"email": EMAIL} if fake.flavour == "cloud" else {}),
+           **config}
+    h = Harness(p, cfg, {"token": TOKEN} if secrets is None else secrets, interval=60.0)
+    try:
+        return await p.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def by_key(snap):
+    return {i.key: i for i in snap.items}
+
+
+def populate(f: FakeJira) -> None:
+    f.searches["project = OPS"] = [
+        issue("OPS-42", "Core outage Customer-X", ago(7200), "Highest", **{SLA: sla(breached=True, remaining_ms=-60000)}),
+        issue("OPS-43", "Slow page", ago(3 * 86400), "High", "Dev One", **{SLA: sla(remaining_ms=600_000)}),
+        issue("OPS-44", "Typo", ago(100), "Low", **{SLA: sla(remaining_ms=9_000_000)}),
+        issue("OPS-45", "No priority", ago(50), None)]
+    f.searches["project = HELP"] = [issue("HELP-7", "Printer", ago(5 * 3600), "Medium", "Dev Two")]
+
+
+@pytest.fixture(params=["cloud", "datacenter"])
+async def jira(request):
+    f = FakeJira(request.param)
+    populate(f)
+    await f.start()
+    yield f
+    await f.stop()
+
+
+# ---- configuration ----------------------------------------------------------------------------------------------
+
+def test_schema_and_check_config():
+    jsonschema.Draft202012Validator.check_schema(JiraPlugin.config_schema)
+    ok = {"id": "j", "type": "jira", "url": "https://example.atlassian.net", "email": EMAIL, "queues": QUEUES}
+    validate_options(JiraPlugin, ok)
+    validate_options(JiraPlugin, {**{k: v for k, v in ok.items() if k != "email"}, "flavour": "datacenter",
+                                  "sla_fields": [SLA]})
+    bad = [{k: v for k, v in ok.items() if k != "url"},
+           {k: v for k, v in ok.items() if k != "email"},  # Cloud needs the email
+           {k: v for k, v in ok.items() if k != "queues"},
+           {**ok, "queues": ["nopipes"]}, {**ok, "queues": ["a | max=500 | project = A"]},
+           {**ok, "sla_fields": ["10030"]}, {**ok, "sla_warn_within": "soon"}, {**ok, "priority_map": ["x = p9"]},
+           {**ok, "flavour": "server"}, {**ok, "bogus": 1}]
+    for b in bad:
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(JiraPlugin, b)
+    assert JiraPlugin.api == 1 and set(JiraPlugin.secrets) == {"token"}
+
+
+def test_sla_state():
+    w = 1_800_000
+    assert sla_state(sla(breached=True), w) == "breached"
+    assert sla_state(sla(remaining_ms=-5), w) == "breached"
+    assert sla_state(sla(remaining_ms=600_000), w) == "risk"
+    assert sla_state(sla(remaining_ms=600_000, paused=True), w) == ""
+    assert sla_state(sla(remaining_ms=9_000_000), w) == ""
+    assert sla_state({"completedCycles": [{"breached": True}]}, w) == ""  # finished: history
+    assert sla_state(None, w) == "" and sla_state("x", w) == "" and sla_state({"ongoingCycle": 1}, w) == ""
+
+
+# ---- tickets ----------------------------------------------------------------------------------------------------
+
+async def test_tickets_priority_ack_sla_and_privacy(jira):
+    snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA])
+    k = by_key(snap)
+    a = k["ticket/OPS-42"]
+    assert a.severity is Severity.CRIT and a.labels["priority"] == "p1" and a.labels["sla"] == "breached"
+    assert a.title == "OPS-42" and "outage" not in repr(snap).lower()
+    b = k["ticket/OPS-43"]  # p2 -> warn; SLA at risk -> warn; assigned but its SLA is at stake: still flashes
+    assert b.severity is Severity.WARN and b.labels["sla"] == "risk" and not b.upstream_ack
+    assert "SLA at risk" in b.detail
+    c = k["ticket/OPS-44"]
+    assert c.severity is Severity.INFO and "sla" not in c.labels
+    assert k["ticket/OPS-45"].labels["priority"] == "none"
+    assert "Dev One" not in repr(snap) and "SECRET-BODY-TEXT" not in repr(snap)
+    f = snap.facts
+    assert f["incidents_open"] == 4 and f["incidents_p1"] == 1 and f["incidents_p2"] == 1
+    assert f["sla_breached"] == 1 and f["sla_risk"] == 1 and f["open"] == 4 and f["queues_failed"] == 0
+    assert f["incidents_unassigned"] == 3
+
+
+async def test_sla_severity_mapping_and_no_sla_fields(jira):
+    k = by_key(await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA],
+                          severity={"sla_breached": "warn", "sla_risk": "info", "p1": "info"}))
+    assert k["ticket/OPS-42"].severity is Severity.WARN and k["ticket/OPS-43"].severity is Severity.WARN
+    snap = await poll(plugin(), jira, queues=QUEUES)  # no SLA field configured: none requested, none judged
+    assert "sla" not in by_key(snap)["ticket/OPS-42"].labels and "sla_breached" not in snap.facts
+    assert SLA not in jira.fields_seen[-1]
+
+
+async def test_titles_assignee_and_fields_requested(jira):
+    snap = await poll(plugin(), jira, queues=QUEUES, show="titles", show_assignee=True)
+    t = by_key(snap)["ticket/OPS-43"]
+    assert t.title == "OPS-43 Slow page" and t.labels["assignee"] == "Dev One"
+    assert "summary" in jira.fields_seen[-1]
+    await poll(plugin(), jira, queues=QUEUES)
+    assert "summary" not in jira.fields_seen[-1]  # not requested unless shown
+    snap = await poll(plugin(), jira, queues=["a | show=counts | project = OPS"], show="titles")
+    assert [i.key for i in snap.items] == ["queue/a"]
+
+
+async def test_order_by_added_once_and_priority_map(jira):
+    await poll(plugin(), jira, queues=QUEUES)
+    assert jira.jqls[-1] == "project = OPS AND statusCategory != Done ORDER BY created ASC"
+    await poll(plugin(), jira, queues=["a | | project = OPS order by priority DESC"])
+    assert jira.jqls[-1] == "project = OPS order by priority DESC"
+    snap = await poll(plugin(), jira, queues=QUEUES, priority_map=["low = p1"])
+    assert snap.facts["incidents_p1"] == 2  # Highest and (remapped) Low
+
+
+async def test_queue_counts_truncation_and_count_only(jira):
+    jira.searches["project = BIG"] = [issue(f"BIG-{n}", "x", ago(n + 10), "Low") for n in range(1, 251)]
+    snap = await poll(plugin(), jira, queues=["big | max=5 warn=100 | project = BIG"])
+    assert snap.facts["big_open"] == 250 and snap.facts["big_truncated"] == 1 and snap.facts["big_more"] == 245
+    assert len([i for i in snap.items if i.key.startswith("ticket/")]) == 5
+    assert by_key(snap)["queue/big"].severity is Severity.WARN
+    snap = await poll(plugin(), jira, queues=["big | count_only=yes | project = BIG"])
+    assert snap.facts["big_open"] == 250 and len(snap.items) == 1
+    jira.searches["project = HUGE"] = [issue(f"HUGE-{n}", "x", ago(n + 10), "Low") for n in range(1, 701)]
+    snap = await poll(plugin(), jira, queues=["huge | max=3 | project = HUGE"])
+    if jira.flavour == "cloud":  # no total in the new search: counted up to 500
+        assert snap.facts["huge_open"] == 500 and snap.facts["huge_capped"] == 1
+    else:
+        assert snap.facts["huge_open"] == 700 and "huge_capped" not in snap.facts
+
+
+async def test_rejected_jql_marks_only_that_queue(jira):
+    jira.bad_jql.add("BAD")
+    snap = await poll(plugin(), jira, queues=QUEUES + ["b | | BAD ="])
+    k = by_key(snap)
+    assert k["queue/b"].severity is Severity.UNKNOWN and "SECRET-JQL" not in repr(snap)
+    assert "queue/incidents" in k and snap.facts["queues_failed"] == 1
+
+
+async def test_sla_problem_appears_and_clears(jira):
+    p = plugin()
+    h = Harness(p, {"url": jira.url, "flavour": jira.flavour, "queues": QUEUES, "sla_fields": [SLA],
+                    **({"email": EMAIL} if jira.flavour == "cloud" else {})}, {"token": TOKEN})
+    try:
+        first = by_key(await p.poll(h.ctx))
+        jira.searches["project = OPS"][0]["fields"][SLA] = sla(remaining_ms=9_000_000)  # the SLA is met again
+        later = await p.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert first["ticket/OPS-42"].severity is Severity.CRIT
+    assert by_key(later)["ticket/OPS-42"].severity is Severity.CRIT  # p1 stays; the SLA part is gone
+    assert "sla" not in by_key(later)["ticket/OPS-42"].labels and later.facts["sla_breached"] == 0
+
+
+# ---- failures ---------------------------------------------------------------------------------------------------
+
+async def test_wrong_token_is_auth_failed(jira):
+    with pytest.raises(AuthError) as e:
+        await poll(plugin(), jira, secrets={"token": "WRONG-TOKEN-VALUE"}, queues=QUEUES)
+    assert "WRONG-TOKEN" not in str(e.value)
+    with pytest.raises(AuthError):
+        await poll(plugin(), jira, secrets={}, queues=QUEUES)
+
+
+async def test_rate_limit_unreachable_and_malformed(jira):
+    jira.limited = True
+    with pytest.raises(ConnectionError, match="rate limited"):
+        await poll(plugin(), jira, queues=QUEUES)
+    jira.limited = False
+    for raw in ("<html>", '{"issues": 5}', '{"issues": [{"key": "OPS-1"}], "total": 1, "isLast": true}',
+                '{"total": 1}', '{"issues": [{"key": "bad key", "fields": {"created": "2027-01-01T00:00:00Z"}}], '
+                '"total": 1, "isLast": true}'):
+        jira.raw = raw
+        with pytest.raises(ValueError):
+            await poll(plugin(), jira, queues=QUEUES)
+    jira.raw = None
+    await jira.stop()
+    with pytest.raises(Exception):
+        await poll(plugin(), jira, queues=QUEUES)
+    await jira.start()
+
+
+async def test_read_only_allow_list_and_secret_leak(jira, caplog):
+    caplog.set_level(logging.DEBUG)
+    snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA])
+    p = plugin()
+    cfg = {"url": jira.url, "flavour": jira.flavour, "email": EMAIL, "queues": QUEUES}
+    h = Harness(p, cfg, {"token": TOKEN})
+    try:
+        await p.test(h.ctx)
+        with pytest.raises(RuntimeError):
+            await p._get(h.ctx, "/rest/api/3/issue/OPS-1/comment")  # outside the allow-list: never sent
+        with pytest.raises(RuntimeError):
+            await p._get(h.ctx, "/rest/api/3/issue")
+    finally:
+        await h.sessions.close()
+    assert jira.violations == [] and {m for m, _ in jira.requests} == {"GET"}
+    assert TOKEN not in repr(snap) and TOKEN not in caplog.text
+
+
+async def test_test_button(jira):
+    p = plugin()
+    cfg = {"url": jira.url, "flavour": jira.flavour, "email": EMAIL, "queues": QUEUES}
+    h = Harness(p, cfg, {"token": TOKEN})
+    try:
+        msg = await p.test(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert msg.startswith("connected; Jira ") and "SECRET-ACCOUNT" not in msg
+    h = Harness(p, cfg, {"token": "nope"})
+    try:
+        with pytest.raises(AuthError):
+            await p.test(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+# ---- widgets ----------------------------------------------------------------------------------------------------
+
+async def test_golden_frames():
+    f = FakeJira("cloud")
+    populate(f)
+    await f.start()
+    try:
+        qs = QUEUES + ['help | title="Service desk" oldest=4h | project = HELP']
+        snap = await poll(plugin(), f, queues=qs, sla_fields=[SLA], show="titles")
+    finally:
+        await f.stop()
+    v = view_of(snap, now=NOW)
+    check_golden("jira_tickets", T.TicketsWidget({}), v)
+    check_golden("jira_queues", T.QueuesWidget({}), v)
+    check_golden("jira_tiles", T.TilesWidget({}), v)
+    check_golden("jira_problems", T.widgets()["problems"]({}), v)

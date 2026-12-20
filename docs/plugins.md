@@ -87,6 +87,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+| `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 
 **Media**
 
