@@ -446,3 +446,38 @@ def test_read_temp_max_takes_the_hottest_zone(tt, tmp_path):
         (tmp_path / f"thermal_zone{i}/temp").write_text(v)
     assert tt.read_temp_max(str(tmp_path)) == 67.5
     assert tt.read_temp_max(str(tmp_path / "none")) is None
+
+
+NODE_EXPORTER = """# HELP x y
+node_load1 0.5
+node_load5 0.4
+node_load15 0.3
+node_memory_MemTotal_bytes 4.194304e+09
+node_memory_MemAvailable_bytes 1.048576e+09
+node_memory_SwapTotal_bytes 0
+node_filesystem_size_bytes{device="/dev/sda1",mountpoint="/"} 1e+10
+node_filesystem_avail_bytes{device="/dev/sda1",mountpoint="/"} 4e+09
+node_filesystem_size_bytes{device="tmpfs",mountpoint="/run"} 1e+6
+node_boot_time_seconds 1000
+node_time_seconds 4600
+node_hwmon_temp_celsius{chip="x",sensor="temp1"} 51.5
+node_hwmon_temp_celsius{chip="y",sensor="temp1"} 60
+node_cpu_seconds_total{cpu="0",mode="idle"} %d
+node_cpu_seconds_total{cpu="0",mode="user"} %d
+node_cpu_seconds_total{cpu="1",mode="idle"} %d
+node_cpu_seconds_total{cpu="1",mode="user"} %d
+"""
+
+
+def test_node_exporter_values_and_loopback_only(tt):
+    flat, extra, cpu = tt.parse_node_exporter(NODE_EXPORTER % (100, 10, 100, 10))
+    assert flat["load1"] == 0.5 and flat["mem_pct"] == 75.0 and flat["disk_pct"] == 60.0
+    assert flat["host_uptime"] == 3600 and flat["temp_c"] == 60 and flat["cores"] == 2 and "cpu_pct" not in flat
+    assert extra["load15"] == 0.3 and extra["mem_total_mb"] == 4000 and extra["disk_total_mb"] == 9536
+    assert "swap_total_mb" not in extra
+    flat, _, _ = tt.parse_node_exporter(NODE_EXPORTER % (150, 60, 150, 60), cpu)
+    assert flat["cpu_pct"] == 50.0
+    assert tt.check_node_exporter_url("http://127.0.0.1:9100/metrics")
+    for bad in ("http://192.0.2.5:9100/metrics", "file:///etc/passwd", "http://localhost.example.com/"):
+        with pytest.raises(ValueError):
+            tt.check_node_exporter_url(bad)

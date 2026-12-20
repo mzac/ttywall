@@ -556,3 +556,6 @@ server answers with a `G` for the new size.
   10 pictures per second for a layer.
 
 Compatibility: an old client never sends `layer` (text placeholders); an old server ignores `cell` and `layer`.
+
+With `health_source = node_exporter` in `client.conf` (`node_exporter_url`, loopback only) the client fills the same fixed
+fields from a local node_exporter instead of `/proc`; the frame does not change and the server cannot tell the difference.
