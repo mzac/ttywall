@@ -39,6 +39,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "icinga": "ttywall.plugins.icinga:IcingaPlugin",
     "checkmk": "ttywall.plugins.checkmk:CheckmkPlugin",
     "librenms": "ttywall.plugins.librenms:LibreNMSPlugin",
+    "zabbix": "ttywall.plugins.zabbix:ZabbixPlugin",
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
     "homeassistant": "ttywall.plugins.homeassistant:HomeAssistantPlugin",

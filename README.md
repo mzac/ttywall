@@ -117,7 +117,7 @@ Built and tested:
   an optional passphrase that also wraps the master key. A backup without the key contains no credential in clear.
 - **Source plugins** (all read-only, tested against fake servers):
   [Home Assistant](docs/plugins/homeassistant.md), [Kubernetes](docs/plugins/kubernetes.md),
-  [Icinga 2](docs/plugins/icinga.md), [Checkmk](docs/plugins/checkmk.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md), [Alerts (Prometheus / Alertmanager)](docs/plugins/alerts.md),
+  [Icinga 2](docs/plugins/icinga.md), [Checkmk](docs/plugins/checkmk.md), [UniFi](docs/plugins/unifi.md), [LibreNMS](docs/plugins/librenms.md), [Zabbix](docs/plugins/zabbix.md), [Alerts (Prometheus / Alertmanager)](docs/plugins/alerts.md),
   [PromQL](docs/plugins/promql.md), [HTTP JSON](docs/plugins/http_json.md),
   [AdGuard Home](docs/plugins/adguard.md), [Pi-hole](docs/plugins/pihole.md), [NUT (UPS)](docs/plugins/nut.md),
   [Uptime Kuma](docs/plugins/kuma.md), [Gatus](docs/plugins/gatus.md), [Healthchecks](docs/plugins/healthchecks.md),
