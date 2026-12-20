@@ -48,9 +48,11 @@ SNAP = {"items": [{"key": "svc/web", "title": "web", "severity": "warn", "detail
 
 def test_exec_is_off_by_default(monkeypatch):
     monkeypatch.delenv("TTYWALL_ALLOW_EXEC", raising=False)
-    with pytest.raises(jsonschema.ValidationError) as e:
-        validate_options(ExecPlugin, {"id": "x", "type": "exec", "command": ["/bin/true"]})
-    assert e.value.validator == "exec-disabled"
+    assert "TTYWALL_ALLOW_EXEC" in ExecPlugin.web_save_refused()
+    # the configuration check does not depend on the environment: a stored source must not stop the server loading
+    validate_options(ExecPlugin, {"id": "x", "type": "exec", "command": ["/bin/true"]})
+    monkeypatch.setenv("TTYWALL_ALLOW_EXEC", "1")
+    assert ExecPlugin.web_save_refused() is None
 
 
 def test_exec_schema(allow):
@@ -59,6 +61,7 @@ def test_exec_schema(allow):
                                   "env": ["A=b"], "secret_var": "MY_TOKEN", "token_env": "X_T"})
     for bad in ({"command": []}, {"command": ["/bin/true"], "mode": "x"}, {"command": ["/bin/true"], "env": ["PATH=/x"]},
                 {"command": ["/bin/true"], "env": ["no equals"]}, {"command": ["/bin/true"], "secret_var": "LD_PRELOAD"},
+                {"command": ["/bin/true"], "env": ["LD_AUDIT=/x"]}, {"command": ["/bin/true"], "env": ["PYTHONINSPECT=1"]},
                 {"command": "echo hi"}, {"command": ["/bin/true"], "shell": True}, {}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(ExecPlugin, {"id": "x", "type": "exec", **bad})
@@ -148,6 +151,33 @@ async def test_exec_timeout_kills_the_process_group(allow, dev_tmp):
         await asyncio.sleep(0.1)
     else:
         pytest.fail("the child of the command survived")
+
+
+async def test_exec_child_left_behind_is_killed_and_does_not_hang(allow, dev_tmp):
+    pidfile = dev_tmp / "bg.pid"
+    h = runner(script(dev_tmp, f"""
+        import json, subprocess, sys
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # inherits stdout and stderr
+        open({str(pidfile)!r}, "w").write(str(child.pid))
+        print(json.dumps({SNAP!r}), flush=True)
+        """), timeout=1.0)
+    with pytest.raises(TimeoutError):  # stdout stays open while the child lives: the run times out, nothing hangs
+        await asyncio.wait_for(h.plugin._once(h.ctx), 10)
+    pid = int(pidfile.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        pytest.fail("the child the command left behind survived")
+
+
+async def test_exec_deeply_nested_line(allow, dev_tmp):
+    h = runner(script(dev_tmp, "print('[' * 200000 + ']' * 200000)"))
+    with pytest.raises(ValueError, match="not JSON"):
+        await h.plugin.run(h.ctx)
 
 
 async def test_exec_stop_kills_a_stream(allow, dev_tmp):

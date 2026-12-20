@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Plugin, Snapshot
 from ttywall.plugins._common import read_capped
@@ -32,11 +32,17 @@ class HttpSnapshotPlugin(Plugin):
             "auth": {"enum": ["none", "bearer", "header"], "default": "none", "title": "Authentication",
                      "description": "bearer: Authorization: Bearer <token>; header: <header name>: <token>",
                      "x-ttywall": {"order": 2}},
-            "header_name": {"type": "string", "title": "Header name",
+            "header_name": {"type": "string", "pattern": HEADER_RE, "title": "Header name",
                             "description": "For auth 'header' (X-Api-Key); the secret 'token' is its value",
                             "x-ttywall": {"order": 3}},
         },
     }
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        if options.get("auth") == "header" and not options.get("header_name"):
+            return (["header_name"], "auth 'header' needs the header name")
+        return None
 
     async def _fetch(self, ctx: Context) -> Any:
         mode = ctx.config.get("auth", "none")
@@ -59,8 +65,8 @@ class HttpSnapshotPlugin(Plugin):
             raw = await read_capped(r, MAX_LINE, "the answer")
         try:
             return json.loads(raw)
-        except ValueError:
-            raise ValueError("the endpoint answered non-JSON") from None
+        except (ValueError, RecursionError):
+            raise ValueError("the endpoint answered non-JSON (or nested too deeply)") from None
 
     async def poll(self, ctx: Context) -> Snapshot:
         return parse_snapshot(await self._fetch(ctx))

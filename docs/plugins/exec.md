@@ -10,8 +10,9 @@ what has no plugin: a shell script, a Python script, a binary in any language. T
 This plugin **runs programs on the server, with the privileges of the ttywall process** (uid 10001 in the container,
 or the Home Assistant app's user). Anyone who may create sources can therefore run commands there. So:
 
-- **It is off.** A source of type `exec` is refused when it is saved, and refuses to run, unless the server's
-  *environment* has `TTYWALL_ALLOW_EXEC=1`. The web interface cannot change the environment, so enabling it is a
+- **It is off.** A source of type `exec` refuses to run, and the web interface refuses to add or change one, unless
+  the server's *environment* has `TTYWALL_ALLOW_EXEC=1` (an `exec` source already stored, or in the bootstrap file,
+  stays in the configuration and shows as failed while the variable is missing). The web interface cannot change the environment, so enabling it is a
   decision of whoever runs the server (compose `environment:`, the chart's `extraEnv`, the app's environment).
 - **Where the command comes from.** Prefer keeping `exec` sources in the bootstrap file and setting
   `TTYWALL_CONFIG_READONLY=1`, so nobody can add one in the web interface; otherwise every administrator of the web
@@ -22,8 +23,8 @@ or the Home Assistant app's user). Anyone who may create sources can therefore r
 - **Almost no environment.** The process gets `PATH`, `HOME=/nonexistent`, `LANG`, the `env` lines you list and, if you
   set `secret_var`, the secret `token` in that variable. ttywall's own environment (its keys, passwords, tokens)
   is **not** passed on. `PATH`, `HOME`, `LD_*` and `PYTHON*` variables cannot be set.
-- **Contained process.** No stdin, its own process group (a timeout or stop kills the command and its children),
-  at most the snapshot size per line (1 MiB), at most 100 snapshots per run.
+- **Contained process.** No stdin, its own process group (a timeout, a stop or the end of a run kills the command and any
+  children it left behind), at most the snapshot size per line (1 MiB), at most 100 snapshots per run.
 - **stderr** is read to 4 KiB so the command never blocks, reduced to printable characters, cut to 300 characters and
   written to the server log. It is never shown in the web interface, a status or an API.
 - **Output is untrusted** like any source's text: validated against the schema, cut, reduced to printable
@@ -79,7 +80,7 @@ print(json.dumps({
 ```
 
 ```yaml
-sources:
+plugins:
   - id: scripts
     type: exec
     command: [/config/scripts/disk.py]

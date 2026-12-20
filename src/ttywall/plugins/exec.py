@@ -25,7 +25,13 @@ STDERR_LOG = 300
 DEFAULT_TIMEOUT = 20.0
 VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 ENV_LINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}=")
-RESERVED_VARS = {"PATH", "HOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"}
+RESERVED_VARS = {"PATH", "HOME"}
+RESERVED_PREFIXES = ("LD_", "PYTHON")
+
+
+def reserved_var(name: str) -> bool:
+    """PATH, HOME, LD_* and PYTHON* cannot be set by the env lines or secret_var."""
+    return name in RESERVED_VARS or name.startswith(RESERVED_PREFIXES)
 
 
 def exec_enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -65,19 +71,29 @@ class ExecPlugin(Plugin):
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
-        if not exec_enabled():
-            return (["command"], "exec-disabled")  # TTYWALL_ALLOW_EXEC is not set in the server's environment
+        # not about TTYWALL_ALLOW_EXEC: this check runs on every build of the configuration, and a server started
+        # without the variable must still load (the source then fails to start; web saves ask web_save_refused)
         cmd = options.get("command") or []
         if not str(cmd[0]).strip() or "\x00" in "".join(map(str, cmd)):
-            return (["command", 0], "bad-command")
+            return (["command", 0], "the program is empty or contains a NUL character")
         for n, line in enumerate(options.get("env") or []):
             name = str(line).split("=", 1)[0]
-            if not ENV_LINE_RE.match(str(line)) or name in RESERVED_VARS:
-                return (["env", n], "bad-env")
+            if not ENV_LINE_RE.match(str(line)) or reserved_var(name):
+                return (["env", n], "NAME=value with a name of up to 64 letters, digits and '_'; PATH, HOME, LD_* "
+                                    "and PYTHON* cannot be set")
         var = options.get("secret_var")
-        if var and (str(var) in RESERVED_VARS or not VAR_RE.match(str(var))):
-            return (["secret_var"], "bad-env")
+        if var and (reserved_var(str(var)) or not VAR_RE.match(str(var))):
+            return (["secret_var"], "a variable name of up to 64 letters, digits and '_'; PATH, HOME, LD_* and "
+                                    "PYTHON* cannot be used")
         return None
+
+    @classmethod
+    def web_save_refused(cls) -> str | None:
+        """Why the web interface may not add or change an exec source here (None: it may)."""
+        if exec_enabled():
+            return None
+        return (f"exec sources are off on this server: the administrator of the machine sets {ENV_ALLOW}=1 in the "
+                "server's environment (docs/plugins/exec.md)")
 
     def __init__(self) -> None:
         self._proc: asyncio.subprocess.Process | None = None
@@ -88,10 +104,10 @@ class ExecPlugin(Plugin):
         env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": "/nonexistent", "LANG": "C.UTF-8"}
         for line in ctx.config.get("env") or []:
             k, _, v = str(line).partition("=")
-            if k not in RESERVED_VARS:
+            if not reserved_var(k):
                 env[k] = v
         var = ctx.config.get("secret_var")
-        if var and str(var) not in RESERVED_VARS:
+        if var and not reserved_var(str(var)):
             token = ctx.secret("token", required=True)
             env[str(var)] = token or ""
         return env
@@ -115,10 +131,12 @@ class ExecPlugin(Plugin):
         proc, self._proc = self._proc, None
         if proc is None:
             return
-        if proc.returncode is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)  # its own group: children of the command go too
-            except (ProcessLookupError, PermissionError):
+        # its own group: children of the command go too, also when the command itself has already exited and left
+        # one behind (it would hold the pipes open; while it lives, its group id cannot be reused)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            if proc.returncode is None:
                 try:
                     proc.kill()
                 except ProcessLookupError:
@@ -126,6 +144,17 @@ class ExecPlugin(Plugin):
         try:
             await asyncio.wait_for(proc.wait(), 5)
         except asyncio.TimeoutError:  # pragma: no cover
+            pass
+
+    @staticmethod
+    async def _drain(err: asyncio.Task) -> None:
+        """Wait briefly for the stderr reader after the kill; a pipe still held open elsewhere must not hang the source."""
+        try:
+            await asyncio.wait_for(asyncio.shield(err), 2)
+        except asyncio.TimeoutError:
+            err.cancel()
+            await asyncio.gather(err, return_exceptions=True)
+        except Exception:  # noqa: BLE001  the reader's own failure is not the source's
             pass
 
     async def _stderr(self, ctx: Context, proc: asyncio.subprocess.Process) -> None:
@@ -168,8 +197,8 @@ class ExecPlugin(Plugin):
     def _snapshot(line: bytes):
         try:
             doc = json.loads(line)
-        except ValueError:
-            raise ValueError("the command printed a line that is not JSON") from None
+        except (ValueError, RecursionError):
+            raise ValueError("the command printed a line that is not JSON (or nested too deeply)") from None
         return parse_snapshot(doc)
 
     # -- the two modes -----------------------------------------------------------------------------------------
@@ -206,7 +235,7 @@ class ExecPlugin(Plugin):
             raise TimeoutError(f"the command did not finish within {timeout:g} s") from None
         finally:
             await self._kill()
-            await asyncio.gather(err, return_exceptions=True)
+            await self._drain(err)
         if proc.returncode != 0:
             raise ConnectionError(self._exit_error(proc.returncode))
         if not snaps:
@@ -224,7 +253,7 @@ class ExecPlugin(Plugin):
             raise ConnectionError(self._exit_error(proc.returncode))
         finally:
             await self._kill()
-            await asyncio.gather(err, return_exceptions=True)
+            await self._drain(err)
 
     async def test(self, ctx: Context) -> str:
         proc = await self._spawn(ctx)
@@ -241,7 +270,7 @@ class ExecPlugin(Plugin):
             raise TimeoutError(f"no snapshot within {timeout:g} s") from None
         finally:
             await self._kill()
-            await asyncio.gather(err, return_exceptions=True)
+            await self._drain(err)
         if snap is None:
             raise ValueError("the command printed no snapshot")
         n = len(snap.items)

@@ -90,6 +90,13 @@ def test_limits_and_sanitising():
     assert len(snap.facts["s"]) <= S.MAX_TEXT_FACT
 
 
+def test_huge_numbers_are_refused_not_crashing():
+    for doc in ({"facts": {"x": 10 ** 400}}, {"items": [{"key": "a/b", "since": 10 ** 400}]},
+                {"series": [{"name": "s", "points": [[1, 10 ** 400]]}]}):
+        with pytest.raises(ValueError):
+            S.parse_snapshot(doc)
+
+
 def test_error_text_does_not_quote_values():
     with pytest.raises(ValueError) as e:
         S.parse_snapshot({"items": [{"key": "a/b", "severity": "SECRET-MARKER"}]})

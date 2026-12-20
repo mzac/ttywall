@@ -229,6 +229,16 @@ def _plugin_cls(ctx, ptype: str):
     return cls
 
 
+def _web_save_gate(cls, pid: str, doc: Any, old: Any) -> None:
+    """A source type that may refuse being added or changed through the web interface (``exec`` without
+    ``TTYWALL_ALLOW_EXEC=1``: ``web_save_refused``). A document equal to the stored one passes (enable/disable)."""
+    hook = getattr(cls, "web_save_refused", None)
+    if callable(hook) and doc != old:
+        why = hook()
+        if why:
+            raise ApiError(422, "invalid", f"source {pid!r}: {why}", field="type")
+
+
 # ---- sources ------------------------------------------------------------------------------
 
 
@@ -261,6 +271,7 @@ async def plugin_create(request: web.Request) -> web.Response:
     _no_new_refs(f"source {pid!r}", doc, None, _plugin_legit(cls))
     doc.pop("id", None), doc.pop("type", None)
     doc = {"id": pid, "type": ptype, **doc}
+    _web_save_gate(cls, pid, doc, None)
     secrets = _secrets_in(body, names, cls.secrets_multiline)
     _check_pasted(cls, secrets, doc)
     enabled = body.get("enabled", True)
@@ -299,6 +310,7 @@ async def plugin_put(request: web.Request) -> web.Response:
     _no_new_refs(f"source {pid!r}", new, row.doc, _plugin_legit(cls))
     new.pop("id", None), new.pop("type", None)
     doc = {"id": pid, "type": ptype, **new}
+    _web_save_gate(cls, pid, doc, row.doc)
     secrets = _secrets_in(body, names, cls.secrets_multiline)
     _check_pasted(cls, secrets, doc)
     _check_stored(ctx, cls, pid, secrets, doc, row.doc)
@@ -1106,6 +1118,8 @@ def _import_refs_unchanged(ctx, data: dict[str, Any]) -> None:
         legit = _plugin_legit(cls)
         row = ctx.settings.get_object("plugins", p["id"])
         _no_new_refs(f"source {p['id']!r}", p, row.doc if row else None, legit)
+        if cls is not None and not (row is not None and row.origin == "file"):
+            _web_save_gate(cls, p["id"], p, row.doc if row else None)
     pages = data.get("pages")
     if isinstance(pages, dict):
         from ttywall.render.qrwidget import web_ref_errors

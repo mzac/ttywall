@@ -48,7 +48,10 @@ def test_http_snapshot_schema():
     jsonschema.Draft202012Validator.check_schema(HttpSnapshotPlugin.config_schema)
     validate_options(HttpSnapshotPlugin, {"id": "s", "type": "http_snapshot", "url": "http://svc.example.net/s",
                                           "auth": "bearer", "token_env": "S_TOKEN"})
-    for bad in ({"id": "s", "type": "http_snapshot"}, {"id": "s", "type": "http_snapshot", "url": "http://x.example.net", "token": "clear"}):
+    u = {"id": "s", "type": "http_snapshot", "url": "http://x.example.net"}
+    validate_options(HttpSnapshotPlugin, {**u, "auth": "header", "header_name": "X-Api-Key"})
+    for bad in ({"id": "s", "type": "http_snapshot"}, {**u, "token": "clear"}, {**u, "auth": "header"},
+                {**u, "auth": "header", "header_name": "Bad Header:"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(HttpSnapshotPlugin, bad)
 
