@@ -52,3 +52,16 @@ async def test_unknown_and_viewer(denv):
         assert (await c2.get("/api/v1/plugins/node1-ups/data")).status == 200
     finally:
         await c2.close()
+
+
+async def test_series_and_pages(denv):
+    from ttywall.core.state import Series
+    denv.store.publish("node1-ups", Snapshot(series=(Series(name="load", unit="%", points=tuple((float(t), float(t)) for t in range(1, 201))),),
+                                             partial=True))
+    denv.settings.put_object("pages", "ups", {"grid": {"cols": 12, "rows": 12},
+                                              "boxes": [{"widget": "node1-ups.clock", "at": [0, 0, 12, 12]}]}, actor="t")
+    st, d = await call(denv, "get", "plugins/node1-ups/data")
+    assert st == 200 and d["pages"] == ["ups"]
+    s = d["series"][0]
+    assert s["name"] == "load" and s["unit"] == "%" and s["count"] == 200 and len(s["points"]) == 60
+    assert s["points"][0] == 1.0 and s["latest"] == 200.0

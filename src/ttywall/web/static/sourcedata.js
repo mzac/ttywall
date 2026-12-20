@@ -58,9 +58,11 @@
     body.appendChild(err); body.appendChild(facts); body.appendChild(items.box); body.appendChild(vals.box); body.appendChild(series); body.appendChild(links);
     var close = el('button', null, 'Close'); close.type = 'button';
     var foot = el('div', 'modal-actions'); foot.appendChild(close);
-    var m = M.open({ title: 'Source ' + vis(id), body: body, footer: foot, wide: true, focus: items.filter, dirty: function () { return false; } });
-    close.addEventListener('click', function () { M.close(m); });
     var data = null, timer = null, closed = false;
+    // stop polling once the dialog is gone (Escape, the x, Close)
+    var m = M.open({ title: 'Source ' + vis(id), body: body, footer: foot, wide: true, focus: items.filter, dirty: function () { return false; },
+                     onClose: function () { closed = true; clearTimeout(timer); } });
+    close.addEventListener('click', function () { M.close(m); });
 
     function paint() {
       if (!data) return;
@@ -120,13 +122,11 @@
       });
     }
     function load() {
-      get(id).then(function (d) { data = d; err.hidden = true; paint(); }, function (e) { err.textContent = 'Could not read this source: ' + e.message; err.hidden = false; })
+      get(id).then(function (d) { if (closed) return; data = d; err.hidden = true; paint(); }, function (e) { err.textContent = 'Could not read this source: ' + e.message; err.hidden = false; })
         .then(function () { if (!closed) timer = setTimeout(load, REFRESH); });
     }
     items.filter.addEventListener('input', paint); vals.filter.addEventListener('input', paint);
     load();
-    // stop polling once the dialog is gone (Escape, the x, Close)
-    var watch = setInterval(function () { if (!document.body.contains(body)) { closed = true; clearTimeout(timer); clearInterval(watch); } }, 500);
   }
 
   document.addEventListener('click', function (ev) {
