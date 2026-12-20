@@ -1291,9 +1291,11 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 `core/timeline.py` keeps `Store.timeline`: per source a list of segments `[start, end|None, level]` for the time the
 source was not ok (level `WARN`, `CRIT`, `STALE` = stale/failed source or an unknown item; acked and muted problems still
 count). Written on transitions only (`Store._observe` from `publish`, `set_source_status` and `tick`), bounded
-(100 sources, 100 segments each, 31 days), only ids, times and levels (no titles, details or secrets). Saved as the
-`timeline` key of the runtime state (`Store.save`/`_load`; a bad entry is dropped; an incident open at the last save is
-closed there when ttywall was away for more than 5 minutes). `Timeline.uptime(sid, window, now, strict)` is the percent
+(100 sources, 100 segments each, 31 days; dropping the oldest segments moves the start of that source's history past
+them, so the time is not counted as up), only ids, times (whole seconds) and levels (no titles, details or secrets). Saved
+as the `timeline` key of the runtime state (`Store.save`/`_load`; a bad entry is dropped; while an incident is open
+`Store.tick` saves at least every 2 minutes; an incident open at the last save is closed there when ttywall was away for
+more than 5 minutes). `Timeline.uptime(sid, window, now, strict)` is the percent
 of the window (since first seen at most) not down (crit and stale; `strict` adds warn; time ttywall did not run counts as
 up). `Store.view(sid).facts` gets `uptime_24h`, `uptime_7d`, `uptime_30d` (a fact of the plugin with that name wins), so
 `value`/`template` boxes can show them.

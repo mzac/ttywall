@@ -103,6 +103,31 @@ def test_survives_restart_through_runtime_state(tmp_path):
     assert segs[-1][1] < T0 + 1000
 
 
+def test_open_incident_is_saved_regularly_so_a_crash_keeps_it(tmp_path):
+    """Nothing changes for an hour while a source is critical; a crash then a quick restart keeps the incident open."""
+    clk = FakeClock(T0)
+    p = tmp_path / "state.json"
+    s = Store(path=p, clock=clk)
+    s.register_source("a", 3600, widgets={})
+    pub(s, "a", Severity.CRIT)
+    for _ in range(60):
+        clk.advance(60)
+        s.tick()
+    s2 = Store(path=p, clock=FakeClock(clk() + 60))  # no final save: a crash
+    seg = s2.timeline.segments("a", T0, clk() + 60)[-1]
+    assert seg[2] == TL.CRIT and seg[1] == clk() + 60
+
+
+def test_trimmed_history_is_not_counted_as_up():
+    t = TL.Timeline()
+    t.observe("a", 0, 0.0)
+    for i in range(2 * TL.MAX_SEGMENTS + 10):
+        t.observe("a", TL.CRIT if i % 2 == 0 else 0, 1000.0 + 10 * i)
+    now = 1000.0 + 10 * (2 * TL.MAX_SEGMENTS + 10)
+    assert t.first_seen("a") > 1000.0
+    assert t.uptime("a", 86400, now) < 60  # flapping half the time: about 50 %, not 99 %
+
+
 def test_bad_saved_history_is_ignored():
     t = TL.Timeline()
     t.load({"seen": "x", "sources": {"a": {"first": 1, "segs": [[1, 2, 9], "junk", [1, None, 2]]}, "b": 3}}, 100.0)

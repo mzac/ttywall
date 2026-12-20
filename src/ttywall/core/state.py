@@ -54,6 +54,7 @@ class Item:
 
 MAX_SERIES = 32            # series one source may hold
 MAX_SERIES_POINTS = 2000   # points of one series (the newest are kept)
+TL_HEARTBEAT = 120.0     # runtime state saved at least this often while an incident is open (#133, < timeline.RESTART_GAP)
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,7 @@ class Store:
 
         self.timeline = Timeline()  # incident history (#133), kept in the runtime state
         self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
+        self._saved_at = self.clock()
         if self.path or self._runtime is not None:
             self._load()
 
@@ -652,6 +654,9 @@ class Store:
         now = self.clock()
         for sid in list(self._status):
             self._observe(sid, now)  # a source past its start-up grace without data is a problem too
+        if self.timeline.has_open() and now - self._saved_at > TL_HEARTBEAT:
+            # an open incident's end after a crash is the last save (core/timeline.py load): keep it recent
+            self._dirty_save()
         changed = self._expire(now)
         if changed:
             self._bump()
@@ -1040,6 +1045,7 @@ class Store:
             "display_missing": self.display_missing,
             "plugins": self.plugin_state,
         }
+        self._saved_at = self.clock()
         if self._runtime is not None:
             self._runtime.runtime_write(data)
             return

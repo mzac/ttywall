@@ -8,8 +8,9 @@ Levels (what the source was, worst first by ``RANK``): ``CRIT`` (an item is crit
 failed, or an item is unknown: we cannot tell) and ``WARN``. Acknowledged and muted problems still count: an ack is
 about attention, not about the state of the source.
 
-Bounded: at most ``MAX_SOURCES`` sources, ``MAX_SEGMENTS`` segments each (the oldest go first), nothing older than
-``RETENTION`` (31 days). Only source ids, times and levels are kept: no item titles, details or secrets.
+Bounded: at most ``MAX_SOURCES`` sources, ``MAX_SEGMENTS`` segments each (the oldest go first, and the history then
+starts after them: a flapping source shows a shorter history rather than time wrongly counted as up), nothing older
+than ``RETENTION`` (31 days). Times are saved as whole seconds. Only source ids, times and levels are kept: no item titles, details or secrets.
 
 Uptime is the share of the time since the source was first seen (at most the window) it was not down. Down is crit or
 stale; ``strict`` also counts warn. Time in which ttywall itself was not running is counted as up. ``uptime_24h``,
@@ -60,12 +61,16 @@ class Timeline:
         if level:
             s.segs.append([now, None, level])
         if len(s.segs) > MAX_SEGMENTS:
-            del s.segs[: len(s.segs) - MAX_SEGMENTS]
+            _trim(s, len(s.segs) - MAX_SEGMENTS)
         horizon = now - RETENTION
         while s.segs and s.segs[0][1] is not None and s.segs[0][1] < horizon:
             s.segs.pop(0)
         self._cache.clear()
         return True
+
+    def has_open(self) -> bool:
+        """True while some source has an incident open (its end is only known from the next save, see ``load``)."""
+        return any(s.segs and s.segs[-1][1] is None for s in self._src.values())
 
     def forget(self, sid: str) -> None:
         self._src.pop(sid, None)
@@ -122,7 +127,10 @@ class Timeline:
     # ---- persistence -----------------------------------------------------------------
 
     def to_doc(self, now: float) -> dict[str, Any]:
-        return {"seen": now, "sources": {sid: {"first": s.first, "segs": s.segs} for sid, s in self._src.items()}}
+        return {"seen": round(now), "sources": {sid: {"first": round(s.first),
+                                                         "segs": [[round(a), None if b is None else round(b), lv]
+                                                                  for a, b, lv in s.segs]}
+                                                   for sid, s in self._src.items()}}
 
     def load(self, doc: Any, now: float) -> None:
         """Read the saved history; a bad entry is dropped, never an error. An incident open at the last save is closed
@@ -136,7 +144,7 @@ class Timeline:
             if not isinstance(d, dict) or not _num(d.get("first")) or not isinstance(d.get("segs"), list):
                 continue
             s = _Src(float(d["first"]))
-            for seg in d["segs"][-MAX_SEGMENTS:]:
+            for seg in d["segs"]:
                 if not (isinstance(seg, (list, tuple)) and len(seg) == 3 and _num(seg[0]) and seg[2] in (WARN, CRIT, STALE)
                         and (seg[1] is None or _num(seg[1]))):
                     continue
@@ -145,7 +153,17 @@ class Timeline:
                     end = max(float(seg[0]), seen)
                 s.segs.append([float(seg[0]), end, int(seg[2])])
             s.segs.sort(key=lambda x: x[0])
+            if len(s.segs) > MAX_SEGMENTS:
+                _trim(s, len(s.segs) - MAX_SEGMENTS)
             self._src[str(sid)[:100]] = s
+
+
+def _trim(s: _Src, n: int) -> None:
+    """Drop the ``n`` oldest segments. The history then starts where the last dropped one ended: the time before is
+    unknown (blank on the bar, outside the uptime), never counted as up."""
+    ends = [seg[1] if seg[1] is not None else seg[0] for seg in s.segs[:n]]
+    s.first = max(s.first, *ends)
+    del s.segs[:n]
 
 
 def _num(v: Any) -> bool:
