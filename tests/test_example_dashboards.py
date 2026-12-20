@@ -131,3 +131,38 @@ def test_renders(name, cols, rows):
         assert bad not in text, f"{name} {cols}x{rows}: {bad}"
     if cols >= 160 or (name == "example-overview" and rows >= 60):
         check_golden(f"example_{name.removeprefix('example-')}_{cols}x{rows}", g)
+
+
+async def test_weather_pages_with_data():
+    """Issue #144: the weather pages with synthetic data from all three sources (the goldens above hold empty
+    states): every box shows its content, none breaks, from 240x67 down to 40x8."""
+    from tests.plugins import test_hazards as th, test_weather as tw, test_weatherflow as twf
+    from tests.plugins.fakes.hazards import FakeHazards
+    from tests.plugins.fakes.weather import FakeWeather, alert
+
+    w, h = FakeWeather(), FakeHazards()
+    await w.start()
+    await h.start()
+    try:
+        w.alerts = [alert(1, "Severe")]
+        snaps = {"wx": await tw.poll(w, alerts="nws"), "hz": await th.poll(h, warn_kp=5, warn_scale=1)}
+    finally:
+        await w.stop()
+        await h.stop()
+    wf = twf._full_view()     # the weatherflow golden's station: 6 h of history, wind, lightning
+    snaps["wf"] = Snapshot(items=tuple(wf.items), facts=dict(wf.facts))
+    s = _store(FakeClock(T0))
+    for sid, snap in snaps.items():
+        s.publish(sid, snap)
+    s.tick()
+    expect = {"example-weather-now": ("Null Island", "Garden", "gust 32.8", "Kp", "Synthetic Warning 1"),
+              "example-weather-hours": ("14:00", "PCLD", "pressure 1016", "Synthetic Warning 1"),
+              "example-weather-days": ("Thu 17", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1")}
+    for name, words in expect.items():
+        for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
+            g = render_page(s, name, cols, rows, LINUX, 0, info(page_name=name, page_count=1, now=s.clock()))
+            text = "\n".join(g.text_lines())
+            for bad in ("render error", "widget error", "no data", "waiting for packets", "no forecast"):
+                assert bad not in text, f"{name} {cols}x{rows}: {bad}"
+            if cols >= 160:
+                assert all(w_ in text for w_ in words), (name, cols, [w_ for w_ in words if w_ not in text])
