@@ -312,3 +312,9 @@ def test_default_ipv6_interface_is_the_default_route_one(tmp_path, monkeypatch):
                      f"{z} 00 {z} 00 {'2' * 32} 00000400 00000001 00000000 00000003 eth7\n")
     monkeypatch.setattr(relay.socket, "if_nametoindex", lambda name: {"eth7": 7, "eth9": 9}[name])
     assert relay._default_ifindex_v6(str(table)) == 7
+
+
+@pytest.mark.parametrize("bad", ["0.0.0.0", "::", "192.0.2.7"])
+def test_multicast_socket_refuses_a_non_multicast_address(bad):
+    with pytest.raises(ValueError):
+        relay.multicast_socket(bad, 0)
