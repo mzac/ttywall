@@ -82,6 +82,12 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
 
+**Ticketing**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+
 **Media**
 
 | Type | Source | What it shows |
