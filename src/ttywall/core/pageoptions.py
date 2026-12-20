@@ -136,6 +136,13 @@ def _describe(err: jsonschema.ValidationError, schema: Mapping[str, Any]) -> tup
     return tuple(path), f"{name}: {_allowed(sub)}{hint}"
 
 
+def _appearance_errors(raw: Any) -> list[tuple[str, str]]:
+    """(option, message) of a wrong box ``appearance`` (#92)."""
+    from ttywall.render.appearance import check_appearance
+
+    return check_appearance(raw)
+
+
 def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
                   plugin_dirs: Sequence[str] = ()) -> list[tuple[str, int, tuple[Any, ...], str]]:
     """(page, box number from 1, path of the option, message) for every wrong widget option."""
@@ -144,6 +151,8 @@ def option_errors(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
         if not isinstance(page, Mapping):
             continue
         for i, box in enumerate(page.get("boxes") or [], 1):
+            if isinstance(box, Mapping) and "appearance" in box:  # the box look (#92): path starts at "appearance"
+                out.extend((str(pname), i, ("appearance", m[0]), m[1]) for m in _appearance_errors(box["appearance"]))
             if not isinstance(box, Mapping) or not isinstance(box.get("options"), Mapping):
                 continue
             opts = dict(box["options"])
@@ -195,6 +204,13 @@ def clean_pages(pages: Mapping[str, Any], plugin_types: Mapping[str, str],
     for page, n, path in sorted(drops, key=lambda d: (d[0], d[1], d[2]), reverse=True):
         if out[page] is pages[page]:
             out[page] = copy.deepcopy(pages[page])
+        if path[0] == "appearance":  # a wrong look is dropped, the box keeps the rest
+            ap = out[page]["boxes"][n - 1].get("appearance")
+            if isinstance(ap, dict):
+                ap.pop(path[1], None)
+            else:
+                out[page]["boxes"][n - 1].pop("appearance", None)
+            continue
         parent: Any = out[page]["boxes"][n - 1]["options"]
         try:
             for p in path[:-1]:

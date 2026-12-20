@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
+from ttywall.render.appearance import Appearance, draw_frame, parse_appearance
 from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
@@ -29,6 +30,7 @@ class Box:
     h: int
     title: str = ""
     options: Mapping[str, Any] = field(default_factory=dict)
+    appearance: Appearance | None = None  # border, accent, title, padding (#92); None = the usual look
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ def parse_page(name: str, raw: Mapping[str, Any]) -> Page:
                 h=int(at[3]),
                 title=str(b.get("title") or ""),
                 options=dict(b.get("options") or {}),
+                appearance=parse_appearance(b.get("appearance")),
             )
         )
     return Page(name, gc, gr, tuple(boxes), str(raw.get("title") or ""))
@@ -84,6 +87,14 @@ def box_rects(page: Page, width: int, height: int) -> list[tuple[Box, int, int, 
 def _draw_notice(canvas: Canvas, lines: list[str], fg: int = W.C_AMBER) -> None:
     for i, ln in enumerate(lines[: canvas.h]):
         canvas.text_ellipsis(0, i, ln, canvas.w, fg)
+
+
+def _frame(canvas: Canvas, box: Box, bs: W.BorderStyle, title: str, label: str = "", calm_fg: int | None = None) -> Canvas:
+    """The frame of a widget box with the box's own appearance (#92); the state in ``bs`` always wins."""
+    return draw_frame(canvas, box.appearance, bs, title, label, calm_fg)
+
+
+_CALM = W.border_style(W.BoxState.CALM, 0)
 
 
 def _mark(grid_marks: list[BoxMark], canvas: Canvas, inner: Canvas, box: Box, index: int, title: str, source: str,
@@ -339,7 +350,7 @@ def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: i
     label, label_fg = ("", W.C_DIM)
     if len(names) == 1 and names[0] in store.source_ids():
         label, label_fg = W.state_label(probs, store.view(names[0]))
-    inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    inner = _frame(canvas, box, bs, title, label)
     _mark(marks, canvas, inner, box, index, title or "value", names[0] if len(names) == 1 else "", scroll)
     try:
         V.draw_value(inner, store, opts, now)
@@ -353,7 +364,7 @@ def _draw_note_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], s
     """The core ``note`` widget (#131, render/notewidget.py): static text; a quiet border, no source."""
     from ttywall.render import notewidget as N
 
-    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    inner = _frame(canvas, box, _CALM, box.title or "")
     _mark(marks, canvas, inner, box, index, box.title or "note", "", scroll)
     try:
         N.draw_note(inner, box.options)
@@ -372,9 +383,9 @@ def _draw_template_box(store: Store, canvas: Canvas, box: Box, phase: int, index
     sids = TW.border_sources(store, box.options)
     if sids:
         bs = W.border_style(W.box_state([p for p in store.problems() if p.source_id in sids], store), phase)
-        inner = canvas.box(bs.style, box.title or "", "", bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+        inner = _frame(canvas, box, bs, box.title or "")
     else:
-        inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+        inner = _frame(canvas, box, _CALM, box.title or "")
     _mark(marks, canvas, inner, box, index, box.title or "template", "", scroll)
     try:
         TW.draw_template(inner, store, box.options, now)
@@ -389,7 +400,7 @@ def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks
     """The core ``timeline`` widget (#133, render/timelinewidget.py): incident bars per source; a quiet border."""
     from ttywall.render import timelinewidget as TLW
 
-    inner = canvas.box("single", box.title or "Timeline", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    inner = _frame(canvas, box, _CALM, box.title or "Timeline")
     _mark(marks, canvas, inner, box, index, box.title or "timeline", "", scroll)
     try:
         TLW.draw_timeline(inner, store, box.options)
@@ -438,7 +449,7 @@ def _draw_qr_box(canvas: Canvas, box: Box, index: int, marks: list[BoxMark], scr
     shows pixel boxes (#367) the interior is left blank and the code is drawn in pixels (``QrPixels``)."""
     from ttywall.render import qrwidget as QW
 
-    inner = canvas.box("single", box.title or "", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    inner = _frame(canvas, box, _CALM, box.title or "")
     _mark(marks, canvas, inner, box, index, box.title or "qr", "", scroll)
     try:
         if pixels and env is not None and QW.pixels_wanted(box.options) and inner.w >= MIN_PIXEL_W and inner.h >= MIN_PIXEL_H:
@@ -467,8 +478,7 @@ def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> Non
         limit = 20
     sev = max((("info", "warn", "crit").index(m.severity) for m in msgs), default=-1)
     fg = (W.C_DIM, W.C_CYAN, W.C_AMBER, W.C_RED)[sev + 1]
-    inner = canvas.box("single", box.title or "MESSAGES", str(len(msgs)) if msgs else "none", fg, W.C_BLACK, False,
-                       title_bold=True)
+    inner = _frame(canvas, box, _CALM, box.title or "MESSAGES", str(len(msgs)) if msgs else "none", fg)
     try:
         M.draw_widget(inner, msgs, getattr(info, "timezone", "UTC"), getattr(info, "time_format", "24h"), limit)
     except Exception:
@@ -492,10 +502,7 @@ def _draw_box(
         n = len(probs)
         crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
         right = "all clear" if not n else (f"{n} open" if not crit else f"{crit} crit")
-        inner = canvas.box(
-            bs.style, box.title or "PROBLEMS", right, bs.fg, bs.bg, bs.bold, title_bold=True,
-            accent=bs.accent,
-        )
+        inner = _frame(canvas, box, bs, box.title or "PROBLEMS", right)
         _mark(marks, canvas, inner, box, index, box.title or "PROBLEMS", "", scroll)
         try:
             W.draw_problems(inner, probs, now, **problems_options(box.options))
@@ -568,7 +575,7 @@ def _draw_box(
             label, label_fg = widget.group_label(views)
         except Exception:
             log.exception("widget %s failed", box.widget)
-    inner = canvas.box(bs.style, title, label, bs.fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
+    inner = _frame(canvas, box, bs, title, label)
     _mark(marks, canvas, inner, box, index, title, plugin_id, scroll)
     if factory is None:
         _draw_notice(inner, [f"no widget '{wname}' in '{plugin_id}'"])

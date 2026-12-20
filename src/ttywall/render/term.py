@@ -38,8 +38,16 @@ class GlyphSet:
     # font with the CP437 leftover slots it reuses, a Uni* font that also has the CP437 arrows; not yet checked on a
     # device). The stock profile may run a Lat* font, so it keeps < > ^ v.
     arrows: bool = False
+    # per-box looks (#92): a profile whose font lacks the glyphs leaves them None and the box falls back to single
+    heavy: BoxChars | None = None
+    rounded: BoxChars | None = None
+    dashed: BoxChars | None = None
 
     def box(self, style: str) -> BoxChars:
+        if style == "ascii":
+            return ASCII_GLYPHS.single
+        if style in ("heavy", "rounded", "dashed"):
+            return getattr(self, style) or self.single
         try:
             return {"single": self.single, "double": self.double, "dotted": self.dotted}[style]
         except KeyError:
@@ -58,6 +66,9 @@ UNICODE_GLYPHS = GlyphSet(
     spark="▁▂▃▄▅▆▇█",
     half_blocks=True,
     arrows=True,
+    heavy=BoxChars("━", "┃", "┏", "┓", "┗", "┛"),
+    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),
+    dashed=BoxChars("╌", "╎", "┌", "┐", "└", "┘"),
 )
 
 # Linux console + a stock Terminus console font (Uni1/2/3, Lat*): measured on a Raspberry Pi (M0, Debian 13 fonts):
@@ -85,6 +96,7 @@ LINUX_BLOCKS_GLYPHS = GlyphSet(
     bullet="•",
     half_blocks=True,
     arrows=True,
+    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),  # #92: the patched-font profile draws the rounded corners (not yet checked on a device)
 )
 
 # Pure 7-bit fallback.

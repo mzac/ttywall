@@ -1992,6 +1992,24 @@
       if (extra.length) form.appendChild(el('p', { 'class': 'dim', text: 'Kept as they are (not in this form): ' + extra.join(', ') }));
       [].forEach.call(form.querySelectorAll('input,select,textarea,button'), function (n) { n.disabled = pageLocked; });
     }
+    // #92: how the box looks (border, accent, title, padding), from the server's schema; the form is the only editor
+    var appBuilt = null;
+    function syncApp() {
+      var b = psel >= 0 ? pbox[psel] : null, sc = layout.appearance_schema, fs = $('pe-app'), form = $('pe-app-form');
+      fs.hidden = !b || !sc || b.widget === 'strip'; if (fs.hidden) { appBuilt = null; return; }
+      var key = psel + '|' + JSON.stringify(b.app || {});
+      if (appBuilt === key) return;
+      appBuilt = key; form.textContent = '';
+      Object.keys(sc.properties).forEach(function (k) { form.appendChild(field('app-' + k, sc.properties[k], (b.app || {})[k], false)); });
+      [].forEach.call(form.querySelectorAll('input,select,textarea,button'), function (n) { n.disabled = pageLocked; });
+    }
+    function appWrite() {
+      if (psel < 0 || pageLocked) return; var b = pbox[psel], vals;
+      try { vals = collect($('pe-app-form')); } catch (e) { say(e.message); return; }
+      var app = {}; Object.keys(vals).forEach(function (k) { app[k.replace(/^app-/, '')] = vals[k]; });
+      pushUndo(); b.app = app; appBuilt = psel + '|' + JSON.stringify(app); schedulePreview();
+    }
+    $('pe-app-form').addEventListener('change', appWrite);
     function optsWrite(final) {
       if (psel < 0 || pageLocked) return; var b = pbox[psel], sc = genericSchema(b), o = optObject(b); if (!sc || o === null) return;
       var vals; try { vals = collect($('pe-opts-form')); } catch (e) { say(e.message); return; }
@@ -2050,7 +2068,7 @@
       stripWrite(o);
     });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
-    function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt }; })); }
+    function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt, app: b.app }; })); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
     function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); predo = []; undoButtons(); }
     function restore(snap, word) {
@@ -2293,7 +2311,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); syncOverlay();
+      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); syncApp(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -2391,6 +2409,7 @@
       pbox.forEach(function (b) {
         var box = { widget: b.widget, at: b.at.slice() };
         if (b.title.trim()) box.title = b.title.trim();
+        if (b.app && Object.keys(b.app).length) box.appearance = b.app;
         if (b.opt.trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { throw new Error('options of box "' + b.widget + '" are not valid JSON'); } }
         doc.boxes.push(box);
       });
@@ -2456,7 +2475,7 @@
       $('page-mincols').value = (d.min_size || {}).cols || ''; $('page-minrows').value = (d.min_size || {}).rows || '';
       pbox = (d.boxes || []).map(function (b) {
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
-        return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '' };
+        return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '', app: b.appearance && typeof b.appearance === 'object' ? b.appearance : {} };
       });
       pundo = []; predo = []; psel = -1; pdrag = null; fitLate = false; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67'); syncPvSize();
@@ -2528,7 +2547,7 @@
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var widget = $('pe-newwidget').value || 'problems';
       api('POST', 'pages/layout', { op: 'add', page: doc, widget: widget }).then(function (d) {
-        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : d.box.widget === 'template' ? JSON.stringify({ text: TPL_DEFAULT }) : d.box.widget === 'qr' ? '{"type": "url", "url": "https://example.com/"}' : '' });
+        pushUndo(); pbox.push({ widget: d.box.widget, at: d.box.at, title: '', app: {}, opt: d.box.widget === 'note' ? '{"text": "Your text here"}' : d.box.widget === 'template' ? JSON.stringify({ text: TPL_DEFAULT }) : d.box.widget === 'qr' ? '{"type": "url", "url": "https://example.com/"}' : '' });
         psel = pbox.length - 1; renderBoxes(); schedulePreview();
         say('added ' + boxName(psel) + ' at ' + atText(pbox[psel].at));
         var dv = $('pe-overlay').children[psel]; if (dv) dv.focus();

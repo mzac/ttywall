@@ -538,6 +538,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                                 },
                                 "title": {"type": "string"},
                                 "options": {"type": "object"},
+                                "appearance": {"type": "object"},  # checked by core/pageoptions (#92)
                             },
                         },
                     },

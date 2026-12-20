@@ -301,7 +301,8 @@ class SettingsStore:
         if errs:
             page, n, opt, _msg = errs[0]
             raise ConfigError("; ".join(format_error(e, pages) for e in errs)[:600],
-                              path=("pages", page, "boxes", n - 1, "options") + tuple(opt))
+                              path=("pages", page, "boxes", n - 1) + (() if opt[:1] == ("appearance",) else ("options",))
+                              + tuple(opt))
 
     def list_objects(self, kind: str, *, only_enabled: bool = False) -> list[ObjectRow]:
         t = self._table(kind)
