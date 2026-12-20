@@ -2082,12 +2082,14 @@
       stripWrite(o);
     });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
-    function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt, app: b.app }; })); }
+    // the boxes and the page's default look (#535)
+    function snapshot(ats) { return JSON.stringify({ b: pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt, app: b.app }; }), d: pdef }); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
     function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); predo = []; undoButtons(); }
     function restore(snap, word) {
       moveSeq++;  // an answer to an earlier move must not undo this
-      pbox = JSON.parse(snap); if (psel >= pbox.length) psel = pbox.length - 1;
+      var sn = JSON.parse(snap); pbox = sn.b; if (psel >= pbox.length) psel = pbox.length - 1;
+      if (JSON.stringify(sn.d) !== JSON.stringify(pdef)) { pdef = sn.d; buildPdef(); }
       renderBoxes(); schedulePreview(); say(word); undoButtons();
     }
     function undo() { if (pageLocked || !pundo.length) return; predo.push(snapshot()); restore(pundo.pop(), 'undone'); }
@@ -2704,8 +2706,8 @@
     function setThemeDefaults(ap) {  // #535: default border / title / fill of the boxes
       var form = $('theme-def-form'), sc = layout.defaults_schema; form.textContent = '';
       Object.keys(sc.properties).forEach(function (k) { form.appendChild(field('tdef-' + k, sc.properties[k], (ap || {})[k], false)); });
-      form.addEventListener('change', scheduleThemePreview);
     }
+    $('theme-def-form').addEventListener('change', scheduleThemePreview);
     function editTheme(o, viewOnly) {
       var own = o && !o.builtin && !o.locked;
       themeLocked = ro || (viewOnly && false);

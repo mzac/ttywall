@@ -62,8 +62,42 @@ def test_page_defaults_form(base, size, name):  # noqa: F811
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('+- PROBLEMS')")
             pg.locator("#pe-pdef").scroll_into_view_if_needed()
             shot_el(pg, "page-defaults-" + name)
+            pg.click("#pe-undo")
+            assert pg.locator("#f-pdef-border").input_value() == ""  # undo covers the page's default look
+            pg.wait_for_function("() => !document.querySelector('#preview').textContent.includes('+- PROBLEMS')")
+            pg.click("#pe-redo")
+            assert pg.locator("#f-pdef-border").input_value() == "ascii"
             pg.select_option("#f-pdef-border", "")
             assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_theme_defaults_form(base, size, name):  # noqa: F811
+    """#535: the theme editor's default look and the fill role feed the theme preview."""
+    from tests.e2e.test_web_page_editor import PW
+
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx = br.new_context(viewport=size)
+            pg = ctx.new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(base + "login")
+            pg.fill("#username", "admin"); pg.fill("#password", PW)
+            pg.keyboard.press("Enter")
+            pg.wait_for_url(lambda u: not u.endswith("/login"))
+            pg.goto(base + "themes")
+            pg.click("#themes tbody tr:has-text('dark16') >> button:has-text('Copy')")
+            pg.select_option("#f-tdef-border", "ascii")
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('+-')")
+            assert pg.locator("#theme-roles select[data-role='fill'] option").count() == 9  # (own) + 0-7
+            pg.locator("#theme-def-form").scroll_into_view_if_needed()
+            shot_el(pg, "theme-defaults-" + name)
+            assert errors == [], errors
             ctx.close()
         finally:
             br.close()

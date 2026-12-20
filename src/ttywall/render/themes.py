@@ -200,6 +200,13 @@ def validate_theme_doc(doc: Any) -> None:
     theme_from_doc("x", doc)
 
 
+# the foreground colours drawn inside a box: the fill role must differ from each (#535); accent (magenta) is not text
+_FILL_FG: tuple[tuple[str, tuple[int, ...]], ...] = (
+    ("text", (7,)), ("dim", (8,)), ("title", (15,)), ("crit", (1, 9)), ("ok", (2, 10)), ("warn", (3, 11)),
+    ("info", (4, 6, 12, 14)), ("acked", (16,)), ("bar", (21,)), ("bar_empty", (22,)), ("spark", (23,)),
+)
+
+
 def _theme_appearance(raw: Any) -> tuple[tuple[str, Any], ...]:
     from ttywall.render.appearance import DEFAULT_PROPS, check_appearance
 
@@ -233,10 +240,10 @@ def theme_from_doc(tid: str, doc: Any) -> Theme:
     if fill is not None:
         if fill > 7:
             raise ThemeError("role 'fill' must be a palette entry from 0 to 7 (the console has 8 background colours)")
-        probe = Theme(tid, "", palette, tuple(roles))
-        rm = probe.remap()
-        if any(rm[s] == fill for s in (7, 8, 15, 1, 9, 2, 10, 3, 11)):
-            raise ThemeError("role 'fill' must differ from the text, dim, title, crit, ok and warn colours (the text would vanish)")
+        rm = Theme(tid, "", palette, tuple(roles)).remap()
+        clash = [name for name, slots in _FILL_FG if any(rm[s] == fill for s in slots)]
+        if clash:
+            raise ThemeError(f"role 'fill' must differ from the colours of {', '.join(clash)} (that text would vanish on it)")
     lines = doc.get("lines", "default")
     if lines not in LINE_STYLES:
         raise ThemeError("lines is one of: " + ", ".join(LINE_STYLES))

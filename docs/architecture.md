@@ -2141,7 +2141,7 @@ Defaults and fill (#535): a theme (`appearance:` in the theme document) and a pa
 values are rejected on write (page: the configuration schema; theme: `ThemeError`). `fill: true` paints the box (frame included)
 with the theme role `fill` (slot 24, `V_FILL`): only cells on the plain background are painted, so the state's title bar, flash
 colours and a widget's own backgrounds win. The role is a palette entry 0-7 (the console has 8 background colours) and must
-differ from the text, dim, title, crit, ok and warn colours so text stays readable; unset it equals the background role, so
+differ from the text, dim, title, crit, ok, warn and info colours and from acked, bar, bar_empty and spark so text stays readable; unset it equals the background role, so
 `fill: true` shows nothing in a theme without it. The theme editor and the page editor have a "default look" form.
 
 #### Time and liveness on every page

@@ -186,7 +186,7 @@ def test_default_state_still_wins():
     assert g.fg[80 + 0] == W.C_AMBER
 
 
-FILL_DOC = {"roles": {"fill": 4}, "palette": ["000000", "aa0000", "00aa00", "aaaa00", "0000aa", "aa00aa", "00aaaa", "cccccc",
+FILL_DOC = {"roles": {"fill": 4, "info": 12}, "palette": ["000000", "aa0000", "00aa00", "aaaa00", "0000aa", "aa00aa", "00aaaa", "cccccc",
                                                 "555555", "ff5555", "55ff55", "ffff55", "5555ff", "ff55ff", "55ffff", "ffffff"]}
 
 
@@ -218,7 +218,7 @@ def test_fill_role_checks():
     from ttywall.render import themes as T
 
     pal = FILL_DOC["palette"]
-    for roles in ({"fill": 9}, {"fill": 7}, {"fill": 0, "text": 0}):
+    for roles in ({"fill": 9}, {"fill": 7}, {"fill": 0, "text": 0}, {"fill": 4}, {"fill": 6, "info": 12, "spark": 6}):
         with pytest.raises(T.ThemeError):
             T.theme_from_doc("t", {"palette": pal, "roles": roles})
     with pytest.raises(T.ThemeError):
