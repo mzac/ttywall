@@ -231,3 +231,18 @@ async def test_widgets_survive_tiny_empty_and_stale_views(mr):
         for w in Printer3dPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67), (10, 2)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_answer_too_large_is_refused(mr):
+    mr.raw = '{"result": {"pad": "' + "x" * 1_100_000 + '"}}'
+    with pytest.raises(ValueError, match="too large"):
+        await poll(mr)
+    mr.raw = "<html>oops</html>"
+    with pytest.raises(ValueError, match="non-JSON"):
+        await poll(mr)
+
+
+async def test_moonraker_idle_has_no_stale_progress(mr):
+    mr.print_stats = {**mr.print_stats, "state": "standby"}
+    f = (await poll(mr)).facts
+    assert f["state"] == "idle" and f["progress"] is None and f["time_left"] is None

@@ -7,19 +7,24 @@ pauses, resumes, cancels or starts a print.
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, ProblemsWidget, bar,
-                                     fmt_age, meter_row, notice)
+                                     fmt_age, meter_row, notice, read_capped)
 
 SEVERITY_DEFAULTS = {"paused": "warn", "error": "warn", "shutdown": "crit", "finished": "info", "offline": "info"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 BACKENDS = ["moonraker", "octoprint"]
 STATES = ("idle", "printing", "paused", "finished", "cancelled", "error", "shutdown", "offline")
-MAX_ENDPOINT = 1_000_000  # bytes read from one answer
+MAX_ENDPOINT = 1024 * 1024  # bytes read from one answer
+
+
+class AnswerError(ValueError):
+    """An answer that is not JSON or too large (its message is kept as is: ``poll`` rewrites only shape errors)."""
 
 
 def _text(v: Any, n: int = 60) -> str:
@@ -106,9 +111,9 @@ class Printer3dPlugin(Plugin):
             if r.status == 409:
                 return r.status, None
             try:
-                body = await r.json(content_type=None)
-            except ValueError:
-                raise ValueError(f"{what} answered non-JSON for {path}") from None
+                body = json.loads(await read_capped(r, MAX_ENDPOINT, f"{what}'s answer for {path}"))
+            except ValueError as e:
+                raise AnswerError(str(e) if "too large" in str(e) else f"{what} answered non-JSON for {path}") from None
         return r.status, body
 
     # ---- polling -----------------------------------------------------------------------------------------------
@@ -119,6 +124,8 @@ class Printer3dPlugin(Plugin):
         try:
             data = await (self._octoprint(ctx) if octo else self._moonraker(ctx))
             return self._snapshot(ctx, sev, data, octo)
+        except AnswerError:
+            raise
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from {'OctoPrint' if octo else 'Moonraker'} ({type(e).__name__})") from None
 
@@ -155,6 +162,8 @@ class Printer3dPlugin(Plugin):
         left = None
         if state in ("printing", "paused") and prog and prog >= 1 and elapsed:
             left = max(0.0, elapsed * (100.0 - prog) / prog)
+        if state == "idle":
+            prog = None  # the last print's progress stays in display_status/virtual_sdcard
         info_ = _obj(ps.get("info") or {}, "info")
         layer, total = _num(info_.get("current_layer")), _num(info_.get("total_layer"))
 

@@ -59,7 +59,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Moonraker/OctoPrint not reachable | the source is `failed`: an unknown problem, and the last data stays on screen with its age |
 | Wrong or missing key | `auth failed`, not retried quickly |
 
-A powered-off printer is not a failure: set `offline` to `ok` (or leave it at `info`). Every problem clears when the
+Only warn and crit are problems that flash; to have a finished print flash until it is acknowledged, set `finished`
+to `warn`. A powered-off printer is not a failure: set `offline` to `ok` (or leave it at `info`). Every problem clears when the
 state returns to idle or printing. The item key is `printer`, its title the `name` option.
 
 ## Facts
@@ -79,4 +80,4 @@ For value widgets and the core `strip` widget: `state` (`idle`, `printing`, `pau
 
 ## Request rate
 
-Two `GET`s per poll (default every 15 seconds).
+Two `GET`s per poll (default every 15 seconds); one while Klipper is not ready. An answer larger than 1 MiB is refused.
