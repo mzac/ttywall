@@ -65,6 +65,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "domains": "ttywall.plugins.domains:DomainsPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
+    "advisories": "ttywall.plugins.advisories:AdvisoriesPlugin",
     "updates": "ttywall.plugins.updates:UpdatesPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
     "github": "ttywall.plugins.github:GitHubPlugin",

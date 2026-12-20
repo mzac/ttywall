@@ -69,6 +69,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
 | `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |
 | `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
