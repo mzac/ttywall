@@ -1,6 +1,7 @@
-"""calendar plugin: events of an ICS calendar feed (docs/plugins/calendar.md).
+"""calendar plugin: events of an ICS calendar feed, a CalDAV calendar or Home Assistant calendar entities
+(docs/plugins/calendar.md).
 
-Read-only: one ``GET`` of the feed URL, which is a credential (Google's "secret address", an Outlook or Nextcloud
+Read-only: one ``GET`` of the feed URL (CalDAV: one ``REPORT`` calendar-query; Home Assistant: one ``GET`` per entity), which is a credential (Google's "secret address", an Outlook or Nextcloud
 share link) and therefore a secret; it is never logged, put in a message, an item or a fact. Event times are kept as
 epoch seconds in the item labels, and the widgets count from ``view.now``, so a countdown stays right between polls.
 """
@@ -8,7 +9,9 @@ epoch seconds in the item labels, and the widgets count from ``view.now``, so a 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import re
 import time
 from dataclasses import replace
@@ -19,6 +22,7 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import C_DIM, C_GREY, C_WHITE, fmt_age, read_capped, zone
+from ttywall.plugins._caldav import ALLOWED_METHODS, HA_ENTITY, caldav_objects, ha_events, report_body
 from ttywall.plugins._ical import Event, NotCalendar, clean, parse
 
 MAX_BYTES = 8_000_000
@@ -45,18 +49,31 @@ def _uid_hash(uid: str) -> str:
 class CalendarPlugin(Plugin):
     api = 1
     name = "calendar"
-    title = "Calendar (ICS feed)"
+    title = "Calendar (ICS, CalDAV, Home Assistant)"
     category = "generic"
-    summary = "Upcoming events of an ICS calendar feed (Google, Outlook, Nextcloud...): agenda, next, today."
-    keywords = ("ics", "ical", "agenda", "events", "schedule", "google calendar", "outlook")
+    summary = "Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today."
+    keywords = ("ics", "ical", "caldav", "nextcloud", "radicale", "home assistant", "agenda", "events", "schedule", "google calendar", "outlook")
     default_interval = 600.0
-    secrets = {"url": "Calendar feed address (ICS URL, or webcal://); it grants read access, keep it secret",
+    secrets = {"url": "Calendar feed address (ICS URL, or webcal://) or, for CalDAV, the calendar's address; it "
+                      "grants read access, keep it secret",
                **{f"url{n}": f"Address of the extra calendar {n - 1} (the {n - 1}. entry of `calendars`); keep it secret"
-                  for n in range(2, MAX_FEEDS + 2)}}
+                  for n in range(2, MAX_FEEDS + 2)},
+               "username": "CalDAV user name",
+               "password": "CalDAV password or app password (use an app password, never the main one)",
+               "token": "Home Assistant long-lived access token (kind `homeassistant`)"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
+            "kind": {"enum": ["ics", "caldav", "homeassistant"], "default": "ics", "title": "Kind",
+                     "description": "ics: a feed address; caldav: a CalDAV calendar (user name and password); "
+                                    "homeassistant: calendar.* entities read through Home Assistant's API",
+                     "x-ttywall": {"order": 0}},
+            "ha_url": {"type": "string", "format": "uri", "title": "Home Assistant URL",
+                       "description": "kind homeassistant: http(s)://host:8123", "x-ttywall": {"order": 10}},
+            "entity": {"type": "string", "maxLength": 90, "title": "Calendar entity",
+                       "description": "kind homeassistant: the entity id, e.g. calendar.family",
+                       "x-ttywall": {"order": 11}},
             "name": {"type": "string", "maxLength": 40, "title": "Calendar name",
                      "description": "Shown under the next event in the `next` widget (optional)", "x-ttywall": {"order": 1}},
             "timezone": {"type": "string", "format": "timezone", "default": "UTC", "title": "Time zone",
@@ -77,11 +94,14 @@ class CalendarPlugin(Plugin):
                                         "info; nothing is a problem by default",
                          "x-ttywall": {"order": 7, "advanced": True}},
             "calendars": {"type": "array", "maxItems": MAX_FEEDS, "title": "More calendars",
-                          "description": "Further feeds merged into the same agenda. The 1st entry reads the secret "
-                                         "`url2`, the 2nd `url3`, and so on; each has its own name, colour and "
-                                         "\"Busy only\"",
+                          "description": "Further calendars merged into the same agenda (of the same kind). The 1st "
+                                         "entry reads the secret `url2`, the 2nd `url3`, and so on (kind "
+                                         "homeassistant: each has an `entity` instead); each has its own name, "
+                                         "colour and \"Busy only\"",
                           "items": {"type": "object", "additionalProperties": False, "properties": {
                               "name": {"type": "string", "maxLength": 40, "title": "Name"},
+                              "entity": {"type": "string", "maxLength": 90, "title": "Calendar entity",
+                                         "description": "kind homeassistant: its entity id"},
                               "color": {"enum": list(COLOURS), "default": "cyan", "title": "Colour"},
                               "busy_only": {"type": "boolean", "default": False, "title": "Show \"Busy\" only"}}},
                           "x-ttywall": {"order": 6}},
@@ -103,6 +123,14 @@ class CalendarPlugin(Plugin):
     def check_config(options: Mapping[str, Any], *, interval: float | None = None) -> None:
         if interval is not None and interval < 60:
             raise ValueError("a calendar feed is polled at most once a minute: use 1m or more")
+        if str(options.get("kind") or "ics") == "homeassistant":
+            if not options.get("ha_url"):
+                raise ValueError("kind homeassistant needs ha_url (http(s)://host:8123)")
+            ents = [options.get("entity")] + [c.get("entity") for c in options.get("calendars") or []
+                                              if isinstance(c, Mapping)]
+            for e in ents:
+                if not isinstance(e, str) or not HA_ENTITY.fullmatch(e):
+                    raise ValueError("kind homeassistant needs a calendar entity id (calendar.name) for every calendar")
 
     async def _fetch(self, ctx: Context, url: str) -> bytes:
         try:
@@ -120,27 +148,111 @@ class CalendarPlugin(Plugin):
         except (aiohttp.ClientError, OSError) as e:  # their text can carry the URL, which is a secret
             raise ConnectionError(f"the calendar server could not be reached ({type(e).__name__})") from None
 
+    async def _caldav(self, ctx: Context, url: str, start: datetime, end: datetime) -> bytes:
+        """One ``REPORT`` calendar-query (a read) with HTTP basic auth; the multistatus answer is returned."""
+        method = "REPORT"
+        assert method in ALLOWED_METHODS
+        user, pw = ctx.secret("username", required=True), ctx.secret("password", required=True)
+        try:
+            async with ctx.http().request(
+                    method, url, data=report_body(start, end), allow_redirects=False,
+                    headers={"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode(),
+                             "Depth": "1", "Content-Type": "application/xml; charset=utf-8",
+                             "Accept": "application/xml, text/xml", "User-Agent": USER_AGENT}) as r:
+                if r.status in (401, 403):
+                    raise AuthError(f"the CalDAV server refused the user name or password (HTTP {r.status})")
+                if r.status in (301, 302, 303, 307, 308):
+                    raise ConnectionError("the CalDAV address redirects: use the calendar's final address")
+                if r.status not in (200, 207):
+                    raise ConnectionError(f"the CalDAV server answered HTTP {r.status}")
+                return await read_capped(r, MAX_BYTES, "the CalDAV answer")
+        except (AuthError, ConnectionError, asyncio.CancelledError):
+            raise
+        except asyncio.TimeoutError:
+            raise TimeoutError("the CalDAV server did not answer in time") from None
+        except (aiohttp.ClientError, OSError) as e:
+            raise ConnectionError(f"the CalDAV server could not be reached ({type(e).__name__})") from None
+
+    async def _ha(self, ctx: Context, entity: str, start: datetime, end: datetime) -> Any:
+        """``GET /api/calendars/<entity>?start&end`` (a read) with the long-lived token."""
+        if not HA_ENTITY.fullmatch(entity):
+            raise ValueError("not a calendar entity id (calendar.name)")
+        base = str(ctx.config.get("ha_url") or "").strip().rstrip("/")
+        if not re.match(r"^https?://[^/\s]+$", base, re.I):
+            raise ValueError("ha_url must be http(s)://host[:port]")
+        token = ctx.secret("token", required=True)
+        try:
+            async with ctx.http().get(f"{base}/api/calendars/{entity}", allow_redirects=False,
+                                      params={"start": start.isoformat(), "end": end.isoformat()},
+                                      headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}) as r:
+                if r.status in (401, 403):
+                    raise AuthError("Home Assistant rejected the access token")
+                if r.status == 404:
+                    raise ConnectionError("Home Assistant has no such calendar entity")
+                if r.status != 200:
+                    raise ConnectionError(f"Home Assistant answered HTTP {r.status}")
+                return json.loads(await read_capped(r, MAX_BYTES, "the Home Assistant answer"))
+        except (AuthError, ConnectionError, asyncio.CancelledError):
+            raise
+        except asyncio.TimeoutError:
+            raise TimeoutError("Home Assistant did not answer in time") from None
+        except (aiohttp.ClientError, OSError) as e:
+            raise ConnectionError(f"Home Assistant could not be reached ({type(e).__name__})") from None
+        except ValueError:
+            raise ValueError("Home Assistant did not answer with JSON") from None
+
     @staticmethod
-    def _feeds(config: Mapping[str, Any]) -> list[tuple[str, str, int, bool]]:
-        """(secret name, calendar name, colour, busy_only) of every feed: the source's own, then ``calendars``."""
+    def _feeds(config: Mapping[str, Any]) -> list[tuple[str, str, int, bool, str]]:
+        """(secret name, calendar name, colour, busy_only, entity) of every feed: the source's own, then ``calendars``."""
         out = [("url", clean(config.get("name") or "", 40), COLOURS.get(str(config.get("color") or "cyan"), 6),
-                bool(config.get("busy_only")))]
+                bool(config.get("busy_only")), str(config.get("entity") or ""))]
         for n, c in enumerate((config.get("calendars") or [])[:MAX_FEEDS], start=2):
             c = c if isinstance(c, Mapping) else {}
             out.append((f"url{n}", clean(c.get("name") or "", 40), COLOURS.get(str(c.get("color") or "cyan"), 6),
-                        bool(c.get("busy_only"))))
+                        bool(c.get("busy_only")), str(c.get("entity") or "")))
         return out
 
-    async def _feed(self, ctx: Context, idx: int, spec: tuple[str, str, int, bool], now: float, tz: Any,
-                    tzname: str, today0: datetime, horizon: datetime, words: list[str]) -> tuple[list[Item], int, bool]:
-        secret, cal, colour, busy_only = spec
-        url = feed_url(ctx.secret(secret, required=True))
-        data = await self._fetch(ctx, url)
+    async def _events(self, ctx: Context, kind: str, spec: tuple[str, str, int, bool, str], tz: Any,
+                      today0: datetime, horizon: datetime) -> tuple[list[Event], int, bool]:
+        loop = asyncio.get_running_loop()
+        if kind == "homeassistant":
+            data = await self._ha(ctx, spec[4], today0, horizon)
+            return (*ha_events(data, today0, horizon, tz), False)
+        url = feed_url(ctx.secret(spec[0], required=True))
         try:  # a big feed costs CPU: parsed off the event loop (pure function, no shared state)
-            events, skipped, cut = await asyncio.get_running_loop().run_in_executor(
-                None, parse, data, today0, horizon, tz)
+            if kind == "caldav":
+                objects = caldav_objects(await self._caldav(ctx, url, today0, horizon))
+
+                def many() -> tuple[list[Event], int, bool]:
+                    evs: list[Event] = []
+                    sk, cut = 0, False
+                    for obj in objects:
+                        try:
+                            e, s, c = parse(obj, today0, horizon, tz)
+                        except NotCalendar:
+                            sk += 1
+                            continue
+                        evs += e
+                        sk += s
+                        cut = cut or c
+                    return evs, sk, cut
+                return await loop.run_in_executor(None, many)
+            return await loop.run_in_executor(None, parse, await self._fetch(ctx, url), today0, horizon, tz)
         except NotCalendar as e:
             raise ValueError(str(e)) from None
+
+    @staticmethod
+    def _mark(ctx: Context, kind: str, spec: tuple[str, str, int, bool, str]) -> str:
+        """What the kept events are tied to: the secret address, or the Home Assistant address and entity."""
+        if kind == "homeassistant":
+            return hashlib.sha256(f"{ctx.config.get('ha_url')}|{spec[4]}".encode()).hexdigest()
+        extra = f"|{ctx.secret('username')}" if kind == "caldav" else ""
+        return hashlib.sha256((str(ctx.secret(spec[0], required=True)) + extra).encode()).hexdigest()
+
+    async def _feed(self, ctx: Context, idx: int, spec: tuple[str, str, int, bool, str], now: float, tz: Any,
+                    tzname: str, today0: datetime, horizon: datetime, words: list[str]) -> tuple[list[Item], int, bool]:
+        _secret, cal, colour, busy_only, _entity = spec
+        events, skipped, cut = await self._events(ctx, str(ctx.config.get("kind") or "ics"), spec, tz, today0, horizon)
         items: list[Item] = []
         seen: dict[str, int] = {}
         pre = f"f{idx}/" if idx else ""  # the first feed keeps the keys of a single-feed source
@@ -175,7 +287,8 @@ class CalendarPlugin(Plugin):
             self._last.pop((ctx.id, n), None)
         # a missing address is a configuration error, not a poll failure; the hash ties the kept events to the address
         # they came from, so a changed or reordered address never shows another calendar's events
-        marks = [hashlib.sha256(str(ctx.secret(spec[0], required=True)).encode()).hexdigest() for spec in feeds]
+        kind = str(ctx.config.get("kind") or "ics")
+        marks = [self._mark(ctx, kind, spec) for spec in feeds]
         results = await asyncio.gather(
             *(self._feed(ctx, n, spec, now, tz, tzname, today0, horizon, words) for n, spec in enumerate(feeds)),
             return_exceptions=True)

@@ -1,12 +1,12 @@
 # Calendar plugin (`calendar`)
 
-Shows the upcoming events of an **ICS calendar feed**: an agenda by day, the next event with a countdown, or just
+Shows the upcoming events of an **ICS calendar feed**, a **CalDAV** calendar or **Home Assistant** calendar entities (see Kinds below): an agenda by day, the next event with a countdown, or just
 today. Works with anything that publishes an `.ics` address: Google Calendar ("Secret address in iCal format"),
 Outlook / Microsoft 365 ("Publish calendar"), Nextcloud and Radicale public links, iCloud public calendars,
 Fastmail. Recurring events (RRULE, RDATE, EXDATE, moved single occurrences), all-day events and time zones
 (VTIMEZONE) are handled; events cancelled in the feed are left out.
 
-Read-only: one `GET` of the feed address per poll. Nothing is ever written to the calendar.
+Read-only: one `GET` of the feed address per poll (CalDAV: one `REPORT` query; Home Assistant: one `GET` per entity). Nothing is ever written to the calendar.
 
 ## The account to create
 
@@ -70,15 +70,18 @@ CPU per poll, so keep the interval long for those.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `kind` | `ics` / `caldav` / `homeassistant` | `"ics"` | **Kind.** ics: a feed address; caldav: a CalDAV calendar (user name and password); homeassistant: calendar.* entities read through Home Assistant's API |
 | `name` | string |  | **Calendar name.** Shown under the next event in the `next` widget (optional) |
 | `timezone` | string | `"UTC"` | **Time zone.** Where the wall is: events are shown in it, and events without a time zone and all-day events are read in it |
 | `days` | integer | `7` | **Days ahead.** (days) |
 | `color` | `blue` / `green` / `cyan` / `red` / `yellow` / `magenta` / `grey` / `white` | `"cyan"` | **Colour.** Colour of this calendar's events (16-colour console) |
 | `busy_only` | boolean | `false` | **Show "Busy" only.** Replace every event title with 'Busy': the wall is visible to anyone in the room |
-| `calendars` | list of rows |  | **More calendars.** Further feeds merged into the same agenda. The 1st entry reads the secret `url2`, the 2nd `url3`, and so on; each has its own name, colour and "Busy only" |
+| `calendars` | list of rows |  | **More calendars.** Further calendars merged into the same agenda (of the same kind). The 1st entry reads the secret `url2`, the 2nd `url3`, and so on (kind homeassistant: each has an `entity` instead); each has its own name, colour and "Busy only" |
 | `keywords` | list of text |  | **Highlight keywords.** Events whose title contains one of these (maintenance, deadline) become info; nothing is a problem by default *Advanced.* |
 | `stale_after` | integer | `3` | **Stale after.** A feed that cannot be read keeps showing its last good events; after this many failed polls in a row they are marked stale (dim, `~`) (polls) *Advanced.* |
 | `max_events` | integer | `40` | **Most events kept.** *Advanced.* |
+| `ha_url` | string (uri) |  | **Home Assistant URL.** kind homeassistant: http(s)://host:8123 |
+| `entity` | string |  | **Calendar entity.** kind homeassistant: the entity id, e.g. calendar.family |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -86,12 +89,15 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `url` | Calendar feed address (ICS URL, or webcal://); it grants read access, keep it secret | `url_file: /path` or `url_env: VARIABLE` |
+| `url` | Calendar feed address (ICS URL, or webcal://) or, for CalDAV, the calendar's address; it grants read access, keep it secret | `url_file: /path` or `url_env: VARIABLE` |
 | `url2` | Address of the extra calendar 1 (the 1. entry of `calendars`); keep it secret | `url2_file: /path` or `url2_env: VARIABLE` |
 | `url3` | Address of the extra calendar 2 (the 2. entry of `calendars`); keep it secret | `url3_file: /path` or `url3_env: VARIABLE` |
 | `url4` | Address of the extra calendar 3 (the 3. entry of `calendars`); keep it secret | `url4_file: /path` or `url4_env: VARIABLE` |
 | `url5` | Address of the extra calendar 4 (the 4. entry of `calendars`); keep it secret | `url5_file: /path` or `url5_env: VARIABLE` |
 | `url6` | Address of the extra calendar 5 (the 5. entry of `calendars`); keep it secret | `url6_file: /path` or `url6_env: VARIABLE` |
+| `username` | CalDAV user name | `username_file: /path` or `username_env: VARIABLE` |
+| `password` | CalDAV password or app password (use an app password, never the main one) | `password_file: /path` or `password_env: VARIABLE` |
+| `token` | Home Assistant long-lived access token (kind `homeassistant`) | `token_file: /path` or `token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Events are shown in `timezone`; floating times (no zone in the feed) and all-day events are read in it as well.
@@ -125,7 +131,59 @@ events disappear without waiting for the next poll. The colour of an event is th
 
 Facts: `events` (count kept), `skipped` (events that could not be read), `next_title` (`Busy` with `busy_only`), `next_start` (epoch seconds), `feeds`, `feeds_failing`, `feeds_stale`, `truncated`.
 
-## Not yet
+## Kinds: ICS, CalDAV, Home Assistant
 
-CalDAV accounts, the Google Calendar API (OAuth) and Home Assistant `calendar.*` entities are separate sources that
-are not built; the ICS feed covers the common case.
+The option `kind` chooses where the events come from; the widgets, options (`days`, `busy_only`, `keywords`, several
+calendars, stale handling) and privacy rules are the same for all of them. All calendars of one source are of one
+kind (use two sources to mix).
+
+### `kind: caldav` (Nextcloud, Radicale, Baikal, Fastmail, iCloud...)
+
+The secret `url` is the address of one calendar collection (for example
+`https://cloud.example.com/remote.php/dav/calendars/alice/personal/`), `username` and `password` its login. Use an
+**app password** (Nextcloud: Settings > Security; Fastmail, iCloud: app-specific password), never the main one,
+and a user that can only read that calendar if the server allows it. Further calendars of the same account:
+`calendars` entries reading `url2`...; the user name and password are shared.
+
+Read-only: ttywall sends one `REPORT` (`calendar-query` with a time range, which only reads) per calendar and poll,
+with HTTP basic auth. The set of methods the code can use is closed: `PROPFIND`, `REPORT`, `GET`; never `PUT`,
+`DELETE`, `MKCALENDAR` or `PROPPATCH`. Recurring events are expanded by ttywall, as for ICS. Redirects are not
+followed (the password would travel with them): give the final address. At most 400 calendar objects are read per
+poll and calendar; an object that is not iCalendar counts in `skipped`. Use HTTPS: basic auth is sent in clear on
+plain HTTP.
+
+```yaml
+sources:
+  - id: cal
+    type: calendar
+    kind: caldav
+    name: Home
+    url_env: CAL_URL
+    username_env: CAL_USER
+    password_env: CAL_APP_PASSWORD
+```
+
+### `kind: homeassistant` (calendar.* entities)
+
+`ha_url` is Home Assistant's address, the secret `token` a long-lived access token (a dedicated user is best), and
+`entity` the calendar entity id (`calendar.family`). Every further calendar is a `calendars` entry with its own
+`entity`, `name`, `color`, `busy_only`. The plugin sends `GET /api/calendars/<entity>?start=...&end=...` (a read;
+Home Assistant expands recurring events itself) and never calls a service. Redirects are not followed.
+
+```yaml
+sources:
+  - id: family
+    type: calendar
+    kind: homeassistant
+    ha_url: http://homeassistant.example.net:8123
+    token_env: HA_TOKEN
+    entity: calendar.family
+    calendars:
+      - {entity: calendar.birthdays, name: Birthdays, color: green}
+```
+
+## Not built
+
+The Google Calendar API (OAuth) is deliberately left out: Google's "secret address in iCal format" with
+`kind: ics` gives the same events without OAuth, a client registration or a refresh token to protect. CalDAV
+discovery (finding calendars from the account's home address) is not built: give the calendar's own address.
