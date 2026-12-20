@@ -22,9 +22,11 @@ def conf(n_extra=0, small=None):
     return {"pages": pages, "dashboards": {"main": {"pages": names, "every": 10}}}
 
 
-def rig(cols, rows, prof="linux", **kw):
-    return Rig(FakeClock(1_800_000_000.0), {"mode": "operate", "hints": "always", "keys": {"w": "weather", "c": {"page": "cameras"}}},
-               profile=PROFILES[prof], cols=cols, rows=rows, **conf(**kw))
+def rig(cols, rows, prof="linux", goto_key=None, **kw):
+    kb = {"mode": "operate", "hints": "always", "keys": {"w": "weather", "c": {"page": "cameras"}}}
+    if goto_key:
+        kb["goto_key"] = goto_key
+    return Rig(FakeClock(1_800_000_000.0), kb, profile=PROFILES[prof], cols=cols, rows=rows, **conf(**kw))
 
 
 def test_pages_section_lists_every_page_with_keys_and_marker():
@@ -48,9 +50,22 @@ def test_too_small_pages_are_marked():
 def test_pages_past_nine_are_numbered_and_scroll_at_40x8():
     r = rig(40, 8, n_extra=8)
     r.key("?")
-    ov = r.v.keys.overlay
-    r.key(*["pgdn"] * 6)
-    assert "extra7" in r.screen_text() or ov.scroll > 0
+    assert "extra7" not in r.screen_text()
+    seen = ""
+    for _ in range(8):  # page down through the help: the 12th page comes into view on the way
+        r.key("pgdn")
+        seen += r.screen_text()
+    assert "12  " in seen and "extra7" in seen
+
+
+def test_goto_key_is_written_as_typed():
+    """A lowercase go-to key is written lowercase (an uppercase letter would be Shift + the key); F keys as F6."""
+    r = rig(160, 45, goto_key="h")
+    r.key("?")
+    assert "Pages (1-9 jump, h for the list)" in r.screen_text()
+    r = rig(160, 45, goto_key="F6")
+    r.key("?")
+    assert "Pages (1-9 jump, F6 for the list)" in r.screen_text()
 
 
 def test_help_lines_without_pages_is_unchanged_shape():
