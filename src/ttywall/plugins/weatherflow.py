@@ -249,7 +249,8 @@ class WeatherFlowPlugin(Plugin):
         num = (int, float)
         r = saved.get("rain")
         if isinstance(r, dict) and isinstance(r.get("day"), str) and isinstance(r.get("mm"), num):
-            self.rain = {"day": r["day"], "mm": float(r["mm"]), "ts": float(r.get("ts") or 0.0)}
+            rts = r.get("ts")
+            self.rain = {"day": r["day"], "mm": float(r["mm"]), "ts": float(rts) if isinstance(rts, num) else 0.0}
         a = saved.get("acc")
         if isinstance(a, dict):
             for k, dv in new_acc().items():
@@ -259,14 +260,20 @@ class WeatherFlowPlugin(Plugin):
                         self.acc[k] = list(v)
                 elif isinstance(v, num) and not isinstance(v, bool):
                     self.acc[k] = type(dv)(v)
-        for h in saved.get("hours") or []:
-            try:
-                if isinstance(h, dict) and isinstance(h.get("h"), num) and h["h"] <= now + 3600:
-                    self.hourly[int(h["h"])] = {k: h.get(k) for k in HOUR_KEYS}
-                    self.hourly[int(h["h"])]["h"] = int(h["h"])
-            except (TypeError, ValueError):
+        hours = saved.get("hours")
+        for h in hours if isinstance(hours, list) else []:
+            if not (isinstance(h, dict) and isinstance(h.get("h"), num) and now - HOUR_ROWS * 3600 <= h["h"] <= now + 3600):
                 continue
-        for c in saved.get("coarse") or []:
+            row = {k: (h.get(k) if isinstance(h.get(k), num) and not isinstance(h.get(k), bool) else None) for k in HOUR_KEYS}
+            for k in ("n", "tn", "rhn", "wn", "sn"):          # counts: a bad one starts at 0 (its sum goes with it)
+                row[k] = int(row[k] or 0)
+            for k, n in (("t", "tn"), ("rh", "rhn"), ("w", "wn"), ("s", "sn")):
+                if not row[n] or row[k] is None:       # a sum without its count (or the other way) is dropped
+                    row[k], row[n] = None, 0
+            row["h"] = int(h["h"])
+            self.hourly[row["h"]] = row
+        coarse = saved.get("coarse")
+        for c in coarse if isinstance(coarse, list) else []:
             if isinstance(c, list) and len(c) == 3 and isinstance(c[0], num) and c[0] <= now + 60 \
                     and all(x is None or isinstance(x, num) for x in c[1:]):
                 self.coarse.append((float(c[0]), c[1], c[2]))
@@ -326,6 +333,7 @@ class WeatherFlowPlugin(Plugin):
 
     def _obs(self, pkt: Mapping[str, Any], now: float) -> None:
         ts = pkt["ts"]
+        self._roll_rain(now)        # a new day first, so today's strikes, high and low count for today
         self.last_obs = {**(self.last_obs or {}), **pkt}   # AIR + SKY alternate: keep each one's keys, else flags flap
         keys = [k for k in pkt if k not in ("type", "serial", "hub", "ts", "rain", "strike_count", "strike_dist")]
         for k in keys:
@@ -564,8 +572,7 @@ class WeatherFlowPlugin(Plugin):
                 out.update(wind_dir_min=_r(rng[0], 0), wind_dir_max=_r(rng[1], 0), wind_dir_swing=_r(rng[2], 0))
                 var = tp.wind_variable(mean10, rng[2])
                 out["wind_variable"] = var
-                kn = mean10 * tp.KN_PER_MS
-                out["wind_variable_text"] = ("VRB" if kn <= 6 else f"{int(rng[0]):03d}V{int(rng[1]):03d}") if var else ""
+                out["wind_variable_text"] = tp.variable_text(mean10, *rng) if var else ""
             bins, bands = [0] * 16, [[0] * 4 for _ in range(16)]
             for _, v, d in s10:
                 if d is not None:
@@ -683,7 +690,7 @@ class WeatherFlowPlugin(Plugin):
         """Hourly observations, newest first (the first one is the hour in progress)."""
         out: list[dict[str, Any]] = []
         cur = int(datetime.fromtimestamp(now, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
-        for h in sorted(self.hourly, reverse=True)[:24]:
+        for h in sorted((h for h in self.hourly if cur - 23 * 3600 <= h <= cur), reverse=True):   # the last 24 hours
             b = self.hourly[h]
             t = b["t"] / b["tn"] if b.get("tn") else None
             rh = b["rh"] / b["rhn"] if b.get("rhn") else None
@@ -707,7 +714,6 @@ class WeatherFlowPlugin(Plugin):
             out["obs_history"] = rows
         month = datetime.fromtimestamp(now, self._tz()).month
         out["month"] = month
-        out.setdefault("hemisphere", "north")
         return out
 
     def items(self, now: float, facts: Mapping[str, Any]) -> list[Item]:

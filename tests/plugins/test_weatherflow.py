@@ -634,10 +634,15 @@ def test_dir_range_wraps_north_and_variable_rule():
     assert tp.dir_range([350, 10, 0]) == (350.0, 10.0, 20.0)
     assert tp.dir_range([90, 90]) == (90.0, 90.0, 0.0)
     assert tp.dir_range([200, 230, 260]) == (200.0, 260.0, 60.0)
-    assert tp.wind_variable(2.0, 10) is True            # 3.9 kt: at 6 kt or less
+    assert tp.wind_variable(2.0, 10) is False           # a steady light wind is not variable
     assert tp.wind_variable(6.0, 30) is False           # 11.7 kt, a swing under 60
     assert tp.wind_variable(6.0, 60) is True
+    assert tp.wind_variable(1.0, 90) is True            # 1.9 kt swinging 90 degrees
     assert tp.wind_variable(0.2, 90) is False           # calm is not variable
+    assert tp.variable_text(6.0, 200, 260, 60) == "200V260"
+    assert tp.variable_text(6.0, 350, 20, 30) == "350V020"
+    assert tp.variable_text(1.0, 200, 290, 90) == "VRB"            # under 3 kt
+    assert tp.variable_text(6.0, 10, 200, 190) == "VRB"            # 180 degrees or more
 
 
 def test_tendency_words_and_codes():
@@ -720,7 +725,7 @@ def test_high_low_with_times_and_changes_and_tendency():
     assert f["pressure_3h_ago"] == 1000.0 and f["pressure_change_3h"] == pytest.approx(1.8, abs=0.01)
     assert f["trend_word"] == "rising" and f["tendency_code"] == 2
     assert f["pressure_high"] == 1001.8 and f["pressure_low"] == 1000.0 and f["pressure_low_time"] == "01:00"
-    assert f["month"] == 1 and f["hemisphere"] == "north" and "temp_change_24h" not in f
+    assert f["month"] == 1 and "hemisphere" not in f and "temp_change_24h" not in f   # no position: no hemisphere
 
 
 def test_temperature_change_over_24_hours_and_imperial():
@@ -807,7 +812,7 @@ def test_hourly_observations_newest_first_and_capped():
     for i in range(130, 130 + 60 * 60):                        # 60 more hours: the table keeps its cap
         ts = T0 + i * 60
         put(p, fk.obs_st(ts, temp=10.0), ts)
-    assert len(p.hourly) <= 48 and len(p.facts(T0 + 3900 * 60)["obs_history"]) == 24
+    assert len(p.hourly) <= 48 and len(p.facts(T0 + 3729 * 60)["obs_history"]) == 24
 
 
 class _MemCtx:
@@ -870,3 +875,24 @@ def test_latitude_longitude_options_validate():
     for bad in ({"latitude": 91}, {"longitude": -181}):
         with pytest.raises(Exception):
             validate_options(WeatherFlowPlugin, {"id": "w", "type": "weatherflow", **bad})
+
+
+def test_restore_bad_hour_values_and_old_hours_are_dropped():
+    p = WeatherFlowPlugin(now=lambda: T0)
+    p._setup(_Cfg(timezone="UTC"))
+    cur = int(T0 // 3600 * 3600)
+    p._restore({"rain": {"day": "2027-01-15", "mm": 1.0, "ts": "bad"},
+                "hours": [{"h": cur, "t": "x", "tn": 5, "rh": 400.0, "rhn": "y", "n": None, "rain": 0.4},
+                          {"h": cur - 3 * 86400, "t": 50.0, "tn": 5}]}, T0)
+    p._roll_rain(T0)
+    assert list(p.hourly) == [cur] and p.rain["ts"] == 0.0
+    put(p, fk.obs_st(T0, temp=12.0), T0)                # adds to the restored hour without a type error
+    rows = p.facts(T0)["obs_history"]
+    assert len(rows) == 1 and rows[0]["temp"] == 12.0 and "humidity" in rows[0] and rows[0]["rain"] == 0.4
+
+
+def test_hour_rows_only_the_last_24_hours():
+    p = direct()
+    p._bucket(T0 - 30 * 3600).update(n=1, t=5.0, tn=1)
+    p._bucket(T0 - 2 * 3600).update(n=1, t=6.0, tn=1)
+    assert [r["temp"] for r in p.facts(T0)["obs_history"]] == [6.0]

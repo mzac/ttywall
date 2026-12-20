@@ -104,8 +104,10 @@ numbers; serial numbers are limited to printable text.
   restart of ttywall within the same day.
 - **Lightning in the last hour** (and 3 hours): the count of the observations plus strike events newer than the last observation.
 - **Wind statistics** from the rapid wind samples (every 3 s, 10 minutes kept): 2-minute and 10-minute mean, the
-  10-minute minimum and maximum, the circular range of the direction and the variable flag by the METAR rule (6 kt or
-  less, or a swing of 60 degrees or more; calm is never variable). The 2-minute direction is left out when calm (under 1 kt).
+  10-minute minimum and maximum, the circular range of the direction and the variable flag by the ICAO METAR rule (a swing
+  of 60 degrees or more in 10 minutes; calm, under 1 kt, is never variable, a steady light wind neither). The text is
+  `VRB` under 3 kt or with a swing of 180 degrees or more, else the extremes clockwise (`200V260`). The 2-minute
+  direction is left out when calm (under 1 kt).
 - **Pressure tendency**: the 3 hour change in the shipping forecast's words (steady under 0.1 hPa, slowly to 1.5, plain
   to 3.5, quickly to 6, very rapidly above) and the WMO code 0-8 (code table 0200) from the pressure 3 h ago, 1.5 h
   ago and now. The code needs history around both moments (15 minutes either side).
@@ -168,8 +170,8 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `strikes`, `lightning_bands`, `lightning_band_edges` | strikes of the last 3 h as `[minutes ago, distance]`, newest first (at most 100); counts in the bands under 5, 5-10, 10-20, 20-40 km and beyond (edges in `dist_unit`) |
 | `sunrise`, `sunset`, `solar_noon` (`HH:MM`), `sunrise_ts`, `sunset_ts`, `day_length`, `day_length_change`, `daylight_left`, `sun_altitude`, `sun_up`, `polar` | with `latitude` and `longitude`: times in the source's time zone, minutes, degrees; `polar` is `day` or `night` when the sun does not set or rise |
 | `sun_hours` | peak sun hours so far today (kWh/m2) |
-| `month`, `hemisphere` | month number and `north`/`south` (latitude sign): the inputs, with `pressure`, `pressure_trend_hpa` and `wind_dir`, for a Zambretti or Sager forecast word |
-| `obs_history` | hourly rows, newest first (up to 24; the first is the hour in progress, `partial`): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
+| `month`, `hemisphere` | month number and `north`/`south` (latitude sign; only with `latitude` and `longitude`): the inputs, with `pressure`, `pressure_trend_hpa` and `wind_dir`, for a Zambretti or Sager forecast word |
+| `obs_history` | hourly rows of the last 24 hours, newest first (hours without an observation are left out; `partial` marks the hour in progress): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
 | `online`, `packets`, `dropped`, `other_stations`, `last_packet` | listener state |
 
 ## Widgets

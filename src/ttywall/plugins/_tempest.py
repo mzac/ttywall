@@ -228,10 +228,19 @@ def dir_range(dirs: list[float]) -> tuple[float, float, float] | None:
 
 
 def wind_variable(mean_ms: float | None, swing: float | None) -> bool:
-    """The METAR rule: direction is variable at 6 kt or less, or when it swings 60 degrees or more (with wind)."""
+    """ICAO (Annex 3) rule: the direction is variable when it swings 60 degrees or more over the 10 minutes; calm
+    (under 1 kt) is never variable. A steady light wind is not variable."""
     if mean_ms is None or mean_ms * KN_PER_MS < 1:
         return False
-    return mean_ms * KN_PER_MS <= 6 or (swing or 0) >= 60
+    return (swing or 0) >= 60
+
+
+def variable_text(mean_ms: float, frm: float, to: float, swing: float) -> str:
+    """The METAR group of a variable wind: ``VRB`` under 3 kt or with a swing of 180 degrees or more, else
+    ``dddVddd`` (the extreme directions, clockwise)."""
+    if mean_ms * KN_PER_MS < 3 or swing >= 180:
+        return "VRB"
+    return f"{int(round(frm)) % 360:03d}V{int(round(to)) % 360:03d}"
 
 
 def tendency_word(change_3h: float | None) -> str:
