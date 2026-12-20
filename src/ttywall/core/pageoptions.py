@@ -32,6 +32,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.valuewidget import OPTIONS_SCHEMA
 
         return OPTIONS_SCHEMA
+    if widget in ("wind", "trend", "suntimes", "forecast", "history"):  # core weather widgets and history graph (#162)
+        from ttywall.render.weatherwidgets import SCHEMAS as WEATHER
+
+        return WEATHER[widget]
     if widget == "note":  # the core static text widget (#131)
         from ttywall.render.notewidget import OPTIONS_SCHEMA as NOTE_SCHEMA
 

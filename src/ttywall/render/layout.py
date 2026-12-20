@@ -172,7 +172,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "template", "messages", "backups"):
+    if box.widget in ("value", "note", "template", "messages", "backups", "wind", "trend", "suntimes", "forecast", "history"):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():
@@ -411,6 +411,29 @@ def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks
         _draw_notice(inner, ["timeline: render error"], W.C_RED)
 
 
+def _draw_weather_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
+                      scroll: Mapping[int, int], now: float) -> None:
+    """The core weather widgets and the history graph (#162, render/weatherwidgets.py): the border follows the
+    problems of the sources read."""
+    from ttywall.render import weatherwidgets as WW
+
+    names = sorted(WW.shown_sources(box.widget, box.options))
+    probs = [p for p in store.problems() if p.source_id in names]
+    bs = W.border_style(W.box_state(probs, store), phase)
+    label, label_fg = ("", W.C_DIM)
+    if len(names) == 1 and names[0] in store.source_ids():
+        label, label_fg = W.state_label(probs, store.view(names[0]))
+    title = box.title or WW.TITLES[box.widget]
+    inner = _frame(canvas, box, bs, title, label)
+    _mark(marks, canvas, inner, box, index, title, names[0] if len(names) == 1 else "", scroll)
+    try:
+        WW.draw_weather(box.widget, inner, store, box.options, now)
+    except Exception:
+        log.exception("%s widget failed", box.widget)
+        inner.fill()
+        _draw_notice(inner, [f"{box.widget}: render error"], W.C_RED)
+
+
 def _draw_backups_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
                       scroll: Mapping[int, int], now: float) -> None:
     """The core ``backups`` widget (#49, render/backupswidget.py): the newest good backup per job; the border follows
@@ -532,6 +555,10 @@ def _draw_box(
 
     if box.widget == "messages":
         _draw_messages_box(store, canvas, box, info)
+        return
+
+    if box.widget in ("wind", "trend", "suntimes", "forecast", "history"):
+        _draw_weather_box(store, canvas, box, phase, index, marks, scroll, now)
         return
 
     if box.widget == "backups":

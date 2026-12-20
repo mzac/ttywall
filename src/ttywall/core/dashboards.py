@@ -115,6 +115,12 @@ def _value_sources(options: Any) -> set[str]:
     return {str((s.get("source") if isinstance(s, Mapping) else None) or top) for s in specs}
 
 
+def _weather_sources(widget: str, options: Any) -> set[str]:
+    from ttywall.render.weatherwidgets import shown_sources
+
+    return shown_sources(widget, options if isinstance(options, Mapping) else None)
+
+
 def _backups_holds(store: Any, options: Any, sources: set[str]) -> bool:
     """A core ``backups`` box holds when it reads a source with a crit (every source when it names none)."""
     from ttywall.render.backupswidget import shown_sources
@@ -152,6 +158,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
+                    or (w in ("wind", "trend", "suntimes", "forecast", "history") and _weather_sources(w, b.get("options")) & sources) \
                     or (w == "value" and _value_sources(b.get("options")) & sources) \
                     or (w == "template" and _template_sources(b.get("options")) & sources) \
                     or (w == "backups" and _backups_holds(store, b.get("options"), sources)) \

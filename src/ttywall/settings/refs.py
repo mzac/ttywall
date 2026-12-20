@@ -36,6 +36,10 @@ def box_sources(box: Any) -> set[str]:
         return set()
     if box.get("widget") == "value":
         return _value_sources(box.get("options"))
+    if box.get("widget") in ("wind", "trend", "suntimes", "forecast", "history"):
+        from ttywall.render.weatherwidgets import shown_sources
+
+        return shown_sources(box["widget"], box.get("options") if isinstance(box.get("options"), dict) else None)
     if box.get("widget") == "template":
         from ttywall.core.template import referenced_sources
 
