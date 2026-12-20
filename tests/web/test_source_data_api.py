@@ -65,3 +65,6 @@ async def test_series_and_pages(denv):
     s = d["series"][0]
     assert s["name"] == "load" and s["unit"] == "%" and s["count"] == 200 and len(s["points"]) == 60
     assert s["points"][0] == 1.0 and s["latest"] == 200.0
+    from tests.web.test_openapi_conformance import check
+    from ttywall.web.openapi_schemas import RESPONSES
+    assert not check(d, RESPONSES["GET /plugins/{id}/data"][1])
