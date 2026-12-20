@@ -478,7 +478,7 @@
       return rowsField(name, s, value, required);
     } else if (ty.indexOf('array') >= 0 && ((s.items || {}).type === 'string' || !(s.items || {}).type)) {
       input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'lines', rows: 3, placeholder: 'one per line' });
-      input.value = Array.isArray(value) ? value.join('\n') : '';
+      input.value = Array.isArray(value) ? value.map(function (x) { return x !== null && typeof x === 'object' ? JSON.stringify(x) : x; }).join('\n') : '';   // an entry that is an object (timeline sources: {source, label}) stays one JSON line
     } else if (ty.indexOf('object') >= 0 || ty.indexOf('array') >= 0) {
       input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'json', rows: 4, placeholder: '{ } (JSON)' });
       input.value = value == null ? '' : JSON.stringify(value, null, 2);
@@ -511,7 +511,7 @@
       else if (kind === 'int') out[k] = parseInt(v, 10);
       else if (kind === 'num') out[k] = Number(v);
       else if (kind === 'mixed') out[k] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
-      else if (kind === 'lines') out[k] = v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+      else if (kind === 'lines') out[k] = v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) { if (x.charAt(0) === '{') { try { return JSON.parse(x); } catch (e) { /* plain text */ } } return x; });
       else if (kind === 'json') { try { out[k] = JSON.parse(v); } catch (e) { throw new Error(k + ' is not valid JSON'); } }
       else out[k] = v;
     });
