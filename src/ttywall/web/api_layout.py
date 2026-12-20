@@ -441,6 +441,12 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("timeline")},
                                  {"widget": "backups", "source": None, "title": "Backups (newest good backup per job)",
                                   **PL.size_chars("backups")},
+                                 *({"widget": k, "source": None, "title": t, **PL.size_chars(k)} for k, t in (
+                                     ("wind", "Wind compass (speed, gust, direction)"),
+                                     ("trend", "Pressure or rain trend"),
+                                     ("suntimes", "Sunrise, sunset and daylight"),
+                                     ("forecast", "Forecast strip"),
+                                     ("history", "History graph (rows over 24 h)"))),
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     for entry in out:  # the core widgets' option schemas (#72); a source widget's own comes from its class below

@@ -1502,6 +1502,14 @@ mirrored graph from `PixelCanvas`, a time axis under it from 8 graph rows, a lat
 `wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
 every 5 minutes; a failing or forbidden history never fails the source.
 
+### 23.1 Core weather widgets and the history graph (#162; user documentation in `docs/weather-widgets.md`)
+
+`render/weatherwidgets.py`: the core widgets `wind`, `trend`, `suntimes`, `forecast`, `history` (drawn by `draw_weather(widget, canvas, store, options, now)`, option
+schemas in `SCHEMAS`, sources read by `shown_sources`, registered like `value` in `render/layout.py`, `core/pageoptions.py`, `core/dashboards.py`,
+`settings/refs.py`, `core/pagelayout.py`, `web/api_layout.py`). Facts are read by key with the defaults of `weatherflow`/`weather`; series come from
+`view.series` or from an evenly spaced list fact ending now. Stale data (state not fresh, or older than `stale`) shows `---` in dim. Text only; the
+pixel versions (#564, #568) reuse the helpers (`row_points`, `nice_range`, `extremes`, `age_line`, `tendency`, `sun_times`).
+
 ## 24. Inbound webhooks (#151; user documentation in `docs/webhooks.md`)
 
 `core/webhooks.py`: the condition language (`parse_condition`, `Condition.test`, `fill`), the document (`parse_hook` ->

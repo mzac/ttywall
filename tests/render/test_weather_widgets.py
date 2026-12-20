@@ -1,0 +1,173 @@
+"""Core weather widgets and the history graph (#162): wind, trend, suntimes, forecast, history (synthetic data)."""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+
+import pytest
+
+from tests.conftest import FakeClock
+from tests.render.test_layout import T0, check_golden
+from ttywall.core.pageoptions import check_pages
+from ttywall.core.state import Series, Snapshot, Store
+from ttywall.render import weatherwidgets as WW
+from ttywall.render.cells import Canvas, Grid
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
+
+HOURS = 24
+
+
+def mk_store(clock=None, **over) -> Store:
+    s = Store(clock=clock or FakeClock(T0))
+    s.register_source("wx", 60, widgets={})
+    temp = [8 + 6 * math.sin(i / 60 * 2 * math.pi - 2) for i in range(60)]
+    facts = {"wind": 14.2, "wind_gust": 19.1, "wind_lull": 9.0, "wind_dir": 225.0, "wind_unit": "km/h",
+             "wind_dir_hist": [0, 0, 0, 0, 0, 3, 5, 1], "pressure": 1013.2, "pressure_unit": "hPa", "pressure_trend": 2.1,
+             "pressure_history": [1008 + i * 0.1 for i in range(60)], "history_hours": 24, "rain_today": 4.2, "rain_unit": "mm",
+             "rain_history": [0.0] * 30 + [0.5] * 10 + [0.0] * 20, "temp_history": temp, "temperature": 10.5, "temp_unit": "C",
+             "sunrise": "07:41", "sunset": "16:52",
+             "daily": [{"date": f"2027-01-{15 + i}", "high": 8 + i, "low": 2 + i, "rain": 0.0 + i, "pop": 10 * i, "code": 61 if i % 2 else 0}
+                       for i in range(7)], **over}
+    s.publish("wx", Snapshot(facts=facts))
+    s.tick()
+    return s
+
+
+def draw(widget, store, opts, w, h, profile=LINUX_BLOCKS):
+    g = Grid(w, h)
+    WW.draw_weather(widget, Canvas(g, glyphs=profile.glyphs), store, opts, store.clock())
+    return g, "\n".join(g.text_lines())
+
+
+CASES = {
+    "wind": {"source": "wx"},
+    "trend": {"source": "wx"},
+    "suntimes": {"source": "wx"},
+    "forecast": {"source": "wx"},
+    "history": {"source": "wx", "rows": [{"label": "Temperature", "fact": "temp_history", "unit_fact": "temp_unit", "value": "temperature", "digits": 1},
+                                         {"label": "Pressure", "fact": "pressure_history", "unit": "hPa", "digits": 1}]},
+}
+
+
+@pytest.mark.parametrize("widget", CASES)
+@pytest.mark.parametrize("w,h", [(40, 6), (38, 5), (60, 12), (120, 20)])
+@pytest.mark.parametrize("profile", [LINUX, LINUX_BLOCKS, XTERM], ids=lambda p: p.name)
+def test_fits_every_size(widget, w, h, profile):
+    _, out = draw(widget, mk_store(), CASES[widget], w, h, profile)
+    lines = out.split("\n")
+    assert len(lines) == h and all(len(ln) == w for ln in lines)
+
+
+@pytest.mark.parametrize("w,h", [(1, 1), (5, 2), (12, 3)])
+@pytest.mark.parametrize("widget", CASES)
+def test_tiny_boxes_do_not_fail(widget, w, h):
+    draw(widget, mk_store(), CASES[widget], w, h)
+    draw(widget, Store(clock=FakeClock(T0)), CASES[widget], w, h)
+
+
+@pytest.mark.parametrize("widget", CASES)
+@pytest.mark.parametrize("size", [(40, 8), (80, 24)])
+def test_golden(widget, size):
+    parts = []
+    for prof in (LINUX_BLOCKS, XTERM):
+        g, _ = draw(widget, mk_store(), CASES[widget], *size, prof)
+        parts.append(g)
+    check_golden(f"weather_{widget}_{size[0]}x{size[1]}", parts[0])
+    check_golden(f"weather_{widget}_{size[0]}x{size[1]}_xterm", parts[1])
+
+
+def test_wind_units_statistics_and_age():
+    _, out = draw("wind", mk_store(), {"source": "wx"}, 60, 11)
+    assert "avg 14.2 km/h" in out and "gust 19.1 km/h" in out and "lull 9 km/h" in out.replace("9.0", "9")
+    assert "SW 225°" in out and "obs " in out and "Bft 3 Gentle breeze" in out and "10 min" in out
+
+
+def test_wind_calm_hides_direction_and_gale_is_amber():
+    _, out = draw("wind", mk_store(wind=0.0, wind_dir=90.0), {"source": "wx"}, 60, 11)
+    assert "CALM" in out and "from E" not in out
+    g, _ = draw("wind", mk_store(wind=70.0), {"source": "wx"}, 60, 11)
+    assert W_COLOURS & {g.fg[i] for i in range(g.cols * g.rows)}
+
+
+W_COLOURS = {WW.W.C_AMBER, WW.W.C_RED}
+
+
+def test_normal_values_have_no_alarm_colour():
+    for widget in ("wind", "trend", "history", "forecast", "suntimes"):
+        g, _ = draw(widget, mk_store(), CASES[widget], 60, 12)
+        assert not W_COLOURS & {g.fg[i] for i in range(g.cols * g.rows) if g.cp[i] != 32}, widget
+
+
+def test_stale_values_blank_to_dashes():
+    clock = FakeClock(T0)
+    s = mk_store(clock)
+    clock.advance(3000)
+    s.tick()
+    for widget in ("wind", "trend", "history"):
+        _, out = draw(widget, s, CASES[widget], 60, 12)
+        assert "---" in out and "STALE" in out, widget
+        assert "14.2" not in out and "1013.2" not in out
+    _, out = draw("forecast", s, CASES["forecast"], 60, 8)
+    assert "---" in out and "STALE" in out and "Rain" not in out
+
+
+def test_missing_source_says_so():
+    s = Store(clock=FakeClock(T0))
+    for widget in ("forecast", "suntimes"):
+        _, out = draw(widget, s, {"source": "nope"}, 40, 4)
+        assert "no " in out
+
+
+def test_history_min_max_with_times_and_unit():
+    _, out = draw("history", mk_store(), CASES["history"], 80, 12)
+    assert "max " in out and "min " in out and "@" in out and "hPa" in out and "°" not in out
+    assert "now" in out and ":00" in out
+
+
+def test_history_from_series_in_time_order_with_gap():
+    s = Store(clock=FakeClock(T0))
+    s.register_source("p", 60, widgets={})
+    pts = [(T0 - 3600 * h, 100 + h) for h in range(24, 12, -1)] + [(T0 - 3600 * h, 200 + h) for h in range(3, -1, -1)]
+    s.publish("p", Snapshot(series=(Series("power", "W", tuple(pts)),)))
+    s.tick()
+    g, out = draw("history", s, {"source": "p", "rows": [{"series": "power", "label": "House", "unit": "W", "min": 0, "max": 400}]}, 60, 6)
+    assert "House" in out and "W" in out and "---" not in out.split("\n")[0]
+
+
+def test_nice_range_and_extremes():
+    assert WW.nice_range(0.3, 9.1) == (0.0, 10.0)
+    assert WW.nice_range(5, 5) == (4, 6)
+    assert WW.extremes([]) is None
+    assert WW.extremes([(1, 5), (2, 9), (3, 9), (4, 1)]) == ((3, 9), (4, 1))
+
+
+def test_tendency_bands():
+    assert WW.tendency(0.4, "hPa") == "steady"
+    assert WW.tendency(2.1, "hPa") == "rising"
+    assert WW.tendency(-4.0, "hPa") == "falling rapidly"
+    assert WW.tendency(0.1, "inHg") == "rising"  # 3.4 hPa
+
+
+def test_sun_times_computed_and_facts():
+    # London 21 June 2027: rise ~03:43 UTC, set ~20:21 UTC (BST 04:43 / 21:21)
+    rise, sset = WW.sun_times(51.5, -0.12, date(2027, 6, 21), "UTC")
+    assert abs((rise % 86400) / 60 - (3 * 60 + 43)) < 4 and abs((sset % 86400) / 60 - (20 * 60 + 21)) < 4
+    assert WW.sun_times(80.0, 0.0, date(2027, 6, 21), "UTC") == (None, None)  # polar day
+    s = Store(clock=FakeClock(T0))
+    _, out = draw("suntimes", s, {"latitude": 51.5, "longitude": -0.12}, 40, 4)
+    assert "rise" in out and "daylight" in out and "computed" in out
+    _, out = draw("suntimes", mk_store(), {"source": "wx"}, 40, 4)
+    assert "rise 07:41" in out and "set 16:52" in out and "9 h 11 min" in out
+
+
+def test_forecast_units_and_columns():
+    _, out = draw("forecast", mk_store(), {"source": "wx"}, 40, 7)
+    assert out.count("Fri 15") == 1 and "C" in out and "% rain" in out and "mm" in out and "STALE" not in out
+
+
+def test_options_checked_and_page_accepts_widgets():
+    good = {"p": {"boxes": [{"widget": "wind", "x": 0, "y": 0, "w": 1, "h": 1, "options": {"source": "wx"}}]}}
+    bad = {"p": {"boxes": [{"widget": "history", "x": 0, "y": 0, "w": 1, "h": 1, "options": {"rows": []}}]}}
+    assert not check_pages(good, {})
+    assert check_pages(bad, {})
