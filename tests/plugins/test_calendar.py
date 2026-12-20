@@ -328,3 +328,53 @@ def test_runaway_recurrence_is_cut_while_expanding():
     assert cut and len(evs) <= 500 and time.monotonic() - t0 < 5
     evs, _, cut = parse(WORK.encode(), start, start + timedelta(days=7), timezone.utc)
     assert not cut and len(evs) == 1
+
+
+def test_rule_with_a_long_history_is_dropped_before_expanding():
+    # the expansion walks from DTSTART: a SECONDLY rule that began years ago would cost minutes, whatever the window
+    from ttywall.plugins._ical import parse
+    from datetime import timedelta
+    import time
+    text = _cal("BEGIN:VEVENT\r\nUID:r@example.com\r\nDTSTAMP:20200101T000000Z\r\nDTSTART:20200101T000000Z\r\n"
+                "DTEND:20200101T000001Z\r\nRRULE:FREQ=SECONDLY\r\nSUMMARY:Spam\r\nEND:VEVENT\r\n"
+                + _ev("w1", "Sprint review", "20261219T130000Z", "20261219T140000Z"))
+    start = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    t0 = time.monotonic()
+    evs, skipped, cut = parse(text.encode(), start, start + timedelta(days=7), timezone.utc)
+    assert time.monotonic() - t0 < 5
+    assert [e.title for e in evs] == ["Sprint review"] and skipped == 1 and cut
+    daily = _cal("BEGIN:VEVENT\r\nUID:d@example.com\r\nDTSTAMP:19000101T000000Z\r\nDTSTART:19000101T080000Z\r\n"
+                 "DTEND:19000101T081500Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Daily\r\nEND:VEVENT\r\n")
+    evs, skipped, cut = parse(daily.encode(), start, start + timedelta(days=7), timezone.utc)
+    assert len(evs) == 7 and not skipped and not cut  # an old daily rule is ordinary
+
+
+async def test_test_names_the_calendar_that_fails(ics):
+    ics.by_name = {"work": WORK, "home": 404}
+    h = Harness(CalendarPlugin(now=lambda: NOW), {"calendars": [{"name": "Home"}]},
+                secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("home")})
+    try:
+        with pytest.raises(ConnectionError, match="calendar 2: .*404") as e:
+            await h.plugin.test(h.ctx)
+        assert TOKEN not in str(e.value)
+        ics.by_name["home"] = HOME
+        assert "2 calendar(s), 3 events" in await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_kept_events_belong_to_the_address_they_came_from(ics):
+    ics.by_name = {"work": WORK, "home": HOME, "other": 500}
+    plugin = CalendarPlugin(now=lambda: NOW)
+    cfg = {"calendars": [{"name": "Home"}]}
+    h = Harness(plugin, cfg, secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("home")})
+    try:
+        assert len((await plugin.poll(h.ctx)).items) == 3
+    finally:
+        await h.sessions.close()
+    h = Harness(plugin, cfg, secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("other")})
+    try:  # the 2nd address changed and the new one fails: Home's events are not shown under it
+        snap = await plugin.poll(h.ctx)
+        assert [i.title for i in snap.items] == ["Sprint review"] and snap.facts["feeds_failing"] == 1
+    finally:
+        await h.sessions.close()

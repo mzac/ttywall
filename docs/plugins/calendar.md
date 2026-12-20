@@ -47,13 +47,17 @@ A feed that cannot be read keeps showing its **last good events** (kept in memor
 `stale_after` failed polls in a row (default 3) they are marked stale: dim and prefixed `~`, and the fact
 `feeds_stale` counts them. The other feeds are not affected. When every feed is down and nothing fresh is left (none
 was ever read, or all kept ones are stale) the source fails as usual (`auth failed` for a rejected address). A feed
-that works again replaces its stale events at once. Facts `feeds`, `feeds_failing`, `feeds_stale`.
+that works again replaces its stale events at once. Kept events are tied to the address they came from: after the
+address changes, the old events are dropped. Facts `feeds`, `feeds_failing`, `feeds_stale`. **Test** in the web
+interface reads every feed and fails on the first one that cannot be read, naming it (`calendar 2: ...`).
 
 ### Work per poll
 
 Recurrences are expanded lazily in start order and stop at the end of the window or after 3000 occurrences per
-feed, so a runaway rule (`FREQ=SECONDLY`) costs a bounded amount of work; the fact `truncated` counts the feeds that
-were cut.
+feed. A rule whose occurrences from its start up to the end of the window would exceed 500,000 (a `FREQ=SECONDLY` or
+`MINUTELY` rule that began long ago: the expansion walks from the rule's start) is left out before expanding and
+counted in `skipped`. So a runaway rule costs a bounded amount of work; the fact `truncated` counts the feeds that
+were cut either way.
 
 ## Request rate
 

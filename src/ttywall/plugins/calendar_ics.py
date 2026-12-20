@@ -96,7 +96,8 @@ class CalendarPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
-        self._last: dict[tuple[str, int], tuple[list[Item] | None, int]] = {}  # (source, feed) -> last good items, failed polls in a row
+        # (source, feed) -> (hash of the feed's address, last good items, failed polls in a row); memory only
+        self._last: dict[tuple[str, int], tuple[str, list[Item] | None, int]] = {}
 
     @staticmethod
     def check_config(options: Mapping[str, Any], *, interval: float | None = None) -> None:
@@ -158,6 +159,10 @@ class CalendarPlugin(Plugin):
         return items, skipped, cut
 
     async def poll(self, ctx: Context) -> Snapshot:
+        return await self._poll(ctx, strict=False)
+
+    async def _poll(self, ctx: Context, *, strict: bool) -> Snapshot:
+        """``strict`` (Test): any feed that cannot be read fails, naming its position; no memory is used or kept."""
         tzname = str(ctx.config.get("timezone") or "UTC")
         tz = zone(tzname)
         now = self._now()
@@ -168,8 +173,9 @@ class CalendarPlugin(Plugin):
         feeds = self._feeds(ctx.config)
         for n in range(len(feeds), MAX_FEEDS + 1):  # a feed removed from the options drops its memory
             self._last.pop((ctx.id, n), None)
-        for spec in feeds:  # a missing address is a configuration error, not a poll failure
-            ctx.secret(spec[0], required=True)
+        # a missing address is a configuration error, not a poll failure; the hash ties the kept events to the address
+        # they came from, so a changed or reordered address never shows another calendar's events
+        marks = [hashlib.sha256(str(ctx.secret(spec[0], required=True)).encode()).hexdigest() for spec in feeds]
         results = await asyncio.gather(
             *(self._feed(ctx, n, spec, now, tz, tzname, today0, horizon, words) for n, spec in enumerate(feeds)),
             return_exceptions=True)
@@ -182,11 +188,18 @@ class CalendarPlugin(Plugin):
             key = (ctx.id, n)
             if isinstance(res, BaseException) and not isinstance(res, Exception):
                 raise res  # cancellation
-            last, fails = self._last.get(key, (None, 0))
+            if strict and isinstance(res, Exception):
+                if n == 0:
+                    raise res
+                raise type(res)(f"calendar {n + 1}: {res}") if isinstance(res, (AuthError, ConnectionError, TimeoutError,
+                                                                                 ValueError)) else res
+            mark, last, fails = self._last.get(key, ("", None, 0))
+            if mark != marks[n]:
+                last, fails = None, 0
             if isinstance(res, Exception):
                 failing += 1
                 fails += 1
-                self._last[key] = (last, fails)
+                self._last[key] = (marks[n], last, fails)
                 if last is None:
                     errors.append(res)  # never read: nothing to keep
                     continue
@@ -197,7 +210,8 @@ class CalendarPlugin(Plugin):
                     last = [replace(i, labels={**i.labels, "stale": "1"}) for i in last]
             else:
                 last, sk, c = res
-                self._last[key] = (last, 0)
+                if not strict:
+                    self._last[key] = (marks[n], last, 0)
                 skipped += sk
                 cut += 1 if c else 0
             have = True
@@ -215,8 +229,8 @@ class CalendarPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        snap = await self.poll(ctx)
-        return f"connected; {snap.facts['events']} events in the next {int(ctx.config.get('days') or 7)} days"
+        snap = await self._poll(ctx, strict=True)
+        return f"connected; {snap.facts['feeds']} calendar(s), {snap.facts['events']} events in the next {int(ctx.config.get('days') or 7)} days"
 
 
 # ---- helpers shared by the widgets -------------------------------------------------------------------------------
