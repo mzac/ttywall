@@ -9,6 +9,7 @@ import random
 
 import pytest
 
+from tests.e2e.helpers import settle
 from tests.e2e.test_web_page_editor import (BOXES, CHROMIUM, DESKTOP, PHONE, base, cell_px, centre,  # noqa: F401
                                             open_editor, overlap_free, sync_playwright)
 from tests.e2e.test_web_page_editor_drag import STAGE, UNDO, drag
@@ -125,7 +126,7 @@ def test_fast_drags_and_resizes_end_on_the_saved_values_and_the_servers_preview(
             pg.keyboard.press("Control+z")
             pg.keyboard.press("Control+Shift+z")
         assert pg.evaluate("document.querySelector('#pe-overlay .pe-b.lift')") is None
-    pg.wait_for_timeout(700)
+    settle(pg)
     final = pg.evaluate(BOXES)
     assert overlap_free(final) and pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
     # the overlay, the rows of the box table, the server's preview of those rows and, after Apply, the saved page agree

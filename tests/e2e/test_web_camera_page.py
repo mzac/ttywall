@@ -14,6 +14,7 @@ import urllib.request
 import pytest
 import yaml
 
+from tests.e2e.helpers import settle
 from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port, shot
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
@@ -166,6 +167,9 @@ def cell_centre(pg, c, r, w, h):
     return s["x"] + s["w"] * (c + w / 2) / cols, s["y"] + s["h"] * (r + h / 2) / rows
 
 
+CAM_BOXES = "#pe-stage .cam-ov .pe-b"
+
+
 def drag(pg, x0, y0, x1, y1):
     pg.mouse.move(x0, y0)
     pg.mouse.down()
@@ -173,6 +177,7 @@ def drag(pg, x0, y0, x1, y1):
     for i in range(1, steps + 1):
         pg.mouse.move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
     pg.mouse.up()
+    settle(pg, CAM_BOXES)  # the boxes slide to the drop and again on the server's answer: read them only at rest
 
 
 def stored_at(pg, name):
@@ -599,14 +604,14 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
                     pg.keyboard.press("ArrowRight")
                 for _ in range(7):
                     pg.keyboard.press("ArrowDown")
-                pg.wait_for_timeout(400)           # the boxes slide for 150 ms
+                settle(pg, CAM_BOXES)
                 assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 1
                 assert dragging() is True
                 during = geom()
                 assert during != before, (before, during)
                 shot(pg, f"camera-place-live-{size['width']}")
                 pg.keyboard.press("Escape")        # cancels placing; the editor stays open and does not ask to discard
-                pg.wait_for_timeout(400)
+                settle(pg, CAM_BOXES)
                 assert geom() == before and dragging() is False
                 assert pg.locator(".modal.modal-editor #pe-camform").is_visible()
                 assert "Keep editing" not in pg.inner_text("body")
@@ -616,7 +621,7 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
                 pg.keyboard.press("Enter")
                 pg.keyboard.press("ArrowRight")
                 pg.keyboard.press("Tab")
-                pg.wait_for_timeout(400)
+                settle(pg, CAM_BOXES)
                 assert geom() == before and dragging() is False
                 # placing again and dropping gives the same places
                 pg.focus("[aria-label='place Driveway on the grid']")
@@ -627,7 +632,7 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
                     pg.keyboard.press("ArrowDown")
                 pg.keyboard.press("Enter")
                 pg.wait_for_function("() => document.querySelectorAll('#pe-stage .cam-ov .pe-b').length == 2")
-                pg.wait_for_timeout(400)
+                settle(pg, CAM_BOXES)
                 assert geom() == during and dragging() is False
                 assert errors == [], errors
         finally:

@@ -16,6 +16,7 @@ import urllib.request
 import pytest
 import yaml
 
+from tests.e2e.helpers import settle  # noqa: F401
 from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port, shot
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
@@ -59,8 +60,8 @@ def base(tmp_path_factory):
         proc.kill()
 
 
-def open_editor(br, base, size, page_id):
-    ctx = br.new_context(viewport=size)
+def open_editor(br, base, size, page_id, touch=False):
+    ctx = br.new_context(viewport=size, has_touch=touch, is_mobile=touch)
     pg = ctx.new_page()
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
@@ -92,20 +93,6 @@ def cell_px(pg):
     return pg.evaluate("""() => { const r = document.querySelector('#pe-stage').getBoundingClientRect();
       return [r.width / (+document.querySelector('#page-cols').value),
               r.height * (65 / 67) / (+document.querySelector('#page-rows').value)]; }""")
-
-
-def settle(pg):
-    """The boxes slide (CSS transition, 150 ms) after a drop or a refused drag, and again when the server's answer to the
-    move arrives: wait until no animation runs and the boxes have not moved for 300 ms."""
-    snap = "() => [document.getAnimations().length, [...document.querySelectorAll('#pe-overlay .pe-b')].map(b => { " \
-           "const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })]"
-    last, calm, end = None, 0, time.monotonic() + 10
-    while calm < 6 and time.monotonic() < end:
-        now = pg.evaluate(snap)
-        calm = calm + 1 if now == last and now[0] == 0 else 0
-        last = now
-        pg.wait_for_timeout(50)
-    assert calm >= 6, "the boxes never came to rest"
 
 
 def centre(pg, i):
@@ -224,12 +211,14 @@ GROW = {"nw": [-1, -1, 1, 1], "n": [0, -1, 0, 1], "ne": [0, -1, 1, 1], "e": [0, 
         "se": [0, 0, 1, 1], "s": [0, 0, 0, 1], "sw": [-1, 0, 1, 1], "w": [-1, 0, 1, 0]}
 
 
-@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["1280x800", "390x844"])
-def test_every_handle_resizes_in_its_directions(base, size):
+@pytest.mark.parametrize("size,touch", [(DESKTOP, False), (PHONE, False), (PHONE, True)],
+                         ids=["1280x800", "390x844", "390x844-touch"])
+def test_every_handle_resizes_in_its_directions(base, size, touch):
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
-            ctx, pg = open_editor(br, base, size, "handles" + str(size["width"]))
+            ctx, pg = open_editor(br, base, size, "handles" + str(size["width"]) + ("t" if touch else ""), touch)
+            cdp = ctx.new_cdp_session(pg) if touch else None
             two_boxes(pg)
             pg.uncheck("#pe-float")  # gravity would move the box to the top and hide what a handle did
             start = [5, 5, 3, 3]
@@ -245,8 +234,17 @@ def test_every_handle_resizes_in_its_directions(base, size):
                 # outwards: east/south handles go right/down, west/north ones left/up
                 mx = (1 if "e" in z else -1 if "w" in z else 0) * cw
                 my = (1 if "s" in z else -1 if "n" in z else 0) * ch
-                pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + mx / 2, sy + my / 2, steps=3)
-                pg.mouse.move(sx + mx, sy + my, steps=3); pg.mouse.up()
+                if touch:  # a finger: CDP touch events (the selected box has touch-action none, so the drag is ours)
+                    def tp(kind, x=None, y=None):
+                        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if x is None else [{"x": x, "y": y, "id": 1}]})
+                    tp("touchStart", sx, sy)
+                    for k in range(1, 7):
+                        tp("touchMove", sx + mx * k / 6, sy + my * k / 6); pg.wait_for_timeout(20)
+                    tp("touchEnd")
+                else:
+                    pg.mouse.move(sx, sy); pg.mouse.down(); pg.mouse.move(sx + mx / 2, sy + my / 2, steps=3)
+                    pg.mouse.move(sx + mx, sy + my, steps=3); pg.mouse.up()
+                settle(pg)
                 got = pg.evaluate(BOXES)[1]
                 assert got == [start[0] + dx, start[1] + dy, start[2] + dw, start[3] + dh], (z, got)
                 pg.click("#pe-undo")
