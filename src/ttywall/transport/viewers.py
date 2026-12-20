@@ -206,6 +206,8 @@ class ViewerRegistry:
         self._m_gfx_render = m.counter("ttywall_gfx_render_seconds_total", "Seconds spent rendering graphics",
                                        ["display"])
         self._m_gfx_on = m.gauge("ttywall_gfx_active", "The display shows a graphics page", ["display"])
+        self._m_gfx_motion = m.gauge("ttywall_gfx_motion", "Pixel box animation: 1 full, 0.5 slowed, 0 stopped "
+                                     "(off for the display, or stopped because the link is overloaded) (#562)", ["display"])
         self._m_ss_on = m.gauge("ttywall_screensaver_showing", "The display shows a screensaver", ["display"])
         self._m_ss_frames = m.counter("ttywall_screensaver_frames_total", "Screensaver frames sent", ["display"])
         self._m_ss_bytes = m.counter("ttywall_screensaver_bytes_total", "Screensaver bytes sent", ["display"])
@@ -273,7 +275,7 @@ class ViewerRegistry:
                 self._m_outdated.remove(display=v.display_id)
                 self._m_skew.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
-                           self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen):
+                           self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen):
                     mm.remove(display=v.display_id)
                 touched.append(v.display_id)
                 if v.close:
@@ -384,7 +386,7 @@ class ViewerRegistry:
         if v is not None:
             self.remove(v)
         for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
-                   self._m_gfx_render, self._m_gfx_on, self._m_bytes, self._m_full, self._m_screen,
+                   self._m_gfx_render, self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen,
                    self.keyboard._m_keys):
             mm.remove_matching(display=display_id)
 
@@ -1636,7 +1638,8 @@ class ViewerRegistry:
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             v.last_grid = None  # S2: a full text paint follows the G
             self._m_gfx_on.set(1, display=v.display_id)
-        self._feed_scene(v, lambda sc, _i=items: sc.set(_i))
+        motion = dash.effective_motion(self.config, self.store.display_state(v.display_id), v.display_id)
+        self._feed_scene(v, lambda sc, _i=items, _m=motion: (sc.set(_i), sc.set_motion(_m)))
         self._gfx_export(v)
         if v.mirror_at + 1.0 <= now < v.mirror_wanted_until:       # the text mirror (only while it is looked at) shows the placeholders (never sent to the display)
             tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
@@ -1650,6 +1653,8 @@ class ViewerRegistry:
         if pump is None:
             return
         st = pump.stats()
+        if "motion" in st:
+            self._m_gfx_motion.set(st["motion"] if getattr(pump.scene, "motion", True) else 0, display=v.display_id)
         seen = v.gfx_seen
         d = v.display_id
         for name, metric in (("frames", self._m_gfx_frames), ("skipped", self._m_gfx_skipped),

@@ -143,11 +143,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 11)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 12)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 11)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 12)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -699,6 +699,17 @@ If only some options need the program, say which with `requires_when = {"ffmpeg"
 (API 1.9): `field` is an option name, `pattern` a regular expression searched (case-insensitively) in the value the
 form holds for it. The picker then says "needs ffmpeg for some options" and the form shows its note only while the
 field matches (`camera`: an `rtsp://` URL in `cameras`; `protect`: `stream` other than `off`).
+
+### Animated pixel boxes (API 1.12)
+
+A pixel box (`pixel_state` + `render_pixels`) normally redraws only when its token changes. To move, add the optional
+`pixel_motion(view, env, now) -> float`: the frames per second you want right now, 0 for still. A graphics display then
+redraws that box alone on its own tick, at most `min(value, the display's fps)` times a second, and sends only the tiles
+that changed. Return 0 whenever there is nothing to animate (no wind, no rain): the box is drawn once more and
+`render_pixels` must then give its still frame. `render_pixels(..., now)` must be a pure function of the token and `now`.
+Text displays, the mirror and `/view` never animate. The operator can turn motion off per display (`motion: false`, the
+"Pixel motion" MQTT switch), and the server stops or slows it by itself when a link is overloaded, so the still frame
+has to be complete.
 
 ### Checking options at save time (API 1.4, interval since 1.11)
 

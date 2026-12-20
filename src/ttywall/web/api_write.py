@@ -837,11 +837,11 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                            "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "screensaver"}
+                            "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "screensaver"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "screensaver" ({style: off|rain|starfield|random, after (minutes), fps, max_kbytes}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "screensaver" ({style: off|rain|starfield|random, after (minutes), fps, max_kbytes}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -900,6 +900,15 @@ async def display_assign(request: web.Request) -> web.Response:
         else:
             raise ApiError(422, "invalid", "lock_vt is true or false", field="lock_vt")
         clear_lock = True  # the setting just saved is what counts, not an older MQTT switch (cleared once saved)
+    clear_motion = False
+    if "motion" in body:
+        if body["motion"] in (None, True, "", "true"):
+            doc.pop("motion", None)          # on is the default
+        elif body["motion"] in (False, "false"):
+            doc["motion"] = False
+        else:
+            raise ApiError(422, "invalid", "motion is true or false", field="motion")
+        clear_motion = True
     if "bell" in body:
         if body["bell"] in (None, "", "off"):
             doc.pop("bell", None)
@@ -961,13 +970,15 @@ async def display_assign(request: web.Request) -> web.Response:
         raise _fail(e, _assign_field(e, did)) from None
     if clear_lock:
         ctx.store.clear_display_state(did, "lock_vt")
+    if clear_motion:
+        ctx.store.clear_display_state(did, "motion")
     if clear_quiet:
         ctx.store.clear_display_state(did, "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode")
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
                               **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                                           "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "screensaver")
+                                           "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "screensaver")
                                  if k in doc}})
 
 

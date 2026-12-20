@@ -174,6 +174,12 @@ def effective_vt_lock(config: Any, state: Mapping[str, Any], display_id: str) ->
     return bool(state["lock_vt"]) if "lock_vt" in state else bool(d.lock_vt if d else False)
 
 
+def effective_motion(config: Any, state: Mapping[str, Any], display_id: str) -> bool:
+    """#562: pixel boxes may animate: an override (MQTT) > the display's own setting (default on)."""
+    d = config.displays.get(display_id)
+    return bool(state["motion"]) if "motion" in state else bool(d.motion if d else True)
+
+
 def effective_bell(config: Any, state: Mapping[str, Any], display_id: str) -> str:
     """#135: ``off`` (the default), ``once`` or ``repeat``: an override (MQTT) > the display's own setting."""
     d = config.displays.get(display_id)

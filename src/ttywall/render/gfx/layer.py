@@ -35,6 +35,38 @@ class LayerScene:
         self._canvas = Image.new("RGB", self.size, (0, 0, 0))
         self._out: Image.Image | None = None
         self.draws = 0                                                # pictures drawn by widgets (tests, metrics)
+        # animation (#562, PixelBox.pixel_motion): per box, the time of the next frame and whether the last picture was a moving one
+        self._next_at: list[float] = [0.0] * len(self.boxes)
+        self._moving: list[bool] = [False] * len(self.boxes)
+        self.motion = True                    # the display's option (set_motion)
+        self.motion_scale = 1.0               # the pump's: 1 full, 0.5 half the frame rate, 0 still (overloaded link)
+        self.max_fps = 10.0                   # the pump's picture rate: a box never moves faster
+        self.motion_draws = 0                 # frames drawn for motion (tests, metrics)
+
+    def set_motion(self, on: bool) -> None:
+        self.motion = bool(on)
+
+    def set_motion_scale(self, scale: float) -> None:
+        self.motion_scale = max(0.0, min(1.0, float(scale)))
+
+    @property
+    def animating(self) -> bool:
+        """True while some box moves now (the pump's load is then caused by motion)."""
+        return any(self._moving)
+
+    def _want(self, it: tuple | None, t: float) -> float:
+        """Frames per second box ``it`` wants now: 0 unless the display allows motion and the widget asks."""
+        if it is None or not self.motion or self.motion_scale <= 0:
+            return 0.0
+        fn = getattr(it[0], "pixel_motion", None)
+        if fn is None:
+            return 0.0
+        try:
+            v = float(fn(it[1], it[2], t))
+        except Exception:  # noqa: BLE001 third-party code: no motion, not a dead pump
+            log.exception("pixel_motion of %s failed", type(it[0]).__name__)
+            return 0.0
+        return max(0.0, min(v, self.max_fps)) * self.motion_scale if v == v else 0.0
 
     def set(self, items: Sequence[tuple | None]) -> None:
         """``items[i]`` = ``(widget, view, env, token)`` for ``boxes[i]`` (None: nothing to draw there). Called from the
@@ -53,8 +85,16 @@ class LayerScene:
         for i, (x, y, w, h) in enumerate(self.boxes):
             it = self._items[i]
             token = it[3] if it is not None else None
-            if token == self._drawn[i] and not (self._out is None):
+            want = self._want(it, t)
+            moving = want > 0
+            due = t >= self._next_at[i] or self._next_at[i] - t > 10.0     # (a clock that jumped back: due)
+            if moving and token == self._drawn[i] and self._out is not None:
+                if not due:
+                    continue                                # not due yet
+                self.motion_draws += 1                      # a frame of motion: same token, a later time
+            elif token == self._drawn[i] and self._moving[i] == moving and self._out is not None:
                 continue
+            # (a token change, a first picture, or a box that just started or stopped moving falls through)
             if it is None:
                 img = Image.new("RGB", (w, h), (0, 0, 0))
             else:
@@ -70,6 +110,9 @@ class LayerScene:
                     img = _error_tile(w, h, "pixel box error")
             self._canvas.paste(img, (x, y))
             self._drawn[i] = token
+            self._moving[i] = moving
+            if moving:
+                self._next_at[i] = t + 1.0 / want
             self.draws += 1
             changed = True
         if changed or self._out is None:

@@ -372,3 +372,59 @@ async def test_rotated_console_scene_is_upright_and_the_picture_is_the_framebuff
     assert await p.tick() is True                       # the differ works on the rotated picture
     _, flags, _, rects = rects_of(sess.frames[-1][1])
     assert flags == 1 and rects and all(x + w <= 64 and y + h <= 48 for x, y, w, h in rects)
+
+
+class MovingScene(Scene):
+    """A scene that animates (like ``LayerScene``): the pump steers it with ``set_motion_scale``."""
+
+    motion = True
+
+    def __init__(self, w, h, fmt):
+        super().__init__(w, h, fmt)
+        self.scale, self.max_fps = 1.0, 0.0
+
+    def set_motion_scale(self, s):
+        self.scale = s
+
+
+def test_overload_stops_motion_before_the_rate_drops_and_calm_brings_it_back(caplog):
+    t = [0.0]
+    sess = Session(fps=20)
+    p = GfxPump(sess, lambda w, h, f: MovingScene(w, h, f), fps=20, clock=lambda: t[0])
+    sc = p.scene
+    p._load, p._adapt_at = 0.9, -10.0
+    with caplog.at_level("WARNING", logger="ttywall.gfx"):
+        p._adapt()
+    assert (sc.scale, p.fps, p.stats()["motion"]) == (0.5, 20.0, 0.5)    # motion slows first, the rate is kept
+    p._load, p._adapt_at = 0.9, -10.0
+    p._adapt()
+    assert (sc.scale, p.fps) == (0.0, 20.0)
+    p._load, p._adapt_at = 0.9, -10.0
+    p._adapt()
+    assert sc.scale == 0.0 and p.fps == 10.0                              # only now the rate halves
+    assert "pixel motion stopped" in caplog.text
+    p.fps, p._load, p._rtt, p._adapt_at, p._motion_calm_since = 20.0, 0.01, 1.0, 0.0, 0.0
+    t[0] = 100.0
+    p._adapt()
+    assert sc.scale == 0.5
+    p._adapt_at = 0.0
+    t[0] = 200.0
+    p._adapt()
+    assert sc.scale == 1.0
+
+
+def test_a_spent_bandwidth_cap_counts_as_overload_for_motion():
+    t = [0.0]
+    p = GfxPump(Session(fps=20), lambda w, h, f: MovingScene(w, h, f), fps=20, clock=lambda: t[0])
+    p.capped, p._adapt_at = 3, -10.0
+    p._adapt()
+    assert p.scene.scale == 0.5
+
+
+def test_motion_off_in_the_scene_leaves_the_rate_logic_alone():
+    t = [0.0]
+    p = GfxPump(Session(fps=20), lambda w, h, f: MovingScene(w, h, f), fps=20, clock=lambda: t[0])
+    p.scene.motion = False
+    p._load, p._adapt_at = 0.9, -10.0
+    p._adapt()
+    assert p.scene.scale == 1.0 and p.fps == 10.0

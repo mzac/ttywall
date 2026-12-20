@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 11)
+API_VERSION: tuple[int, int] = (1, 12)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -295,6 +295,15 @@ class PixelBox(Protocol):
     def pixel_state(self, view: SourceView, env: PixelEnv, now: float) -> Any:
         """None = draw text now. Else a hashable token: the picture changes exactly when the token changes (the
         server redraws and sends only then). Runs on the event loop: no I/O, no waiting."""
+
+    def pixel_motion(self, view: SourceView, env: PixelEnv, now: float) -> float:
+        """Optional (plugin API 1.12). The frames per second this box wants right now: 0 (or no such method) = still.
+        While it is positive, a graphics display calls ``render_pixels`` for this box alone on its own tick, at most
+        ``min(value, the display's fps)`` times a second, and sends only the tiles that changed. Not called on text
+        displays, in the mirror or in ``/view``. A box that was moving and returns 0 is drawn once more: ``render_pixels``
+        must then give its still (resting) frame. The picture must be a pure function of the token and ``now``.
+        Runs in the worker thread, like ``render_pixels``: no I/O. The server may stop or slow the motion of a display
+        (``motion: off``, an overloaded link), so the still frame has to be complete."""
 
     def render_pixels(self, view: SourceView, env: PixelEnv, w: int, h: int, now: float) -> Any:
         """The picture, a ``PIL.Image`` in RGB mode of exactly ``w`` x ``h`` pixels. Runs in a worker thread: no
