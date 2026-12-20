@@ -152,7 +152,8 @@ def test_config_refuses_a_bad_paddle_page():
 def test_game_key_table():
     assert K.game_action("w", "running", "paddle") == "game_p1_up" and K.game_action("s", "paused", "paddle") == "game_p1_down"
     assert K.game_action("up", "running", "paddle") == "game_p2_up" and K.game_action("down", "running", "paddle") == "game_p2_down"
-    assert K.game_action("left", "running", "paddle") is None
+    assert K.game_action("left", "running", "paddle") == "game_none" == K.game_action("d", "paused", "paddle")
+    assert K.game_action("left", "ready", "paddle") is None  # before a game: Left/Right turn pages as usual
     assert K.game_action("up", "ready", "paddle") is None and K.game_action("space", "ready", "paddle") == "game_start"
     assert K.game_action("up", "running") == "game_up"      # snake unchanged
 
@@ -246,7 +247,16 @@ def test_footer_shows_the_paddle_keys(clock):
     assert "paddle" in r.screen_text().splitlines()[-1]
 
 
-@pytest.mark.parametrize("cols,rows,profile", [(40, 9, LINUX), (40, 10, LINUX), (160, 45, LINUX), (240, 67, XTERM), (100, 40, XTERM)])
+def test_left_right_do_not_leave_a_running_game(clock):
+    r = grig(clock)
+    goto(r)
+    r.key("space")
+    for k in ("left", "right", "a", "d"):
+        r.key(k)
+    assert r.v.page == "paddle" and r.v.keys.game.engine.state == RUNNING
+
+
+@pytest.mark.parametrize("cols,rows,profile", [(40, 8, LINUX), (40, 9, LINUX), (40, 10, LINUX), (160, 45, LINUX), (240, 67, XTERM), (100, 40, XTERM)])
 def test_draws_at_every_size(clock, cols, rows, profile):
     r = grig(clock, cols=cols, rows=rows, profile=profile)
     goto(r)
@@ -259,9 +269,12 @@ def test_draws_at_every_size(clock, cols, rows, profile):
 
 
 def test_too_small_says_so_and_keyboard_off_says_so(clock):
-    r = grig(clock, cols=40, rows=8)
+    r = grig(clock, cols=24, rows=8)
     goto(r)
-    assert "bigger screen" in r.screen_text()
+    assert "needs a big" in r.screen_text() and r.v.keys.game is None
+    r1 = grig(clock, cols=40, rows=8)  # the 40x8 minimum still plays
+    goto(r1)
+    assert "PADDLE" in r1.screen_text()
     r2 = grig(clock, {"mode": "off"})
     goto(r2)
     assert r2.v.keys is None and "display's keyboard" in r2.screen_text()

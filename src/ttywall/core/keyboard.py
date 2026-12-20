@@ -88,7 +88,9 @@ _GAME_STEER = {"up": "game_up", "w": "game_up", "down": "game_down", "s": "game_
                "left": "game_left", "a": "game_left", "right": "game_right", "d": "game_right"}
 
 
-_PADDLE_STEER = {"w": "game_p1_up", "s": "game_p1_down", "up": "game_p2_up", "down": "game_p2_down"}
+_PADDLE_STEER = {"w": "game_p1_up", "s": "game_p1_down", "up": "game_p2_up", "down": "game_p2_down",
+                 # no use in paddle ball, but kept in the game: a stray Left/Right must not change the page mid-rally
+                 "left": "game_none", "right": "game_none", "a": "game_none", "d": "game_none"}
 
 
 def game_action(key: str, state: str, game: str = "snake") -> str | None:
@@ -215,7 +217,7 @@ ACTION_LABELS = {
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
     "msg_dismiss": "dismiss message", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
-    **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_start", "game_pause", "game_stop", "game_leave")},
+    **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_none", "game_start", "game_pause", "game_stop", "game_leave")},
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
     f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))

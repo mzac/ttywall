@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass
 
 READY, RUNNING, PAUSED, OVER = "ready", "running", "paused", "over"
-MIN_SIZE = (12, 6)
+MIN_SIZE = (12, 4)  # a 40x8 screen still plays (a field of 4 rows)
 SERVE_WAIT = 8  # steps the ball rests in the middle after a point
 MOVE = 2  # cells a paddle moves per key press
 MAX_HZ = 22.0

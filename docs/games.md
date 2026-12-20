@@ -62,8 +62,9 @@ the computer (`players: 1`, the computer has the right paddle) either pair moves
 two cells; there is no key-release on a terminal, so hold the key for the key repeat. The paddle is `##`, the ball `OO`,
 the net `:` (ASCII only). A ball that gets past a paddle gives the other side a point, rests a moment in the middle and is
 served toward the side that missed. Where the ball hits the paddle decides its angle. The score and the best rally (returns
-in a row, the best score kept per display) are in the frame title. The field needs at least 26x8 cells of screen
-(about 54x12 columns and rows); below that the page says it needs a bigger screen.
+in a row, the best score kept per display) are in the frame title. The field needs a screen of at least 26 columns and 8
+rows; below that the page says it needs a bigger screen. Left / Right (and `a` / `d`) do nothing while a game runs, so a
+stray arrow does not change the page.
 
 ## Rules of the house
 
