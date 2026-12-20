@@ -84,6 +84,12 @@ async def test_typed_responses_match_the_handlers(env):  # noqa: F811
     await hit("DELETE", "/messages/{id}", f"/messages/{m['id']}")
     await hit("POST", "/messages", json={"text": "another"})
     await hit("DELETE", "/messages")
+    # #474: the built-in self row and a stored row both match SourceRow
+    r = await e.client.post("/api/v1/plugins", headers=e.hdr(), json={
+        "id": "s1", "type": "selftest", "config": {"interval": "5s"}})
+    assert r.status in (200, 201), await r.text()
+    d = await hit("GET", "/plugins")
+    assert [p["origin"] for p in d["plugins"]][:1] == ["builtin"] and any(p["id"] == "s1" for p in d["plugins"])
     await hit("GET", "/users")
     await hit("PATCH", "/users/{id}", f"/users/{uid}", json={"role": "admin"})
     await hit("PUT", "/users/{id}/password", f"/users/{uid}/password", json={"password": "another-password-2"})

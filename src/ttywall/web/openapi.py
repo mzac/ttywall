@@ -30,7 +30,7 @@ SUMMARIES: dict[str, str] = {
     "DELETE /mute": "Unmute",
     "GET /events": "Server-sent events stream of state documents",
     "GET /plugin-types": "Source plugin types with their option forms",
-    "GET /plugins": "Configured source instances",
+    "GET /plugins": "Configured source instances, plus the built-in self source while it runs (origin builtin)",
     "GET /plugins/{id}": "One source instance",
     "POST /plugins": "Create a source instance",
     "PUT /plugins/{id}": "Replace a source instance",

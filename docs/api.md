@@ -234,7 +234,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
-| GET | `/plugins` | admin | Configured source instances |
+| GET | `/plugins` | admin | Configured source instances, plus the built-in self source while it runs (origin builtin) |
 | POST | `/plugins` | admin | Create a source instance |
 | GET | `/plugins/{id}` | admin | One source instance |
 | PUT | `/plugins/{id}` | admin | Replace a source instance |

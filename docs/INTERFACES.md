@@ -1404,7 +1404,7 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 ### 21.1 Built-in `self` source in `GET /api/v1/plugins` (#474)
 
 While the built-in `self` source runs (`builtin_self_wanted`), `GET /api/v1/plugins` lists it first, as a row of the
-usual shape with `origin: "builtin"`, `locked: true`, `builtin: true`, no secrets, and `id_taken` (a disabled stored
+usual shape with `origin: "builtin"`, `locked: true`, `builtin: true` (stored rows: `false`), no secrets, and `id_taken` (a disabled stored
 `self` holds the id). It is not stored: exports, backups and `GET /plugins/self` (which answers the stored source, or
 404) do not include it. Built by `web/api_config.py` `builtin_api_doc`; schema `SourceRow` in `web/openapi_schemas.py`.
 

@@ -123,6 +123,7 @@ def source_docs(ctx) -> list[dict[str, Any]]:
             "last_error": v.status.last_error if v else None,
             "age": v.age if v else None,
             "items": len(v.items) if v else None,
+            "builtin": False,
         })
     return out
 
