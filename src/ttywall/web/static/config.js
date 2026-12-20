@@ -292,6 +292,182 @@
   function saved(what) { note('save-result', what + ' saved.'); clearErr(); }
   function pretty(o) { return JSON.stringify(o); }
 
+  // ================= form generator shared by the source forms and the page editor (#72) =================
+  function schemaTypes(s) {
+    var t = s.type, out = [];
+    if (Array.isArray(t)) out = t.slice(); else if (t) out = [t];
+    ['oneOf', 'anyOf'].forEach(function (k) { (s[k] || []).forEach(function (x) { out = out.concat(schemaTypes(x)); }); });
+    return out;
+  }
+  function enumOf(s) {
+    if (s.enum) return s.enum;
+    var all = [];
+    ['oneOf', 'anyOf'].forEach(function (k) { (s[k] || []).forEach(function (x) { if (x.enum) all = all.concat(x.enum); }); });
+    return all.length ? all : null;
+  }
+
+  // an array of objects (items an object with simple properties, or a string or such an object): one row per entry
+  function rowSchema(s) {
+    var it = s.items || {};
+    var o = it.type === 'object' ? it : (it.anyOf || []).filter(function (x) { return x.type === 'object'; })[0];
+    if (!o || !o.properties || !Object.keys(o.properties).length) return null;
+    // every column must be a simple value (enum, string, number, integer, boolean); anything else stays JSON
+    var simple = Object.keys(o.properties).every(function (c) {
+      var p = o.properties[c], ty = schemaTypes(p);
+      return !!p.enum || (ty.length > 0 && ty.every(function (t) { return ['string', 'integer', 'number', 'boolean'].indexOf(t) >= 0; }));
+    });
+    return simple ? o : null;
+  }
+  function rowsField(name, s, value, required) {
+    var os = rowSchema(s), cols = Object.keys(os.properties), need = os.required || [];
+    var strFields = (s['x-ttywall'] || {}).string_fields || [];  // how an entry written as one string maps to the columns
+    var label = s.title || name;
+    function fromValue(v) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+      var r = {}, text = String(v == null ? '' : v);
+      if (strFields.length === 2) {
+        var i = text.lastIndexOf('|');
+        if (i >= 0) { r[strFields[0]] = text.slice(0, i).trim(); r[strFields[1]] = text.slice(i + 1).trim(); } else r[strFields[1]] = text.trim();
+      } else if (text.trim()) r[strFields[0] || cols[0]] = text.trim();
+      return r;
+    }
+    var rows = (Array.isArray(value) ? value : []).map(fromValue);
+    if (!rows.length) rows.push({});
+    var head = el('tr', {}, cols.map(function (c) { var p = os.properties[c]; return el('th', { text: (p.title || c) + (need.indexOf(c) >= 0 ? ' *' : '') }); }).concat([el('th', { text: '' })]));
+    var body = el('tbody', {});
+    var table = el('table', { 'class': 'rows-table' }, [el('thead', {}, [head]), body]);
+    var wrap = el('div', { id: 'f-' + name, 'data-name': name, 'data-kind': 'rows', 'class': 'rows-field', role: 'group', 'aria-label': label });
+    function cell(r, c, i) {
+      var p = os.properties[c], ty = schemaTypes(p), en = p.enum, inp, lab = (p.title || c) + ', row ' + (i + 1);
+      var cur = r[c] == null ? '' : r[c];
+      if (en) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); }))); inp.value = String(cur); }
+      else if (ty.length && ty.every(function (t) { return t === 'boolean'; })) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]); inp.value = String(cur); }
+      else if (ty.length && ty.every(function (t) { return t === 'integer' || t === 'number'; })) { inp = el('input', { type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', 'aria-label': lab, min: p.minimum, max: p.maximum }); inp.value = cur; }
+      else { inp = el('input', { type: 'text', 'aria-label': lab, placeholder: p.description || '' }); inp.value = cur; }
+      inp.dataset.col = c;
+      var numText = !en && inp.type === 'text' && (ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0);  // number or text (90 or 25m)
+      function upd() {
+        var v = inp.value;
+        if (v === '') r[c] = undefined;
+        else if (inp.type === 'number') r[c] = Number(v);
+        else if (numText) r[c] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
+        else if (en) { var m = en.filter(function (x) { return String(x) === v; })[0]; r[c] = m === undefined ? v : m; }
+        else if (inp.tagName === 'SELECT' && ty.indexOf('boolean') >= 0) r[c] = v === 'true';
+        else r[c] = v;
+      }
+      inp.addEventListener('input', upd); inp.addEventListener('change', upd);
+      return el('td', { 'data-label': p.title || c }, [inp]);
+    }
+    function render() {
+      body.textContent = '';
+      rows.forEach(function (r, i) {
+        var tools = el('td', { 'class': 'rows-tools' }, [
+          btn('Up', function () { if (i > 0) { rows.splice(i - 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-up'),
+          btn('Down', function () { if (i < rows.length - 1) { rows.splice(i + 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-down'),
+          btn('Remove', function () { rows.splice(i, 1); if (!rows.length) rows.push({}); render(); }, 'row-remove')]);
+        tools.querySelector('.row-up').disabled = i === 0; tools.querySelector('.row-down').disabled = i === rows.length - 1;
+        [].forEach.call(tools.querySelectorAll('button'), function (b) { b.setAttribute('aria-label', b.textContent + ' row ' + (i + 1)); });
+        body.appendChild(el('tr', { 'class': 'row-entry' }, cols.map(function (c) { return cell(r, c, i); }).concat([tools])));
+      });
+    }
+    render();
+    wrap.appendChild(el('div', { 'class': 'rows-scroll' }, [table]));
+    wrap.appendChild(btn('Add row', function () { rows.push({}); render(); var l = body.lastChild.querySelector('input,select'); if (l) l.focus(); }, 'row-add'));
+    // the entries as the option's value: rows with nothing in them are dropped, empty cells left out
+    wrap._rows = function () {
+      return rows.map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; })
+        .filter(function (o) { return Object.keys(o).length; });
+    };
+    return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }),
+      s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, wrap]);
+  }
+  function field(name, s, value, required) {
+    var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
+    var label = s.title || name;
+    // a word or a free value ({anyOf: [{enum: ['auto']}, {type: 'number'}]}): a text field, the words in the hint, so a
+    // number is not lost to a select that only offers the words
+    var freeAlt = !s.enum && en && ty.some(function (t) { return t === 'number' || t === 'integer' || t === 'string'; });
+    if (freeAlt) {
+      input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
+      input.value = value == null ? '' : String(value);
+      input.setAttribute('placeholder', en.map(String).join(', ') + ' or a ' + (ty.indexOf('string') >= 0 ? 'value' : 'number'));
+      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+    }
+    var tzt = s.format === 'timezone' && document.getElementById('tz-template');
+    if (tzt) {
+      // an IANA time zone: the same grouped, filterable list as Settings > General
+      input = tzt.content.firstElementChild.cloneNode(true);
+      input.id = id; input.dataset.name = name; input.dataset.kind = 'str';
+      input.insertBefore(el('option', { value: '', text: required ? '' : '(default' + (s.default ? ': ' + s.default : '') + ')' }), input.firstChild);
+      var cur = value == null ? '' : String(value);
+      if (cur && ![].some.call(input.options, function (o) { return o.value === cur; })) input.appendChild(el('option', { value: cur, text: cur + ' (unknown zone)' }));
+      input.value = cur;
+      var filt = el('input', { type: 'search', placeholder: 'find a zone, e.g. Toronto', autocomplete: 'off', 'aria-label': label + ': find', 'aria-controls': id });
+      filt.addEventListener('input', function () {
+        var q = filt.value.trim().toLowerCase(), first = null;
+        [].forEach.call(input.querySelectorAll('option'), function (o) {
+          var hit = !q || !o.value || o.value.toLowerCase().indexOf(q) >= 0; o.hidden = !hit;
+          if (hit && o.value && !first) first = o;
+        });
+        [].forEach.call(input.querySelectorAll('optgroup'), function (g) { g.hidden = ![].some.call(g.children, function (o) { return !o.hidden; }); });
+        if (q && first) input.value = first.value;
+      });
+      filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
+      return el('label', {}, [label + (required ? ' *' : ''), filt, input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+    } else if (en) {
+      var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
+      input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
+      input.value = value == null ? '' : String(value);
+      if (value != null && input.value !== String(value)) {  // a stored value the list does not offer: show it, never drop it unseen
+        input.appendChild(el('option', { value: String(value), text: String(value) + ' (not allowed)' })); input.value = String(value);
+      }
+    } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
+      input = el('select', { id: id, 'data-name': name, 'data-kind': 'bool' }, [el('option', { value: '', text: '(default)' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]);
+      input.value = value == null ? '' : String(value);
+    } else if (ty.indexOf('array') >= 0 && rowSchema(s)) {
+      return rowsField(name, s, value, required);
+    } else if (ty.indexOf('array') >= 0 && ((s.items || {}).type === 'string' || !(s.items || {}).type)) {
+      input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'lines', rows: 3, placeholder: 'one per line' });
+      input.value = Array.isArray(value) ? value.join('\n') : '';
+    } else if (ty.indexOf('object') >= 0 || ty.indexOf('array') >= 0) {
+      input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'json', rows: 4, placeholder: '{ } (JSON)' });
+      input.value = value == null ? '' : JSON.stringify(value, null, 2);
+    } else if ((ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0) && ty.indexOf('string') < 0) {
+      input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('integer') >= 0 ? 'int' : 'num', type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', min: s.minimum, max: s.maximum });
+      input.value = value == null ? '' : value;
+    } else {
+      input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
+      input.value = value == null ? '' : value;
+    }
+    if (s.default !== undefined) input.setAttribute('placeholder', 'default: ' + JSON.stringify(s.default));
+    var xt = s['x-ttywall'] || {}, pick = null;
+    if (xt.choices && (input.tagName === 'INPUT' || input.dataset.kind === 'lines')) {
+      // a list the source can read (entities, labels...): the typed value stays editable, the button picks from the list
+      pick = el('button', { type: 'button', 'class': 'pick-choices', 'data-choices': xt.choices, 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose from the list...' });
+    }
+    if (xt.fact_refs && input.dataset.kind === 'lines') {
+      // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
+      pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
+    }
+    return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, pick]);
+  }
+  function collect(root) {
+    var out = {};
+    root.querySelectorAll('[data-name]').forEach(function (n) {
+      var k = n.dataset.name, kind = n.dataset.kind, v = n.value;
+      if (kind === 'rows') { var rr = n._rows(); if (rr.length) out[k] = rr; return; }
+      if (v === '' || (kind === 'lines' && !v.trim())) return;
+      if (kind === 'bool') out[k] = v === 'true';
+      else if (kind === 'int') out[k] = parseInt(v, 10);
+      else if (kind === 'num') out[k] = Number(v);
+      else if (kind === 'mixed') out[k] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
+      else if (kind === 'lines') out[k] = v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+      else if (kind === 'json') { try { out[k] = JSON.parse(v); } catch (e) { throw new Error(k + ' is not valid JSON'); } }
+      else out[k] = v;
+    });
+    return out;
+  }
+
   // ================= sources =================
   if (page === 'sources') {
     var types = json('plugin-types') || [];
@@ -299,152 +475,6 @@
     var form = $('source-form'), box = $('source-form-box');
     var current = null;  // {mode: 'add'|'edit', type, id, src}
 
-    function schemaTypes(s) {
-      var t = s.type, out = [];
-      if (Array.isArray(t)) out = t.slice(); else if (t) out = [t];
-      ['oneOf', 'anyOf'].forEach(function (k) { (s[k] || []).forEach(function (x) { out = out.concat(schemaTypes(x)); }); });
-      return out;
-    }
-    function enumOf(s) {
-      if (s.enum) return s.enum;
-      var all = [];
-      ['oneOf', 'anyOf'].forEach(function (k) { (s[k] || []).forEach(function (x) { if (x.enum) all = all.concat(x.enum); }); });
-      return all.length ? all : null;
-    }
-
-    // an array of objects (items an object with simple properties, or a string or such an object): one row per entry
-    function rowSchema(s) {
-      var it = s.items || {};
-      var o = it.type === 'object' ? it : (it.anyOf || []).filter(function (x) { return x.type === 'object'; })[0];
-      if (!o || !o.properties || !Object.keys(o.properties).length) return null;
-      // every column must be a simple value (enum, string, number, integer, boolean); anything else stays JSON
-      var simple = Object.keys(o.properties).every(function (c) {
-        var p = o.properties[c], ty = schemaTypes(p);
-        return !!p.enum || (ty.length > 0 && ty.every(function (t) { return ['string', 'integer', 'number', 'boolean'].indexOf(t) >= 0; }));
-      });
-      return simple ? o : null;
-    }
-    function rowsField(name, s, value, required) {
-      var os = rowSchema(s), cols = Object.keys(os.properties), need = os.required || [];
-      var strFields = (s['x-ttywall'] || {}).string_fields || [];  // how an entry written as one string maps to the columns
-      var label = s.title || name;
-      function fromValue(v) {
-        if (v && typeof v === 'object' && !Array.isArray(v)) return v;
-        var r = {}, text = String(v == null ? '' : v);
-        if (strFields.length === 2) {
-          var i = text.lastIndexOf('|');
-          if (i >= 0) { r[strFields[0]] = text.slice(0, i).trim(); r[strFields[1]] = text.slice(i + 1).trim(); } else r[strFields[1]] = text.trim();
-        } else if (text.trim()) r[strFields[0] || cols[0]] = text.trim();
-        return r;
-      }
-      var rows = (Array.isArray(value) ? value : []).map(fromValue);
-      if (!rows.length) rows.push({});
-      var head = el('tr', {}, cols.map(function (c) { var p = os.properties[c]; return el('th', { text: (p.title || c) + (need.indexOf(c) >= 0 ? ' *' : '') }); }).concat([el('th', { text: '' })]));
-      var body = el('tbody', {});
-      var table = el('table', { 'class': 'rows-table' }, [el('thead', {}, [head]), body]);
-      var wrap = el('div', { id: 'f-' + name, 'data-name': name, 'data-kind': 'rows', 'class': 'rows-field', role: 'group', 'aria-label': label });
-      function cell(r, c, i) {
-        var p = os.properties[c], ty = schemaTypes(p), en = p.enum, inp, lab = (p.title || c) + ', row ' + (i + 1);
-        var cur = r[c] == null ? '' : r[c];
-        if (en) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); }))); inp.value = String(cur); }
-        else if (ty.length && ty.every(function (t) { return t === 'boolean'; })) { inp = el('select', { 'aria-label': lab }, [el('option', { value: '', text: '' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]); inp.value = String(cur); }
-        else if (ty.length && ty.every(function (t) { return t === 'integer' || t === 'number'; })) { inp = el('input', { type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', 'aria-label': lab, min: p.minimum, max: p.maximum }); inp.value = cur; }
-        else { inp = el('input', { type: 'text', 'aria-label': lab, placeholder: p.description || '' }); inp.value = cur; }
-        inp.dataset.col = c;
-        var numText = !en && inp.type === 'text' && (ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0);  // number or text (90 or 25m)
-        function upd() {
-          var v = inp.value;
-          if (v === '') r[c] = undefined;
-          else if (inp.type === 'number') r[c] = Number(v);
-          else if (numText) r[c] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
-          else if (en) { var m = en.filter(function (x) { return String(x) === v; })[0]; r[c] = m === undefined ? v : m; }
-          else if (inp.tagName === 'SELECT' && ty.indexOf('boolean') >= 0) r[c] = v === 'true';
-          else r[c] = v;
-        }
-        inp.addEventListener('input', upd); inp.addEventListener('change', upd);
-        return el('td', { 'data-label': p.title || c }, [inp]);
-      }
-      function render() {
-        body.textContent = '';
-        rows.forEach(function (r, i) {
-          var tools = el('td', { 'class': 'rows-tools' }, [
-            btn('Up', function () { if (i > 0) { rows.splice(i - 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-up'),
-            btn('Down', function () { if (i < rows.length - 1) { rows.splice(i + 1, 0, rows.splice(i, 1)[0]); render(); } }, 'row-down'),
-            btn('Remove', function () { rows.splice(i, 1); if (!rows.length) rows.push({}); render(); }, 'row-remove')]);
-          tools.querySelector('.row-up').disabled = i === 0; tools.querySelector('.row-down').disabled = i === rows.length - 1;
-          [].forEach.call(tools.querySelectorAll('button'), function (b) { b.setAttribute('aria-label', b.textContent + ' row ' + (i + 1)); });
-          body.appendChild(el('tr', { 'class': 'row-entry' }, cols.map(function (c) { return cell(r, c, i); }).concat([tools])));
-        });
-      }
-      render();
-      wrap.appendChild(el('div', { 'class': 'rows-scroll' }, [table]));
-      wrap.appendChild(btn('Add row', function () { rows.push({}); render(); var l = body.lastChild.querySelector('input,select'); if (l) l.focus(); }, 'row-add'));
-      // the entries as the option's value: rows with nothing in them are dropped, empty cells left out
-      wrap._rows = function () {
-        return rows.map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; })
-          .filter(function (o) { return Object.keys(o).length; });
-      };
-      return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }),
-        s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, wrap]);
-    }
-    function field(name, s, value, required) {
-      var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
-      var label = s.title || name;
-      var tzt = s.format === 'timezone' && document.getElementById('tz-template');
-      if (tzt) {
-        // an IANA time zone: the same grouped, filterable list as Settings > General
-        input = tzt.content.firstElementChild.cloneNode(true);
-        input.id = id; input.dataset.name = name; input.dataset.kind = 'str';
-        input.insertBefore(el('option', { value: '', text: required ? '' : '(default' + (s.default ? ': ' + s.default : '') + ')' }), input.firstChild);
-        var cur = value == null ? '' : String(value);
-        if (cur && ![].some.call(input.options, function (o) { return o.value === cur; })) input.appendChild(el('option', { value: cur, text: cur + ' (unknown zone)' }));
-        input.value = cur;
-        var filt = el('input', { type: 'search', placeholder: 'find a zone, e.g. Toronto', autocomplete: 'off', 'aria-label': label + ': find', 'aria-controls': id });
-        filt.addEventListener('input', function () {
-          var q = filt.value.trim().toLowerCase(), first = null;
-          [].forEach.call(input.querySelectorAll('option'), function (o) {
-            var hit = !q || !o.value || o.value.toLowerCase().indexOf(q) >= 0; o.hidden = !hit;
-            if (hit && o.value && !first) first = o;
-          });
-          [].forEach.call(input.querySelectorAll('optgroup'), function (g) { g.hidden = ![].some.call(g.children, function (o) { return !o.hidden; }); });
-          if (q && first) input.value = first.value;
-        });
-        filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
-        return el('label', {}, [label + (required ? ' *' : ''), filt, input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
-      } else if (en) {
-        var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
-        input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
-        input.value = value == null ? '' : String(value);
-      } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
-        input = el('select', { id: id, 'data-name': name, 'data-kind': 'bool' }, [el('option', { value: '', text: '(default)' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]);
-        input.value = value == null ? '' : String(value);
-      } else if (ty.indexOf('array') >= 0 && rowSchema(s)) {
-        return rowsField(name, s, value, required);
-      } else if (ty.indexOf('array') >= 0 && ((s.items || {}).type === 'string' || !(s.items || {}).type)) {
-        input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'lines', rows: 3, placeholder: 'one per line' });
-        input.value = Array.isArray(value) ? value.join('\n') : '';
-      } else if (ty.indexOf('object') >= 0 || ty.indexOf('array') >= 0) {
-        input = el('textarea', { id: id, 'data-name': name, 'data-kind': 'json', rows: 4, placeholder: '{ } (JSON)' });
-        input.value = value == null ? '' : JSON.stringify(value, null, 2);
-      } else if ((ty.indexOf('integer') >= 0 || ty.indexOf('number') >= 0) && ty.indexOf('string') < 0) {
-        input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('integer') >= 0 ? 'int' : 'num', type: 'number', step: ty.indexOf('integer') >= 0 ? '1' : 'any', min: s.minimum, max: s.maximum });
-        input.value = value == null ? '' : value;
-      } else {
-        input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
-        input.value = value == null ? '' : value;
-      }
-      if (s.default !== undefined) input.setAttribute('placeholder', 'default: ' + JSON.stringify(s.default));
-      var xt = s['x-ttywall'] || {}, pick = null;
-      if (xt.choices && (input.tagName === 'INPUT' || input.dataset.kind === 'lines')) {
-        // a list the source can read (entities, labels...): the typed value stays editable, the button picks from the list
-        pick = el('button', { type: 'button', 'class': 'pick-choices', 'data-choices': xt.choices, 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose from the list...' });
-      }
-      if (xt.fact_refs && input.dataset.kind === 'lines') {
-        // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
-        pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
-      }
-      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, pick]);
-    }
     // the fact picker: one fact of a configured source, plus the name the entry needs; the line is added to the field
     function openFactPicker(btn) {
       var input = $(btn.dataset.for), old = btn.textContent; btn.disabled = true; btn.textContent = 'reading the facts...'; clearErr();
@@ -557,22 +587,6 @@
         M.close(m, true);
       });
       render();
-    }
-    function collect(root) {
-      var out = {};
-      root.querySelectorAll('[data-name]').forEach(function (n) {
-        var k = n.dataset.name, kind = n.dataset.kind, v = n.value;
-        if (kind === 'rows') { var rr = n._rows(); if (rr.length) out[k] = rr; return; }
-        if (v === '' || (kind === 'lines' && !v.trim())) return;
-        if (kind === 'bool') out[k] = v === 'true';
-        else if (kind === 'int') out[k] = parseInt(v, 10);
-        else if (kind === 'num') out[k] = Number(v);
-        else if (kind === 'mixed') out[k] = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
-        else if (kind === 'lines') out[k] = v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
-        else if (kind === 'json') { try { out[k] = JSON.parse(v); } catch (e) { throw new Error(k + ' is not valid JSON'); } }
-        else out[k] = v;
-      });
-      return out;
     }
     function build(t, src) {
       form.textContent = '';
@@ -1941,6 +1955,64 @@
       });
       $('pe-strip').title = o === null ? 'the box options are not a JSON object: fix them in the Advanced table first' : '';
     }
+    // #72: the options of every other widget that declares an options_schema, as a form from the same generator as the
+    // source forms; the JSON box is the fallback (and shows a box whose options are not an object)
+    function hasOwnForm(w) { return ['note', 'template', 'qr', 'strip'].indexOf(w) >= 0 || /\.graph$/.test(w); }
+    function genericSchema(b) {
+      if (!b || !b.widget || hasOwnForm(b.widget)) return null;
+      var w = layout.widgets.filter(function (x) { return x.widget === b.widget; })[0], sc = w && w.options_schema;
+      return sc && sc.properties && Object.keys(sc.properties).length ? sc : null;
+    }
+    function plainSchema(sc) {  // the pickers of the source forms have no handler here: drop them, keep the rest
+      var c = JSON.parse(JSON.stringify(sc));
+      (function walk(n) {
+        if (!n || typeof n !== 'object') return;
+        if (n['x-ttywall']) { delete n['x-ttywall'].choices; delete n['x-ttywall'].fact_refs; }
+        Object.keys(n).forEach(function (k) { walk(n[k]); });
+      })(c);
+      return c;
+    }
+    var optsBuilt = { key: null, opt: null }, optsTyping = false;
+    function optsPush() { var r = $('page-boxes').querySelectorAll('tbody tr.box')[psel]; if (r) r.querySelector('input[aria-label="box options as JSON"]').value = pbox[psel].opt; }
+    function syncOpts() {
+      var b = psel >= 0 ? pbox[psel] : null, sc = genericSchema(b), fs = $('pe-opts');
+      fs.hidden = !sc; if (!sc) { optsBuilt.key = null; return; }
+      var o = optObject(b), asJson = $('pe-opts-json').checked || o === null, text = $('pe-opts-text'), form = $('pe-opts-form');
+      $('pe-opts-json').disabled = o === null;
+      $('pe-opts-json').title = o === null ? 'the box options are not a JSON object: fix them here first' : '';
+      form.hidden = asJson; text.hidden = !asJson;
+      if (asJson) { if (document.activeElement !== text) text.value = b.opt; text.disabled = pageLocked; return; }
+      var key = psel + '|' + b.widget;
+      if (optsBuilt.key === key && optsBuilt.opt === b.opt) return;
+      optsBuilt = { key: key, opt: b.opt };
+      var props = plainSchema(sc).properties;
+      form.textContent = '';
+      Object.keys(props).forEach(function (k) { form.appendChild(field(k, props[k], o[k], false)); });
+      var extra = Object.keys(o).filter(function (k) { return !props[k] && k !== 'collapse'; });
+      if (extra.length) form.appendChild(el('p', { 'class': 'dim', text: 'Kept as they are (not in this form): ' + extra.join(', ') }));
+      [].forEach.call(form.querySelectorAll('input,select,textarea,button'), function (n) { n.disabled = pageLocked; });
+    }
+    function optsWrite(final) {
+      if (psel < 0 || pageLocked) return; var b = pbox[psel], sc = genericSchema(b), o = optObject(b); if (!sc || o === null) return;
+      var vals; try { vals = collect($('pe-opts-form')); } catch (e) { say(e.message); return; }
+      if (!optsTyping) pushUndo();
+      optsTyping = !final;
+      Object.keys(sc.properties).forEach(function (k) { delete o[k]; });
+      Object.keys(vals).forEach(function (k) { o[k] = vals[k]; });
+      b.opt = Object.keys(o).length ? pretty(o) : ''; optsBuilt.opt = b.opt;
+      optsPush(); syncCollapse(); schedulePreview();
+    }
+    $('pe-opts-form').addEventListener('input', function () { optsWrite(false); });
+    $('pe-opts-form').addEventListener('change', function () { optsWrite(true); });
+    $('pe-opts-form').addEventListener('focusout', function () { optsTyping = false; });
+    $('pe-opts-form').addEventListener('click', function (ev) {  // rows added, moved or removed fire no input event
+      if (ev.target.tagName === 'BUTTON') setTimeout(function () { optsWrite(true); }, 0);
+    });
+    $('pe-opts-json').addEventListener('change', function () { optsBuilt.key = null; syncOpts(); });
+    $('pe-opts-text').addEventListener('input', function () {
+      if (psel < 0 || pageLocked) return;
+      pbox[psel].opt = $('pe-opts-text').value; optsPush(); syncCollapse(); schedulePreview();
+    });
     [['pe-strip-hideok', 'hide_ok'], ['pe-strip-compact', 'compact']].forEach(function (f) {
       $(f[0]).addEventListener('change', function () {
         if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
@@ -2221,7 +2293,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOverlay();
+      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -2252,7 +2324,7 @@
         var title = el('input', { type: 'text', 'aria-label': 'box title' }); title.value = b.title;
         title.addEventListener('input', function () { b.title = title.value; if (i === psel) $('pe-title').value = b.title; fillPick(); $('pe-pick').value = String(psel); syncOverlay(); schedulePreview(); });
         var opts = el('input', { type: 'text', 'aria-label': 'box options as JSON', placeholder: '{}' }); opts.value = b.opt;
-        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); } schedulePreview(); });
+        opts.addEventListener('input', function () { b.opt = opts.value; if (i === psel) { syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); } schedulePreview(); });
         [w, num(0, 'x'), num(1, 'y'), num(2, 'width'), num(3, 'height'), title, opts, btn('Remove', function () { removeBox(i); })]
           .forEach(function (c) { row.appendChild(el('td', {}, [c])); });
         tb.appendChild(row);
@@ -2423,7 +2495,7 @@
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'template' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = JSON.stringify({ text: TPL_DEFAULT });
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip();
+      renderBoxes(); schedulePreview(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;

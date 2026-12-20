@@ -431,3 +431,5 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/widgets` | read | Widget kinds and their options |
+
+`GET /widgets` returns 200: `widgets`
