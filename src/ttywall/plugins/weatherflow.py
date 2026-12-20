@@ -132,7 +132,8 @@ class WeatherFlowPlugin(Plugin):
         "rain_yesterday", "rain_month", "rain_year", "uv", "solar", "illuminance", "lightning_count", "lightning_dist",
         "lightning_time", "observed_ts", "temp_high", "temp_low", "temp_high_time", "temp_low_time", "temp_history",
         "pressure_history", "wind_history", "wind_dir_history", "rain_history", "hourly", "daily", "condition",
-        "condition_code"})
+        "condition_code", "wind_dir_hist", "wind_dir_hist16", "wind_dir_bands", "lightning_3h", "lightning_band_edges",
+        "lightning_bands", "strikes", "sunrise_ts", "sunset_ts", "day_length_change"})
     default_interval = 30.0
     config_schema = {
         "type": "object",

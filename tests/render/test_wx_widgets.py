@@ -263,6 +263,8 @@ def test_lightning_bands_zone_and_units():
     assert d["bands"] == (1, 1, 0, 0, 1)                                     # counted from the strike list
     d = box.values(mk(dist_unit="mi", lightning_dist=4, lightning_bands=None, lightning_band_edges=None, strikes=None).view("wx"))
     assert d["edges"] == (3.0, 6.0, 12.0, 25.0) and d["zone"] == 1 and d["bands"] is None
+    d = box.values(mk(lightning_band_edges=[40, 5, 20, 10], lightning_bands=[-3, 1, 2, 3, 4]).view("wx"))
+    assert d["edges"] == (5.0, 10.0, 20.0, 40.0) and d["bands"] == (0, 1, 2, 3, 4)   # unsorted edges: the default rings
     quiet = mk(lightning_count=0, lightning_3h=0, lightning_dist=None, lightning_age=None, lightning_bands=[0] * 5)
     assert "none in 3 h" in text("lightning", quiet, 40, 3)[1]
     assert box.render_pixels(quiet.view("wx"), ENV, 300, 320, 0).size == (300, 320)

@@ -65,9 +65,10 @@ def wind_rose(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     for i in range(1, 5):                                           # share rings
         r = r_in + (R - r_in) * i / 4
         a.circle(cx, cy, r, outline=pal.track, width=2)
-        if r > 0 and (w * 0.0 + 1):
-            a.text(cx + 4, cy - r + 17, f"{top * i / 4 * 100:g}%", 20, pal.dim)
-    for b in range(0, 360, 45 if m == 8 else 22):
+        a.text(cx + 4, cy - r + 17, f"{top * i / 4 * 100:g}%", 20, pal.dim)
+    spokes = 8 if m == 8 else 16
+    for j in range(spokes):
+        b = j * 360.0 / spokes
         a.line([pol(cx, cy, r_in, b), pol(cx, cy, R, b)], pal.track, 1.5, cap=False)
     if m and n:
         step = 360.0 / m
@@ -260,7 +261,7 @@ def sun_arc(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     day = rise is not None and sset is not None and sset > rise
     if day:
         for i in range(0, 80, 3):
-            a.line(pts[i:i + 2], pal.track if False else pal.dim, 2.5, cap=False)
+            a.line(pts[i:i + 2], pal.dim, 2.5, cap=False)
         frac = (now - rise) / (sset - rise) if now is not None else -1.0
         up = 0.0 <= frac <= 1.0
         if up:

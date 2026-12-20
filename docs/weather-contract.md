@@ -28,13 +28,17 @@ Rules:
 | `wind`, `wind_gust`, `wind_lull` | `wind_unit` | mean, peak and minimum over `wind_period` |
 | `wind_dir` | | degrees, the direction the wind comes from |
 | `wind_period` | | averaging period of `wind` in seconds (the source's own: 60 for a Tempest report) |
+| `wind_dir_hist`, `wind_dir_hist16` | | samples per direction sector over the last 10 minutes: 8 sectors of 45 or 16 of 22.5 degrees, N first (wind rose) |
+| `wind_dir_bands` | | 16 sectors, each 4 counts by speed band (Beaufort 0-2, 3-4, 5-6, 7 and more), for the banded wind rose |
 | `rain_rate`, `rain_today`, `rain_yesterday`, `rain_month`, `rain_year` | `rain_unit` | rain per hour now, and totals |
 | `uv`, `solar` (W/m2), `illuminance` (lux) | | |
 | `lightning_count` (last hour), `lightning_dist`, `lightning_time` (epoch) | `dist_unit` | |
+| `lightning_3h`, `lightning_band_edges`, `lightning_bands`, `strikes` | `dist_unit` | strikes in 3 hours, the zone edges (ascending), the count per zone (one more than the edges), recent strikes as `[minutes ago, distance]` |
 | `visibility` | `dist_unit` | |
 | `cloud_cover` | | percent |
 | `condition`, `condition_code` | | text and the fixed set above |
 | `observed_ts` | | epoch seconds of the observation |
+| `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes |
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
 | `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |

@@ -186,12 +186,13 @@ class WxBox:
         ago = max(0.0, (view.now - ts) / 60) if ts is not None and view is not None else age
         edges = (3.0, 6.0, 12.0, 25.0) if unit.lower() in ("mi", "mile", "miles") else (5.0, 10.0, 20.0, 40.0)
         raw = f.get("lightning_band_edges")
-        if isinstance(raw, list) and 2 <= len(raw) <= 6 and all(WW.num(x) is not None for x in raw):
-            edges = tuple(float(x) for x in raw)
+        if (isinstance(raw, list) and 2 <= len(raw) <= 6 and all((x := WW.num(e)) is not None and x > 0 for e in raw)
+                and list(raw) == sorted(raw) and len(set(raw)) == len(raw)):
+            edges = tuple(float(x) for x in raw)            # ascending, distinct and positive, else the default rings
         bands = None
         braw = f.get("lightning_bands")
         if isinstance(braw, list) and len(braw) == len(edges) + 1 and all(WW.num(x) is not None for x in braw):
-            bands = tuple(int(x) for x in braw)
+            bands = tuple(max(0, int(x)) for x in braw)
         elif isinstance(f.get("strikes"), list):
             acc = [0] * (len(edges) + 1)
             for st in f["strikes"]:
