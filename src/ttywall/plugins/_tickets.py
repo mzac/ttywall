@@ -2,7 +2,7 @@
 
 Imports only ``ttywall.plugin_api``, ``ttywall.plugins._common`` and the standard library, like any built-in. It owns
 the normalised ticket, queue-line parsing, the severity logic, the items and facts builder, the privacy modes and the
-widgets ``tickets``, ``queues`` and ``runs``. An adapter authenticates, turns a queue into one read request, maps the
+widgets ``tickets``, ``queues``, ``tiles`` and ``runs``. An adapter authenticates, turns a queue into one read request, maps the
 answer to ``Ticket`` objects and calls ``queue_result``. Titles are only kept when ``show: titles`` asks for them.
 """
 
@@ -13,14 +13,15 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SizeHints, SourceView, TermProfile
-from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, SEV_WORD, Cell, ProblemsWidget, draw_table,
-                                     fmt_age, notice, parse_options)
+from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, SEV_WORD, Cell, KpiTile, ProblemsWidget,
+                                     draw_table, draw_tile_grid, fmt_age, notice, parse_options)
 
 SHOW_MODES = ("ids", "titles", "counts")
 PRIORITIES = ("p1", "p2", "p3", "p4", "p5")
 NAME_RE = r"^[a-z][a-z0-9_]{0,39}$"
 TITLE_MAX = 80
 MAX_QUEUES = 20
+HISTORY_POINTS = 48  # samples kept per queue for the sparkline fact (one per poll, memory only)
 
 SEVERITY_DEFAULTS = {"p1": "crit", "p2": "warn", "p3": "info", "p4": "info", "p5": "info", "none": "info",
                      "unassigned_long": "warn"}
@@ -222,7 +223,24 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
             facts[f"{name}_{p}"] = counts[p]
         facts[f"{name}_unassigned"] = len(unassigned)
         facts[f"{name}_oldest_age"] = int(oldest_age)
+        if show != "counts":
+            facts[f"{name}_more"] = max(0, res.total - len(tickets))  # found by the search, not listed
     return items, facts
+
+
+def record_history(store: dict[str, list[int]], results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
+    """Append each good queue's open count to ``store`` (kept by the adapter, memory only) and publish the last
+    ``HISTORY_POINTS`` as the fact ``<queue>_history``. A queue no longer configured is forgotten."""
+    names = {r.queue.name for r in results}
+    for gone in [k for k in store if k not in names]:
+        del store[gone]
+    for r in results:
+        if r.error:
+            continue
+        h = store.setdefault(r.queue.name, [])
+        h.append(r.total)
+        del h[:-HISTORY_POINTS]
+        facts[f"{r.queue.name}_history"] = list(h)
 
 
 def totals(results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
@@ -299,6 +317,16 @@ class TicketsWidget:
         if not items:
             notice(canvas, view, "no tickets" if view.items else "no data")
             return
+        more = 0  # tickets the search found but did not list (over the queue's max)
+        if self.only == "all":
+            names = [self.queue] if self.queue else [i.labels.get("queue", "") for i in view.items
+                                                     if i.labels.get("kind") == "queue"]
+            more = sum(int(view.facts.get(f"{n}_more", 0) or 0) for n in names)
+        if more and canvas.h >= 3:
+            full = canvas
+            canvas = full.sub(0, 0, full.w, full.h - 1)
+        else:
+            more = 0
         rows = []
         owners = {lb.get("id", "").split("/", 1)[0] for lb in (i.labels for i in items) if "/" in lb.get("id", "")}
         strip = len(owners) == 1 and all("/" in i.labels.get("id", "") for i in items)  # one owner: drop it
@@ -310,7 +338,9 @@ class TicketsWidget:
                          Cell("-" if pri == "none" else pri.upper(), SEV_FG.get(i.severity, C_GREY)),
                          fmt_age(view.now - i.since) if i.since else "-", Cell(lb.get("title", ""), C_WHITE),
                          lb.get("queue", ""), lb.get("state", ""), lb.get("assignee", "")))
-        draw_table(canvas, TICKET_COLUMNS, rows)
+        y = draw_table(canvas, TICKET_COLUMNS, rows)
+        if more:
+            full.text_ellipsis(0, min(y, full.h - 1), f"+{more} more not listed", full.w, C_DIM)
 
 
 class QueuesWidget:
@@ -344,6 +374,42 @@ class QueuesWidget:
                          str(p3) if f"{n}_p3" in f else "-", str(f.get(f"{n}_unassigned", "-")),
                          fmt_age(oldest) if oldest else "-"))
         draw_table(canvas, QUEUE_COLUMNS, rows)
+
+
+class TilesWidget:
+    """One tile per queue: the open count, coloured by the queue's severity, with its history. Options: ``queue``
+    (only this one), ``max``, ``size`` (auto|small|big)."""
+
+    size_hints = SizeHints((24, 4), (80, 12), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.queue = str(o.get("queue") or "")
+        self.max = _opt_int(o, "max")
+        self.size = o.get("size") if o.get("size") in ("auto", "small", "big") else "auto"
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        qs = [i for i in view.items if i.labels.get("kind") == "queue"]
+        if self.queue:
+            qs = [i for i in qs if i.labels.get("queue") == self.queue]
+        if self.max:
+            qs = qs[: self.max]
+        if not qs:
+            notice(canvas, view, "no queues")
+            return
+        tiles = []
+        for i in qs:
+            n = i.labels.get("queue", "")
+            fg = SEV_FG.get(i.severity, C_GREY)
+            if i.labels.get("error"):
+                tiles.append(KpiTile(i.title, "?", fg, dim=True))
+                continue
+            total = int(view.facts.get(f"{n}_open", 0) or 0)
+            p1 = int(view.facts.get(f"{n}_p1", 0) or 0)
+            hist = [float(v) for v in view.facts.get(f"{n}_history") or () if isinstance(v, (int, float))]
+            tiles.append(KpiTile(f"{i.title} ({p1} P1)" if p1 else i.title, str(total), fg, number=str(total),
+                                 series=hist))
+        draw_tile_grid(canvas, tiles, min_w=20, size=self.size)
 
 
 class RunsWidget:
@@ -380,4 +446,4 @@ class RunsWidget:
 
 
 def widgets() -> dict[str, Any]:
-    return {"tickets": TicketsWidget, "queues": QueuesWidget, "runs": RunsWidget, "problems": ProblemsWidget}
+    return {"tickets": TicketsWidget, "queues": QueuesWidget, "tiles": TilesWidget, "runs": RunsWidget, "problems": ProblemsWidget}

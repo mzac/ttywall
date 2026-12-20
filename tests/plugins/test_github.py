@@ -92,8 +92,8 @@ def test_parsers():
     q = T.parse_queues(["a | title=\"Two words\" max=10 warn=3 crit=9 oldest=4h | is:pr is:open review:required"])[0]
     assert (q.title, q.max, q.warn, q.crit, q.oldest, q.kind) == ("Two words", 10, 3, 9, 14400, "pr")
     assert parse_actions(["o/r", "o/r dev", "o/r ci.yml", "o/r release/1 ci.yml"]) == [
-        {"repo": "o/r", "branch": "main", "workflow": ""}, {"repo": "o/r", "branch": "dev", "workflow": ""},
-        {"repo": "o/r", "branch": "main", "workflow": "ci.yml"},
+        {"repo": "o/r", "branch": "", "workflow": ""}, {"repo": "o/r", "branch": "dev", "workflow": ""},
+        {"repo": "o/r", "branch": "", "workflow": "ci.yml"},
         {"repo": "o/r", "branch": "release/1", "workflow": "ci.yml"}]
     with pytest.raises(ValueError, match="line 2") as e:
         T.parse_queues(["a | | q", "SECRET-QUERY"])
@@ -201,6 +201,40 @@ async def test_actions_latest_completed_run_per_workflow(gh):
     none = await poll(plugin(), gh, actions=["example-org/app main release.yml"])
     assert [(i.key, i.severity, i.labels["result"]) for i in none.items] == [
         ("run/example-org/app/release.yml@main", Severity.INFO, "none")]
+
+
+async def test_actions_default_branch_is_looked_up_once(gh):
+    gh.default_branch["example-org/app"] = "trunk"
+    gh.runs["example-org/app"] = [run("ci.yml", "failure", when=ago(60), branch="trunk"),
+                                  run("old.yml", "failure", when=ago(60))]
+    p = plugin()
+    h = Harness(p, {"url": gh.url, "actions": ["example-org/app", "example-org/app main"]}, {"token": TOKEN})
+    try:
+        a = await p.poll(h.ctx)
+        await p.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert sorted(by_key(a)) == ["run/example-org/app/ci.yml@trunk", "run/example-org/app/old.yml@main"]
+    assert [path for _, path in gh.requests].count("/repos/example-org/app") == 1  # cached across polls
+    miss = await poll(plugin(), gh, actions=["example-org/missing"])  # unreadable: falls back to main, one error item
+    assert miss.items[0].labels["branch"] == "main" and miss.items[0].severity is Severity.UNKNOWN
+
+
+async def test_history_fact_and_more_fact(gh):
+    p = plugin()
+    h = Harness(p, {"url": gh.url, "queues": QUEUES + ["c | count_only=yes | is:issue label:incident"]}, interval=60.0, secrets=
+                {"token": TOKEN})
+    try:
+        for _ in range(3):
+            snap = await p.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert snap.facts["incidents_history"] == [3, 3, 3] and snap.facts["c_history"] == [3, 3, 3]
+    assert snap.facts["incidents_more"] == 0 and "c_more" not in snap.facts
+    gh.totals["label:incident"] = 40
+    q = ["incidents | max=2 | is:issue is:open label:incident"]
+    snap = await poll(plugin(), gh, queues=q)
+    assert snap.facts["incidents_more"] == 38 and snap.facts["incidents_history"] == [40]
 
 
 async def test_actions_forbidden_for_one_repo_is_not_auth_failed(gh):
@@ -343,6 +377,21 @@ async def test_golden_frames(gh):
     check_golden("github_tickets_titles", T.TicketsWidget({}), titles)
     check_golden("github_queues", T.QueuesWidget({}), ids)
     check_golden("github_runs", T.RunsWidget({}), ids)
+    check_golden("github_problems", T.widgets()["problems"]({}), ids)
+    # tiles with a history, and tickets with a "+N more" row (the search found 40, two were listed)
+    p = plugin()
+    cfg = {"url": gh.url, "queues": QUEUES + ["reviews | title=Review oldest=4h | is:pr is:open review:required"]}
+    h = Harness(p, cfg, {"token": TOKEN}, interval=60.0)
+    try:
+        for total in (2, 3, 5, 4, 6, 9, 7, 8):
+            gh.totals["label:incident"] = total
+            snap = await p.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    check_golden("github_tiles", T.TilesWidget({}), view_of(snap, now=NOW))
+    gh.totals["label:incident"] = 40
+    more = await _view(gh, queues=["incidents | title=Incidents max=2 | is:issue is:open label:incident"])
+    check_golden("github_tickets_more", T.TicketsWidget({}), more)
     check_golden("github_problems", T.widgets()["problems"]({}), ids)
 
 

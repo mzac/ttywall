@@ -43,11 +43,12 @@ class FakeGitHub(FakeBase):
         self.bad_queries: set[str] = set()
         self.raw: str | None = None
         self.search_remaining = 29
+        self.default_branch: dict[str, str] = {}  # repo -> default branch (absent: "main")
         self.forbidden: set[str] = set()  # repos whose Actions the token may not read
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path in ("/search/issues", "/user", "/rate_limit")
-                                    or (path.startswith("/repos/") and path.endswith("/actions/runs")))
+                                    or (path.startswith("/repos/") and (path.endswith("/actions/runs") or path.count("/") == 3)))
 
     def _hdr(self) -> dict[str, str]:
         h = {"x-ratelimit-resource": "core", "x-ratelimit-remaining": "4999", "x-ratelimit-reset": "1900000000"}
@@ -86,6 +87,12 @@ class FakeGitHub(FakeBase):
                                                  "x-ratelimit-remaining": str(self.search_remaining)})
             return web.json_response({"total_count": 0, "items": []}, headers=h)
         parts = p.split("/")  # /repos/o/r/actions/runs
+        if len(parts) == 4:  # /repos/o/r
+            repo = "/".join(parts[2:4])
+            if repo in self.forbidden or repo not in self.runs:
+                return web.json_response({"message": "Not Found"}, status=404, headers=h)
+            return web.json_response({"full_name": repo, "default_branch": self.default_branch.get(repo, "main")},
+                                     headers=h)
         repo = "/".join(parts[2:4])
         if repo in self.forbidden:
             return web.json_response({"message": "Resource not accessible by personal access token"}, status=403,
