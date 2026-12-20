@@ -1,0 +1,76 @@
+# Screensavers
+
+A display can show an animation instead of its dashboard while nothing needs attention (issue #89). It is **off by
+default**; nothing changes until you turn it on for a display.
+
+The server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
+differ. The display client does not change and cannot tell a saver from a page; no wire change.
+
+## Savers
+
+| Name | What it is |
+|---|---|
+| `rain` | Digital rain: streams of changing glyphs fall at mixed speeds, bright head, green body, dim tail. Letters, digits, punctuation and a few Latin-1 symbols (no katakana: console fonts do not have it); printable ASCII on a 7-bit terminal. |
+| `starfield` | Stars fly out from the middle; near stars are brighter and faster. `· • *` (`. + *` on a 7-bit terminal). |
+| `random` | One of the above, picked each time a saver starts. |
+
+Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
+A saver needs a display of at least 40x9 characters (one row is the status line).
+
+## Settings
+
+Per display, in the display's settings (Screen > Screensaver), in the YAML file, or by `PUT /api/v1/displays/{id}/assignment`:
+
+```yaml
+displays:
+  desk-1:
+    screensaver:
+      style: rain        # off (default) | rain | starfield | random
+      after: 10          # minutes without a problem or a key; 0 = only by schedule or command
+      fps: 5             # 1-10 frames per second at most
+      max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
+```
+
+Other ways to start one (a "command"; the saver then shows after 30 seconds without a problem or a key):
+
+- MQTT: the select **Screensaver** of the display (`off`, `rain`, `starfield`, `random`); the state is the style in force.
+  `off` switches it off until the setting is set back by another command.
+- A schedule: `set: { screensaver: starfield }` (the Schedules page has a Screensaver field). At the end of the window the
+  display goes back to its own setting. The usual rule applies: a boundary acts only if it is later than the last command.
+- API: `POST /api/v1/displays/{id}/command` with `{"command": "screensaver", "screensaver": "rain"}` (`null` = as set).
+
+## What ends it, what keeps it away
+
+A saver shows only when **none** of these is true; when one becomes true the next render pass is the dashboard, painted in
+full (at most about 100 ms later):
+
+- an unacknowledged problem (warn or critical, or a stale or failed source). An acknowledged problem does not count; a
+  muted one does (mute is not "all clear");
+- a message on the board for this display;
+- identify, a camera command, the on-screen keyboard in use, the screen off, or a display in graphics mode;
+- any key on a display with the keyboard on: the key ends the saver and is **not** passed on to the dashboard. The quiet
+  time then starts again.
+
+If a saver raises an error, the display shows the dashboard and the saver stays off for that session (logged,
+`ttywall_screensaver_fallbacks_total`).
+
+## The status line
+
+The time stays on screen (the owner's requirement for displays, docs/architecture.md 17.7): one row shows the clock and
+"all clear since HH:MM". It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
+does not burn in. It cannot be turned off.
+
+## Cost
+
+A saver is the busiest thing a display can show: a rain at 5 fps on 240x67 sends a few kB per frame. The frame rate is
+capped (1-10, default 5, never above the 10 renders per second of the render loop) and a byte budget per display
+(`max_kbytes`, default 32 kB/s) skips frames while the 5-second average is over it. Skipping is always correct: the next
+frame is a difference against what the display really has. For a display on a slow or metered link set `fps: 1` and a low
+budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
+
+## Not built yet
+
+`wireframe`, `flyby`, `fire`, `plasma`, `life` and the other savers of the proposal, a playlist, the pixel canvas for
+half-block pictures, a saver preview in the web interface, the `Screensaver showing` MQTT sensor, extension by plugins,
+and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
+in its key set). Not run on real hardware: the load on the device's console is not measured.

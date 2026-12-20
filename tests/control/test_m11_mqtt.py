@@ -193,3 +193,20 @@ def test_bell_quiet_entities_override_the_setting(world):
     assert bell_quiet_now(cfg, "desk-1", day + 12 * 3600, store.display_state("desk-1")) is None
     assert real.handle_message(t % "from", b"")  # back to the setting: no start, no quiet hours
     assert bell_quiet_now(cfg, "desk-1", day + 23 * 3600, store.display_state("desk-1")) is None
+
+
+def test_screensaver_select(world):
+    """#89: a select per display with the saver names, off and random; the state is the style in force."""
+    cfg, store, reg = world
+    e = by_uid(cfg)["ttywall_desk-1_screensaver"]
+    assert e["options"] == ["off", "rain", "starfield", "random"]
+    assert e["command_topic"] == "ttywall/display/desk-1/screensaver/set"
+    t = "ttywall/display/desk-1/screensaver/set"
+    assert parse_command(cfg, t, "disco") is None
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/screensaver/state"] == "off"
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message(t, b"rain")
+    assert store.display_state("desk-1")["screensaver"] == "rain"
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/screensaver/state"] == "rain"

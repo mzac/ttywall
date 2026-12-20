@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 log = logging.getLogger(__name__)
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-PROPERTIES = ("screen", "dashboard", "page", "theme", "rotate", "flash")
+PROPERTIES = ("screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver")
 HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 LOOKBACK_DAYS = 9  # a schedule that has not fired for longer than a week and a bit is not "recent"
 
@@ -220,6 +220,8 @@ class ScheduleEngine:
             c.set_rotate_override(did, value, **kw)
         elif prop == "flash":
             c.set_flash(did, value, **kw)
+        elif prop == "screensaver":
+            c.set_screensaver(did, value, **kw)
 
     # ---- the Schedules page ------------------------------------------------------------------------------
 
@@ -232,7 +234,8 @@ class ScheduleEngine:
         prov = self.store.display_prov(display)
         d = cfg.displays.get(display)
         base = {"screen": True, "dashboard": d.dashboard if d else None, "page": None,
-                "theme": d.theme if d else None, "rotate": None, "flash": True}
+                "theme": d.theme if d else None, "rotate": None, "flash": True,
+                "screensaver": d.screensaver.style if d else "off"}
         props = {}
         for p in PROPERTIES:
             v = state.get(p, base[p])

@@ -29,6 +29,7 @@ from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
+from ttywall.core.screensaver import STYLES as SS_STYLES, effective as ss_effective
 from ttywall.core.dashboards import effective_bell, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
@@ -318,6 +319,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("select", dev, dev_block, "bell", "Bell on critical", both, command_topic=n.d_entity_set(d, "bell"),
             state_topic=n.d_entity_state(d, "bell"), options=["off", "once", "repeat"], icon="mdi:bell-ring",
             entity_category="config")
+        add("select", dev, dev_block, "screensaver", "Screensaver", both, command_topic=n.d_entity_set(d, "screensaver"),
+            state_topic=n.d_entity_state(d, "screensaver"), options=list(SS_STYLES), icon="mdi:monitor-star",
+            entity_category="config")
         for part, label in (("from", "Bell quiet from"), ("to", "Bell quiet to")):
             add("text", dev, dev_block, f"bell_quiet_{part}", label, both, command_topic=n.d_entity_set(d, f"bell_quiet_{part}"),
                 state_topic=n.d_entity_state(d, f"bell_quiet_{part}"), min=0, max=5, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$|^$",
@@ -576,6 +580,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             out.append((n.d_entity_state(d, "theme"), theme, True))
         out.append((n.d_entity_state(d, "mode"), effective_mode(config, ds, d), True))
         out.append((n.d_entity_state(d, "bell"), effective_bell(config, ds, d), True))
+        out.append((n.d_entity_state(d, "screensaver"), ss_effective(config, ds, d)[0], True))
         # each part on its own (override, else the setting), so a "from" set before any "to" shows what was set (#442)
         base = getattr(config.displays.get(d), "bell_quiet", None)
         for qi, part in ((0, "from"), (1, "to")):
@@ -623,7 +628,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "lock_vt", "camera", "message",
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view"}
     elif len(parts) == 4 and parts[0] == "timer":
@@ -654,6 +659,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return Command(entity, display, p) if p in ("text", "graphics") else None
     if entity == "bell":
         return Command(entity, display, p) if p in ("off", "once", "repeat") else None
+    if entity == "screensaver":
+        return Command(entity, display, p) if p in SS_STYLES else None
     if entity in ("bell_quiet_from", "bell_quiet_to"):
         if not p:
             return Command(entity, display, "")  # empty: back to the configured time
@@ -940,6 +947,8 @@ class MqttBridge:
             c.set_theme(d, v)  # type: ignore[arg-type]
         elif cmd.name == "mode":
             c.set_mode(d, v)  # type: ignore[arg-type,attr-defined]
+        elif cmd.name == "screensaver":
+            c.set_screensaver(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "bell":
             c.set_bell(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name.startswith("bell_quiet_"):

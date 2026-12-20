@@ -219,6 +219,12 @@ class StoreController:
         """#272: refuse console switching on this display now; None goes back to its setting."""
         self._override(display, "lock_vt", on, by, at)
 
+    def set_screensaver(self, display: str, style: str | None, *, by: str | None = None,
+                        at: float | None = None) -> None:
+        """#89: ``off``, a saver name or ``random`` for this display now (it shows after a short quiet time);
+        None goes back to its setting."""
+        self._override(display, "screensaver", style, by, at)
+
     def set_flash(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
         self._override(display, "flash", on, by, at)
 

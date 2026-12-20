@@ -24,6 +24,7 @@ from ttywall.core import yamlload
 
 from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, _goto_key, parse_dashboard
 from ttywall.core.keyboard import KeyBinding
+from ttywall.core.screensaver import SCHEMA as _SCREENSAVER_SCHEMA, STYLES as _SS_STYLES, ScreensaverConfig, parse as parse_screensaver
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
 from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, SourceAlertPolicy
@@ -216,6 +217,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object", "additionalProperties": False,
                         "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "mode": {"enum": ["off", "once"]}},
                     },
+                    "screensaver": _SCREENSAVER_SCHEMA,  # #89: off by default
                     "fps": {"type": "integer", "minimum": 5, "maximum": 20},
                     "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
                     "keyboard": {
@@ -286,6 +288,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "theme": {"type": "string", "minLength": 1},
                             "rotate": {"type": "boolean"},
                             "flash": {"type": "boolean"},
+                            "screensaver": {"enum": list(_SS_STYLES)},
                         },
                     },
                 },
@@ -648,6 +651,7 @@ class DisplayConfig:
     bell: str = "off"  # #135: off | once (rings when a problem turns crit) | repeat (and again until ack)
     bell_quiet: tuple[int, int, str] | None = None  # #256: (from, to minutes after midnight, "off" | "once"); None = no quiet hours
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
+    screensaver: ScreensaverConfig = field(default_factory=ScreensaverConfig)  # #89
 
 
 @dataclass(frozen=True)
@@ -834,6 +838,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             bell_quiet=parse_bell_quiet(did, d.get("bell_quiet")),
             lock_vt=bool(d.get("lock_vt", False)),
             keyboard=parse_keyboard(did, d.get("keyboard") or {}),
+            screensaver=parse_screensaver(d.get("screensaver")),
         )
 
     seen: set[str] = set()

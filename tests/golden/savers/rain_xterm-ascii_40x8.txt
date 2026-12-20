@@ -1,0 +1,27 @@
+-- frame 0
+T   :   $       4  V /    :   4  HL     
+;   R           &    -    FI  K   E-    
+K   Y                     AZ  *   OJ    
+V   E      -              $G      JF    
+           C               %       L    
+           V                            
+                                        
+                                        
+-- frame 1
+T   :   $       4  V /  > :   4  H      
+;   R   A       &  8 -    FI  K   E-    
+K   Y           2    !    AZ  *   OJ    
+V   E      -              $G      JF    
+           C               %      2L    
+           V                            
+                                        
+                                        
+-- frame 50
+         H           K    +   4  N      
+         %     M          F   K  5      
+K              :          A   @@      0 
+R              Y          $   T;      @ 
+V              V               U      # 
+7                              >      !V
+@            C         S       O      MQ
+ N           !         /       G       J

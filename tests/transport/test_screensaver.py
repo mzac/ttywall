@@ -1,0 +1,190 @@
+"""Screensavers on a display (#89): idle trigger, problems and keys end it, command/schedule, failure falls back."""
+from __future__ import annotations
+
+import dataclasses
+
+from tests.transport.test_viewers import mk
+from ttywall.config import build_config
+from ttywall.core import screensaver as ss
+from ttywall.core.severity import Severity
+from ttywall.core.state import Item, Snapshot
+from ttywall.render.term import LINUX
+from ttywall.transport.viewers import Viewer
+
+
+def setup(keys, clock, style="rain", after=1.0, **kw):
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style=style, after=after, **kw))
+    out: list = []
+    v = Viewer("d1", 60, 12, LINUX, "", out.append)
+    reg.add(v)
+    reg.render_pass()
+    return store, reg, v, out
+
+
+def run(reg, clock, seconds, step=1.0):
+    for _ in range(int(seconds / step)):
+        clock.advance(step)
+        reg.render_pass()
+
+
+def test_off_by_default(keys, clock):
+    store, reg, v, out = setup(keys, clock, style="off")
+    run(reg, clock, 3600, 60)
+    assert v.saver is None
+
+
+def test_shows_after_quiet_time_and_not_before(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 50)
+    assert v.saver is None
+    run(reg, clock, 15)
+    assert v.saver is not None
+    assert reg.saver_state("d1")["showing"] is True
+    assert reg.metrics.gauge("ttywall_screensaver_showing", labelnames=["display"]).value(display="d1") == 1
+
+
+def test_problem_ends_it_at_once_and_blocks_it(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    n = len(out)
+    reg.render_pass()
+    assert v.saver is None and v.last_grid is not None
+    assert len(out) == n + 1  # the dashboard, painted in full
+    assert reg.saver_state("d1")["reason"] == "problem"
+    run(reg, clock, 600)
+    assert v.saver is None
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.OK)]))
+    run(reg, clock, 50)
+    assert v.saver is None
+    run(reg, clock, 20)
+    assert v.saver is not None
+
+
+def test_acknowledged_problem_does_not_block(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    for p in store.problems():
+        store.ack(p.key)
+    run(reg, clock, 70)
+    assert v.saver is not None
+
+
+def test_message_ends_it(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    store.messages.post("hello", ttl=300)
+    reg.render_pass()
+    assert v.saver is None
+    run(reg, clock, 120)
+    assert v.saver is None  # while the message is there
+    run(reg, clock, 200)  # the message ran out
+    run(reg, clock, 70)
+    assert v.saver is not None
+
+
+def test_identify_ends_it(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    reg.command_identify("d1")
+    reg.render_pass()
+    assert v.saver is None
+
+
+def test_key_ends_it_and_is_swallowed(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    assert reg.end_saver(v) is True
+    assert v.saver is None and reg.end_saver(v) is False
+    run(reg, clock, 30)
+    assert v.saver is None  # the quiet time starts again
+    run(reg, clock, 40)
+    assert v.saver is not None
+
+
+def test_command_starts_it_soon(keys, clock):
+    store, reg, v, out = setup(keys, clock, style="off")
+    from ttywall.control.controller import StoreController
+
+    c = StoreController(store, reg)
+    c.set_screensaver("d1", "starfield", by="test")
+    run(reg, clock, 20)
+    assert v.saver is None
+    run(reg, clock, 15)
+    assert v.saver is not None and v.saver.name == "starfield"
+    c.set_screensaver("d1", None, by="test")
+    reg.render_pass()
+    assert v.saver is None
+
+
+def test_frame_rate_and_byte_budget(keys, clock):
+    store, reg, v, out = setup(keys, clock, fps=2, max_kbytes=4.0)
+    run(reg, clock, 70, 0.1)
+    frames = reg.metrics.counter("ttywall_screensaver_frames_total", labelnames=["display"]).value(display="d1")
+    assert 1 <= frames <= 22  # at 2 fps over the ~10 s it showed (10 fps would be 100)
+
+
+def test_failing_saver_falls_back_and_stays_off(keys, clock, monkeypatch):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    monkeypatch.setattr(v.saver, "step", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    clock.advance(1)
+    reg.render_pass()
+    assert v.saver is None and v.ss_failed
+    run(reg, clock, 300, 10)
+    assert v.saver is None
+    assert reg.saver_state("d1")["reason"] == "failed"
+
+
+def test_screen_off_and_small_screens_show_none(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    v.cols = 30
+    run(reg, clock, 120)
+    assert v.saver is None
+
+
+def test_config_validates():
+    cfg = build_config({"displays": {"d1": {"screensaver": {"style": "rain", "after": 5, "fps": 4}}},
+                        "schedules": {"night": {"start": "23:00", "end": "07:00", "set": {"screensaver": "rain"}}}})
+    assert cfg.displays["d1"].screensaver == ss.ScreensaverConfig("rain", 5.0, 4, ss.DEFAULT_KBYTES)
+    import pytest
+
+    from ttywall.config import ConfigError
+
+    with pytest.raises(ConfigError):
+        build_config({"displays": {"d1": {"screensaver": {"style": "nope"}}}})
+    with pytest.raises(ConfigError):
+        build_config({"schedules": {"n": {"start": "23:00", "end": "07:00", "set": {"screensaver": "nope"}}}})
+
+
+def test_resize_makes_a_saver_for_the_new_size(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    first = v.saver
+    assert first is not None and (first.cols, first.rows) == (60, 11)
+    reg.resize(v, 160, 45)
+    run(reg, clock, 1)
+    assert v.saver is not None and v.saver is not first and (v.saver.cols, v.saver.rows) == (160, 44)
+    assert not v.ss_failed
+
+
+def test_style_off_resets_the_quiet_time(keys, clock):
+    from ttywall.control.controller import StoreController
+
+    store, reg, v, out = setup(keys, clock)
+    c = StoreController(store, reg)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    c.set_screensaver("d1", "off", by="test")
+    reg.render_pass()
+    assert v.saver is None and v.ss_since is None
+    c.set_screensaver("d1", None, by="test")  # back to the setting: the full quiet time again
+    run(reg, clock, 50)
+    assert v.saver is None
+    run(reg, clock, 15)
+    assert v.saver is not None

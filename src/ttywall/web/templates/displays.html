@@ -104,6 +104,15 @@
 </div>
 <span class="field-help" id="assign-gfx-info"></span>
 </fieldset>
+<fieldset id="assign-ss"><legend>Screensaver (an option: off by default)</legend>
+<div class="grid2">
+<label>Style <select id="assign-ss-style" aria-label="screensaver style"><option value="off">off</option><option value="rain">digital rain</option><option value="starfield">starfield</option><option value="random">random</option></select></label>
+<label>Start after (minutes without a problem or a key) <input id="assign-ss-after" type="number" min="0" max="1440" step="1" placeholder="10"></label>
+<label>Frames per second (at most) <input id="assign-ss-fps" type="number" min="1" max="10" step="1" placeholder="5"></label>
+<label>Bandwidth cap (kB/s) <input id="assign-ss-kb" type="number" min="4" max="128" step="1" placeholder="32"></label>
+</div>
+<span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.</span>
+</fieldset>
 </div>
 <div id="asec-alerts" data-dsec="alerts" role="tabpanel" aria-labelledby="asec-tab-alerts" tabindex="-1" hidden>
 <fieldset><legend>Messages and bell</legend>

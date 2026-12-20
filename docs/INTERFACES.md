@@ -1507,3 +1507,19 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `secret` and `url` once. The page `/webhooks` (nav, admin) and `static/webhooks.js` use them.
 * `ViewerRegistry.current_page(display)` gives the page a connected display shows (what `for:` restores when the display has
   no stored page).
+
+## 25. Screensavers (issue #89; user documentation in `docs/screensavers.md`)
+
+- `core/screensaver.py`: names (`SAVERS`, `STYLES` = off + savers + random), `ScreensaverConfig` (`displays.<id>.screensaver`:
+  `style`, `after` minutes, `fps`, `max_kbytes`; JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
+  the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting; an override starts the saver
+  after `FORCED_AFTER` (30 s) quiet, the setting after `after` minutes.
+- `render/savers.py`: `Saver(cols, rows, glyphs, seed)` with `step()` (one tick, no clock) and `draw(grid, top)`; `REGISTRY`,
+  `make(name, ...)`, `status_row`. Seeded `random.Random`; glyphs per profile (7-bit: ASCII only); console colours 0-15 only.
+- `transport/viewers.py` `ViewerRegistry._screensaver` (called per viewer in `render_pass` before any page work): blocking
+  conditions in `_saver_blocked`, frame clock `Viewer.ss_next` (the run loop wakes for `saver_due`), byte budget over a 5 s
+  window, `end_saver` (called by `Keyboard.on_key`: the key is swallowed), `saver_state(display)` for the web interface.
+- Controller `set_screensaver(display, style|None)`; schedule property `screensaver`; MQTT select `screensaver`
+  (`<prefix>/display/<id>/screensaver/set|state`); API: assignment field `screensaver` (object or null), display command
+  `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
+  `off|not_connected|failed|problem|waiting`).

@@ -1,0 +1,68 @@
+"""Screensaver (#89) in Display settings and the schedule editor, in a real browser at 1280x800 and 390x844.
+``TTYWALL_E2E_SCREENS=<dir>`` keeps the screenshots."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from tests.e2e.test_web_bell import _open_settings
+from tests.e2e.test_web_custom_keys import SIZES, _login, server  # noqa: F401  (module fixture)
+from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, shot
+
+pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
+    base, tag, phone = server["base"], f"{size['width']}", size["width"] < 600
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            name = f"saverwall{tag}"
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screen")
+            assert pg.input_value("#assign-ss-style") == "off"  # off by default
+            pg.select_option("#assign-ss-style", "starfield")
+            pg.fill("#assign-ss-after", "3")
+            pg.locator("#assign-ss-style").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-setting-{tag}")
+            assert pg.evaluate(UNLABELLED) == []
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            with pg.expect_event("load"):
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
+            assert resp.value.status == 200
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screen")
+            assert pg.input_value("#assign-ss-style") == "starfield" and pg.input_value("#assign-ss-after") == "3"
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_screensaver_in_a_schedule(server, size):  # noqa: F811
+    base, tag = server["base"], f"{size['width']}"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "schedules")
+            pg.click("#sched-new")
+            pg.wait_for_selector("#sched-box:not([hidden])")
+            pg.fill("#sched-id", f"saver{tag}")
+            pg.fill("#sched-start", "23:00"); pg.fill("#sched-end", "07:00")
+            pg.select_option("#set-screensaver", "rain")
+            shot(pg, f"screensaver-schedule-{tag}")
+            assert pg.evaluate(UNLABELLED) == []
+            with pg.expect_response(lambda r: "/schedules/" in r.url and r.request.method == "PUT") as resp:
+                pg.click("#sched-form button[type=submit]")
+            assert resp.value.status in (200, 201)
+        finally:
+            br.close()
