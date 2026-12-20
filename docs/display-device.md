@@ -235,6 +235,11 @@ cover a box until the next text frame; the 5 minute full repaint does not flash 
 The core `qr` box is a pixel box too (#367): the code in whole pixels, as large as the box allows (`pixels: off` keeps the text). What to check: a phone scans it from across the room.
 The `clock` widget is a pixel box too (#157): large anti-aliased digits or an analog dial in the theme's colours, once per second (`pixels: off` keeps the text clock). What to check: the seconds tick without tearing and the box stays quiet between seconds.
 
+**Weather scene (#599).** A page with `graphics: {scene: weather}` is a full-screen weather page in true colour (same framebuffer
+requirement as the camera pages; any other client shows the page's text boxes): style `dashboard` or `pro`, drawn like the design mockups.
+What to check on the device: the whole picture fits (it keeps 16:9 and is centred), the windsock sways without tearing and stands
+still with `motion: off`, the frames between data changes cost nothing. Options and data: `docs/weather.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds

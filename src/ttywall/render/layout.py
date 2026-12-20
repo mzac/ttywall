@@ -817,6 +817,11 @@ def _render_page(
 
         draw_clock_text(store, area, gfx, header_info.timezone, header_info.time_format, page_name)
         return grid
+    if not page.boxes and gfx.get("scene") == "weather":     # #599: the weather scene's text version (render/weathertext.py)
+        from ttywall.render.weathertext import draw_weather_text
+
+        draw_weather_text(store, area, gfx, header_info.timezone, page_name)
+        return grid
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
         msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]
