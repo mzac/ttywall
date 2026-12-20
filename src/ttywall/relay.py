@@ -153,6 +153,24 @@ def _ifindex(iface: str) -> int:
         raise OSError(f"unknown network interface {iface!r}") from None
 
 
+def _default_ifindex_v6(routes: str = "/proc/net/ipv6_route") -> int:
+    """Index of the interface of the IPv6 default route: an IPv6 group is bound with its interface (a link-local group
+    such as ``ff02::fb`` cannot be bound without one). OSError if the host has no IPv6 default route."""
+    try:
+        with open(routes, encoding="ascii") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 10 and parts[0] == "0" * 32 and parts[1] == "00" and parts[9] != "lo":
+            try:
+                return socket.if_nametoindex(parts[9])
+            except OSError:
+                continue
+    raise OSError("no IPv6 default route: set iface= for an IPv6 group")
+
+
 def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.socket:
     """A receive-only socket joined to ``group`` on ``iface`` (a name, or one of its IPv4 addresses).
     Nothing is ever sent from it; the kernel is asked to deliver only the groups this socket joined."""
@@ -169,15 +187,15 @@ def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.
                 s.setsockopt(socket.IPPROTO_IPV6, IPV6_MULTICAST_ALL, 0)
             except OSError:
                 pass
-            idx = _ifindex(iface) if iface else 0
-            s.bind(("::", port))
+            idx = _ifindex(iface) if iface else _default_ifindex_v6()
+            s.bind((group, port, 0, idx))  # the group itself on one interface, never every address of the host
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, ip.packed + struct.pack("@I", idx))
         else:
             try:
                 s.setsockopt(socket.IPPROTO_IP, IP_MULTICAST_ALL, 0)
             except OSError:
                 pass
-            s.bind((group, port) if sys.platform.startswith("linux") else ("", port))
+            s.bind((group, port))  # the group address: only datagrams sent to it arrive
             local, idx = b"\0\0\0\0", 0
             if iface:
                 try:
