@@ -64,9 +64,16 @@ def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F
             pg.locator("#page-boxes input[aria-label='box options as JSON']").last.fill(
                 '{"type": "wifi", "ssid": "guest", "scale": "auto"}')
             pg.wait_for_selector("#pe-qr:not([hidden])")
-            assert pg.locator("#pe-qr-set").is_disabled()  # a page that is not saved yet has no place for it
+            assert pg.locator("#pe-qr-set").is_enabled()  # #415: typed before the first save, kept on the server
+            pg.fill("#pe-qr-pw", pw)
+            pg.click("#pe-qr-set")
+            pg.wait_for_function("() => document.querySelector('#pe-qr-state').textContent.startsWith('stored')")
+            assert pg.input_value("#pe-qr-pw") == "" and pw not in pg.inner_text("#page-form")
+            assert "password_secret" in pg.locator("#page-boxes input[aria-label='box options as JSON']").last.input_value()
             pg.click("#page-form button[type=submit]")
             pg.wait_for_selector(f"#pages tbody tr:has-text('wifi-{name}')")
+            body = pg.evaluate("() => fetch('api/v1/pages').then(r => r.text())")
+            assert pw not in body and "password_secret" in body
             pg.click(f"#pages tbody tr[data-id='wifi-{name}'] button:has-text('Edit')")
             pg.wait_for_selector(".modal.modal-editor #page-form")
             pg.wait_for_selector("#preview span")
@@ -74,8 +81,7 @@ def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F
             pg.wait_for_selector("#pe-qr:not([hidden])")
             pg.fill("#pe-qr-pw", pw)
             pg.click("#pe-qr-set")
-            pg.wait_for_function("() => document.querySelector('#pe-qr-state').textContent.startsWith('stored')")
-            assert pg.input_value("#pe-qr-pw") == ""
+            pg.wait_for_function("() => document.querySelector('#pe-qr-pw').value === ''")
             pg.evaluate("document.querySelector('#pe-adv').open = true")
             page_text = pg.inner_text("#page-form")
             assert pw not in page_text and "password_secret" in pg.locator(

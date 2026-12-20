@@ -40,6 +40,9 @@ def mount_web(app: web.Application, ctx: WebContext) -> None:
 
     app[CTX] = ctx
     app[JINJA] = make_env()
+    from ttywall.web.pending import PENDING, PendingSecrets
+
+    app[PENDING] = PendingSecrets()  # unsaved page passwords (#415), memory only
     app.middlewares.append(error_middleware)
     app.middlewares.append(make_auth_middleware(ctx.auth))
     app.on_response_prepare.append(_headers)
