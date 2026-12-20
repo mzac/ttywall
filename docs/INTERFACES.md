@@ -1230,7 +1230,9 @@ widget (step 2, section 17.1).
   `render_pixels` runs in the gfx worker thread and must return exactly `w` x `h`. Without a display that can show
   pixels `render` is used, so it must always work (never an error).
 - **Plugin API 1.13, source health (#571)**: `Context.source_state(source_id) -> SourceHealth | None` (`SourceHealth(state, age)`,
-  frozen, `.fresh`; exported by `ttywall.plugin_api`). Wired by the scheduler (`Scheduler._source_health`, `Store.source_health`):
+  frozen, `.fresh`; exported by `ttywall.plugin_api`). Wired by the scheduler and by the web Test/choices contexts
+  (`plugins.base.source_health_lookup(store)` over `Store.source_health`; those contexts also get `fact_lookup`, so a derived
+  source's Test reads the running sources):
   `state` is the `SourceState` value, `age` seconds since `last_ok` (None = never updated). No harness wiring = `None`
   (a plugin must treat that as "cannot tell"). Read-only, no options, secrets or error text.
 - **Plugin API 1.12, animation (#562)**: optional `PixelBox.pixel_motion(view, env, now) -> float`, the frames per second the

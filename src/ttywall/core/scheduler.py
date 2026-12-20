@@ -14,7 +14,8 @@ from ttywall.config import ConfigError, PluginConfig, get_secret, parse_duration
 from ttywall.control.metrics import Metrics
 from ttywall.core.rules import RuleSet
 from ttywall.core.state import Snapshot, SourceState, Store
-from ttywall.plugins.base import AuthError, Context, Plugin, PluginRegistry, describe_invalid, inherit_server_mqtt, validate_options
+from ttywall.plugins.base import (AuthError, Context, Plugin, PluginRegistry, describe_invalid, inherit_server_mqtt,
+                                  source_health_lookup, validate_options)
 
 log = logging.getLogger(__name__)
 
@@ -120,12 +121,6 @@ class Scheduler:
             )
 
     # ---- lifecycle ---------------------------------------------------------------
-
-    def _source_health(self, source_id: str):
-        from ttywall.plugins.base import SourceHealth
-
-        h = self.store.source_health(source_id)
-        return None if h is None else SourceHealth(h[0], h[1])
 
     def start(self, plugins: Sequence[PluginConfig]) -> None:
         for cfg in plugins:
@@ -373,7 +368,7 @@ class Scheduler:
             state_load=lambda: self.store.get_plugin_state(sid),
             state_save=lambda data: self.store.set_plugin_state(sid, data),
             fact_lookup=self.store.fact,
-            source_lookup=self._source_health,
+            source_lookup=source_health_lookup(self.store),
         )
         inst = self._instances.get(sid)
         if inst is not None:

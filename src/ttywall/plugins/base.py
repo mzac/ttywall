@@ -361,6 +361,18 @@ class SourceHealth:
         return self.state == "fresh"
 
 
+def source_health_lookup(store: Any) -> Callable[[str], "SourceHealth | None"] | None:
+    """``Context(source_lookup=...)`` for a ``core.state.Store`` (``None`` without a store)."""
+    if store is None:
+        return None
+
+    def lookup(source_id: str) -> SourceHealth | None:
+        h = store.source_health(source_id)
+        return None if h is None else SourceHealth(h[0], h[1])
+
+    return lookup
+
+
 class Context:
     """What the scheduler hands to ``Plugin.run``."""
 
