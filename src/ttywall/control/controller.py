@@ -204,6 +204,12 @@ class StoreController:
         """#135: ``off``, ``once`` or ``repeat`` for this display now; None goes back to its setting."""
         self._override(display, "bell", bell, by, at)
 
+    def set_bell_quiet(self, display: str, part: str, value: str | None, *, by: str | None = None,
+                       at: float | None = None) -> None:
+        """#442: ``part`` is ``from`` or ``to`` ("HH:MM") or ``mode`` (``off`` | ``once``) of the quiet hours for this
+        display now; None goes back to its setting. To switch quiet hours off now, set from and to to the same time."""
+        self._override(display, f"bell_quiet_{part}", value, by, at)
+
     def set_vt_lock(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
         """#272: refuse console switching on this display now; None goes back to its setting."""
         self._override(display, "lock_vt", on, by, at)

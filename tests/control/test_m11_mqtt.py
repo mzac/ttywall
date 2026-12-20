@@ -160,3 +160,36 @@ def test_lock_vt_switch_per_display(world):
     assert store.display_state("desk-1")["lock_vt"] is True
     m = {t: p for t, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/lock_vt/state"] == "ON"
+
+
+def test_bell_quiet_entities_override_the_setting(world):
+    """#442: text from/to + select mode per display; empty text goes back to the configured value."""
+    cfg, store, reg = world
+    e = by_uid(cfg)
+    assert e["ttywall_desk-1_bell_quiet_from"]["command_topic"] == "ttywall/display/desk-1/bell_quiet_from/set"
+    assert e["ttywall_desk-1_bell_quiet_to"]["pattern"]
+    assert e["ttywall_desk-1_bell_quiet_mode"]["options"] == ["off", "once"]
+    t = "ttywall/display/desk-1/bell_quiet_%s/set"
+    assert parse_command(cfg, t % "from", "25:00") is None
+    assert parse_command(cfg, t % "from", "7:5") is None
+    assert parse_command(cfg, t % "mode", "repeat") is None
+    assert parse_command(cfg, t % "from", "22:00").value == "22:00"
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/bell_quiet_from/state"] == ""
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message(t % "from", b"22:00")
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/bell_quiet_from/state"] == "22:00"   # shown before "to" is set too
+    assert m["ttywall/display/desk-1/bell_quiet_to/state"] == ""
+    for part, val in (("to", "07:00"), ("mode", "once")):
+        assert real.handle_message(t % part, val.encode())
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/bell_quiet_from/state"] == "22:00"
+    assert m["ttywall/display/desk-1/bell_quiet_to/state"] == "07:00"
+    assert m["ttywall/display/desk-1/bell_quiet_mode/state"] == "once"
+    from ttywall.core.dashboards import bell_quiet_now
+    day = 1_700_000_000 - 1_700_000_000 % 86400
+    assert bell_quiet_now(cfg, "desk-1", day + 23 * 3600, store.display_state("desk-1")) == "once"
+    assert bell_quiet_now(cfg, "desk-1", day + 12 * 3600, store.display_state("desk-1")) is None
+    assert real.handle_message(t % "from", b"")  # back to the setting: no start, no quiet hours
+    assert bell_quiet_now(cfg, "desk-1", day + 23 * 3600, store.display_state("desk-1")) is None
