@@ -1310,7 +1310,7 @@ header row (span, ticks, `now`), one row per source (label, bar of cells = worst
 
 `render/backupswidget.py` draws the core box `backups` (`render/layout.py` `_draw_backups_box`). Convention for sources
 (no plugin API change): an item with labels `backup` (job name) and `backup_last_ok` (epoch seconds, empty = never). The
-widget computes age and severity itself from `warn_age`/`crit_age` (per job through `jobs`). Source ids come from
+store (`core/backups.py`, `Store._effective`) turns such an item into a warn/crit problem by the `problems.backups` limits (#528; label `backup_judged` = the source judged the age, its severity stays). The widget uses the same limits unless the box sets `warn_age`/`crit_age` (per job through `jobs`). Source ids come from
 `sources` (`settings/refs.py`, `core/dashboards.holding_pages`). Tests: `tests/render/test_backups_widget.py`, goldens
 `tests/golden/backups_*.txt`.
 

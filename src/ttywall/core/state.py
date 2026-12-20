@@ -23,6 +23,8 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
+from ttywall.core import backups as BK
+from ttywall.core.backups import BackupPolicy
 from ttywall.core.severity import Severity, is_problem, worst
 
 log = logging.getLogger(__name__)
@@ -220,6 +222,7 @@ class ProblemsPolicy:
     displays: dict[str, DisplayAlertPolicy] = field(default_factory=dict)
     stale_factor: float = 3.0  # source is stale after stale_factor * interval
     startup_grace: float = 30.0  # no synthetic problem for a never-seen source this long
+    backups: BackupPolicy = field(default_factory=BackupPolicy)  # late backup jobs (core/backups.py)
 
 
 @dataclass
@@ -452,14 +455,16 @@ class Store:
 
         st = self._status.get(sid)
         level = 0
+        newest = self._newest_backups() if self._policy.backups.enabled else {}
         if st is not None and self._source_problem(sid, st, now) is not None:
             level = TL.STALE
         for it in self._items.get(sid, {}).values():
-            if it.severity >= Severity.CRIT:
+            sev = self._effective(sid, it, now, newest)[0]
+            if sev >= Severity.CRIT:
                 return TL.CRIT
-            if it.severity is Severity.UNKNOWN:
+            if sev is Severity.UNKNOWN:
                 level = TL.STALE
-            elif it.severity is Severity.WARN and not level:
+            elif sev is Severity.WARN and not level:
                 level = TL.WARN
         return level
 
@@ -579,14 +584,56 @@ class Store:
             synthetic=True,
         )
 
+    def _newest_backups(self) -> dict[str, tuple[float | None, tuple[str, str]]]:
+        """Newest good backup per job name over every source (a job reported by several sources is one job)."""
+        out: dict[str, tuple[float | None, tuple[str, str]]] = {}
+        if not self._policy.backups.enabled:
+            return out
+        for sid, items in self._items.items():
+            for it in items.values():
+                name = str(it.labels.get(BK.LABEL_JOB, "")).strip()
+                if not name or BK.LABEL_JUDGED in it.labels:
+                    continue
+                ts = BK.last_ok(it.labels)
+                cur = out.get(name)
+                if cur is None or (ts is not None and (cur[0] is None or ts > cur[0])):
+                    out[name] = (ts, (sid, it.key))  # one owner per job: one problem, not one per source
+        return out
+
+    def _effective(self, sid: str, it: Item, now: float, newest: dict[str, tuple[float | None, tuple[str, str]]] | None = None) -> tuple[Severity, float | None]:
+        """Severity of an item for the problem list and the time it began (None: the item's own ``since``).
+        A backup job item the source did not judge itself is late by the policy's age limits (core/backups.py),
+        measured from the newest good backup of the job over all sources."""
+        labels = it.labels
+        if it.severity is not Severity.OK or BK.LABEL_JOB not in labels or BK.LABEL_JUDGED in labels \
+                or not self._policy.backups.enabled:
+            return it.severity, None
+        name = str(labels[BK.LABEL_JOB]).strip()
+        if not name:
+            return it.severity, None
+        if newest is None:
+            newest = self._newest_backups()
+        ts, owner = newest.get(name, (None, (sid, it.key)))
+        if owner != (sid, it.key):
+            return it.severity, None
+        sev, _age, began = BK.late_severity(name, ts, now, self._policy.backups)
+        return (sev, began or None) if sev is not Severity.OK else (it.severity, None)
+
+    def _late_detail(self, it: Item, now: float, newest: dict[str, tuple[float | None, tuple[str, str]]]) -> str:
+        name = str(it.labels[BK.LABEL_JOB]).strip()
+        _sev, age, _began = BK.late_severity(name, newest[name][0], now, self._policy.backups)
+        return "backup late: no good backup on record" if age is None else f"backup late: last good backup {_fmt_age(int(age))} ago"
+
     def _raw_problems(self) -> list[Problem]:
         """Open problems with ``acked`` set, unsorted, without expiring anything."""
         now = self.clock()
         acks = self._acks
+        newest = self._newest_backups()
         out: list[Problem] = []
         for sid, items in self._items.items():
             for it in items.values():
-                if is_problem(it.severity):
+                sev, began = self._effective(sid, it, now, newest)
+                if is_problem(sev):
                     key = self.problem_key(sid, it.key)
                     out.append(
                         Problem(
@@ -594,11 +641,11 @@ class Store:
                             source_id=sid,
                             item_key=it.key,
                             title=it.title,
-                            severity=it.severity,
-                            detail=it.detail,
-                            since=it.since if it.since is not None else now,
+                            severity=sev,
+                            detail=it.detail if sev is it.severity else self._late_detail(it, now, newest),
+                            since=began if began is not None else it.since if it.since is not None else now,
                             acked=key in acks
-                            or (it.severity >= Severity.WARN and bool(it.upstream_ack)),
+                            or (sev >= Severity.WARN and bool(it.upstream_ack)),
                         )
                     )
         for sid, st in self._status.items():
@@ -614,8 +661,10 @@ class Store:
             p = self._source_problem(source_id, st, now) if st is not None else None
             return p.severity if p is not None else None
         it = self._items.get(source_id, {}).get(item_key)
-        if it is not None and is_problem(it.severity):
-            return it.severity
+        if it is not None:
+            sev = self._effective(source_id, it, now)[0]
+            if is_problem(sev):
+                return sev
         return None
 
     def _expire(self, now: float) -> bool:

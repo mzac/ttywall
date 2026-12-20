@@ -527,13 +527,19 @@ one of them is stale or failed. `problems.*` and `count(problems, ...)` name no 
 **`backups`** (core, no source prefix, issue #49) shows the newest good backup of every backup job across sources, worst
 first: job, source, age and `ok` / `warn` / `crit`. A source takes part by publishing an item per backup job with the
 labels `backup` (the job name) and `backup_last_ok` (epoch seconds of its newest good backup, empty when there never was
-one); the item's own severity is not used by the widget, which measures the age so one set of limits fits every source. Jobs of
+one). The age limits have one home, the settings section `problems.backups` (below); the widget measures the age itself with them. Jobs of
 the same name from several sources are one job with the newest time. Options (`render/backupswidget.py`
 `OPTIONS_SCHEMA`): `sources` (default every source), `warn_age` (default `26h`) and `crit_age` (`50h`), as seconds or
 `30m`/`26h`/`2d`, `jobs` (`match` glob of the job name, `label`, own `warn_age`/`crit_age`; first match wins) and
 `hide_ok`. A job that never had a backup is crit. The border is red (double) for a crit job, amber for a warn job, else
-follows the stale or failed state of the sources; the widget raises no problems of its own (the box is the display), and
-a page holds on a crit when a backups box reads a source that has one. Built in: `kubernetes` (option `backup_cronjobs`,
+follows the stale or failed state of the sources; a page holds on a crit when a backups box reads a source that has one.
+The box's `warn_age`/`crit_age`/`jobs` default to `problems.backups` and, when set, change only what the box shows.
+**Late jobs are problems** (core, any source, issue #528): the store turns every backup item past the limits into a warn or
+crit problem (problems list, flashing, header counters, MQTT, ack and mute like any other; it ends when a newer backup
+arrives, an ack ends when it worsens). Limits: `problems: {backups: {warn_age: 26h, crit_age: 50h, jobs: [{match:
+"apps/*", warn_age: 8d, crit_age: 10d}], enabled: true}}` (`enabled: false` turns the rule off). A job reported by several
+sources is one problem, measured from its newest backup. An item whose source judged the age itself sets the label
+`backup_judged` and keeps its own severity (`kubernetes`, with schedule-aware limits). Built in: `kubernetes` (option `backup_cronjobs`,
 patterns of `namespace/name`; the source itself raises a warn/crit item, a problem, when a job is late, limits
 `backup_warn_age`/`backup_crit_age`, default 26h/50h, at least the schedule's longest gap + 2h, so late backups reach the problems list, flashing and MQTT; the
 widget ignores that severity and keeps its own limits, so nothing is counted twice). Stale sources show their jobs dimmed. Works from 30x4 characters.
