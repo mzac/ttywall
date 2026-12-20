@@ -110,7 +110,7 @@ def test_longhorn_extra_resources_pass_the_schema_and_the_checker():
     docs = fallback_clusterrole([entry])
     rules = clusterrole_rules(docs)
     check_rules(rules)
-    assert any("longhorn.io" in r["apiGroups"] for r in rules)
+    assert any(r["apiGroups"] == ["longhorn.io"] for r in rules)
 
 
 @pytest.mark.parametrize("bad", [
