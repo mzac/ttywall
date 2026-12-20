@@ -26,7 +26,9 @@ from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_ord
 from ttywall.plugins._adsb import home_of
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
-from ttywall.render import themes
+from ttywall.core import screensaver as ss
+from ttywall.render import savers, themes
+from ttywall.render import widgets as W
 from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
@@ -127,6 +129,15 @@ class Viewer:
     label: str = ""
     client: str = ""
     client_hello: dict = field(default_factory=dict)  # the hello as kept (sha256, build, caps, gfx): update tracking (#154)
+    # screensaver (#89): the running saver (None = the dashboard shows), the style it was asked for, since when the
+    # display has had nothing to attend to (None = something does), the next frame time, bytes sent lately, and a
+    # saver that raised (off for the rest of the session)
+    saver: Any = None
+    ss_req: str = ""
+    ss_since: float | None = None
+    ss_next: float = 0.0
+    ss_sent: list = field(default_factory=list)
+    ss_failed: bool = False
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -194,6 +205,11 @@ class ViewerRegistry:
         self._m_gfx_render = m.counter("ttywall_gfx_render_seconds_total", "Seconds spent rendering graphics",
                                        ["display"])
         self._m_gfx_on = m.gauge("ttywall_gfx_active", "The display shows a graphics page", ["display"])
+        self._m_ss_on = m.gauge("ttywall_screensaver_showing", "The display shows a screensaver", ["display"])
+        self._m_ss_frames = m.counter("ttywall_screensaver_frames_total", "Screensaver frames sent", ["display"])
+        self._m_ss_bytes = m.counter("ttywall_screensaver_bytes_total", "Screensaver bytes sent", ["display"])
+        self._m_ss_fallbacks = m.counter("ttywall_screensaver_fallbacks_total",
+                                         "Screensavers that failed and left the dashboard showing", ["display"])
         self._gfx_ok: bool | None = None
         self.last_pass_at: float | None = None  # monotonic time of the last render pass
         self.controller: Any = None  # StoreController for keyboard commands (made on first use when not given)
@@ -829,6 +845,8 @@ class ViewerRegistry:
                     self._retheme(v, theme)
                 self.sync_font(v)
                 msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
+                if self._screensaver(v, now, msgs, dstate, theme):
+                    continue
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 info = HeaderInfo(
@@ -896,6 +914,116 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    # ---- screensavers (#89) -----------------------------------------------------------------------------------
+
+    def saver_state(self, display: str) -> dict[str, Any]:
+        """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
+        ``reason`` it is not (``off``, ``problem``, ``waiting``, ``not_connected``, ``failed``)."""
+        st = self.store.display_state(display)
+        style, _ = ss.effective(self.config, st, display)
+        v = self._viewers.get(display)
+        out: dict[str, Any] = {"style": style, "showing": bool(v and v.saver is not None), "reason": ""}
+        if style == "off":
+            out["reason"] = "off"
+        elif v is None:
+            out["reason"] = "not_connected"
+        elif v.ss_failed:
+            out["reason"] = "failed"
+        elif v.saver is None:
+            out["reason"] = "problem" if v.ss_since is None else "waiting"
+        return out
+
+    def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> bool:
+        """Something needs attention (or the display is busy with something else): a saver may not show. A problem
+        that is acknowledged does not block; a muted one does (mute is not "all clear")."""
+        if msgs or now < v.identify_until or v.cam_override is not None or not v.screen_on:
+            return True
+        if dash.effective_mode(self.config, dstate, v.display_id) != "text":
+            return True
+        if v.keys is not None and v.keys.active(now):
+            return True
+        if v.cols < savers.Saver.min_size[0] or v.rows < savers.Saver.min_size[1] + 1:
+            return True
+        return any(not p.acked for p in self.store.problems())
+
+    def _saver_end(self, v: Viewer) -> None:
+        v.saver = None
+        v.last_grid, v.last_key = None, None  # the dashboard is painted in full
+        self._m_ss_on.set(0, display=v.display_id)
+        self._wake.set()
+
+    def end_saver(self, v: Viewer) -> bool:
+        """Any key ends a saver (and is not passed on). The quiet time starts again. True when one was showing."""
+        v.ss_since = self.clock()
+        if v.saver is None:
+            return False
+        self._saver_end(v)
+        return True
+
+    def _screensaver(self, v: Viewer, now: float, msgs: tuple, dstate: dict, theme: themes.Theme) -> bool:
+        """True when a saver is showing on this viewer (this pass is then fully handled). A problem, a message, a
+        key or a change of setting ends it: the same pass paints the dashboard in full."""
+        style, forced = ss.effective(self.config, dstate, v.display_id)
+        cfg = ss.settings(self.config, v.display_id)
+        if self._saver_blocked(v, now, msgs, dstate):
+            v.ss_since = None
+        elif v.ss_since is None:
+            v.ss_since = now
+        wait = ss.FORCED_AFTER if forced else (cfg.after * 60.0 if cfg.after > 0 else None)
+        want = (style != "off" and not v.ss_failed and v.ss_since is not None and wait is not None
+                and now - v.ss_since >= wait)
+        if not want:
+            if v.saver is not None:
+                self._saver_end(v)
+            return False
+        try:
+            if v.saver is not None and v.ss_req != style:
+                v.saver = None
+            if v.saver is None:
+                name = style if style in ss.SAVERS else ss.SAVERS[int(now) % len(ss.SAVERS)]
+                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now))
+                v.ss_req, v.ss_next, v.ss_sent = style, now, []
+                v.last_grid = None
+                self._m_ss_on.set(1, display=v.display_id)
+            if now < v.ss_next and v.last_grid is not None:
+                return True
+            v.ss_next = now + 1.0 / max(ss.MIN_FPS, min(ss.MAX_FPS, cfg.fps))
+            v.saver.step()
+            v.ss_sent = [e for e in v.ss_sent if now - e[0] < 5.0]
+            if v.last_grid is not None and sum(e[1] for e in v.ss_sent) / 5.0 > cfg.max_kbytes * 1000.0:
+                return True  # over the byte budget: this frame is skipped, the next one diffs against what is shown
+            slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
+            at_top = slot % 2 == 0
+            grid = Grid(v.cols, v.rows)
+            v.saver.draw(grid, 1 if at_top else 0)
+            since = W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)
+            clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
+            savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  all clear since {since}")
+            grid = themes.recolour(grid, theme.remap())
+            if now >= v.next_full:
+                v.last_grid, v.next_full = None, now + FULL_REPAINT_EVERY
+            if v.last_grid is None:
+                self._m_full.inc(display=v.display_id)
+            data = self._diff(v.last_grid, grid, v.profile)
+            if data:
+                self._safe_send(v, data)
+                v.ss_sent.append((now, len(data)))
+                self._m_ss_bytes.inc(len(data), display=v.display_id)
+            self._m_ss_frames.inc(display=v.display_id)
+            v.last_grid, v.last_key = grid, None
+            return True
+        except Exception:
+            log.exception("screensaver of %s failed; the dashboard shows", v.display_id)
+            v.ss_failed = True
+            self._m_ss_fallbacks.inc(display=v.display_id)
+            self._saver_end(v)
+            return False
+
+    def saver_due(self, now: float) -> float | None:
+        """Seconds until the next saver frame of any viewer (None when no saver shows)."""
+        due = [v.ss_next for v in self._viewers.values() if v.saver is not None]
+        return max(0.0, min(due) - now) if due else None
 
     # ---- bell on critical (#135, docs/wire.md 2.5) -----------------------------------------------------------
 
@@ -1569,6 +1697,9 @@ class ViewerRegistry:
             wait_store = asyncio.ensure_future(self.store.wait_changed(version, None))
             wait_wake = asyncio.ensure_future(self._wake.wait())
             timeout = max(0.05, 1.0 - (self.clock() % 1.0) + 0.005)
+            sd = self.saver_due(self.clock())
+            if sd is not None:
+                timeout = min(timeout, max(0.05, sd))
             try:
                 await asyncio.wait({wait_store, wait_wake}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
             finally:

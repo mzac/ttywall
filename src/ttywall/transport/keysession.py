@@ -276,6 +276,9 @@ class Keyboard:
             ks.wake_deadline = now + ks.cfg.wake_for
         if ks.cfg.hold > 0 and not ks.paused(now):
             ks.hold_until = now + ks.cfg.hold
+        if self.reg.end_saver(v):  # a screensaver (#89): any key ends it and is not passed on
+            self._poke(v, was_active)
+            return "accepted"
         self._sync_view(v, ks)
         self.dispatch(v, ks, name, now)
         self._poke(v, was_active)

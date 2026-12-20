@@ -241,3 +241,15 @@ def test_timeline_axis_marks_follow_a_daylight_saving_day():
     assert tl["to"] - tl["from"] == 23 * 3600
     assert [h for h, _ in tl["hours"]] == [0, 6, 12, 18, 24]
     assert tl["hours"][2][1] == at(29, 12) and tl["hours"][-1][1] == tl["to"]
+
+
+def test_screensaver_schedule_sets_and_returns_to_the_setting():
+    """#89: a window can start a screensaver on a display; at its end the display goes back to its setting."""
+    rig = Rig(config({"quiet": {"start": "23:00", "end": "07:00", "displays": ["d1"], "set": {"screensaver": "starfield"}}}))
+    rig.tick(at(10, 22, 59))
+    assert "screensaver" not in rig.store.display_state("d1")
+    rig.tick(at(10, 23, 1))
+    assert rig.store.display_state("d1")["screensaver"] == "starfield"
+    assert "screensaver" not in rig.store.display_state("d2")
+    rig.tick(at(11, 7, 1))
+    assert "screensaver" not in rig.store.display_state("d1")

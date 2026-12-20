@@ -314,3 +314,29 @@ async def test_console_rotation_reaches_the_api_and_the_page(denv):
     finally:
         for w in (ws1, ws2):
             await w.close()
+
+
+async def test_screensaver_setting_and_command(denv):
+    """#89: the display's screensaver setting is saved through the assignment, listed, and can be set by command."""
+    ws = await _connect(denv, "saver", {"client": "ttywall-tty/0.1.0", "caps": ["blank"]})
+    try:
+        async def doc():
+            return next(d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"] if d["name"] == "saver")
+
+        d = await doc()
+        did = d["id"]
+        assert d["screensaver"]["style"] == "off" and d["effective"]["screensaver"]["reason"] == "off"
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": {"style": "rain", "after": 5}}, headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        assert denv.ctx.settings.get_object("display_configs", did).doc["screensaver"] == {"style": "rain", "after": 5}
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": {"style": "disco"}}, headers=denv.hdr())
+        assert r.status == 422
+        r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "screensaver", "screensaver": "starfield"}, headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        assert denv.ctx.store.display_state(did)["screensaver"] == "starfield"
+        r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "screensaver", "screensaver": "disco"}, headers=denv.hdr())
+        assert r.status == 400
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": None}, headers=denv.hdr())
+        assert "screensaver" not in denv.ctx.settings.get_object("display_configs", did).doc
+    finally:
+        await ws.close()

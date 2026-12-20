@@ -1,0 +1,93 @@
+-- frame 0
+         A    0         ? Z   5 G$                         &1    M    /=     0?  /                  5     MGL           
+         ;    ?         U @   O C                          <K    !    05     C4  D                  0     W@6           
+         5    0         & A   7                            GQ    0    Z#     6H  H                  W     9!F           
+         P    U         4 G   >                            F     G    DB     8D  M                  R     B;            
+         =    K         G =   S                            D M   #     D     EE  @                  F     !I            
+         ;    O         Q 0   I                         -  6 E   Y     E     N#  <                  5     ED            
+        JH    -         C R   :                         Z  H =   $     B     W9  &                  J     E?            
+        9*    I         0 $   W                         H  & 0   3B    J     H8  +                  V     ?8            
+        TJ    C         $ >U  V                         4  U 0   J#    ?     9@  V                       *3;            
+        GD    P         Y +M  P                         *  3 V   O@    6     AD  +                       GN=            
+        VX              @ 29  7                         !  $ 2   0#    3     E1  I         *             34             
+        AD              O NQ  *                         !  W A    W    !     4   *         >             1S             
+        TF              W  9  U                         @  J G    $          J   G         Q             RK             
+        WL                 1  6                         N  ! Z    +              :         D             /D             
+        2H                 B  9                         Q  ?      <              B         !             IE             
+        H4                 G                            P  D                     K         I             UG             
+        W4                                              X                        9         E             R              
+        6;                                                                       M         K             R              
+        $X                                                                                               ?              
+                                                                                                         4              
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+-- frame 1
+         A    0         ? Z  /5 G$                         &1    M    /=     0?  /                  5     MGL           
+         ;    ?         U @   O C-                         <K    !    05     C4  D                  0     W@6           
+         5    0         & A   7 Q                          GQ    0    Z#     6H  H                  W     9!F           
+         P    U         4 G   >                            F$    G    DB     8D  M                  R     B;            
+         =    K         G =   S                            D M   #     D     EE  @                  F     !I            
+         ;    O         Q 0   I                         -  6 E   Y     E     N#  <                  5     ED            
+        JH    -         C R   :                         Z  H =   $     B     W9  &                  J     E?            
+        9*    I         0 $   W                         H  & 0   3     J     H8  +                  V     ?8            
+        TJ    C         $ >U  V                         4  2 0   J#    ?     9@  V                  /    *3;            
+        GD    P         Y +M  P                         *  3 V   O@    6     AD  +                       GN=            
+        VX              @ 29  7                         !  $ 2   0#    3     E1  I                       34             
+        AD              O NQ  *                         !  W A    W    !     4   *         >             1S             
+        TF              W  9  U                         @  J G    $    K     J   G         Q             RK             
+        WL                 1  6                         N  ! Z    +          +   :         D             /D             
+        2H                 B  9                         Q  ?      <              B         !             IE             
+        H4                 G  O                         P  D      N              K         I             UG             
+        W4                                              X  Y                     9         E             R              
+        6;                                                                       M         K             R              
+        $X                                                                       6         P             ?              
+                                                                                                         4              
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+-- frame 50
+#                   M    <           + N  T3      :   Y         ? *        AW              /           HX      $        
+W                   8    >           Q I  OD      8   L           L        H$              #           /*      5        
+<                   +    Y           Y A  M       -   F           E V      U?              3          9C-      C        
+N                   /    7           P 9  B       *   6           1 K    O J>              L          VT:      :        
+P                   2                J /  #       8   4           < * U  : 4N              C       Y  7!2      2        
+W                   J                EYO  L       :               ; U C  O RJ              1       T  NTC      C        
+@                                    =NL  S       Y               ; - 1  5 9A              Z     H Q  GI       5        
+!                                    J+P  ?       Y               E < I  R                 U     Q F  J%       I        
+A                                     Z7  ;       1            V  F I -  F                 N     8 >  !<      Q         
+J                                     ?*  F       F            *  @ ? Z  V                       F O  YI      %         
+U                                     &9  O       O            C  I Z X  L         F             ; Y  J&      O         
+;     $                               WH  /       8            >  W ; G            ;             @ &  8W      1         
+      F                                I          I            Z  $ # E            H             & K  6;      U         
+      J                                           C            J    R B            >             N S  01      -  S      
+      ;                                           >            *    0 D            %             K=7  8+   @/ &  DR     
+      A      L                                    &            *      P            J             @14  T$   2R 8  9Y     
+      S      Z     K B                            P            :      3       !    B             LUD       TP @  -7     
+      /      -     X G                  ;         M            $      F       L    S             -4-       YZ @  7C     
+      >      Z     Y !            -     0      =  $            +      Z       5    #    ?        $#/       1Q Z  ;0     
+      X      M>    1 F            /     ?      S  B                   ;       /    M    D        L!!       8# P  JF     
+      C      SY    I ;            E     2      W  E      D                    :    C    TB       W-!       E1 @  @J     
+           S %3    $ +    0       5     L      ?  E      @                    :    A    <6        R6       /= ? >E;     
+        MW N <+    A $    O 6     $     -      Q         -                    M    8    9V        56       <P @ !&X     
+        4Z J SO    * L    A P     E     8      Z         K           5        D    %    6B        U        69 E E=*     
+        V$ # QG    N N  T T2<     H     X      A         -           2        5    2    !S        Y      2&IR W 9VI     
+        $3 P -8    6 ?  0 H;?  ;  :     W      ;         6       8   Y        S    N     T        *      =!;8   KWJ     
+  H     1A F S5    X <  C !QB  <  7     #      P         P       @   L        <    +     T        W      #//3   ABG     
+  F     TJ 7 DT    K N  J !;0  Q  L     M      F         K       ;   L        <    L     6        6      R0WI   5 3     
+  /     W< %  O    6 P  ; NH5  9        Z      O         W       I   !        C    ?     K        8      QMC    K ;     
+  $     %$ 9  J &  Q J  ; =RR  8        H      ?         Q   B   Q   1        *          7        Y      RBX    P I     

@@ -258,7 +258,7 @@ async def test_schedules_crud_status_and_validation(wenv):
     st, d = await call(e, "get", "schedules/status")
     assert st == 200 and d["timezone"] == "UTC"
     me = next(x for x in d["displays"] if x["display"] == row.id)
-    assert set(me["properties"]) == {"screen", "dashboard", "page", "theme", "rotate", "flash"} and me["schedules_on"]
+    assert set(me["properties"]) == {"screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver"} and me["schedules_on"]
     # the engine acts, the status explains
     cfg = e.ctx.config_getter()
     ScheduleEngine(e.store, e.ctx.controller, lambda: cfg).evaluate(1_800_000_000.0 + 86400 * 2)

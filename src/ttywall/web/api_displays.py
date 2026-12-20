@@ -7,6 +7,8 @@ unchanged): ``POST /pair/start``, ``POST /pair/poll``, ``GET /display/ws``. ``/c
 
 from __future__ import annotations
 
+import dataclasses
+
 import ssl
 import time
 from typing import Any
@@ -21,11 +23,12 @@ from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_w
 from ttywall.transport.pairing import WINDOW_SECONDS
 from ttywall.web import clientpack
 from ttywall.web.auth import PRINCIPAL, ApiError, public, public_open, read_json, require
+from ttywall.core.screensaver import STYLES as SS_STYLES, ScreensaverConfig
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
-            "font_test", "mode", "camera", "camera_clear", "reset_radar_view", "bell_quiet_clear")
+            "font_test", "mode", "camera", "camera_clear", "reset_radar_view", "bell_quiet_clear", "screensaver")
 
 
 def _quiet_doc(q: Any) -> dict[str, str] | None:
@@ -77,9 +80,10 @@ def display_docs(ctx) -> list[dict[str, Any]]:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
                         "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "fps": 15, "bandwidth": 500.0,
+                        "screensaver": dataclasses.asdict(ScreensaverConfig()),
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
-                        "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
+                        "effective": {"screensaver": {"style": "off", "showing": False, "reason": "off"}, "mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
                                       "lock_vt": False, "rotating": None,
                                       "bell_quiet": _quiet_doc(effective_bell_quiet(cfg, ctx.store.display_state(row.id), row.id)),
                                       "bell_quiet_override": _quiet_override(ctx.store.display_state(row.id))},
@@ -152,8 +156,10 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
             "mode": d.mode, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "lock_vt": d.lock_vt, "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "screensaver": dataclasses.asdict(d.screensaver),
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
-            "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
+            "effective": {"screensaver": ctx.registry.saver_state(did) if hasattr(ctx.registry, "saver_state") else None,
+                          "mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "lock_vt": dash.effective_vt_lock(cfg, state, did),
                           "bell_quiet": _quiet_doc(dash.effective_bell_quiet(cfg, state, did)),
                           "bell_quiet_override": _quiet_override(state),
@@ -411,7 +417,7 @@ async def display_command(request: web.Request) -> web.Response:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
     if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear", "reset_radar_view",
-                   "bell_quiet_clear") and not ctx.hub.connected(row.id):
+                   "bell_quiet_clear", "screensaver") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
     with command_source(f"web ({p.actor})"):
@@ -459,6 +465,11 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         if value not in ("text", "graphics", None):
             raise ApiError(400, "bad_request", 'send {"command": "mode", "mode": "text"|"graphics"|null (as set)}')
         c.set_mode(row.id, value)
+    elif cmd == "screensaver":  # #89: a style, "off", or null = as set; it shows after a short quiet time
+        value = body.get("screensaver")
+        if value is not None and value not in SS_STYLES:
+            raise ApiError(400, "bad_request", 'send {"command": "screensaver", "screensaver": "' + "|".join(SS_STYLES) + '"|null (as set)}')
+        c.set_screensaver(row.id, value)
     elif cmd == "camera":
         from ttywall.core.camctl import CameraRefused
 
