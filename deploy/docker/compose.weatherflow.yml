@@ -15,8 +15,7 @@ services:
     healthcheck:
       disable: true   # the image's check asks the web interface, which the relay does not have
     restart: unless-stopped
+    user: "10001:10001"   # needs no root: the port is above 1024 and it touches no file
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # needs root only to start; the relay drops to uid 10001 before it opens a socket
-    cap_add: [SETUID, SETGID]

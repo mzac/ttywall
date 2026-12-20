@@ -39,9 +39,10 @@ received on UDP 50222" and shows the hint. A relay on the host that forwards the
 container works as well (set the source's `port`). See `docs/plugins/weatherflow.md`.
 
 **Built-in relay, no host networking for ttywall.** The image carries a UDP relay: `ttywall relay udp --listen
-0.0.0.0:50222 --to 127.0.0.1:50223` receives datagrams and sends each one unchanged to the target (at most 64 KiB, no
-parsing, only counts in the log, stops cleanly on SIGTERM; started as root it drops to uid 10001 before it opens the
-socket). `deploy/docker/compose.weatherflow.yml` runs it as a second service `tempest-relay` (same image,
+0.0.0.0:50222 --to 127.0.0.1:50223` receives datagrams and sends each one unchanged to the target (larger than 8 KiB are dropped,
+`--max-size` changes that; no parsing, only counts in the log, never sends a packet back to itself, stops cleanly on
+SIGTERM; started as root it drops to uid 10001 before it opens the socket; a target name is resolved at start and
+every minute, not per packet). `deploy/docker/compose.weatherflow.yml` runs it as a second service `tempest-relay` (same image,
 `network_mode: host`) and makes ttywall publish `127.0.0.1:50223:50222/udp`:
 
 ```
