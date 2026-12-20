@@ -374,3 +374,16 @@ def test_key_parser_equals_client_table():
     assert keyboard.KEY_SEQUENCES == mod.KEY_SEQUENCES
     data = b"a\x1b[A\x1b[1;2Cz\x1b[[E\x1bOP\x1b[3~ \t\r?\x1b[1\x1b[Z\x01\xc3"
     assert keyboard.KeyParser().feed(data) == mod.KeyParser().feed(data)
+    import random
+    rnd = random.Random(266)
+    alphabet = b"\x1b[O~;0123456789ABCDHFPQRSZabcdEq \r\t\x7f\x01\xc3"
+    for _ in range(300):  # random byte soups, fed in random chunks: the two parsers agree, timeouts included
+        server, client = keyboard.KeyParser(), mod.KeyParser()
+        blob = bytes(rnd.choice(alphabet) for _ in range(rnd.randint(1, 40)))
+        i = 0
+        while i < len(blob):
+            n = rnd.randint(1, 6)
+            assert server.feed(blob[i:i + n]) == client.feed(blob[i:i + n]), blob
+            i += n
+            if rnd.random() < 0.2:
+                assert server.timeout() == client.timeout(), blob

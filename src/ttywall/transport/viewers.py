@@ -147,7 +147,6 @@ def _default_attach(profile: TermProfile) -> bytes:
     return attach_sequence(profile)
 
 
-
 PRUNE_GRACE = 3600.0  # seconds a display may be missing from the config before its runtime state is dropped
 
 

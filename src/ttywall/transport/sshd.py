@@ -310,7 +310,14 @@ class _Session(asyncssh.SSHServerSession):
         self._dispatch(self.parser.timeout())
 
     def _dispatch(self, names: list[str]) -> None:
+        if not names:
+            return
         reg = self.ctx.registry
+        # the key's mode may have changed since the last key: the session follows it at once (read once per chunk of
+        # input, not per key, so a large paste does not query the settings database thousands of times)
+        mode = self.ctx.modes().get(self.display_id[len(VIEWER_PREFIX):], keyboard.OFF)
+        if mode not in keyboard.MODES:
+            mode = keyboard.OFF
         for name in names:
             v = self.viewer
             if v is None:
@@ -318,10 +325,6 @@ class _Session(asyncssh.SSHServerSession):
             if name in ("q", "Q"):
                 self._quit()
                 return
-            # the key's mode may have changed since the last key: the session follows it at once
-            mode = self.ctx.modes().get(self.display_id[len(VIEWER_PREFIX):], keyboard.OFF)
-            if mode not in keyboard.MODES:
-                mode = keyboard.OFF
             if (v.keys.cfg.mode if v.keys is not None else keyboard.OFF) != mode:
                 reg.keyboard.attach(v)
             if v.keys is not None:
