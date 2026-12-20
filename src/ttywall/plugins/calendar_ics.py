@@ -107,7 +107,7 @@ class CalendarPlugin(Plugin):
                           "items": {"type": "object", "additionalProperties": False, "properties": {
                               "name": {"type": "string", "maxLength": 40, "title": "Name"},
                               "entity": {"type": "string", "maxLength": 90, "title": "Calendar entity",
-                                         "description": "kind homeassistant: its entity id"},
+                                         "description": "calendar.name (kind homeassistant only)"},
                               "color": {"enum": list(COLOURS), "default": "cyan", "title": "Colour"},
                               "busy_only": {"type": "boolean", "default": False, "title": "Show \"Busy\" only"}}},
                           "x-ttywall": {"order": 6}},

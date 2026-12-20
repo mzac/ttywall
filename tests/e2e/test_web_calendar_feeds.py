@@ -37,7 +37,7 @@ def test_calendar_rows(base, size, request):
             assert rows.nth(0).locator("[data-col=name]").input_value() == "Home"
             names = [pg.locator("[data-secret]").nth(i).get_attribute("data-secret")
                      for i in range(pg.locator("[data-secret]").count())]
-            assert names == ["url", "url2", "url3", "url4", "url5", "url6"], names
+            assert names == ["url", "url2", "url3", "url4", "url5", "url6", "username", "password", "token"], names
             pg.click("#f-calendars .row-add")
             rows.nth(1).locator("[data-col=name]").fill("On call")
             pg.locator("#f-calendars").scroll_into_view_if_needed()
