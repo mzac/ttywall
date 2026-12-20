@@ -54,6 +54,8 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-bell") == "repeat"
             assert pg.input_value("#assign-bq-from") == "22:00" and pg.input_value("#assign-bq-to") == "07:00"
             assert pg.input_value("#assign-bq-mode") == "once"
+            assert not pg.is_visible("#assign-bq-drop")  # #464: no override, no button
+            assert "22:00 to 07:00" in pg.inner_text("#assign-bq-info")
         finally:
             br.close()
 

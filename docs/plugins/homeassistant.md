@@ -18,7 +18,9 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 (Profile, Security). Enter the token in ttywall as the `token` secret.
 
 - The plugin only reads: it sends `subscribe_entities` (limited to the selected entity ids), `subscribe_events` for
-  the four registry-updated events, the registry list commands, one `history/history_during_period` read at start
+  the four registry-updated events (and `timer.finished` when `timer_bell` is set; to our knowledge Home Assistant allows
+  that one only to administrators, so for the recommended non-administrator user it is refused and timers ring on their active ->
+  idle change at the end, which needs the clocks of both hosts within 5 s), the registry list commands, one `history/history_during_period` read at start
   (selected numeric sensors, last few hours, no attributes) and `weather.get_forecasts`, which changes nothing.
   It never calls any other service.
 - Home Assistant has no practical per-entity read limits: the token can read **every** state. Treat it as sensitive;
@@ -51,7 +53,8 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | `battery_low` | number | `15` | **Battery low.** Percent below which a labelled battery is an info item (%) |
 | `updates` | boolean | `true` | **Show pending updates.** update.* entities that are on become info items |
 | `presence` | boolean | `false` | **Collect presence.** person.* states for the presence widget (visitors can see the monitor) |
-| `timer_bell` | any | `false` | **Ring the bell when a timer finishes.** true: every timer.* entity of this source; or a list of timer.* entity ids: only those. They ring the console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply). Uses Home Assistant's timer.finished event; a timer seen going from active to idle at its end rings too |
+| `timer_bell` | boolean | `false` | **Ring the bell when a timer finishes.** timer.* entities shown through the timer widgets (from: this source) ring the console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply). Uses Home Assistant's timer.finished event when this user may subscribe to it (administrators only); a timer seen going from active to idle at its end rings too |
+| `timer_bell_entities` | list of text |  | **Only these timers ring.** timer.* entity ids; empty: every timer of this source (with Ring the bell when a timer finishes) *Advanced.* |
 | `weather_entity` | string |  | **Weather entity.** weather.* entity id |
 | `weather_interval` | integer | `1800` | **Forecast interval.** (s) *Advanced.* |
 | `energy` | group |  | **Energy sensors.** |

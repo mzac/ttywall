@@ -23,10 +23,12 @@ ALLOWED = {"subscribe_entities", "subscribe_events", "unsubscribe_events", "ping
 
 
 class FakeHA:
-    def __init__(self, token: str = "synthetic-token-1234", registry_unauthorized: bool = False) -> None:
+    def __init__(self, token: str = "synthetic-token-1234", registry_unauthorized: bool = False,
+                 non_admin: bool = False) -> None:
         self.data = json.loads(FIXTURE.read_text())
         self.token = token
         self.registry_unauthorized = registry_unauthorized
+        self.non_admin = non_admin  # subscribe_events only for Home Assistant's allow-list (no timer.finished)
         self.states: dict[str, dict[str, Any]] = copy.deepcopy(self.data["states"])
         self.commands: list[dict[str, Any]] = []
         self.violations: list[str] = []
@@ -113,6 +115,13 @@ class FakeHA:
             for sid in evs:
                 await ws.send_json({"id": sid, "type": "event", "event": {"event_type": evs[sid]}})
 
+    async def fire(self, event_type: str, data: dict[str, Any]) -> None:
+        """A Home Assistant bus event to the connections subscribed to it."""
+        for ws, evs in list(self._ev_subs.items()):
+            for sid, et in list(evs.items()):
+                if et == event_type:
+                    await ws.send_json({"id": sid, "type": "event", "event": {"event_type": et, "data": data}})
+
     def sent(self, type_: str) -> list[dict[str, Any]]:
         return [c for c in self.commands if c.get("type") == type_]
 
@@ -184,6 +193,9 @@ class FakeHA:
             self._subs[ws][cmd["id"]] = ids
             await self._result(ws, cmd)
             await ws.send_json({"id": cmd["id"], "type": "event", "event": self._initial(list(ids))})
+        elif t == "subscribe_events" and self.non_admin and cmd["event_type"] == "timer.finished":
+            await ws.send_json({"id": cmd["id"], "type": "result", "success": False,
+                                "error": {"code": "unauthorized", "message": "Unauthorized"}})
         elif t == "subscribe_events":
             self._ev_subs[ws][cmd["id"]] = cmd["event_type"]
             await self._result(ws, cmd)

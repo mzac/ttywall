@@ -708,16 +708,17 @@ def test_timer_bell_rings_when_a_timer_runs_out_not_when_cancelled():
 
 
 def test_timer_bell_list_only_rings_the_listed_timers():
-    """#464: timer_bell may be a list of timer entity ids."""
+    """#464: timer_bell_entities limits the ringing timers to a list of entity ids."""
     rung: list = []
-    p, mod = _timer_bell_plugin(HomeAssistantPlugin._bell_option(["timer.tea"]), rung)
+    p, mod = _timer_bell_plugin(HomeAssistantPlugin._bell_option(True, ["timer.tea"]), rung)
     try:
         end = "1970-01-01T00:16:40+00:00"
         for eid in ("timer.tea", "timer.oven"):
             p._on_entities({"a": {eid: {"s": "active", "a": {"finishes_at": end}}}})
             p._on_entities({"c": {eid: {"+": {"s": "idle"}}}})
         assert [r.id for r in rung] == ["timer.tea"]
-        assert HomeAssistantPlugin._bell_option(True) is True and HomeAssistantPlugin._bell_option([]) == frozenset()
+        assert HomeAssistantPlugin._bell_option(True, []) is True
+        assert HomeAssistantPlugin._bell_option(False, ["timer.tea"]) is False
     finally:
         mod.TIMER_BELL_HOOK = None
 
@@ -736,5 +737,54 @@ def test_timer_finished_event_rings_once_even_with_skewed_clocks():
         p._timer_bell = False
         p._on_timer_finished({"data": {"entity_id": "timer.tea"}})
         assert len(rung) == 1
+    finally:
+        mod.TIMER_BELL_HOOK = None
+
+
+async def test_timer_finished_subscription_rings_and_non_admin_falls_back():
+    """#464: with timer_bell the plugin subscribes to timer.finished and rings on it; a user that may not subscribe
+    to it (not on Home Assistant's allow-list for non-administrators) keeps the source running."""
+    import ttywall.plugins.homeassistant as mod
+
+    rung: list = []
+    mod.TIMER_BELL_HOOK = rung.append
+    try:
+        for non_admin in (False, True):
+            f = FakeHA(non_admin=non_admin)
+            f.clock = Clock()
+            f.url = await f.start()
+            h = mk(f, config={**CFG, "timer_bell": True, "timer_bell_entities": ["timer.tea"]})
+            h.start()
+            try:
+                await h.until(lambda: h.snaps)
+                assert [c["event_type"] for c in f.sent("subscribe_events")].count("timer.finished") == 1
+                await f.fire("timer.finished", {"entity_id": "timer.oven"})
+                await f.fire("timer.finished", {"entity_id": "timer.tea"})
+                if not non_admin:
+                    await h.until(lambda: len(rung) == 1)
+                    assert rung[0].id == "timer.tea"
+                else:
+                    await asyncio.sleep(0.2)
+                assert not h.task.done() and f.connections == 1  # the refused subscription did not end the session
+            finally:
+                await h.stop()
+                await f.stop()
+        assert len(rung) == 1
+    finally:
+        mod.TIMER_BELL_HOOK = None
+
+
+def test_timer_restarted_soon_after_its_end_rings_again():
+    """#464: the dedupe of one end does not swallow the next end of a short timer started again."""
+    rung: list = []
+    p, mod = _timer_bell_plugin(True, rung)
+    try:
+        end = "1970-01-01T00:16:40+00:00"
+        p._on_entities({"a": {"timer.tea": {"s": "active", "a": {"finishes_at": end}}}})
+        p._on_timer_finished({"data": {"entity_id": "timer.tea"}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "idle"}}}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "active", "a": {"finishes_at": end}}}}})
+        p._on_timer_finished({"data": {"entity_id": "timer.tea"}})
+        assert len(rung) == 2
     finally:
         mod.TIMER_BELL_HOOK = None
