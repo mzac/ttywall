@@ -1,4 +1,4 @@
-DejaVu Sans Mono (Regular and Bold), bundled unmodified in this directory.
+DejaVu Sans and DejaVu Sans Mono (Regular and Bold), bundled unmodified in this directory.
 Source: https://dejavu-fonts.github.io/ (Debian package fonts-dejavu-core)
 Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of Bitstream, Inc.
 DejaVu changes are in public domain.

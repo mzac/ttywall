@@ -1577,3 +1577,16 @@ text up to 300 characters, lists and mappings as JSON text; at most 500, `facts_
 points thinned for a sparkline) and `pages` (ids of the pages that use the source). All text has control characters made visible. Options and
 secrets are never part of it. `web/static/sourcedata.js` shows it in a dialog from a Status page source row (refreshed every 5 s while open);
 the edit link `sources#edit=<id>` (admins only) opens that source's editor on the Sources page.
+
+## 28. The weather scene (#599; user documentation in `docs/weather.md`)
+
+Page option `graphics: {scene: weather, style: dashboard|pro, source, forecast?, title?, ...}`, rules in `core/weatheropts.py`
+(`normalise`, checked by `build_config`). `render.gfx.make_scene("weather", w, h, fmt=, **options)` returns a `WeatherScene`
+(`render/gfx/weather.py`, true colour like the clock): inputs `set_data(facts, fc_facts)` (the facts of the page's source and of the
+forecast source, fed by `ViewerRegistry._graphics_weather` whenever a source's `last_ok`/state changes), `set_alert`, `set_banner`,
+`set_hints`, `set_help`, `set_motion(bool)`, `set_motion_scale(0..1)`; `wants_motion` is true while the picture has a windsock. The
+scene never sees a source, only facts, through `render/gfx/weatherdata.py` (`dash_data`, `pro_data`: the contract in the units of
+the design, missing = None, implausible readings = None). Drawing: `wxcanvas.py` (canvas, palette, icons, windsock), `wxdash.py`,
+`wxpro.py` (`make_data`, `draw_static`, `sock_spec`; a card that raises is replaced by `---`). The viewers key of the pump is
+`("weather", options, fps, bandwidth)`; `Keyboard.picture` answers `"clock"` (page keys only). The text version is the page's boxes,
+or `render/weathertext.py` for a page without boxes.

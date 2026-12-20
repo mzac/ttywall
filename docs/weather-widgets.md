@@ -91,3 +91,5 @@ text colours.
 
 The example page `example-weather-wall` (`examples/dashboards/weather.yaml`, 192x54 cells = 1920x1080) uses all of them
 with the `weatherflow` source `wf` and the Open-Meteo forecast strip from `wx`.
+
+For a whole screen drawn like the design mockup (one picture instead of boxes) use the weather scene (`docs/weather.md`).

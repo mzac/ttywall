@@ -468,7 +468,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -513,7 +513,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "resolution": {"enum": ["auto", "full", "half"]},
                             "tolerance": {"type": "integer", "minimum": 0, "maximum": 32},
                             # #164: scene clock (render/gfx/studioclock.py; the rules are in core/clockopts.py)
-                            "style": {"enum": ["studio", "analog"]},
+                            "style": {"enum": ["studio", "analog", "dashboard", "pro"]},   # clock: studio|analog; weather: dashboard|pro
                             "face": {"enum": ["round", "square"]},
                             "colour": {"enum": ["red", "amber", "green", "blue", "white"]},
                             "color": {"enum": ["red", "amber", "green", "blue", "white"]},
@@ -535,6 +535,14 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "zones": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
                             "lamps": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
                             "countdown": {"type": "object"},
+                            # #599: scene weather (render/gfx/weather.py; the rules are in core/weatheropts.py)
+                            "forecast": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "title": {"type": "string", "maxLength": 40},
+                            "forecast_label": {"type": "string", "maxLength": 24},
+                            "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+                            "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+                            "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
+                            "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},
@@ -905,6 +913,16 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
             try:
                 clockopts.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")
+            except ValueError as e:
+                raise ConfigError(str(e)) from None
+
+    for name, page in pages.items():
+        g = page.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") == "weather":
+            from ttywall.core import weatheropts
+
+            try:
+                weatheropts.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")
             except ValueError as e:
                 raise ConfigError(str(e)) from None
 

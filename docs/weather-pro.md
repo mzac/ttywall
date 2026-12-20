@@ -17,6 +17,8 @@ example page `example-weather-pro` ("Weather (pro)") in `examples/dashboards/wea
 
 All six take the option `pixels: auto|off` (`off`: always text).
 
+For a whole screen drawn like the mockup instead of separate boxes use the weather scene, style `pro` (`docs/weather.md`).
+
 ## Which source offers which panel
 
 The panels read the weather data contract ([weather-contract.md](weather-contract.md)), so they are not tied to one

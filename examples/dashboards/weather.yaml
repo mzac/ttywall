@@ -37,8 +37,12 @@ pages:
       - {widget: hz.space, at: [14, 4, 10, 5], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
+  # The two pages below are weather scenes (#599, docs/weather.md): on a graphics display with a true-colour framebuffer the
+  # whole screen is one picture (style dashboard / pro, drawn like the design mockups); everywhere else (text displays, the
+  # mirror, /view) the boxes are the page. Set `title` to the name of your place; `latitude`/`longitude` only place the sun.
   example-weather-wall:
     grid: {cols: 48, rows: 27}
+    graphics: {scene: weather, style: dashboard, source: wf, forecast: wx, title: Home}
     boxes:
       - {widget: wind_compass, at: [0, 0, 16, 15], title: Wind, options: {source: wf}}
       - {widget: wind_sock, at: [16, 0, 12, 7], title: Windsock, options: {source: wf}}
@@ -57,6 +61,7 @@ pages:
   example-weather-pro:
     title: Weather (pro)
     grid: {cols: 24, rows: 24}
+    graphics: {scene: weather, style: pro, source: wf, forecast: wx, title: Home}
     boxes:
       - {widget: wf.metar_line, at: [0, 0, 24, 2], title: "Observation (not a METAR)"}
       - {widget: wf.meteogram, at: [0, 2, 18, 10], title: Meteogram}

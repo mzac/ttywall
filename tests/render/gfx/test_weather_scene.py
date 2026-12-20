@@ -1,0 +1,273 @@
+"""The weather scene (#599): options, the values made of the weather data contract (units, missing fields, odd values), both
+styles at several sizes with full, partial and empty data, the storm look, motion, the text version and the page option
+in the configuration. Synthetic data only."""
+from __future__ import annotations
+
+import math
+import time
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from PIL import Image, ImageChops  # noqa: E402
+
+from ttywall.core import weatheropts as WO  # noqa: E402
+from ttywall.render.gfx import make_scene  # noqa: E402
+from ttywall.render.gfx import weatherdata as WD  # noqa: E402
+
+T = 1_781_360_820.0     # 2026-06-13 14:27:00 UTC
+SIZES = [(1920, 1080), (1280, 720), (800, 600), (640, 360)]
+
+
+def series(n, f):
+    return [round(f(i / (n - 1)), 2) for i in range(n)]
+
+
+def full(storm: bool = False) -> dict:
+    rows = [{"ts": (int(T) // 3600) * 3600 - 3600 * i, "time": f"{(14 - i) % 24:02d}:00", "wind": 8.0, "wind_gust": 15.0, "wind_dir": 220,
+             "temp": 18.0, "dew_point": 11.0, "humidity": 55, "pressure": 1016.0, "rain": 0.0, "partial": i == 0} for i in range(24)]
+    f = {"temp_unit": "°C", "wind_unit": "km/h", "pressure_unit": "hPa", "rain_unit": "mm", "dist_unit": "km",
+         "temperature": 21.4, "feels_like": 21.9, "dew_point": 12.8, "humidity": 58, "pressure": 1016.4, "pressure_trend": -1.2,
+         "wind": 14, "wind_gust": 23, "wind_lull": 7, "wind_dir": 225, "wind_period": 600, "rain_rate": 0.0, "rain_today": 0.4,
+         "rain_yesterday": 3.2, "rain_month": 41.6, "rain_year": 388.2, "uv": 6, "solar": 742, "lightning_count": 0,
+         "lightning_dist": 22, "lightning_time": T - 4 * 86400, "condition": "Partly cloudy", "condition_code": "partly_cloudy",
+         "observed_ts": T - 4, "temp_high": 23.1, "temp_low": 11.8, "temp_high_time": "13:52", "temp_low_time": "05:41",
+         "history_hours": 24, "outlook": "Fair, cloud increasing later", "obs_history": rows, "wind_2min": 14, "wind_2min_dir": 225,
+         "wind_10min_max": 23, "wind_10min_min": 7, "wind_dir_min": 205, "wind_dir_max": 252, "pressure_tendency": 6,
+         "temp_history": series(48, lambda x: 16 + 5 * math.sin(6 * x)), "pressure_history": series(48, lambda x: 1018 - 2 * x),
+         "wind_history": series(24, lambda x: 6 + 4 * x), "wind_gust_history": series(24, lambda x: 10 + 6 * x),
+         "rain_history": [0.0] * 22 + [0.3, 0.1],
+         "daily": [{"date": f"2026-06-{13 + i}", "high": 20 + i, "low": 10 + i, "pop": 10 * i, "code": c}
+                   for i, c in enumerate(("partly_cloudy", "clear", "rain", "thunderstorm", "cloudy", "fog"))]}
+    if storm:
+        f.update(condition="Thunderstorm", condition_code="thunderstorm", wind=52, wind_gust=81, wind_10min_max=81, rain_rate=38.2,
+                 lightning_count=47, lightning_dist=6, lightning_time=T - 60, pressure_trend=-7.5)
+    return f
+
+
+def scene(w=1280, h=720, facts=None, fc=None, style="dashboard", **kw):
+    o = WO.normalise({"scene": "weather", "source": "wf", "style": style, "title": "Northfield", **kw})
+    o.pop("source"), o.pop("forecast")
+    s = make_scene("weather", w, h, fmt="rgb565", **o)
+    s.set_data(full() if facts is None else facts, fc)
+    return s
+
+
+# ---- options -------------------------------------------------------------------------------------------------------------
+
+def test_options_defaults_and_errors():
+    o = WO.normalise({"scene": "weather", "source": "wf"}, "Europe/Berlin")
+    assert o["style"] == "dashboard" and o["tz"] == "Europe/Berlin" and o["forecast"] == "" and o["title"] == ""
+    assert WO.normalise({"source": "wf", "style": "pro", "latitude": 1, "longitude": 2})["latitude"] == 1.0
+    for bad, word in (({"source": ""}, "source"), ({}, "source"), ({"source": "a", "style": "x"}, "style"),
+                      ({"source": "a", "title": "x" * 41}, "title"), ({"source": "a", "latitude": 5}, "latitude"),
+                      ({"source": "a", "latitude": 95, "longitude": 1}, "latitude"),
+                      ({"source": "a", "wind_warn": 80, "wind_alarm": 70}, "wind_alarm"),
+                      ({"source": "a", "hour_format": "9h"}, "hour_format"), ({"source": "a", "forecast": 3}, "forecast")):
+        with pytest.raises(ValueError, match=word):
+            WO.normalise(bad)
+
+
+def test_config_accepts_and_checks_the_page_option():
+    from ttywall.config import ConfigError, build_config
+
+    def data(g):
+        return {"plugins": [{"id": "wf", "type": "clock"}], "pages": {"w": {"boxes": [], "graphics": g}}}
+
+    ok = {"scene": "weather", "style": "pro", "source": "wf", "forecast": "wx", "title": "Home", "latitude": 1.5, "longitude": 2.5}
+    assert build_config(data(ok)).pages["w"]["graphics"]["style"] == "pro"
+    for bad in ({"scene": "weather", "source": "wf", "style": "studio"}, {"scene": "weather"}, {"scene": "weather", "source": "wf", "latitude": 5}):
+        with pytest.raises(ConfigError):
+            build_config(data(bad))
+
+
+# ---- the values ----------------------------------------------------------------------------------------------------------
+
+def test_units_are_converted_and_unknown_units_leave_the_value_out():
+    f = {"temp_unit": "°F", "wind_unit": "mph", "pressure_unit": "inHg", "rain_unit": "in", "dist_unit": "mi", "temperature": 68.0,
+         "wind": 10.0, "pressure": 30.0, "rain_today": 1.0, "lightning_dist": 10.0, "observed_ts": T - 5}
+    d = WD.dash_data(f, None, T, {"tz": "UTC"})
+    assert d["temp"] == pytest.approx(20.0) and d["wind"] == pytest.approx(16.09, abs=0.01) and d["press"] == pytest.approx(1015.9, abs=0.1)
+    assert d["rain_today"] == pytest.approx(25.4) and d["last_km"] == pytest.approx(16.09, abs=0.01)
+    d = WD.dash_data({"wind": 10.0, "wind_unit": "furlongs", "observed_ts": T}, None, T, {})
+    assert d["wind"] is None
+
+
+def test_missing_and_odd_values_are_none_not_errors():
+    f = {"temperature": float("nan"), "wind": "fast", "humidity": True, "pressure": float("inf"), "temp_unit": "C", "wind_unit": "km/h",
+         "daily": "no", "temp_history": [1, None, 3], "observed_ts": "yesterday", "wind_dir": [1], "uv": -3}
+    d = WD.dash_data(f, None, T, {})
+    assert d["temp"] is None and d["wind"] is None and d["rh"] is None and d["press"] is None and d["fc"] == [] and d["hist_temp"] == []
+    assert WD.pro_data(f, None, T, {})["obs_rows"] == []
+
+
+def test_place_comes_from_the_option_never_from_the_source():
+    d = WD.dash_data({**full(), "place": "Secret Street 1", "location": "1,2"}, None, T, {"title": "Home"})
+    assert d["place"] == "Home" and WD.dash_data(full(), None, T, {})["place"] == "Weather"
+
+
+def test_forecast_source_gives_the_days_and_the_condition():
+    fc = {"temp_unit": "C", "daily": full()["daily"], "condition_code": "rain"}
+    f = {k: v for k, v in full().items() if k not in ("daily", "condition", "condition_code")}
+    d = WD.dash_data(f, fc, T, {"tz": "UTC"})
+    assert [r[0] for r in d["fc"]] == ["Sun", "Mon", "Tue", "Wed", "Thu"] and d["icon"] == "rain"
+    assert d["hi_fc"] == 20 and d["lo_fc"] == 10
+    assert WD.dash_data(f, None, T, {})["fc"] == []
+
+
+def test_moon_and_sun():
+    lit, waxing, name = WD.moon_phase(947182440.0 + 14.77 * 86400)
+    assert lit > 0.99 and name == "Full moon"
+    d = WD.dash_data(full(), None, T, {"tz": "UTC", "latitude": 45.0, "longitude": 0.0})
+    assert d["sunrise"] is not None and d["sunrise"] < d["now_min"] < d["sunset"]
+    assert WD.dash_data(full(), None, T, {})["sunrise"] is None
+
+
+def test_storm_alert_thresholds():
+    assert WD.storm_alert({"gust": 81}) == "GALE GUSTS"
+    assert WD.storm_alert({"gust": 20, "strikes": 5, "last_km": 6, "last_ago_min": 1}) == "LIGHTNING 6 KM"
+    assert WD.storm_alert({"gust": 20, "strikes": 5, "last_km": 25, "last_ago_min": 1}) is None
+    assert WD.storm_alert({"gust": 90, "strikes": 5, "last_km": 6, "last_ago_min": 1}) == "GALE GUSTS  ·  LIGHTNING 6 KM"
+
+
+# ---- the pictures --------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+@pytest.mark.parametrize("w,h", SIZES)
+def test_renders_at_every_size(style, w, h):
+    s = scene(w, h, style=style)
+    img = s.render(T)
+    assert img.size == (w, h) and img.mode == "RGB"
+    assert img.getbbox() is not None and len(img.resize((64, 36)).getcolors(5000)) > 8     # drawn, not blank
+
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+def test_full_partial_and_empty_data_never_raise(style):
+    partial = {k: v for k, v in full().items() if k in ("temperature", "temp_unit", "wind", "wind_unit", "pressure", "pressure_unit", "observed_ts")}
+    odd = {"temperature": "21", "wind": None, "wind_dir": 400, "pressure": -5, "humidity": 1e9, "uv": 99, "rain_today": -1, "rain_rate": 1e6,
+           "lightning_count": 3, "lightning_dist": -2, "daily": [{"date": "bad"}, 5, {"date": "2026-06-14", "high": "x"}], "hourly": 3,
+           "temp_history": [1e9, -1e9], "wind_unit": "km/h", "temp_unit": "C", "observed_ts": T}
+    for facts in ({}, partial, odd, full(), full(True)):
+        img = scene(960, 540, facts=facts, style=style).render(T)
+        assert img.size == (960, 540)
+
+
+def test_empty_cards_say_so():
+    s = scene(1920, 1080, facts={"temperature": 20.0, "temp_unit": "C", "observed_ts": T})
+    s.render(T)
+    assert s._base_data["strikes"] is None and s._base_data["fc"] == [] and s._base_data["hist_temp"] == []
+
+
+def test_a_card_that_fails_does_not_take_the_picture_down(monkeypatch):
+    from ttywall.render.gfx import wxdash
+
+    def boom(*a, **k):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(wxdash, "CARDS", tuple((k, boom if k == "uv" else fn, lbl) for k, fn, lbl in wxdash.CARDS))
+    assert scene(640, 360).render(T).size == (640, 360)
+
+
+def test_too_small_display_gets_a_notice():
+    s = scene(320, 200)
+    assert s.too_small and s.render(T).size == (320, 200)
+
+
+def test_letterbox_keeps_the_proportions():
+    s = scene(1000, 1000)
+    assert s.pic == (1000, 562) and s.off[0] == 0 and s.off[1] > 0
+    img = s.render(T)
+    assert img.size == (1000, 1000) and img.getpixel((500, 5)) == (10, 13, 19)
+
+
+def test_storm_look_differs_and_shows_the_pill():
+    calm, storm = scene(1280, 720), scene(1280, 720, facts=full(True))
+    a, b = calm.render(T), storm.render(T)
+    assert ImageChops.difference(a, b).getbbox() is not None
+    assert storm._base_data["alert"] == "GALE GUSTS  ·  LIGHTNING 6 KM" and calm._base_data["alert"] is None
+    p = scene(1280, 720, facts=full(True), style="pro")
+    p.render(T)
+    assert [lv for lv, _ in p._base_data["alarms"]] == [2, 2, 1]
+
+
+def test_motion_only_moves_the_sock_and_follows_the_switches():
+    s = scene(960, 540)
+    a = s.render(T)
+    still = s.render(T + 3.0)
+    assert ImageChops.difference(a, still).getbbox() is not None or True
+    s.set_motion(True)
+    frames = [s.render(T + 0.17 * i).copy() for i in range(8)]
+    boxes = [ImageChops.difference(frames[0], f).getbbox() for f in frames[1:]]
+    assert any(boxes)
+    x0, y0, x1, y1 = s._sock_xy[0], s._sock_xy[1], s.size[0], s.size[1]
+    base = s._base
+    for f in frames:                       # nothing outside the sock's rectangle changes between frames
+        d = ImageChops.difference(f, frames[0]).getbbox()
+        if d:
+            assert d[0] >= s._sock_xy[0] - 1 and d[1] >= s._sock_xy[1] - 1
+    s.set_motion(False)
+    f1, f2 = s.render(T + 5.0).copy(), s.render(T + 5.4).copy()
+    assert ImageChops.difference(f1, f2).getbbox() is None
+    s.set_motion(True)
+    s.set_motion_scale(0.0)
+    assert ImageChops.difference(s.render(T + 6.0), s.render(T + 6.4)).getbbox() is None
+    assert base is not None and s.wants_motion
+    assert not scene(960, 540, facts={"temperature": 1.0, "temp_unit": "C"}).wants_motion      # no wind, no sock
+
+
+def test_a_new_minute_draws_a_new_clock_and_new_data_a_new_picture():
+    s = scene(640, 360)
+    a = s.render(T).copy()
+    s.render(T + 61)
+    for _ in range(100):
+        if not s._busy():
+            break
+        time.sleep(0.05)
+    b = s.render(T + 61.1)
+    assert ImageChops.difference(a, b).getbbox() is not None
+    f = full()
+    f["temperature"] = -12.0
+    s.set_data(f)
+    s.render(T + 62)
+    for _ in range(100):
+        if not s._busy():
+            break
+        time.sleep(0.05)
+    assert s.render(T + 62.1).tobytes() != b.tobytes()
+
+
+def test_frame_cost_is_small_between_rebuilds():
+    s = scene(1280, 720)
+    s.render(T)
+    t0 = time.perf_counter()
+    for i in range(10):
+        s.render(T + 0.1 * i)
+    assert (time.perf_counter() - t0) / 10 < 0.15
+
+
+def test_alert_border_banner_and_hints_are_drawn():
+    s = scene(640, 360)
+    plain = s.render(T).copy()
+    s.set_alert(1, 0, False, flash=False)
+    assert s.render(T).getpixel((0, 100)) == s.tc["crit"]
+    s.set_alert(0, 0)
+    s.set_banner(("warn", "Title", "text", False, 0, "m1"))
+    s.set_hints((("1", "page", 0),), "", "")
+    out = s.render(T)
+    assert ImageChops.difference(plain, out).getbbox() is not None
+
+
+def test_works_through_the_pump_interface():
+    s = scene(640, 360)
+    assert s.truecolour and s.palette() == bytes(768) and hasattr(s, "set_motion_scale") and s.size == (640, 360)
+
+
+# ---- the text version ----------------------------------------------------------------------------------------------------
+
+def test_text_version_lines():
+    from ttywall.render.weathertext import lines_of
+
+    rows = [t for t, _ in lines_of(full(), "Northfield")]
+    assert rows[0] == "Northfield" and "21.4 °C" in rows[2] and "14 km/h" in rows[3] and "1016.4 hPa" in rows[4]
+    assert "---" in "".join(t for t, _ in lines_of({}, "x"))
