@@ -38,6 +38,22 @@ class PendingSecrets:
         self._sweep()
         return [k[2] for k in self._items if k[0] == owner and k[1] == page]
 
+    def values(self, owner: str, page: str) -> dict[str, str]:
+        """The owner's pending values of ``page`` (name -> value), for a preview to draw with; never sent to a browser."""
+        self._sweep()
+        return {k[2]: v for k, (v, _) in self._items.items() if k[0] == owner and k[1] == page}
+
+    def move(self, owner: str, old: str, new: str) -> int:
+        """The page is named ``new`` now: the owner's values of ``old`` follow it. Returns how many moved (0 when
+        ``new`` already has values of its own: nothing is overwritten)."""
+        self._sweep()
+        if old == new or any(k[0] == owner and k[1] == new for k in self._items):
+            return 0
+        keys = [k for k in self._items if k[0] == owner and k[1] == old]
+        for k in keys:
+            self._items[(owner, new, k[2])] = self._items.pop(k)
+        return len(keys)
+
     def drop(self, owner: str, page: str, name: str) -> bool:
         return self._items.pop((owner, page, name), None) is not None
 

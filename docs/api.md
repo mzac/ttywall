@@ -188,6 +188,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/pages/template-preview` | admin | Filled text of a template box from the live state, with the mistakes of each placeholder |
 | PUT | `/pages/{id}` | admin | Create or replace a page |
 | DELETE | `/pages/{id}` | admin | Delete a page |
+| POST | `/pages/{id}/pending-secrets/move` | admin | A page not saved yet was renamed (to): its pending qr passwords follow |
 | POST | `/pages/{id}/rename` | admin | Rename a page and every reference to it |
 | PUT | `/pages/{id}/secrets/{name}` | admin | Store the write-only Wi-Fi password of a qr box (value; never returned; a page not saved yet keeps it pending in memory) |
 | DELETE | `/pages/{id}/secrets/{name}` | admin | Remove a stored qr box password |

@@ -1769,7 +1769,15 @@
       $('pe-qr-pw').disabled = $('pe-qr-set').disabled = pageLocked || !$('page-id').value.trim();
       $('pe-qr-clear').disabled = pageLocked || !has;
     }
-    $('page-id').addEventListener('input', syncQr);  // a new page's password can be typed once it has a name (#415)
+    $('page-id').addEventListener('input', syncQr);
+    // a page not saved yet that is renamed after a password was typed: the server moves the pending password along
+    $('page-id').addEventListener('change', function () {
+      var now = $('page-id').value.trim();
+      if (pageStored || !pwPageId || pwPageId === now || !now) return;
+      var from = pwPageId;
+      api('POST', 'pages/' + encodeURIComponent(from) + '/pending-secrets/move', { to: now }).then(function () { pwPageId = now; schedulePreview(); }, function (e) { say(e.message); });
+    });  // a new page's password can be typed once it has a name (#415)
+    var pwPageId = '';  // the id a pending password was stored under (a page not saved yet)
     function qrOptions(fn) {
       if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
       fn(o);
@@ -1790,6 +1798,7 @@
       if (o === null || !v) { say('type the password first'); return; }
       var name = o.password_secret || 'qr_' + Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(10)), function (x) { return 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(x % 36); }).join('');
       api('PUT', 'pages/' + encodeURIComponent($('page-id').value.trim()) + '/secrets/' + name, { value: v }).then(function () {
+        pwPageId = $('page-id').value.trim();
         $('pe-qr-pw').value = ''; pushUndo();
         qrOptions(function (oo) { oo.password_secret = name; });
         say(pageStored ? 'password stored: save the page to use it' : 'password kept until you save the page');

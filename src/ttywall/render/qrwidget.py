@@ -28,6 +28,7 @@ square. Light is grey and dark is black (colours 7 and 0: they work as backgroun
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import logging
 from typing import Any, Callable, Collection, Mapping
 
@@ -96,11 +97,27 @@ def set_secret_lookup(fn: Callable[[str], str | None] | None) -> None:
     _lookup = fn
 
 
+_preview_pending: ContextVar[Mapping[str, str] | None] = ContextVar("qr_preview_pending", default=None)
+
+
+def preview_pending(values: Mapping[str, str] | None):
+    """Passwords typed for a page not saved yet, for the duration of one editor preview render (a context variable:
+    the value is only ever drawn into the code). Returns the token for ``reset_preview_pending``."""
+    return _preview_pending.set(values or None)
+
+
+def reset_preview_pending(token) -> None:
+    _preview_pending.reset(token)
+
+
 def password_of(options: Mapping[str, Any]) -> str | None:
     """The Wi-Fi password: the write-only one stored in the settings (``password_secret``), else from
     ``password_file`` / ``password_env``; None when none is set."""
     name = _clean(options.get("password_secret"))
     if name:
+        pend = _preview_pending.get()
+        if pend and pend.get(name):
+            return pend[name]
         try:
             pw = _lookup(name) if _lookup else None
         except Exception:  # an undecryptable value (master key changed): never with the value or the name
