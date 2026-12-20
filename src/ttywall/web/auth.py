@@ -180,8 +180,13 @@ class AuthService:
         self._hash_sem: asyncio.Semaphore | None = None
         self.ha = ha
         self._ingress_key = secrets.token_bytes(32)  # CSRF tokens of ingress requests (no cookie, no session row)
+        # settings.general.proxy_auth (14.4), set by the app; None = off
+        self.proxy_auth_getter: Callable[[], Any] | None = None
+        self._proxy_denied: dict[str, float] = {}  # user -> last audit time of a refusal
         try:
             self.trusted = [ipaddress.ip_network(p, strict=False) for p in trusted_proxies]
+            # only the configured proxies may vouch for a sign-in header (never the ingress peer: it sends X-Remote-User-*)
+            self.proxy_nets = list(self.trusted)
             # Home Assistant: the Supervisor's ingress proxy is a trusted proxy (X-Ingress-Path, X-Forwarded-*)
             self.ingress_nets = [ipaddress.ip_network(p, strict=False) for p in ha.ingress_peers] if ha.enabled else []
             self.trusted += self.ingress_nets
@@ -350,6 +355,87 @@ class AuthService:
         return Principal("session", row["name"], row["role"], ROLE_SCOPES.get(row["role"], frozenset({"read"})),
                          row["id"], False, None, csrf)
 
+    def _proxy_conf(self) -> dict | None:
+        try:
+            c = self.proxy_auth_getter() if self.proxy_auth_getter else None
+        except Exception:  # noqa: BLE001 - a broken getter must not open or break sign-in
+            return None
+        if not isinstance(c, dict) or c.get("enabled") is not True or not c.get("user_header"):
+            return None
+        return c
+
+    def proxy_peer(self, request: web.Request) -> bool:
+        """The TCP peer is inside TTYWALL_TRUSTED_PROXIES (the Home Assistant ingress peer does not count)."""
+        try:
+            ip = ipaddress.ip_address(request.remote or "")
+        except ValueError:
+            return False
+        return any(ip in n for n in self.proxy_nets)
+
+    def proxy_principal(self, request: web.Request) -> Principal | None:
+        """14.4: sign in from the authenticating proxy's user and groups headers, believed only from a trusted
+        proxy peer. Users are linked by the header value (``identities``, provider ``proxy``); the role comes from
+        the groups at every request. No matching group: no sign-in (the request is then judged as if unauthenticated)."""
+        conf = self._proxy_conf()
+        if conf is None or not self.proxy_peer(request):
+            return None
+        if len(request.headers.getall(conf["user_header"], [])) != 1:
+            return None  # absent, or repeated (ambiguous)
+        name = request.headers[conf["user_header"]].strip()
+        if not name or len(name) > 128 or not name.isprintable():
+            return None
+        groups_header = conf.get("groups_header") or ""
+        sep = conf.get("groups_separator") or ","
+        got = request.headers.getall(groups_header, []) if groups_header else []
+        groups = {g.strip().lower() for v in got for g in v.split(sep) if g.strip()}
+        want = None
+        if groups & {str(g).lower() for g in conf.get("admin_groups") or ()}:
+            want = "admin"
+        elif groups & {str(g).lower() for g in conf.get("viewer_groups") or ()}:
+            want = "viewer"
+        if want is None:
+            now = self.clock()
+            if now - self._proxy_denied.get(name, -1e9) > 600 and len(self._proxy_denied) < 1000:
+                self._proxy_denied[name] = now
+                self.settings.audit("system", "proxy_login_refused", f"{name[:128]}: no mapped group",
+                                    self.client_ip(request))
+            self.count_failure("proxy")
+            return None
+        row = self.db.one("SELECT u.* FROM identities i JOIN users u ON u.id=i.user_id "
+                          "WHERE i.provider='proxy' AND i.subject=?", (name,))
+        if row is None:
+            row = self._create_proxy_user(name, want, self.client_ip(request))
+        elif row["role"] != want:
+            if want == "viewer" and row["role"] == "admin" and self.db.one(
+                    "SELECT 1 FROM users WHERE role='admin' AND disabled=0 AND id<>? LIMIT 1", (row["id"],)) is None:
+                want = "admin"  # the last active administrator is never demoted
+            if want != row["role"]:
+                self.db.execute("UPDATE users SET role=? WHERE id=?", (want, row["id"]))
+                self.settings.audit("system", "role_changed", f"{row['name']}: {want} (proxy)")
+                row = self.db.one("SELECT * FROM users WHERE id=?", (row["id"],))
+        if row["disabled"]:
+            return None
+        now = self.clock()
+        if row["last_login"] is None or now - row["last_login"] > 300:
+            self.db.execute("UPDATE users SET last_login=? WHERE id=?", (now, row["id"]))
+        csrf = hmac.new(self._ingress_key, f"proxy:{row['id']}".encode(), hashlib.sha256).hexdigest()
+        return Principal("session", row["name"], row["role"], ROLE_SCOPES.get(row["role"], frozenset({"read"})),
+                         row["id"], False, None, csrf)
+
+    def _create_proxy_user(self, subject: str, role: str, address: str) -> Any:
+        """A user with no usable password, linked to the header value. A local user of the same name is never
+        taken over: the new one gets a suffixed name."""
+        uname, n = subject, 1
+        while self.user_by_name(uname) is not None:
+            n += 1
+            uname = f"{subject}@proxy" if n == 2 else f"{subject}@proxy{n - 1}"
+        with self.db.transaction():
+            uid = self.db.execute("INSERT INTO users (name, password_hash, role, must_change, created) "
+                                  "VALUES (?,NULL,?,0,?)", (uname, role, self.clock())).lastrowid
+            self.db.execute("INSERT INTO identities (provider, subject, user_id) VALUES ('proxy',?,?)", (subject, uid))
+        self.settings.audit("system", "user_created", f"{uname} (proxy header)", address)
+        return self.db.one("SELECT * FROM users WHERE id=?", (uid,))
+
     def _create_ha_user(self, subject: str, name: str, role: str, address: str) -> Any:
         """A user with no usable password, linked to the Home Assistant user id. A local user of the same name is
         never taken over: the new one gets a suffixed name."""
@@ -481,6 +567,9 @@ class AuthService:
         ing = self.ingress_principal(request)
         if ing is not None:
             return ing
+        prx = self.proxy_principal(request)
+        if prx is not None:
+            return prx
         raw = request.cookies.get(COOKIE)
         if raw:
             p = self.session_principal(raw)
@@ -499,7 +588,7 @@ class AuthService:
         if p.kind != "session" or p.session_hash is not None or p.user_id is None:
             return False
         row = self.db.one("SELECT u.password_hash FROM users u JOIN identities i ON i.user_id=u.id "
-                          "WHERE u.id=? AND i.provider='home-assistant'", (p.user_id,))
+                          "WHERE u.id=? AND i.provider IN ('home-assistant','proxy')", (p.user_id,))
         return row is not None and row["password_hash"] is None
 
     async def reauthenticate(self, p: Principal, password: Any, address: str) -> None:

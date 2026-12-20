@@ -29,6 +29,8 @@ def principal_doc(p: Principal, ctx) -> dict:
 async def methods(request: web.Request) -> web.Response:
     auth = request.app[CTX].auth
     doc: dict = {"local": True, "setup_pending": auth.setup_pending}
+    if auth._proxy_conf() is not None and auth.proxy_peer(request):
+        doc["proxy"] = True  # the request came through the authenticating proxy
     if auth.setup_pending and not auth.host_allowed_for_default_login(request):
         doc["host_not_allowed"] = auth.request_host(request)[:100]
     elif auth.setup_pending:  # first run (14.2): the default login is shown until it is changed

@@ -115,3 +115,17 @@ Every source plugin is read-only toward its source, but give it a read-only acco
 only has get/list/watch on named resources, never Secrets, and CI fails if that changes. Plugins run in the server
 process with every credential: they come only from the image or from directories you name in the process settings, not
 from the web interface.
+
+## Sign-in from a reverse proxy (trusted header)
+
+For set-ups where an authenticating proxy (oauth2-proxy, Authelia, Authentik, ...) already sits in front of ttywall.
+Off by default. Turn it on in Settings > General > "Sign-in from a reverse proxy" (`general.proxy_auth`) by naming the
+header that carries the user name, the header that carries the groups, and which groups mean administrator or viewer.
+
+- The headers are believed only when the connection comes from an address in `TTYWALL_TRUSTED_PROXIES` (a server
+  setting; the web interface cannot widen it). From any other address they are ignored.
+- The server must be reachable only through that proxy, and the proxy must remove these headers from incoming requests
+  before it sets its own. Otherwise anyone who can reach the server directly through a trusted address could choose their own role.
+- A user whose groups match neither list is not signed in. Roles follow the groups at every request; the last active
+  administrator is never demoted. Users are created on first sight, without a password; a local user of the same name
+  is not taken over. Local sign-in keeps working as break-glass. Refusals and new users appear in the audit log.
