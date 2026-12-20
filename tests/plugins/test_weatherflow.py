@@ -586,3 +586,19 @@ def test_sensor_report_flag_needs_a_missing_value():
     assert tp.sensor_report(0xa29ff, ok) == ([], ["lightning noise", "lightning disturber"], 0xa2800)
     assert tp.sensor_report(0x20, tp.parse_packet(fk.obs_st(T0, rh=None)))[0] == ["humidity failed"]
     assert tp.sensor_report(0x20, None)[0] == []
+
+
+async def test_sensor_failure_holds_across_air_and_sky_packets():
+    p, h, hub = mk()
+    h.start()
+    try:
+        air = json.dumps({"serial_number": fk.AR, "type": "obs_air", "hub_sn": fk.HB,
+                          "obs": [[int(T0), 998.0, None, 60.0, 2, 12, 3.4, 1]]}).encode()
+        await feed(h, hub, air, fk.device_status(T0, status=0x10))
+        await h.until(lambda: h.item("sensor/temperature failed") is not None)
+        await feed(h, hub, fk.obs_sky(T0 + 30), fk.device_status(T0 + 30, status=0x10))
+        await h.until(lambda: h.last.facts.get("uv") is not None)
+        assert h.item("sensor/temperature failed") is not None    # a SKY packet has no temperature: no evidence either way
+    finally:
+        await h.stop()
+        hub.close()

@@ -139,7 +139,7 @@ class WeatherFlowPlugin(Plugin):
         self.dropped = 0
         self.other: set[str] = set()
         self.latest: dict[str, Any] = {}
-        self.last_obs: Mapping[str, Any] | None = None     # the latest observation packet, as parsed
+        self.last_obs: dict[str, Any] | None = None    # the latest value per key over obs_st/obs_air/obs_sky, as parsed
         self.obs_ts = 0.0
         self.obs_t = 0.0                 # the station's own time of the latest observation
         self.series: deque[tuple[float, float | None, float | None, float | None, float | None]] = deque(maxlen=2 * (HOURS_KEPT * 60 + 60))  # AIR + SKY: two observations a minute
@@ -221,7 +221,7 @@ class WeatherFlowPlugin(Plugin):
 
     def _obs(self, pkt: Mapping[str, Any], now: float) -> None:
         ts = pkt["ts"]
-        self.last_obs = pkt
+        self.last_obs = {**(self.last_obs or {}), **pkt}   # AIR + SKY alternate: keep each one's keys, else flags flap
         keys = [k for k in pkt if k not in ("type", "serial", "hub", "ts", "rain", "strike_count", "strike_dist")]
         for k in keys:
             self.latest[k] = pkt[k]
