@@ -38,6 +38,31 @@ def _int(v: Any) -> int:
     return int(v) if v not in (None, "") else 0
 
 
+def _label_set(raw: Any) -> set[str]:
+    """Checkmk labels (a mapping key -> value from the REST API) as ``key:value`` strings."""
+    if isinstance(raw, dict):
+        return {f"{k}:{v}" for k, v in raw.items()}
+    if isinstance(raw, list):  # older answers: a list of [key, value] pairs
+        return {f"{p[0]}:{p[1]}" for p in raw if isinstance(p, (list, tuple)) and len(p) == 2}
+    return set()
+
+
+def _folder(filename: Any) -> str:
+    """The Setup folder of a host from its livestatus ``filename`` (``/wato/servers/linux/hosts.mk``)."""
+    parts = [p for p in str(filename or "").split("/") if p]
+    if parts and parts[0] == "wato":
+        parts = parts[1:]
+    return "/".join(parts[:-1]) if parts and parts[-1].endswith(".mk") else "/".join(parts)
+
+
+def _norm_folder(f: str) -> str:
+    return "/".join(p for p in str(f).split("/") if p)
+
+
+def _in_folders(folder: str, folders: list[str]) -> bool:
+    return any(f == "" or folder == f or folder.startswith(f + "/") for f in folders)
+
+
 class CheckmkPlugin(Plugin):
     api = 1
     name = "checkmk"
@@ -65,7 +90,18 @@ class CheckmkPlugin(Plugin):
                          "description": "What each state means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 4, "group": "Problems", "advanced": True}},
+                         "x-ttywall": {"order": 7, "group": "Problems", "advanced": True}},
+            "host_labels": {"type": "array", "items": {"type": "string", "pattern": "^[^:]+:.*$"}, "default": [],
+                            "title": "Host labels",
+                            "description": "Only hosts with all of these labels (key:value), and their services",
+                            "x-ttywall": {"order": 4, "group": "Filters"}},
+            "service_labels": {"type": "array", "items": {"type": "string", "pattern": "^[^:]+:.*$"}, "default": [],
+                               "title": "Service labels",
+                               "description": "Only services with all of these labels (key:value); hosts are not filtered by it",
+                               "x-ttywall": {"order": 5, "group": "Filters"}},
+            "folders": {"type": "array", "items": {"type": "string"}, "default": [], "title": "Folders",
+                        "description": "Only hosts in one of these Setup folders or below (servers/linux; / = all), and their services",
+                        "x-ttywall": {"order": 6, "group": "Filters"}},
         },
     }
 
@@ -104,14 +140,37 @@ class CheckmkPlugin(Plugin):
         return out
 
     async def poll(self, ctx: Context) -> Snapshot:
-        hosts = await self._rows(ctx, "/domain-types/host/collections/all", HOST_COLUMNS, None)
-        services = await self._rows(ctx, "/domain-types/service/collections/all", SERVICE_COLUMNS, NOT_OK)
+        # Filters are applied here, on extra columns read only when a filter is set (labels and folders are not
+        # livestatus filters every Checkmk version takes the same way).
+        host_labels = set(ctx.config.get("host_labels") or ())
+        service_labels = set(ctx.config.get("service_labels") or ())
+        folders = [_norm_folder(f) for f in ctx.config.get("folders") or ()]
+        hcols, scols = list(HOST_COLUMNS), list(SERVICE_COLUMNS)
+        if host_labels:
+            hcols.append("labels")
+            scols.append("host_labels")
+        if folders:
+            hcols.append("filename")
+            scols.append("host_filename")
+        if service_labels:
+            scols.append("labels")
+        hosts = await self._rows(ctx, "/domain-types/host/collections/all", hcols, None)
+        services = await self._rows(ctx, "/domain-types/service/collections/all", scols, NOT_OK)
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         items: list[Item] = []
         facts = {"hosts_up": 0, "hosts_down": 0, "hosts_unreachable": 0, "services_warning": 0,
-                 "services_critical": 0, "services_unknown": 0, "soft": 0, "acked": 0}
+                 "services_critical": 0, "services_unknown": 0, "soft": 0, "acked": 0,
+                 "problems_hosts": 0, "problems_services": 0}
+
+        def wanted(row: Mapping[str, Any], prefix: str) -> bool:
+            if host_labels and not host_labels <= _label_set(row.get(prefix + "labels")):
+                return False
+            return not folders or _in_folders(_folder(row.get(prefix + "filename")), folders)
+
         try:
             for h in hosts:
+                if not wanted(h, ""):
+                    continue
                 state, hard = _int(h["state"]), _int(h.get("state_type", 1)) == 1
                 if state == 0:
                     facts["hosts_up"] += 1
@@ -119,6 +178,8 @@ class CheckmkPlugin(Plugin):
                 name = str(h["name"])
                 self._add(items, facts, sev, f"host/{name}", name, state, hard, h, host=name, service=None)
             for s in services:
+                if not wanted(s, "host_") or (service_labels and not service_labels <= _label_set(s.get("labels"))):
+                    continue
                 state, hard = _int(s["state"]), _int(s.get("state_type", 1)) == 1
                 if state == 0:
                     continue
@@ -127,8 +188,6 @@ class CheckmkPlugin(Plugin):
                           host=host, service=desc)
         except (KeyError, TypeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Checkmk ({type(e).__name__})") from None
-        facts["problems_hosts"] = sum(1 for i in items if i.labels["kind"] == "host" and i.detail[:5] != "soft ")
-        facts["problems_services"] = sum(1 for i in items if i.labels["kind"] == "service" and i.detail[:5] != "soft ")
         return Snapshot(items=tuple(items), facts=facts)
 
     @staticmethod
@@ -147,8 +206,10 @@ class CheckmkPlugin(Plugin):
         else:
             if service is None:
                 facts["hosts_down" if state == 1 else "hosts_unreachable"] += 1
+                facts["problems_hosts"] += 1
             else:
                 facts["services_" + word.lower()] += 1
+                facts["problems_services"] += 1
             facts["acked"] += 1 if acked else 0
         detail = ("soft " if not hard else "") + (_oneline(row.get("plugin_output")) or word)
         labels = {"host": host, "kind": "host" if service is None else "service"}

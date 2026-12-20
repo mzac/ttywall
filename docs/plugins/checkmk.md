@@ -22,6 +22,9 @@ A wrong user or secret (401) or a role without access (403) shows `auth failed`.
 | `url` * | string (uri) |  | **Checkmk URL.** https://checkmk.example.com (without the site name) |
 | `site` * | string |  | **Site.** Name of the Checkmk site (the first part of the path in the web interface) |
 | `username` * | string |  | **Automation user.** ID of the automation user (the secret is a secret option) |
+| `host_labels` | list of text | `[]` | **Host labels.** Only hosts with all of these labels (key:value), and their services |
+| `service_labels` | list of text | `[]` | **Service labels.** Only services with all of these labels (key:value); hosts are not filtered by it |
+| `folders` | list of text | `[]` | **Folders.** Only hosts in one of these Setup folders or below (servers/linux; / = all), and their services |
 | `severity` | group |  | **Severity mapping.** What each state means here *Advanced.* |
 | `severity.host_down` | `ok` / `info` / `warn` / `crit` | `"crit"` | **host down.** |
 | `severity.host_unreachable` | `ok` / `info` / `warn` / `crit` | `"warn"` | **host unreachable.** |
@@ -38,6 +41,28 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 |---|---|---|
 | `automation_secret` | Automation secret of the Checkmk automation user (read-only role, see the docs page) | `automation_secret_file: /path` or `automation_secret_env: VARIABLE` |
 <!-- END GENERATED:options -->
+
+## Filters
+
+`host_labels` and `folders` limit the wall to some hosts (and their services); `service_labels` limits the services
+only. Labels are `key:value` as Checkmk shows them (`env:prod`, `cmk/os_family:linux`); an object must carry all the
+labels listed. A folder is the path in Setup (`servers/linux`) and takes its subfolders in; `/` is every folder.
+Several folders are OR-ed. Host counts (`hosts_up`, ...) count only the hosts that pass the filters.
+
+```yaml
+sources:
+  - id: cmk
+    type: checkmk
+    url: https://checkmk.example.com
+    site: mysite
+    username: ttywall-ro
+    automation_secret_file: /run/secrets/checkmk
+    host_labels: ["env:prod"]
+    folders: ["servers", "network/core"]
+```
+
+The filters are applied by ttywall on the answers (the label and folder columns are only requested when a filter is
+set), so the data Checkmk sends does not shrink; a role that sees only the wanted hosts is the way to reduce it.
 
 ## What counts as a problem
 
@@ -67,6 +92,7 @@ output (first line); the age counts from the last state change. Facts: `hosts_up
 ## Requests and rate
 
 Every `interval` (30 s) two `GET`s on `<url>/<site>/check_mk/api/1.0`: `/domain-types/host/collections/all` (all hosts,
-seven columns each, to count up hosts) and `/domain-types/service/collections/all` with the livestatus query
-`{"op":"!=","left":"state","right":"0"}` (only services that are not OK). **Test** calls `GET /version`. Answers larger
+seven columns each (plus `labels`/`filename` when a filter needs them), to count up hosts) and `/domain-types/service/collections/all` with the livestatus query
+`{"op":"!=","left":"state","right":"0"}` (only services that are not OK). Services of a host that is down are listed
+as well (Checkmk keeps their last state). **Test** calls `GET /version`. Answers larger
 than 32 MiB are refused.

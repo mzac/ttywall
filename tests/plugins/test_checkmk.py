@@ -44,7 +44,8 @@ def test_schema_is_valid_and_strict():
     for bad in ({"id": "c", "type": "checkmk", "url": "https://x", "site": "s"},
                 {"id": "c", "type": "checkmk", "url": "https://x", "site": "a/b", "username": "u"},
                 {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "automation_secret": "x"},
-                {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "stream": True}):
+                {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "stream": True},
+                {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "host_labels": ["nocolon"]}):
         with pytest.raises(Exception):
             validate_options(CheckmkPlugin, bad)
 
@@ -93,6 +94,30 @@ async def test_soft_state_is_info_and_not_counted(cm):
     i = snap.items[0]
     assert i.severity is Severity.INFO and i.detail.startswith("soft ")
     assert snap.facts["soft"] == 1 and snap.facts["services_critical"] == 0 and snap.facts["problems_services"] == 0
+
+
+async def test_filters_by_labels_and_folders(cm):
+    cm.hosts[WEB]["labels"] = {"env": "prod", "cmk/os_family": "linux"}
+    cm.hosts[NAS]["labels"] = {"env": "lab"}
+    cm.services[(WEB, "HTTP")]["labels"] = {"team": "web"}
+    for h in (CORE, NAS, WEB):
+        cm.set(h, None, 1)
+    cm.set(WEB, "HTTP", 2)
+    cm.set(WEB, "CPU load", 2)
+    cm.set(NAS, "Filesystem /volume1", 2)
+    keys = lambda snap: {i.key for i in snap.items}
+    assert keys(await poll(cm, host_labels=["env:prod"])) == {f"host/{WEB}", f"service/{WEB}!HTTP", f"service/{WEB}!CPU load"}
+    assert keys(await poll(cm, host_labels=["env:prod", "cmk/os_family:windows"])) == set()
+    assert keys(await poll(cm, folders=["/servers"])) == {f"host/{WEB}", f"service/{WEB}!HTTP", f"service/{WEB}!CPU load"}
+    assert keys(await poll(cm, folders=["servers/lin"])) == set()  # a folder, not a name prefix
+    assert keys(await poll(cm, folders=["network", "storage/"])) == {f"host/{CORE}", f"host/{NAS}", f"service/{NAS}!Filesystem /volume1"}
+    assert len(keys(await poll(cm, folders=["/"]))) == 6
+    snap = await poll(cm, service_labels=["team:web"])
+    assert keys(snap) == {f"host/{CORE}", f"host/{NAS}", f"host/{WEB}", f"service/{WEB}!HTTP"}
+    cm.set(CORE, None, 0)
+    snap = await poll(cm, folders=["network"])
+    assert snap.facts["hosts_up"] == 1 and snap.items == ()
+    assert cm.violations == []
 
 
 async def test_severity_override(cm):
