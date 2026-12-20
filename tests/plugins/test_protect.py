@@ -58,7 +58,7 @@ async def test_only_selected_cameras_and_severity(pr):
     h.start()
     try:
         await h.until(lambda: h.snaps)
-        assert [(i.key, i.severity.label) for i in h.last.items] == [("camera/cam0002", "crit")]
+        assert [(i.key, i.severity.label) for i in h.last.items if i.key.startswith("camera/")] == [("camera/cam0002", "crit")]
     finally:
         await h.stop()
 
@@ -194,6 +194,29 @@ async def test_extras_can_be_off_and_a_404_is_skipped(pr):
         assert {i.key for i in h.last.items} == {"camera/cam0001", "camera/cam0002"}
     finally:
         await h.stop()
+
+
+async def test_camera_selection_keeps_the_sensors(pr):
+    h = mk(pr, cameras=["Front"])
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        keys = {i.key for i in h.last.items}
+        assert "camera/cam0002" not in keys and {"sensor/sen0001", "sensor/sen0002"} <= keys
+    finally:
+        await h.stop()
+
+
+def test_nvr_widget_meters_when_the_console_reports_load():
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    facts = {"nvr/name": "Console", "nvr/version": "7.2.105", "nvr/cpu": 42.0, "nvr/mem": 95.0,
+             "nvr/storage_used": 70.0, "nvr/retention_days": 21.0, "nvr/uptime": 90000.0}
+    v = view_of(Snapshot(items=(), facts=facts))
+    out = render(ProtectPlugin.widgets["nvr"]({}), v, 40, 8, LINUX)
+    assert "42%" in out and "95%" in out and "retention 21 days" in out and "Console 7.2.105" in out
+    for w, hh in ((160, 45), (240, 67), (28, 6), (10, 2)):
+        render(ProtectPlugin.widgets["nvr"]({}), v, w, hh, LINUX)
 
 
 async def test_sensor_severity_overrides_and_offline(pr):

@@ -275,7 +275,7 @@ class ProtectPlugin(Plugin):
             if ctx.config.get("sensors", True):
                 rows = await self._optional(ctx, "/v1/sensors")
                 if rows is not None:
-                    items += self._sensor_items(ctx, [x for x in rows if self._keep(ctx, x)], facts)
+                    items += self._sensor_items(ctx, rows, facts)   # "Only these cameras" selects cameras, not sensors
             if ctx.config.get("lights", False):
                 rows = await self._optional(ctx, "/v1/lights")
                 if rows is not None:
