@@ -68,6 +68,7 @@ async def test_healthy_facts_and_everything_ok(ros):
     f = snap.facts
     assert (f["cpu"], f["mem"], f["temperature"], f["if_up"], f["if_down"], f["bgp_up"], f["ospf_ok"]) == (
         7.0, 40.0, 42.0, 3, 0, 1, 1)
+    assert (f["voltage"], f["dhcp_leases"]) == (24.0, 2)
     assert f["uptime"] == 604800 + 2 * 86400 + 3 * 3600 + 4 * 60 + 5 and "uplink" in k["if/ether1"].detail
 
 
@@ -102,6 +103,35 @@ async def test_flapping_from_the_link_down_counter(ros):
         await h.sessions.close()
 
 
+async def test_traffic_rates_from_the_byte_counters(ros):
+    clock = Clock()
+    h = make(ros, clock=clock)
+    try:
+        async def step(rx: int, tx: int, dt: float = 30):
+            ros.interfaces = [iface("ether1", rx=rx, tx=tx)]
+            clock.advance(dt)
+            return by_key(await h.plugin.poll(h.ctx))["if/ether1"].labels
+
+        assert "rx_bps" not in await step(1_000_000, 500_000)  # first poll: no baseline
+        labels = await step(1_000_000 + 3_750_000, 500_000 + 375_000)
+        assert (labels["rx_bps"], labels["tx_bps"]) == ("1000000", "100000")
+        assert "rx_bps" not in await step(10, 10)  # counters reset (reboot)
+        ros.interfaces = []
+        clock.advance(30)
+        await h.plugin.poll(h.ctx)
+        assert h.plugin._bytes == {} and h.plugin._downs == {}  # removed interfaces are forgotten
+    finally:
+        await h.sessions.close()
+
+
+async def test_info_severity_is_shown_as_info(ros):
+    from ttywall.render.term import LINUX
+
+    ros.bgp[0]["established"] = "false"
+    view = view_of(await poll(ros, severity={"bgp_down": "info"}), now=NOW)
+    assert "INFO" in render(MikrotikPlugin.widgets["routing"]({}), view, 80, 24, LINUX)
+
+
 async def test_cpu_and_temperature_thresholds_both_health_forms(ros):
     ros.resource["cpu-load"] = "97"
     ros.health = {"temperature": "70", "cpu-temperature": "85", "voltage": "24"}  # RouterOS before 7.14
@@ -132,14 +162,16 @@ async def test_bgp_and_ospf_problems_appear_and_clear(ros):
 
 
 async def test_missing_routing_package_and_options(ros):
-    ros.missing = {"/rest/routing/bgp/session", "/rest/routing/ospf/neighbor", "/rest/system/health"}
+    ros.missing = {"/rest/routing/bgp/session", "/rest/routing/ospf/neighbor", "/rest/system/health",
+                   "/rest/ip/dhcp-server/lease"}
     snap = await poll(ros)
-    assert snap.facts["has_bgp"] is False and snap.facts["temperature"] is None
+    assert snap.facts["has_bgp"] is False and snap.facts["temperature"] is None and snap.facts["voltage"] is None
+    assert snap.facts["dhcp_leases"] is None
     assert not any(i.key.startswith(("bgp/", "ospf/")) for i in snap.items)
     ros.missing = set()
     ros.requests.clear()
-    await poll(ros, bgp=False, ospf=False)
-    assert not any("routing" in p for _, p in ros.requests)
+    await poll(ros, bgp=False, ospf=False, dhcp=False)
+    assert not any("routing" in p or "dhcp" in p for _, p in ros.requests)
 
 
 async def test_wrong_password_is_auth_error_without_the_secret(ros, caplog):
@@ -197,7 +229,8 @@ async def test_only_reads_and_secret_never_leaks(ros, caplog):
     assert marker not in blob
     assert ros.violations == [] and {m for m, _ in ros.requests} == {"GET"}
     assert {p for _, p in ros.requests} == {"/rest/system/resource", "/rest/system/health", "/rest/interface",
-                                           "/rest/routing/bgp/session", "/rest/routing/ospf/neighbor"}
+                                           "/rest/routing/bgp/session", "/rest/routing/ospf/neighbor",
+                                           "/rest/ip/dhcp-server/lease?.proplist=status"}
 
 
 async def test_tls_with_ca_file_and_verify_off(ros, tmp_path):
@@ -225,13 +258,22 @@ async def test_test_method(ros):
 
 async def test_widget_golden_frames(ros):
     ros.resource["cpu-load"] = "91"
-    ros.health = [{"name": "temperature", "value": "72", "type": "C"}]
-    ros.interfaces = [iface("ether1", comment="uplink"), iface("ether2", running=False), iface("ether3"),
-                      iface("sfp-sfpplus1")]
+    ros.health = [{"name": "temperature", "value": "72", "type": "C"}, {"name": "voltage", "value": "24.1", "type": "V"}]
     ros.bgp.append({"name": "peer2", "remote.address": "192.0.2.2", "established": "false", "state": "active"})
     ros.ospf = [{"router-id": "198.51.100.2", "state": "Full", "interface": "ether3"}]
-    view = view_of(await poll(ros), now=NOW)
-    for name in ("summary", "interfaces", "routing", "problems"):
+    clock = Clock()
+    h = make(ros, clock=clock)
+    try:
+        for k in (0, 1):  # two polls: the traffic rates need a baseline
+            ros.interfaces = [iface("ether1", comment="uplink", rx=k * 3_456_000_000, tx=k * 412_000_000),
+                              iface("ether2", running=False), iface("ether3", rx=k * 9_000_000, tx=k * 1_200_000),
+                              iface("sfp-sfpplus1", rx=k * 37_500_000_000, tx=k * 30_000_000_000)]
+            clock.advance(30)
+            snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    view = view_of(snap, now=NOW)
+    for name in ("health", "interfaces", "routing", "problems"):
         check_golden(f"mikrotik_{name}", MikrotikPlugin.widgets[name]({}), view)
 
 

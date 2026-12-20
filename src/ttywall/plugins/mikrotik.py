@@ -1,7 +1,7 @@
 """mikrotik plugin: RouterOS 7 health, interfaces and BGP/OSPF state over the REST API (docs/plugins/mikrotik.md).
 
 Read-only: only ``GET /rest/system/resource``, ``/rest/system/health``, ``/rest/interface``,
-``/rest/routing/bgp/session`` and ``/rest/routing/ospf/neighbor``. RouterOS answers every value as a string.
+``/rest/routing/bgp/session``, ``/rest/routing/ospf/neighbor`` and ``/rest/ip/dhcp-server/lease``. RouterOS answers every value as a string.
 """
 
 from __future__ import annotations
@@ -15,16 +15,16 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
-                                     draw_table, fmt_age, meter_row, notice, threshold_severity)
+from ttywall.plugins._common import (C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, SEV_WORD, Cell, ProblemsWidget,
+                                     draw_table, fmt_age, fmt_num, meter_row, notice, threshold_severity)
 
 SEVERITY_DEFAULTS = {"interface_down": "warn", "interface_flapping": "warn", "bgp_down": "crit", "ospf_down": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 # OSPF neighbour states that are normal: Full, and 2-Way between two routers that are neither DR nor BDR
-_OSPF_FINE = {"full", "2-way", "2way"}
+_OSPF_FINE = {"full", "2-way", "2way", "twoway"}
+_BY_LABEL = {s.label: s for s in Severity}
 _UPTIME = re.compile(r"(\d+)([wdhms])")
 _UNITS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
-_FG = {Severity.OK: C_GREEN, Severity.INFO: C_DIM, Severity.WARN: C_YELLOW, Severity.CRIT: C_RED}
 
 
 def _flag(v: Any) -> bool:
@@ -88,38 +88,42 @@ class MikrotikPlugin(Plugin):
             "ospf": {"type": "boolean", "default": True, "title": "OSPF neighbours",
                      "description": "Show OSPF neighbours (a vanished neighbour is not listed by RouterOS)",
                      "x-ttywall": {"order": 6}},
+            "dhcp": {"type": "boolean", "default": True, "title": "DHCP leases",
+                     "description": "Count the bound DHCP leases of the router's DHCP servers",
+                     "x-ttywall": {"order": 7}},
             "cpu_warn": {"type": "number", "minimum": 0, "maximum": 100, "default": 80, "title": "CPU warning at",
-                         "x-ttywall": {"order": 7, "unit": "%", "advanced": True}},
-            "cpu_crit": {"type": "number", "minimum": 0, "maximum": 100, "default": 95, "title": "CPU critical at",
                          "x-ttywall": {"order": 8, "unit": "%", "advanced": True}},
+            "cpu_crit": {"type": "number", "minimum": 0, "maximum": 100, "default": 95, "title": "CPU critical at",
+                         "x-ttywall": {"order": 9, "unit": "%", "advanced": True}},
             "temp_warn": {"type": "number", "default": 65, "title": "Temperature warning at",
-                          "x-ttywall": {"order": 9, "unit": "C", "advanced": True}},
-            "temp_crit": {"type": "number", "default": 80, "title": "Temperature critical at",
                           "x-ttywall": {"order": 10, "unit": "C", "advanced": True}},
+            "temp_crit": {"type": "number", "default": 80, "title": "Temperature critical at",
+                          "x-ttywall": {"order": 11, "unit": "C", "advanced": True}},
             "flap_count": {"type": "integer", "minimum": 2, "default": 3, "title": "Flapping after",
                            "description": "Link-down events within the window that make an interface flapping",
-                           "x-ttywall": {"order": 11, "advanced": True}},
+                           "x-ttywall": {"order": 12, "advanced": True}},
             "flap_window": {"type": "integer", "minimum": 60, "default": 600, "title": "Flapping window",
-                            "x-ttywall": {"order": 12, "unit": "s", "advanced": True}},
+                            "x-ttywall": {"order": 13, "unit": "s", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 13, "advanced": True}},
+                         "x-ttywall": {"order": 14, "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._downs: dict[str, deque[tuple[float, int]]] = {}  # interface -> (time, link-downs counter)
+        self._bytes: dict[str, tuple[float, int, int]] = {}  # interface -> (time, rx-byte, tx-byte) of the last poll
 
-    async def _get(self, ctx: Context, path: str, optional: bool = False) -> Any:
+    async def _get(self, ctx: Context, path: str, optional: bool = False, params: Mapping[str, str] | None = None) -> Any:
         pw = ctx.secret("password", required=True) or ""
         user = str(ctx.config["username"])
         headers = {"Accept": "application/json",
                    "Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
         base = str(ctx.config["url"]).rstrip("/")
-        async with ctx.http().get(f"{base}/rest{path}", headers=headers) as r:
+        async with ctx.http().get(f"{base}/rest{path}", headers=headers, params=params) as r:
             if r.status in (401, 403):
                 raise AuthError(f"RouterOS rejected the credentials (HTTP {r.status}); check the user name, the "
                                 "password and the user group's policies")
@@ -138,14 +142,18 @@ class MikrotikPlugin(Plugin):
         ifaces = await self._get(ctx, "/interface")
         bgp = await self._get(ctx, "/routing/bgp/session", optional=True) if ctx.config.get("bgp", True) else None
         ospf = await self._get(ctx, "/routing/ospf/neighbor", optional=True) if ctx.config.get("ospf", True) else None
+        # only the status column of each lease: a big lease table stays a small answer
+        leases = (await self._get(ctx, "/ip/dhcp-server/lease", optional=True, params={".proplist": "status"})
+                  if ctx.config.get("dhcp", True) else None)
         try:
-            return self._build(ctx, self._now(), res, health, ifaces, bgp, ospf)
+            return self._build(ctx, self._now(), res, health, ifaces, bgp, ospf, leases)
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from RouterOS ({type(e).__name__})") from None
 
     # ---- building -----------------------------------------------------------------------------------------
 
-    def _build(self, ctx: Context, now: float, res: Any, health: Any, ifaces: Any, bgp: Any, ospf: Any) -> Snapshot:
+    def _build(self, ctx: Context, now: float, res: Any, health: Any, ifaces: Any, bgp: Any, ospf: Any,
+               leases: Any = None) -> Snapshot:
         cfg = ctx.config
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         if not isinstance(res, dict) or "cpu-load" not in res:
@@ -162,8 +170,13 @@ class MikrotikPlugin(Plugin):
         items.append(Item("cpu", "CPU", cpu_sev, f"{cpu:.0f}%" if cpu is not None else "",
                           labels={"kind": "cpu"}))
 
-        temps = self._temperatures(health)
+        temps = self._sensors(health, "temperature")
         facts["temperature"] = max(temps.values()) if temps else None
+        volts = self._sensors(health, "voltage")
+        facts["voltage"] = volts.get("voltage", next(iter(volts.values()), None)) if volts else None
+        facts["dhcp_leases"] = (sum(1 for r in _rows(leases, "dhcp lease") if str(r.get("status") or "") == "bound")
+                                if leases is not None else None)
+        facts["cpu_severity"] = cpu_sev.label
         for sensor, t in sorted(temps.items()):
             s = threshold_severity(t, float(cfg.get("temp_warn", 65)), float(cfg.get("temp_crit", 80)))
             items.append(Item(f"temp/{sensor}", f"{sensor}", s, f"{t:.0f} C", labels={"kind": "temperature", "sensor": sensor}))
@@ -171,10 +184,17 @@ class MikrotikPlugin(Plugin):
         watch = [str(p) for p in (cfg.get("interfaces") or [])]
         ignore = [str(p) for p in (cfg.get("ignore") or [])]
         up = down = flapping = 0
-        for row in _rows(ifaces, "interface"):
+        rows = _rows(ifaces, "interface")
+        seen = {str(r.get("name")) for r in rows}
+        for gone in [n for n in self._downs if n not in seen]:
+            del self._downs[gone]  # interface removed from the router
+        for gone in [n for n in self._bytes if n not in seen]:
+            del self._bytes[gone]
+        for row in rows:
             n = str(row["name"])
             if _flag(row.get("disabled")):
                 self._downs.pop(n, None)
+                self._bytes.pop(n, None)
                 continue
             if (watch and not any(fnmatch.fnmatch(n, p) for p in watch)) or any(fnmatch.fnmatch(n, p) for p in ignore):
                 continue
@@ -193,8 +213,11 @@ class MikrotikPlugin(Plugin):
             else:
                 up += 1
                 s, detail = Severity.OK, "up"
-            items.append(Item(f"if/{n}", n, s, detail + (f" ({comment})" if comment else ""),
-                              labels={"kind": "interface", "interface": n, "type": kind}))
+            labels = {"kind": "interface", "interface": n, "type": kind}
+            rates = self._rates(now, n, row.get("rx-byte"), row.get("tx-byte"))
+            if rates is not None:
+                labels.update(rx_bps=str(round(rates[0])), tx_bps=str(round(rates[1])))
+            items.append(Item(f"if/{n}", n, s, detail + (f" ({comment})" if comment else ""), labels=labels))
         facts.update(if_up=up, if_down=down, if_flapping=flapping)
 
         bgp_up = bgp_down = ospf_ok = ospf_bad = 0
@@ -231,7 +254,8 @@ class MikrotikPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     @staticmethod
-    def _temperatures(health: Any) -> dict[str, float]:
+    def _sensors(health: Any, word: str) -> dict[str, float]:
+        """Sensors of ``/system/health`` with ``word`` in their name -> value."""
         out: dict[str, float] = {}
         if health is None:
             return out
@@ -240,7 +264,7 @@ class MikrotikPlugin(Plugin):
         else:  # 7.14 and later: [{"name": "temperature", "value": "41", "type": "C"}]
             pairs = [(r.get("name"), r.get("value")) for r in _rows(health, "health")]
         for k, v in pairs:
-            if isinstance(k, str) and "temperature" in k and v not in (None, ""):
+            if isinstance(k, str) and word in k and v not in (None, ""):
                 n = _num(v)
                 if n is not None:
                     out[k] = n
@@ -260,6 +284,20 @@ class MikrotikPlugin(Plugin):
             hist.popleft()
         return int(n) - hist[0][1]
 
+    def _rates(self, now: float, name: str, rx: Any, tx: Any) -> tuple[float, float] | None:
+        """Receive and transmit rate in bit/s since the last poll, from the byte counters (None on the first poll
+        or after a counter reset)."""
+        r, t = _num(rx), _num(tx)
+        if r is None or t is None:
+            self._bytes.pop(name, None)
+            return None
+        last = self._bytes.get(name)
+        self._bytes[name] = (now, int(r), int(t))
+        if last is None or now <= last[0] or r < last[1] or t < last[2]:
+            return None
+        dt = now - last[0]
+        return 8 * (r - last[1]) / dt, 8 * (t - last[2]) / dt
+
     async def test(self, ctx: Context) -> str:
         s = await self._get(ctx, "/system/resource")
         if not isinstance(s, dict):
@@ -274,8 +312,21 @@ def _dur(seconds: float | None) -> str:
 # ---- widgets ---------------------------------------------------------------------------------------------------
 
 
-class SummaryWidget:
-    """CPU and memory meters, temperature, uptime and the counts of interfaces and routing sessions."""
+def _bps(v: str | None) -> str:
+    if not v:
+        return ""
+    """bit/s in at most four characters: 922M, 2.4M, 10G, 512."""
+    n = float(v)
+    for div, suf in ((1e9, "G"), (1e6, "M"), (1e3, "k"), (1, "")):
+        if n >= div or div == 1:
+            q = n / div
+            return (f"{q:.1f}".rstrip("0").rstrip(".") if q < 10 else f"{q:.0f}") + suf
+    return ""
+
+
+class HealthWidget:
+    """CPU and memory meters, temperature and voltage, the counts of interfaces, routing sessions and DHCP leases,
+    board, version and uptime."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
@@ -286,18 +337,18 @@ class SummaryWidget:
             notice(canvas, view, "no data")
             return
         y = 0
-        for label, key in (("cpu", "cpu"), ("mem", "mem")):
-            v = f.get(key)
+        meters = (("cpu", f.get("cpu"), SEV_FG.get(_BY_LABEL.get(str(f.get("cpu_severity"))), C_GREEN)),
+                  ("mem", f.get("mem"), SEV_FG[threshold_severity(f.get("mem") or 0, 90, None)]))
+        for label, v, fg in meters:
             if v is None:
                 continue
-            meter_row(canvas, y, label, v / 100.0, f"{v:.0f}%", _FG[threshold_severity(v, 80, 95)], 5, 4)
+            meter_row(canvas, y, label, v / 100.0, f"{v:.0f}%", fg, 5, 4)
             y += 1
         lines: list[tuple[str, int]] = []
-        t = f.get("temperature")
-        if t is not None:
-            lines.append((f"temperature {t:.0f} C", C_WHITE))
-        if f.get("uptime") is not None:
-            lines.append((f"{f.get('board', '')} {f.get('version', '')}, up {fmt_age(f['uptime'])}".strip(), C_GREY))
+        t, volt = f.get("temperature"), f.get("voltage")
+        env = ([f"temperature {t:.0f} C"] if t is not None else []) + ([f"{fmt_num(volt)} V"] if volt is not None else [])
+        if env:
+            lines.append((", ".join(env), C_WHITE))
         down, flap = f.get("if_down", 0), f.get("if_flapping", 0)
         lines.append((f"interfaces {f.get('if_up', 0)} up, {down} down" + (f", {flap} flapping" if flap else ""),
                       C_RED if down else (C_YELLOW if flap else C_GREEN)))
@@ -307,6 +358,10 @@ class SummaryWidget:
         if f.get("has_ospf"):
             bad = f.get("ospf_bad", 0)
             lines.append((f"ospf {f.get('ospf_ok', 0)} ok, {bad} not full", C_YELLOW if bad else C_GREEN))
+        if f.get("dhcp_leases") is not None:
+            lines.append((f"dhcp {f['dhcp_leases']} leases", C_WHITE))
+        if f.get("uptime") is not None:
+            lines.append((f"{f.get('board', '')} {f.get('version', '')}, up {fmt_age(f['uptime'])}".strip(), C_GREY))
         for text, fg in lines:
             if y >= canvas.h:
                 break
@@ -323,11 +378,14 @@ def _table(view: SourceView, canvas: Canvas, prefix: str, head: str, max_rows: i
         return
     rows = []
     for i in its:
-        word, fg = (("CRIT", C_RED) if i.severity is Severity.CRIT else
-                    ("WARN", C_YELLOW) if i.severity is Severity.WARN else
-                    ("INFO", C_DIM) if i.severity is Severity.INFO else ("OK", C_GREEN))
-        rows.append((Cell(word, fg, i.severity >= Severity.WARN), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY)))
-    draw_table(canvas, (Column("SEV", 4, 10), Column(head, 8, 9), Column("STATE", 8, 5)), rows)
+        rows.append((_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY),
+                     _bps(i.labels.get("rx_bps")), _bps(i.labels.get("tx_bps"))))
+    draw_table(canvas, (Column("SEV", 4, 10), Column(head, 8, 9), Column("STATE", 10, 5),
+                        Column("RX", 4, 3, "r", 5), Column("TX", 4, 3, "r", 5)), rows)
+
+
+def _sev_cell(i: Item) -> Cell:
+    return Cell(SEV_WORD.get(i.severity, "?"), SEV_FG.get(i.severity, C_GREY), i.severity >= Severity.WARN)
 
 
 class InterfacesWidget:
@@ -358,16 +416,14 @@ class RoutingWidget:
             return
         rows = []
         for i in its:
-            word, fg = (("CRIT", C_RED) if i.severity is Severity.CRIT else
-                        ("WARN", C_YELLOW) if i.severity is Severity.WARN else ("OK", C_GREEN))
             proto = "bgp" if i.key.startswith("bgp/") else "ospf"
-            rows.append((Cell(word, fg, i.severity >= Severity.WARN), proto, Cell(i.title, C_WHITE), Cell(i.detail, C_GREY)))
+            rows.append((_sev_cell(i), proto, Cell(i.title, C_WHITE), Cell(i.detail, C_GREY)))
         draw_table(canvas, (Column("SEV", 4, 10), Column("PROTO", 4, 5), Column("PEER", 8, 9), Column("STATE", 8, 5)), rows)
 
 
-MikrotikPlugin.widgets = {"summary": SummaryWidget, "interfaces": InterfacesWidget, "routing": RoutingWidget,
+MikrotikPlugin.widgets = {"health": HealthWidget, "interfaces": InterfacesWidget, "routing": RoutingWidget,
                           "problems": ProblemsWidget}
 
-SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+HealthWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 InterfacesWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
 RoutingWidget.size_hints = SizeHints((32, 8), (60, 12), None, "both")

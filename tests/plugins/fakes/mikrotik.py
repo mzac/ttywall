@@ -11,9 +11,9 @@ from tests.plugins.fakes.base import FakeBase
 
 
 def iface(name: str, running: bool = True, disabled: bool = False, downs: int = 0, typ: str = "ether",
-          comment: str = "") -> dict[str, Any]:
+          comment: str = "", rx: int = 0, tx: int = 0) -> dict[str, Any]:
     d = {".id": "*1", "name": name, "type": typ, "running": str(running).lower(), "disabled": str(disabled).lower(),
-         "link-downs": str(downs)}
+         "link-downs": str(downs), "rx-byte": str(rx), "tx-byte": str(tx)}
     if comment:
         d["comment"] = comment
     return d
@@ -34,6 +34,8 @@ class FakeRouterOS(FakeBase):
                           "established": "true", "uptime": "2d1h"}]
         self.ospf: Any = [{".id": "*1", "router-id": "198.51.100.2", "address": "198.51.100.2", "state": "Full",
                            "interface": "ether2", "instance": "default"}]
+        self.leases: Any = [{".id": "*1", "status": "bound"}, {".id": "*2", "status": "bound"},
+                            {".id": "*3", "status": "waiting"}]
         self.missing: set[str] = set()  # paths answered with 404 (package not installed)
         self.raw: str | None = None
         self.status_override: int | None = None
@@ -50,7 +52,12 @@ class FakeRouterOS(FakeBase):
             return web.json_response({"error": 404, "message": "Not Found"}, status=404)
         table = {"/rest/system/resource": self.resource, "/rest/system/health": self.health,
                  "/rest/interface": self.interfaces, "/rest/routing/bgp/session": self.bgp,
-                 "/rest/routing/ospf/neighbor": self.ospf}
+                 "/rest/routing/ospf/neighbor": self.ospf, "/rest/ip/dhcp-server/lease": self.leases}
         if request.path in table:
-            return web.json_response(table[request.path])
+            body = table[request.path]
+            prop = request.query.get(".proplist")
+            if prop and isinstance(body, list):
+                keep = set(prop.split(","))
+                body = [{k: v for k, v in r.items() if k in keep} for r in body]
+            return web.json_response(body)
         return web.json_response({"error": 404, "message": "Not Found"}, status=404)

@@ -1,7 +1,8 @@
 # MikroTik RouterOS plugin (`mikrotik`)
 
-Shows the health of a MikroTik router running RouterOS 7: CPU and memory, temperature, the state of its interfaces
-(down, flapping) and its BGP sessions and OSPF neighbours. One source per router. It polls the RouterOS REST API
+Shows the health of a MikroTik router running RouterOS 7: CPU and memory, temperature and voltage, the state and
+traffic of its interfaces (down, flapping, receive/transmit rate), its BGP sessions and OSPF neighbours and the number
+of bound DHCP leases. One source per router. It polls the RouterOS REST API
 every 30 seconds with `GET` requests only; read-only.
 
 ## The account to create
@@ -29,6 +30,7 @@ server's address (`/user set ttywall address=192.0.2.10/32`).
 | `ignore` | list of text |  | **Ignored interfaces.** One per line, names or patterns that are never a problem (bridge*, vlan*) |
 | `bgp` | boolean | `true` | **BGP sessions.** Show BGP sessions (a router without the routing package has none) |
 | `ospf` | boolean | `true` | **OSPF neighbours.** Show OSPF neighbours (a vanished neighbour is not listed by RouterOS) |
+| `dhcp` | boolean | `true` | **DHCP leases.** Count the bound DHCP leases of the router's DHCP servers |
 | `cpu_warn` | number | `80` | **CPU warning at.** (%) *Advanced.* |
 | `cpu_crit` | number | `95` | **CPU critical at.** (%) *Advanced.* |
 | `temp_warn` | number | `65` | **Temperature warning at.** (C) *Advanced.* |
@@ -74,6 +76,10 @@ Notes:
   reported. Watch the interface (and its adjacency count in your own alerting) for that.
 - A router without the routing package (or without sensors, like a CHR) answers 404/400 for those paths: the plugin
   then shows no BGP/OSPF/temperature instead of failing. `bgp: false` / `ospf: false` skip the request.
+- Traffic rates come from the interfaces' byte counters (`rx-byte`, `tx-byte`) between two polls: the first poll after
+  a start, and the poll after a counter reset, show none. They are averages over the poll interval.
+- The DHCP lease count asks only for the `status` column of `/ip/dhcp-server/lease` and counts the `bound` ones;
+  `dhcp: false` skips the request.
 - Temperatures come from `/system/health` in both forms (RouterOS 7.14 and later list objects, earlier versions one
   object); every sensor with "temperature" in its name counts.
 
@@ -81,12 +87,18 @@ Notes:
 
 | Widget | Shows |
 |---|---|
-| `summary` | CPU and memory meters (amber from 80 %, red from 95 %), temperature, board, version and uptime, counts of interfaces, BGP sessions and OSPF neighbours. Renders from 40x8 |
-| `interfaces` | The watched interfaces, worst first, with the interface comment. Option `max` |
+| `health` | CPU meter (coloured by `cpu_warn`/`cpu_crit`), memory meter (amber from 90 %), temperature and voltage, counts of interfaces, BGP sessions, OSPF neighbours and DHCP leases, then board, version and uptime. Renders from 40x8 |
+| `interfaces` | The watched interfaces, worst first, with the interface comment and the receive/transmit rate in bit/s (`RX`, `TX`). Option `max` |
 | `routing` | BGP sessions and OSPF neighbours, worst first. Option `max` |
 | `problems` | The problems of this source |
 
 ## Request rate
 
-Up to five `GET` requests per poll (default every 30 seconds): resource, health, interface, and the BGP and OSPF
-tables unless switched off.
+Up to six `GET` requests per poll (default every 30 seconds): resource, health, interface, and the BGP, OSPF and DHCP
+lease tables unless switched off.
+
+## Facts
+
+`cpu`, `mem` (percent), `temperature` (the hottest sensor, C), `voltage` (V), `uptime` (seconds), `board`, `version`,
+`if_up`, `if_down`, `if_flapping`, `bgp_up`, `bgp_down`, `ospf_ok`, `ospf_bad`, `dhcp_leases` (bound leases, or
+none when not asked or not present), `has_bgp`, `has_ospf`. Interface items carry the labels `rx_bps` and `tx_bps`.
