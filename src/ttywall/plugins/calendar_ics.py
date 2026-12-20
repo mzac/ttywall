@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import re
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping
 
@@ -21,6 +22,7 @@ from ttywall.plugins._common import C_DIM, C_GREY, C_WHITE, fmt_age, read_capped
 from ttywall.plugins._ical import Event, NotCalendar, clean, parse
 
 MAX_BYTES = 8_000_000
+MAX_FEEDS = 5  # extra calendars besides the first
 COLOURS = {"blue": 9, "green": 2, "cyan": 6, "red": 1, "yellow": 3, "magenta": 5, "grey": 7, "white": 15}
 BUSY = "Busy"
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -48,7 +50,9 @@ class CalendarPlugin(Plugin):
     summary = "Upcoming events of an ICS calendar feed (Google, Outlook, Nextcloud...): agenda, next, today."
     keywords = ("ics", "ical", "agenda", "events", "schedule", "google calendar", "outlook")
     default_interval = 600.0
-    secrets = {"url": "Calendar feed address (ICS URL, or webcal://); it grants read access, keep it secret"}
+    secrets = {"url": "Calendar feed address (ICS URL, or webcal://); it grants read access, keep it secret",
+               **{f"url{n}": f"Address of the extra calendar {n - 1} (the {n - 1}. entry of `calendars`); keep it secret"
+                  for n in range(2, MAX_FEEDS + 2)}}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
@@ -71,14 +75,29 @@ class CalendarPlugin(Plugin):
                          "title": "Highlight keywords",
                          "description": "Events whose title contains one of these (maintenance, deadline) become "
                                         "info; nothing is a problem by default",
-                         "x-ttywall": {"order": 6, "advanced": True}},
+                         "x-ttywall": {"order": 7, "advanced": True}},
+            "calendars": {"type": "array", "maxItems": MAX_FEEDS, "title": "More calendars",
+                          "description": "Further feeds merged into the same agenda. The 1st entry reads the secret "
+                                         "`url2`, the 2nd `url3`, and so on; each has its own name, colour and "
+                                         "\"Busy only\"",
+                          "items": {"type": "object", "additionalProperties": False, "properties": {
+                              "name": {"type": "string", "maxLength": 40, "title": "Name"},
+                              "color": {"enum": list(COLOURS), "default": "cyan", "title": "Colour"},
+                              "busy_only": {"type": "boolean", "default": False, "title": "Show \"Busy\" only"}}},
+                          "x-ttywall": {"order": 6}},
+            "stale_after": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3, "title": "Stale after",
+                            "description": "A feed that cannot be read keeps showing its last good events; after this "
+                                           "many failed polls in a row they are marked stale (dim, `~`)",
+                            "x-ttywall": {"order": 8, "advanced": True, "unit": "polls"}},
             "max_events": {"type": "integer", "minimum": 1, "maximum": 200, "default": 40, "title": "Most events kept",
-                           "x-ttywall": {"order": 7, "advanced": True}},
+                           "x-ttywall": {"order": 9, "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        # (source, feed) -> (hash of the feed's address, last good items, failed polls in a row); memory only
+        self._last: dict[tuple[str, int], tuple[str, list[Item] | None, int]] = {}
 
     @staticmethod
     def check_config(options: Mapping[str, Any], *, interval: float | None = None) -> None:
@@ -101,46 +120,117 @@ class CalendarPlugin(Plugin):
         except (aiohttp.ClientError, OSError) as e:  # their text can carry the URL, which is a secret
             raise ConnectionError(f"the calendar server could not be reached ({type(e).__name__})") from None
 
-    async def poll(self, ctx: Context) -> Snapshot:
-        url = feed_url(ctx.secret("url", required=True))
-        tzname = str(ctx.config.get("timezone") or "UTC")
-        tz = zone(tzname)
-        now = self._now()
-        today0 = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        horizon = today0 + timedelta(days=int(ctx.config.get("days") or 7))
+    @staticmethod
+    def _feeds(config: Mapping[str, Any]) -> list[tuple[str, str, int, bool]]:
+        """(secret name, calendar name, colour, busy_only) of every feed: the source's own, then ``calendars``."""
+        out = [("url", clean(config.get("name") or "", 40), COLOURS.get(str(config.get("color") or "cyan"), 6),
+                bool(config.get("busy_only")))]
+        for n, c in enumerate((config.get("calendars") or [])[:MAX_FEEDS], start=2):
+            c = c if isinstance(c, Mapping) else {}
+            out.append((f"url{n}", clean(c.get("name") or "", 40), COLOURS.get(str(c.get("color") or "cyan"), 6),
+                        bool(c.get("busy_only"))))
+        return out
+
+    async def _feed(self, ctx: Context, idx: int, spec: tuple[str, str, int, bool], now: float, tz: Any,
+                    tzname: str, today0: datetime, horizon: datetime, words: list[str]) -> tuple[list[Item], int, bool]:
+        secret, cal, colour, busy_only = spec
+        url = feed_url(ctx.secret(secret, required=True))
         data = await self._fetch(ctx, url)
         try:  # a big feed costs CPU: parsed off the event loop (pure function, no shared state)
-            events, skipped = await asyncio.get_running_loop().run_in_executor(None, parse, data, today0, horizon, tz)
+            events, skipped, cut = await asyncio.get_running_loop().run_in_executor(
+                None, parse, data, today0, horizon, tz)
         except NotCalendar as e:
             raise ValueError(str(e)) from None
-        busy_only = bool(ctx.config.get("busy_only"))
-        words = [str(k).lower() for k in ctx.config.get("keywords") or [] if str(k).strip()]
-        colour = COLOURS.get(str(ctx.config.get("color") or "cyan"), 6)
-        cal = clean(ctx.config.get("name") or "", 40)
         items: list[Item] = []
         seen: dict[str, int] = {}
+        pre = f"f{idx}/" if idx else ""  # the first feed keeps the keys of a single-feed source
         for ev in events:
             if ev.end <= now:  # all-day events end at midnight after their last day
                 continue
             hit = any(w in ev.title.lower() for w in words)  # matched on the real title, shown or not
             title = BUSY if busy_only else (ev.title or "(no title)")
-            base = f"event/{_uid_hash(ev.uid or str(len(items)))}/{int(ev.start)}"  # a UID can spell the title
+            base = f"event/{pre}{_uid_hash(ev.uid or str(len(items)))}/{int(ev.start)}"  # a UID can spell the title
             seen[base] = n = seen.get(base, 0) + 1
             items.append(Item(key=base + (f"/{n}" if n > 1 else ""), title=title,
                               severity=Severity.INFO if hit else Severity.OK, detail=_when(ev, tz),
                               labels={"kind": "event", "start": str(int(ev.start)), "end": str(int(ev.end)),
                                       "allday": "1" if ev.allday else "", "tz": tzname, "color": str(colour),
                                       "calendar": cal}))
+        return items, skipped, cut
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        return await self._poll(ctx, strict=False)
+
+    async def _poll(self, ctx: Context, *, strict: bool) -> Snapshot:
+        """``strict`` (Test): any feed that cannot be read fails, naming its position; no memory is used or kept."""
+        tzname = str(ctx.config.get("timezone") or "UTC")
+        tz = zone(tzname)
+        now = self._now()
+        today0 = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        horizon = today0 + timedelta(days=int(ctx.config.get("days") or 7))
+        words = [str(k).lower() for k in ctx.config.get("keywords") or [] if str(k).strip()]
+        stale_after = int(ctx.config.get("stale_after") or 3)
+        feeds = self._feeds(ctx.config)
+        for n in range(len(feeds), MAX_FEEDS + 1):  # a feed removed from the options drops its memory
+            self._last.pop((ctx.id, n), None)
+        # a missing address is a configuration error, not a poll failure; the hash ties the kept events to the address
+        # they came from, so a changed or reordered address never shows another calendar's events
+        marks = [hashlib.sha256(str(ctx.secret(spec[0], required=True)).encode()).hexdigest() for spec in feeds]
+        results = await asyncio.gather(
+            *(self._feed(ctx, n, spec, now, tz, tzname, today0, horizon, words) for n, spec in enumerate(feeds)),
+            return_exceptions=True)
+        items: list[Item] = []
+        skipped = cut = failing = stale = 0
+        errors: list[Exception] = []
+        kept = 0  # failing feeds whose last good events are still shown
+        have = False  # some feed has events to show, fresh or kept
+        for n, res in enumerate(results):
+            key = (ctx.id, n)
+            if isinstance(res, BaseException) and not isinstance(res, Exception):
+                raise res  # cancellation
+            if strict and isinstance(res, Exception):
+                if n == 0:
+                    raise res
+                raise type(res)(f"calendar {n + 1}: {res}") if isinstance(res, (AuthError, ConnectionError, TimeoutError,
+                                                                                 ValueError)) else res
+            mark, last, fails = self._last.get(key, ("", None, 0))
+            if mark != marks[n]:
+                last, fails = None, 0
+            if isinstance(res, Exception):
+                failing += 1
+                fails += 1
+                self._last[key] = (marks[n], last, fails)
+                if last is None:
+                    errors.append(res)  # never read: nothing to keep
+                    continue
+                kept += 1
+                if fails >= stale_after:
+                    stale += 1
+                    errors.append(res)
+                    last = [replace(i, labels={**i.labels, "stale": "1"}) for i in last]
+            else:
+                last, sk, c = res
+                if not strict:
+                    self._last[key] = (marks[n], last, 0)
+                skipped += sk
+                cut += 1 if c else 0
+            have = True
+            items += [i for i in last if float(i.labels["end"]) > now]
+        if failing == len(feeds) and (not have or stale == kept):
+            # every feed is down and nothing fresh is left: the source fails, as a single feed always did
+            raise next((e for e in errors if isinstance(e, AuthError)), errors[0])
+        items.sort(key=lambda i: (int(i.labels["start"]), i.title))
         items = items[: int(ctx.config.get("max_events") or 40)]
-        facts: dict[str, Any] = {"events": len(items), "skipped": skipped}
+        facts: dict[str, Any] = {"events": len(items), "skipped": skipped, "feeds": len(feeds),
+                                 "feeds_failing": failing, "feeds_stale": stale, "truncated": cut}
         nxt = next_event(items, now)
         if nxt:
             facts.update(next_title=nxt.title, next_start=int(nxt.labels["start"]))
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        snap = await self.poll(ctx)
-        return f"connected; {snap.facts['events']} events in the next {int(ctx.config.get('days') or 7)} days"
+        snap = await self._poll(ctx, strict=True)
+        return f"connected; {snap.facts['feeds']} calendar(s), {snap.facts['events']} events in the next {int(ctx.config.get('days') or 7)} days"
 
 
 # ---- helpers shared by the widgets -------------------------------------------------------------------------------
@@ -159,7 +249,7 @@ def _when(ev: Event, tz: Any) -> str:
 class Ev:
     """An event item read back for drawing."""
 
-    __slots__ = ("title", "start", "end", "allday", "colour", "key", "info", "tz", "cal")
+    __slots__ = ("title", "start", "end", "allday", "colour", "key", "info", "tz", "cal", "stale")
 
     def __init__(self, it: Item) -> None:
         lab = it.labels
@@ -171,6 +261,7 @@ class Ev:
         self.tz = zone(lab.get("tz", "UTC"))
         self.key = it.key
         self.cal = lab.get("calendar", "")
+        self.stale = bool(lab.get("stale"))  # the feed has failed for a while: these are its last good events
 
 
 def events_of(view: SourceView) -> list[Ev]:
@@ -268,8 +359,8 @@ class AgendaWidget:
                     break
                 running = v.start <= view.now and not v.allday
                 canvas.text(0, y, _span(v).ljust(11)[: canvas.w], C_WHITE if running else C_GREY, bold=running)
-                canvas.text_ellipsis(12, y, ("! " if v.info else "") + v.title, canvas.w - 12, v.colour,
-                                     bold=running or v.info)
+                canvas.text_ellipsis(12, y, ("~ " if v.stale else "") + ("! " if v.info else "") + v.title, canvas.w - 12,
+                                     C_GREY if v.stale else v.colour, bold=(running or v.info) and not v.stale)
             y += 1
 
 
@@ -303,7 +394,8 @@ class TodayWidget:
             running = e.start <= now and not e.allday
             when = "all day" if e.allday else "now" if running else _hm(e.start, tz)
             canvas.text(0, y, when.ljust(8)[: canvas.w], C_WHITE if running else C_GREY, bold=running)
-            canvas.text_ellipsis(8, y, e.title, canvas.w - 8, e.colour, bold=running or e.info)
+            canvas.text_ellipsis(8, y, ("~ " if e.stale else "") + e.title, canvas.w - 8, C_GREY if e.stale else e.colour,
+                                 bold=(running or e.info) and not e.stale)
 
 
 class NextWidget:
@@ -329,7 +421,8 @@ class NextWidget:
             head, tail = "Next", f"in {countdown(e.start - now)}"
         canvas.text(0, 0, head, C_DIM, bold=True)
         canvas.text_ellipsis(len(head) + 1, 0, tail, max(0, canvas.w - len(head) - 1), C_WHITE, bold=True)
-        canvas.text_ellipsis(0, 1, e.title, canvas.w, e.colour, bold=True)
+        canvas.text_ellipsis(0, 1, ("~ " if e.stale else "") + e.title, canvas.w, C_GREY if e.stale else e.colour,
+                             bold=not e.stale)
         if canvas.h > 2:
             s = datetime.fromtimestamp(e.start, e.tz)
             line = s.strftime("%a %d %b") + (", all day" if e.allday else f" {_span(e)}")
