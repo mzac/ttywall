@@ -87,6 +87,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
+| `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station from its hub's local UDP broadcasts. |
 
 **Ticketing**
 
