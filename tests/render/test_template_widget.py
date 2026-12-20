@@ -191,3 +191,33 @@ def test_page_syntax_errors():
     errs = TW.page_syntax_errors(doc)
     assert [i for i, _ in errs] == [1] and errs[0][1].startswith("box 2 (template): ")
     assert TW.page_syntax_errors({"boxes": "x"}) == []
+
+
+def test_split_template_matches_the_old_regex_and_is_linear():
+    import random
+    import re
+    import time
+
+    from ttywall.core.template import split_template
+
+    old = re.compile(r"\{\{(.*?)\}\}", re.S)
+
+    def ref(text):
+        out, pos = [], 0
+        for m in old.finditer(text):
+            if m.start() > pos:
+                out.append((False, text[pos:m.start()]))
+            out.append((True, m.group(1).strip()))
+            pos = m.end()
+        if pos < len(text):
+            out.append((False, text[pos:]))
+        return out
+
+    rnd = random.Random(7)
+    for _ in range(3000):
+        text = "".join(rnd.choice("{}a \n") for _ in range(rnd.randint(0, 30)))
+        assert split_template(text) == ref(text), text
+    # many "{{" with no "}}": quadratic with the old regex (code scanning alert py/polynomial-redos)
+    t = time.perf_counter()
+    split_template("{{" + "{{a" * 200_000)
+    assert time.perf_counter() - t < 0.5
