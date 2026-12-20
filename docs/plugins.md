@@ -82,6 +82,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
 | `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
+| `pbs` | [Proxmox Backup Server](plugins/pbs.md) | Datastore usage, backup age per group and failed jobs from Proxmox Backup Server. |
 | `proxmox` | [Proxmox VE](plugins/proxmox.md) | Nodes, VMs and containers, storage, HA, replication, backups and quorum of a Proxmox VE cluster. |
 | `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
 | `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
@@ -544,7 +545,7 @@ arrives, an ack ends when it worsens). Limits: `problems: {backups: {warn_age: 2
 "apps/*", warn_age: 8d, crit_age: 10d}], enabled: true}}` (`enabled: false` turns the rule off). A job reported by several
 sources is one problem, measured from its newest backup (when that newest backup comes from a source that judged the age
 itself, that source's item decides). A job also turns late with time alone, without a new snapshot. An item whose source judged the age itself sets the label
-`backup_judged` and keeps its own severity (`kubernetes`, with schedule-aware limits). Built in: `kubernetes` (option `backup_cronjobs`,
+`backup_judged` and keeps its own severity (`kubernetes`, with schedule-aware limits). Built in: `pbs` (one item per backup group) and `kubernetes` (option `backup_cronjobs`,
 patterns of `namespace/name`; the source itself raises a warn/crit item, a problem, when a job is late, limits
 `backup_warn_age`/`backup_crit_age`, default 26h/50h, at least the schedule's longest gap + 2h, so late backups reach the problems list, flashing and MQTT; the
 widget ignores that severity and keeps its own limits, so nothing is counted twice). Stale sources show their jobs dimmed. Works from 30x4 characters.
