@@ -5,6 +5,10 @@ histories are kept in memory (plus the daily totals, high and low, hourly observ
 temperature history in the runtime state, size-capped, so a restart keeps them; everything is computed here, locally). A station that
 sends nothing for ``stale_minutes`` becomes a problem and the source goes stale; with no packet ever received the
 message says the UDP broadcast probably does not reach the container (host networking).
+
+Optional cloud API (``mode: api | both`` with a ``token``, issue #608, ``_tempest_api.py``): history backfill after a
+start or a gap, the station's forecast in the weather contract's fields, and in ``api`` mode the live data over the
+WebSocket instead of UDP. Still read-only: GET of five fixed paths and ``listen_*`` messages only.
 """
 
 from __future__ import annotations
@@ -18,8 +22,11 @@ from collections import deque
 from datetime import date, datetime, time as dtime, timedelta, tzinfo
 from typing import Any, Callable, Mapping, Sequence
 
-from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView, TermProfile
+import aiohttp
+
+from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView, TermProfile
 import ttywall.plugins._tempest as tp
+import ttywall.plugins._tempest_api as tapi
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
@@ -51,6 +58,12 @@ HOUR_ROWS = 48                  # hourly observation rows kept
 STATE_MAX = 56_000              # bytes of serialised state; the plugin API allows 64 KiB
 STRIKE_SPAN = 3 * 3600.0
 STRIKE_BANDS_KM = (5.0, 10.0, 20.0, 40.0)
+SEEN_NEAR = 30                  # seconds: a historic row this close to a row taken is a repeat
+GAP_S = 600.0                   # a gap of more than 10 minutes between observations is backfilled
+BACKFILL_S = 24 * 3600.0
+FORECAST_EVERY = 1800.0
+FORECAST_KEEP = 6 * 3600.0      # a forecast that could not be renewed for this long is no longer shown
+STATIONS_EVERY = 6 * 3600.0
 MAX_OTHER = 64                  # other stations' serial numbers remembered (only counted)
 
 
@@ -93,20 +106,29 @@ class WeatherFlowPlugin(Plugin):
     name = "weatherflow"
     title = "WeatherFlow Tempest"
     category = "home"
-    summary = "A Tempest weather station from its hub's local UDP broadcasts."
-    keywords = ("weather", "tempest", "weatherflow", "wind", "rain", "lightning", "udp")
+    summary = "A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API."
+    keywords = ("weather", "tempest", "weatherflow", "wind", "rain", "lightning", "udp", "api", "forecast")
+    secrets = {"token": "Tempest personal access token (tempestwx.com > Settings > Data Authorizations). Only for mode "
+                        "api or both; write-only, sent only to WeatherFlow, never shown or logged"}
     provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
     weather_fields = frozenset({
         "temperature", "feels_like", "dew_point", "humidity", "pressure", "pressure_station", "pressure_trend",
         "pressure_tendency", "wind", "wind_gust", "wind_lull", "wind_dir", "wind_period", "rain_rate", "rain_today",
         "rain_yesterday", "rain_month", "rain_year", "uv", "solar", "illuminance", "lightning_count", "lightning_dist",
         "lightning_time", "observed_ts", "temp_high", "temp_low", "temp_high_time", "temp_low_time", "temp_history",
-        "pressure_history", "wind_history", "rain_history"})
+        "pressure_history", "wind_history", "rain_history", "hourly", "daily", "condition", "condition_code"})
     default_interval = 30.0
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
+            "mode": {"enum": ["udp", "api", "both"], "default": "udp", "title": "Data from",
+                     "description": "udp: the hub's local broadcasts (default). both: UDP live, plus the Tempest cloud for "
+                                    "history after a restart and the forecast (needs the token). api: cloud only, no UDP "
+                                    "(Kubernetes, another subnet, a remote site)", "x-ttywall": {"order": 0}},
+            "station": {"type": "string", "maxLength": 60, "title": "Cloud station",
+                        "description": "Name or id of the station when the token has several (modes api and both). Empty: "
+                                       "the only one, or the one whose serial matches", "x-ttywall": {"order": 0.5}},
             "name": {"type": "string", "maxLength": 40, "title": "Station name",
                      "description": "Shown on the widgets. Empty: the serial number", "x-ttywall": {"order": 1}},
             "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 50222, "title": "UDP port",
@@ -162,6 +184,10 @@ class WeatherFlowPlugin(Plugin):
                                         "description": "Minutes the wind must stay under a level before it clears",
                                         "x-ttywall": {"unit": "min"}}},
                            "x-ttywall": {"order": 15.5, "advanced": True}},
+            "api_url": {"type": "string", "maxLength": 200, "default": tapi.REST_URL, "title": "Tempest REST URL",
+                        "description": "Only for a relay or a test; the token is sent there", "x-ttywall": {"order": 17, "advanced": True}},
+            "ws_url": {"type": "string", "maxLength": 200, "default": tapi.WS_URL, "title": "Tempest WebSocket URL",
+                       "description": "Only for a relay or a test; the token is sent there", "x-ttywall": {"order": 18, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
@@ -213,6 +239,19 @@ class WeatherFlowPlugin(Plugin):
         self.hubinfo: dict[str, Any] = {}
         self.dirty = False
         self.wake: asyncio.Event | None = None
+        self.mode, self.station_opt = "udp", ""
+        self.api: tapi.TempestApi | None = None
+        self.station: dict[str, Any] = {}          # the cloud station in use (ids stay in memory)
+        self.forecast: dict[str, Any] = {}
+        self.forecast_ts = 0.0
+        self.api_error = ""                         # the REST calls' last failure ("" = fine)
+        self.ws_error = ""                          # the WebSocket's (api mode), kept apart so one does not clear the other
+        self.api_ok_ts = 0.0
+        self.backfilled = 0                        # rows the last backfill took
+        self.seen: set[int] = set()                # 10-s slots of observations taken, to skip rows a backfill repeats
+        self.gap_from: float | None = None         # a live gap > GAP_S ended: backfill from here
+        self.api_wake: asyncio.Event | None = None
+        self.station_ev: asyncio.Event | None = None
 
     # ---- time zone and the day's rain ------------------------------------------------------------------------
 
@@ -359,9 +398,26 @@ class WeatherFlowPlugin(Plugin):
         if self.wake is not None:
             self.wake.set()
 
-    def _obs(self, pkt: Mapping[str, Any], now: float) -> None:
+    def _obs(self, pkt: Mapping[str, Any], now: float, historic: bool = False, extra: list | None = None) -> bool:
+        """Take one observation. ``historic`` = from the cloud's history (no gap check; an older row that was not
+        seen yet is filled into the totals and ``extra`` (series rows) instead of the latest values). True if taken."""
         ts = pkt["ts"]
+        # the cloud rounds its rows to the minute, the hub's UDP rows carry their own second: a historic row within
+        # SEEN_NEAR seconds of one already taken is the same observation (its rain must not count twice)
+        k = int(ts // 10)
+        if historic and any(b in self.seen for b in range(k - SEEN_NEAR // 10, k + SEEN_NEAR // 10 + 1)):
+            return False
+        self.seen.add(k)
+        if len(self.seen) > 6000:
+            self.seen = {x for x in self.seen if x * 10 >= now - 26 * 3600}
+        if not historic and self.obs_t and ts - self.obs_t > GAP_S and self.api is not None:
+            self.gap_from = self.obs_t if self.gap_from is None else min(self.gap_from, self.obs_t)   # the cloud has the rows
+            if self.api_wake is not None:
+                self.api_wake.set()
         self._roll_rain(now)        # a new day first, so today's strikes, high and low count for today
+        if historic and extra is not None and self.obs_t and ts < self.obs_t:
+            self._fill(pkt, now, extra)
+            return True
         self.last_obs = {**(self.last_obs or {}), **pkt}   # AIR + SKY alternate: keep each one's keys, else flags flap
         keys = [k for k in pkt if k not in ("type", "serial", "hub", "ts", "rain", "strike_count", "strike_dist")]
         for k in keys:
@@ -371,13 +427,15 @@ class WeatherFlowPlugin(Plugin):
         self.latest["serial_obs"] = pkt["serial"]
         newer = ts > self.obs_t
         if newer:
-            self.obs_t, self.obs_ts = ts, now
+            self.obs_t, self.obs_ts = ts, (ts if historic else now)
             if pkt.get("rain") is not None:
                 self.latest["rain"] = pkt["rain"]
         if pkt.get("rain") is not None and ts > self.rain["ts"]:
             self._roll_rain(now)
             if self._day(ts) == self.rain["day"]:     # an observation from yesterday does not count for today
                 self.rain["mm"] = round(self.rain["mm"] + pkt["rain"], 3)
+            elif historic and self._day(ts) == self._day(now - 86400):
+                self.acc["rain_yday"] = round(self.acc["rain_yday"] + pkt["rain"], 3)
             self.rain["ts"] = ts
             self._bucket(ts)["rain"] = round((self._bucket(ts).get("rain") or 0.0) + pkt["rain"], 3)
         if pkt.get("strike_count"):
@@ -399,6 +457,34 @@ class WeatherFlowPlugin(Plugin):
                 self.coarse.append((ts, _r(temp, 2), _r(slp, 2)))
             self._extremes(ts, temp, slp)
             self._hour(ts, temp, slp)
+        return True
+
+    def _fill(self, pkt: Mapping[str, Any], now: float, extra: list) -> None:
+        """A historic row older than the newest one taken (a gap that was closed later): totals, hour rows, high
+        and low take it in; the series gets it in order afterwards (``extra``)."""
+        ts, rain = pkt["ts"], pkt.get("rain")
+        if rain is not None:
+            if self._day(ts) == self.rain["day"]:
+                self.rain["mm"] = round(self.rain["mm"] + rain, 3)
+            elif self._day(ts) == self._day(now - 86400):
+                self.acc["rain_yday"] = round(self.acc["rain_yday"] + rain, 3)
+            self._bucket(ts)["rain"] = round((self._bucket(ts).get("rain") or 0.0) + rain, 3)
+        if pkt.get("strike_count"):
+            self.strike_obs.append((ts, pkt["strike_count"]))
+            if self._day(ts) == self.rain["day"]:
+                self.acc["strikes_day"] += int(pkt["strike_count"])
+            self.acc["strikes_month"] += int(pkt["strike_count"])
+        temp = pkt.get("temp")
+        slp = tp.sea_level(pkt.get("pressure"), temp, self.elevation)
+        extra.append((ts, temp, slp, pkt.get("wind_avg"), rain))
+        self._extremes(ts, temp, slp)
+        self._hour(ts, temp, slp, pkt)
+
+    def _merge_series(self, extra: list) -> None:
+        if extra:
+            merged = sorted([*self.series, *extra], key=lambda r: r[0])
+            self.series.clear()
+            self.series.extend(merged[-(self.series.maxlen or len(merged)):])
 
     def _extremes(self, ts: float, temp: float | None, slp: float | None) -> None:
         if self._day(ts) != self.rain["day"]:
@@ -421,9 +507,9 @@ class WeatherFlowPlugin(Plugin):
                 del self.hourly[min(self.hourly)]
         return b
 
-    def _hour(self, ts: float, temp: float | None, slp: float | None) -> None:
+    def _hour(self, ts: float, temp: float | None, slp: float | None, src: Mapping[str, Any] | None = None) -> None:
         """Add the observation to its hour: sums for the means, extremes, the last value of the rest."""
-        L, b = self.latest, self._bucket(ts)
+        L, b = (self.latest if src is None else src), self._bucket(ts)
         b["n"] += 1
         for key, n, v in (("t", "tn", temp), ("rh", "rhn", L.get("humidity")), ("w", "wn", L.get("wind_avg")),
                           ("s", "sn", L.get("solar"))):
@@ -454,6 +540,8 @@ class WeatherFlowPlugin(Plugin):
         self.sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         self.accept_serials = tuple(str(s).strip() for s in cfg.get("serials") or [] if str(s).strip())
         self.port = int(cfg.get("port", 50222))
+        self.mode = str(cfg.get("mode") or "udp")
+        self.station_opt = str(cfg.get("station") or "")
         self.low_v = float(cfg.get("low_battery_v", 2.4))
         self.light_km = float(cfg.get("lightning_km", 10))
         self.light_min = int(cfg.get("lightning_minutes", 30))
@@ -517,7 +605,7 @@ class WeatherFlowPlugin(Plugin):
     def facts(self, now: float) -> dict[str, Any]:
         L, f = self.latest, {}
         tu = "F" if self.units == "imperial" else "C"
-        f.update(place=self.name_ or (L.get("serial_obs") or self.hub or "Tempest"), station=L.get("serial_obs") or self.hub or "",
+        f.update(place=self.name_ or self.station.get("name") or (L.get("serial_obs") or self.hub or "Tempest"), station=L.get("serial_obs") or self.hub or "",
                  temp_unit=tu, wind_unit=self.wind_unit, rain_unit="in" if self.units == "imperial" else "mm",
                  pressure_unit="inHg" if self.units == "imperial" else "hPa", dist_unit="mi" if self.units == "imperial" else "km",
                  online=not self.offline(now), packets=self.packets, dropped=self.dropped, other_stations=len(self.other))
@@ -578,6 +666,11 @@ class WeatherFlowPlugin(Plugin):
             f["observed_ts"] = int(self.obs_ts)
         if L.get("interval"):
             f["wind_period"] = int(L["interval"] * 60)      # seconds: the obs wind averages over the report interval (minutes)
+        if self.mode != "udp":
+            f.update(mode=self.mode, api_ok=not self.cloud_error, api_error=self.cloud_error or None,
+                     forecast_ts=int(self.forecast_ts) or None, backfilled=self.backfilled or None)
+            if self.forecast and now - self.forecast_ts <= FORECAST_KEEP:   # an old forecast is dropped, not shown
+                f.update(self.forecast)
         wx.alias(f)
         f["strip"] = " ".join(x for x in (f"{f['temperature']:g}{tu}" if f["temperature"] is not None else "",
                                           f"{f['humidity']:g}%" if f["humidity"] is not None else "",
@@ -786,7 +879,10 @@ class WeatherFlowPlugin(Plugin):
         name = str(facts["place"])
         out: list[Item] = []
         if self.offline(now):
-            if self.packets == 0:
+            if self.mode == "api":
+                detail = (f"no data from the Tempest cloud for {int((now - (self.last_packet or self.started)) // 60)} min"
+                          + (f": {self.cloud_error}" if self.cloud_error else ""))
+            elif self.packets == 0:
                 detail = (f"no packets received on UDP {self.port}; the hub broadcasts to the local network, "
                           f"so a container needs host networking")
             else:
@@ -817,6 +913,8 @@ class WeatherFlowPlugin(Plugin):
                          + (f", since {facts['wind_limit_since']}" if lvl and facts.get("wind_limit_since") else "")))
             sv = Severity.OK if lvl == 0 else sev["wind_alarm" if lvl == 2 else "wind_warn"]
             out.append(Item("wind_limit", f"{name} wind limit", sv, detail, labels={"kind": "wind"}))
+        if self.cloud_error:
+            out.append(Item("cloud", f"{name} Tempest cloud", Severity.INFO, self.cloud_error[:120], labels={"kind": "weather"}))
         if facts.get("raining"):
             out.append(Item("rain", f"{name} rain", Severity.INFO, "raining", labels={"kind": "rain"}))
         return out
@@ -827,10 +925,161 @@ class WeatherFlowPlugin(Plugin):
 
     # ---- run -------------------------------------------------------------------------------------------------
 
+    # ---- the cloud API (modes api and both) -----------------------------------------------------------------
+
+    @property
+    def cloud_error(self) -> str:
+        return self.api_error or self.ws_error
+
+    def _api_note(self, text: str, ws: bool = False) -> None:
+        if ws:
+            self.ws_error = text
+        else:
+            self.api_error = text
+        self.dirty = True
+        if self.wake is not None:
+            self.wake.set()
+
+    async def _discover(self) -> None:
+        assert self.api is not None
+        body = await self.api.get("/stations")
+        hub = (self.hub,) if self.hub else ()
+        self.station = tapi.pick_station(body, self.station_opt, (*self.accept_serials, *hub))
+        if self.station_ev is not None:
+            self.station_ev.set()
+
+    async def _backfill(self, now: float, frm: float | None) -> int:
+        """Observations from ``frm`` (default: the saved state's last rain row, at most 24 h back) to now, through the
+        normal path as historic rows (no events, no problems; rows already taken are skipped)."""
+        assert self.api is not None
+        start = max(now - BACKFILL_S, frm + 1 if frm is not None else (self.rain["ts"] + 1 if self.rain["ts"] else 0))
+        if now - start < 60:
+            return 0
+        body = await self.api.get(f"/observations/device/{self.station['device_id']}", time_start=int(start), time_end=int(now))
+        rows = [r for r in body.get("obs") or [] if isinstance(r, list) and r and isinstance(r[0], (int, float))]
+        extra: list[Any] = []
+        n = 0
+        for row in sorted(rows, key=lambda r: r[0]):
+            try:
+                pkt = tp.parse_doc({"type": "obs_st", "serial_number": self.station.get("serial") or "ST-API",
+                                    "hub_sn": None, "obs": [row]})
+            except ValueError:
+                continue
+            n += bool(self._obs(pkt, now, historic=True, extra=extra))
+        self._merge_series(extra)
+        self.backfilled += n
+        return n
+
+    async def _forecast(self, now: float) -> None:
+        assert self.api is not None
+        body = await self.api.get("/better_forecast", station_id=self.station["id"], **tapi.FORECAST_UNITS)
+        self.forecast = tapi.forecast_facts(body, lambda c: self._t(c))
+        self.forecast_ts = now
+
+    async def _api_loop(self) -> None:
+        """Discovery every 6 h, backfill at the start and after a gap, the forecast every 30 min. A failure that is
+        not an AuthError is shown (``api_error``) and retried with back-off; an AuthError ends the source."""
+        assert self.api is not None and self.api_wake is not None
+        next_st = next_fc = 0.0
+        first, delay = True, 30.0
+        while True:
+            now = self.now()
+            try:
+                if not self.station or now >= next_st:
+                    await self._discover()
+                    next_st = now + STATIONS_EVERY
+                if first or self.gap_from is not None:
+                    frm, self.gap_from = self.gap_from, None
+                    try:
+                        await self._backfill(now, frm)
+                    except BaseException:
+                        self.gap_from = frm if frm is not None else self.gap_from
+                        raise
+                    first = False
+                if now >= next_fc:
+                    await self._forecast(now)
+                    next_fc = now + FORECAST_EVERY
+                self.api_ok_ts, delay = now, 30.0
+                if self.api_error:
+                    self._api_note("")
+                self.dirty = True
+                if self.wake is not None:
+                    self.wake.set()
+            except (AuthError, asyncio.CancelledError):
+                raise
+            except Exception as e:
+                msg = self.api.clean(str(e) or type(e).__name__)[:120]
+                log.warning("tempest cloud API: %s", msg)
+                self._api_note(msg)
+                delay = min(delay * 2, 300.0)
+            try:
+                await asyncio.wait_for(self.api_wake.wait(), timeout=delay if self.api_error else 10.0)
+            except asyncio.TimeoutError:
+                pass
+            self.api_wake.clear()
+
+    def _ws_message(self, doc: Any) -> None:
+        if not isinstance(doc, dict) or doc.get("type") not in ("obs_st", "rapid_wind", "evt_strike", "evt_precip"):
+            return
+        try:
+            pkt = tp.parse_doc({**doc, "serial_number": self.station.get("serial") or "ST-API", "hub_sn": None})
+        except ValueError:
+            self.dropped += 1
+            return
+        self.feed(pkt, self.now())
+
+    async def _ws_loop(self) -> None:
+        """Live data in ``api`` mode: listen_start + listen_rapid_start, reconnect with back-off (a gap is backfilled)."""
+        assert self.api is not None and self.station_ev is not None
+        delay = 5.0
+        while True:
+            await self.station_ev.wait()
+            ws = None
+            try:
+                ws = await self.api.ws_connect()
+                dev = self.station["device_id"]
+                await self.api.ws_send(ws, {"type": "listen_start", "device_id": dev, "id": "ttywall-obs"})
+                await self.api.ws_send(ws, {"type": "listen_rapid_start", "device_id": dev, "id": "ttywall-rapid"})
+                if self.obs_t and self.now() - self.obs_t > 120 and self.api_wake is not None:
+                    self.gap_from = self.obs_t if self.gap_from is None else min(self.gap_from, self.obs_t)
+                    self.api_wake.set()
+                while True:
+                    msg = await ws.receive(timeout=120)
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        delay = 5.0
+                        if self.ws_error:
+                            self._api_note("", ws=True)
+                        try:
+                            self._ws_message(json.loads(msg.data))
+                        except ValueError:
+                            self.dropped += 1
+                    elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED,
+                                      aiohttp.WSMsgType.ERROR):
+                        raise ConnectionError("the Tempest WebSocket closed")
+            except (AuthError, asyncio.CancelledError):
+                raise
+            except Exception as e:
+                msg_ = self.api.clean(str(e) or type(e).__name__)[:120]
+                log.warning("tempest WebSocket: %s", msg_)
+                self._api_note(msg_, ws=True)
+            finally:
+                if ws is not None:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 300.0)
+
+    # ---- run -------------------------------------------------------------------------------------------------
+
     async def run(self, ctx: Context) -> None:
         self._reset()
         self._setup(ctx)
         cfg = ctx.config
+        if self.mode != "udp":
+            self.api = tapi.TempestApi(ctx, ctx.secret("token", required=True) or "", str(cfg.get("api_url") or tapi.REST_URL),
+                                       str(cfg.get("ws_url") or tapi.WS_URL))
         now = self.now()
         self.started = now
         self._restore(ctx.load_state(), now)
@@ -838,7 +1087,13 @@ class WeatherFlowPlugin(Plugin):
         self.saved_state = {}
         self.rain_saved = dict(self.rain)
         self.wake = asyncio.Event()
-        listener = await tp.listen(str(cfg.get("bind", "0.0.0.0")), self.port, self.on_datagram)
+        self.api_wake, self.station_ev = asyncio.Event(), asyncio.Event()
+        listener = await tp.listen(str(cfg.get("bind", "0.0.0.0")), self.port, self.on_datagram) if self.mode != "api" else None
+        tasks: list[asyncio.Task] = []
+        if self.api is not None:
+            tasks.append(asyncio.create_task(self._api_loop()))
+            if self.mode == "api":
+                tasks.append(asyncio.create_task(self._ws_loop()))
         try:
             ctx.publish(self.snapshot(now))
             last_pub = last_alive = now
@@ -849,13 +1104,19 @@ class WeatherFlowPlugin(Plugin):
                 except asyncio.TimeoutError:
                     pass
                 self.wake.clear()
+                for t in tasks:
+                    if t.done():
+                        t.result()             # an AuthError (or a bug) ends the source: the runtime restarts it
                 now = self.now()
                 if self._roll_rain(now):
                     self.dirty = True
                 off = self.offline(now)
                 if off:
-                    msg = (f"no packets for {int((now - (self.last_packet or self.started)) // 60)} min"
-                           if self.packets else f"no packets received on UDP {self.port} (does the broadcast reach this host?)")
+                    if self.mode == "api":
+                        msg = f"no data from the Tempest cloud for {int((now - (self.last_packet or self.started)) // 60)} min"
+                    else:
+                        msg = (f"no packets for {int((now - (self.last_packet or self.started)) // 60)} min"
+                               if self.packets else f"no packets received on UDP {self.port} (does the broadcast reach this host?)")
                     ctx.set_status("stale", msg)
                 if (self.dirty and now - last_pub >= self.min_gap) or off != was_offline:
                     self.dirty = False
@@ -867,10 +1128,26 @@ class WeatherFlowPlugin(Plugin):
                     last_alive = now
                     ctx.set_status("fresh")
         finally:
-            listener.close()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if listener is not None:
+                listener.close()
             self._save_rain(ctx, force=True)
 
     async def test(self, ctx: Context) -> str:
+        parts: list[str] = []
+        if str(ctx.config.get("mode") or "udp") != "udp":
+            api = tapi.TempestApi(ctx, ctx.secret("token", required=True) or "", str(ctx.config.get("api_url") or tapi.REST_URL),
+                                  str(ctx.config.get("ws_url") or tapi.WS_URL))
+            try:
+                st = tapi.pick_station(await api.get("/stations"), str(ctx.config.get("station") or ""),
+                                       tuple(str(x) for x in ctx.config.get("serials") or []))
+            except ValueError as e:
+                raise ConnectionError(api.clean(e)) from None
+            parts.append(f"Tempest cloud: station {st['name'] or 'found'} with a Tempest device")
+            if ctx.config.get("mode") == "api":
+                return parts[0]
         port = int(ctx.config.get("port", 50222))
         got: list[bytes] = []
         listener = await tp.listen(str(ctx.config.get("bind", "0.0.0.0")), port, lambda d, a: got.append(d))
@@ -882,7 +1159,8 @@ class WeatherFlowPlugin(Plugin):
             listener.close()
         if not any(_ok(d) for d in got):
             raise ConnectionError(f"no Tempest packet within 8 s on UDP {port}; check host networking (docs/plugins/weatherflow.md)")
-        return f"receiving Tempest packets on UDP {port}"
+        parts.append(f"receiving Tempest packets on UDP {port}")
+        return "; ".join(parts)
 
 
 def _ok(data: bytes) -> bool:

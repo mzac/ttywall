@@ -11,7 +11,7 @@ saved is the day's rain total (in the runtime state, so a restart keeps it).
 
 ## What it needs
 
-No account, no token. The hub (the Tempest "Hub" or the older "Hub") broadcasts to the local network on **UDP port
+No account, no token (in the default mode). The hub (the Tempest "Hub" or the older "Hub") broadcasts to the local network on **UDP port
 50222**; the format is WeatherFlow's "Tempest UDP Reference" (firmware v171 and later). ttywall must be on the same
 layer-2 network as the hub and able to receive broadcasts:
 
@@ -41,6 +41,8 @@ at the same time: the socket is opened with `SO_REUSEADDR`, and every listener g
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `mode` | `udp` / `api` / `both` | `"udp"` | **Data from.** udp: the hub's local broadcasts (default). both: UDP live, plus the Tempest cloud for history after a restart and the forecast (needs the token). api: cloud only, no UDP (Kubernetes, another subnet, a remote site) |
+| `station` | string |  | **Cloud station.** Name or id of the station when the token has several (modes api and both). Empty: the only one, or the one whose serial matches |
 | `name` | string |  | **Station name.** Shown on the widgets. Empty: the serial number |
 | `port` | integer | `50222` | **UDP port.** The hub broadcasts to 50222. Another port when a relay forwards the packets |
 | `bind` | string | `"0.0.0.0"` | **Bind address.** Address to listen on; 0.0.0.0 for every interface |
@@ -68,8 +70,16 @@ at the same time: the socket is opened with `SO_REUSEADDR`, and every listener g
 | `severity.lightning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **lightning.** |
 | `severity.wind_warn` | `ok` / `info` / `warn` / `crit` | `"warn"` | **wind warn.** |
 | `severity.wind_alarm` | `ok` / `info` / `warn` / `crit` | `"crit"` | **wind alarm.** |
+| `api_url` | string | `"https://swd.weatherflow.com/swd/rest"` | **Tempest REST URL.** Only for a relay or a test; the token is sent there *Advanced.* |
+| `ws_url` | string | `"wss://ws.weatherflow.com/swd/data"` | **Tempest WebSocket URL.** Only for a relay or a test; the token is sent there *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `token` | Tempest personal access token (tempestwx.com > Settings > Data Authorizations). Only for mode api or both; write-only, sent only to WeatherFlow, never shown or logged | `token_file: /path` or `token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Several stations on one network: add one source per station and filter each with `serials` (the station's or the hub's
@@ -195,15 +205,69 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 
 The first four render from 40x8 and are text on every display; the professional panels draw pixels on graphics displays and the same views as text elsewhere. A wind compass as pixels is not built.
 
+## The Tempest cloud API (optional, `mode: both` or `api`)
+
+The default, `mode: udp`, is everything above: no account, nothing leaves your network. With a personal access token the
+source can also use WeatherFlow's cloud API (issue #608):
+
+| Mode | Live data | The cloud adds |
+|---|---|---|
+| `udp` (default) | the hub's broadcasts | nothing, no request is ever made |
+| `both` | the hub's broadcasts | history after a start or a gap, the station's forecast |
+| `api` | the cloud's WebSocket (no UDP socket is opened) | the same: for Kubernetes, another subnet or a remote site where broadcasts cannot reach the server |
+
+- **History backfill.** At the start (from the last observation saved in the runtime state, at most 24 hours back) and
+  after a gap of more than 10 minutes between observations, one request fetches the missing 1-minute observations and
+  feeds them through the normal path as *historic* rows: the history graphs, the meteogram, today's high and low, hour
+  rows, the 3-hour pressure trend and today's rain and lightning count are complete after a restart. Historic rows
+  raise no event, no lightning item and no rain item, and never make a problem. Rain yesterday is taken from the rows
+  of yesterday when the state has none. The cloud rounds its rows to the minute: a cloud row within 30 seconds of an
+  observation already taken (from UDP) is the same one and is skipped, so its rain counts once.
+- **Forecast.** Every 30 minutes `better_forecast` fills the contract fields `hourly` (48 hours), `daily` (10 days),
+  `condition` and `condition_code` (icons mapped to the contract's codes), converted to the source's units, and the fact
+  `forecast_credit: Tempest`. The weather scene's forecast cards fill from this source, used as the page's `forecast:`
+  source or as its own source, with a small "Tempest" note when the page sets no `forecast_label`. No location secret
+  is needed. A forecast that could not be renewed for 6 hours is dropped instead of shown. Not filled: the amount of
+  rain of a forecast day.
+- **WebSocket (`api` mode).** `listen_start` and `listen_rapid_start` for the station's Tempest device: observations
+  about every minute, the 3-second wind, strikes and rain-start events, with a few seconds of cloud latency. It
+  reconnects with back-off (5 s up to 5 min) and backfills a gap. Without internet or when the cloud is down the data
+  goes stale like a silent hub does.
+- **Station.** Found with `/stations` at the start and every 6 hours: the only station of the token, else the option
+  `station` (name or id), else the one whose device serial number is in `serials` or was heard on UDP. Only the Tempest
+  (`ST`) device is used; an AIR + SKY pair is UDP only. Ids stay in memory. Set `timezone` (where the day starts) and
+  `elevation` (sea-level pressure) yourself: they are not taken from the cloud.
+- **Failures.** A rejected token (401/403) makes the source `auth_failed` (re-enter the token). 429, 5xx, timeouts: an
+  item "Tempest cloud" (info) with the reason, retried with back-off up to 5 minutes; in `both` mode the UDP data keeps
+  flowing and only the forecast goes stale. The facts `api_ok`, `api_error`, `forecast_ts` and `backfilled` show the state.
+
+### Token, privacy, read-only
+
+Create the token at tempestwx.com > Settings > Data Authorizations > Create Token and store it in the source's
+`token` field (write-only; or `token_file`/`token_env`). The API takes it only as the query parameter `token=`, so
+ttywall removes it from every error text, log line, Test result, fact and item. WeatherFlow does not say a token is
+read-only, so ttywall limits itself: only GET of `/stations`, `/stations/{id}`, `/observations/station/{id}`,
+`/observations/device/{id}` and `/better_forecast` (anything else is refused in code), and only `listen_*` messages on
+the WebSocket. The token, station and device ids are sent only to WeatherFlow (`swd.weatherflow.com`,
+`ws.weatherflow.com`); the advanced options `api_url` and `ws_url` exist for a relay or a test and receive the token
+too. WeatherFlow allows personal use of your own station's data; rebroadcast needs a Tempest credit (the note on the
+forecast cards). The full terms are WeatherFlow's (got.wf/terms).
+
 ## Request rate
 
-None: nothing is requested. About 20 datagrams a minute arrive (a wind sample every 3 seconds, an observation every
-minute, status every 10 to 15 minutes); the source publishes at most once a second.
+`udp`: none, nothing is requested. About 20 datagrams a minute arrive (a wind sample every 3 seconds, an observation
+every minute, status every 10 to 15 minutes); the source publishes at most once a second.
+
+`both` and `api`: about 3 requests per hour (a forecast every 30 minutes, the stations every 6 hours) plus one
+backfill request at the start and after each gap; `api` adds one WebSocket connection. WeatherFlow publishes no
+numbers for its limits; this stays far below any personal-use limit.
 
 ## The account to create
 
-None: there is nothing to log in to. The only requirement is network reachability of the hub's broadcast (above); the
+`udp`: none, there is nothing to log in to. The only requirement is network reachability of the hub's broadcast (above); the
 hub needs no configuration (UDP broadcast is on by default).
+
+`both` and `api`: a free Tempest account that owns the station, and a personal access token (see above).
 
 ## Weather data contract
 

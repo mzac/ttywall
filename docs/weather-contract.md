@@ -42,7 +42,7 @@ Rules:
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
 `lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.
 
-Which source fills what (first wave): `weatherflow` the observation, statistics and history fields; `weather`
+Which source fills what (first wave): `weatherflow` the observation, statistics and history fields (with `mode: both|api` also `hourly`, `daily`, `condition`, `condition_code` from the Tempest forecast, and the fact `forecast_credit`); `weather`
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
 `hourly` and `daily`; `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
