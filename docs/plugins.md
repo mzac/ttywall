@@ -32,6 +32,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `alerts` | [Alerts (Prometheus / Alertmanager)](plugins/alerts.md) | Firing alerts from Prometheus or Alertmanager. |
 | `checkmk` | [Checkmk](plugins/checkmk.md) | Host and service problems from Checkmk. |
+| `cloudflare` | [Cloudflare](plugins/cloudflare.md) | Zones, tunnels and DNS records from Cloudflare. |
 | `gatus` | [Gatus](plugins/gatus.md) | Endpoint health from a Gatus status page. |
 | `healthchecks` | [Healthchecks](plugins/healthchecks.md) | Cron and job check-ins from Healthchecks. |
 | `icinga` | [Icinga 2](plugins/icinga.md) | Host and service problems from Icinga 2. |
