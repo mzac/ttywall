@@ -86,7 +86,7 @@ def _time(buf: bytes, el: tuple[int, int, int]) -> float:
     return datetime(*parts, tzinfo=timezone.utc).timestamp()
 
 
-_CN = bytes.fromhex("550403")  # OID 2.5.4.3 commonName
+_CN = bytes.fromhex("550403")  # the commonName attribute OID (id-at-commonName)
 
 
 def _common_name(buf: bytes, name: tuple[int, int, int]) -> str:
