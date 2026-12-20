@@ -105,7 +105,7 @@ numbers; serial numbers are limited to printable text.
 |---|---|---|
 | `station` | no packet for `stale_minutes` (also when none ever arrived: with the host networking hint) | `warn` (`offline`) |
 | `battery` | battery below `low_battery_v` (2.4 V) | `warn` |
-| `sensor/<name>` | the station reports a failed sensor (lightning, pressure, temperature, humidity, wind, rain, light/UV) or a depleted power booster; lightning noise and disturbers are only shown in the `sensors` fact | `warn` (`sensor`) |
+| `sensor/<name>` | a failed sensor (lightning, pressure, temperature, humidity, wind, rain, light/UV): the station flags it in `sensor_status` AND the latest observation has no value for it; or a depleted power booster. Flags with values present, and undocumented upper bits, are no problem (the station widget shows the bits raw, in hex); lightning noise and disturbers are only shown in the `sensors` fact | `warn` (`sensor`) |
 | `lightning` | the last strike is closer than `lightning_km` and not older than `lightning_minutes` | `warn` |
 | `rain` | rain started (`evt_precip`, 15 minutes) or the station reports precipitation | `info` |
 
