@@ -190,3 +190,9 @@ def test_llms_txt_lists_every_plugin_page_and_is_well_formed():
     assert text.startswith("# ttywall\n\n> ")
     for page in (ROOT / "docs/plugins").glob("*.md"):
         assert f"docs/plugins/{page.name})" in text, f"llms.txt misses {page.name}"
+
+
+def test_scrubber_findings_name_the_place_not_the_value():
+    left = scrub_fixture.problems({"a": [{"password": "hunter2hunter2", "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"}]})
+    assert left and not any("hunter2" in x or "eyJ" in x for x in left)
+    assert any("$.a[0].password" in x for x in left)

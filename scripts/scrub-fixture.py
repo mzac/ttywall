@@ -90,28 +90,28 @@ class Scrubber:
 
 
 def problems(data) -> list[str]:
-    """What is still wrong in already scrubbed data (also the CI check on committed fixtures)."""
+    """What is still wrong in already scrubbed data (also the CI check on committed fixtures).
+
+    Each finding names the kind and where it is (a JSON path), never the value: the value may be a secret.
+    """
     found: list[str] = []
 
-    def walk(v, key=""):
+    def walk(v, key: str = "", where: str = "$"):
         if isinstance(v, dict):
             for k, x in v.items():
-                walk(k, "")
-                walk(x, k)
+                walk(k, "", f"{where} (key)")
+                walk(x, str(k), f"{where}.{k}")
         elif isinstance(v, list):
-            for x in v:
-                walk(x, key)
+            for i, x in enumerate(v):
+                walk(x, key, f"{where}[{i}]")
         elif isinstance(v, str):
-            for kind, rx in SECRETISH:
-                if rx.search(v):
-                    found.append(f"{kind}: {v[:40]!r}")
-            for _n, kind, match in scan_addresses.scan(v):
-                found.append(f"{kind}: {match}")
-            for m in EMAIL.finditer(v):
-                if not m.group(0).lower().endswith(("@example.com", "@example.net", "@example.org")):
-                    found.append(f"email: {m.group(0)}")
+            kinds = [kind for kind, rx in SECRETISH if rx.search(v)]
+            kinds += [kind for _n, kind, _m in scan_addresses.scan(v)]
+            kinds += ["email" for m in EMAIL.finditer(v)
+                      if not m.group(0).lower().endswith(("@example.com", "@example.net", "@example.org"))]
             if SECRET_KEYS.search(key) and v not in SAFE_VALUES and len(v) > 3:
-                found.append(f"secret-looking key {key!r}")
+                kinds.append("value of a secret-looking key")
+            found.extend(f"{kind} at {where}" for kind in kinds)
 
     walk(data)
     return found
