@@ -806,6 +806,8 @@ class ViewerRegistry:
                     v.cam_override is not None or (ks is not None and ks.cam.full)):
                 continue  # a camera is open full screen (by key or command) and shown: the page holds (a command
                 # that cannot be shown now, e.g. the display went to text mode, does not stop the rotation)
+            if self.keyboard.game_active(v):
+                continue  # a game is being played on this page (#604): it holds the display like an open camera
             if ks is not None and ks.active(now):
                 continue  # someone is at the keyboard: nothing moves under their hands, a new crit included (17.8)
             kb_held = ks is not None and ks.held(now)
@@ -877,6 +879,8 @@ class ViewerRegistry:
                 msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
                 if self._screensaver(v, now, msgs, dstate, theme):
                     continue
+                if v.keys is not None and v.keys.game is not None:  # a game (#604): the steps that are due
+                    self.keyboard.game_step(v, now, banner=bool(banner))  # a dismissed or widget-only message does not pause
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 info = HeaderInfo(
@@ -898,6 +902,8 @@ class ViewerRegistry:
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
                     hints=hints, message=kmsg, hold=khold, banner=banner, messages=msgs,
+                    game=self.keyboard.game_frame(v) if v.keys is not None and v.page in self.config.pages
+                    and "game" in self.config.pages[v.page] else None,
                 )
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
@@ -1838,6 +1844,9 @@ class ViewerRegistry:
             sd = self.saver_due(self.clock())
             if sd is not None:
                 timeout = min(timeout, max(0.05, sd))
+            gd = self.keyboard.game_due(self.clock())  # a running game steps between the one-second wakes (#604)
+            if gd is not None:
+                timeout = min(timeout, max(0.02, gd))
             try:
                 await asyncio.wait({wait_store, wait_wake}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
             finally:

@@ -1058,6 +1058,19 @@ class Store:
         else:
             self._radar_unsaved = True
 
+    def game_high(self, display_id: str, game: str) -> int:
+        """The best score of a game on a display (#604)."""
+        g = self._display.get(display_id, {}).get("games")
+        v = g.get(game) if isinstance(g, dict) else 0
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+    def set_game_high(self, display_id: str, game: str, score: int) -> None:
+        """Remember a new best score (only a higher one is kept); kept in the runtime state."""
+        if score <= self.game_high(display_id, game):
+            return
+        self._display.setdefault(display_id, {}).setdefault("games", {})[game] = int(score)
+        self._dirty_save()
+
     def flush_radar_views(self) -> None:
         """Write view changes made with ``save=False``."""
         if getattr(self, "_radar_unsaved", False):
@@ -1172,6 +1185,12 @@ class Store:
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt", "motion",
                              "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode", "screensaver")
                 }
+                gm = d.get("games")
+                if isinstance(gm, dict):
+                    okg = {str(k): v for k, v in gm.items()
+                           if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**9}
+                    if okg:
+                        self._display[str(did)]["games"] = okg
                 r = d.get("radar")
                 if isinstance(r, dict):
                     ok = {}

@@ -35,3 +35,4 @@ class HeaderInfo:
     # flash, more, id) or () when there is none. The viewer registry fills it; previews and the mirror leave it empty.
     banner: tuple = ()
     messages: tuple = ()  # every active message for this display (``core.messages.Message``), newest first: the ``messages`` widget
+    game: object = None  # a game page (#604): the ``core.games`` frame to draw (None: the keyboard is off or the screen too small)
