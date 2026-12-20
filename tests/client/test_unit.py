@@ -413,3 +413,36 @@ def test_console_rotation_reads_sysfs(tt, tmp_path):
 def test_unit_applies_rotation_as_root():
     unit = (CLIENT / "ttywall-display.service").read_text()
     assert "ExecStartPre=-+/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf --apply-rotate" in unit
+
+
+def test_read_health_extra_from_files(tt, tmp_path):
+    proc, sysd = tmp_path / "proc", tmp_path / "sys"
+    (proc / "net").mkdir(parents=True)
+    (proc / "sys/kernel").mkdir(parents=True)
+    (proc / "loadavg").write_text("0.50 0.75 1.25 1/100 5\n")
+    (proc / "meminfo").write_text("MemTotal: 2048000 kB\nMemAvailable: 1024000 kB\nSwapTotal: 102400 kB\nSwapFree: 51200 kB\n")
+    (proc / "net/wireless").write_text("hdr\nhdr\n wlan0: 0000   60.  -52.  -256 0 0 0 0 0 0\n")
+    (proc / "net/route").write_text("Iface\tDestination\tGateway\tFlags\nwlan0\t00000000\t0102A8C0\t0003\n")
+    (proc / "sys/kernel/osrelease").write_text("6.1.0\n")
+    (proc / "device-tree").mkdir()
+    (proc / "device-tree/model").write_text("Raspberry Pi 4 Model B\0")
+    (sysd / "devices/system/cpu/cpu0/cpufreq").mkdir(parents=True)
+    (sysd / "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").write_text("1500000\n")
+    root = tmp_path / "root"
+    (root / "etc").mkdir(parents=True)
+    (root / "etc/os-release").write_text('PRETTY_NAME="Example OS 1"\n')
+    h = tt.read_health_extra(str(proc), str(sysd), str(root), ip="192.0.2.7", throttled=0x10001)
+    assert h["load5"] == 0.75 and h["load15"] == 1.25
+    assert h["mem_total_mb"] == 2000 and h["mem_used_mb"] == 1000 and h["swap_used_mb"] == 50
+    assert h["wifi_dbm"] == -52 and h["arm_mhz"] == 1500 and h["iface"] == "wlan0" and h["ip"] == "192.0.2.7"
+    assert h["model"] == "Raspberry Pi 4 Model B" and h["kernel"] == "6.1.0" and h["os"] == "Example OS 1"
+    assert h["under_voltage_seen"] is True and h["version"] == tt.VERSION
+    assert tt.read_health_extra(str(tmp_path / "none"), str(tmp_path / "none"), str(tmp_path / "none")) == {"version": tt.VERSION}
+
+
+def test_read_temp_max_takes_the_hottest_zone(tt, tmp_path):
+    for i, v in enumerate(("41000", "67500", "junk")):
+        (tmp_path / f"thermal_zone{i}").mkdir()
+        (tmp_path / f"thermal_zone{i}/temp").write_text(v)
+    assert tt.read_temp_max(str(tmp_path)) == 67.5
+    assert tt.read_temp_max(str(tmp_path / "none")) is None

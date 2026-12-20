@@ -162,6 +162,18 @@ def _default_attach(profile: TermProfile) -> bytes:
 PRUNE_GRACE = 3600.0  # seconds a display may be missing from the config before its runtime state is dropped
 
 
+# status key -> (metric, help): what a display reports about its own health (#16)
+HEALTH_GAUGES = {
+    "cpu_pct": ("ttywall_display_cpu_percent", "CPU busy share of the display device, percent"),
+    "mem_pct": ("ttywall_display_memory_percent", "Memory in use on the display device, percent"),
+    "disk_pct": ("ttywall_display_disk_percent", "Root file system used on the display device, percent"),
+    "load1": ("ttywall_display_load1", "One-minute load average of the display device"),
+    "temp_c": ("ttywall_display_temperature_celsius", "Temperature of the display device"),
+    "host_uptime": ("ttywall_display_host_uptime_seconds", "Uptime of the display device"),
+    "throttled": ("ttywall_display_throttled_bits", "Raspberry Pi vcgencmd get_throttled bits"),
+}
+
+
 class ViewerRegistry:
     """Implements ``control.controller.ViewerControl``."""
 
@@ -199,6 +211,7 @@ class ViewerRegistry:
                                    "The connected display's client differs from the one this server serves (1) or not (0)", ["display"])
         self._m_skew = m.gauge("ttywall_display_clock_skew_seconds",
                                "The display's clock minus the server's, seconds, as of its last status frame (#278)", ["display"])
+        self._m_health = {k: m.gauge(name, h, ["display"]) for k, (name, h) in HEALTH_GAUGES.items()}
         self._m_gfx_frames = m.counter("ttywall_gfx_frames_total", "Graphics pictures sent", ["display"])
         self._m_gfx_skipped = m.counter("ttywall_gfx_skipped_total", "Graphics ticks skipped (window, queue or cap)",
                                         ["display"])
@@ -274,6 +287,8 @@ class ViewerRegistry:
                 self._m_conn.remove(display=v.display_id)
                 self._m_outdated.remove(display=v.display_id)
                 self._m_skew.remove(display=v.display_id)
+                for g in self._m_health.values():
+                    g.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
                            self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen):
                     mm.remove(display=v.display_id)
@@ -387,7 +402,7 @@ class ViewerRegistry:
             self.remove(v)
         for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
                    self._m_gfx_render, self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen,
-                   self.keyboard._m_keys):
+                   self.keyboard._m_keys, *self._m_health.values()):
             mm.remove_matching(display=display_id)
 
     def close_viewer(self, display_id: str) -> bool:
@@ -414,6 +429,8 @@ class ViewerRegistry:
             self._m_conn.set(0, display=v.display_id)
             self._m_outdated.remove(display=v.display_id)
             self._m_skew.remove(display=v.display_id)
+            for g in self._m_health.values():
+                g.remove(display=v.display_id)
             if v.display_id.startswith("viewer:"):
                 # an SSH pty viewer is not a configured display: nothing keeps its series, so none outlive the session
                 self.forget_metrics(v.display_id)
@@ -471,6 +488,12 @@ class ViewerRegistry:
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
         if isinstance(status.get("clock_skew"), (int, float)):
             self._m_skew.set(status["clock_skew"], display=v.display_id)
+        for k, g in self._m_health.items():  # the device's own health (#16); a value not reported (any more) is removed
+            val = status.get(k)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                g.set(val, display=v.display_id)
+            else:
+                g.remove(display=v.display_id)
 
     # ---- page control -------------------------------------------------------------------
 

@@ -94,9 +94,9 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /displays` returns 201: `display`, `api_key`
 
-`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `client_status`, `too_small_pages`, `radar_views`
+`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `too_small_pages`, `radar_views`
 
-`PATCH /displays/{id}` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `net`, `clock_skew`, `temp_c`, `throttled`
+`PATCH /displays/{id}` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `health_extra`, `net`, `clock_skew`, `temp_c`, `throttled`
 
 `DELETE /displays/{id}` returns 200: `deleted`
 
@@ -106,7 +106,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /displays/{id}/key` returns 200: `display`, `rotating`
 
-`DELETE /displays/{id}/key` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `net`, `clock_skew`, `temp_c`, `throttled`
+`DELETE /displays/{id}/key` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `health_extra`, `net`, `clock_skew`, `temp_c`, `throttled`
 
 `GET /displays/{id}/screen` returns 200: `id`, `connected`, `cols`, `rows`, `lines`, `page`, `screen_on`, `graphics`, `camera`, `palette`
 

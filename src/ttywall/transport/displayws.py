@@ -527,7 +527,7 @@ class DisplaySession:
         if now - self._last_record >= RECORD_EVERY:
             self._last_record = now
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", "rtt_ms", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", "rtt_ms", "health", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -606,6 +606,34 @@ def _clean_health(st: dict[str, Any]) -> None:
             del st["throttled"]
 
 
+# the ``health`` object of an S frame (#16): fixed number fields with their upper bounds (lower bound 0 unless listed),
+# and fixed text fields with their length. Anything else is dropped.
+HEALTH_EXTRA_NUMBERS: dict[str, tuple[float, float]] = {
+    "load5": (0, 100000.0), "load15": (0, 100000.0), "mem_used_mb": (0, 1e9), "mem_total_mb": (0, 1e9),
+    "swap_used_mb": (0, 1e9), "swap_total_mb": (0, 1e9), "disk_used_mb": (0, 1e10), "disk_total_mb": (0, 1e10),
+    "state_disk_pct": (0, 100.0), "wifi_dbm": (-130, 0), "arm_mhz": (0, 20000)}
+HEALTH_EXTRA_TEXT: dict[str, int] = {"iface": 16, "ip": 45, "os": 60, "kernel": 60, "model": 60, "version": 24}
+
+
+def _clean_health_extra(h: Any) -> dict[str, Any] | None:
+    if not isinstance(h, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k, (lo, hi) in HEALTH_EXTRA_NUMBERS.items():
+        v = h.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and lo <= v <= hi:
+            out[k] = round(float(v), 2) if isinstance(v, float) else int(v)
+    for k, n in HEALTH_EXTRA_TEXT.items():
+        v = h.get(k)
+        if isinstance(v, str):
+            v = "".join(ch for ch in v if ch.isprintable())[:n].strip()
+            if v:
+                out[k] = v
+    if isinstance(h.get("under_voltage_seen"), bool):
+        out["under_voltage_seen"] = h["under_voltage_seen"]
+    return out or None
+
+
 def _round_trip(hb: Any, now: float) -> float | None:
     """Seconds from our heartbeat to the status frame that echoes it, less the time the client held it; None when
     there is no echo (an older client) or it is not credible (older than a minute, or from the future)."""
@@ -642,6 +670,12 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     name is dropped, an error text is cut short and printable (it comes from the device)."""
     st = dict(st)
     _clean_health(st)
+    if "health" in st:
+        extra = _clean_health_extra(st["health"])
+        if extra is None:
+            del st["health"]
+        else:
+            st["health"] = extra
     if "font" in st and not (isinstance(st["font"], str) and FONT_NAME.match(st["font"])):
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):

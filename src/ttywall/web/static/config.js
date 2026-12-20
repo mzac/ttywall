@@ -2918,6 +2918,7 @@
         });
       } else if (act === 'assign') {
         assignFor = id; var box = $('assign-pages'); box.textContent = '';
+        fillHealth(info.health || {});
         dd.pages.forEach(function (p) {
           var cb = el('input', { type: 'checkbox', value: p }); cb.checked = (info.pages || []).indexOf(p) >= 0;
           box.appendChild(el('label', {}, [cb, p]));
@@ -3064,7 +3065,26 @@
       return kb;
     }
     // ---- sections of the settings dialog (issue #298): one form, one Save, a left menu; marks for unsaved changes and errors
-    var SECS = ['content', 'screen', 'alerts', 'keyboard', 'now'], SEC_LABEL = { content: 'Content', screen: 'Screen', alerts: 'Alerts and messages', keyboard: 'Keyboard', now: 'Right now' };
+    var SECS = ['content', 'screen', 'alerts', 'keyboard', 'health', 'now'], SEC_LABEL = { content: 'Content', screen: 'Screen', alerts: 'Alerts and messages', keyboard: 'Keyboard', health: 'Health', now: 'Right now' };
+    function fillHealth(h) {
+      var dl = $('health-list'); dl.textContent = '';
+      function row(k, v) { if (v === undefined || v === null || v === '') return; dl.appendChild(el('dt', { text: k })); dl.appendChild(el('dd', { text: String(v) })); }
+      function mb(u, t) { return u === undefined ? undefined : (u >= 1024 ? (u / 1024).toFixed(1) + ' GB' : u + ' MB') + (t ? ' of ' + (t >= 1024 ? (t / 1024).toFixed(1) + ' GB' : t + ' MB') : ''); }
+      function pct(v) { return v === undefined ? undefined : Math.round(v) + ' %'; }
+      function dur(s) { if (s === undefined) return undefined; var d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' d ' : '') + hh + ' h ' + m + ' min'; }
+      row('Temperature', h.temp_c === undefined ? undefined : h.temp_c + ' \u00b0C');
+      row('CPU', pct(h.cpu_pct)); row('Load (1/5/15 min)', h.load1 === undefined ? undefined : [h.load1, h.load5, h.load15].filter(function (x) { return x !== undefined; }).join(' / ') + (h.cores ? ' on ' + h.cores + ' cores' : ''));
+      row('CPU clock', h.arm_mhz === undefined ? undefined : h.arm_mhz + ' MHz');
+      row('Memory', h.mem_pct === undefined ? undefined : pct(h.mem_pct) + (h.mem_used_mb !== undefined ? ' (' + mb(h.mem_used_mb, h.mem_total_mb) + ')' : ''));
+      row('Swap', h.swap_total_mb ? mb(h.swap_used_mb, h.swap_total_mb) : undefined);
+      row('Disk', h.disk_pct === undefined ? undefined : pct(h.disk_pct) + (h.disk_used_mb !== undefined ? ' (' + mb(h.disk_used_mb, h.disk_total_mb) + ')' : ''));
+      row('State directory disk', pct(h.state_disk_pct));
+      row('Device uptime', dur(h.host_uptime));
+      if (h.throttled !== undefined) row('Power', (h.throttled & 1) ? 'under-voltage now' : (h.throttled & 4) ? 'throttled now' : (h.under_voltage_seen || (h.throttled & 0x10000)) ? 'under-voltage since boot' : 'ok');
+      row('Network', [h.iface, h.ip, h.wifi_dbm !== undefined ? h.wifi_dbm + ' dBm' : ''].filter(Boolean).join(', '));
+      row('Model', h.model); row('System', [h.os, h.kernel].filter(Boolean).join(', ')); row('Client version', h.version);
+      if (!dl.firstChild) dl.appendChild(el('dd', { text: 'Nothing reported yet (not connected, or report_health = no on the device).' }));
+    }
     var secBase = {}, secBad = {}, secCur = 'content', secWant = null;
     function secPanel(n) { return $('asec-' + n); }
     function secFinger(n) {
@@ -3076,7 +3096,7 @@
     }
     function secMarks() {
       SECS.forEach(function (n) {
-        var a = $('asec-tab-' + n), dirty = n !== 'now' && secBase[n] !== undefined && secFinger(n) !== secBase[n], bad = !!secBad[n];
+        var a = $('asec-tab-' + n), dirty = n !== 'now' && n !== 'health' && secBase[n] !== undefined && secFinger(n) !== secBase[n], bad = !!secBad[n];
         a.classList.toggle('dirty', dirty); a.classList.toggle('bad', bad);
         var m = a.querySelector('.sec-mark'); if (m) m.remove();
         if (dirty || bad) { m = el('span', { class: 'sec-mark', text: bad ? ' (has an error)' : ' (unsaved changes)' }); a.appendChild(m); }

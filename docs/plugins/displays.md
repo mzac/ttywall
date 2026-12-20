@@ -50,11 +50,17 @@ A device that reports nothing (an older client, or a platform without `/proc`) g
 CPU and uptime are shown, not judged. A client with `report_health = no` in its `client.conf` sends none of
 these values (nor temperature and under-voltage).
 
+Beyond these, a client also reports load over 5 and 15 minutes, memory and swap in MB, disk size, Wi-Fi signal,
+CPU clock, interface, IP, OS, kernel, model and client version (docs/wire.md, `health` object). They are shown in
+the display's settings dialog (Health), the `health` widget, MQTT diagnostic sensors and metrics, not judged.
+
 ## Widgets
 
 | Widget | Shows |
 |---|---|
 | `table` | One row per display: last report, CPU, memory, disk, temperature (coloured by the thresholds), load, host uptime. Renders from 40x8; narrow boxes drop LOAD and UP first. Options `temp_warn`, `temp_crit`, `disk_warn`, `disk_crit`, `mem_warn`, `mem_crit` |
+| `health` | The fuller table (#16): state, CPU/memory/disk meters, temperature, uptime, link (interface and Wi-Fi signal) and client version. Renders from 60x6 |
+| `summary` | One line: `3/4 displays online, 1 critical, 0 warning`. Facts `online`, `count`, `warn`, `crit` serve KPI blocks |
 | `problems` | The problems of this source |
 
 ## Request rate
