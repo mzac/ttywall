@@ -41,7 +41,7 @@ def box_sources(box: Any) -> set[str]:
 
         o = box.get("options")
         return referenced_sources(o.get("text")) if isinstance(o, dict) and isinstance(o.get("text"), str) else set()
-    if box.get("widget") in ("strip", "timeline"):
+    if box.get("widget") in ("strip", "timeline", "backups"):
         o = box.get("options")
         raw = o.get("sources") if isinstance(o, dict) and isinstance(o.get("sources"), list) else []
         return {x for x in ((s.get("source") if isinstance(s, dict) else s) for s in raw) if isinstance(x, str) and x}

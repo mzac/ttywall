@@ -519,6 +519,18 @@ problems of the sources the text names (`<source>.x`, `fact('<source>', ...)`, `
 box's does: amber for a warning, red and flashing for a new critical, the acked colour when all are acked, dotted when
 one of them is stale or failed. `problems.*` and `count(problems, ...)` name no source and do not colour it. Deleting a source that a template reads is refused like for a `value` box.
 
+**`backups`** (core, no source prefix, issue #49) shows the newest good backup of every backup job across sources, worst
+first: job, source, age and `ok` / `warn` / `crit`. A source takes part by publishing an item per backup job with the
+labels `backup` (the job name) and `backup_last_ok` (epoch seconds of its newest good backup, empty when there never was
+one); the item's own severity is not used, the widget measures the age so one set of limits fits every source. Jobs of
+the same name from several sources are one job with the newest time. Options (`render/backupswidget.py`
+`OPTIONS_SCHEMA`): `sources` (default every source), `warn_age` (default `26h`) and `crit_age` (`50h`), as seconds or
+`30m`/`26h`/`2d`, `jobs` (`match` glob of the job name, `label`, own `warn_age`/`crit_age`; first match wins) and
+`hide_ok`. A job that never had a backup is crit. The border is red (double) for a crit job, amber for a warn job, else
+follows the stale or failed state of the sources; the widget raises no problems of its own (the box is the display), and
+a page holds on a crit when a backups box reads a source that has one. Built in: `kubernetes` (option `backup_cronjobs`,
+patterns of `namespace/name`). Stale sources show their jobs dimmed. Works from 30x4 characters.
+
 **`strip`** (core, no source prefix, issue #159) is one line (two when narrow) with one coloured cell per source, such as
 `K8S 8/8 · NET ok 14 ms · ICINGA 4c 8w 1c(ack) · UPS 100% 1h`. It has no border and fits in one or two rows. Options
 (`render/stripwidget.py` `OPTIONS_SCHEMA`): `sources` (the order; each an id or `{source, label}`; default every source)

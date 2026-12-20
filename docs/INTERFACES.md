@@ -1306,6 +1306,14 @@ header row (span, ticks, `now`), one row per source (label, bar of cells = worst
 `strict`, `hide_ok`, `uptime`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`. Tests:
 `tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
 
+### 16.z4 Core `backups` widget (issue #49)
+
+`render/backupswidget.py` draws the core box `backups` (`render/layout.py` `_draw_backups_box`). Convention for sources
+(no plugin API change): an item with labels `backup` (job name) and `backup_last_ok` (epoch seconds, empty = never). The
+widget computes age and severity itself from `warn_age`/`crit_age` (per job through `jobs`). Source ids come from
+`sources` (`settings/refs.py`, `core/dashboards.holding_pages`). Tests: `tests/render/test_backups_widget.py`, goldens
+`tests/golden/backups_*.txt`.
+
 ## 18. Client update tracking (issue #154, part 1)
 
 - **Hello**: `sha256` (client file) and `build` (`<state dir>/build`, written by the installer) kept by `transport/displayws.py`

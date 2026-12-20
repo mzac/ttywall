@@ -16,6 +16,7 @@ the widgets say why.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import functools
 import json
 import os
@@ -594,6 +595,10 @@ class KubernetesPlugin(Plugin):
                                   "x-ttywall": {"order": 9, "group": "Problems"}},
             "restart_window": {"type": "integer", "minimum": 60, "default": 3600, "title": "Restart window",
                                "x-ttywall": {"order": 9, "group": "Problems", "unit": "s"}},
+            "backup_cronjobs": {"type": "array", "items": {"type": "string"}, "title": "Backup CronJobs",
+                                "description": "Patterns of 'namespace/name' (* and ? allowed) for CronJobs that run backups: "
+                                               "each is offered to the core backups widget with its last successful run",
+                                "x-ttywall": {"order": 9, "group": "Scope"}},
             "pod_namespaces": {"type": "array", "items": {"type": "string"}, "title": "Pod problems: only these namespaces",
                                "description": "Pod problems and the unhealthy-pods widget only look here (empty = all in scope)",
                                "x-ttywall": {"order": 9, "group": "Problems"}},
@@ -1195,6 +1200,17 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
             add(f"cronjob/{ns}/{name}", f"{ns}/{name}", S("cronjob"),
                 f"no success for {fmt_age(now - last)} (period {fmt_age(period)})", c, last,
                 {"kind": "CronJob", "namespace": ns})
+
+    # CronJobs that run backups, for the core backups widget (render/backupswidget.py)
+    patterns = [str(x).lower() for x in cfg.get("backup_cronjobs") or () if str(x).strip()]
+    if patterns:
+        for (ns, name), c in sorted(caches.get("cronjobs", {}).items()):
+            if skip(c) or not any(fnmatch.fnmatchcase(f"{ns}/{name}".lower(), pat) for pat in patterns):
+                continue
+            last = ts((c.get("status") or {}).get("lastSuccessfulTime"))
+            add(f"backup/{ns}/{name}", f"{ns}/{name}", Severity.OK,
+                f"last success {fmt_age(now - last)} ago" if last else "no successful run yet", c, None,
+                {"backup": f"{ns}/{name}", "backup_last_ok": f"{last:.0f}" if last else ""})
 
     # pvcs and pdbs
     facts["pvcs/total"] = facts["pvcs/bound"] = 0

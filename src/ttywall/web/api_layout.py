@@ -434,6 +434,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("strip")},
                                  {"widget": "timeline", "source": None, "title": "Timeline (incidents per source, uptime)",
                                   **PL.size_chars("timeline")},
+                                 {"widget": "backups", "source": None, "title": "Backups (newest good backup per job)",
+                                  **PL.size_chars("backups")},
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     for entry in out:  # the core widgets' option schemas (#72); a source widget's own comes from its class below

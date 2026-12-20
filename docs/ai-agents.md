@@ -21,7 +21,7 @@ A `read` token cannot change anything (every write answers 403) and never sees a
 
 | Request | What the agent learns |
 |---|---|
-| `GET /api/v1/widgets` | every widget your sources offer (`<source>.<widget>`, plus `problems`, `value`, `note`, `template` and `qr`), with minimum sizes |
+| `GET /api/v1/widgets` | every widget your sources offer (`<source>.<widget>`, plus `problems`, `value`, `note`, `template`, `backups` and `qr`), with minimum sizes |
 | `GET /api/v1/state` | the live items and facts of every source: what is actually there to show |
 | `GET /api/v1/view?page=NAME&cols=240&rows=67` (or `?dashboard=NAME&index=N`) | a stored page rendered as text, the way a display shows it |
 

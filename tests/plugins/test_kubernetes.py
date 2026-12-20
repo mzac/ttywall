@@ -1249,3 +1249,19 @@ async def test_server_version_failure_is_not_a_source_failure(k8s):
         assert all(st is not SourceState.AUTH_FAILED and st is not SourceState.FAILED for st, _ in h.statuses)
     finally:
         await h.stop()
+
+
+def test_backup_cronjobs_offered_to_the_backups_widget():
+    from ttywall.plugins.kubernetes import evaluate
+
+    last = "2099-01-02T03:00:00Z"
+    cj = lambda ns, n, status: {"metadata": {"name": n, "namespace": ns}, "spec": {"schedule": "0 3 * * *"}, "status": status}
+    caches = {"cronjobs": {("apps", "Db-Backup"): cj("apps", "Db-Backup", {"lastSuccessfulTime": last}),
+                           ("apps", "cleanup"): cj("apps", "cleanup", {}),
+                           ("apps", "files-backup"): cj("apps", "files-backup", {})}}
+    now = ts_of("2099-01-02T12:00:00Z")
+    items = {i.key: i for i in evaluate(caches, now, {"backup_cronjobs": ["apps/*-backup"]}, {}, "m")[0]}
+    assert set(k for k in items if k.startswith("backup/")) == {"backup/apps/Db-Backup", "backup/apps/files-backup"}
+    assert items["backup/apps/Db-Backup"].labels["backup_last_ok"] == f"{ts_of(last):.0f}"
+    assert items["backup/apps/files-backup"].labels["backup_last_ok"] == ""
+    assert all(i.severity is Severity.OK for k, i in items.items() if k.startswith("backup/"))
