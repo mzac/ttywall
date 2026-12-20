@@ -95,6 +95,10 @@ class FakeIcs(FakeBase):
         super().__init__()
         self.body: str | bytes = ICS
         self.status_override: int | None = None
+        self.by_name: dict[str, str | int] = {}  # feed file name -> its own body, or a status to answer
+
+    def feed_named(self, name: str) -> str:
+        return f"{self.url}/cal/{TOKEN}/{name}.ics"
 
     @property
     def feed(self) -> str:
@@ -103,7 +107,11 @@ class FakeIcs(FakeBase):
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if self.status_override:
             return web.Response(status=self.status_override)
+        own = self.by_name.get(request.path.rsplit("/", 1)[-1].removesuffix(".ics"))
+        if isinstance(own, int):
+            return web.Response(status=own)
         if TOKEN not in request.path:
             return web.Response(status=404)
-        return web.Response(body=self.body if isinstance(self.body, bytes) else self.body.encode(),
+        body = own if own is not None else self.body
+        return web.Response(body=body if isinstance(body, bytes) else body.encode(),
                             content_type="text/calendar")

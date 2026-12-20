@@ -47,7 +47,7 @@ def test_schema_and_secrets():
                 {"id": "c", "type": "calendar", "url": "https://example.com/x.ics"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(CalendarPlugin, bad)
-    assert list(CalendarPlugin.secrets) == ["url"]
+    assert list(CalendarPlugin.secrets)[0] == "url"
     with pytest.raises(ValueError):
         CalendarPlugin.check_config({}, interval=10)
 
@@ -210,3 +210,121 @@ async def test_agenda_says_more_when_cut_at_any_height(ics):
     for h in range(2, 30):
         out = render(w, view_of(snap, now=NOW), 40, h, LINUX)
         assert last in out or "more" in out, h  # a cut list always says so, also when a day heading is last
+
+
+# ---- several calendars, last good feed, bounded expansion (#523) ------------------------------------------------------
+
+def _ev(uid, title, start, end):
+    return (f"BEGIN:VEVENT\r\nUID:{uid}@example.com\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:{start}\r\nDTEND:{end}\r\n"
+            f"SUMMARY:{title}\r\nEND:VEVENT\r\n")
+
+
+def _cal(*events):
+    return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//example//t//EN\r\n" + "".join(events) + "END:VCALENDAR\r\n"
+
+
+WORK = _cal(_ev("w1", "Sprint review", "20261219T130000Z", "20261219T140000Z"))
+HOME = _cal(_ev("h1", "Dentist", "20261219T150000Z", "20261219T153000Z"),
+            _ev("h2", "Dinner", "20261219T120500Z", "20261219T130000Z"))
+
+
+async def multi(ics, plugin, snaps=None, **config):
+    h = Harness(plugin, config, secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("home")})
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def test_schema_several_calendars():
+    cfg = {"id": "c", "type": "calendar", "calendars": [{"name": "Home", "color": "green", "busy_only": True}],
+           "stale_after": 2}
+    validate_options(CalendarPlugin, cfg)
+    assert list(CalendarPlugin.secrets) == ["url", "url2", "url3", "url4", "url5", "url6"]
+    for bad in ({"calendars": [{"url": "https://example.com/x.ics"}]}, {"calendars": [{}] * 6}, {"stale_after": 0}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(CalendarPlugin, {"id": "c", "type": "calendar", **bad})
+
+
+async def test_two_calendars_merge_with_own_name_colour_and_busy(ics):
+    ics.by_name = {"work": WORK, "home": HOME}
+    snap = await multi(ics, CalendarPlugin(now=lambda: NOW), name="Work", color="blue",
+                       calendars=[{"name": "Home", "color": "green", "busy_only": True}])
+    assert [i.title for i in snap.items] == ["Busy", "Sprint review", "Busy"]  # merged by start; Dinner is running
+    assert [i.labels["calendar"] for i in snap.items] == ["Home", "Work", "Home"]
+    assert [i.labels["color"] for i in snap.items] == ["2", "9", "2"]
+    assert len({i.key for i in snap.items}) == 3
+    assert "dentist" not in repr(snap).lower() and "dinner" not in repr(snap).lower()
+    assert snap.facts["feeds"] == 2 and snap.facts["events"] == 3 and snap.facts["feeds_failing"] == 0
+    v = view_of(snap, now=NOW)
+    assert "Sprint review" in render(CalendarPlugin.widgets["agenda"]({}), v, 40, 8, LINUX)
+    check_golden("calendar_agenda_multi", CalendarPlugin.widgets["agenda"]({}), v)
+
+
+async def test_a_failed_feed_keeps_its_last_good_events_then_goes_stale(ics):
+    ics.by_name = {"work": WORK, "home": HOME}
+    plugin = CalendarPlugin(now=lambda: NOW)
+    h = Harness(plugin, {"calendars": [{"name": "Home"}], "stale_after": 2},
+                secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("home")})
+    try:
+        ok = await plugin.poll(h.ctx)
+        assert len(ok.items) == 3
+        ics.by_name["home"] = 500
+        one = await plugin.poll(h.ctx)  # first failure: the last good events stay, not marked
+        assert [i.title for i in one.items] == [i.title for i in ok.items]
+        assert not any(i.labels.get("stale") for i in one.items) and one.facts["feeds_failing"] == 1
+        two = await plugin.poll(h.ctx)  # second in a row: marked stale
+        stale = [i for i in two.items if i.labels.get("stale")]
+        assert {i.title for i in stale} == {"Dentist", "Dinner"} and two.facts["feeds_stale"] == 1
+        assert "~ Dentist" in render(CalendarPlugin.widgets["agenda"]({}), view_of(two, now=NOW), 40, 8, LINUX)
+        ics.by_name["home"] = HOME  # recovers: fresh again
+        back = await plugin.poll(h.ctx)
+        assert not any(i.labels.get("stale") for i in back.items) and back.facts["feeds_failing"] == 0
+    finally:
+        await h.sessions.close()
+
+
+async def test_every_feed_down_fails_the_source(ics):
+    ics.by_name = {"work": 500, "home": 500}
+    with pytest.raises(ConnectionError):  # nothing was ever read
+        await multi(ics, CalendarPlugin(now=lambda: NOW), calendars=[{}])
+    ics.by_name = {"work": WORK, "home": 403}
+    plugin = CalendarPlugin(now=lambda: NOW)
+    h = Harness(plugin, {"calendars": [{}], "stale_after": 1}, secrets={"url": ics.feed_named("work"), "url2": ics.feed_named("home")})
+    try:
+        snap = await plugin.poll(h.ctx)  # one feed is down, the other works: the source stays up
+        assert [i.title for i in snap.items] == ["Sprint review"] and snap.facts["feeds_failing"] == 1
+        ics.by_name = {"work": 500, "home": 403}  # both down after good data and past stale_after: the source fails
+        with pytest.raises((ConnectionError, AuthError)):
+            await plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_missing_second_address_is_a_configuration_error(ics):
+    h = Harness(CalendarPlugin(now=lambda: NOW), {"calendars": [{}]}, secrets={"url": ics.feed})
+    try:
+        with pytest.raises(Exception, match="url2"):
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_single_feed_keeps_its_item_keys(ics):
+    snap = await poll(ics)
+    import re
+    assert all(re.fullmatch(r"event/[0-9a-f]{12}/\d+(/\d+)?", i.key) for i in snap.items)
+
+
+def test_runaway_recurrence_is_cut_while_expanding():
+    from ttywall.plugins._ical import parse
+    from datetime import timedelta
+    text = _cal("BEGIN:VEVENT\r\nUID:r@example.com\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261201T000000Z\r\n"
+                "DTEND:20261201T000001Z\r\nRRULE:FREQ=SECONDLY\r\nSUMMARY:Spam\r\nEND:VEVENT\r\n")
+    start = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    import time
+    t0 = time.monotonic()
+    evs, skipped, cut = parse(text.encode(), start, start + timedelta(days=60), timezone.utc, limit=500)
+    assert cut and len(evs) <= 500 and time.monotonic() - t0 < 5
+    evs, _, cut = parse(WORK.encode(), start, start + timedelta(days=7), timezone.utc)
+    assert not cut and len(evs) == 1
