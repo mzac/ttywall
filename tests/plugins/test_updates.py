@@ -13,7 +13,7 @@ from tests.plugins.fakes.updates import FakeUpdates
 from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.updates import UpdatesPlugin, is_major, is_newer, parse_repo
+from ttywall.plugins.updates import UpdatesPlugin, is_major, is_newer, parse_project, parse_repo
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc).timestamp()
 
@@ -27,7 +27,7 @@ async def fake():
 
 
 async def poll(fake, secrets=None, plugin=None, **config):
-    h = Harness(plugin or UpdatesPlugin(now=lambda: NOW), {"url": fake.url, "api_url": fake.url, **config}, secrets=secrets)
+    h = Harness(plugin or UpdatesPlugin(now=lambda: NOW), {"url": fake.url, "api_url": fake.url, "gitlab_url": fake.url, **config}, secrets=secrets)
     try:
         return await h.plugin.poll(h.ctx)
     finally:
@@ -199,3 +199,47 @@ async def test_widget_shows_latest_only_and_unfetched_rows(fake):
     only = await poll(fake, backend="github", repositories=["example/tool"])
     out = render(UpdatesPlugin.widgets["list"]({}), view_of(only, now=NOW), 40, 8, LINUX)
     assert "example/tool" in out and "up to date" not in out
+
+
+PROJ = ["example/app:v2.3.0", "grp/sub/lib:1.0.0", "42:3.1.0", "example/none"]
+
+
+async def test_gitlab_releases_and_nested_paths(fake):
+    snap = await poll(fake, backend="gitlab", projects=PROJ)
+    k = by_key(snap)
+    assert k["gitlab/example/app"].severity is Severity.INFO and k["gitlab/example/app"].detail == "v2.3.0 -> v2.4.0"
+    assert k["gitlab/grp/sub/lib"].severity is Severity.WARN and "security" in k["gitlab/grp/sub/lib"].detail
+    assert k["gitlab/42"].severity is Severity.OK and k["gitlab/example/none"].severity is Severity.UNKNOWN
+    assert snap.facts["updates"] == 2 and snap.facts["checked"] == 4
+    assert any("grp%2Fsub%2Flib" in p for _, p in fake.requests) and fake.violations == []
+    k = by_key(await poll(fake, backend="gitlab", projects=["42", "example/app:1"], warn_days=0))
+    assert "latest release 3.1.0" in k["gitlab/42"].detail
+
+
+async def test_gitlab_token_and_errors(fake):
+    fake.gl_token = "glpat-synthetic"
+    await poll(fake, secrets={"token": "glpat-synthetic"}, backend="gitlab", projects=["example/app:1"])
+    assert fake.headers_seen[-1]["PRIVATE-TOKEN"] == "glpat-synthetic"
+    with pytest.raises(AuthError):
+        await poll(fake, secrets={"token": "bad"}, backend="gitlab", projects=["example/app:1"])
+    fake.gl_token = None
+    fake.status_override = 429
+    with pytest.raises(ConnectionError, match="rate limit"):
+        await poll(fake, backend="gitlab", projects=["example/app:1"])
+    fake.status_override = None
+    with pytest.raises(ValueError):
+        await poll(fake, backend="gitlab", projects=[])
+
+
+def test_parse_project_and_save_time_checks():
+    assert parse_project("grp/sub/lib:1.0") == ("grp/sub/lib", "1.0") and parse_project("42") == ("42", None)
+    for bad in ("", "lib", "a/../b", "a/b:c d", "a b/c"):
+        with pytest.raises(ValueError):
+            parse_project(bad)
+    base = {"id": "u", "type": "updates"}
+    for bad in ({}, {"url": " "}, {"backend": "github"}, {"backend": "github", "repositories": ["nope"]},
+                {"backend": "gitlab"}, {"backend": "gitlab", "projects": ["a/b", "bad"]}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(UpdatesPlugin, {**base, **bad})
+    validate_options(UpdatesPlugin, {**base, "backend": "gitlab", "projects": ["a/b:1"], "gitlab_url": "https://gitlab.example.com"})
+    validate_options(UpdatesPlugin, {**base, "backend": "github", "repositories": ["a/b"]})

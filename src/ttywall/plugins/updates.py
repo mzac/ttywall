@@ -1,7 +1,7 @@
 """updates plugin: what has a newer version (docs/plugins/updates.md).
 
 Read-only: ``GET <wud url>/api/containers`` of What's Up Docker, and ``GET /repos/<owner>/<repo>/releases/latest`` of
-the GitHub API (with ETag, token optional). It never pulls, updates or changes anything.
+the GitHub API (with ETag, token optional), ``GET /api/v4/projects/<id>/releases/permalink/latest`` of GitLab. It never pulls, updates or changes anything.
 """
 
 from __future__ import annotations
@@ -12,20 +12,23 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
+from urllib.parse import quote
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, notice, parse_iso, read_capped
 
 SEVERITY_DEFAULTS = {"update": "info", "stale": "warn", "security": "warn"}
 SEVERITY_TITLES = {"update": "Update available", "stale": "Update older than warn_days or a major version",
-                   "security": "Release notes mention a security fix (GitHub)"}
+                   "security": "Release notes mention a security fix (GitHub, GitLab)"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-BACKENDS = ("wud", "github")
+BACKENDS = ("wud", "github", "gitlab")
 MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 500
 MAX_REPOS = 30
+GITLAB_DEFAULT = "https://gitlab.com"
 SECURITY_RE = re.compile(r"\b(CVE-\d{4}-\d{3,}|security (fix|update|release|advisory)|vulnerabilit)", re.I)
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$")
+PROJECT_RE = re.compile(r"^(\d{1,12}|[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9._-]{1,100}){1,19})$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$")
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 
@@ -37,6 +40,15 @@ def parse_repo(text: str) -> tuple[str, str | None]:
     if not REPO_RE.match(repo) or (cur and not VERSION_RE.match(cur)):
         raise ValueError(f"bad entry {text!r}: expected 'owner/repo' or 'owner/repo:1.2.3'")
     return repo, cur or None
+
+
+def parse_project(text: str) -> tuple[str, str | None]:
+    """GitLab ``group/project``, ``group/sub/project`` or a numeric id, optionally ``:current-version``."""
+    proj, _, cur = str(text).strip().partition(":")
+    proj, cur = proj.strip(), cur.strip()
+    if not PROJECT_RE.match(proj) or ".." in proj.split("/") or (cur and not VERSION_RE.match(cur)):
+        raise ValueError(f"bad entry {text!r}: expected 'group/project', 'group/project:1.2.3' or a project id")
+    return proj, cur or None
 
 
 def _nums(v: str) -> tuple[int, ...] | None:
@@ -67,17 +79,18 @@ class UpdatesPlugin(Plugin):
     name = "updates"
     title = "Updates"
     category = "servers"
-    summary = "Container images and projects that have a newer version (What's Up Docker, GitHub releases)."
-    keywords = ("update", "upgrade", "docker", "container", "image", "wud", "release", "github", "version")
+    summary = "Containers and projects with a newer version (What's Up Docker, GitHub, GitLab releases)."
+    keywords = ("update", "upgrade", "docker", "container", "image", "wud", "release", "github", "gitlab", "version")
     default_interval = 3600.0
     secrets = {"password": "Password for What's Up Docker basic auth (optional)",
-               "token": "GitHub token (optional: raises the rate limit; no scope needed for public repositories)"}
+               "token": "GitHub or GitLab token (optional: raises the rate limit; GitHub needs no scope for public "
+                        "repositories, GitLab needs read_api for private projects)"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
             "backend": {"enum": list(BACKENDS), "default": "wud", "title": "Backend",
-                        "description": "wud: What's Up Docker (needs the URL). github: releases of the repositories listed",
+                        "description": "wud: What's Up Docker (needs the URL). github: releases of the repositories listed. gitlab: releases of the projects listed",
                         "x-ttywall": {"order": 1}},
             "url": {"type": "string", "format": "uri", "title": "What's Up Docker URL",
                     "description": "Backend wud: e.g. http://wud.example.net:3000",
@@ -89,26 +102,51 @@ class UpdatesPlugin(Plugin):
                              "description": "Backend github, one per line: 'owner/repo:1.2.3' (your running version) "
                                             "or 'owner/repo' (shows the latest release only)",
                              "x-ttywall": {"order": 4}},
+            "projects": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_REPOS, "title": "GitLab projects",
+                         "description": "Backend gitlab, one per line: 'group/project:1.2.3' (your running version), "
+                                        "'group/project' or a numeric project id (shows the latest release only)",
+                         "x-ttywall": {"order": 5}},
+            "gitlab_url": {"type": "string", "format": "uri", "default": GITLAB_DEFAULT, "title": "GitLab URL",
+                           "description": "Backend gitlab: change it for a self-hosted GitLab",
+                           "x-ttywall": {"order": 6, "advanced": True}},
             "warn_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 30, "title": "Warn after",
                           "description": "An update published longer ago than this is a warning; 0 never",
-                          "x-ttywall": {"order": 5, "unit": "days"}},
+                          "x-ttywall": {"order": 7, "unit": "days"}},
             "warn_major": {"type": "boolean", "default": False, "title": "Warn on a major version",
                            "description": "A new major version is a warning at once",
-                           "x-ttywall": {"order": 6}},
+                           "x-ttywall": {"order": 8}},
             "api_url": {"type": "string", "format": "uri", "default": "https://api.github.com", "title": "GitHub API URL",
                         "description": "Change it only for GitHub Enterprise or a test server",
-                        "x-ttywall": {"order": 7, "advanced": True}},
+                        "x-ttywall": {"order": 9, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": SEVERITY_TITLES[k]}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 8, "advanced": True}},
+                         "x-ttywall": {"order": 10, "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._etags: dict[str, tuple[str, Any]] = {}  # url -> (etag, parsed body)
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        backend = str(options.get("backend") or "wud")
+        if backend == "wud":
+            if not str(options.get("url") or "").strip():
+                return ["url"], "backend wud needs the What's Up Docker URL"
+            return None
+        field, parse = ("repositories", parse_repo) if backend == "github" else ("projects", parse_project)
+        entries = options.get(field) or []
+        if not entries:
+            return [field], f"backend {backend} needs at least one entry in {field}"
+        for n, e in enumerate(entries):
+            try:
+                parse(e)
+            except ValueError:
+                return [field, n], "bad-entry"
+        return None
 
     # ---- backends ----------------------------------------------------------------------------------------------
 
@@ -215,6 +253,51 @@ class UpdatesPlugin(Plugin):
             raise errors[0]
         return out, len(entries)
 
+    async def _gitlab(self, ctx: Context) -> tuple[list[dict[str, Any]], int]:
+        entries = [parse_project(e) for e in ctx.config.get("projects") or []]
+        if not entries:
+            raise ValueError("backend gitlab needs at least one project")
+        base = str(ctx.config.get("gitlab_url") or GITLAB_DEFAULT).rstrip("/")
+        token = ctx.secret("token") or ""
+        headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+        if token:
+            headers["PRIVATE-TOKEN"] = token
+        out: list[dict[str, Any]] = []
+        errors: list[Exception] = []
+        for proj, current in entries:
+            key = f"gitlab/{proj}"
+            url = f"{base}/api/v4/projects/{quote(proj, safe='')}/releases/permalink/latest"
+            try:
+                async with ctx.http().get(url, headers=headers) as r:
+                    if r.status == 404:
+                        out.append({"key": key, "name": proj, "current": current or "", "latest": "", "error": "no release found"})
+                        continue
+                    if r.status in (401, 403):
+                        raise AuthError(f"GitLab rejected the token (HTTP {r.status})")
+                    if r.status == 429:
+                        raise ConnectionError("GitLab rate limit reached (HTTP 429); set a token")
+                    if r.status != 200:
+                        raise ConnectionError(f"GitLab answered HTTP {r.status}")
+                    rel = json.loads(await read_capped(r, MAX_BODY, "the GitLab answer"))
+                    if not isinstance(rel, dict) or not isinstance(rel.get("tag_name"), str):
+                        raise ValueError("unexpected answer from GitLab")
+            except AuthError:
+                raise
+            except Exception as e:
+                errors.append(e)
+                out.append({"key": key, "name": proj, "current": current or "", "latest": "", "error": "could not be fetched"})
+                continue
+            latest = _clip(rel["tag_name"])
+            pub = rel.get("released_at") or rel.get("created_at")
+            body = rel.get("description") if isinstance(rel.get("description"), str) else ""
+            out.append({"key": key, "name": proj, "current": current or "", "latest": latest,
+                        "published": pub if isinstance(pub, str) else "", "major": bool(current) and is_major(latest, current),
+                        "security": bool(SECURITY_RE.search(body[:20000])), "known": bool(current),
+                        "update": bool(current) and is_newer(latest, current)})
+        if errors and len(errors) == len(entries):
+            raise errors[0]
+        return out, len(entries)
+
     # ---- poll --------------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
@@ -224,7 +307,7 @@ class UpdatesPlugin(Plugin):
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         warn_days = int(ctx.config.get("warn_days") if ctx.config.get("warn_days") is not None else 30)
         warn_major = bool(ctx.config.get("warn_major"))
-        rows, checked = await (self._wud(ctx) if backend == "wud" else self._github(ctx))
+        rows, checked = await {"wud": self._wud, "github": self._github, "gitlab": self._gitlab}[backend](ctx)
         now = self._now()
         items: list[Item] = []
         oldest = 0
@@ -234,7 +317,7 @@ class UpdatesPlugin(Plugin):
             if r.get("error"):
                 items.append(Item(r["key"], r["name"], Severity.UNKNOWN, r["error"], labels=labels))
                 continue
-            if backend == "github" and not r["update"]:
+            if backend != "wud" and not r["update"]:
                 detail = "up to date" if r.get("known") else f"latest release {r['latest']}"
                 items.append(Item(r["key"], r["name"], Severity.OK, detail, labels=labels))
                 continue

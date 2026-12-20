@@ -1,11 +1,12 @@
 # Updates plugin (`updates`)
 
 Shows what has a newer version: container images that [What's Up Docker](https://getwud.github.io/wud/) (WUD) found
-newer, or the latest GitHub release of projects you run. One row per available update with the version you have, the
+newer, or the latest GitHub or GitLab release of projects you run. One row per available update with the version you have, the
 new version and how long ago it was published. A pending update is `info`; it becomes a warning when it is old, a
 new major version (option) or the release notes mention a security fix.
 
-Read-only: only `GET <url>/api/containers` (WUD) and `GET /repos/<owner>/<repo>/releases/latest` (GitHub). It never
+Read-only: only `GET <url>/api/containers` (WUD) and `GET /repos/<owner>/<repo>/releases/latest` (GitHub) and
+`GET /api/v4/projects/<id or path>/releases/permalink/latest` (GitLab). It never
 pulls an image, never triggers or acknowledges anything in WUD and never changes a repository.
 
 ## The account to create
@@ -17,9 +18,13 @@ pulls an image, never triggers or acknowledges anything in WUD and never changes
   the limit, but with many repositories set a `token` (a fine-grained token with no permissions is enough, public
   data only). The token is write-only and never shown.
 
+- **gitlab**: none for public projects on gitlab.com or a self-hosted GitLab (`gitlab_url`). For private projects
+  create a token with the `read_api` scope (a project or group access token with the Reporter role is enough);
+  it is sent as the `PRIVATE-TOKEN` header, shares the write-only `token` secret and is never shown.
+
 ## Request rate
 
-Default interval one hour. WUD: one request per poll to your own WUD. GitHub: one request per listed repository per poll
+Default interval one hour. WUD: one request per poll to your own WUD. GitLab: one request per listed project per poll, no ETag. GitHub: one request per listed repository per poll
 (ETag, so unchanged answers are 304 and cheap), one after the other, with a `User-Agent` of `ttywall`.
 
 ## Options
@@ -27,17 +32,19 @@ Default interval one hour. WUD: one request per poll to your own WUD. GitHub: on
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `backend` | `wud` / `github` | `"wud"` | **Backend.** wud: What's Up Docker (needs the URL). github: releases of the repositories listed |
+| `backend` | `wud` / `github` / `gitlab` | `"wud"` | **Backend.** wud: What's Up Docker (needs the URL). github: releases of the repositories listed. gitlab: releases of the projects listed |
 | `url` | string (uri) |  | **What's Up Docker URL.** Backend wud: e.g. http://wud.example.net:3000 |
 | `username` | string |  | **Username.** Backend wud: only when its basic auth is on (the password is a secret) *Advanced.* |
 | `repositories` | list of text |  | **Repositories.** Backend github, one per line: 'owner/repo:1.2.3' (your running version) or 'owner/repo' (shows the latest release only) |
+| `projects` | list of text |  | **GitLab projects.** Backend gitlab, one per line: 'group/project:1.2.3' (your running version), 'group/project' or a numeric project id (shows the latest release only) |
+| `gitlab_url` | string (uri) | `"https://gitlab.com"` | **GitLab URL.** Backend gitlab: change it for a self-hosted GitLab *Advanced.* |
 | `warn_days` | integer | `30` | **Warn after.** An update published longer ago than this is a warning; 0 never (days) |
 | `warn_major` | boolean | `false` | **Warn on a major version.** A new major version is a warning at once |
 | `api_url` | string (uri) | `"https://api.github.com"` | **GitHub API URL.** Change it only for GitHub Enterprise or a test server *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.update` | `ok` / `info` / `warn` / `crit` | `"info"` | **Update available.** |
 | `severity.stale` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Update older than warn_days or a major version.** |
-| `severity.security` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Release notes mention a security fix (GitHub).** |
+| `severity.security` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Release notes mention a security fix (GitHub, GitLab).** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -46,10 +53,14 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `password` | Password for What's Up Docker basic auth (optional) | `password_file: /path` or `password_env: VARIABLE` |
-| `token` | GitHub token (optional: raises the rate limit; no scope needed for public repositories) | `token_file: /path` or `token_env: VARIABLE` |
+| `token` | GitHub or GitLab token (optional: raises the rate limit; GitHub needs no scope for public repositories, GitLab needs read_api for private projects) | `token_file: /path` or `token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
-Backend `wud` needs `url`; backend `github` needs `repositories`. An entry `owner/repo:1.2.3` names the version you
+Backend `wud` needs `url`; backend `github` needs `repositories`; backend `gitlab` needs `projects` (a project path
+such as `group/sub/project`, or its numeric id, optionally `:1.2.3`; `gitlab_url` defaults to `https://gitlab.com`).
+These are checked when you save the source, not only at the first poll. The same rules as for GitHub apply to the
+version you run, to a missing release (grey `unknown` row) and to security wording in the release description.
+For the entries below read `owner/repo` as `group/project` for GitLab. An entry `owner/repo:1.2.3` names the version you
 run, so ttywall can tell whether the latest release is newer (dotted numbers are compared; other tags count as an
 update when they differ). `owner/repo` alone shows the latest release as an `ok` row without a verdict. A repository
 without any release is a grey `unknown` row.
