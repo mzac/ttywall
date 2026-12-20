@@ -84,6 +84,7 @@ There are no `latitude`/`longitude` facts: the place stays private.
 | `hourly` | The next hours as columns: hour, temperature, condition tag, rain chance and a temperature sparkline. Option `step` (hours per column, default 3) |
 | `daily` | The next days as columns: weekday and date, high, low, condition tag, rain chance and a sparkline of the highs |
 | `problems` | The alerts (and a failed alert check) of this source |
+| `station_plot`, `metar_line`, `wind_components` | the professional panels of the weather data contract (pixel boxes on graphics displays, text elsewhere): [docs/weather-pro.md](../weather-pro.md). Without a history or a wind limit here, the meteogram, observation table and wind limit panels are not offered; Open-Meteo values are model values, not an observation |
 
 Conditions are drawn as plain ASCII tags (`CLR`, `PCLD`, `CLD`, `FOG`, `DRZL`, `RAIN`, `SHWR`, `SNOW`, `ICE`, `TSTM`),
 so every glyph profile shows them; only the sparklines use the profile's glyphs. The number of columns follows the

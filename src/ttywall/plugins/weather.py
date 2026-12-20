@@ -16,6 +16,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping
 
 import ttywall.plugins._weather as wx
+import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
                                      ProblemsWidget, draw_big, notice, parse_location, spark)
@@ -441,4 +442,4 @@ class DailyWidget:
 
 
 WeatherPlugin.widgets = {"current": CurrentWidget, "hourly": HourlyWidget, "daily": DailyWidget,
-                         "problems": ProblemsWidget}
+                         "problems": ProblemsWidget, **wpro.widgets_for(WeatherPlugin.weather_fields)}   # #568 panels

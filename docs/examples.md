@@ -14,7 +14,7 @@ addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no f
 | `syncthing.yaml` | `example-syncthing`: folders out of sync, devices away and the problems of one Syncthing instance | `sync` (syncthing) |
 | `home.yaml` | `example-home`: Home Assistant entities by area, climate, weather, presence, updates | `ha` |
 | `quiet.yaml` | `example-quiet`: a big clock, the weather, one line per source and a small problems box, for the evening | `clock`, `ha` |
-| `weather.yaml` | `example-weather`, a dashboard of three text pages: `example-weather-now`, `-hours` and `-days` (current weather, a station, wind, history, forecast, alerts, earthquakes, space weather) | `wx` (weather), `wf` (weatherflow), `hz` (hazards); each optional |
+| `weather.yaml` | dashboards `example-weather` (three text pages: `example-weather-now`, `-hours` and `-days`: current weather, a station, wind, history, forecast, alerts, earthquakes, space weather), `example-weather-wall` (the pixel weather widgets on a 192x54 graphics display, docs/weather-widgets.md) and `example-weather-pro` (the page Weather (pro): meteogram, station plot, METAR-style line, observation table, wind limit and crosswind, docs/weather-pro.md) | `wx` (weather), `wf` (weatherflow), `hz` (hazards); each optional |
 | `sources.yaml` | placeholder sources with the ids above (all but `clock` disabled) | |
 
 The page files hold only `pages:` and `dashboards:`, so importing one never touches your sources. A box names its
@@ -38,8 +38,7 @@ From a shell: `ttywall config import examples/dashboards/sources.yaml`, then
 
 ## Notes
 
-- The weather pages are text pages and work on every display. The pixel pages (Weather, Weather (pro)) come later with
-  the graphics weather scenes (#564, #568); they are not part of this file. A box whose source you do not have
+- The weather pages are text pages and work on every display. The pages `example-weather-wall` and Weather (pro) hold pixel boxes on graphics displays and draw their text versions everywhere else. A box whose source you do not have
   (no station, no hazards) shows that its source is missing: delete it in the page editor or give the source its id.
 
 - The grid is 24 by 12 cells, scaled to the display. The pages are laid out for 240x67 (every box gets at least its

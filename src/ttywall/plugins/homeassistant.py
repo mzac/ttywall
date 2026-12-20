@@ -32,6 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 
 import ttywall.plugins._weather as wx
+import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
@@ -1616,7 +1617,7 @@ class UpdatesWidget:
 HomeAssistantPlugin.widgets = {
     "entities": EntitiesWidget, "tiles": TilesWidget, "climate": ClimateWidget, "weather": WeatherWidget,
     "energy": EnergyWidget, "presence": PresenceWidget, "updates": UpdatesWidget, "problems": ProblemsWidget,
-    "camera": CameraWidget,
+    "camera": CameraWidget, **wpro.widgets_for(HomeAssistantPlugin.weather_fields),   # #568 panels
 }
 
 
