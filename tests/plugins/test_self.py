@@ -220,6 +220,7 @@ async def test_poll_login_refused_and_sys_denied():
     b = FakeMqtt(user="ttywall")
     await b.start()
     try:
+        # a refused login is no AuthError (the source would go auth_failed and lose its own state): a warn item
         s = await _poll({"host": b.host, "port": b.port, "username": "other"}, b, {"password": "x"})
         assert s.facts["broker"] == "down" and "login" in {i.key: i for i in s.items}["broker"].detail
     finally:

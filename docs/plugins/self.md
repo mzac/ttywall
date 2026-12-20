@@ -27,15 +27,18 @@ topics, and the item then shows what arrived. The MQTT user needs read access to
 `topic read $SYS/broker/#`), which is why the option is off by default. A broker that accepts the login but refuses
 `$SYS` stays `ok` and says "reachable, $SYS not readable".
 
-**Account.** An MQTT user with read-only access to `$SYS/broker/#` (no write rights). The server's own MQTT user works
-when its ACL allows that read.
+## The account to create
+
+Nothing for ttywall's own state. For `sys_topics`: an MQTT user with read-only access to `$SYS/broker/#` (no write
+rights). The server's own MQTT user works when its ACL allows that read. A refused login is a `warn` on the `MQTT broker`
+item, not `auth_failed`: the rest of the source (collectors, viewers) keeps working.
 
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `sys_topics` | boolean | `false` | **Broker $SYS topics.** Read the MQTT broker's own state (clients, uptime, messages per second, version) from its $SYS topics; read-only. Off by default: the broker's access rules must let this user read $SYS/#. A broker that cannot be reached is a warning |
+| `sys_topics` | boolean | `false` | **Broker $SYS topics.** Read the MQTT broker's own state (clients, uptime, messages per second, version) from its $SYS topics; read-only. Off by default: the broker's access rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning |
 | `host` | string |  | **Broker.** Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses (Settings > MQTT), with its port, TLS and login *Advanced.* |
 | `mqtt_alert` | boolean | `true` | **MQTT warning.** Raise a warning while MQTT is configured but not connected (off: the item stays ok and shows the state; the built-in instance has it off) *Advanced.* |
 | `port` | integer |  | **Port.** Default 1883, or 8883 with TLS *Advanced.* |
@@ -85,4 +88,4 @@ that streams shows `-`.
 
 ## Request rate
 
-None towards a source: it reads the server's own state once per poll (default every 10 seconds). With `sys_topics` each poll opens one MQTT connection to the broker and closes it again (a few hundred bytes).
+None towards a source: it reads the server's own state once per poll (default every 10 seconds). With `sys_topics` each poll opens one MQTT connection to the broker and closes it again (a few hundred bytes; at most 5 seconds to connect and 2 seconds of listening, so an unreachable broker delays the collector table by at most a few seconds).

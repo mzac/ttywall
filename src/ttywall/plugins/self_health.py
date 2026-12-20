@@ -56,6 +56,7 @@ SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active")
 SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")
 SYS_FILTERS = [SYS_VERSION, SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE]   # a fixed list: never a wildcard
 SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
+SYS_TIMEOUT = 5.0         # connect and subscribe: a dead broker must not hold up the collector table for long
 
 
 def _num(payload: bytes) -> float | None:
@@ -106,7 +107,7 @@ class SelfPlugin(Plugin):
             "sys_topics": {"type": "boolean", "default": False, "title": "Broker $SYS topics",
                            "description": "Read the MQTT broker's own state (clients, uptime, messages per second, "
                                           "version) from its $SYS topics; read-only. Off by default: the broker's access "
-                                          "rules must let this user read $SYS/#. A broker that cannot be reached is a warning",
+                                          "rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning",
                            "x-ttywall": {"order": 10}},
             "host": {"type": "string", "maxLength": 253, "title": "Broker",
                      "description": "Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses "
@@ -153,7 +154,7 @@ class SelfPlugin(Plugin):
         user = ctx.value("username") or None
         pw = (ctx.secret("password") or None) if user else None
         return Subscriber(host, port, client_id=f"ttywall-self-{_secrets.token_hex(4)}", username=user, password=pw,
-                          tls=sslctx, timeout=min(float(ctx.config.get("timeout") or 10), 10.0), qos=0)
+                          tls=sslctx, timeout=min(float(ctx.config.get("timeout") or SYS_TIMEOUT), SYS_TIMEOUT), qos=0)
 
     async def _read_broker(self, ctx: Context) -> dict[str, Any]:
         """One short read of the $SYS values. A failure is data (``reachable`` false), never an exception."""
