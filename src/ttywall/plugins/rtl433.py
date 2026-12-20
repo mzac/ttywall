@@ -41,8 +41,10 @@ DEFAULT_DROP = ["TPMS"]
 META = frozenset({"time", "id", "channel", "model", "type", "subtype", "mic", "protocol", "freq", "freq1", "freq2", "rssi",
                   "snr", "noise", "mod", "raw_msg", "codes", "count", "num_rows", "rows", "row_len", "len", "lat", "lon"})
 LIMIT_RE = re.compile(r"^([A-Za-z0-9_]{1,40})(>=|<=|>|<)(-?\d+(?:\.\d+)?)$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 TRUE_WORDS = frozenset({"1", "true", "yes", "on", "open", "opened", "wet", "alarm", "detected", "triggered", "low"})
-LEAK_KEYS = ("leak", "water", "water_leak", "wet", "flood")
+LEAK_KEYS = ("leak", "water", "water_leak", "wet", "flood", "detect_wet")
+BATTERY_LOW_WORDS = frozenset({"0", "low", "false", "no", "bad"})
 OPEN_KEYS = ("contact_open", "open", "opened", "door_open", "window_open")
 ALARM_KEYS = ("alarm", "tamper", "triggered")
 # main values shown in the list, in order: (field, label suffix, decimals)
@@ -78,9 +80,11 @@ def parse_device(line: str, n: int = 0) -> dict[str, Any]:
         raise ValueError(f"device {n}: {e}") from None
     if not words:
         raise ValueError(f"device {n}: empty line")
-    dev: dict[str, Any] = {"name": clean(words[0]), "weather": False, "limits": []}
-    if "=" in words[0] or not dev["name"]:
+    dev: dict[str, Any] = {"name": words[0], "weather": False, "limits": []}
+    if "=" in words[0]:
         raise ValueError(f"device {n}: start with a name (a word), then model=...")
+    if not NAME_RE.match(words[0]):
+        raise ValueError(f"device {n}: the name may use letters, digits, _ . - (up to 40, it is part of item and fact keys)")
     for w in words[1:]:
         if w == "weather":
             dev["weather"] = True
@@ -143,6 +147,18 @@ def numeric(v: Any) -> float | None:
 def truthy(v: Any) -> bool:
     return v is True or (isinstance(v, (int, float)) and not isinstance(v, bool) and v != 0) or \
         (isinstance(v, str) and v.strip().lower() in TRUE_WORDS)
+
+
+def battery_low(f: Mapping[str, Any]) -> bool:
+    """rtl_433's ``battery_ok`` is 1/0 (some devices a 0..1 level); a few report ``battery`` as OK/LOW."""
+    for key in ("battery_ok", "battery"):
+        v = f.get(key)
+        if v is None or v == "":
+            continue
+        if isinstance(v, str):
+            return v.strip().lower() in BATTERY_LOW_WORDS
+        return numeric(v) == 0.0 or v is False
+    return False
 
 
 # ---- the devices ----------------------------------------------------------------------------------------------
@@ -254,9 +270,7 @@ class Devices:
             hit = {">": v > limit, ">=": v >= limit, "<": v < limit, "<=": v <= limit}[op]
             if hit:
                 raise_to(Severity.CRIT if kind == "crit" else Severity.WARN, f"{field} {fmt_num(v, 1)} ({op}{fmt_num(limit, 1)})")
-        if f.get("battery_ok") is not None and not truthy(f["battery_ok"]):
-            raise_to(Severity.WARN, "battery low")
-        elif str(f.get("battery", "")).upper() in ("LOW", "0") and "battery" in f:
+        if battery_low(f):
             raise_to(Severity.WARN, "battery low")
         if any(k in f and truthy(f[k]) for k in LEAK_KEYS):
             raise_to(Severity.CRIT, "leak detected")
@@ -291,7 +305,7 @@ class Devices:
             main = self.main(f)
             bat = ""
             if f.get("battery_ok") is not None or "battery" in f:
-                bat = "low" if "battery low" in why or (f.get("battery_ok") is not None and not truthy(f["battery_ok"])) else "ok"
+                bat = "low" if battery_low(f) else "ok"
             name = dev["name"]
             items.append(Item(f"device/{name}", name, sev, main + (f" ({why})" if why and main else why),
                               labels={"kind": "device", "model": clean(dev["model"])}))
@@ -531,6 +545,8 @@ class Rtl433Plugin(Plugin):
                         if not q.full():
                             q.put_nowait(ev)
             except BaseException as e:  # noqa: BLE001 handed to the consumer
+                while q.full():          # the error must reach the consumer even when events filled the queue
+                    q.get_nowait()
                 q.put_nowait(e if isinstance(e, Exception) else ConnectionError("stopped"))
 
         task = asyncio.create_task(pump())
@@ -620,7 +636,7 @@ class ListWidget:
             word, fg = SEV_WORD.get(r["state"], ("?", C_GREY))
             fg = C_GREY if stale else fg
             bat = {"ok": ("ok", C_DIM), "low": ("LOW", C_YELLOW)}.get(r["battery"], ("-", C_DIM))
-            cells.append((Cell(r["name"], C_GREY if stale else C_WHITE), Cell(r["main"] or "-", fg, True), Cell(*bat),
+            cells.append((Cell(r["name"], C_GREY if stale else C_WHITE), Cell(r["main"] or r["why"] or "-", fg, True), Cell(*bat),
                           Cell("STALE" if stale else word, fg, True),
                           Cell(fmt_age(view.now - r["ts"]) if r["ts"] else "-", C_DIM)))
         draw_table(canvas, cols, cells, hide_empty=False)

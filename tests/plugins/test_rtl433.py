@@ -61,6 +61,17 @@ def test_device_lines():
             parse_device(bad)
     with pytest.raises(ValueError):
         parse_devices(["a model=x", "a model=y"])
+    for bad in ("'my freezer' model=x", "a/b model=x", "K\u00fcche model=x"):
+        with pytest.raises(ValueError):
+            parse_device(bad)
+    assert parse_device("cellar-2.left model=x")["name"] == "cellar-2.left"
+
+
+def test_battery_words():
+    from ttywall.plugins.rtl433 import battery_low
+    assert battery_low({"battery_ok": 0}) and battery_low({"battery": "LOW"}) and battery_low({"battery_ok": "0"})
+    assert not battery_low({"battery_ok": 1}) and not battery_low({"battery_ok": 0.4}) and not battery_low({"battery": "OK"})
+    assert not battery_low({}) and battery_low({"battery": 0})
 
 
 def test_only_approved_devices_are_kept():
