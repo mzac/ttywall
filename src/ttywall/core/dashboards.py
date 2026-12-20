@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from ttywall.core.keyboard import KeyBinding, parse_bindings
 from ttywall.core.severity import Severity
+from ttywall.core.wxkinds import WX_KINDS
 
 
 @dataclass(frozen=True)
@@ -158,7 +159,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
-                    or (w in ("wind", "trend", "suntimes", "forecast", "history") and _weather_sources(w, b.get("options")) & sources) \
+                    or (w in ("wind", "trend", "suntimes", "forecast", "history", *WX_KINDS) and _weather_sources(w, b.get("options")) & sources) \
                     or (w == "value" and _value_sources(b.get("options")) & sources) \
                     or (w == "template" and _template_sources(b.get("options")) & sources) \
                     or (w == "backups" and _backups_holds(store, b.get("options"), sources)) \

@@ -15,6 +15,7 @@ from functools import lru_cache
 from typing import Any, Mapping, Sequence
 
 import jsonschema
+from ttywall.core.wxkinds import WX_KINDS
 
 log = logging.getLogger(__name__)
 _warned: set[str] = set()
@@ -32,7 +33,7 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.valuewidget import OPTIONS_SCHEMA
 
         return OPTIONS_SCHEMA
-    if widget in ("wind", "trend", "suntimes", "forecast", "history"):  # core weather widgets and history graph (#162)
+    if widget in ("wind", "trend", "suntimes", "forecast", "history", *WX_KINDS):  # core weather widgets and history graph (#162)
         from ttywall.render.weatherwidgets import SCHEMAS as WEATHER
 
         return WEATHER[widget]

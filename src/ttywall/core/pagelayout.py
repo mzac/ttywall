@@ -34,6 +34,14 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "wind": ((24, 9), (50, 11)),  # core weather widgets (#162)
     "trend": ((24, 5), (60, 10)),
     "suntimes": ((24, 3), (40, 5)),
+    "wind_compass": ((24, 12), (64, 30)),  # pixel weather widgets (#564): text from 20x4, best sizes of the design
+    "thermometer": ((16, 6), (44, 30)),
+    "wind_sock": ((20, 5), (48, 15)),
+    "barometer": ((24, 5), (40, 24)),
+    "humidity": ((24, 4), (36, 24)),
+    "rain_gauge": ((20, 5), (36, 24)),
+    "uv_meter": ((16, 3), (36, 15)),
+    "anemometer": ((20, 3), (48, 15)),
     "forecast": ((36, 5), (80, 7)),
     "history": ((30, 6), (80, 16)),  # core history graph
     "qr": ((31, 17), (44, 22)),  # core QR code widget (half blocks: a version 3 code with its quiet zone is 37x19)

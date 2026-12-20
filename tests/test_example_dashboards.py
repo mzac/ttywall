@@ -24,7 +24,8 @@ DIR = Path(__file__).resolve().parents[1] / "examples" / "dashboards"
 SOURCES = yaml.safe_load((DIR / "sources.yaml").read_text())["plugins"]
 TYPES = {p["id"]: p["type"] for p in SOURCES}
 CORE_WIDGETS = {"problems", "value", "note", "strip", "qr", "messages",
-                "wind", "trend", "suntimes", "forecast", "history"}   # the last five read the weather data contract
+                "wind", "trend", "suntimes", "forecast", "history",   # the last five read the weather data contract
+                "wind_compass", "thermometer", "wind_sock", "barometer", "humidity", "rain_gauge", "uv_meter", "anemometer"}   # the pixel weather widgets (#564)
 FILES = sorted(p for p in DIR.glob("*.yaml") if p.name != "sources.yaml")
 PAGES = {name: page for f in FILES for name, page in yaml.safe_load(f.read_text())["pages"].items()}
 

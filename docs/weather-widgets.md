@@ -3,7 +3,7 @@
 Five core widgets for weather facts and for any time series. They work with every source that publishes the facts
 (the [`weatherflow`](plugins/weatherflow.md) and [`weather`](plugins/weather.md) sources do) or the series (plugin API
 1.8, see [graph.md](graph.md)); the box says which source with `source`. They draw in text (block elements, from 40x8).
-Pixel versions for graphics displays are separate work.
+The eight pixel widgets further down (#564) are pictures on graphics displays and text everywhere else.
 
 | Widget | Shows | Minimum size |
 |---|---|---|
@@ -57,3 +57,37 @@ pages:
 ```
 
 The box border follows the problems of the sources read, like a `value` box.
+
+## Pixel weather widgets (graphics displays)
+
+Eight widgets that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
+and text on text displays, the web mirror and `/view`. They read the [weather data contract](weather-contract.md), so
+any weather source works (`weatherflow`, `weather`, a Home Assistant weather entity); the box says which with
+`source`. Values stay in the source's units: wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
+the Beaufort force are converted from it. Past `stale` seconds (default 600) the values show `---`.
+
+| Widget | Picture | Text version (down to 40x8 it keeps the number and the word) | Pixel size (best) |
+|---|---|---|---|
+| `wind_compass` | 16-point rose, arrow on the rim at the direction the wind comes from pointing inward, big speed, Beaufort speed ring with gust and lull ticks, 10 minute spread arc (from `wind_dir_hist`), `VRB`, `CALM` | the 16-point ellipse of `wind` | 64x30 cells |
+| `thermometer` | tube in the fixed temperature colours (-20..40 C, 0..100 F, shifted in steps of 10 only when a value leaves it), feels-like marker, high/low marks, big temperature, dew point | tube in eighths and `big_number` | 44x30 |
+| `wind_sock` | five orange and white stripes, fully out at 15 kt, each stripe about 3 kt, droop by speed, heading downwind on a ground ellipse with N/E/S/W; sways (more when gusty) | stripe row and `14 km/h SW -> NE` | 48x15 |
+| `barometer` | 270 degree dial (950-1050 hPa, 28-31 inHg), ghost marker at the value 3 h ago, tendency colour, trend words (`Falling quickly`) | `1013.2 hPa`, trend word, linear scale with now and 3 h marks | 40x24 |
+| `humidity` | the same dial 0-100 %, comfort band 30-60, dew point with its word (Dry, Comfortable, Humid, Oppressive, Damp) | `58 %  dew 12.0 Comfortable` and a bar | 36x24 |
+| `rain_gauge` | graduated tube with today's rain (scale 5, 10, 25 ... by the amount), rate with its band word and colour, hourly bars from `rain_history`, drops falling only while it rains | `12.4 mm today`, `rate 9.8 mm/h HEAVY`, a sparkline | 36x24 |
+| `uv_meter` | the index on a chip in the WHO colour, risk word, 11 segments, solar radiation | `UV 7 HIGH` and 11 coloured cells | 36x15 |
+| `anemometer` | three cups, rotation follows the speed, translucent blur from Beaufort 8, force and name | `Bft 5 Fresh breeze` and a 13-cell bar | 48x15 |
+
+Options: `source`, `stale`, `pixels` (`auto` | `off`: `off` always draws text), `wind_compass` `max` (end of the speed
+ring in the source's wind unit, default 40 kt), `thermometer` and `barometer` `min`/`max` (a fixed scale), `rain_gauge`
+`max` (the top of the tube).
+
+Motion: the windsock sways (6 frames a second), the anemometer spins (8), the rain gauge drops fall (4, only while it
+rains); nothing else moves. The anemometer's step is capped at 40 degrees a frame (three cups would look like
+turning backwards from 60) and its phase is integrated, so a change of speed never makes the rotor jump. Motion is on by
+default on graphics displays; a display setting `motion: off`, or an overloaded link (the pump stops motion first),
+shows the still pictures, which are complete. Colour is never the only carrier: the words and numbers are always drawn.
+The scales (temperature, UV, Beaufort, rain rate) are fixed and not theme colours; the structure follows the display's
+text colours.
+
+The example page `example-weather-wall` (`examples/dashboards/weather.yaml`, 192x54 cells = 1920x1080) uses all of them
+with the `weatherflow` source `wf` and the Open-Meteo forecast strip from `wx`.
