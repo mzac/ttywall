@@ -188,3 +188,10 @@ def test_style_off_resets_the_quiet_time(keys, clock):
     assert v.saver is None
     run(reg, clock, 15)
     assert v.saver is not None
+
+
+def test_registry_reports_showing_for_the_mqtt_sensor(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    assert reg.screensaver_showing("d1") is False and reg.screensaver_showing("nope") is False
+    run(reg, clock, 70)
+    assert reg.screensaver_showing("d1") is True

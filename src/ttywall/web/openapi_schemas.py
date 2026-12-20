@@ -237,6 +237,7 @@ PENDING: frozenset[str] = frozenset({
     "POST /pages/layout",
     "POST /pages/preview",
     "POST /pages/template-preview",
+    "POST /screensaver/preview",
     "POST /pair/poll",
     "POST /pair/start",
     "POST /pairing/requests/{id}/approve",

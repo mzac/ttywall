@@ -37,6 +37,11 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
   `off` switches it off until the setting is set back by another command.
 - A schedule: `set: { screensaver: starfield }` (the Schedules page has a Screensaver field). At the end of the window the
   display goes back to its own setting. The usual rule applies: a boundary acts only if it is later than the last command.
+- Preview: on the display's settings page (Screen > Screensaver) the Preview button draws the chosen saver, server
+  rendered, at the display's size and in its theme (`POST /api/v1/screensaver/preview` with `style`, `cols`/`rows` or `display`,
+  optional `theme`; admin). Nothing is sent to the display.
+- MQTT: the binary sensor **Screensaver showing** of the display is on while a saver is on its screen (`screensaver_showing` in
+  the display state topic), for automations.
 - API: `POST /api/v1/displays/{id}/command` with `{"command": "screensaver", "screensaver": "rain"}` (`null` = as set).
 
 ## What ends it, what keeps it away
@@ -71,6 +76,6 @@ budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames
 ## Not built yet
 
 `wireframe`, `flyby`, `fire`, `plasma`, `life` and the other savers of the proposal, a playlist, the pixel canvas for
-half-block pictures, a saver preview in the web interface, the `Screensaver showing` MQTT sensor, extension by plugins,
+half-block pictures, the options `blocked_by`, `interrupt_on`, `resume_after` and `allow_heavy`, extension by plugins,
 and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

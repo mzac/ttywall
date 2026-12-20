@@ -653,6 +653,10 @@ class ViewerRegistry:
         self.next_page(v, -1)
         return True
 
+    def screensaver_showing(self, display: str) -> bool:
+        v = self._viewers.get(display)
+        return bool(v is not None and v.saver is not None)
+
     def keyboard_active(self, display: str) -> bool:
         return self.keyboard.keyboard_active(self._viewers.get(display))
 

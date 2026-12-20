@@ -111,6 +111,8 @@
 <label>Frames per second (at most) <input id="assign-ss-fps" type="number" min="1" max="10" step="1" placeholder="5"></label>
 <label>Bandwidth cap (kB/s) <input id="assign-ss-kb" type="number" min="4" max="128" step="1" placeholder="32"></label>
 </div>
+<div><button type="button" id="assign-ss-preview" class="secondary">Preview</button> <select id="assign-ss-pstyle" aria-label="saver to preview"><option value="rain">digital rain</option><option value="starfield">starfield</option></select></div>
+<pre id="assign-ss-pic" class="mirror ss-pic" aria-label="screensaver preview" hidden></pre>
 <span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.</span>
 </fieldset>
 </div>

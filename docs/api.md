@@ -286,6 +286,12 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /schedules/{id}` returns 200: `deleted`
 
+## screensaver
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| POST | `/screensaver/preview` | admin | A screensaver (style rain or starfield) drawn at a size or a display's size, in a theme |
+
 ## sessions
 
 | Method | Path | Role | Summary |
