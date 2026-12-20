@@ -1,0 +1,428 @@
+"""certs plugin: certificate expiry of TLS services and of expiries you list (docs/plugins/certs.md).
+
+Read-only: a TLS handshake to each configured ``host:port`` (optionally after SMTP or IMAP STARTTLS) reads the
+certificate the server presents. That certificate is parsed, never trusted: the first handshake does not verify
+anything and only yields the DER bytes (the expiry is read from them); a second handshake verifies the chain and the
+name against the system trust store (or ``ca_file``) and only decides whether to report a chain problem. Nothing is
+sent after the handshake. Plus a list of known expiries (a name and a date) for what ttywall cannot probe.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import re
+import ssl
+import time
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
+
+from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._common import C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table, notice
+
+MAX_PROBES = 100
+MAX_KNOWN = 100
+PARALLEL = 5
+MAX_LINE = 1024
+SCHEMES = {"tls": (443, None), "https": (443, None), "smtps": (465, None), "imaps": (993, None),
+           "smtp": (25, "smtp"), "submission": (587, "smtp"), "imap": (143, "imap")}
+NET_ERRORS = (ConnectionError, ValueError, OSError, asyncio.TimeoutError, ssl.SSLError, EOFError)
+
+
+class ProbeError(Exception):
+    """One target could not be read (the others are still shown)."""
+
+
+def _clean(text: Any, limit: int = 80) -> str:
+    """Text from a certificate or a server is untrusted: printable characters only, bounded."""
+    return "".join(c for c in str(text) if c.isprintable()).strip()[:limit]
+
+
+# ---- a minimal DER reader: just enough of X.509 to find the validity and the names ----------------------------------
+
+def _tlv(buf: bytes, pos: int) -> tuple[int, int, int]:
+    """``(tag, start of content, end of content)`` of the element at ``pos``."""
+    if pos + 2 > len(buf):
+        raise ValueError("truncated certificate")
+    tag, n = buf[pos], buf[pos + 1]
+    pos += 2
+    if n & 0x80:
+        k = n & 0x7F
+        if k == 0 or k > 4 or pos + k > len(buf):
+            raise ValueError("bad length in certificate")
+        n = int.from_bytes(buf[pos:pos + k], "big")
+        pos += k
+    if pos + n > len(buf):
+        raise ValueError("truncated certificate")
+    return tag, pos, pos + n
+
+
+def _children(buf: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
+    out, pos = [], start
+    while pos < end:
+        tag, s, e = _tlv(buf, pos)
+        out.append((tag, s, e))
+        pos = e
+    return out
+
+
+def _time(buf: bytes, el: tuple[int, int, int]) -> float:
+    tag, s, e = el
+    text = buf[s:e].decode("ascii", "replace")
+    if tag == 0x17:     # UTCTime YYMMDDHHMMSSZ: 00-49 is 20xx, 50-99 is 19xx (RFC 5280)
+        m = re.fullmatch(r"(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z", text)
+        if m:
+            yy = int(m[1])
+            parts = [2000 + yy if yy < 50 else 1900 + yy, *map(int, m.groups()[1:])]
+    elif tag == 0x18:   # GeneralizedTime YYYYMMDDHHMMSSZ
+        m = re.fullmatch(r"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z", text)
+        if m:
+            parts = [int(x) for x in m.groups()]
+    else:
+        m = None
+    if not m:
+        raise ValueError("unreadable validity time in certificate")
+    return datetime(*parts, tzinfo=timezone.utc).timestamp()
+
+
+_CN = bytes.fromhex("550403")  # OID 2.5.4.3 commonName
+
+
+def _common_name(buf: bytes, name: tuple[int, int, int]) -> str:
+    cn = ""
+    for rdn in _children(buf, name[1], name[2]):
+        for atv in _children(buf, rdn[1], rdn[2]):
+            parts = _children(buf, atv[1], atv[2])
+            if len(parts) == 2 and buf[parts[0][1]:parts[0][2]] == _CN:
+                cn = buf[parts[1][1]:parts[1][2]].decode("utf-8", "replace")
+    return _clean(cn, 60)
+
+
+def parse_certificate(der: bytes) -> dict[str, Any]:
+    """``{not_before, not_after, subject, issuer}`` (times as epoch seconds, names as common names) of a DER
+    certificate. Raises ``ValueError`` for anything that is not one."""
+    try:
+        _t, s, e = _tlv(der, 0)
+        _t, ts, te = _tlv(der, s)               # tbsCertificate
+        kids = _children(der, ts, te)
+        if kids and kids[0][0] == 0xA0:         # explicit version
+            kids = kids[1:]
+        # serial, signature algorithm, issuer, validity, subject, ...
+        _serial, _alg, issuer, validity, subject = kids[:5]
+        times = _children(der, validity[1], validity[2])
+        return {"not_before": _time(der, times[0]), "not_after": _time(der, times[1]),
+                "subject": _common_name(der, subject), "issuer": _common_name(der, issuer)}
+    except (IndexError, ValueError, OverflowError) as exc:
+        raise ValueError("the server did not present a readable certificate") from exc
+
+
+# ---- probing ----------------------------------------------------------------------------------------------------
+
+class Target:
+    def __init__(self, raw: str) -> None:
+        text = str(raw).strip()
+        if len(text) > 300 or not text:
+            raise ValueError(f"not a host:port: {_clean(raw, 40)!r}")
+        parsed = urlsplit(text if "://" in text else "tls://" + text)
+        scheme = parsed.scheme.lower()
+        if scheme not in SCHEMES:
+            raise ValueError(f"unknown scheme {_clean(scheme, 20)!r} (use one of {', '.join(sorted(SCHEMES))})")
+        try:
+            host, port = parsed.hostname, parsed.port
+        except ValueError:
+            raise ValueError(f"not a host:port: {_clean(raw, 40)!r}") from None
+        if not host or parsed.path not in ("", "/") or parsed.username or parsed.query:
+            raise ValueError(f"not a host:port: {_clean(raw, 40)!r}")
+        self.host = host
+        self.default_port, self.starttls = SCHEMES[scheme]
+        self.port = port or self.default_port
+        self.name = f"{host}:{self.port}"
+        try:
+            ipaddress.ip_address(host)
+            self.sni = ""       # an address is not sent as SNI
+        except ValueError:
+            self.sni = host
+
+
+async def _line(reader: asyncio.StreamReader, timeout: float) -> bytes:
+    data = await asyncio.wait_for(reader.readline(), timeout)
+    if not data:
+        raise ProbeError("the server closed the connection before STARTTLS")
+    return data[:MAX_LINE]
+
+
+async def _starttls(kind: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, timeout: float) -> None:
+    """The plain-text opening of SMTP or IMAP up to the point where the server says "go ahead"."""
+    if kind == "smtp":
+        if not (await _line(reader, timeout)).startswith(b"220"):
+            raise ProbeError("the SMTP server did not greet with 220")
+        writer.write(b"EHLO ttywall.invalid\r\n")
+        offered = False
+        while True:
+            row = await _line(reader, timeout)
+            if row[4:].strip().upper() == b"STARTTLS":
+                offered = True
+            if row[:3] != b"250":
+                raise ProbeError("the SMTP server refused EHLO")
+            if row[3:4] != b"-":
+                break
+        if not offered:
+            raise ProbeError("the SMTP server does not offer STARTTLS")
+        writer.write(b"STARTTLS\r\n")
+        if not (await _line(reader, timeout)).startswith(b"220"):
+            raise ProbeError("the SMTP server refused STARTTLS")
+    else:
+        if not (await _line(reader, timeout)).startswith(b"* OK"):
+            raise ProbeError("the IMAP server did not greet with OK")
+        writer.write(b"a1 STARTTLS\r\n")
+        while True:
+            row = await _line(reader, timeout)
+            if row.startswith(b"a1 "):
+                break
+        if not row.startswith(b"a1 OK"):
+            raise ProbeError("the IMAP server refused STARTTLS")
+    await writer.drain()
+
+
+async def handshake(t: Target, sslctx: ssl.SSLContext, timeout: float) -> bytes:
+    """Connect, upgrade to TLS and return the server's leaf certificate as DER. Closes the connection at once."""
+    async def go() -> bytes:
+        if t.starttls is None:
+            reader, writer = await asyncio.open_connection(t.host, t.port, ssl=sslctx, server_hostname=t.sni or "")
+        else:
+            reader, writer = await asyncio.open_connection(t.host, t.port)
+            try:
+                await _starttls(t.starttls, reader, writer, timeout)
+                await writer.start_tls(sslctx, server_hostname=t.sni or "")
+            except BaseException:
+                writer.close()
+                raise
+        try:
+            obj = writer.get_extra_info("ssl_object")
+            der = obj.getpeercert(binary_form=True) if obj else None
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (OSError, ssl.SSLError):
+                pass
+        if not der:
+            raise ProbeError("the server presented no certificate")
+        return der
+    return await asyncio.wait_for(go(), timeout * (2 if t.starttls else 1))
+
+
+def _unverified() -> ssl.SSLContext:
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    c.check_hostname = False
+    c.verify_mode = ssl.CERT_NONE   # only to read the certificate: nothing is sent over this connection
+    return c
+
+
+async def chain_problem(t: Target, ca_file: str | None, timeout: float) -> str:
+    """Why the chain or the name does not verify, or ``""``. An expired certificate is not reported here (the
+    expiry judges that)."""
+    sc = ssl.create_default_context(cafile=ca_file or None)
+    if not t.sni:
+        sc.check_hostname = False   # a bare address: the chain is checked, a name match cannot be
+    try:
+        await handshake(t, sc, timeout)
+    except ssl.SSLCertVerificationError as e:
+        msg = _clean(getattr(e, "verify_message", "") or e.args[-1] if e.args else "", 60)
+        return "" if "expired" in msg.lower() else (msg or "certificate does not verify")
+    except NET_ERRORS + (ProbeError,):
+        return ""       # the first handshake worked: a failure now is not a chain verdict
+    return ""
+
+
+def parse_when(text: Any) -> float:
+    """A date ``YYYY-MM-DD`` (end of that day, UTC) or an ISO date-time."""
+    s = str(text).strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", s):
+            d = date.fromisoformat(s)
+            return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc).timestamp()
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"not a date: {_clean(text, 30)!r} (use YYYY-MM-DD)") from None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
+class CertsPlugin(Plugin):
+    api = 1
+    name = "certs"
+    title = "Certificate expiry"
+    category = "network"
+    summary = "Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself."
+    keywords = ("certificate", "tls", "ssl", "expiry", "x509", "starttls", "smtp", "imap", "https")
+    default_interval = 3600.0
+    config_schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "probes": {"type": "array", "maxItems": MAX_PROBES, "title": "TLS services",
+                       "description": "Services whose certificate to read: host, host:port or a scheme://host[:port] "
+                                      "(https 443, smtps 465, imaps 993, submission 587 and smtp 25 and imap 143 "
+                                      "with STARTTLS). Default port 443",
+                       "items": {"type": "string", "maxLength": 300}, "x-ttywall": {"order": 1}},
+            "known": {"type": "array", "maxItems": MAX_KNOWN, "title": "Known expiries",
+                      "description": "Things with an expiry that cannot be probed: a client certificate, an API token",
+                      "items": {"type": "object", "additionalProperties": False, "required": ["name", "expires"],
+                                "properties": {
+                                    "name": {"type": "string", "minLength": 1, "maxLength": 60, "title": "Name"},
+                                    "expires": {"type": "string", "maxLength": 40, "title": "Expires",
+                                                "description": "YYYY-MM-DD (the end of that day, UTC) or an ISO date-time"}}},
+                      "x-ttywall": {"order": 2}},
+            "warn_days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 14, "title": "Warn within",
+                          "description": "Expiry within this many days is a warning", "x-ttywall": {"order": 3, "unit": "days"}},
+            "crit_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 3, "title": "Critical within",
+                          "description": "Expiry within this many days (or already expired) is critical",
+                          "x-ttywall": {"order": 4, "unit": "days"}},
+            "check_chain": {"type": "boolean", "default": True, "title": "Warn on chain problems",
+                            "description": "Verify the chain and the name against the system trust store (or the "
+                                           "CA file) with a second handshake: self-signed, unknown issuer, wrong name",
+                            "x-ttywall": {"order": 5}},
+        },
+    }
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+
+    @staticmethod
+    def _targets(ctx: Context) -> list[Target]:
+        out: list[Target] = []
+        for raw in ctx.config.get("probes") or []:
+            t = Target(raw)
+            if all((t.host.lower(), t.port) != (o.host.lower(), o.port) for o in out):
+                out.append(t)
+        return out
+
+    @staticmethod
+    def _known(ctx: Context) -> list[tuple[str, float]]:
+        out = []
+        for k in ctx.config.get("known") or []:
+            out.append((_clean(k["name"], 60), parse_when(k["expires"])))
+        return out
+
+    async def _one(self, ctx: Context, t: Target, sem: asyncio.Semaphore, timeout: float) -> tuple[dict[str, Any], str]:
+        async with sem:
+            try:
+                der = await handshake(t, _unverified(), timeout)
+            except ProbeError as e:
+                raise ConnectionError(str(e)) from None
+            except asyncio.TimeoutError:
+                raise ConnectionError("timeout") from None
+            except ssl.SSLError as e:
+                raise ConnectionError(f"TLS handshake failed ({_clean(getattr(e, 'reason', '') or 'error', 40)})") from None
+            except OSError as e:
+                raise ConnectionError(f"cannot connect ({type(e).__name__})") from None
+            cert = parse_certificate(der)
+            problem = ""
+            if ctx.config.get("check_chain", True):
+                ca = ctx.config.get("ca_file")
+                problem = await chain_problem(t, str(ca) if ca else None, timeout)
+            return cert, problem
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        targets, known = self._targets(ctx), self._known(ctx)
+        if not targets and not known:
+            raise ValueError("nothing to watch: add TLS services or known expiries")
+        now = self._now()
+        warn_d, crit_d = int(ctx.config.get("warn_days", 14)), int(ctx.config.get("crit_days", 3))
+        timeout = float(ctx.config.get("timeout") or 10)
+        sem = asyncio.Semaphore(PARALLEL)
+        results = await asyncio.gather(*(self._one(ctx, t, sem, timeout) for t in targets), return_exceptions=True)
+        items: list[Item] = []
+        rows: list[list[Any]] = []
+        fails: list[str] = []
+        for t, res in zip(targets, results):
+            key = f"cert/{t.name}"
+            if isinstance(res, (ConnectionError, ValueError)):
+                fails.append(_clean(res, 80))
+                items.append(Item(key, t.name, Severity.UNKNOWN, _clean(f"cannot read the certificate: {res}", 110),
+                                  labels={"kind": "probe"}))
+                rows.append([t.name, "probe", None, None, "unknown", ""])
+                continue
+            if isinstance(res, BaseException):
+                raise res
+            cert, problem = res
+            item, row = self._judge(key, t.name, "probe", cert["not_after"], now, warn_d, crit_d, problem,
+                                    cert["issuer"])
+            items.append(item)
+            rows.append(row)
+        for name, when in known:
+            item, row = self._judge(f"known/{name}", name, "known", when, now, warn_d, crit_d, "", "")
+            items.append(item)
+            rows.append(row)
+        if targets and not known and len(fails) == len(targets):
+            raise ConnectionError("no certificate could be read: " + fails[0])
+        rows.sort(key=lambda r: (r[3] is None, r[3] if r[3] is not None else 0, r[0]))
+        return Snapshot(items=tuple(items), facts={"certs": rows, "total": len(rows), "warn_days": warn_d,
+                                                   "crit_days": crit_d})
+
+    @staticmethod
+    def _judge(key: str, name: str, kind: str, exp: float, now: float, warn_d: int, crit_d: int, problem: str,
+               issuer: str) -> tuple[Item, list[Any]]:
+        days = int((exp - now) // 86400)
+        when = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d")
+        if exp <= now:
+            sev, parts = Severity.CRIT, [f"expired {when}"]
+        else:
+            sev = Severity.CRIT if days <= crit_d else Severity.WARN if days <= warn_d else Severity.OK
+            parts = [f"expires {when} ({days}d)"]
+        if problem:
+            sev = max(sev, Severity.WARN)
+            parts.append(f"chain: {problem}")
+        state = {Severity.OK: "ok", Severity.WARN: "warn", Severity.CRIT: "crit"}[sev]
+        item = Item(key, name, sev, ", ".join(parts), labels={"kind": kind, "issuer": issuer})
+        return item, [name, kind, exp, days, state, problem]
+
+    async def test(self, ctx: Context) -> str:
+        targets, known = self._targets(ctx), self._known(ctx)
+        sem = asyncio.Semaphore(PARALLEL)
+        timeout = float(ctx.config.get("timeout") or 10)
+        ok = 0
+        for t in targets:
+            await self._one(ctx, t, sem, timeout)   # raises with the reason for the first that fails
+            ok += 1
+        return f"{ok} certificate(s) read, {len(known)} known expiry date(s)"
+
+
+# ---- widgets ---------------------------------------------------------------------------------------------------
+
+COLUMNS = (Column("NAME", 8, 10), Column("EXPIRES", 10, 5), Column("LEFT", 5, 9, "r"), Column("CHAIN", 5, 2))
+_FG = {"ok": C_GREEN, "warn": C_YELLOW, "crit": C_RED}
+
+
+class CertListWidget:
+    """Table of the certificates, soonest expiry first. Options: ``max`` (rows), ``only_problems``."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+        self.only_problems = str(o.get("only_problems", "")).lower() in ("1", "true", "yes", "on")
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows = view.facts.get("certs")
+        if not rows:
+            notice(canvas, view, "no data")
+            return
+        if self.only_problems:
+            rows = [r for r in rows if r[4] != "ok"]
+            if not rows:
+                notice(canvas, view, "all certificates fine")
+                return
+        if self.max:
+            rows = rows[: self.max]
+        out = []
+        for name, _kind, exp, days, state, problem in rows:
+            fg = _FG.get(state, C_GREY)
+            when = "-" if exp is None else datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d")
+            left = "-" if days is None else ("expired" if days < 0 else f"{days}d")
+            out.append((Cell(name, C_WHITE), Cell(when, C_GREY), Cell(left, fg, state != "ok"),
+                        Cell(problem, C_YELLOW if problem else C_DIM)))
+        draw_table(canvas, COLUMNS, out)
+
+
+CertsPlugin.widgets = {"list": CertListWidget, "problems": ProblemsWidget}
+CertListWidget.size_hints = SizeHints((32, 6), (60, 12), None, "both")
