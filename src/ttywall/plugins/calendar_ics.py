@@ -103,14 +103,15 @@ class CalendarPlugin(Plugin):
                           "description": "Further calendars merged into the same agenda (of the same kind). The 1st "
                                          "entry reads the secret `url2`, the 2nd `url3`, and so on (kind "
                                          "homeassistant: each has an `entity` instead); each has its own name, "
-                                         "colour and \"Busy only\"",
+                                         "colour and \"Busy only\". In the web form each row holds its own "
+                                         "write-only address, and moving or removing a row takes it along",
                           "items": {"type": "object", "additionalProperties": False, "properties": {
                               "name": {"type": "string", "maxLength": 40, "title": "Name"},
                               "entity": {"type": "string", "maxLength": 90, "title": "Calendar entity",
                                          "description": "calendar.name (kind homeassistant only)"},
                               "color": {"enum": list(COLOURS), "default": "cyan", "title": "Colour"},
                               "busy_only": {"type": "boolean", "default": False, "title": "Show \"Busy\" only"}}},
-                          "x-ttywall": {"order": 6}},
+                          "x-ttywall": {"order": 6, "row_secret": {"prefix": "url", "first": 2}}},
             "stale_after": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3, "title": "Stale after",
                             "description": "A feed that cannot be read keeps showing its last good events; after this "
                                            "many failed polls in a row they are marked stale (dim, `~`)",

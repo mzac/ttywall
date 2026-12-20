@@ -27,7 +27,7 @@ A source can merge several feeds into one `agenda`, `next` and `today`. The firs
 `name`, `color` and `busy_only`; every further feed is an entry of `calendars` with its own `name`, `color` and
 `busy_only`, and reads its address from the secret `url2` (1st entry), `url3` (2nd), up to `url6` (5 entries). Events
 of all feeds are merged by start time; `days`, `keywords` and `max_events` apply to the merged list. A configuration
-with only `url` works as before (same item keys). Use a separate source when you want separate boxes.
+with only `url` works as before (same item keys). In the web form each row of `calendars` has its own write-only address field (shown as stored or not set), and when you move a row up or down or remove it, its stored address moves along (the form sends `secret_moves` with the save), so a row and its address stay together. Use a separate source when you want separate boxes.
 
 ```yaml
 sources:
@@ -76,7 +76,7 @@ CPU per poll, so keep the interval long for those.
 | `days` | integer | `7` | **Days ahead.** (days) |
 | `color` | `blue` / `green` / `cyan` / `red` / `yellow` / `magenta` / `grey` / `white` | `"cyan"` | **Colour.** Colour of this calendar's events (16-colour console) |
 | `busy_only` | boolean | `false` | **Show "Busy" only.** Replace every event title with 'Busy': the wall is visible to anyone in the room |
-| `calendars` | list of rows |  | **More calendars.** Further calendars merged into the same agenda (of the same kind). The 1st entry reads the secret `url2`, the 2nd `url3`, and so on (kind homeassistant: each has an `entity` instead); each has its own name, colour and "Busy only" |
+| `calendars` | list of rows |  | **More calendars.** Further calendars merged into the same agenda (of the same kind). The 1st entry reads the secret `url2`, the 2nd `url3`, and so on (kind homeassistant: each has an `entity` instead); each has its own name, colour and "Busy only". In the web form each row holds its own write-only address, and moving or removing a row takes it along |
 | `keywords` | list of text |  | **Highlight keywords.** Events whose title contains one of these (maintenance, deadline) become info; nothing is a problem by default *Advanced.* |
 | `stale_after` | integer | `3` | **Stale after.** A feed that cannot be read keeps showing its last good events; after this many failed polls in a row they are marked stale (dim, `~`) (polls) *Advanced.* |
 | `max_events` | integer | `40` | **Most events kept.** *Advanced.* |
