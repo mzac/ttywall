@@ -54,6 +54,7 @@ KEYS_PER_SECOND = 20.0  # the most K frames a second (wire.md 4.3)
 ESC_WAIT = 0.05  # a lone Esc is told from the start of a sequence after this long
 BACKOFF = (1, 2, 5, 10)
 STATUS_INTERVAL = 30.0
+NODE_EXPORTER_EVERY = 25.0  # seconds between reads of a local node_exporter (health_source, #16)
 NET_REPORT_EVERY = 300.0  # seconds between the network checks reported in S while connected (#310)
 CONNECT_TIMEOUT = 10.0
 CLEAR = b"\x1b[2J\x1b[H"
@@ -483,6 +484,8 @@ class Settings:
     name: str = ""  # shown on the local screens until the server has told us the display's name
     view: bool = False
     report_health: bool = True  # temperature, under-voltage, CPU, memory, disk, load, uptime in S frames
+    health_source: str = "proc"  # proc|node_exporter: where the health values come from (#16)
+    node_exporter_url: str = "http://127.0.0.1:9100/metrics"  # loopback only
     graphics: str = "auto"  # auto|off: draw graphics pages into the framebuffer when there is one (D26)
     graphics_fps: float = GFX_DEFAULT_FPS  # the ceiling sent in the hello; the server may ask for less
     framebuffer: str = "/dev/fb0"
@@ -574,6 +577,14 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
         s.keys = False
     if "report_health" in conf:
         s.report_health = _bool(conf["report_health"])
+    if conf.get("health_source", "proc").strip().lower() not in ("proc", "node_exporter"):
+        ap.error("health_source is proc or node_exporter")
+    s.health_source = conf.get("health_source", "proc").strip().lower()
+    if "node_exporter_url" in conf:
+        try:
+            s.node_exporter_url = check_node_exporter_url(conf["node_exporter_url"].strip())
+        except ValueError as e:
+            ap.error(str(e))
     for name in ("server", "pin", "tty", "blank_method", "term", "state_dir", "name", "graphics"):
         v = getattr(a, name)
         if v is not None:
@@ -1003,6 +1014,104 @@ def read_cpu_times(path: str = "/proc/stat") -> tuple[int, int] | None:
     total = sum(parts)
     idle = parts[3] + (parts[4] if len(parts) > 4 else 0)
     return total - idle, total
+
+
+def check_node_exporter_url(url: str) -> str:
+    """The node_exporter URL when it is http(s) on the loopback interface (the client never reads further than that)."""
+    u = urlsplit(url)
+    if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("node_exporter_url must be http://127.0.0.1:<port>/... (loopback only)")
+    return url
+
+
+_NE_LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)')
+
+
+def parse_node_exporter(text: str, prev_cpu: tuple[float, float] | None = None
+                        ) -> tuple[dict[str, Any], dict[str, Any], tuple[float, float] | None]:
+    """The same fixed set of values as ``read_health`` / ``read_health_extra`` (flat fields, ``health`` fields) from a
+    node_exporter metrics page; a value it does not carry is left out. Returns (flat, extra, cpu seconds for the next call)."""
+    flat: dict[str, Any] = {}
+    extra: dict[str, Any] = {}
+    m: dict[str, float] = {}
+    cpus: set[str] = set()
+    busy = idle = 0.0
+    root: dict[str, float] = {}
+    temps: list[float] = []
+    for line in text.splitlines():
+        mt = _NE_LINE.match(line)
+        if not mt or not mt.group(1).startswith("node_"):
+            continue
+        name, labels, raw = mt.groups()
+        try:
+            v = float(raw)
+        except ValueError:
+            continue
+        if v != v:
+            continue
+        lab = dict(re.findall(r'(\w+)="([^"]*)"', labels or ""))
+        if name == "node_cpu_seconds_total":
+            cpus.add(lab.get("cpu", ""))
+            if lab.get("mode") in ("idle", "iowait"):
+                idle += v
+            else:
+                busy += v
+        elif name in ("node_filesystem_size_bytes", "node_filesystem_avail_bytes", "node_filesystem_free_bytes"):
+            if lab.get("mountpoint") == "/":
+                root.setdefault(name, v)
+        elif name in ("node_hwmon_temp_celsius",):
+            temps.append(v)
+        elif name == "node_thermal_zone_temp":
+            temps.append(v)
+        else:
+            m.setdefault(name, v)
+    cpu = (busy, busy + idle) if cpus else None
+    if cpu and prev_cpu and cpu[1] > prev_cpu[1]:
+        flat["cpu_pct"] = round(100.0 * (cpu[0] - prev_cpu[0]) / (cpu[1] - prev_cpu[1]), 1)
+    if cpus:
+        flat["cores"] = len(cpus)
+    if "node_load1" in m:
+        flat["load1"] = round(m["node_load1"], 2)
+    for k, n in (("load5", "node_load5"), ("load15", "node_load15")):
+        if n in m:
+            extra[k] = round(m[n], 2)
+    if "node_memory_MemTotal_bytes" in m and "node_memory_MemAvailable_bytes" in m:
+        tot, av = m["node_memory_MemTotal_bytes"], m["node_memory_MemAvailable_bytes"]
+        if tot > 0:
+            flat["mem_pct"] = round(100.0 * (1 - av / tot), 1)
+            extra["mem_total_mb"], extra["mem_used_mb"] = int(tot // 1048576), int((tot - av) // 1048576)
+    if m.get("node_memory_SwapTotal_bytes") and "node_memory_SwapFree_bytes" in m:
+        st, sf = m["node_memory_SwapTotal_bytes"], m["node_memory_SwapFree_bytes"]
+        extra["swap_total_mb"], extra["swap_used_mb"] = int(st // 1048576), int((st - sf) // 1048576)
+    size = root.get("node_filesystem_size_bytes")
+    avail = root.get("node_filesystem_avail_bytes", root.get("node_filesystem_free_bytes"))
+    if size and avail is not None:
+        flat["disk_pct"] = round(100.0 * (1 - avail / size), 1)
+        free = root.get("node_filesystem_free_bytes", avail)
+        extra["disk_total_mb"], extra["disk_used_mb"] = int(size // 1048576), int((size - free) // 1048576)
+    if "node_boot_time_seconds" in m and "node_time_seconds" in m:
+        flat["host_uptime"] = int(m["node_time_seconds"] - m["node_boot_time_seconds"])
+    if temps:
+        flat["temp_c"] = round(max(temps), 1)
+    return flat, extra, cpu
+
+
+def fetch_node_exporter(url: str, prev_cpu: tuple[float, float] | None
+                        ) -> tuple[dict[str, Any], dict[str, Any], tuple[float, float] | None]:
+    """Read the local node_exporter page (blocking, for a worker thread) and parse it; raises when it does not answer.
+    No redirects and no proxy from the environment: the page is read where it is configured, nowhere else."""
+    import urllib.request
+
+    url = check_node_exporter_url(url)
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    with opener.open(url, timeout=1.5) as r:
+        text = r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+    return parse_node_exporter(text, prev_cpu)
 
 
 def read_health(prev_cpu: tuple[int, int] | None, proc: str = "/proc",
@@ -2570,10 +2679,17 @@ class Client:
             if th is not None:
                 st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
             health, self._cpu_prev = read_health(self._cpu_prev)
+            extra = read_health_extra(state_dir=getattr(self.s, "state_dir", "") or "",
+                                      ip=getattr(self, "_conn_ip", ""), throttled=st.get("throttled"))
+            if getattr(self.s, "health_source", "proc") == "node_exporter":
+                ne = self._node_exporter_health()
+                if ne:
+                    health.update(ne[0])
+                    extra.update(ne[1])
+                    if "temp_c" in ne[0]:
+                        st["temp_c"] = ne[0]["temp_c"]
             st.update(health)
-            st["health"] = read_health_extra(state_dir=getattr(self.s, "state_dir", "") or "",
-                                             ip=getattr(self, "_conn_ip", ""),
-                                             throttled=st.get("throttled"))
+            st["health"] = extra
             net = self._poll_net_report()
             if net:
                 st["net"] = net
@@ -2581,6 +2697,34 @@ class Client:
         if self._hb_t is not None:  # the server's heartbeat time and how long we held it: it measures the round trip (#391)
             st["hb"] = {"t": self._hb_t, "held": round(max(self._clock() - self._hb_at, 0.0), 3)}
         return st
+
+    def _node_exporter_health(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Values from the local node_exporter (``health_source = node_exporter``): read in a thread at most every
+        NODE_EXPORTER_EVERY seconds, never on the event loop; the last answer is reported meanwhile. None when it has
+        not answered (lately): the /proc values stay."""
+        fut = getattr(self, "_ne_fut", None)
+        if fut is not None and fut.done():
+            try:
+                flat, extra, self._ne_cpu = fut.result()
+                self._ne_last = (flat, extra)
+                self._ne_at = self._clock()
+            except Exception:  # noqa: BLE001 - an optional source must never break the status frame
+                self._ne_last = None
+            fut = self._ne_fut = None
+        now = self._clock()
+        if fut is None and now >= getattr(self, "_ne_next", 0.0):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                self._ne_next = now + NODE_EXPORTER_EVERY
+                self._ne_fut = loop.run_in_executor(None, fetch_node_exporter, self.s.node_exporter_url,
+                                                    getattr(self, "_ne_cpu", None))
+        last = getattr(self, "_ne_last", None)
+        if last is not None and now - getattr(self, "_ne_at", now) > 3 * NODE_EXPORTER_EVERY:
+            self._ne_last = last = None  # stuck: fall back to /proc
+        return last
 
     def _poll_net_report(self) -> dict[str, Any]:
         """The checks of the DISCONNECTED screen (clock, gateway, DNS, link) for the S frame: run in a thread at most

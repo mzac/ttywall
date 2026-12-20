@@ -66,3 +66,9 @@ the display's settings dialog (Health), the `health` widget, MQTT diagnostic sen
 ## Request rate
 
 None: it reads the server's own database once per poll (default every 15 seconds).
+
+## Metrics
+
+Besides the percentages, the server exports `ttywall_display_memory_used_bytes`, `ttywall_display_memory_total_bytes`,
+`ttywall_display_disk_used_bytes`, `ttywall_display_disk_total_bytes` and `ttywall_display_disk_used_ratio` (0 to 1) per
+`display`, from the `health` object of the status frame.

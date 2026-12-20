@@ -446,3 +446,72 @@ def test_read_temp_max_takes_the_hottest_zone(tt, tmp_path):
         (tmp_path / f"thermal_zone{i}/temp").write_text(v)
     assert tt.read_temp_max(str(tmp_path)) == 67.5
     assert tt.read_temp_max(str(tmp_path / "none")) is None
+
+
+NODE_EXPORTER = """# HELP x y
+node_load1 0.5
+node_load5 0.4
+node_load15 0.3
+node_memory_MemTotal_bytes 4.194304e+09
+node_memory_MemAvailable_bytes 1.048576e+09
+node_memory_SwapTotal_bytes 0
+node_filesystem_size_bytes{device="/dev/sda1",mountpoint="/"} 1e+10
+node_filesystem_avail_bytes{device="/dev/sda1",mountpoint="/"} 4e+09
+node_filesystem_size_bytes{device="tmpfs",mountpoint="/run"} 1e+6
+node_boot_time_seconds 1000
+node_time_seconds 4600
+node_hwmon_temp_celsius{chip="x",sensor="temp1"} 51.5
+node_hwmon_temp_celsius{chip="y",sensor="temp1"} 60
+node_cpu_seconds_total{cpu="0",mode="idle"} %d
+node_cpu_seconds_total{cpu="0",mode="user"} %d
+node_cpu_seconds_total{cpu="1",mode="idle"} %d
+node_cpu_seconds_total{cpu="1",mode="user"} %d
+"""
+
+
+def test_node_exporter_values_and_loopback_only(tt):
+    flat, extra, cpu = tt.parse_node_exporter(NODE_EXPORTER % (100, 10, 100, 10))
+    assert flat["load1"] == 0.5 and flat["mem_pct"] == 75.0 and flat["disk_pct"] == 60.0
+    assert flat["host_uptime"] == 3600 and flat["temp_c"] == 60 and flat["cores"] == 2 and "cpu_pct" not in flat
+    assert extra["load15"] == 0.3 and extra["mem_total_mb"] == 4000 and extra["disk_total_mb"] == 9536
+    assert "swap_total_mb" not in extra
+    flat, _, _ = tt.parse_node_exporter(NODE_EXPORTER % (150, 60, 150, 60), cpu)
+    assert flat["cpu_pct"] == 50.0
+    assert tt.check_node_exporter_url("http://127.0.0.1:9100/metrics")
+    for bad in ("http://192.0.2.5:9100/metrics", "file:///etc/passwd", "http://localhost.example.com/"):
+        with pytest.raises(ValueError):
+            tt.check_node_exporter_url(bad)
+
+
+def test_node_exporter_fetch_reads_loopback_and_refuses_redirects(tt, monkeypatch):
+    import http.server
+    import threading
+
+    body = (NODE_EXPORTER % (100, 10, 100, 10)).encode()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path == "/moved":
+                self.send_response(302)
+                self.send_header("Location", "http://192.0.2.5/metrics")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("http_proxy", "http://192.0.2.9:3128")  # never used for the loopback page
+    try:
+        port = srv.server_address[1]
+        flat, extra, cpu = tt.fetch_node_exporter(f"http://127.0.0.1:{port}/metrics", None)
+        assert flat["load1"] == 0.5 and cpu is not None
+        with pytest.raises(Exception):
+            tt.fetch_node_exporter(f"http://127.0.0.1:{port}/moved", None)
+    finally:
+        srv.shutdown()

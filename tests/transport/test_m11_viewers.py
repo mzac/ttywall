@@ -379,3 +379,15 @@ def test_a_font_trial_shows_the_font_then_goes_back(clock):
         reg.try_font("d2", "NotThere", 5)
     with _pytest.raises(ValueError):
         reg.try_font("d3", "Uni2-Terminus16", 5)  # not connected
+
+
+def test_health_sizes_are_exported_as_bytes_and_a_ratio(clock):
+    store, c, reg, ctl = mk(clock, cfg(displays={"d1": {"dashboard": "main"}}))
+    v, *_ = viewer("d1", LINUX)
+    reg.add(v)
+    reg.set_status(v, {"health": {"mem_used_mb": 100, "mem_total_mb": 400, "disk_used_mb": 1, "disk_total_mb": 4}})
+    text = reg.metrics.exposition()
+    assert 'ttywall_display_memory_used_bytes{display="d1"} 104857600' in text
+    assert 'ttywall_display_disk_used_ratio{display="d1"} 0.25' in text
+    reg.set_status(v, {})
+    assert "ttywall_display_memory_used_bytes{" not in reg.metrics.exposition()

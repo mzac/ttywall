@@ -172,6 +172,14 @@ HEALTH_GAUGES = {
     "host_uptime": ("ttywall_display_host_uptime_seconds", "Uptime of the display device"),
     "throttled": ("ttywall_display_throttled_bits", "Raspberry Pi vcgencmd get_throttled bits"),
 }
+# the sizes of the ``health`` object (MB in the frame) as bytes, plus the disk ratio (#16)
+HEALTH_BYTES = {
+    "mem_used_mb": ("ttywall_display_memory_used_bytes", "Memory in use on the display device, bytes"),
+    "mem_total_mb": ("ttywall_display_memory_total_bytes", "Memory of the display device, bytes"),
+    "disk_used_mb": ("ttywall_display_disk_used_bytes", "Root file system used on the display device, bytes"),
+    "disk_total_mb": ("ttywall_display_disk_total_bytes", "Root file system size of the display device, bytes"),
+}
+DISK_RATIO = ("ttywall_display_disk_used_ratio", "Root file system used on the display device, 0 to 1")
 
 
 class ViewerRegistry:
@@ -212,6 +220,8 @@ class ViewerRegistry:
         self._m_skew = m.gauge("ttywall_display_clock_skew_seconds",
                                "The display's clock minus the server's, seconds, as of its last status frame (#278)", ["display"])
         self._m_health = {k: m.gauge(name, h, ["display"]) for k, (name, h) in HEALTH_GAUGES.items()}
+        self._m_health.update({k: m.gauge(name, h, ["display"]) for k, (name, h) in HEALTH_BYTES.items()})
+        self._m_health["disk_ratio"] = m.gauge(*DISK_RATIO, ["display"])
         self._m_gfx_frames = m.counter("ttywall_gfx_frames_total", "Graphics pictures sent", ["display"])
         self._m_gfx_skipped = m.counter("ttywall_gfx_skipped_total", "Graphics ticks skipped (window, queue or cap)",
                                         ["display"])
@@ -488,8 +498,16 @@ class ViewerRegistry:
         self._m_screen.set(1 if v.screen_on else 0, display=v.display_id)
         if isinstance(status.get("clock_skew"), (int, float)):
             self._m_skew.set(status["clock_skew"], display=v.display_id)
+        extra = status.get("health") if isinstance(status.get("health"), dict) else {}
         for k, g in self._m_health.items():  # the device's own health (#16); a value not reported (any more) is removed
-            val = status.get(k)
+            if k in HEALTH_BYTES:
+                val = extra.get(k)
+                val = val * 1048576 if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+            elif k == "disk_ratio":
+                u, t = extra.get("disk_used_mb"), extra.get("disk_total_mb")
+                val = min(u / t, 1.0) if isinstance(u, (int, float)) and isinstance(t, (int, float)) and t > 0 else None
+            else:
+                val = status.get(k)
             if isinstance(val, (int, float)) and not isinstance(val, bool):
                 g.set(val, display=v.display_id)
             else:
