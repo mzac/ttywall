@@ -66,6 +66,10 @@ async def logout(request: web.Request) -> web.Response:
     raw = request.cookies.get(COOKIE)
     if raw:
         ctx.auth.delete_session(raw)
+    if p.session_hash:  # unsaved page passwords of this session (#415) go with it
+        from ttywall.web.pending import PENDING
+
+        request.app[PENDING].drop_owner(p.session_hash)
     ctx.settings.audit(p.name, "logout", None, ctx.auth.client_ip(request))
     resp = web.json_response({"ok": True})
     clear_session_cookie(resp, request)

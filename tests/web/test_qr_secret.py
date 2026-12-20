@@ -138,3 +138,13 @@ async def test_pending_is_per_session_and_bounded(env):
 async def test_pending_name_checks_and_existing_bootstrap_page(env):
     assert (await call(env, "put", f"pages/draft/secrets/not-a-name", {"value": PW}))[0] == 404
     assert (await call(env, "put", f"pages/bad%20id!/secrets/{NAME}", {"value": PW}))[0] in (404, 405)
+
+
+async def test_pending_goes_with_the_session_on_logout(env):
+    from ttywall.web.pending import PENDING
+    pend = env.client.app[PENDING]
+    st, d = await call(env, "put", f"pages/draft/secrets/{NAME}", {"value": PW})
+    assert st == 200 and d.get("pending") and pend._items
+    r = await env.client.post("/api/v1/auth/logout", headers=env.hdr())
+    assert r.status == 200
+    assert not pend._items

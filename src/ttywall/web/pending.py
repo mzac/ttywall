@@ -41,6 +41,11 @@ class PendingSecrets:
     def drop(self, owner: str, page: str, name: str) -> bool:
         return self._items.pop((owner, page, name), None) is not None
 
+    def drop_owner(self, owner: str) -> None:
+        """Forget every value of ``owner`` (its session signed out)."""
+        for k in [k for k in self._items if k[0] == owner]:
+            del self._items[k]
+
     def take(self, owner: str, page: str, names: set[str]) -> dict[str, str]:
         """Remove and return the values of ``page`` named in ``names``; the owner's other values of the page are dropped."""
         self._sweep()

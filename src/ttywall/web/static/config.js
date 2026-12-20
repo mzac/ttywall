@@ -1747,8 +1747,7 @@
     function syncNote() {
       var b = psel >= 0 ? pbox[psel] : null, o = b && b.widget === 'note' ? optObject(b) : null, ok = !!b && b.widget === 'note';
       $('pe-note').hidden = !ok; if (!ok) return;
-      $('page-id').addEventListener('input', syncQr);
-    NOTE_F.forEach(function (f) {
+      NOTE_F.forEach(function (f) {
         var n = $(f[0]), v = o ? o[f[1]] : undefined;
         // an explicit default (align left, valign top) shows as the empty choice that stands for it
         if (f[2] === 'b') n.checked = v === true; else n.value = v === undefined || v === null || (f[1] === 'align' && v === 'left') || (f[1] === 'valign' && v === 'top') || (f[1] === 'border' && v === 'quiet') ? '' : String(v);
@@ -1769,6 +1768,7 @@
       $('pe-qr-pw').disabled = $('pe-qr-set').disabled = pageLocked || !$('page-id').value.trim();
       $('pe-qr-clear').disabled = pageLocked || !has;
     }
+    $('page-id').addEventListener('input', syncQr);  // a new page's password can be typed once it has a name (#415)
     function qrOptions(fn) {
       if (psel < 0 || pageLocked) return; var o = optObject(pbox[psel]); if (o === null) return;
       fn(o);
