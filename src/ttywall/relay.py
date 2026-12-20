@@ -175,6 +175,9 @@ def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.
     """A receive-only socket joined to ``group`` on ``iface`` (a name, or one of its IPv4 addresses).
     Nothing is ever sent from it; the kernel is asked to deliver only the groups this socket joined."""
     ip = ipaddress.ip_address(group)
+    if not ip.is_multicast:
+        raise ValueError(f"{group} is not a multicast group")
+    addr = str(ip)  # bound below: the group's canonical address, never a wildcard
     v6 = ip.version == 6
     s = socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -188,14 +191,14 @@ def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.
             except OSError:
                 pass
             idx = _ifindex(iface) if iface else _default_ifindex_v6()
-            s.bind((group, port, 0, idx))  # the group itself on one interface, never every address of the host
+            s.bind((addr, port, 0, idx))  # the group itself on one interface, never every address of the host
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, ip.packed + struct.pack("@I", idx))
         else:
             try:
                 s.setsockopt(socket.IPPROTO_IP, IP_MULTICAST_ALL, 0)
             except OSError:
                 pass
-            s.bind((group, port))  # the group address: only datagrams sent to it arrive
+            s.bind((addr, port))  # the group address: only datagrams sent to it arrive
             local, idx = b"\0\0\0\0", 0
             if iface:
                 try:
