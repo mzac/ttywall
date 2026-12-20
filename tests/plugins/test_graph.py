@@ -73,7 +73,7 @@ def test_theme_pixel_colours_reach_the_picture():
     assert a.tobytes() != b.tobytes()
     th = themes.theme_from_doc("g", {"palette": ["102030"] * 16, "roles": {"graph_down": 3}})
     assert th.pixel_colours() == (("graph_down", (0x10, 0x20, 0x30)),)
-    assert len(th.remap()) == 24
+    assert len(th.remap()) == 25
     assert themes.PIXEL_ROLE_DEFAULTS["graph_down"] == (64, 200, 255)
 
 
