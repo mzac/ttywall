@@ -22,6 +22,8 @@ SEVERITY_DEFAULTS = {"alert_info": "info", "alert_warning": "warn", "alert_error
                      "disk_errors": "warn", "disk_faulted": "crit", "task_failed": "warn"}
 LEVEL_KEY = {"INFO": "alert_info", "NOTICE": "alert_info", "WARNING": "alert_warning", "ERROR": "alert_error",
              "CRITICAL": "alert_critical", "ALERT": "alert_critical", "EMERGENCY": "alert_critical"}
+# a spare that is waiting (AVAIL) or has taken over a disk (INUSE) is not a faulted disk
+SPARE_OK = {"ONLINE", "AVAIL", "INUSE"}
 LEVEL_ORDER = {"INFO": 0, "NOTICE": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4, "ALERT": 5, "EMERGENCY": 6}
 
 
@@ -136,14 +138,14 @@ class TruenasPlugin(Plugin):
 
         alerts = await self._get(ctx, "/alert/list") or []
         listed_alerts: list[dict[str, Any]] = []
-        for a in alerts:
+        for n, a in enumerate(alerts):
             level = str(a.get("level") or "").upper()
-            if level not in LEVEL_KEY:
-                raise ValueError("unexpected alert level")
+            if level not in LEVEL_KEY:  # a level this plugin does not know: shown as a warning, not dropped
+                level = "WARNING"
             dismissed = bool(a.get("dismissed"))
             if dismissed and not cfg.get("include_dismissed", True):
                 continue
-            uid = _text(a.get("uuid") or a.get("id") or a.get("key") or a.get("klass"), 80)
+            uid = _text(a.get("uuid") or a.get("id") or a.get("key"), 80) or f"{_text(a.get('klass'), 60)}-{n}"
             text = _text(a.get("formatted") or a.get("text") or a.get("klass"), 160)
             items.append(Item(f"alert/{uid}", _text(a.get("klass") or "alert", 60) or "alert",
                               Severity.parse(sev[LEVEL_KEY[level]]), text, since=_epoch(a.get("datetime")),
@@ -163,8 +165,9 @@ class TruenasPlugin(Plugin):
             size, alloc = _num(p.get("size")), _num(p.get("allocated"))
             pct = alloc / size * 100 if size and alloc is not None and size > 0 else 0.0
             level, why = Severity.OK, []
-            if status != "ONLINE" or p.get("healthy") is False:
-                level, why = Severity.parse(sev["pool_unhealthy"]), [status]
+            healthy = status == "ONLINE" and p.get("healthy") is not False
+            if not healthy:
+                level, why = Severity.parse(sev["pool_unhealthy"]), [status if status != "ONLINE" else "not healthy"]
             elif pct >= crit:
                 level, why = Severity.parse(sev["pool_critical"]), [f"{pct:.0f}% full"]
             elif pct >= warn:
@@ -178,12 +181,12 @@ class TruenasPlugin(Plugin):
                               ", ".join(why) or f"{status}, {pct:.0f}% of {fmt_bytes(size or 0)}",
                               labels={"kind": "pool", "status": status.lower()}))
             bad_disks = 0
-            for d in _leaves(p.get("topology")):
-                dname = _text(d.get("disk") or d.get("device") or d.get("name"), 40) or "?"
+            for n, (group, d) in enumerate(_leaves(p.get("topology"))):
+                dname = _text(d.get("disk") or d.get("device") or d.get("name") or d.get("guid"), 40) or f"#{n}"
                 dstatus = str(d.get("status") or "ONLINE").upper()
                 stats = d.get("stats") if isinstance(d.get("stats"), Mapping) else {}
                 errs = sum(int(_num(stats.get(k)) or 0) for k in ("read_errors", "write_errors", "checksum_errors"))
-                if dstatus != "ONLINE":
+                if dstatus not in (SPARE_OK if group == "spare" else ("ONLINE",)):
                     bad_disks += 1
                     items.append(Item(f"disk/{name}/{dname}", f"{name}: {dname}", Severity.parse(sev["disk_faulted"]),
                                       f"disk {dname} is {dstatus}", labels={"kind": "disk", "status": dstatus.lower()}))
@@ -192,7 +195,7 @@ class TruenasPlugin(Plugin):
                     items.append(Item(f"disk/{name}/{dname}", f"{name}: {dname}", Severity.parse(sev["disk_errors"]),
                                       f"disk {dname}: {errs} read/write/checksum errors",
                                       labels={"kind": "disk", "status": "errors"}))
-            pools.append({"name": name, "status": status, "pct": round(pct, 1), "size": size or 0,
+            pools.append({"name": name, "status": status, "healthy": healthy, "pct": round(pct, 1), "size": size or 0,
                           "allocated": alloc or 0, "bad_disks": bad_disks, "level": level.name.lower()})
         pools.sort(key=lambda p: (-p["pct"], p["name"]))
 
@@ -221,7 +224,7 @@ class TruenasPlugin(Plugin):
             "alert_count": len(live), "alert_dismissed": len(listed_alerts) - len(live),
             "alert_worst": next((k.lower() for k, v in LEVEL_ORDER.items() if v == worst), ""),
             "alerts": listed_alerts[:MAX_LISTED], "pools": pools[:MAX_LISTED], "pool_count": len(pools),
-            "pools_unhealthy": sum(1 for p in pools if p["status"] != "ONLINE"),
+            "pools_unhealthy": sum(1 for p in pools if not p["healthy"]),
             "fullest_pct": max((p["pct"] for p in pools), default=0.0),
             "disks_bad": sum(p["bad_disks"] for p in pools), "task_count": task_count, "tasks_failed": failed_tasks}
         return Snapshot(items=tuple(items), facts=facts)
@@ -231,24 +234,25 @@ class TruenasPlugin(Plugin):
         return f"connected; {n} pool{'s' if n != 1 else ''}"
 
 
-def _leaves(topology: Any) -> list[Mapping[str, Any]]:
-    """The disk entries of a pool topology (data, cache, log, spare, special, dedup vdevs; children are the disks)."""
-    out: list[Mapping[str, Any]] = []
+def _leaves(topology: Any) -> list[tuple[str, Mapping[str, Any]]]:
+    """(group, disk) for the disks of a pool topology (groups data, cache, log, spare, special, dedup; the children
+    of a vdev are its disks)."""
+    out: list[tuple[str, Mapping[str, Any]]] = []
 
-    def walk(node: Any, depth: int) -> None:
+    def walk(group: str, node: Any, depth: int) -> None:
         if not isinstance(node, Mapping) or depth > 4:
             return
         kids = node.get("children")
         if isinstance(kids, list) and kids:
             for k in kids:
-                walk(k, depth + 1)
+                walk(group, k, depth + 1)
         elif node.get("type", "DISK") == "DISK":
-            out.append(node)
+            out.append((group, node))
 
     if isinstance(topology, Mapping):
-        for vdevs in topology.values():
+        for group, vdevs in topology.items():
             for v in vdevs if isinstance(vdevs, list) else []:
-                walk(v, 0)
+                walk(str(group), v, 0)
     return out[:500]
 
 
@@ -267,10 +271,15 @@ class SummaryWidget:
             return
         n, worst = f.get("alert_count", 0), f.get("alert_worst", "")
         bad = f.get("pools_unhealthy", 0)
+        pools = f.get("pools") if isinstance(f.get("pools"), list) else []
+        fullest = max(pools, key=lambda p: p.get("pct", 0), default={})
+        full_fg = C_RED if bad or fullest.get("level") == "crit" else C_YELLOW if fullest.get("level") == "warn" \
+            else C_WHITE
+        pc = f["pool_count"]
         tiles = [Tile("alerts", fmt_num(n), C_GREEN if not n else C_RED if worst in ("error", "critical", "alert", "emergency")
                       else C_YELLOW, worst if n else "none"),
-                 Tile("fullest pool", f"{f.get('fullest_pct', 0):.0f}%", C_RED if bad else C_WHITE,
-                      f"{bad} not online" if bad else f"{f['pool_count']} pools"),
+                 Tile("fullest pool", f"{f.get('fullest_pct', 0):.0f}%", full_fg,
+                      f"{bad} unhealthy" if bad else f"{pc} pool{'s' if pc != 1 else ''}"),
                  Tile("failed tasks", fmt_num(f.get("tasks_failed", 0)), C_RED if f.get("tasks_failed") else C_GREEN,
                       f"of {f.get('task_count', 0)}")]
         if view.status.state.value != "fresh":
@@ -293,10 +302,10 @@ class PoolsWidget:
             notice(canvas, view, "no pools")
             return
         name_w = min(20, max(len(p["name"]) for p in pools))
-        texts = [p["status"] if p["status"] != "ONLINE" else f"{p['pct']:3.0f}% of {fmt_bytes(p['size'])}" for p in pools]
+        texts = [p["status"] if p["status"] != "ONLINE" else "not healthy" if not p.get("healthy", True) else f"{p['pct']:3.0f}% of {fmt_bytes(p['size'])}" for p in pools]
         val_w = max(len(t) for t in texts)
         for y, (p, text) in enumerate(zip(pools[: canvas.h], texts)):
-            fg = C_RED if p["status"] != "ONLINE" or p["level"] == "crit" else C_YELLOW if p["level"] == "warn" else C_GREEN
+            fg = C_RED if not p.get("healthy", True) or p["level"] == "crit" else C_YELLOW if p["level"] == "warn" else C_GREEN
             meter_row(canvas, y, p["name"], p["pct"] / 100, text, fg, name_w, val_w)
 
 

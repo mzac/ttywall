@@ -72,6 +72,9 @@ async def test_alert_levels_and_dismissed(nas):
     assert "alert/a4" not in by_key(await poll(nas, include_dismissed=False))
     k = by_key(await poll(nas, severity={"alert_warning": "crit"}))
     assert k["alert/a2"].severity is Severity.CRIT
+    nas.alerts = [{"level": "WEIRD", "formatted": "new level"}, {"level": "INFO", "klass": "K", "formatted": "no id"}]
+    k = by_key(await poll(nas))  # an unknown level is a warning, an alert without an id still gets its own key
+    assert k["alert/-0"].severity is Severity.WARN and k["alert/K-1"].severity is Severity.INFO
     nas.alerts = []  # a problem clears when TrueNAS drops the alert
     assert not [i for i in (await poll(nas)).items if i.key.startswith("alert/")]
 
@@ -86,6 +89,11 @@ async def test_pool_problems(nas):
     nas.pools[0]["status"] = "DEGRADED"
     assert by_key(await poll(nas))["pool/tank"].severity is Severity.CRIT
     nas.pools[0]["status"] = "ONLINE"
+    nas.pools[0]["healthy"] = False
+    snap = await poll(nas)
+    assert by_key(snap)["pool/tank"].severity is Severity.CRIT and by_key(snap)["pool/tank"].detail == "not healthy"
+    assert snap.facts["pools_unhealthy"] == 1
+    nas.pools[0]["healthy"] = True
     nas.pools[0]["scan"]["errors"] = 3
     k = by_key(await poll(nas))["pool/tank"]
     assert k.severity is Severity.WARN and "scrub found 3 errors" in k.detail
@@ -101,6 +109,11 @@ async def test_disks_and_pool_filter(nas):
     assert k["disk/tank/sda"].severity is Severity.WARN and k["disk/tank/sdb"].severity is Severity.CRIT
     assert (await poll(nas)).facts["disks_bad"] == 2
     assert not [i for i in (await poll(nas, pools=["other"])).items]
+    kids[0], kids[1] = disk("sda"), disk("sdb")
+    nas.pools[0]["topology"]["spare"] = [disk("sdc", status="AVAIL"), disk("sdd", status="INUSE"),
+                                         disk("sde", status="FAULTED")]
+    k = by_key(await poll(nas))  # a waiting or used spare is fine, a faulted one is not
+    assert [key for key in k if key.startswith("disk/")] == ["disk/tank/sde"]
 
 
 async def test_tasks(nas):
@@ -120,7 +133,7 @@ async def test_errors_and_read_only(nas, caplog):
     with pytest.raises(AuthError) as e:
         await poll(nas, {"api_key": "wrong-marker-key-9999"})
     assert "wrong-marker-key-9999" not in str(e.value) + caplog.text
-    for raw in ("<html>x</html>", "{}", '[{"level": "WEIRD"}]'):
+    for raw in ("<html>x</html>", "{}"):
         nas.raw = raw
         with pytest.raises(ValueError):
             await poll(nas)

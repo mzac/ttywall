@@ -53,13 +53,14 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Alert level WARNING | warn (`alert_warning`) |
 | Alert level ERROR | crit (`alert_error`) |
 | Alert level CRITICAL / ALERT / EMERGENCY | crit (`alert_critical`) |
+| Alert with a level this plugin does not know | as WARNING (`alert_warning`) |
 | Alert dismissed in TrueNAS | acknowledged (shown dim; hidden with `include_dismissed: false`) |
 | Pool not ONLINE or not healthy | crit (`pool_unhealthy`) |
 | Pool above `warn_usage` (85 %) | warn (`pool_full`) |
 | Pool above `crit_usage` (95 %) | crit (`pool_critical`) |
 | Last scrub found errors | warn (`scrub_errors`) |
 | A disk with read, write or checksum errors | warn (`disk_errors`) |
-| A disk not ONLINE | crit (`disk_faulted`) |
+| A disk not ONLINE (a spare that is AVAIL or INUSE is fine) | crit (`disk_faulted`) |
 | Replication or snapshot task whose last run failed | warn (`task_failed`) |
 | TrueNAS not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
 | Wrong API key | `auth failed`, not retried quickly |
