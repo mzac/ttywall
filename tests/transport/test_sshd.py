@@ -146,8 +146,8 @@ async def test_pty_attach_size_term_and_keys(env):
         chan.write(b"2")
         await settle(lambda: v.page == "p2")
         assert env.store.display_state("viewer:d1")["page"] == "p2"
-        chan.write(b"\x1b[3~\x1b[1;5C\x1bOP")  # escape sequences with digits are not keys
-        chan.write(b"xyz\r")
+        chan.write(b"\x1b[3~\x1b[1;5C\x1b[9;9Z")  # unknown sequences with digits are not keys
+        chan.write(b"yz")
         await asyncio.sleep(0.2)
         assert v.page == "p2"
         chan.write(b"n")
@@ -186,7 +186,9 @@ async def test_pty_ack_all(env):
     async with await env.connect() as conn:
         chan, s = await pty(conn)
         await settle(lambda: env.registry.get("viewer:d1") is not None)
-        chan.write(b"a")
+        chan.write(b"A")
+        await settle(lambda: env.registry.get("viewer:d1").keys is not None and env.registry.get("viewer:d1").keys.overlay is not None)  # asks first, as on a display
+        chan.write(b"\r")
         await settle(lambda: env.store.counts()["unacked"] == 0)
 
 
@@ -204,7 +206,7 @@ async def test_view_only_key_changes_nothing(env):
         await settle(lambda: env.registry.get("viewer:d1") is not None)
         v = env.registry.get("viewer:d1")
         page = v.page
-        chan.write(b"2na")
+        chan.write(b"2nAm")
         await asyncio.sleep(0.3)
         assert v.page == page and env.store.counts()["unacked"] == 1
         chan.write(b"q")  # quitting is not a key action
@@ -223,7 +225,7 @@ async def test_navigate_key_changes_pages_but_cannot_ack(env):
         v = env.registry.get("viewer:d1")
         chan.write(b"2")
         await settle(lambda: v.page == "p2")
-        chan.write(b"a")
+        chan.write(b"A")
         await asyncio.sleep(0.3)
         assert env.store.counts()["unacked"] == 1
 
@@ -237,11 +239,13 @@ async def test_mode_change_applies_to_open_session(env):
     async with await env.connect() as conn:
         chan, s = await pty(conn)
         await settle(lambda: env.registry.get("viewer:d1") is not None)
-        chan.write(b"a")
+        chan.write(b"A")
         await asyncio.sleep(0.2)
         assert env.store.counts()["unacked"] == 1
         env.modes["d1"] = "operate"
-        chan.write(b"a")
+        chan.write(b"A")
+        await settle(lambda: env.registry.get("viewer:d1").keys is not None and env.registry.get("viewer:d1").keys.overlay is not None)  # asks first, as on a display
+        chan.write(b"\r")
         await settle(lambda: env.store.counts()["unacked"] == 0)
 
 
@@ -287,3 +291,86 @@ async def test_key_deleted_elsewhere_ends_the_attached_session(env):
         assert sshd.close_removed_viewers(env.registry, Db()) == ["viewer:d1"]
         await settle(lambda: env.registry.get("viewer:d1") is None)
         await settle(lambda: chan.is_closing() or conn.is_closed(), 3.0)
+
+
+# ---- the display key table and key session (#266) --------------------------------------------------------
+
+
+async def test_previous_page_arrows_and_details(env):
+    env.modes["d1"] = "navigate"
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"n")
+        await settle(lambda: v.page == "p2")
+        chan.write(b"p")
+        await settle(lambda: v.page == "p1")
+        chan.write(b"\x1b[C")  # Right = next page, as on a display
+        await settle(lambda: v.page == "p2")
+        chan.write(b"\x1b[D")
+        await settle(lambda: v.page == "p1")
+
+
+async def test_help_overlay_opens_and_esc_closes_it(env):
+    env.modes["d1"] = "navigate"
+    async with await env.connect() as conn:
+        chan, s = await pty(conn, size=(40, 8))
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"?")
+        await settle(lambda: v.keys is not None and v.keys.overlay is not None)
+        await settle(lambda: v.last_grid is not None and (v.last_grid.cols, v.last_grid.rows) == (40, 8))
+        await asyncio.sleep(0.3)
+        text = "\n".join(v.last_grid.text_lines())
+        assert "help" in text.lower() or "esc" in text.lower(), text  # the overlay is drawn on the 40x8 screen
+        chan.write(b"n")  # an overlay takes the keys: the page does not change
+        await asyncio.sleep(0.2)
+        assert v.page == "p1"
+        chan.write(b"\x1b")  # a lone ESC becomes Esc after a short wait
+        await settle(lambda: v.keys.overlay is None)
+        chan.write(b"q")
+        await asyncio.wait_for(s.closed.wait(), 3)
+
+
+async def test_mute_needs_operate(env):
+    env.modes["d1"] = "navigate"
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"m")
+        await settle(lambda: v.keys is not None and v.keys.counts.get("ignored", 0) == 1)  # not in the navigate set
+        env.modes["d1"] = "operate"
+        chan.write(b"m")
+        await settle(lambda: v.keys.cfg.mode == "operate" and v.keys.counts.get("accepted", 0) == 1)
+
+
+async def test_off_has_no_key_session(env):
+    env.modes["d1"] = "off"
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        assert env.registry.get("viewer:d1").keys is None
+        chan.write(b"?n")
+        await asyncio.sleep(0.2)
+        assert env.registry.get("viewer:d1").keys is None
+
+
+def test_key_parser_equals_client_table():
+    import importlib.machinery
+    import importlib.util
+    from pathlib import Path
+
+    from ttywall.core import keyboard
+
+    path = Path(__file__).resolve().parents[2] / "client" / "ttywall-tty"
+    loader = importlib.machinery.SourceFileLoader("ttywall_tty_client", str(path))
+    spec = importlib.util.spec_from_loader("ttywall_tty_client", loader)
+    mod = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules["ttywall_tty_client"] = mod
+    loader.exec_module(mod)
+    assert keyboard.KEY_SEQUENCES == mod.KEY_SEQUENCES
+    data = b"a\x1b[A\x1b[1;2Cz\x1b[[E\x1bOP\x1b[3~ \t\r?\x1b[1\x1b[Z\x01\xc3"
+    assert keyboard.KeyParser().feed(data) == mod.KeyParser().feed(data)

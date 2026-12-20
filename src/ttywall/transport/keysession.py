@@ -181,6 +181,9 @@ class Keyboard:
     # ---- configuration ---------------------------------------------------------------------------------------
 
     def config_for(self, display_id: str) -> KeyboardConfig:
+        if display_id.startswith(K.VIEWER_PREFIX):  # an SSH pty viewer: the mode is that of its viewer key (#266)
+            mode = self.reg.viewer_modes().get(display_id[len(K.VIEWER_PREFIX):], K.OFF)
+            return KeyboardConfig(mode=mode if mode in K.MODES else K.OFF)
         d = self.reg.config.displays.get(display_id)
         return d.keyboard if d is not None else KeyboardConfig()
 
@@ -215,7 +218,7 @@ class Keyboard:
     def attach(self, v: "Viewer") -> None:
         """At attach and when the setting changed: (re)create the state and ask the client for the keys."""
         cfg = self.config_for(v.display_id)
-        if "keys" not in v.caps or not v.send_control or cfg.mode == K.OFF:
+        if "keys" not in v.caps or cfg.mode == K.OFF:
             v.keys = None
             if "keys" in v.caps and v.send_control and v.sent_keys:
                 v.sent_keys = ()
@@ -229,7 +232,8 @@ class Keyboard:
         v.keys = ks
         if tuple(names) != v.sent_keys:
             v.sent_keys = tuple(names)
-            self.reg._safe_control(v, {"keys": {"send": names}})
+            if v.send_control:  # a pty viewer has no control channel: it parses every key itself
+                self.reg._safe_control(v, {"keys": {"send": names}})
 
     def detach(self, v: "Viewer") -> None:
         v.keys = None

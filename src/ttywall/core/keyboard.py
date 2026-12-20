@@ -19,6 +19,7 @@ SPECIAL = ("left", "right", "up", "down", "pgup", "pgdn", "home", "end", "tab", 
            "sleft", "sright", "sup", "sdown")  # f2-f4, f6-f12 are for custom keys (#155); sleft..sdown: Shift+arrow (a radar picture pans with them)
 CHARS = tuple("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ?+-=<>")
 NAMES: frozenset[str] = frozenset(SPECIAL + CHARS)  # the closed set (wire.md 4.2)
+VIEWER_PREFIX = "viewer:"  # registry id of an SSH pty viewer (#266): never a paired display's id
 MAX_SEND = 64  # most names in one ``C {"keys"}`` frame
 MAX_KEY_BYTES = 64  # a K payload is at most this long
 
@@ -523,3 +524,87 @@ class Ctx:
     @property
     def name(self) -> str:
         return self.overlay or PAGE
+
+
+# ---- key parser for the SSH pty viewer (#266) -----------------------------------------------------------------------
+# The same fixed table and rules as ``KeyParser`` of client/ttywall-tty (a test keeps them equal): the display client is
+# a single stdlib-only file and cannot import this module.
+KEY_SEQUENCES = {
+    "[A": "up", "[B": "down", "[C": "right", "[D": "left", "OA": "up", "OB": "down", "OC": "right", "OD": "left",
+    "[H": "home", "[F": "end", "OH": "home", "OF": "end", "[1~": "home", "[4~": "end", "[7~": "home", "[8~": "end",
+    "[5~": "pgup", "[6~": "pgdn", "[Z": "btab",
+    "[1;2A": "sup", "[1;2B": "sdown", "[1;2C": "sright", "[1;2D": "sleft",
+    "[a": "sup", "[b": "sdown", "[c": "sright", "[d": "sleft",
+    "[[A": "f1", "OP": "f1", "[11~": "f1", "[[E": "f5", "[15~": "f5",
+    "[[B": "f2", "OQ": "f2", "[12~": "f2", "[[C": "f3", "OR": "f3", "[13~": "f3", "[[D": "f4", "OS": "f4", "[14~": "f4",
+    "[17~": "f6", "[18~": "f7", "[19~": "f8", "[20~": "f9", "[21~": "f10", "[23~": "f11", "[24~": "f12",
+}
+KEY_SEQ_MAX = 16
+
+
+class KeyParser:
+    """Bytes in, key names out (the names of ``NAMES``). Control bytes, bytes above 0x7E, unknown sequences and
+    Alt-chords are dropped, an unknown escape sequence is swallowed up to its final byte. ``timeout`` turns a lone ESC
+    into ``esc`` and drops an unfinished sequence."""
+
+    def __init__(self) -> None:
+        self._seq: bytearray | None = None
+
+    @property
+    def pending(self) -> bool:
+        return self._seq is not None
+
+    def feed(self, data: bytes) -> list[str]:
+        out: list[str] = []
+        for b in data:
+            if self._seq is not None and b == 0x1B:
+                self._seq = bytearray()
+                continue
+            if self._seq is not None:
+                self._seq.append(b)
+                r = self._step()
+                if r is not None:
+                    self._seq = None
+                    if r:
+                        out.append(r)
+                continue
+            if b == 0x1B:
+                self._seq = bytearray()
+            elif b in (0x0D, 0x0A):
+                out.append("enter")
+            elif b == 0x09:
+                out.append("tab")
+            elif b == 0x20:
+                out.append("space")
+            elif 0x21 <= b <= 0x7E and chr(b) in NAMES:
+                out.append(chr(b))
+        return out
+
+    def _step(self) -> str | None:
+        q = bytes(self._seq or b"")
+        t = q.decode("latin-1")
+        if t in KEY_SEQUENCES:
+            return KEY_SEQUENCES[t]
+        c = q[0]
+        if c == 0x1B:
+            self._seq = bytearray()
+            return None
+        if c == 0x5B:
+            if len(q) >= 2 and q[1] == 0x5B:
+                return "" if len(q) >= 3 else None
+            last = q[-1]
+            if len(q) > 1 and 0x40 <= last <= 0x7E:
+                return ""
+            if len(q) > KEY_SEQ_MAX or (len(q) > 1 and not 0x20 <= last <= 0x3F):
+                return ""
+            return None
+        if c == 0x4F:
+            return "" if len(q) >= 2 else None
+        return ""
+
+    def timeout(self) -> list[str]:
+        if self._seq is None:
+            return []
+        lone = not self._seq
+        self._seq = None
+        return ["esc"] if lone else []

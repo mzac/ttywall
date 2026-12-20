@@ -244,12 +244,18 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   viewer name replaces the older. Host key: `server.ssh.host_key_file`, else `<data>/ssh_host_key` (made once, 0600).
 - Always refused: exec, SFTP/SCP, agent/X11/port forwarding, every subsystem (the old `ttywall` framed subsystem included),
   shell without a pty.
-- pty session: Viewer from the pty size and `term`; keys `q` quits, digits select a page, `n` next, `a` acknowledges. The
-  keys act by the key's **keyboard mode** (#192, schema 2: `viewer_keys.keyboard`, default and migration value `off` = view
-  only), asked from `SshContext.modes` at every key press and checked with `core/keyboard.allowed` (digits and `n`:
-  `page_*` needs `navigate`; `a`: `ack_all` needs `operate`). A key with no entry or an unknown value is `off`; `q` always
-  quits. Set with `ttywall config viewer-key add --keyboard M` / `set-keyboard NAME M`, `POST /viewer-keys` `{keyboard}`,
-  `PATCH /viewer-keys/{id}` `{keyboard}` (audit `viewer_key_keyboard`), and the Settings table.
+- pty session: Viewer from the pty size and `term`, with the `keys` capability. The terminal's bytes go through
+  `core/keyboard.KeyParser` (the same table as the display client; a test keeps them equal; a lone ESC is the `esc` key after
+  50 ms) and each key name to `ViewerRegistry.keyboard.on_key`: the key session of `transport/keysession.py` serves a pty viewer
+  as it serves a display keyboard, with the **keyboard mode of the viewer key** as the display's `keyboard.mode` (#192, #266;
+  schema 2: `viewer_keys.keyboard`, default and migration value `off` = view only, no key session at all). The registry asks
+  `ViewerRegistry.viewer_modes` (set by `SshContext`; `Keyboard.config_for` for ids `viewer:<name>`, `core/keyboard.VIEWER_PREFIX`)
+  and the server re-reads the mode at every key press, so a change applies at once. Other keyboard settings (idle, hold,
+  hints, custom keys of the dashboard in force) are the defaults of `KeyboardConfig`. `q` always quits (it is not a key action),
+  so it does not close an overlay as it does on a display; `Esc` does. A key with no entry or an unknown value is `off`.
+  Set with `ttywall config viewer-key add --keyboard M` / `set-keyboard NAME M`, `POST /viewer-keys` `{keyboard}`,
+  `PATCH /viewer-keys/{id}` `{keyboard}` (audit `viewer_key_keyboard`), and the Settings table. Audit actor of a key action:
+  `display viewer:<name> keyboard`.
 - Non-blocking sends: a write buffer over 256 kB drops the viewer.
 
 ## 6-gfx-pages. Graphics pages (D26, step 3: `transport/viewers.py`)
@@ -1056,8 +1062,7 @@ Side menu (Settings, Displays, Alerts): one shared layout, `div.sidenav-layout` 
   `Tty.in_fd/read_input/flow_on`, `Client.set_keys/on_input/on_key/start_keys/setup_vt_lock`, `Vt.refuse`;
   settings `keys` / `--no-keys`, `lock_vt` (unset: the server's `C {"vt_lock"}` decides, default off; #272: `Client.set_server_vt_lock/apply_vt_lock`).
 - **Installer**: `step_console_keys`, `--keep-console-keys`, `console_keys_status` lines in `--status`.
-- **Not built**: the SSH pty viewer with the same parser and a mode per viewer key (it still has its own small key
-  handling, `a` acknowledges all).
+- The SSH pty viewer uses the same key table and key session (#266, section 6).
 - Tests: `tests/transport/test_keys.py`, `test_keys_golden.py` (goldens in `tests/golden/keys/`), `tests/client/test_keys.py`
   (parser fuzz, wire, VT lock, pty, `--view`), `tests/render/test_keys_widgets.py`, `tests/web/test_keyboard_settings.py`,
   `tests/installer/test_installer.py` (console keys).

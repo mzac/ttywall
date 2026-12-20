@@ -21,6 +21,7 @@ from typing import Any, Callable
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
+from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
 from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.plugins._adsb import home_of
 from ttywall.core.severity import Severity
@@ -146,6 +147,7 @@ def _default_attach(profile: TermProfile) -> bytes:
     return attach_sequence(profile)
 
 
+
 PRUNE_GRACE = 3600.0  # seconds a display may be missing from the config before its runtime state is dropped
 
 
@@ -198,6 +200,9 @@ class ViewerRegistry:
         self.controller: Any = None  # StoreController for keyboard commands (made on first use when not given)
         self.audit: Callable[[str, str, str | None], None] | None = None  # (actor, action, target)
         self._by_keyboard = False
+        # SSH pty viewers (#266): viewer key name -> keyboard mode, set by the SSH server; the keyboard setting of a
+        # ``viewer:<name>`` id comes from here instead of ``displays.<id>.keyboard``
+        self.viewer_modes: Callable[[], dict[str, str]] = lambda: {}
         self.keyboard = Keyboard(self)
         self._missing_since: dict[str, float] = dict(getattr(self.store, "display_missing", {}))  # kept across restarts
         self._next_prune = 0.0

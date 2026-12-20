@@ -8,6 +8,7 @@ protocol of ``transport/displayws.py``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import warnings
@@ -23,11 +24,11 @@ from ttywall.config import Config
 from ttywall.core import keyboard
 from ttywall.core.state import Store
 from ttywall.render.term import profile_for_term
-from ttywall.transport.viewers import Viewer, ViewerRegistry
+from ttywall.transport.viewers import VIEWER_PREFIX, Viewer, ViewerRegistry
 
 log = logging.getLogger(__name__)
 
-VIEWER_PREFIX = "viewer:"  # registry id of a pty viewer: never a paired display's id
+ESC_WAIT = 0.05  # seconds after a lone ESC until it counts as the Esc key
 WRITE_BUFFER_LIMIT = 256 * 1024
 MAX_DIM = 1000
 
@@ -145,6 +146,7 @@ class SshContext:
                  modes: Callable[[], dict[str, str]] | None = None) -> None:
         self.config = config
         self.registry = registry
+        registry.viewer_modes = lambda: self.modes()
         self.store = store
         self.keys: Callable[[], dict[str, str]] = keys or (lambda: {})
         # key name -> keyboard mode, asked at every key press so a change applies at once; a key without an entry
@@ -170,7 +172,8 @@ class _Session(asyncssh.SSHServerSession):
         self.mode: str | None = None  # "pty"
         self.viewer: Viewer | None = None
         self._closed = False
-        self._esc = ""  # pending escape-sequence state for key parsing
+        self.parser = keyboard.KeyParser()
+        self._esc_timer: asyncio.TimerHandle | None = None
 
     # ---- asyncssh callbacks ---------------------------------------------------------
 
@@ -232,6 +235,9 @@ class _Session(asyncssh.SSHServerSession):
 
     def _cleanup(self) -> None:
         self._closed = True
+        if self._esc_timer is not None:
+            self._esc_timer.cancel()
+            self._esc_timer = None
         if self.viewer is not None:
             self.ctx.registry.remove(self.viewer)
             self.viewer = None
@@ -264,6 +270,7 @@ class _Session(asyncssh.SSHServerSession):
             page="",
             send=self._write,
             send_control=None,
+            caps=("keys",),  # the key session (core/keyboard.py, transport/keysession.py) serves this viewer too (#266)
             connected_since=time.time(),
             framed=False,
             close=self._replaced,
@@ -285,40 +292,40 @@ class _Session(asyncssh.SSHServerSession):
             return
 
     def _keys(self, data: bytes) -> None:
-        reg = self.ctx.registry
-        v = self.viewer
-        if v is None:
+        """Bytes from the terminal -> key names (the display client's table) -> the registry's key session, which
+        acts by the viewer key's mode: the same as a display keyboard in that mode. ``q`` quits; mode ``off`` is
+        view only."""
+        if self.viewer is None:
             return
-        mode = self.ctx.modes().get(self.display_id[len(VIEWER_PREFIX):], keyboard.OFF)
-        for b in data:
-            # skip escape sequences wholesale so arrow keys etc. never act as digits
-            if self._esc:
-                if self._esc == "\x1b":
-                    self._esc = "\x1b[" if b == 0x5B else ("\x1b]" if b == 0x5D else ("\x1bO" if b == 0x4F else ""))
-                elif self._esc == "\x1bO":
-                    self._esc = ""
-                elif self._esc == "\x1b[":
-                    if 0x40 <= b <= 0x7E:
-                        self._esc = ""
-                else:  # OSC: ends at BEL or ESC
-                    if b in (0x07, 0x1B):
-                        self._esc = ""
-                continue
-            if b == 0x1B:
-                self._esc = "\x1b"
-                continue
-            ch = chr(b)
-            if ch in "qQ":
+        if self._esc_timer is not None:
+            self._esc_timer.cancel()
+            self._esc_timer = None
+        names = self.parser.feed(data)
+        if self.parser.pending:
+            self._esc_timer = asyncio.get_running_loop().call_later(ESC_WAIT, self._esc_due)
+        self._dispatch(names)
+
+    def _esc_due(self) -> None:
+        self._esc_timer = None
+        self._dispatch(self.parser.timeout())
+
+    def _dispatch(self, names: list[str]) -> None:
+        reg = self.ctx.registry
+        for name in names:
+            v = self.viewer
+            if v is None:
+                return
+            if name in ("q", "Q"):
                 self._quit()
                 return
-            # the same key table and modes as a display keyboard (core/keyboard.py): a view-only key acts on nothing
-            if ch in "123456789" and keyboard.allowed(mode, "page_" + ch):
-                reg.select_page_index(v, int(ch) - 1)
-            elif ch == "n" and keyboard.allowed(mode, "page_next"):
-                reg.next_page(v)
-            elif ch == "a" and keyboard.allowed(mode, "ack_all"):
-                self.ctx.store.ack_all()
-            # everything else is ignored
+            # the key's mode may have changed since the last key: the session follows it at once
+            mode = self.ctx.modes().get(self.display_id[len(VIEWER_PREFIX):], keyboard.OFF)
+            if mode not in keyboard.MODES:
+                mode = keyboard.OFF
+            if (v.keys.cfg.mode if v.keys is not None else keyboard.OFF) != mode:
+                reg.keyboard.attach(v)
+            if v.keys is not None:
+                reg.keyboard.on_key(v, name)
 
     def _quit(self) -> None:
         chan = self.chan
