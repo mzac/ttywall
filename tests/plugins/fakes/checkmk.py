@@ -47,7 +47,7 @@ class FakeCheckmk(FakeBase):
         return method == "GET" and path in ALLOWED_GET
 
     def set(self, host: str, svc: str | None, state: int, **kw: Any) -> None:
-        o = self.hosts[host] if svc is None else self.services[(host, svc)]
+        o = self.hosts[host] if svc is None else self.services.setdefault((host, svc), _obj(0, "OK"))
         if o["state"] != state:
             o["last_state_change"] = time.time()
         o["state"] = state

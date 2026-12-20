@@ -167,6 +167,7 @@ class CheckmkPlugin(Plugin):
                 return False
             return not folders or _in_folders(_folder(row.get(prefix + "filename")), folders)
 
+        down_hosts: set[str] = set()
         try:
             for h in hosts:
                 if not wanted(h, ""):
@@ -176,6 +177,8 @@ class CheckmkPlugin(Plugin):
                     facts["hosts_up"] += 1
                     continue
                 name = str(h["name"])
+                if hard:
+                    down_hosts.add(name)
                 self._add(items, facts, sev, f"host/{name}", name, state, hard, h, host=name, service=None)
             for s in services:
                 if not wanted(s, "host_") or (service_labels and not service_labels <= _label_set(s.get("labels"))):
@@ -184,6 +187,8 @@ class CheckmkPlugin(Plugin):
                 if state == 0:
                     continue
                 host, desc = str(s["host_name"]), str(s["description"])
+                if host in down_hosts:
+                    continue  # the host problem says it all; its services only repeat it
                 self._add(items, facts, sev, f"service/{host}!{desc}", f"{host} / {desc}", state, hard, s,
                           host=host, service=desc)
         except (KeyError, TypeError, ValueError) as e:

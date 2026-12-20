@@ -59,13 +59,13 @@ async def test_healthy_has_no_items_and_counts(cm):
 async def test_states_map_to_severity_and_clear(cm):
     cm.set(CORE, None, 1, plugin_output="PING CRITICAL - Packet loss = 100%")
     cm.set(NAS, None, 2)
-    cm.set(NAS, "Filesystem /volume1", 2, plugin_output="CRIT - 95% used")
+    cm.set(WEB, "Filesystem /volume1", 2, plugin_output="CRIT - 95% used")
     cm.set(WEB, "HTTP", 1, plugin_output="HTTP WARNING: 301")
     cm.set(WEB, "CPU load", 3, plugin_output="no data")
     snap = await poll(cm)
     by = {i.key: i for i in snap.items}
     assert by[f"host/{CORE}"].severity is Severity.CRIT and by[f"host/{NAS}"].severity is Severity.WARN
-    assert by[f"service/{NAS}!Filesystem /volume1"].severity is Severity.CRIT
+    assert by[f"service/{WEB}!Filesystem /volume1"].severity is Severity.CRIT
     assert by[f"service/{WEB}!HTTP"].severity is Severity.WARN and by[f"service/{WEB}!CPU load"].severity is Severity.WARN
     assert by[f"host/{CORE}"].detail.startswith("PING CRITICAL") and by[f"host/{CORE}"].since == pytest.approx(by[f"host/{CORE}"].since)
     f = snap.facts
@@ -75,6 +75,18 @@ async def test_states_map_to_severity_and_clear(cm):
     cm.set(WEB, "HTTP", 0)
     snap = await poll(cm)
     assert f"host/{CORE}" not in {i.key for i in snap.items} and f"service/{WEB}!HTTP" not in {i.key for i in snap.items}
+
+
+async def test_services_of_a_down_host_are_hidden(cm):
+    cm.set(CORE, None, 1)
+    cm.set(CORE, "HTTP", 2)
+    cm.set(NAS, None, 1, state_type=0)  # soft: Checkmk is still retrying, its services stay
+    cm.set(NAS, "Ping", 1)
+    keys = {i.key for i in (await poll(cm)).items}
+    assert f"host/{CORE}" in keys and f"service/{CORE}!HTTP" not in keys
+    assert f"service/{NAS}!Ping" in keys
+    cm.set(CORE, None, 0)
+    assert f"service/{CORE}!HTTP" in {i.key for i in (await poll(cm)).items}
 
 
 async def test_acknowledged_and_downtime_are_upstream_ack(cm):
@@ -101,7 +113,7 @@ async def test_filters_by_labels_and_folders(cm):
     cm.hosts[NAS]["labels"] = {"env": "lab"}
     cm.services[(WEB, "HTTP")]["labels"] = {"team": "web"}
     for h in (CORE, NAS, WEB):
-        cm.set(h, None, 1)
+        cm.set(h, None, 1, state_type=0)  # soft down: services stay
     cm.set(WEB, "HTTP", 2)
     cm.set(WEB, "CPU load", 2)
     cm.set(NAS, "Filesystem /volume1", 2)

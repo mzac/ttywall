@@ -81,6 +81,15 @@ async def test_healthy_expiry_thresholds(rdap):
     assert by_key(await poll(plugin(), rdap))["domain/example.net"].severity is Severity.OK
 
 
+async def test_lifecycle_statuses_warn(rdap):
+    for st, text in (("redemption period", "redemption"), ("pending delete", "pending delete"),
+                     ("pending restore", "pending restore")):
+        rdap.domains["example.com"] = record("example.com", status=(st,))
+        it = by_key(await poll(plugin(), rdap))["domain/example.com"]
+        assert it.severity is Severity.WARN and text in it.detail
+        assert by_key(await poll(plugin(), rdap, warn_on_hold=False))["domain/example.com"].severity is Severity.OK
+
+
 async def test_hold_and_option(rdap):
     rdap.domains["example.com"] = record("example.com", status=("client hold", "server hold"))
     assert by_key(await poll(plugin(), rdap))["domain/example.com"].severity is Severity.WARN

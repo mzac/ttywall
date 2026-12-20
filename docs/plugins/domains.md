@@ -69,7 +69,7 @@ source does:
 |---|---|
 | Expires within `crit_days` (default 7), or already expired | crit |
 | Expires within `warn_days` (default 30) | warn |
-| `clientHold` or `serverHold` at the registry (option `warn_on_hold`) | warn |
+| `clientHold` or `serverHold` at the registry, or `redemptionPeriod`, `pendingDelete`, `pendingRestore` (option `warn_on_hold`) | warn |
 | Nameservers differ from the previous lookup (option `warn_on_ns_change`), for `ns_change_days` (default 7) | warn |
 | Domain not found at the registry | crit |
 | No RDAP server for the top-level domain, no expiry published, lookup failed for days | unknown |
