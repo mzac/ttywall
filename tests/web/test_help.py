@@ -1,6 +1,8 @@
 """Every page of the navigation has a help entry; its text is short and the links are relative."""
 
-from ttywall.web.help import PAGE_HELP, help_for
+from pathlib import Path
+
+from ttywall.web.help import DOCS, PAGE_HELP, help_for
 from ttywall.web.pages import NAV
 
 
@@ -14,4 +16,5 @@ def test_help_entries_are_short_and_relative():
         assert len(h["about"]) < 200 and 1 <= len(h["steps"]) <= 4, page
         for _label, href in h["links"]:
             assert "://" not in href and not href.startswith("/"), (page, href)
-        assert h["doc_url"].startswith("https://") if "doc_url" in h else True
+        assert (Path(__file__).parents[2] / "docs" / h["doc"]).is_file(), (page, h["doc"])
+        assert help_for(page)["doc_url"] == DOCS + h["doc"]

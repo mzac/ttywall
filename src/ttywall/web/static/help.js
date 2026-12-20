@@ -12,6 +12,10 @@
     });
     document.getElementById('help-close').addEventListener('click', function () { close(true); });
     panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); close(true); } });
+    // Esc also closes the panel when focus has moved back to the page (a dialog that is open takes Esc first)
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !panel.hidden && !document.querySelector('.modal-backdrop')) close(true);
+    });
   }
   // an info tip: a button with the text in a tooltip; hover and focus show it through CSS, a click or tap toggles it
   document.addEventListener('click', function (e) {

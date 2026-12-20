@@ -573,3 +573,9 @@ button.info { border-radius:50%; width:1.3rem; height:1.3rem; min-width:0; paddi
 .info-tip { pointer-events:none; }
 .info-wrap.open .info-tip { pointer-events:auto; }
 .info-wrap.dismissed .info-tip { display:none !important; }
+/* narrow screens: the tip starts at the field's left edge, so it is never cut off on the right */
+@media (max-width: 600px) {
+  label:has(> .info-wrap), .field-rows:has(> .info-wrap) { position:relative; }
+  .info-wrap { position:static; }
+  .info-tip { width:auto; max-width:100%; right:0; }
+}

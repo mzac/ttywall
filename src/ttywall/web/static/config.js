@@ -27,7 +27,7 @@
     });
   }
   // the ⓘ next to a label: the field's description as a tooltip (hover, focus, tap; Esc closes); http(s) links in it are clickable
-  // (after the control, not before: the first labelable element in a label is the one it labels)
+  // (it sits right after the label text; the label names its control with for=, else the info button would be the labelled element)
   var tipN = 0;
   function tip(text, label) {
     if (!text) return null;
@@ -402,7 +402,7 @@
       input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
       input.value = value == null ? '' : String(value);
       input.setAttribute('placeholder', en.map(String).join(', ') + ' or a ' + (ty.indexOf('string') >= 0 ? 'value' : 'number'));
-      return el('label', {}, [label + (required ? ' *' : ''), input, tip(s.description, label)]);
+      return el('label', { 'for': id }, [label + (required ? ' *' : ''), tip(s.description, label), input]);
     }
     var tzt = s.format === 'timezone' && document.getElementById('tz-template');
     if (tzt) {
@@ -424,7 +424,7 @@
         if (q && first) input.value = first.value;
       });
       filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
-      return el('label', {}, [label + (required ? ' *' : ''), filt, input, tip(s.description, label)]);
+      return el('label', { 'for': id }, [label + (required ? ' *' : ''), tip(s.description, label), filt, input]);
     } else if (en) {
       var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
       input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
@@ -460,7 +460,7 @@
       // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
       pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
     }
-    return el('label', {}, [label + (required ? ' *' : ''), input, tip(s.description, label), pick]);
+    return el('label', { 'for': id }, [label + (required ? ' *' : ''), tip(s.description, label), input, pick]);
   }
   function collect(root) {
     var out = {};
