@@ -96,7 +96,7 @@ def idx_text(idx: S.Oid) -> str:
 
 
 def parse_custom(line: str, n: int) -> dict[str, Any]:
-    """``name=1.3.6.1... [scale=0.1] [unit=C] [warn=70] [crit=85] [warn_below=..] [crit_below=..] [rate=yes]
+    """``name=1.3.6.1.4.1... [scale=0.1] [unit=C] [warn=70] [crit=85] [warn_below=..] [crit_below=..] [rate=yes]
     [map=1:up:ok,2:down:crit]``."""
     where = f"option oids, line {n}"
     try:

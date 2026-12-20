@@ -115,7 +115,7 @@ def test_schema_and_check_config():
     assert SnmpPlugin.check_config(ok, interval=60) is None
     assert SnmpPlugin.check_config(ok, interval=5) == (["interval"], "interval-too-short")
     assert SnmpPlugin.check_config({**ok, "oids": ["a=bogus"]})[1] == "invalid-oid-line"
-    assert SnmpPlugin.check_config({**ok, "oids": ["a=1.3.6.1", "a=1.3.6.2"]})[1] == "duplicate-name"
+    assert SnmpPlugin.check_config({**ok, "oids": ["a=1.3.6.1.2.1.1.3.0", "a=1.3.6.1.2.1.1.5.0"]})[1] == "duplicate-name"
     assert SnmpPlugin.check_config({"host": "h", "profiles": ["nope"]})[1] == "unknown-profile"
     assert SnmpPlugin.check_config({"host": "h", "profiles": []})[1] == "nothing-to-read"
     assert SnmpPlugin.check_config({"host": "h"}) is None                  # no profiles given: the default (if_mib) applies
@@ -126,7 +126,7 @@ def test_schema_and_check_config():
 def test_custom_line_parsing():
     c = parse_custom('temp=1.3.6.1.4.1.99999.1.1 scale=0.1 unit=C warn=60 crit=75 map=1:up:ok,2:crit', 1)
     assert c["name"] == "temp" and c["oid"][-1] == 1 and c["scale"] == 0.1 and c["map"] == {1: ("up", Severity.OK), 2: ("2", Severity.CRIT)}
-    for bad in ("", "x", "x=1", "x=1.3.6 nope=1", "x=1.3.6.1 scale=0", "x=1.3.6.1 map=a", "x=1.3.6.1 map=1:2:3:4", "=1.3.6.1"):
+    for bad in ("", "x", "x=1", "x=1.3.6 nope=1", "x=1.3.6.1.4.1.9 scale=0", "x=1.3.6.1.4.1.9 map=a", "x=1.3.6.1.4.1.9 map=1:2:3:4", "=1.3.6.1.4.1.9"):
         with pytest.raises(ValueError):
             parse_custom(bad, 1)
 
