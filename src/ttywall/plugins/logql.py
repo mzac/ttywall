@@ -50,9 +50,15 @@ def parse_tails(lines: Any) -> list[dict[str, Any]]:
     return out
 
 
+# ANSI escape sequences (CSI, OSC, other two-byte ESC sequences) are dropped whole, so a coloured log line
+# does not show "[31m" leftovers
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])|\x9b[0-?]*[ -/]*[@-~]")
+
+
 def clean(text: Any, limit: int = LINE_MAX) -> str:
-    """Printable characters only, whitespace collapsed, cut to ``limit`` (log lines are untrusted)."""
-    return " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())[:limit]
+    """Printable characters only, escape sequences dropped, whitespace collapsed, cut to ``limit`` (untrusted)."""
+    text = ANSI_RE.sub("", str(text)[: limit * 4])
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
 class LogqlPlugin(Plugin):
@@ -154,6 +160,12 @@ class LogqlPlugin(Plugin):
                 continue
             if not isinstance(body, dict) or body.get("status") != "success":
                 raise ValueError("unexpected answer from Loki")
+            if isinstance(body.get("data"), dict) and body["data"].get("resultType") == "streams":
+                # a log selector, not a metric query: only this query is unknown (tails show log lines)
+                errors += 1
+                items.append(Item(f"q/{q['name']}/error", q.get("title") or q["name"], Severity.UNKNOWN,
+                                  "not a metric query", labels={"kind": "query", "query": q["name"], "error": "1"}))
+                continue
             try:
                 PromqlPlugin._rows(q, body["data"], items, facts)
             except (KeyError, TypeError, ValueError, IndexError, AttributeError) as e:
@@ -279,7 +291,8 @@ class AlertsWidget:
             items = items[: self.max]
         for y, i in enumerate(items[: canvas.h]):
             fg = C_RED if i.severity is Severity.CRIT else C_YELLOW if i.severity is Severity.WARN else C_GREY
-            word = {Severity.CRIT: "CRIT", Severity.WARN: "WARN"}.get(i.severity, "PEND")
+            word = ("PEND" if i.labels.get("state") == "pending"
+                    else {Severity.CRIT: "CRIT", Severity.WARN: "WARN"}.get(i.severity, "INFO"))
             canvas.text_ellipsis(0, y, word, 4, fg, bold=True)
             canvas.text_ellipsis(5, y, i.title, max(0, min(canvas.w - 5, 24)), C_WHITE)
             if canvas.w > 31:

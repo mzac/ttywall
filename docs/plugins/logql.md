@@ -38,7 +38,8 @@ Use `ca_file` or `fingerprint` for an internal certificate authority; avoid `ver
 
 `queries` has one line per query: `name | options | LogQL`, in the same form as the [PromQL source](promql.md) (same
 options: `title`, `unit`, `warn`, `crit`, `dir`, `rows`, `group`, `min`, `max`, `empty`, `limit`; same rows, facts and
-widgets). The query must be a metric query (an instant vector or a scalar); a log selector is refused here, use `tails`.
+widgets). The query must be a metric query (an instant vector or a scalar); a log selector here is
+`unknown` ("not a metric query") and the other queries still work; use `tails` for log lines.
 
 ```yaml
 queries:
@@ -56,9 +57,12 @@ still work; Loki's error text is never shown.
 (`{namespace="prod"} |= "error"`). Options: `title`, `lines` (1 to 50, default 10), `since` (look back this many
 minutes, 1 to 1440, default 60), `label` (a stream label shown before each line). The newest `lines` lines are kept,
 shown oldest first. Lines are items `log/<name>/<nn>` with severity ok (a log line is never a problem by itself); use a
-metric query with thresholds for that. The text is untrusted: only printable characters are kept, whitespace is
+metric query with thresholds for that. The text is untrusted: terminal escape sequences (colours) are dropped, only printable characters are kept, whitespace is
 collapsed and a line is cut at 400 characters. Lines live in memory only (the snapshot), never on disk. Fact
 `log_<name>` is the number of lines. Query and tail names must differ.
+
+Tails are off until you add one. Log lines can hold secrets (tokens, addresses, personal data): everyone who can see
+the display, the text mirror or `/view` sees them, so pick a selector (and a line filter) that leaves such lines out.
 
 ## Ruler alerts
 
@@ -88,7 +92,7 @@ answer that is not understood fails the whole source; wrong credentials are `aut
 | `tiles` | KPI blocks coloured by threshold. | `query`, `max` |
 | `kpi` | One value, large (the worst series). | `query` |
 | `lines` | The latest log lines, oldest at the top, newest at the bottom. | `tail`, `max` |
-| `alerts` | Ruler alerts, worst first. | `max` |
+| `alerts` | Ruler alerts, worst first (`CRIT`, `WARN`, `INFO` firing; `PEND` pending). | `max` |
 | `problems` | This source's problem list. | `max` |
 
 ## Request rate

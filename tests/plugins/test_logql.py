@@ -97,10 +97,23 @@ async def test_a_rejected_query_is_unknown_and_the_others_still_work(loki):
     assert k["q/total/total"].detail == "4.5 /s" and snap.facts["queries_failed"] == 1
 
 
+async def test_a_log_selector_under_queries_is_unknown_not_a_failed_source(loki):
+    snap = await poll(loki, queries=QUERIES + ['logs | | {namespace="prod"} |= "error"'], tails=[], alerts=False)
+    k = by_key(snap)
+    assert k["q/logs/error"].severity is Severity.UNKNOWN and k["q/logs/error"].detail == "not a metric query"
+    assert k["q/total/total"].detail == "4.5 /s" and snap.facts["queries_failed"] == 1
+
+
+def test_clean_drops_escape_sequences_and_cuts():
+    from ttywall.plugins.logql import clean
+    assert clean("a\x1b[1;31mred\x1b[0m b\x1b]0;title\x07c\x9b2Jd\tz") == "ared bcd z"
+    assert clean("x" * 5000) == "x" * 400
+
+
 async def test_tail_gives_the_newest_lines_oldest_first_and_cleans_text(loki):
     snap = await poll(loki, queries=[], alerts=False)
     lines = [(i.labels["tag"], i.detail) for i in snap.items if i.labels["kind"] == "log"]
-    assert lines == [("web", "GET /x 500 [31mboom [0m"), ("api", "upstream refused"), ("web", "timeout")]
+    assert lines == [("web", "GET /x 500 boom"), ("api", "upstream refused"), ("web", "timeout")]
     assert all("\x1b" not in d for _, d in lines) and snap.facts["log_app"] == 3
     assert "old line" not in json.dumps(lines)
     assert all(i.severity is Severity.OK for i in snap.items)  # a log line is never a problem by itself
@@ -174,8 +187,7 @@ async def test_unreachable_is_failed(loki):
 
 
 async def test_malformed_answer_raises_nothing_invented(loki):
-    for raw in ("<html>oops</html>", "[1, 2]", '{"status": "error"}', '{"status": "success"}',
-                '{"status": "success", "data": {"resultType": "streams", "result": []}}'):
+    for raw in ("<html>oops</html>", "[1, 2]", '{"status": "error"}', '{"status": "success"}'):
         loki.raw = raw
         with pytest.raises(ValueError):
             await poll(loki, tails=[], alerts=False)

@@ -43,6 +43,8 @@ class FakeLoki(FakeBase):
             return web.json_response({"status": "success", "data": {"alerts": self.alerts}})
         if q in self.rejected:
             return web.Response(status=400, text="parse error at line 1, col 1: syntax error")
+        if request.path == "/loki/api/v1/query" and q in self.streams:  # a log selector asked as an instant query
+            return web.json_response({"status": "success", "data": {"resultType": "streams", "result": []}})
         if request.path == "/loki/api/v1/query":
             res = self.results.get(q, [])
             if res and res[0][0] == "scalar":
