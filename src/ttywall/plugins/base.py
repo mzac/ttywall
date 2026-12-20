@@ -85,6 +85,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",
+    "snmp": "ttywall.plugins.snmp:SnmpPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
     "syncthing": "ttywall.plugins.syncthing:SyncthingPlugin",
