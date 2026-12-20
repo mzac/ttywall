@@ -412,11 +412,9 @@ async def test_silent_broker_goes_stale_unless_sys_refused(monkeypatch, deny):
 
 EMQX = {"$SYS/brokers/emqx@node1.example.net/version": b"5.8.0",
         "$SYS/brokers/emqx@node1.example.net/uptime": b"1 days, 2 hours, 3 minutes, 4 seconds",
-        "$SYS/brokers/emqx@node1.example.net/stats/connections.count": b"12",
-        "$SYS/brokers/emqx@node2.example.net/stats/connections.count": b"3",
-        "$SYS/brokers/emqx@node2.example.net/uptime": b"0 days, 0 hours, 5 minutes, 0 seconds"}
-NANOMQ = {"$SYS/brokers/version": b"0.23.0", "$SYS/brokers/uptime": b"4000",
-          "$SYS/brokers/connections/count": b"5"}
+        "$SYS/brokers/emqx@node1.example.net/stats/connections/count": b"12",
+        "$SYS/brokers/emqx@node2.example.net/stats/connections/count": b"3",
+        "$SYS/brokers/emqx@node2.example.net/uptime": b"300000"}       # EMQX 5: milliseconds
 
 
 def test_read_sys_emqx_cluster():
@@ -426,18 +424,20 @@ def test_read_sys_emqx_cluster():
     assert not S._complete({k: v for k, v in EMQX.items() if not k.endswith("/version")})
 
 
-def test_read_sys_nanomq_and_partial():
-    assert S.read_sys(NANOMQ) == {"clients": 5, "uptime": 4000.0, "version": "0.23.0"}
-    assert S._complete(NANOMQ)
+def test_read_sys_emqx_uptime_forms_and_partial():
     assert S.read_sys({"$SYS/brokers/x/uptime": b"1 days, 0 hours, 0 minutes, 1 seconds"}) == {"uptime": 86401.0}
+    assert S.read_sys({"$SYS/brokers/x/uptime": b"86401000"}) == {"uptime": 86401.0}
+    assert S.read_sys({"$SYS/broker/uptime": b"86401"}) == {"uptime": 86401.0}      # Mosquitto: seconds
+    # NanoMQ's client events are not read (not subscribed, and no layout maps them)
+    assert S.read_sys({"$SYS/brokers/connected": b'{"client_id": "x"}'}) == {}
 
 
 def test_counter_rates():
-    h = {"$SYS/brokers/n1/metrics/messages.received": [(0.0, 100.0), (10.0, 200.0)],
-         "$SYS/brokers/n1/metrics/messages.sent": [(0.0, 0.0), (2.0, 50.0)],      # too short a span
-         "$SYS/brokers/n1/metrics/messages.other": [(0.0, 1.0), (10.0, 99.0)]}
+    h = {"$SYS/brokers/n1/metrics/messages/received": [(0.0, 100.0), (10.0, 200.0)],
+         "$SYS/brokers/n1/metrics/messages/sent": [(0.0, 0.0), (2.0, 50.0)],      # too short a span
+         "$SYS/brokers/n1/metrics/messages/other": [(0.0, 1.0), (10.0, 99.0)]}
     r = S._counter_rates(h)
-    assert r == {"$SYS/brokers/n1/metrics/messages.received": 10.0, "$SYS/brokers/n1/metrics/messages.other": 9.8}
+    assert r == {"$SYS/brokers/n1/metrics/messages/received": 10.0, "$SYS/brokers/n1/metrics/messages/other": 9.8}
     assert S.read_sys(EMQX, r)["rate"] == 10.0                                     # only the known counters count
 
 
@@ -449,7 +449,7 @@ async def test_poll_emqx_layout_and_derived_rate():
     await b.start()
     S.set_provider(data)
     h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
-    topic = "$SYS/brokers/emqx@node1.example.net/metrics/messages.received"
+    topic = "$SYS/brokers/emqx@node1.example.net/metrics/messages/received"
     try:
         s = await h.plugin.poll(h.ctx)
         assert s.facts["broker"] == "up" and s.facts["broker_clients"] == 15 and s.facts["broker_version"] == "5.8.0"

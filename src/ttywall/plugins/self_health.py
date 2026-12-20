@@ -53,15 +53,15 @@ _STATE_WORD = {"fresh": "ok", "stale": "stale", "failed": "failed", "auth_failed
 
 
 # Where each broker publishes its state. Mosquitto: ``$SYS/broker/...``. EMQX: ``$SYS/brokers/<node>/...`` (``+`` matches the
-# node; a cluster has one set per node). NanoMQ: ``$SYS/brokers/...`` without a node. HiveMQ has no built-in $SYS tree.
-# Public documentation of each broker, not tested against a real one. The filters are a fixed list, never ``#``.
-SYS_VERSION = ("$SYS/broker/version", "$SYS/brokers/+/version", "$SYS/brokers/version")
-SYS_UPTIME = ("$SYS/broker/uptime", "$SYS/brokers/+/uptime", "$SYS/brokers/uptime")
-SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active", "$SYS/brokers/+/stats/connections.count",
-               "$SYS/brokers/connections/count")
+# node; a cluster has one set per node; stats and metrics names have their dots turned into ``/``, emqx_sys.erl). NanoMQ
+# and HiveMQ publish no periodic $SYS values (NanoMQ only client connect/disconnect events). The filters are a fixed
+# list, never ``#``.
+SYS_VERSION = ("$SYS/broker/version", "$SYS/brokers/+/version")
+SYS_UPTIME = ("$SYS/broker/uptime", "$SYS/brokers/+/uptime")
+SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active", "$SYS/brokers/+/stats/connections/count")
 SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")   # messages per minute
-SYS_COUNTERS = ("$SYS/brokers/+/metrics/messages.received", "$SYS/brokers/+/metrics/messages.sent",
-                "$SYS/brokers/messages/received", "$SYS/brokers/messages/sent")                    # totals: rate is derived
+SYS_COUNTERS = ("$SYS/brokers/+/metrics/messages/received", "$SYS/brokers/+/metrics/messages/sent")   # totals: rate is derived
+EMQX_UPTIME = "$SYS/brokers/+/uptime"     # EMQX 5: milliseconds as a bare number; EMQX 4: "1 days, 2 hours, ..."
 SYS_FILTERS = [*SYS_VERSION, *SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE, *SYS_COUNTERS]
 SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
 SYS_STALE = 90.0          # seconds without any $SYS message (the broker sends them every ``sys_interval``, 10 s by default)
@@ -75,19 +75,22 @@ def _num(payload: bytes) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def _uptime(payload: bytes) -> float | None:
-    """Seconds from "93784 seconds", "93784" or EMQX's "1 days, 2 hours, 3 minutes, 4 seconds"."""
+def _uptime(topic: str, payload: bytes) -> float | None:
+    """Seconds from Mosquitto's "93784 seconds", EMQX 5's milliseconds or EMQX 4's "1 days, 2 hours, 3 minutes, 4 seconds"."""
     text = payload[:120].decode("utf-8", "replace").lower()
     parts = re.findall(r"(\d+(?:\.\d+)?)\s*(day|hour|minute|second)", text)
     if len(parts) > 1:
         return sum(float(n) * {"day": 86400, "hour": 3600, "minute": 60, "second": 1}[u] for n, u in parts)
-    return _num(payload)
+    n = _num(payload)
+    if n is not None and topic_matches(EMQX_UPTIME, topic) and re.fullmatch(r"\s*\d+\s*", text):
+        return n / 1000
+    return n
 
 
-def _found(msgs: Mapping[str, bytes], patterns: tuple[str, ...]) -> list[bytes]:
-    """The payloads of the first pattern that has any (one per node for a ``+`` pattern)."""
+def _found(msgs: Mapping[str, bytes], patterns: tuple[str, ...]) -> list[tuple[str, bytes]]:
+    """``(topic, payload)`` of the first pattern that has any (one per node for a ``+`` pattern)."""
     for pat in patterns:
-        hit = [v for t, v in sorted(msgs.items()) if topic_matches(pat, t)]
+        hit = [(t, v) for t, v in sorted(msgs.items()) if topic_matches(pat, t)]
         if hit:
             return hit
     return []
@@ -96,12 +99,12 @@ def _found(msgs: Mapping[str, bytes], patterns: tuple[str, ...]) -> list[bytes]:
 def read_sys(msgs: Mapping[str, bytes], rates: Mapping[str, float] | None = None) -> dict[str, Any]:
     """``{clients, uptime, rate, version}`` (keys absent when the broker did not say) from the $SYS payloads.
 
-    ``rates`` holds messages per second derived from counter topics (EMQX, NanoMQ), by topic."""
+    ``rates`` holds messages per second derived from counter topics (EMQX), by topic."""
     out: dict[str, Any] = {}
-    clients = [n for v in _found(msgs, SYS_CLIENTS) if (n := _num(v)) is not None]
+    clients = [n for _, v in _found(msgs, SYS_CLIENTS) if (n := _num(v)) is not None]
     if clients:
         out["clients"] = int(sum(clients))
-    ups = [n for v in _found(msgs, SYS_UPTIME) if (n := _uptime(v)) is not None]
+    ups = [n for t, v in _found(msgs, SYS_UPTIME) if (n := _uptime(t, v)) is not None]
     if ups:
         out["uptime"] = min(ups)       # a cluster: the youngest node
     per_min = [n / 60 for t in SYS_RATE if t in msgs and (n := _num(msgs[t])) is not None]
@@ -110,7 +113,7 @@ def read_sys(msgs: Mapping[str, bytes], rates: Mapping[str, float] | None = None
         out["rate"] = round(sum(per_min) if per_min else sum(per_s), 2)
     ver = _found(msgs, SYS_VERSION)
     if ver:
-        v = " ".join(ver[0][:200].decode("utf-8", "replace").split())
+        v = " ".join(ver[0][1][:200].decode("utf-8", "replace").split())
         out["version"] = "".join(c for c in v if c.isprintable())[:60]
     return out
 
@@ -169,11 +172,12 @@ class SelfPlugin(Plugin):
             "sys_topics": {"type": "boolean", "default": False, "title": "Broker $SYS topics",
                            "description": "Read the MQTT broker's own state (clients, uptime, messages per second, "
                                           "version) from its $SYS topics; read-only. Off by default: the broker's access "
-                                          "rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning",
+                                          "rules must let this user read $SYS/broker/# (EMQX: $SYS/brokers/#). A broker that cannot be reached is a warning",
                            "x-ttywall": {"order": 10}},
             "sys_stale": {"type": "number", "minimum": 0, "default": 90, "title": "$SYS stale after",
                           "description": "Only with $SYS topics: warn when no $SYS message arrived for this many seconds "
-                                         "(0 = never). Raise it for a broker that sends them rarely",
+                                         "(0 = never: for a broker without periodic $SYS values, such as NanoMQ or HiveMQ). "
+                                         "Raise it for a broker that sends them rarely",
                           "x-ttywall": {"unit": "s", "advanced": True}},
             "host": {"type": "string", "maxLength": 253, "title": "Broker",
                      "description": "Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses "

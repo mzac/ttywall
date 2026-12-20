@@ -27,14 +27,15 @@ and when the connection is up but no `$SYS` message has arrived for `sys_stale` 
 the source or when its settings change.
 
 The topics read depend on the broker; whatever exists is mapped onto the same four values, and the item shows only what arrived.
-The topic names come from each broker's public documentation and are not yet checked against a running broker of each kind.
+The topic names are taken from each broker's documentation and source (EMQX: `emqx_sys.erl`); they are not yet checked
+against a running broker of each kind.
 
 | Broker | Topics | Notes |
 |---|---|---|
 | Mosquitto | `$SYS/broker/version`, `uptime`, `clients/connected` (or `clients/active`), `load/messages/received/1min`, `load/messages/sent/1min` | The rate is the two 1-minute loads divided by 60 |
-| EMQX | `$SYS/brokers/<node>/version`, `uptime`, `stats/connections.count`, `metrics/messages.received`, `metrics/messages.sent` | One set per node: clients are summed, the uptime is the youngest node's, the version the first node's. The uptime text ("1 days, 2 hours, 3 minutes, 4 seconds") is parsed. The message counts are totals, so messages per second is derived from the samples of the last minute and shows after the second one (at least 5 seconds later). EMQX must have its system topics enabled (default) |
-| NanoMQ | `$SYS/brokers/version`, `uptime`, `connections/count`, `messages/received`, `messages/sent` | No node in the topic; the rate is derived like EMQX's. Enable the broker's `sys_topic` publishing |
-| HiveMQ | none | HiveMQ publishes no `$SYS` tree of its own (state is in its Control Center and Prometheus metrics). An extension that publishes Mosquitto-style `$SYS/broker/...` topics is read like Mosquitto; without one the item says "reachable, no $SYS values" |
+| EMQX | `$SYS/brokers/<node>/version`, `uptime`, `stats/connections/count`, `metrics/messages/received`, `metrics/messages/sent` | One set per node: clients are summed, the uptime is the youngest node's, the version the first node's. The uptime is milliseconds (EMQX 5) or text such as "1 days, 2 hours, 3 minutes, 4 seconds" (EMQX 4). The message counts are totals, so messages per second is derived from the last minute or so of samples and shows after the second one (at least 5 seconds later; EMQX sends them every `sys_msg_interval`, 1 minute by default) |
+| NanoMQ | none | NanoMQ publishes only client connect/disconnect events under `$SYS/brokers/...`, no periodic values. The item shows "reachable, no $SYS values"; set `sys_stale` to 0, or it turns `warn` after that time |
+| HiveMQ | none | HiveMQ has no `$SYS` tree of its own (its state is in the Control Center and Prometheus metrics). An extension that publishes Mosquitto-style `$SYS/broker/...` topics is read like Mosquitto; without one, treat it like NanoMQ (`sys_stale: 0`) |
 
 The MQTT user needs read access to the `$SYS` topics (Mosquitto ACL `topic read $SYS/broker/#`, EMQX an ACL rule allowing subscribe on
 `$SYS/brokers/#`), which is why the option is off by default. A broker that accepts the login but refuses
@@ -51,12 +52,12 @@ item, not `auth_failed`: the rest of the source (collectors, viewers) keeps work
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `sys_topics` | boolean | `false` | **Broker $SYS topics.** Read the MQTT broker's own state (clients, uptime, messages per second, version) from its $SYS topics; read-only. Off by default: the broker's access rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning |
+| `sys_topics` | boolean | `false` | **Broker $SYS topics.** Read the MQTT broker's own state (clients, uptime, messages per second, version) from its $SYS topics; read-only. Off by default: the broker's access rules must let this user read $SYS/broker/# (EMQX: $SYS/brokers/#). A broker that cannot be reached is a warning |
 | `host` | string |  | **Broker.** Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses (Settings > MQTT), with its port, TLS and login *Advanced.* |
 | `mqtt_alert` | boolean | `true` | **MQTT warning.** Raise a warning while MQTT is configured but not connected (off: the item stays ok and shows the state; the built-in instance has it off) *Advanced.* |
 | `port` | integer |  | **Port.** Default 1883, or 8883 with TLS *Advanced.* |
 | `slow_after` | number | `0` | **Slow poll.** Warning on a source whose last poll took longer than this many seconds (0 = off) (s) *Advanced.* |
-| `sys_stale` | number | `90` | **$SYS stale after.** Only with $SYS topics: warn when no $SYS message arrived for this many seconds (0 = never). Raise it for a broker that sends them rarely (s) *Advanced.* |
+| `sys_stale` | number | `90` | **$SYS stale after.** Only with $SYS topics: warn when no $SYS message arrived for this many seconds (0 = never: for a broker without periodic $SYS values, such as NanoMQ or HiveMQ). Raise it for a broker that sends them rarely (s) *Advanced.* |
 | `tls` | boolean |  | **TLS.** Connect with TLS (ca_file and verify apply) *Advanced.* |
 | `username` | string |  | **User name.** Only when the broker needs a login to read $SYS *Advanced.* |
 
