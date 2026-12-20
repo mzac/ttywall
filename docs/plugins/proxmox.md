@@ -53,7 +53,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | VM/CT stopped that matches `expected_running` | crit |
 | VM/CT stopped that HA wants started (request state `started`) | warn |
 | Storage at or above `storage_warn` / `storage_crit` | warn / crit |
-| Storage not `available` | crit |
+| Storage not `available` (shared storage: on any online node; an offline node's storage counts as the node's problem only) | crit |
 | HA service in state `error` or `fence` | crit |
 | HA service in state `recovery`, or an HA agent (LRM) not answering | warn |
 | Replication job with failures (`fail_count` above 0 or an error) | warn |
@@ -75,7 +75,7 @@ out shows no item. Switch off with `backups: false`.
 ## Widgets
 
 `proxmox.summary` (quorum, nodes, guests, fullest storage), `proxmox.nodes`, `proxmox.guests` (not running first;
-options `max`, `all` to list running guests too), `proxmox.storage` (options `max`), `proxmox.problems`.
+options `max`, `all` to list running guests too), `proxmox.storage` (options `max`; colours follow `storage_warn`/`storage_crit`), `proxmox.problems`.
 
 ## Request rate
 

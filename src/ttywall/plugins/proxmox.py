@@ -15,9 +15,9 @@ from ttywall.plugin_api import Column, SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, meter_row, notice, threshold_severity)
 
-# the only paths this plugin ever asks for (a node name is matched by [A-Za-z0-9._-]+)
+# the only paths this plugin ever asks for (a node name is a host name: no "/", never starting with ".")
 _ALLOWED = (re.compile(r"^/(cluster/status|cluster/resources|cluster/ha/status/current|cluster/tasks)$"),
-            re.compile(r"^/nodes/[A-Za-z0-9._-]+/(replication|version)$"),
+            re.compile(r"^/nodes/[A-Za-z0-9][A-Za-z0-9._-]*/(replication|version)$"),
             re.compile(r"^/version$"))
 _HA_BAD = {"error": Severity.CRIT, "fence": Severity.CRIT, "recovery": Severity.WARN}
 _FG = {Severity.OK: C_GREEN, Severity.WARN: C_YELLOW, Severity.CRIT: C_RED, Severity.INFO: C_DIM}
@@ -120,7 +120,7 @@ class ProxmoxPlugin(Plugin):
         repl: dict[str, Any] = {}
         if ctx.config.get("replication", True):
             for r in res_rows:
-                if r.get("type") == "node" and r.get("status") == "online" and re.fullmatch(r"[A-Za-z0-9._-]+", str(r.get("node", ""))):
+                if r.get("type") == "node" and r.get("status") == "online" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(r.get("node", ""))):
                     repl[str(r["node"])] = await self._get(ctx, f"/nodes/{r['node']}/replication")
         try:
             return self._build(ctx.config, _rows(status), res_rows, None if ha is None else _rows(ha), _rows(tasks), repl)
@@ -197,9 +197,14 @@ class ProxmoxPlugin(Plugin):
                                   labels={"kind": "guest", "vmid": vmid, "node": str(r.get("node") or "")}))
 
         # storage: shared storage is listed once per node by the API; count it once
+        # an offline node reports its storage as "unknown": the node is the problem, not each of its storages
+        offline = {n["node"] for n in nodes if not n["online"]}
+        st_rows = [x for x in resources if x.get("type") == "storage"]
+        # shared storage is listed once per node: take an online node's entry, a not-available one first (stable sort)
+        st_rows.sort(key=lambda x: (str(x.get("node")) in offline, x.get("status") in (None, "available")))
         stores: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for r in (x for x in resources if x.get("type") == "storage"):
+        for r in st_rows:
             sid = str(r.get("storage") or "?")
             if r.get("shared") and sid in seen:
                 continue
@@ -208,12 +213,15 @@ class ProxmoxPlugin(Plugin):
             pct = 100.0 * disk / maxdisk if disk is not None and maxdisk else None
             where = "" if r.get("shared") else f"{r.get('node')}/"
             avail = r.get("status") in (None, "available")
-            stores.append({"name": f"{where}{sid}", "pct": pct, "used": disk, "size": maxdisk, "available": avail})
+            stores.append({"name": f"{where}{sid}", "pct": pct, "used": disk, "size": maxdisk, "available": avail,
+                           "sev": None if pct is None else threshold_severity(pct, st_warn, st_crit).value})
             if _match(ignore, sid):
                 continue
             key = f"storage/{where}{sid}"
+            if not avail and str(r.get("node")) in offline:
+                continue  # the node's own item is crit already
             if not avail:
-                items.append(Item(key, f"{where}{sid}", Severity.CRIT, f"storage {r.get('status')}", labels={"kind": "storage", "storage": sid}))
+                items.append(Item(key, f"{where}{sid}", Severity.CRIT, f"storage {r.get('status')}" + (f" on {r.get('node')}" if r.get("shared") else ""), labels={"kind": "storage", "storage": sid}))
             elif pct is not None:
                 sev = threshold_severity(pct, st_warn, st_crit)
                 items.append(Item(key, f"{where}{sid}", sev, f"{pct:.0f}% used", labels={"kind": "storage", "storage": sid}))
@@ -265,6 +273,17 @@ class ProxmoxPlugin(Plugin):
 # ---- widgets ---------------------------------------------------------------------------------------------------
 
 
+def _store_fg(s: Mapping[str, Any]) -> int:
+    """Colour of a storage's percentage: the source's own thresholds (fact ``sev``), else 85/95."""
+    sev = s.get("sev")
+    if isinstance(sev, int) and not isinstance(sev, bool):
+        try:
+            return _FG.get(Severity(sev), C_WHITE)
+        except ValueError:
+            pass
+    return _FG[threshold_severity(s["pct"], 85, 95)]
+
+
 def _list(view: SourceView, key: str) -> list[dict[str, Any]] | None:
     v = view.facts.get(key)
     return v if isinstance(v, list) else None
@@ -291,7 +310,7 @@ class SummaryWidget:
         st = [s for s in _list(view, "storage") or [] if s.get("pct") is not None]
         if st:
             top = max(st, key=lambda s: s["pct"])
-            lines.append((f"storage {top['name']} {top['pct']:.0f}%", _FG[threshold_severity(top["pct"], 85, 95)], False))
+            lines.append((f"storage {top['name']} {top['pct']:.0f}%", _store_fg(top), False))
         for y, (t, fg, b) in enumerate(lines[: canvas.h]):
             canvas.text_ellipsis(0, y, t, canvas.w, fg, bold=b)
 
@@ -372,7 +391,7 @@ class StorageWidget:
             elif s.get("pct") is None:
                 meter_row(canvas, y, s["name"], 0.0, "-", C_GREY, nw, 4)
             else:
-                meter_row(canvas, y, s["name"], s["pct"] / 100.0, f"{s['pct']:.0f}%", _FG[threshold_severity(s["pct"], 85, 95)], nw, 4)
+                meter_row(canvas, y, s["name"], s["pct"] / 100.0, f"{s['pct']:.0f}%", _store_fg(s), nw, 4)
 
 
 ProxmoxPlugin.widgets = {"summary": SummaryWidget, "nodes": NodesWidget, "guests": GuestsWidget,

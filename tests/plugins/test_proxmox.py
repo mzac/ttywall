@@ -106,6 +106,26 @@ async def test_storage_thresholds_and_unavailable(pve):
     assert k["storage/node1/local"].severity is Severity.OK and "storage/san" not in k
 
 
+async def test_offline_node_storage_is_not_a_second_problem(pve):
+    # an offline node reports its storages "unknown"; the node is the problem, and shared storage is read from another node
+    pve.resources[1].update(status="offline", cpu=None, mem=None, uptime=0)
+    pve.resources[7] = storage("local", "node2", 0, status="unknown")
+    pve.resources[8] = storage("san", "node2", 0, shared=1, status="unknown")  # listed first, from the offline node
+    pve.resources[9] = storage("san", "node1", 50 << 30, shared=1)
+    k = by_key(await poll(pve))
+    assert k["node/node2"].severity is Severity.CRIT
+    assert "storage/node2/local" not in k and k["storage/san"].severity is Severity.OK
+
+
+async def test_storage_widget_uses_the_source_thresholds(pve):
+    from ttywall.plugins._common import C_YELLOW
+    from ttywall.plugins.proxmox import _store_fg
+    snap = await poll(pve, storage_warn=40, storage_crit=99)
+    san = next(s for s in snap.facts["storage"] if s["name"] == "san")
+    assert san["sev"] == Severity.WARN.value
+    assert _store_fg(san) == C_YELLOW
+
+
 async def test_ha_problems(pve):
     pve.ha.append({"id": "service:ct:200", "type": "service", "sid": "ct:200", "state": "error", "request_state": "started", "node": "node1"})
     pve.ha.append({"id": "lrm:node2", "type": "lrm", "node": "node2", "status": "node2 (old timestamp - dead?)"})
