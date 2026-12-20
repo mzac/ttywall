@@ -14,7 +14,7 @@ def _state() -> CameraState:
 
 
 def test_stale_tile_reuses_the_resized_picture(monkeypatch) -> None:
-    camview._STALE_BASE.clear()
+    camview._BASE.clear()
     st = _state()
     calls = []
     real = camview.fit_image
@@ -28,14 +28,42 @@ def test_stale_tile_reuses_the_resized_picture(monkeypatch) -> None:
     # the area above the caption strip is identical, and a cache miss gives the same bytes
     top = (0, 0, 200, 120 - camview.CAPTION_H)
     assert ImageChops.difference(a.crop(top), b.crop(top)).getbbox() is None
-    camview._STALE_BASE.clear()
+    camview._BASE.clear()
     assert camview.tile(st, "cam", 200, 120, now=t0 + 3).tobytes() == b.tobytes()
 
 
 def test_stale_cache_is_bounded() -> None:
-    camview._STALE_BASE.clear()
+    camview._BASE.clear()
     st = _state()
     t0 = 1000.0 + camview.stale_after(5.0) + 10
-    for w in range(100, 100 + camview._STALE_BASE_MAX + 5):
+    for w in range(100, 100 + camview._BASE_MAX + 5):
         camview.tile(st, "cam", w, 90, now=t0)
-    assert len(camview._STALE_BASE) == camview._STALE_BASE_MAX
+    assert len(camview._BASE) == camview._BASE_MAX
+
+
+def test_two_scenes_same_camera_and_size_scale_once(monkeypatch) -> None:
+    """#447: displays showing the same frame at the same tile size share one scaled picture; another size scales again."""
+    camview._BASE.clear()
+    st = _state()
+    calls = []
+    real = camview.fit_image
+    monkeypatch.setattr(camview, "fit_image", lambda *a, **k: calls.append(a[1:3]) or real(*a, **k))
+    a = camview.tile(st, "cam", 200, 120, now=1001.0)
+    b = camview.tile(st, "cam2", 200, 120, now=1001.0)
+    assert len(calls) == 1
+    assert a is not b and a.size == b.size == (200, 120)          # each caller draws on its own copy
+    camview.tile(st, "cam", 160, 90, now=1001.0)
+    assert len(calls) == 2
+
+
+def test_shared_scale_threads(monkeypatch) -> None:
+    import threading
+    camview._BASE.clear()
+    st = _state()
+    calls = []
+    real = camview.fit_image
+    monkeypatch.setattr(camview, "fit_image", lambda *a, **k: calls.append(1) or real(*a, **k))
+    ts = [threading.Thread(target=camview.tile, args=(st, "c", 200, 120), kwargs={"now": 1001.0}) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(calls) == 1

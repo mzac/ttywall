@@ -4,6 +4,7 @@ is none. Pillow only; runs in the gfx worker thread. Frames are read, never modi
 from __future__ import annotations
 
 import time as _time
+import threading
 import weakref
 from datetime import datetime
 from typing import Any
@@ -89,15 +90,45 @@ def _text(d: ImageDraw.ImageDraw, xy: tuple[int, int], s: str, fill: tuple, size
     d.text(xy, s, font=font(size, bold), fill=fill, anchor=anchor)
 
 
-# (weak reference to the source picture, the tile under its texts): a weak reference so the cache never keeps old
-# full-size frames alive (the key holds id() of the picture, which can be reused once it is gone)
-_STALE_BASE: dict[tuple, tuple[Any, Image.Image]] = {}
-_STALE_BASE_MAX = 16
+# The scaled tile under its texts, shared by every display showing the same camera frame at the same size (#447):
+# key = (id of the source picture, tile size, fit, sharpen, caption, rotate, crop, stale). Each entry holds a weak
+# reference to the source picture (so the cache never keeps old full-size frames alive and a reused id() is
+# detected). Entries of frames that are gone are dropped on every insert; the cap bounds the rest. Memory only.
+# Thread-safe: one lock per entry, so two threads asking for the same tile scale once.
+_BASE: dict[tuple, "_Entry"] = {}
+_BASE_MAX = 32
+_BASE_LOCK = threading.Lock()
+
+
+class _Entry:
+    __slots__ = ("ref", "img", "lock")
+
+    def __init__(self, image: Image.Image) -> None:
+        self.ref = weakref.ref(image)
+        self.img: Image.Image | None = None
+        self.lock = threading.Lock()
 
 
 def _base(image: Image.Image, w: int, h: int, fit: str, sharpen: bool, caption: bool, rotate: int, crop: Any,
           stale: bool) -> Image.Image:
-    """A tile without its texts: fitted, dimmed when stale, caption strip darkened."""
+    """A tile without its texts: fitted, dimmed when stale, caption strip darkened. Shared: callers copy before drawing."""
+    ck = (id(image), w, h, fit, sharpen, caption, rotate, crop, stale)
+    with _BASE_LOCK:
+        ent = _BASE.get(ck)
+        if ent is None or ent.ref() is not image:
+            for k in [k for k, e in _BASE.items() if e.ref() is None]:
+                del _BASE[k]
+            ent = _BASE[ck] = _Entry(image)
+            while len(_BASE) > _BASE_MAX:
+                del _BASE[next(iter(_BASE))]
+    with ent.lock:
+        if ent.img is None:
+            ent.img = _make_base(image, w, h, fit, sharpen, caption, rotate, crop, stale)
+        return ent.img
+
+
+def _make_base(image: Image.Image, w: int, h: int, fit: str, sharpen: bool, caption: bool, rotate: int, crop: Any,
+               stale: bool) -> Image.Image:
     img = fit_image(prepare(image, rotate, crop), w, h, fit, sharpen)
     if img is image:
         img = img.copy()
@@ -127,19 +158,7 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
         d.rectangle([0, 0, w - 1, h - 1], outline=(40, 52, 40))
         return img
     stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
-    if stale:
-        # an offline camera stays stale for good and only the "STALE m:ss" text changes each second: keep the
-        # picture under it (resized, dimmed, caption strip darkened) and draw the texts on a copy
-        ck = (id(f.image), w, h, fit, sharpen, caption, rotate, crop)
-        hit = _STALE_BASE.get(ck)
-        if hit is None or hit[0]() is not f.image:
-            hit = (weakref.ref(f.image), _base(f.image, w, h, fit, sharpen, caption, rotate, crop, True))
-            _STALE_BASE[ck] = hit
-            while len(_STALE_BASE) > _STALE_BASE_MAX:
-                del _STALE_BASE[next(iter(_STALE_BASE))]
-        img = hit[1].copy()
-    else:
-        img = _base(f.image, w, h, fit, sharpen, caption, rotate, crop, False)
+    img = _base(f.image, w, h, fit, sharpen, caption, rotate, crop, stale).copy()   # shared: draw on a copy
     if caption and h >= CAPTION_H * 3:
         d = ImageDraw.Draw(img)
         clock = w >= 150                     # a narrow tile (layout custom) keeps the name and drops the time
