@@ -71,6 +71,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "mikrotik": "ttywall.plugins.mikrotik:MikrotikPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
+    "opnsense": "ttywall.plugins.opnsense:OpnsensePlugin",
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "nut": "ttywall.plugins.nut:NutPlugin",
     "pagerduty": "ttywall.plugins.pagerduty:PagerDutyPlugin",

@@ -50,6 +50,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
 | `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
+| `opnsense` | [OPNsense](plugins/opnsense.md) | OPNsense gateways (status, latency, loss), firmware updates, optionally interfaces and services. |
 | `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
 | `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
 | `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
