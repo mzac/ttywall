@@ -795,3 +795,12 @@ Things a plugin author will notice; they are tracked, not hidden.
 7. Registered as a built-in or as an entry point (automated). In this repository do **both** (the `BUILTIN_PLUGINS`
    table in `plugins/base.py` and a line in `[project.entry-points."ttywall.plugins"]`): the check reports PASS when only
    the table entry exists.
+
+Lists that every plugin touches are kept so that two plugin pull requests do not edit the same line:
+
+- Do not list the plugin in `README.md`, `AGENTS.md` or `CLAUDE.md`. The index above is generated from the registry
+  (`scripts/plugin-check --write-docs`); those files link to it.
+- `tests/plugins/test_docs_and_check.py` runs the checklist on every built-in plugin taken from the registry: no edit
+  there (only a plugin that cannot follow the checklist is added to `NOT_CHECKLIST_PLUGINS`).
+- The `BUILTIN_PLUGINS` table, the entry points in `pyproject.toml` and the import allow-list in `scripts/plugin-check`
+  are one entry per line and sorted: insert yours in its alphabetical place, not at the end.
