@@ -113,6 +113,12 @@ with `ttywall tokens revoke backup-job`.
 - Probes: `/livez` (event loop and render loop), `/readyz`.
 - The first administrator exists only while the database has no user; changing the Secret later does not change the password.
 - Update: a new image tag; the database migrates at start. Back up the PVC (volume snapshot) with the Secret's key.
+- Sources that listen for LAN broadcasts (`weatherflow`, UDP 50222) do not receive anything in the pod network. Set
+  `hostNetwork: true` (chart value, off by default; it also sets `dnsPolicy: ClusterFirstWithHostNet`). Pod Security
+  `restricted` and `baseline` forbid host networking, so the namespace must be labelled `privileged`, and ports 8080
+  and 8443 are then taken on the node (pin the pod to the node that is on the weather station's network with
+  `nodeSelector`). The alternative that needs no host network: a UDP relay on a LAN host that forwards the broadcasts
+  to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port.
 - Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`.
 
 ## Metrics

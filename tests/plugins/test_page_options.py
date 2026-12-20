@@ -70,3 +70,13 @@ def test_build_config_loads_a_file_with_a_wrong_option(caplog):
     assert "labels" not in cfg.pages["p1"]["boxes"][0]["options"]  # other wrong values: the default
 
 
+
+
+def test_core_problems_and_messages_boxes_check_their_options():  # #72
+    assert check_pages(page("problems", group="off", columns=2, collapse="auto"), {}) == []
+    assert "allowed: 1, 2" in check_pages(page("problems", columns=3), {})[0]
+    assert "unknown option" in check_pages(page("problems", colour="red"), {})[0]
+    assert check_pages(page("messages", limit=5), {}) == []
+    assert "from 1 to 50" in check_pages(page("messages", limit=99), {})[0]
+    # loading: an unquoted YAML off becomes the word, a wrong one is dropped
+    assert clean_pages(page("problems", group=False, columns=3), {})["p1"]["boxes"][0]["options"] == {"group": "off"}
