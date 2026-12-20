@@ -351,18 +351,25 @@ def parse_expression(src: str) -> Any:
 
 # ---- the template text -----------------------------------------------------------------------------------------
 
-_PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.S)
-
-
 def split_template(text: str) -> list[tuple[bool, str]]:
-    """``[(is_expression, text)]``: literal text and the source of each ``{{ ... }}``."""
+    """``[(is_expression, text)]``: literal text and the source of each ``{{ ... }}``.
+
+    A linear scan with ``str.find`` (a lazy ``\\{\\{(.*?)\\}\\}`` regex is quadratic on text with many
+    ``{{`` and no ``}}``, and template text comes from users). Same result as that regex: each ``{{``
+    pairs with the nearest ``}}`` after it; with no ``}}`` left, the rest is literal text."""
     out: list[tuple[bool, str]] = []
     pos = 0
-    for m in _PLACEHOLDER.finditer(text):
-        if m.start() > pos:
-            out.append((False, text[pos:m.start()]))
-        out.append((True, m.group(1).strip()))
-        pos = m.end()
+    while True:
+        start = text.find("{{", pos)
+        if start < 0:
+            break
+        end = text.find("}}", start + 2)
+        if end < 0:
+            break
+        if start > pos:
+            out.append((False, text[pos:start]))
+        out.append((True, text[start + 2:end].strip()))
+        pos = end + 2
     if pos < len(text):
         out.append((False, text[pos:]))
     return out
