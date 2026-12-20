@@ -134,6 +134,8 @@ numbers; serial numbers are limited to printable text.
   change over the last hour and over 24 hours.
 - **Sun** with `latitude` and `longitude` (NOAA solar equations, computed here, the position is never put in a fact or
   sent anywhere): sunrise, sunset, day length and its change from yesterday, daylight left and the sun's height.
+  In `api` and `both` mode, with `latitude` and `longitude` empty, the position of the cloud station (from the station
+  list) is used the same way: kept in memory only, never shown, logged, saved or exported; the options win when set.
   **Peak sun hours** (`sun_hours`) integrate the solar radiation since midnight and need no position.
 - **Kept across restarts**: the daily, monthly and yearly totals, the highs and lows, the hourly observation table
   (48 hours) and one temperature and pressure point every 10 minutes (26 hours) are saved in the plugin state, size
@@ -217,7 +219,10 @@ source can also use WeatherFlow's cloud API (issue #608):
 | `both` | the hub's broadcasts | history after a start or a gap, the station's forecast |
 | `api` | the cloud's WebSocket (no UDP socket is opened) | the same: for Kubernetes, another subnet or a remote site where broadcasts cannot reach the server |
 
-- **History backfill.** At the start (from the last observation saved in the runtime state, at most 24 hours back) and
+- **History backfill.** At the start (from the last observation saved in the runtime state, at most 24 hours back; the
+  whole 24 hours while hour rows are missing in that window, e.g. a state saved before the hourly table existed: rows the
+  saved state already counted then only fill the missing hour rows and the series, never the totals or the high and low
+  again, and hours that have a row stay as they are) and
   after a gap of more than 10 minutes between observations, one request fetches the missing 1-minute observations and
   feeds them through the normal path as *historic* rows: the history graphs, the meteogram, today's high and low, hour
   rows, the 3-hour pressure trend and today's rain and lightning count are complete after a restart. Historic rows
