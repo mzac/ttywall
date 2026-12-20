@@ -133,7 +133,7 @@
       placeAt(ph, plan ? plan.at : [x, y, 1, 1]);   // no room: the red outline marks the cell itself
     }
     // while a camera is dragged in from the list the preview's tiles are dimmed (as during a box drag): they only catch up after the drop
-    function dimTiles(on) { if (dom.stage) dom.stage.classList.toggle('dragging', on || !!cdrag); }
+    function dimTiles(on) { if (dom.stage) dom.stage.classList.toggle('dragging', on || !!cdrag || !!placing); }
     function hidePh() { var ph = dom.stage.querySelector('.pe-ph'); if (ph && !cdrag) ph.hidden = true; }
     function dropCamera(c, x, y) {
       if (locked || !isCustom() || sel.length >= MAX || sel.some(function (s) { return key(s) === key(c); })) return false;
@@ -146,18 +146,20 @@
       o.say(c.label + ' placed: ' + atText(plan.at));
       return true;
     }
-    function stopPlacing() { placing = null; hidePh(); }
+    // kept = the camera is about to be dropped: the boxes stay where the plan put them (the drop redraws them)
+    function stopPlacing(kept) { placing = null; hidePh(); dimTiles(false); if (!kept) drawCanvas(); }
     // keyboard (and touch) alternative: "Place" starts a ghost box on the grid, arrow keys move it, Enter drops it
     function placeButton(c) {
       var b = el('button', { type: 'button', 'class': 'cam-place', 'aria-label': 'place ' + c.label + ' on the grid', title: 'Place on the grid: arrow keys choose the cell, Enter drops it, Escape cancels', text: 'Place' });
       function look() {
         var plan = dropPlan(placing.x, placing.y); showPh(plan, placing.x, placing.y);
+        followPlan(plan); dimTiles(true);        // the boxes make room live, as during a drag (#448)
         o.say('place ' + c.label + ' at column ' + (placing.x + 1) + ', row ' + (placing.y + 1) + (plan ? '' : ': no room'));
       }
       b.addEventListener('click', function (ev) {
         ev.preventDefault();
         if (placing && placing.c === c) {
-          var p = placing; stopPlacing(); dropCamera(c, p.x, p.y);
+          var p = placing; stopPlacing(true); dropCamera(c, p.x, p.y);
         } else { placing = { c: c, x: 0, y: 0 }; look(); o.say('arrow keys choose the cell and Enter drops ' + c.label + ', or click or tap a cell of the grid'); }
       });
       b.addEventListener('keydown', function (ev) {
@@ -626,7 +628,7 @@
     dom.ov.addEventListener('pointerdown', function (ev) {
       if (!placing || ev.button > 0) return;
       ev.preventDefault(); ev.stopPropagation();
-      var c = placing.c, cl = cellAt(ev); stopPlacing(); dropCamera(c, cl[0], cl[1]);
+      var c = placing.c, cl = cellAt(ev); stopPlacing(true); dropCamera(c, cl[0], cl[1]);
     }, true);
     dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) { hidePh(); drawCanvas(); } });
     dom.ov.addEventListener('drop', function (ev) {

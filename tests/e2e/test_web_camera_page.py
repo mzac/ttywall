@@ -567,3 +567,58 @@ def test_custom_layout_tiles_follow_drag_in(base):
                 assert errors == [], errors
         finally:
             br.close()
+
+
+def test_custom_layout_place_button_boxes_make_room_live(base):
+    """#448: while a camera is placed with the Place button the boxes already there make room live; leaving the button puts them back."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", "placelive")
+                pg.check("[aria-label='use camera Porch']")
+                pg.select_option("[aria-label='camera page layout']", "custom")
+                pg.wait_for_selector("#pe-stage .cam-ov .pe-b")
+                pg.wait_for_function("() => document.querySelector('#pe-stage .cam-ov').getBoundingClientRect().width > 50")
+                geom = lambda: pg.evaluate("() => { const s = document.querySelector('#pe-stage .cam-ov .pe-b').style; return [s.left, s.top, s.width, s.height].join(' '); }")
+                dragging = lambda: pg.evaluate("document.querySelector('#pe-stage').classList.contains('dragging')")
+                before = geom()
+                pg.focus("[aria-label='place Driveway on the grid']")
+                pg.keyboard.press("Enter")
+                for _ in range(11):
+                    pg.keyboard.press("ArrowRight")
+                for _ in range(7):
+                    pg.keyboard.press("ArrowDown")
+                pg.wait_for_timeout(400)           # the boxes slide for 150 ms
+                assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 1
+                assert dragging() is True
+                during = geom()
+                assert during != before, (before, during)
+                shot(pg, f"camera-place-live-{size['width']}")
+                pg.keyboard.press("Tab")           # leaving the Place button cancels (Escape would ask to close the editor)
+                pg.wait_for_timeout(400)
+                assert geom() == before and dragging() is False
+                # placing again and dropping gives the same places
+                pg.focus("[aria-label='place Driveway on the grid']")
+                pg.keyboard.press("Enter")
+                for _ in range(11):
+                    pg.keyboard.press("ArrowRight")
+                for _ in range(7):
+                    pg.keyboard.press("ArrowDown")
+                pg.keyboard.press("Enter")
+                pg.wait_for_function("() => document.querySelectorAll('#pe-stage .cam-ov .pe-b').length == 2")
+                pg.wait_for_timeout(400)
+                assert geom() == during and dragging() is False
+                assert errors == [], errors
+        finally:
+            br.close()
