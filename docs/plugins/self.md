@@ -5,7 +5,12 @@ success, how long the last poll took, its interval and its last error), the numb
 MQTT connection. Nothing is fetched and nothing is written: it reads what the server already holds. There is no
 account to create and nothing to reach.
 
-Add one instance (type `self`) and put its widgets on a detail page (or any page). The footer's "sources N/M fresh"
+One instance with the id `self` exists on every installation without a step (nothing is stored for it: it is not in
+exports, backups or the sources list). Put its widgets on a detail page (or any page). The built-in instance raises no
+problems: its MQTT item stays `ok` and only shows "not connected". To get the MQTT warning, or `slow_after`, add your own
+instance (type `self`); the built-in one then steps aside, as it does when a source with the id `self` already exists.
+To remove it, turn off "built-in self source" under Settings > General (`general.self_source: false`, kept with the
+other general settings). Widgets that name the source `self` then show no data. The footer's "sources N/M fresh"
 counts the same states.
 
 ## Options
@@ -13,6 +18,7 @@ counts the same states.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `mqtt_alert` | boolean | `true` | **MQTT warning.** Raise a warning while MQTT is configured but not connected (off: the item stays ok and shows the state; the built-in instance has it off) *Advanced.* |
 | `slow_after` | number | `0` | **Slow poll.** Warning on a source whose last poll took longer than this many seconds (0 = off) (s) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
@@ -24,7 +30,7 @@ counts the same states.
 |---|---|
 | One per other source (the instance itself is left out), named like the source | `ok`, with the state and the last error as detail. A stale or failed source already raises its own `unknown` problem, so it is not announced twice. With `slow_after` set, `warn` when the last poll took longer |
 | `Viewers` | `ok`, "N attached" |
-| `MQTT` (only when MQTT is configured) | `ok` when connected, `warn` when not (with the last connection error) |
+| `MQTT` (only when MQTT is configured) | `ok` when connected, `warn` when not (with the last connection error); always `ok` with `mqtt_alert: false` (the built-in instance) |
 
 Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `off`), `uptime` (seconds), `version`.
 

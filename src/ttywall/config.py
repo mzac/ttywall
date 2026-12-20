@@ -184,6 +184,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "instance": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$"},
                 # displays may use plain http/ws (off by default: the API key would travel in clear)
                 "allow_plaintext_displays": {"type": "boolean"},
+                # #445: the built-in `self` source (id `self`) exists on every installation; false removes it
+                "self_source": {"type": "boolean"},
                 # web sign-in sessions (14.2): end after this many days without use / after this many days at most
                 "session_idle_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365},
                 "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
@@ -737,6 +739,26 @@ def _scrub(msg: str) -> str:
     return msg if len(msg) <= 160 else msg[:157] + "..."
 
 
+BUILTIN_SELF = {"id": "self", "type": "self", "mqtt_alert": False}
+
+
+def builtin_self_wanted(general: Mapping[str, Any] | None, plugins: Any) -> bool:
+    """#445: one implicit ``self`` source (ttywall's own health) so the collector table exists everywhere. Not left out
+    only when the user has a ``self`` instance, owns the id ``self``, or turned it off (``general.self_source: false``)."""
+    if (general or {}).get("self_source", True) is False:
+        return False
+    return not any(p.type == "self" or p.id == "self" for p in plugins)
+
+
+def plugins_with_builtin(config: "Config") -> list[PluginConfig]:
+    """What the scheduler runs: the configured sources plus the built-in ``self`` one. The built-in instance is not in
+    ``Config.plugins``, ``Config.raw``, exports or backups, and raises no problems (``mqtt_alert`` off)."""
+    out = list(config.plugins)
+    if builtin_self_wanted(config.raw.get("general") if isinstance(config.raw, Mapping) else None, out):
+        out.append(PluginConfig(id="self", type="self", raw=dict(BUILTIN_SELF)))
+    return out
+
+
 def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir: str | None = None) -> Config:
     """Validate ``data`` and build a typed Config."""
     if data is None:
@@ -783,6 +805,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             raise ConfigError(f"plugins: duplicate id {p['id']!r}")
         seen.add(p["id"])
         plugins.append(PluginConfig(id=p["id"], type=p["type"], raw=p))
+    with_self = {**data, "plugins": [*data.get("plugins", []), BUILTIN_SELF] if builtin_self_wanted(data.get("general"), plugins) else data.get("plugins", [])}
 
     for name, page in pages.items():
         grid = page.get("grid", {})
@@ -815,7 +838,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
     from ttywall.core.pageoptions import clean_pages, plugin_types_of
 
-    pages = clean_pages(pages, plugin_types_of(data.get("plugins", [])), data.get("plugin_dirs", ()))
+    pages = clean_pages(pages, plugin_types_of(with_self.get("plugins", [])), data.get("plugin_dirs", ()))
     dashboards, themes, schedules = _layout_objects(data, pages, displays)
 
     return Config(

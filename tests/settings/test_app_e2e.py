@@ -245,7 +245,7 @@ async def test_sighup_reimports_file_and_removal_removes(tmp_path):
         async with await signed_in(base) as http:
             async with http.get(base + "/api/v1/state") as r:
                 s = (await r.json())["sources"]
-                return set(x["id"] for x in s) if isinstance(s, list) else set(s)
+                return (set(x["id"] for x in s) if isinstance(s, list) else set(s)) - {"self"}  # #445: built-in source
 
     try:
         assert await ids() == {"a", "b"}

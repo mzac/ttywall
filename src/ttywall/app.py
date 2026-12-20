@@ -16,7 +16,7 @@ import time
 from typing import Any, Sequence
 
 from ttywall import __version__
-from ttywall.config import Config, ConfigError, load_config_or_exit
+from ttywall.config import Config, ConfigError, load_config_or_exit, plugins_with_builtin
 from ttywall.control.controller import StoreController
 from ttywall.control.metrics import Metrics
 from ttywall.core.state import Store
@@ -143,7 +143,7 @@ async def apply_config(new: Config, old: Config, *, store: Store, registry: Any,
     if ssh_ctx is not None:
         ssh_ctx.reconfigure(new)
     scheduler.server_mqtt = lambda: (new.mqtt, new.secret_lookup("settings", "mqtt"))
-    changes = await scheduler.reconfigure(new.plugins)
+    changes = await scheduler.reconfigure(plugins_with_builtin(new))
     from ttywall.control.mqtt import MqttBridge as _Bridge
 
     if _Bridge.connection_signature(new) != _Bridge.connection_signature(old):
@@ -501,7 +501,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         "version": __version__,
         "mqtt": {"configured": current["config"].mqtt is not None, "connected": bool(bridge.connected) if bridge else False,
                  "last_error": bridge.last_error if bridge else None}})
-    scheduler.start(config.plugins)
+    scheduler.start(plugins_with_builtin(config))
     ssh = None
     if ssh_ctx is not None:
         ssh = await start_ssh_server(config, registry, store, ssh_ctx,

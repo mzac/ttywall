@@ -78,6 +78,12 @@ def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
     """Page boxes (and camera entries) that name a source which does not exist at all (deleted with force, by a file
     that went away, or by an import): ``source_refs`` entries with ``source`` set to the missing id."""
     have = {r.id for r in store.list_objects("plugins")}
+    from ttywall.config import BUILTIN_SELF, builtin_self_wanted
+
+    gen = store.get_section("general")
+    if builtin_self_wanted(gen[0] if gen and isinstance(gen[0], dict) else None,
+                           [type("P", (), {"id": r.id, "type": (r.doc or {}).get("type")}) for r in store.list_objects("plugins")]):
+        have.add(BUILTIN_SELF["id"])  # #445
     out: list[dict[str, Any]] = []
     for row in store.list_objects("pages"):
         doc = row.doc if isinstance(row.doc, dict) else {}
