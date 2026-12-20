@@ -148,6 +148,8 @@
     }
     // kept = the camera is about to be dropped: the boxes stay where the plan put them (the drop redraws them)
     function stopPlacing(kept) { placing = null; hidePh(); dimTiles(false); if (!kept) drawCanvas(); }
+    // drop the camera being placed; when the drop is refused (no room there) the boxes go back to their places
+    function placeDrop(c, x, y) { stopPlacing(true); if (!dropCamera(c, x, y)) drawCanvas(); }
     // keyboard (and touch) alternative: "Place" starts a ghost box on the grid, arrow keys move it, Enter drops it
     function placeButton(c) {
       var b = el('button', { type: 'button', 'class': 'cam-place', 'aria-label': 'place ' + c.label + ' on the grid', title: 'Place on the grid: arrow keys choose the cell, Enter drops it, Escape cancels', text: 'Place' });
@@ -159,7 +161,7 @@
       b.addEventListener('click', function (ev) {
         ev.preventDefault();
         if (placing && placing.c === c) {
-          var p = placing; stopPlacing(true); dropCamera(c, p.x, p.y);
+          placeDrop(c, placing.x, placing.y);
         } else { placing = { c: c, x: 0, y: 0 }; look(); o.say('arrow keys choose the cell and Enter drops ' + c.label + ', or click or tap a cell of the grid'); }
       });
       b.addEventListener('keydown', function (ev) {
@@ -628,7 +630,7 @@
     dom.ov.addEventListener('pointerdown', function (ev) {
       if (!placing || ev.button > 0) return;
       ev.preventDefault(); ev.stopPropagation();
-      var c = placing.c, cl = cellAt(ev); stopPlacing(true); dropCamera(c, cl[0], cl[1]);
+      var cl = cellAt(ev); placeDrop(placing.c, cl[0], cl[1]);
     }, true);
     dom.ov.addEventListener('dragleave', function (ev) { if (dragCam && !dom.ov.contains(ev.relatedTarget)) { hidePh(); drawCanvas(); } });
     dom.ov.addEventListener('drop', function (ev) {
@@ -692,6 +694,14 @@
         now = Date.now() / 1000; showCanvasUi(); drawAll();
         o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); },
           function (e) { loaded = true; listed = []; dom.avail.textContent = ''; dom.avail.appendChild(el('p', { 'class': 'dim', text: 'Cannot list cameras: ' + e.message })); });
+      },
+      // Esc in the page editor (the dialog sees it first, in the capture phase): true when the form used it, else the
+      // editor closes. It cancels placing with the Place button, cancels a box drag, then deselects the selected box.
+      escape: function (ev) {
+        if (placing) { stopPlacing(); o.say('placing cancelled'); return true; }
+        if (cdrag) { endDrag(false); return true; }
+        if (csel >= 0 && isCustom() && !(ev && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName))) { csel = -1; drawCanvas(); return true; }
+        return false;
       },
       // the graphics option to save: unknown keys kept, known ones from the form
       collect: function () {

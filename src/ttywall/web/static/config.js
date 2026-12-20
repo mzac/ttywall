@@ -2392,6 +2392,7 @@
     // Esc in the editor first deselects the box (the dialog asks it through onEscape); then it closes the editor
     function escDeselect(ev) {
       if (pdrag) { endDrag(false); return true; }  // Esc during a drag cancels it
+      if (pkind === 'cameras' && camUi && camUi.escape(ev)) return true;  // placing, a camera box drag or selection (#448)
       if (psel < 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return false;
       var d0 = $('pe-overlay').children[psel]; selectBox(-1, true);
       if (d0 && document.activeElement === d0) d0.blur();

@@ -570,7 +570,7 @@ def test_custom_layout_tiles_follow_drag_in(base):
 
 
 def test_custom_layout_place_button_boxes_make_room_live(base):
-    """#448: while a camera is placed with the Place button the boxes already there make room live; leaving the button puts them back."""
+    """#448: while a camera is placed with the Place button the boxes already there make room live; Escape or leaving the button puts them back."""
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
@@ -605,7 +605,17 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
                 during = geom()
                 assert during != before, (before, during)
                 shot(pg, f"camera-place-live-{size['width']}")
-                pg.keyboard.press("Tab")           # leaving the Place button cancels (Escape would ask to close the editor)
+                pg.keyboard.press("Escape")        # cancels placing; the editor stays open and does not ask to discard
+                pg.wait_for_timeout(400)
+                assert geom() == before and dragging() is False
+                assert pg.locator(".modal.modal-editor #pe-camform").is_visible()
+                assert "Keep editing" not in pg.inner_text("body")
+                assert pg.locator("#pe-stage .pe-ph:not([hidden])").count() == 0
+                # leaving the Place button cancels too
+                pg.focus("[aria-label='place Driveway on the grid']")
+                pg.keyboard.press("Enter")
+                pg.keyboard.press("ArrowRight")
+                pg.keyboard.press("Tab")
                 pg.wait_for_timeout(400)
                 assert geom() == before and dragging() is False
                 # placing again and dropping gives the same places
