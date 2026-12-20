@@ -28,6 +28,8 @@ MAX_BYTES = 8_000_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 SCALES = (("G", "Geomagnetic storm"), ("R", "Radio blackout"), ("S", "Solar radiation storm"))
 EARTH_KM = 6371.0
+PART_TITLES = {"quakes": "Earthquakes (USGS)", "kp": "Kp index (SWPC)", "scales": "NOAA scales (SWPC)",
+               "alerts": "SWPC alerts"}
 ALERT_PREFIXES = ("EXTENDED WARNING", "CONTINUED ALERT", "ALERT", "WARNING", "WATCH", "SUMMARY")
 
 
@@ -38,14 +40,18 @@ def clean(v: Any, n: int) -> str:
     return " ".join("".join(c if " " <= c <= "~" else " " for c in v).split())[:n]
 
 
+class LocationError(ValueError):
+    """The location secret is malformed: a configuration error that fails the source (never a grey row)."""
+
+
 def parse_location(text: str) -> tuple[float, float]:
     """``"lat,lon"`` in decimal degrees. The message never quotes the value."""
     try:
         a, b = (float(x) for x in text.strip().split(","))
     except ValueError:
-        raise ValueError("the location secret must be 'lat,lon' in decimal degrees") from None
+        raise LocationError("the location secret must be 'lat,lon' in decimal degrees") from None
     if not (math.isfinite(a) and math.isfinite(b)) or not (-90 <= a <= 90 and -180 <= b <= 180):
-        raise ValueError("the location secret is outside -90..90, -180..180")
+        raise LocationError("the location secret is outside -90..90, -180..180")
     return a, b
 
 
@@ -269,14 +275,16 @@ class HazardsPlugin(Plugin):
         for letter, name in SCALES:
             ent = now.get(letter)
             n = _num(ent.get("Scale") if isinstance(ent, dict) else None, 0, 5)
-            if n is None:
-                raise ValueError("unexpected answer from the SWPC scales")
+            if n is None:  # a scale missing from the answer is left out; none at all is a broken answer
+                continue
             n = int(n)
             text = clean(ent.get("Text"), 40) if isinstance(ent, dict) else ""
             facts[letter.lower()] = n
             items.append(Item(f"space/{letter}", name, _threshold(n, warn, crit),
                               f"{letter}{n}" + (f" {text}" if text and text.lower() != "none" else " none"),
                               labels={"kind": "scale", "scale": letter, "level": str(n), "text": text}))
+        if not items:
+            raise ValueError("unexpected answer from the SWPC scales")
         return items
 
     async def _alerts(self, ctx: Context, facts: dict[str, Any]) -> list[Item]:
@@ -302,7 +310,7 @@ class HazardsPlugin(Plugin):
                     title = clean(line, 60)
                     break
             title = title or code or "SWPC message"
-            out.append((at, Item(f"alert/{code or 'msg'}-{int(at)}", title, sev, f"issued {a.get('issue_datetime', '')[:16]} UTC",
+            out.append((at, Item(f"alert/{code or 'msg'}-{int(at)}", title, sev, f"issued {clean(a.get('issue_datetime'), 16)} UTC",
                                  since=at, labels={"kind": "alert", "at": str(int(at))})))
         out.sort(key=lambda t: -t[0])
         facts["alerts"] = len(out)
@@ -329,14 +337,16 @@ class HazardsPlugin(Plugin):
             tried += 1
             try:
                 items += await fn(ctx, facts)
+            except LocationError:  # a configuration error is loud, not a grey row
+                raise
             except ValueError as e:
-                if "location secret" in str(e):  # a configuration error is loud, not a grey row
-                    raise
                 errors.append(e)
-                items.append(Item(f"{name}/error", name, Severity.UNKNOWN, "could not be read", labels={"kind": "error"}))
+                items.append(Item(f"{name}/error", PART_TITLES[name], Severity.UNKNOWN, "could not be read",
+                                  labels={"kind": "error"}))
             except Exception as e:
                 errors.append(e)
-                items.append(Item(f"{name}/error", name, Severity.UNKNOWN, "could not be fetched", labels={"kind": "error"}))
+                items.append(Item(f"{name}/error", PART_TITLES[name], Severity.UNKNOWN, "could not be fetched",
+                                  labels={"kind": "error"}))
         if len(errors) == tried:
             raise errors[0]
         return Snapshot(items=tuple(items), facts=facts)
@@ -363,6 +373,8 @@ class QuakesWidget:
     """Magnitude, distance (rounded, never a position), age and place, newest first. Options: ``max`` (rows)."""
 
     size_hints = SizeHints((32, 4), (80, 20), None, "both")
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "maximum": 100, "title": "Most rows"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -392,13 +404,14 @@ class SpaceWidget:
     """The Kp index as a bar (0-9), the G/R/S scales now in force, and the recent SWPC alerts."""
 
     size_hints = SizeHints((32, 4), (60, 14), None, "both")
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         by = {i.key: i for i in view.items}
-        if not any(k in by for k in ("space/kp", "space/G")):
+        if not any(k in by for k in ("space/kp", "space/G", "space/R", "space/S")):
             notice(canvas, view, "no data")
             return
         y = 0

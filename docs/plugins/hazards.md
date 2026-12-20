@@ -22,7 +22,9 @@ The write-only secret `location` holds your position as `lat,lon` in decimal deg
 used for one thing: to keep quakes within `radius_km` and to show their distance. It is never published, logged,
 returned by the API or shown. Rows carry the distance **rounded to 5 km** and no bearing and no coordinate. Without
 the secret (or with `radius_km: 0`) quakes are worldwide and have no distance. A malformed value makes the source fail
-with a message that does not quote it.
+with a message that does not quote it. Note that the distances of several quakes, together with their public
+epicentres, narrow your position down to roughly the rounding: if the wall can be seen by people who should not know
+where it is, leave the secret out or keep `radius_km` large.
 
 ## Request rate
 
@@ -83,8 +85,8 @@ printable ASCII.
 
 | Widget | Shows |
 |---|---|
-| `quakes` | Magnitude, distance, age and place of the quakes in range, newest first. Renders from 32x4; narrow widths drop the distance and place. Option `max` limits the rows |
-| `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4 |
+| `quakes` | Magnitude, distance, age and place of the quakes in range, newest first. Renders from 32x4; narrow widths drop the distance and place. Option `max` (1-100) limits the rows |
+| `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4; no options |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts (for value widgets and rules): `quakes` (count in range), `quake_max_mag`, `quake_latest_mag`, `quake_latest_at`

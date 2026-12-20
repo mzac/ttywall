@@ -216,3 +216,30 @@ def test_widgets_survive_empty_and_tiny_views():
         for w, h in ((40, 8), (1, 1), (0, 0)):
             render(HazardsPlugin.widgets[name]({}), view_of(Snapshot()), w, h, LINUX)
             render(HazardsPlugin.widgets[name]({}), view_of(Snapshot(facts={"quakes": 0})), w, h, LINUX)
+
+
+async def test_a_scale_missing_is_left_out_none_is_a_grey_row(hz):
+    hz.docs["scales"]["0"]["S"] = {"Scale": None, "Text": None}
+    k = by_key(await poll(hz, quakes=False))
+    assert "space/S" not in k and "space/G" in k and "scales/error" not in k
+    hz.docs["scales"]["0"] = {"DateStamp": "2026-12-19"}
+    k = by_key(await poll(hz, quakes=False))
+    assert k["scales/error"].severity is Severity.UNKNOWN and k["scales/error"].title == "NOAA scales (SWPC)"
+
+
+async def test_alert_time_stamp_is_cleaned(hz):
+    hz.docs["alerts"][0]["issue_datetime"] = "2026-12-19 08:12:34.123"
+    snap = await poll(hz, quakes=False)
+    (al,) = [i for i in snap.items if i.labels["kind"] == "alert"]
+    assert al.detail == "issued 2026-12-19 08:12 UTC"
+
+
+def test_widget_options_schemas():
+    from ttywall.plugins.hazards import LocationError
+    for w in HazardsPlugin.widgets.values():
+        if hasattr(w, "options_schema"):
+            jsonschema.Draft202012Validator.check_schema(w.options_schema)
+    jsonschema.validate({"max": 5}, HazardsPlugin.widgets["quakes"].options_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"max": 0}, HazardsPlugin.widgets["quakes"].options_schema)
+    assert issubclass(LocationError, ValueError)
