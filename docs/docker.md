@@ -52,6 +52,36 @@ docker compose -f compose.yml -f deploy/docker/compose.weatherflow.yml up -d
 Leave the source's `port` at 50222 (the port inside the container). The relay only listens and forwards to the
 loopback port; the web interface keeps its normal bridge-network ports.
 
+## Layer 2 services (broadcast and multicast)
+
+Broadcasts (the Tempest hub) and multicast (mDNS 224.0.0.251 / ff02::fb port 5353, SSDP 239.255.255.250 port 1900)
+stay on the LAN segment and never enter a bridge network. One relay sidecar covers all of them:
+`ttywall relay forward` runs several rules in one process. Each rule is `SOURCE>host:port[,option=value]`:
+
+| Source | Receives |
+| --- | --- |
+| `udp:[HOST:]PORT` | plain UDP or broadcast (`udp:50222`) |
+| `mdns` | joins 224.0.0.251 and ff02::fb on port 5353 (the IPv6 group is skipped on a host without IPv6) |
+| `ssdp` | joins 239.255.255.250 on port 1900 |
+| `mcast:GROUP:PORT` | any multicast group, e.g. `mcast:239.1.2.3:4000` or `mcast:[ff02::fb]:5353` |
+
+Options: `iface=NAME` (the interface the group is joined on, by name or by one of its IPv4 addresses; or
+`--iface` / `TTYWALL_RELAY_IFACE` for every rule; set it on a host with several interfaces, the kernel's pick is
+otherwise the default route), `sender=1` and `max-size=N`. Give rules as repeated `--forward` flags or in
+`TTYWALL_RELAY_FORWARDS` (separated by `;` or newlines). The relay only receives: the target must be a unicast
+address (a multicast or broadcast target is refused), and its sockets never send onto the LAN (the only packets
+the host sends are the kernel's own IGMP/MLD membership reports for the joined groups). A datagram that comes from
+the relay's own send port is dropped, so two rules pointing at each other cannot loop. `relay udp` keeps working as
+before.
+
+By default the datagram is forwarded byte for byte, which is what the weatherflow source expects. With `sender=1`
+each datagram is prefixed with the original sender so a source can tell devices apart: `TTYRLY` `0x01`, one byte
+4 or 6, the sender's port (2 bytes, big endian), the address (4 or 16 bytes), then the payload
+(`ttywall.relay.unwrap_sender` decodes it). Use it only for a source that expects the prefix. No built-in source
+reads mDNS or SSDP yet: these rules are for an external plugin (or a later source) that listens on the target port.
+`deploy/docker/compose.relay.yml` is a complete example (relay with `network_mode: host`, the ports ttywall publishes
+on loopback).
+
 ## The entrypoint
 
 The image has no `USER` line. `python -m ttywall` checks its uid:

@@ -138,3 +138,131 @@ def test_cli_sigterm_and_bad_args():
         if p.poll() is None:
             p.kill()
         dst.close()
+
+
+def test_parse_forward():
+    r = relay.parse_forward("mdns>127.0.0.1:5354,iface=eth0,sender=1")
+    assert r.groups == ("224.0.0.251", "ff02::fb") and r.listen[1] == 5353
+    assert r.target == ("127.0.0.1", 5354) and r.iface == "eth0" and r.sender
+    r = relay.parse_forward("ssdp>h.example.net:1901", "lan0")
+    assert r.groups == ("239.255.255.250",) and r.iface == "lan0" and not r.sender
+    r = relay.parse_forward("mcast:239.1.2.3:4000>127.0.0.1:4001,max-size=100")
+    assert r.groups == ("239.1.2.3",) and r.listen[1] == 4000 and r.max_size == 100
+    r = relay.parse_forward("udp:50222>127.0.0.1:50223")
+    assert r.groups == () and r.listen == ("0.0.0.0", 50222)
+    for bad in ("nothing", "foo>127.0.0.1:1", "mcast:10.0.0.1:5>127.0.0.1:1", "mdns>224.0.0.251:5353",
+                "mdns>255.255.255.255:9", "mdns>127.0.0.1:1,x=1", "mdns>127.0.0.1:1,max-size=0", "mdns>:"):
+        with pytest.raises(ValueError):
+            relay.parse_forward(bad)
+
+
+def test_sender_frame_roundtrip():
+    for addr in (("192.0.2.7", 5353), ("2001:db8::1", 9)):
+        assert relay.unwrap_sender(relay.wrap_sender(addr, b"\x00pay")) == (addr, b"\x00pay")
+    with pytest.raises(ValueError):
+        relay.unwrap_sender(b"plain")
+    r = relay.Relay(("127.0.0.1", 9), sender=True)
+    tx = _Tx()
+    r.attach(None, tx, 1)
+    r.datagram_received(b"hi", ("192.0.2.7", 40))
+    assert relay.unwrap_sender(tx.sent[0][0]) == (("192.0.2.7", 40), b"hi")
+    plain = relay.Relay(("127.0.0.1", 9))  # default: unchanged bytes (weatherflow)
+    plain.attach(None, tx, 1)
+    plain.datagram_received(b"hi", ("192.0.2.7", 40))
+    assert tx.sent[1][0] == b"hi"
+
+
+async def test_several_rules_one_process():
+    d1, d2 = _sock(), _sock()
+    stop = asyncio.Event()
+    rules = [relay.Rule(target=d1.getsockname(), listen=("127.0.0.1", 0)),
+             relay.Rule(target=d2.getsockname(), listen=("127.0.0.1", 0), sender=True)]
+    ready = [asyncio.get_running_loop().create_future() for _ in rules]
+    tasks = [asyncio.create_task(relay.serve(r.listen, r.target, stop, f, sender=r.sender))
+             for r, f in zip(rules, ready)]
+    b1, b2 = [await asyncio.wait_for(f, 3) for f in ready]
+    src = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    src.sendto(b"one", b1)
+    src.sendto(b"two", b2)
+    loop = asyncio.get_running_loop()
+    assert (await loop.run_in_executor(None, d1.recvfrom, 100))[0] == b"one"
+    assert relay.unwrap_sender((await loop.run_in_executor(None, d2.recvfrom, 100))[0])[1] == b"two"
+    stop.set()
+    await asyncio.gather(*tasks)
+
+
+async def test_serve_rules_fails_all_when_one_cannot_start():
+    busy = _sock()
+    rules = [relay.Rule(target=("127.0.0.1", 9), listen=("127.0.0.1", 0)),
+             relay.Rule(target=("127.0.0.1", 9), listen=busy.getsockname())]
+    with pytest.raises(OSError):
+        await asyncio.wait_for(relay.serve_rules(rules), 5)
+    busy.close()
+
+
+async def test_multicast_join_and_receive_only():
+    try:
+        probe = relay.multicast_socket("239.255.77.1", 0, "lo")
+    except OSError:
+        pytest.skip("no multicast on this host")
+    port = probe.getsockname()[1]
+    probe.close()
+    dst = _sock()
+    stop = asyncio.Event()
+    ready = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(relay.serve(("0.0.0.0", port), dst.getsockname(), stop, ready,
+                                           groups=("239.255.77.1",), iface="lo", sender=True))
+    try:
+        await asyncio.wait_for(ready, 3)
+    except OSError:
+        pytest.skip("no multicast on this host")
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("127.0.0.1"))
+    tx.sendto(b"hello", ("239.255.77.1", port))
+    try:
+        data = await asyncio.get_running_loop().run_in_executor(None, dst.recvfrom, 100)
+    except socket.timeout:
+        pytest.skip("multicast loopback not delivered in this sandbox")
+    finally:
+        stop.set()
+        await task
+    assert relay.unwrap_sender(data[0])[1] == b"hello"
+
+
+def test_cli_forward_env_and_errors(monkeypatch):
+    monkeypatch.delenv("TTYWALL_RELAY_FORWARDS", raising=False)
+    assert relay.main(["forward"]) == 2  # nothing to forward
+    assert relay.main(["forward", "-f", "bogus"]) == 2
+    monkeypatch.setenv("TTYWALL_RELAY_FORWARDS", "mdns>127.0.0.1:1;;nonsense")
+    assert relay.main(["forward"]) == 2
+
+
+def test_ifindex_by_name_address_and_unknown():
+    lo = socket.if_nametoindex("lo")
+    assert relay._ifindex("lo") == lo
+    assert relay._ifindex("127.0.0.1") == lo  # an address names its interface (IPv6 groups need the index)
+    with pytest.raises(OSError):
+        relay._ifindex("no-such-if0")
+    with pytest.raises(OSError):
+        relay._ifindex("192.0.2.254")
+    with pytest.raises(ValueError):
+        relay.parse_forward("mdns>127.0.0.1:1,sender=maybe")
+
+
+async def test_two_rules_pointing_at_each_other_do_not_loop():
+    a, b = _sock(), _sock()  # reserve two free ports, then free them for the relay
+    pa, pb = a.getsockname()[1], b.getsockname()[1]
+    a.close()
+    b.close()
+    stop = asyncio.Event()
+    rules = [relay.Rule(target=("127.0.0.1", pb), listen=("127.0.0.1", pa)),
+             relay.Rule(target=("127.0.0.1", pa), listen=("127.0.0.1", pb))]
+    task = asyncio.create_task(relay.serve_rules(rules, stop))
+    await asyncio.sleep(0.3)
+    src = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    src.sendto(b"x", ("127.0.0.1", pa))
+    await asyncio.sleep(0.3)
+    stop.set()
+    first, second = await asyncio.wait_for(task, 5)
+    src.close()
+    assert first.forwarded == 1 and second.forwarded == 0 and second.dropped == 1
