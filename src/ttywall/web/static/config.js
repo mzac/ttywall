@@ -2807,6 +2807,12 @@
         $('assign-bell').value = info.bell || 'off';
         var bq = info.bell_quiet || {};
         $('assign-bq-from').value = bq.from || ''; $('assign-bq-to').value = bq.to || ''; $('assign-bq-mode').value = bq.mode || 'off';
+        var eq = (info.effective && info.effective.bell_quiet) || null, ov = (info.effective && info.effective.bell_quiet_override) || [];
+        $('assign-bq-drop').hidden = !ov.length; $('assign-bq-drop').dataset.id = info.id;
+        $('assign-bq-info').textContent = visible(ov.length
+          ? 'Quiet hours in force now: ' + (eq ? eq.from + ' to ' + eq.to + ', ' + (eq.mode === 'once' ? 'once only' : 'no bell') : 'none')
+            + '. Overridden by a command (MQTT): ' + ov.join(', ') + '. Saving a change here replaces it.'
+          : (eq ? 'Quiet hours in force: ' + eq.from + ' to ' + eq.to + ' (server time zone).' : ''));
         var lockNow = !!(info.effective && info.effective.lock_vt !== undefined ? info.effective.lock_vt : info.lock_vt);
         $('assign-lockvt').checked = lockNow; $('assign-lockvt').dataset.was = lockNow ? '1' : '';
         var cl = info.console_lock || {}, lockTxt = 'Off (the default): Ctrl-Alt-F2 gives a login prompt for recovery at the device, Ctrl-Alt-F1 brings the dashboard back.';
@@ -2855,6 +2861,9 @@
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     }
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
+    $('assign-bq-drop').addEventListener('click', function () {
+      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'bell_quiet_clear' }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
+    });
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
     var kbKeys = null;

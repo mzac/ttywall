@@ -16,7 +16,7 @@ from aiohttp import web
 from ttywall.config import DisplayConfig, KeyboardConfig
 from ttywall.control.controller import command_source
 from ttywall.core import clientver
-from ttywall.core.dashboards import FONT_NAME, effective_mode
+from ttywall.core.dashboards import FONT_NAME, effective_bell_quiet, effective_mode
 from ttywall.transport.displayws import CLOSE_DISABLED, CLOSE_REVOKED, display_ws
 from ttywall.transport.pairing import WINDOW_SECONDS
 from ttywall.web import clientpack
@@ -25,7 +25,7 @@ from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
 COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
-            "font_test", "mode", "camera", "camera_clear", "reset_radar_view")
+            "font_test", "mode", "camera", "camera_clear", "reset_radar_view", "bell_quiet_clear")
 
 
 def _quiet_doc(q: Any) -> dict[str, str] | None:
@@ -35,6 +35,12 @@ def _quiet_doc(q: Any) -> dict[str, str] | None:
     from ttywall.core.schedules import fmt_hhmm
 
     return {"from": fmt_hhmm(q[0]), "to": fmt_hhmm(q[1]), "mode": q[2]}
+
+
+def _quiet_override(state: Any) -> list[str]:
+    """#464: which parts of the quiet hours a command (MQTT) overrides now: ``from``, ``to``, ``mode``."""
+    st = state or {}
+    return [p for p in ("from", "to", "mode") if st.get(f"bell_quiet_{p}")]
 
 
 def display_docs(ctx) -> list[dict[str, Any]]:
@@ -74,7 +80,9 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
                         "effective": {"mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
-                                      "lock_vt": False, "rotating": None},
+                                      "lock_vt": False, "rotating": None,
+                                      "bell_quiet": _quiet_doc(effective_bell_quiet(cfg, ctx.store.display_state(row.id), row.id)),
+                                      "bell_quiet_override": _quiet_override(ctx.store.display_state(row.id))},
                         "console_lock": _console_lock_doc(dict(row.hello), dict(row.status), False),
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], "radar_views": [], **row.public(),
@@ -146,6 +154,8 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "lock_vt": dash.effective_vt_lock(cfg, state, did),
+                          "bell_quiet": _quiet_doc(dash.effective_bell_quiet(cfg, state, did)),
+                          "bell_quiet_override": _quiet_override(state),
                           "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
             "fonts": fonts, "too_small_pages": small, "console_lock": _console_lock_doc(hello, status, v is not None)}
@@ -391,7 +401,8 @@ async def display_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
-    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear", "reset_radar_view") and not ctx.hub.connected(row.id):
+    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear", "reset_radar_view",
+                   "bell_quiet_clear") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
     with command_source(f"web ({p.actor})"):
@@ -453,6 +464,8 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
             raise ApiError(e.status, e.code, e.message) from None
     elif cmd == "camera_clear":
         c.clear_camera(row.id)
+    elif cmd == "bell_quiet_clear":  # #464: drop the quiet-hours overrides that came by command (MQTT)
+        c.clear_bell_quiet(row.id)
     elif cmd == "reset_radar_view":
         page = body.get("page")
         if page is not None and not isinstance(page, str):

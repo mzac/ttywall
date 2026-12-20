@@ -210,6 +210,11 @@ class StoreController:
         display now; None goes back to its setting. To switch quiet hours off now, set from and to to the same time."""
         self._override(display, f"bell_quiet_{part}", value, by, at)
 
+    def clear_bell_quiet(self, display: str, *, by: str | None = None, at: float | None = None) -> None:
+        """#464: drop every quiet-hours override (from, to, mode) of this display: back to its setting."""
+        for part in ("from", "to", "mode"):
+            self.set_bell_quiet(display, part, None, by=by, at=at)
+
     def set_vt_lock(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
         """#272: refuse console switching on this display now; None goes back to its setting."""
         self._override(display, "lock_vt", on, by, at)

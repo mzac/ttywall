@@ -51,7 +51,7 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | `battery_low` | number | `15` | **Battery low.** Percent below which a labelled battery is an info item (%) |
 | `updates` | boolean | `true` | **Show pending updates.** update.* entities that are on become info items |
 | `presence` | boolean | `false` | **Collect presence.** person.* states for the presence widget (visitors can see the monitor) |
-| `timer_bell` | boolean | `false` | **Ring the bell when a timer finishes.** timer.* entities shown through the timer widgets (from: this source) ring the console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply) |
+| `timer_bell` | any | `false` | **Ring the bell when a timer finishes.** true: every timer.* entity of this source; or a list of timer.* entity ids: only those. They ring the console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply). Uses Home Assistant's timer.finished event; a timer seen going from active to idle at its end rings too |
 | `weather_entity` | string |  | **Weather entity.** weather.* entity id |
 | `weather_interval` | integer | `1800` | **Forecast interval.** (s) *Advanced.* |
 | `energy` | group |  | **Energy sensors.** |

@@ -705,3 +705,36 @@ def test_timer_bell_rings_when_a_timer_runs_out_not_when_cancelled():
         assert len(rung) == 1
     finally:
         mod.TIMER_BELL_HOOK = None
+
+
+def test_timer_bell_list_only_rings_the_listed_timers():
+    """#464: timer_bell may be a list of timer entity ids."""
+    rung: list = []
+    p, mod = _timer_bell_plugin(HomeAssistantPlugin._bell_option(["timer.tea"]), rung)
+    try:
+        end = "1970-01-01T00:16:40+00:00"
+        for eid in ("timer.tea", "timer.oven"):
+            p._on_entities({"a": {eid: {"s": "active", "a": {"finishes_at": end}}}})
+            p._on_entities({"c": {eid: {"+": {"s": "idle"}}}})
+        assert [r.id for r in rung] == ["timer.tea"]
+        assert HomeAssistantPlugin._bell_option(True) is True and HomeAssistantPlugin._bell_option([]) == frozenset()
+    finally:
+        mod.TIMER_BELL_HOOK = None
+
+
+def test_timer_finished_event_rings_once_even_with_skewed_clocks():
+    """#464: the timer.finished event rings with no regard to finishes_at; the later state change does not ring twice."""
+    rung: list = []
+    p, mod = _timer_bell_plugin(True, rung)
+    try:
+        far = "1970-01-01T01:00:00+00:00"  # Home Assistant's clock is an hour ahead of ours
+        p._on_entities({"a": {"timer.tea": {"s": "active", "a": {"finishes_at": far}}}})
+        p._on_timer_finished({"event_type": "timer.finished", "data": {"entity_id": "timer.tea"}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "idle"}}}})
+        assert len(rung) == 1
+        p._on_timer_finished({"data": {"entity_id": "light.x"}})
+        p._timer_bell = False
+        p._on_timer_finished({"data": {"entity_id": "timer.tea"}})
+        assert len(rung) == 1
+    finally:
+        mod.TIMER_BELL_HOOK = None

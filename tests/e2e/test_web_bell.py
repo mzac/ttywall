@@ -56,3 +56,50 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-bq-mode") == "once"
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_quiet_override_shows_and_drops(server, size):  # noqa: F811
+    """#464: an override by command (MQTT) shows in the settings with a Drop override button that sends bell_quiet_clear.
+    No MQTT here: the page data is rewritten on its way to the browser."""
+    import json
+    import re
+
+    base, tag, phone = server["base"], f"{size['width']}", size["width"] < 600
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            name = f"qwall{tag}"
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+
+            def rewrite(route):
+                resp = route.fetch()
+                html = resp.text()
+
+                def fix(m):
+                    data = json.loads(m.group(2))
+                    for d in data["displays"].values() if isinstance(data.get("displays"), dict) else []:
+                        d["effective"]["bell_quiet"] = {"from": "22:00", "to": "07:00", "mode": "once"}
+                        d["effective"]["bell_quiet_override"] = ["from", "mode"]
+                    return m.group(1) + json.dumps(data) + m.group(3)
+
+                html = re.sub(r'(<script[^>]*id="display-data"[^>]*>)(.*?)(</script>)', fix, html, flags=re.S)
+                route.fulfill(response=resp, body=html)
+
+            pg.route(base + "displays", rewrite)
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-alerts")
+            assert pg.is_visible("#assign-bq-drop")
+            assert "Overridden by a command" in pg.inner_text("#assign-bq-info")
+            pg.locator("#assign-bq-drop").scroll_into_view_if_needed()
+            shot(pg, f"bell-quiet-override-{tag}")
+            assert pg.evaluate(UNLABELLED) == []
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            with pg.expect_request(lambda r: r.url.endswith("/command") and r.method == "POST") as req:
+                pg.click("#assign-bq-drop")
+            assert json.loads(req.value.post_data) == {"command": "bell_quiet_clear"}
+        finally:
+            br.close()

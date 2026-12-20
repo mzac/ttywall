@@ -68,6 +68,7 @@ DOMAIN_ATTRS = {
     "timer": ("duration", "remaining", "finishes_at"),
     "input_datetime": ("has_date", "has_time", "timestamp"),
 }
+RING_DEDUPE = 30.0  # seconds: the timer.finished event and the active -> idle change of one end ring once
 EVENTS_REGISTRY = ("entity_registry_updated", "device_registry_updated", "area_registry_updated",
                    "label_registry_updated")
 THRESHOLD_RE = re.compile(r"^\s*(\S+)\s*(>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s+(warn|crit)\s*$")
@@ -319,9 +320,11 @@ class HomeAssistantPlugin(Plugin):
             "updates": {"type": "boolean", "default": True, "title": "Show pending updates",
                         "description": "update.* entities that are on become info items",
                         "x-ttywall": {"order": 8, "group": "Display"}},
-            "timer_bell": {"type": "boolean", "default": False, "title": "Ring the bell when a timer finishes",
-                           "description": "timer.* entities shown through the timer widgets (from: this source) ring the console bell of "
-                                          "displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply)",
+            "timer_bell": {"anyOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "string"}}], "default": False,
+                           "title": "Ring the bell when a timer finishes",
+                           "description": "true: every timer.* entity of this source; or a list of timer.* entity ids: only those. They ring the "
+                                          "console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and "
+                                          "mute apply). Uses Home Assistant's timer.finished event; a timer seen going from active to idle at its end rings too",
                            "x-ttywall": {"order": 10, "group": "Display"}},
             "presence": {"type": "boolean", "default": False, "title": "Collect presence",
                          "description": "person.* states for the presence widget (visitors can see the monitor)",
@@ -372,7 +375,8 @@ class HomeAssistantPlugin(Plugin):
         self._reg_due: float | None = None
         self._ha_version = ""
         self._thresholds: list[Threshold] = []
-        self._timer_bell = False
+        self._timer_bell: bool | frozenset[str] = False
+        self._rung: dict[str, float] = {}
         self._source_id = ""
         self._extra_attrs: tuple[str, ...] = ()
         self._since: dict[str, tuple[Severity, float]] = {}
@@ -577,7 +581,7 @@ class HomeAssistantPlugin(Plugin):
         self._reset()
         self._since = read_since(ctx)  # severity start times of threshold items survive a restart
         self._source_id = ctx.id
-        self._timer_bell = bool(self._opt(ctx, "timer_bell", False))
+        self._timer_bell = self._bell_option(self._opt(ctx, "timer_bell", False))
         self._thresholds = [parse_threshold(t) for t in self._opt(ctx, "thresholds", [])]
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
@@ -719,7 +723,7 @@ class HomeAssistantPlugin(Plugin):
             st = self._states.setdefault(eid, _State())
             was, was_end = st.state, _iso_epoch(st.attrs.get("finishes_at"))
             self._apply(eid, st, d.get("+") or {}, now)
-            if (self._timer_bell and _domain(eid) == "timer" and was == "active" and st.state == "idle"
+            if (self._bell_wants(eid) and was == "active" and st.state == "idle"
                     and was_end is not None and now >= was_end - TIMER_END_SLACK):
                 self._ring(eid, st, now)
             for k in ((d.get("-") or {}).get("a") or []):
@@ -727,12 +731,34 @@ class HomeAssistantPlugin(Plugin):
         for eid in ev.get("r") or []:
             self._states.pop(eid, None)
 
+    @staticmethod
+    def _bell_option(raw: Any) -> bool | frozenset[str]:
+        """``timer_bell``: true/false, or a list of timer entity ids (an empty list = off)."""
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            return frozenset(str(x).strip() for x in raw if str(x).strip())
+        return bool(raw)
+
+    def _bell_wants(self, eid: str) -> bool:
+        tb = self._timer_bell
+        return _domain(eid) == "timer" and (tb in (True,) or (isinstance(tb, frozenset) and eid in tb))
+
+    def _on_timer_finished(self, ev: Mapping[str, Any]) -> None:
+        """Home Assistant's ``timer.finished`` event (a read-only subscription): the timer ran out, whatever the clocks say."""
+        data = ev.get("data") or {}
+        eid = str(data.get("entity_id") or "")
+        if not eid or not self._bell_wants(eid):
+            return
+        self._ring(eid, self._states.setdefault(eid, _State()), self._now())
+
     def _ring(self, eid: str, st: _State, now: float) -> None:
         """A Home Assistant timer ran out (active -> idle at or after its end; a cancel before the end does not count):
         ask the displays to ring the console bell (``timer_bell``). Nothing is sent to Home Assistant."""
         hook = TIMER_BELL_HOOK
         if hook is None:
             return
+        if now - self._rung.get(eid, -1e9) < RING_DEDUPE:  # the event and the state change both report one end
+            return
+        self._rung[eid] = now
         try:  # the same fields as ``core.timers.Event`` (plugins import only ttywall.plugin_api)
             from types import SimpleNamespace
 
@@ -1025,6 +1051,8 @@ class HomeAssistantPlugin(Plugin):
         await self._subscribe(ctx, conn)
         for ev in EVENTS_REGISTRY:
             await conn.subscribe({"type": "subscribe_events", "event_type": ev}, self._on_registry_event)
+        if self._timer_bell:
+            await conn.subscribe({"type": "subscribe_events", "event_type": "timer.finished"}, self._on_timer_finished)
         await self._settle(conn)
         await self._prefill(ctx, conn)
         weather_every = float(self._opt(ctx, "weather_interval", 1800))

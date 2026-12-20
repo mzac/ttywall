@@ -270,3 +270,27 @@ def test_clock_warn_seconds():
     assert f(N(plugins=[P(enabled=False, clock_warn=5)])) == 60
     assert f(N(plugins=[P(clock_warn=0, clock_crit=600)])) == 600  # warning off: the page flags from critical
     assert f(N(plugins=[P(clock_warn=0, clock_crit=0)])) == 0
+
+
+async def test_bell_quiet_override_is_shown_and_can_be_dropped(denv):
+    """#464: the display document says which quiet-hours parts a command overrides and what is in force; one command drops them."""
+    ws = await _connect(denv, "quiet", {"client": "ttywall-tty/0.1.0", "caps": ["blank", "bell"]})
+    try:
+        async def doc():
+            return next(d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"] if d["name"] == "quiet")
+
+        d = await doc()
+        did = d["id"]
+        assert d["effective"]["bell_quiet"] is None and d["effective"]["bell_quiet_override"] == []
+        denv.ctx.controller.set_bell_quiet(did, "from", "22:00")
+        denv.ctx.controller.set_bell_quiet(did, "to", "07:00")
+        denv.ctx.controller.set_bell_quiet(did, "mode", "once")
+        d = await doc()
+        assert d["effective"]["bell_quiet"] == {"from": "22:00", "to": "07:00", "mode": "once"}
+        assert d["effective"]["bell_quiet_override"] == ["from", "to", "mode"] and d["bell_quiet"] is None
+        r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "bell_quiet_clear"}, headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        d = await doc()
+        assert d["effective"]["bell_quiet"] is None and d["effective"]["bell_quiet_override"] == []
+    finally:
+        await ws.close()
