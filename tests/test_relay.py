@@ -266,3 +266,49 @@ async def test_two_rules_pointing_at_each_other_do_not_loop():
     first, second = await asyncio.wait_for(task, 5)
     src.close()
     assert first.forwarded == 1 and second.forwarded == 0 and second.dropped == 1
+
+
+def test_multicast_sockets_bind_the_group_not_every_address():
+    try:
+        s4 = relay.multicast_socket("239.255.77.2", 0, "lo")
+    except OSError:
+        pytest.skip("no multicast on this host")
+    try:
+        assert s4.getsockname()[0] == "239.255.77.2"
+    finally:
+        s4.close()
+    try:
+        s6 = relay.multicast_socket("ff02::fb", 0, "lo")
+    except OSError:
+        pytest.skip("no IPv6 multicast on this host")
+    try:
+        name = s6.getsockname()
+        assert name[0] == "ff02::fb" and name[3] == socket.if_nametoindex("lo")
+    finally:
+        s6.close()
+
+
+def test_default_ipv6_interface_from_the_route_table(tmp_path):
+    lo = socket.if_nametoindex("lo")
+    z = "0" * 32
+    table = tmp_path / "ipv6_route"
+    table.write_text(f"fe80{'0' * 28} 40 {z} 00 {z} 00000100 00000001 00000000 00000001 lo\n"
+                     f"{z} 00 {z} 00 {z} 00000400 00000001 00000000 00200200 lo\n"
+                     f"{z} 00 {z} 00 {'2' * 32} 00000400 00000001 00000000 00000003 lo\n")
+    with pytest.raises(OSError):  # only loopback default routes: no interface to use
+        relay._default_ifindex_v6(str(table))
+    table.write_text(f"{z} 00 {z} 00 {'2' * 32} 00000400 00000001 00000000 00000003 lo\n"
+                     f"{z} 00 {z} 00 {'2' * 32} 00000400 00000001 00000000 00000003 {socket.if_indextoname(lo)}x\n")
+    with pytest.raises(OSError):  # an interface that does not exist is skipped
+        relay._default_ifindex_v6(str(table))
+    with pytest.raises(OSError):
+        relay._default_ifindex_v6(str(tmp_path / "missing"))
+
+
+def test_default_ipv6_interface_is_the_default_route_one(tmp_path, monkeypatch):
+    z = "0" * 32
+    table = tmp_path / "ipv6_route"
+    table.write_text(f"fe80{'0' * 28} 40 {z} 00 {z} 00000100 00000001 00000000 00000001 eth9\n"
+                     f"{z} 00 {z} 00 {'2' * 32} 00000400 00000001 00000000 00000003 eth7\n")
+    monkeypatch.setattr(relay.socket, "if_nametoindex", lambda name: {"eth7": 7, "eth9": 9}[name])
+    assert relay._default_ifindex_v6(str(table)) == 7

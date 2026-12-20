@@ -67,7 +67,7 @@ stay on the LAN segment and never enter a bridge network. One relay sidecar cove
 
 Options: `iface=NAME` (the interface the group is joined on, by name or by one of its IPv4 addresses; or
 `--iface` / `TTYWALL_RELAY_IFACE` for every rule; set it on a host with several interfaces, the kernel's pick is
-otherwise the default route), `sender=1` and `max-size=N`. Give rules as repeated `--forward` flags or in
+otherwise the default route; an IPv6 group is bound on that one interface, so without `iface` the relay needs an IPv6 default route), `sender=1` and `max-size=N`. Each socket is bound to its group address, not to every address of the host. Give rules as repeated `--forward` flags or in
 `TTYWALL_RELAY_FORWARDS` (separated by `;` or newlines). The relay only receives: the target must be a unicast
 address (a multicast or broadcast target is refused), and its sockets never send onto the LAN (the only packets
 the host sends are the kernel's own IGMP/MLD membership reports for the joined groups). A datagram that comes from
