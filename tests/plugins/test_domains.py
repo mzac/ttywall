@@ -180,10 +180,10 @@ async def test_dropped_connection_uses_cache(rdap):
     await poll(p, rdap)
     real = p._get_json
 
-    async def flaky(ctx, url, what):
+    async def flaky(ctx, url, what, **kw):
         if url.endswith("/domain/example.com"):
             raise aiohttp.ServerDisconnectedError()
-        return await real(ctx, url, what)
+        return await real(ctx, url, what, **kw)
 
     p._get_json = flaky
     t[0] += 86400
@@ -283,3 +283,71 @@ async def test_widgets_survive_tiny_empty_and_stale_views(rdap):
             for opts in ({}, {"max": 1, "only_problems": "true"}):
                 for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                     render(w(opts), view, *size, LINUX)
+
+
+# ---- differences found against real registries (docs/plugins/domains.md "Checked against"); names are synthetic ----
+
+def test_real_world_date_and_event_forms():
+    def rec(action, date):
+        return {"objectClassName": "domain", "events": [{"eventAction": action, "eventDate": date}]}
+    want = datetime(2027, 3, 14, 23, tzinfo=timezone.utc).timestamp()
+    assert parse_record(rec("expiration", "2027-03-14T23:00:00+00:00"))["expires"] == want       # offset instead of Z
+    assert parse_record(rec("Expiration", "2027-03-14T23:00:00Z"))["expires"] == want            # capitalised action
+    assert parse_record(rec("expiration", "2027-03-14T23:00:00.123456789Z"))["expires"] == want + 0.123456  # nanoseconds
+    assert parse_record(rec("expiration", "2027-03-14T23:00:00.772Z"))["expires"] == want + 0.772
+    assert parse_record(rec("last changed", "2027-03-14T23:00:00Z"))["expires"] is None          # SIDN/Nominet style: no expiry
+
+
+def test_status_spellings_and_empty_lists():
+    r = parse_record({"objectClassName": "domain", "status": ["locked", "client hold", "serverHold", "Server Delete Prohibited"],
+                      "nameservers": []})
+    assert r["status"] == ["clienthold", "locked", "serverdeleteprohibited", "serverhold"] and r["ns"] == []
+    assert parse_record({"objectClassName": "domain", "status": []})["status"] == []             # a registry with no status
+
+
+async def test_registry_without_expiry_says_so(rdap):
+    rdap.domains["example.com"] = record("example.com", None, status=("locked",))
+    k = by_key(await poll(plugin(), rdap, domains=["example.com"]))
+    assert k["domain/example.com"].severity is Severity.UNKNOWN
+    assert "registry publishes no expiry" in k["domain/example.com"].detail
+
+
+async def test_not_found_with_registry_reason(rdap):
+    rdap.errors["example.net"] = (404, {})
+    k = by_key(await poll(plugin(), rdap))
+    d = k["domain/example.net"]
+    assert d.severity is Severity.CRIT and "not found" in d.detail and "usage restrictions" in d.detail
+
+
+async def test_rate_limit_with_retry_after_is_stale_not_crit(rdap):
+    p = plugin()
+    await poll(p, rdap)
+    rdap.errors["example.net"] = (429, {"Retry-After": "3600"})
+    k = by_key(await poll(p, rdap))
+    assert k["domain/example.net"].severity is Severity.OK and "earlier answer" in k["domain/example.net"].detail
+    k = by_key(await poll(plugin(), rdap))   # no earlier answer: unknown with the wait
+    assert k["domain/example.net"].severity is Severity.UNKNOWN and "retry after 3600" in k["domain/example.net"].detail
+
+
+async def test_redirect_is_followed(rdap):
+    rdap.domains["example.org"] = record("example.org", "2027-06-01T00:00:00Z")
+    rdap.tlds.append("org")
+    rdap.redirects["example.org"] = "/moved/domain/example.org"
+    k = by_key(await poll(plugin(), rdap, domains=["example.org"]))
+    assert k["domain/example.org"].severity is Severity.OK
+
+
+def test_unreadable_expiry_does_not_hide_a_good_one_and_retry_after_forms():
+    from ttywall.plugins.domains import _retry_after
+    body = {"objectClassName": "domain", "events": [{"eventAction": "expiration", "eventDate": "2027-03-14T23:00:00Z"},
+                                                    {"eventAction": "expiration", "eventDate": "soon"}]}
+    assert parse_record(body)["expires"] == datetime(2027, 3, 14, 23, tzinfo=timezone.utc).timestamp()
+    assert _retry_after("120") == "120 s"
+    assert _retry_after("Wed, 21 Oct 2026 07:28:00 GMT") == "Wed, 21 Oct 2026 07:28:00 GMT"
+    assert _retry_after("\x1b[2J" + "9" * 80) == "[2J" + "9" * 37
+
+
+async def test_not_found_with_broken_error_body(rdap):
+    rdap.status_override["example.net"] = 404   # empty, non-JSON body
+    d = by_key(await poll(plugin(), rdap))["domain/example.net"]
+    assert d.severity is Severity.CRIT and d.detail == "not found at the registry"

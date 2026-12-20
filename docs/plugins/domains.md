@@ -26,6 +26,27 @@ If a registry fails for one domain (rate limit, outage), the earlier answer of t
 days, marked "earlier answer"; after that the domain is `unknown`. When no domain can be looked up at all the source
 is `failed`, not "all fine".
 
+## Checked against real registries
+
+On 2026-12-20 the lookups were run against the live IANA bootstrap file and the public RDAP servers of `.com`,
+`.net`, `.org`, `.fr`, `.uk`, `.nl`, `.cz`, `.pl`, `.no` and `.ca`, asking only for the registries' own and reserved
+names. `.ch`, `.de`, `.io`, `.it`, `.at`, `.se`, `.jp`, `.us`, `.eu` and `.dk` had no RDAP server in the bootstrap file
+(the domain is `unknown`, "no RDAP server for this top-level domain"). What differs between registries, and what the
+source does:
+
+- Expiry: the `.com`, `.net`, `.org`, `.fr`, `.cz` and `.pl` registries publish an `expiration` event; the `.uk`, `.nl`
+  and `.no` registries do not, and such a domain is `unknown` ("the registry publishes no expiry date"). The event
+  name is read in any letter case.
+- Dates come as `Z`, as `+00:00`, with milliseconds or with nanoseconds; all are read.
+- Status words come as `client transfer prohibited`, `serverDeleteProhibited` or `locked` (`.nl`); they are
+  normalised, and a registry may send none.
+- A registry may send an empty or no nameserver list; the nameserver check then compares empty sets.
+- Name restrictions: a 404 can carry an RFC 9083 error object (for example `.ca` for a restricted name); its
+  description is shown after "not found at the registry".
+- HTTP 429 is shown with the `Retry-After` value when sent; the earlier answer stays on screen for up to three days.
+  A 429 could not be provoked against the live servers (one request each), it is covered by the fake server only.
+- Redirects are followed.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
