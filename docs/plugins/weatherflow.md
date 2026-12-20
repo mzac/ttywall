@@ -1,0 +1,155 @@
+# WeatherFlow Tempest plugin (`weatherflow`)
+
+Shows a WeatherFlow Tempest weather station (or an older AIR + SKY pair) without any cloud account and without Home
+Assistant in between: the hub broadcasts every observation as JSON over UDP on the local network, and ttywall listens.
+Temperature, humidity, pressure and its 3-hour trend, wind (live every 3 seconds, plus gust and lull), rain today, UV,
+solar radiation, lightning, and the station's own health (battery, signal, failed sensors).
+
+Read-only in the strictest sense: the source **only listens**. It never sends a packet, not to the hub and not to
+anyone else, and it opens no connection. Only the latest values and a short history are kept in memory; the one thing
+saved is the day's rain total (in the runtime state, so a restart keeps it).
+
+## What it needs
+
+No account, no token. The hub (the Tempest "Hub" or the older "Hub") broadcasts to the local network on **UDP port
+50222**; the format is WeatherFlow's "Tempest UDP Reference" (firmware v171 and later). ttywall must be on the same
+layer-2 network as the hub and able to receive broadcasts:
+
+- **Docker**: a broadcast does not cross into the default bridge network, and publishing `50222/udp` does not help. Use
+  `network_mode: host` (the web interface then listens on the host's ports 8080 and 8443), or a macvlan/ipvlan
+  network (docs/docker.md).
+- **Kubernetes**: the chart value `hostNetwork: true` (off by default; the namespace must allow it, Pod Security
+  `restricted` forbids it), docs/kubernetes.md.
+- **Home Assistant app**: apps cannot see LAN broadcasts. Run a relay on a host on the station's network and send the
+  packets to the app's optional port 50222/udp (docs/home-assistant.md).
+- **A relay anywhere**: any UDP forwarder works, for example
+  `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:ttywall.example.net:50222`. Set the source's `port` to the port the
+  relay sends to (the relay's packets are unicast, the source accepts them the same way).
+
+When nothing arrives, the source does not fail silently: after `stale_minutes` the station item says "no packets
+received on UDP 50222; the hub broadcasts to the local network, so a container needs host networking", and the
+source is marked stale. The **Test** button waits up to 8 seconds for one Tempest packet and says so.
+
+Another program on the same host listening on 50222 (Home Assistant's WeatherFlow integration, for example) can run
+at the same time: the socket is opened with `SO_REUSEADDR`, and every listener gets each broadcast.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `name` | string |  | **Station name.** Shown on the widgets. Empty: the serial number |
+| `port` | integer | `50222` | **UDP port.** The hub broadcasts to 50222. Another port when a relay forwards the packets |
+| `bind` | string | `"0.0.0.0"` | **Bind address.** Address to listen on; 0.0.0.0 for every interface |
+| `serials` | list of text |  | **Serial numbers.** One per line (ST-..., AR-..., SK-... or the hub HB-...). Empty: the first hub heard is used |
+| `units` | `metric` / `imperial` | `"metric"` | **Units.** metric: C, km/h, mm, hPa. imperial: F, mph, inch, inHg |
+| `wind_unit` | `kmh` / `ms` / `mph` / `kn` |  | **Wind speed unit.** Empty: km/h (metric) or mph (imperial) |
+| `elevation` | number |  | **Station elevation (m).** Metres above sea level; gives the sea-level pressure and its trend. Empty: the station pressure (m) |
+| `timezone` | string |  | **Time zone.** Where the day's rain total restarts at midnight. Empty: the server's zone |
+| `stale_minutes` | integer | `5` | **Offline after.** Minutes without a packet before the station is offline and the data stale (min) |
+| `history_hours` | integer | `6` | **History shown.** Hours the history widget shows (kept in memory) (h) |
+| `lightning_km` | number | `10` | **Lightning distance.** A strike closer than this is a problem (km) (km) |
+| `lightning_minutes` | integer | `30` | **Lightning stays.** Minutes a close strike stays a problem (min) |
+| `low_battery_v` | number | `2.4` | **Low battery.** Battery voltage below this is a problem (Tempest: 2.4 V) (V) *Advanced.* |
+| `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
+| `severity.offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **offline.** |
+| `severity.sensor` | `ok` / `info` / `warn` / `crit` | `"warn"` | **sensor.** |
+| `severity.battery` | `ok` / `info` / `warn` / `crit` | `"warn"` | **battery.** |
+| `severity.lightning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **lightning.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+<!-- END GENERATED:options -->
+
+Several stations on one network: add one source per station and filter each with `serials` (the station's or the hub's
+serial number, e.g. `ST-00000001` or `HB-00000001`). Without `serials` the source adopts the first hub it hears and
+ignores the others (the fact `other_stations` counts them). An AIR and a SKY of one hub are one station: they share
+the hub's serial, so they are read together.
+
+Units: the wire data is metric. `units: imperial` shows F, mph, inch, inHg and miles; `wind_unit` picks m/s, km/h, mph
+or knots independently. All facts and widgets use the chosen units; the unit names are facts too (`temp_unit`,
+`wind_unit`, `rain_unit`, `pressure_unit`, `dist_unit`).
+
+## What is parsed
+
+| Message | Used for |
+|---|---|
+| `obs_st` (Tempest), `obs_air` + `obs_sky` (AIR, SKY) | temperature, humidity, station pressure, wind lull/average/gust/direction, illuminance, UV, solar radiation, rain in the interval, precipitation type, lightning count and average distance, battery, report interval |
+| `rapid_wind` | instantaneous wind speed and direction (about every 3 seconds) |
+| `evt_precip` | rain started |
+| `evt_strike` | a lightning strike: distance and energy |
+| `device_status` | signal strength, uptime, firmware, battery voltage, sensor status bits |
+| `hub_status` | hub signal strength, uptime, firmware |
+
+Datagrams are checked before use: more than 4 KiB, not JSON, an unknown type, a missing serial number, a missing or
+short array, a time before the year 2000 or values outside plausible ranges are dropped and counted (fact `dropped`);
+a null value (a failed sensor) stays empty and the widget shows `-`. Nothing in a packet reaches the screen except
+numbers; serial numbers are limited to printable text.
+
+## Derived values
+
+- **Sea-level pressure** from the station pressure, the temperature and the `elevation` option (hypsometric formula).
+  Without `elevation` the pressure is the station pressure (fact `sea_level` says which).
+- **Pressure trend** over 3 hours from the in-memory history, with at least 90 minutes of it (scaled to 3 hours):
+  `rising`, `falling` or `steady` (less than 1 hPa), with the change as `pressure_trend`. Nothing before there is
+  enough history; a restart starts the history again.
+- **Feels like**: heat index (NWS) from 26.7 C with 40 % humidity or more, wind chill (Environment Canada) at 10 C or
+  less with wind above 4.8 km/h, the plain temperature in between. **Dew point**: Magnus formula.
+- **Rain today**: the sum of the observations since local midnight (`timezone`, else the server's zone), a repeated
+  observation is not counted twice, the total restarts at midnight even when no packet arrives, and it survives a
+  restart of ttywall within the same day.
+- **Lightning in the last hour**: the count of the observations plus strike events newer than the last observation.
+
+## What counts as a problem
+
+| Item | When | Default |
+|---|---|---|
+| `station` | no packet for `stale_minutes` (also when none ever arrived: with the host networking hint) | `warn` (`offline`) |
+| `battery` | battery below `low_battery_v` (2.4 V) | `warn` |
+| `sensor/<name>` | the station reports a failed sensor (lightning, pressure, temperature, humidity, wind, rain, light/UV) or a depleted power booster; lightning noise and disturbers are only shown in the `sensors` fact | `warn` (`sensor`) |
+| `lightning` | the last strike is closer than `lightning_km` and not older than `lightning_minutes` | `warn` |
+| `rain` | rain started (`evt_precip`, 15 minutes) or the station reports precipitation | `info` |
+
+`severity` maps `offline`, `sensor`, `battery` and `lightning` to ok, info, warn or crit (ok hides the item). A healthy
+station has one `ok` item. Packets from the station give the keep-alive; while no packet has arrived for
+`stale_minutes` the source is stale and the last values stay on screen with their age.
+
+## Facts
+
+Named like the Open-Meteo `weather` source where the meaning is the same, so a page can use either: `temperature`,
+`apparent`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `precipitation`, `place`, `strip`, and the unit
+facts. All are for the `value` widget (`{fact: temperature, source: wx}`).
+
+| Fact | Meaning |
+|---|---|
+| `temperature`, `apparent`, `dew_point`, `humidity` | air temperature, feels like, dew point, relative humidity (%) |
+| `pressure`, `pressure_station`, `pressure_trend`, `trend`, `sea_level` | pressure (sea level when `elevation` is set), the raw station pressure, change over 3 h, `rising`/`falling`/`steady`, whether `pressure` is reduced |
+| `wind`, `wind_gust`, `wind_lull`, `wind_dir`, `wind_dir_text` | the last observation: average, gust, lull, direction in degrees and as a compass point |
+| `wind_now`, `wind_now_dir`, `wind_now_text` | the latest `rapid_wind` sample |
+| `wind_gust_history`, `wind_dir_hist` | 10 minutes of the fastest wind in 30-second steps; samples per compass point (N, NE, ... NW) |
+| `precipitation`, `rain_today`, `precip_type`, `raining` | rain in the last interval, since midnight, `none`/`rain`/`hail`/`rain+hail`, raining now |
+| `uv`, `illuminance`, `solar` | UV index, lux, W/m2 |
+| `lightning_1h`, `lightning_dist`, `lightning_age` | strikes in the last hour, distance of the last one, minutes since |
+| `battery`, `rssi`, `hub_rssi`, `uptime`, `hub_uptime`, `firmware`, `hub_firmware`, `sensors`, `station`, `hub` | station health |
+| `temp_history`, `pressure_history`, `wind_history`, `rain_history` | up to 60 steps over `history_hours` (rain is the sum per step) |
+| `online`, `packets`, `dropped`, `other_stations`, `last_packet` | listener state |
+
+## Widgets
+
+| Widget | Shows |
+|---|---|
+| `<id>.now` | the temperature in big digits (from 56 columns and 7 rows, else one line), feels like, humidity, dew point, pressure and trend arrow, wind and gust, rain today and UV, lightning, a line when offline |
+| `<id>.wind` | a compass with the marker on the side the wind comes from, speed, gust, lull and average, the 10-minute gust sparkline, a direction histogram |
+| `<id>.history` | temperature, pressure, wind and rain over the last hours as sparklines |
+| `<id>.station` | serial numbers, battery, signal, sensor status, uptime, firmware, age of the last packet |
+
+All render from 40x8. In graphics mode the same text is drawn; a wind compass and charts as pixels are not built.
+
+## Request rate
+
+None: nothing is requested. About 20 datagrams a minute arrive (a wind sample every 3 seconds, an observation every
+minute, status every 10 to 15 minutes); the source publishes at most once a second.
+
+## The account to create
+
+None: there is nothing to log in to. The only requirement is network reachability of the hub's broadcast (above); the
+hub needs no configuration (UDP broadcast is on by default).

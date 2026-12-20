@@ -12,5 +12,6 @@ configuration:
     name: Let a Home Assistant source use the Supervisor
     description: Off by default. When on, a Home Assistant source can use the Supervisor's proxy instead of a token of its own. Broad access (ttywall only reads); a dedicated user's token is safer.
 network:
+  50222/udp: Only for the weatherflow source, a relay forwards the weather hub's UDP broadcasts here (the hub itself broadcasts to the local network, which an app cannot see). Leave empty otherwise.
   8443/tcp: Displays (Raspberry Pi or other Linux consoles) connect here with TLS, and the ttywall web interface is reachable here with ttywall accounts. Needed for displays.
   2222/tcp: Optional SSH viewer. Leave disabled unless you know you need it.
