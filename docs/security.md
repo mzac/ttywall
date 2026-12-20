@@ -27,6 +27,14 @@ which ttywall generates (mode 0600) on first start.
 - Secrets are write-only in the web interface and API, and are not in logs, metrics, exports or unencrypted backups.
 - Secrets can also be given as `*_file` / `*_env` references in the bootstrap file; web users cannot add those.
 
+## Running commands (`exec`)
+
+The `exec` source runs a command on the server as the ttywall user, so it is refused unless the server's environment has
+`TTYWALL_ALLOW_EXEC=1` (the web interface cannot set it). The command is an argument list without a shell, gets an almost
+empty environment, no stdin and a timeout, and its output is validated like any source's text. Keep such sources in the
+bootstrap file and set `TTYWALL_CONFIG_READONLY=1` when you do not want every administrator to be able to add one:
+[docs/plugins/exec.md](plugins/exec.md).
+
 ## First start and the default administrator
 
 A new instance accepts `admin` / `admin` and forces a new password at the first sign-in. Until it is changed, pairing and
