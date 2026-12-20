@@ -1,0 +1,30 @@
+# One relay sidecar for the Layer 2 services (docs/docker.md "Layer 2 services"): broadcasts and multicast
+# (WeatherFlow Tempest, mDNS, SSDP) do not enter a Docker bridge network. The relay runs with host networking,
+# only receives (it never sends anything onto the LAN) and forwards each datagram to a unicast loopback port that
+# ttywall publishes.
+# Use together with the production file:  docker compose -f compose.yml -f deploy/docker/compose.relay.yml up -d
+# Edit the interface (RELAY_IFACE), remove the rules you do not need. Rules: SOURCE>host:port[,iface=,sender=1,max-size=]
+services:
+  ttywall:
+    ports:
+      - "127.0.0.1:50223:50222/udp"   # Tempest broadcasts
+      - "127.0.0.1:55353:55353/udp"   # mDNS, wrapped with the sender address (sender=1)
+      - "127.0.0.1:51900:51900/udp"   # SSDP, wrapped
+
+  relay:
+    image: ghcr.io/mzac/ttywall:latest   # same image as ttywall; use the same tag
+    command: ["python", "-m", "ttywall", "relay", "forward"]
+    environment:
+      TTYWALL_RELAY_IFACE: "eth0"   # the LAN interface the multicast groups are joined on
+      TTYWALL_RELAY_FORWARDS: |
+        udp:50222>127.0.0.1:50223
+        mdns>127.0.0.1:55353,sender=1
+        ssdp>127.0.0.1:51900,sender=1
+    network_mode: host
+    healthcheck:
+      disable: true   # the image's check asks the web interface, which the relay does not have
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
