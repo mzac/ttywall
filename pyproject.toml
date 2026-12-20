@@ -16,6 +16,8 @@ dependencies = [
     "jsonschema",
     "cryptography",
     "Jinja2",
+    "icalendar>=6.1",  # source `calendar`: ICS parsing (VTIMEZONE, all-day), imported only by plugins/_ical.py
+    "recurring-ical-events>=3",  # source `calendar`: RRULE/RDATE/EXDATE/RECURRENCE-ID expansion
     "Pillow",  # graphics pages (D26); imported lazily, the server runs text-only without it
 ]
 
@@ -69,6 +71,7 @@ hazards = "ttywall.plugins.hazards:HazardsPlugin"
 weatherflow = "ttywall.plugins.weatherflow:WeatherFlowPlugin"
 weather = "ttywall.plugins.weather:WeatherPlugin"
 advisories = "ttywall.plugins.advisories:AdvisoriesPlugin"
+calendar = "ttywall.plugins.calendar_ics:CalendarPlugin"
 updates = "ttywall.plugins.updates:UpdatesPlugin"
 camera = "ttywall.plugins.camera:CameraPlugin"
 protect = "ttywall.plugins.protect:ProtectPlugin"
