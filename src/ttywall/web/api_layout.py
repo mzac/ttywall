@@ -52,7 +52,7 @@ def _key_pages(keys: Any) -> list[tuple[str, str]]:
 
 def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
     """Where each page is used (issue #220), computed from the stored config, never stored:
-    ``{page: [{"kind": dashboard|display|key|schedule, "id": ..., "detail": ...}]}``. A display counts through
+    ``{page: [{"kind": dashboard|display|key|schedule|webhook, "id": ..., "detail": ...}]}``. A display counts through
     the pages it can show (``Config.page_names_for``: its dashboard, else its own list; a display with neither
     shows every page and is not counted, so it cannot hide pages used nowhere else), a custom key through
     ``keys:`` on a dashboard or ``displays.<id>.keyboard.keys``, a schedule through ``set.page``. Disabled
@@ -88,6 +88,11 @@ def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
     for o in ctx.settings.list_objects("schedules"):
         st = o.doc.get("set") if isinstance(o.doc, dict) else None
         add(st.get("page") if isinstance(st, dict) else None, "schedule", o.id, f"schedule {o.id}", o.enabled)
+    for o in ctx.settings.list_objects("webhooks"):  # rules that show the page (#525)
+        for r in (o.doc.get("rules") or []) if isinstance(o.doc, dict) else []:
+            do = r.get("do") if isinstance(r, dict) else None
+            if isinstance(do, dict):
+                add(do.get("page"), "webhook", o.id, f"webhook {o.id}", o.enabled)
     return out
 
 

@@ -23,6 +23,7 @@ BACKOFF_MAX = 300.0
 AUTH_RETRY = 900.0  # 15 min: no fast retry, avoids lock-outs
 HEALTHY_AFTER = 60.0  # a run that published this long resets the back-off
 SWEEP_EVERY = 5.0
+BUILTIN_SOURCES = frozenset({"webhooks"})  # sources the server feeds itself (#525): never removed as "gone"
 MAX_ERROR_LEN = 200
 
 _URL_CRED = re.compile(r"(://)[^/\s:@]+(:[^/\s@]*)?@")
@@ -168,7 +169,7 @@ class Scheduler:
                     m.remove(source=sid)
         # store-only sources (e.g. a plugin that never started) that are gone
         for sid in self.store.source_ids():
-            if sid not in wanted and sid not in removed:
+            if sid not in wanted and sid not in removed and sid not in BUILTIN_SOURCES:
                 self.store.remove_source(sid)
                 removed.append(sid)
         started: list[str] = []

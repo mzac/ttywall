@@ -343,7 +343,7 @@ class SettingsStore:
 
     def rename_page(self, old: str, new: str, *, actor: str = "system") -> list[str]:
         """Rename a ``ui`` page and every reference to it (dashboards: pages, rotate_pages, dwell; display
-        assignments: pages; schedules: set.page), in one revision. Refused (``LockedError``) when the page or an
+        assignments: pages; schedules: set.page; webhook rules: do.page), in one revision. Refused (``LockedError``) when the page or an
         object that names it is managed by the configuration file, ``KeyError`` when it does not exist,
         ``ConfigError`` when ``new`` is taken. Returns the references changed ("dashboards/main", ...)."""
 
@@ -360,12 +360,17 @@ class SettingsStore:
                 raise ConfigError(f"a page named {new!r} exists already")
             self.validate_object("pages", new, cur.doc)
             changed: list[tuple[str, ObjectRow, Any]] = []
-            for kind in ("dashboards", "display_configs", "schedules"):
+            for kind in ("dashboards", "display_configs", "schedules", "webhooks"):
                 for o in self.list_objects(kind):
                     if not isinstance(o.doc, dict):
                         continue
                     d = json.loads(json.dumps(o.doc))
-                    if kind in ("dashboards", "display_configs"):
+                    if kind == "webhooks":  # rules that switch a display to the page (#525)
+                        for r in d.get("rules") or ():
+                            do = r.get("do") if isinstance(r, dict) else None
+                            if isinstance(do, dict) and do.get("page") == old:
+                                do["page"] = new
+                    elif kind in ("dashboards", "display_configs"):
                         for key in ("pages", "rotate_pages"):
                             if isinstance(d.get(key), list):
                                 d[key] = [swap(p) for p in d[key]]

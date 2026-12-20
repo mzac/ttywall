@@ -58,7 +58,7 @@ is locked in the web interface, as other file objects are (its signing secret an
 | `name` | Shown in the test result and the audit log. |
 | `when` | A condition, or a list of them that must all hold. |
 | `displays` | Display ids, or `all` (default). Unknown ids are skipped and reported in the test. |
-| `for` | Duration (`90`, `30s`, `5m`, `2h`). Puts back what `page`, `dashboard` and `screen` changed; a camera is shown for that long; a message lasts that long. Memory only: a restart forgets a pending return. |
+| `for` | Duration (`90`, `30s`, `5m`, `2h`). Puts back what `page`, `dashboard` and `screen` changed; a camera is shown for that long; a message lasts that long. A pending return is kept in the runtime state: after a restart it still happens on time (at once when it fell due while ttywall was down), under the same "latest command wins" rule. |
 | `cooldown` | Another match inside this time is counted as a delivery but does nothing. |
 | `do` | One or more actions, below. |
 
@@ -76,7 +76,9 @@ docs/architecture.md 17.5.
 | `screen: on` or `off` | Wake or blank the display. |
 | `identify: true` | The full-screen id for five seconds. |
 | `camera: name` | A camera full screen on a graphics display for `for` (default 2 minutes), as the `camera` command (docs/plugins/camera.md). |
-| `message: {text, title, severity, flash}` | Post a message (docs/messages.md) for the rule's displays (all when the rule names none), lasting `for`. |
+| `message: {text, title, severity, flash, key}` | Post a message (docs/messages.md) for the rule's displays (all when the rule names none), lasting `for`. With a `key` (text, `{path}` placeholders allowed) a repeated firing replaces its message and a `clear` with the same key removes it. |
+| `problem: {title, key, severity, detail}` or `problem: "title"` | Raise a problem item (info, `warn` by default, or `crit`) in the built-in source `webhooks`: it shows in the problem lists, counts in alerts and the MQTT summary like any source's problems, and ends after `for` (a day when there is no `for`) or by a `clear`. The key defaults to the rule name; the same key updates the item instead of adding one. |
+| `clear: key` (or a list of up to 10) | End the message and the problem that this webhook keyed with `key` (placeholders allowed). Nothing happens when there is none. Keys belong to the webhook: two webhooks never clear each other's. |
 
 All commands go through the same controller as MQTT and the web interface; the origin is `webhook <id>` in the audit log
 (`webhook_fire`: the rule name and the number of actions, never the body) and in the provenance shown on the Schedules page.
@@ -114,8 +116,13 @@ The form's "Start from" fills the rules; the paths and values below are syntheti
 | `grafana` | Grafana's webhook contact point. |
 | `uptime-kuma` | Uptime Kuma's Webhook notification (JSON): a message when `heartbeat.status == 0` (down). |
 
-Message presets end after one hour (`for`); a resolved alert does not clear its message by itself (add a rule that posts
-nothing else, or delete the message on the Messages page).
+The Alertmanager, Grafana and Uptime Kuma presets key their messages on the alert name (the monitor name) and carry a
+second rule that clears it when the resolved payload arrives (`status == "resolved"`, `heartbeat.status == 1`). Messages
+still end after one hour (`for`) when no resolved delivery comes. Existing webhooks keep their rules: add the clearing
+rule and a `key` to the message by hand.
+
+Keyed messages, problems and pending returns survive a restart; a page renamed in Layout is renamed in the webhook rules
+that show it, and the page's "used by" list names the webhook.
 
 ## Test and history
 
@@ -127,5 +134,5 @@ refused calls that do not name a valid webhook count under `hook="-"`).
 
 ## Not built yet
 
-A problem item in a built-in `webhooks` source (#85 push feeds), clearing a message when a resolved alert arrives, a page
-editor for the rules (the form takes the rules as JSON), pages and dashboards of a rule followed when they are renamed.
+A form editor for the rules (the form takes the rules as JSON), dashboards of a rule followed when they are renamed
+(dashboards cannot be renamed yet), moving Webhooks under Settings.

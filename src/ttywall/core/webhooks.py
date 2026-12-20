@@ -45,7 +45,10 @@ SECRET_BYTES = 24  # 192 bits, URL-safe text of 32 characters
 SIGNATURE_HEADER = "X-Ttywall-Signature"
 SECRET_NAME = "signing_secret"  # the stored secret of a hook that checks signatures (settings store, kind 'webhooks')
 HOOK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
-ACTIONS = ("page", "dashboard", "screen", "identify", "camera", "message")
+ACTIONS = ("page", "dashboard", "screen", "identify", "camera", "message", "problem", "clear")
+SOURCE_ID = "webhooks"  # the built-in source that holds the problems rules raise (#525)
+PROBLEM_TTL = 86400.0  # a problem without `for:` ends by itself after a day when no resolved delivery clears it
+MAX_KEYS = 200  # keyed messages and problems kept per hub
 REVERTS = ("page", "dashboard", "screen")  # what `for:` puts back
 SEVERITIES = ("info", "warn", "crit")
 
@@ -336,6 +339,29 @@ def parse_rule(where: str, doc: Mapping[str, Any], parse_duration: Callable[[Any
         if m.get("severity", "info") not in SEVERITIES:
             raise WebhookError(f"{where}.do.message.severity: one of {', '.join(SEVERITIES)}")
         do["message"] = dict(m)
+    if "message" in do and do["message"].get("key") is not None:
+        k = do["message"]["key"]
+        if not (isinstance(k, str) and k.strip()):
+            raise WebhookError(f"{where}.do.message.key: a text such as {{alerts[0].labels.alertname}}")
+    if "problem" in do:
+        pr = do["problem"]
+        if isinstance(pr, str):
+            pr = {"title": pr}
+        if not isinstance(pr, Mapping) or not isinstance(pr.get("title"), str) or not pr["title"].strip():
+            raise WebhookError(f"{where}.do.problem: a title, or {{title, key, severity, detail}}")
+        if pr.get("severity", "warn") not in SEVERITIES:
+            raise WebhookError(f"{where}.do.problem.severity: one of {', '.join(SEVERITIES)}")
+        for k in ("key", "detail"):
+            if pr.get(k) is not None and not isinstance(pr[k], str):
+                raise WebhookError(f"{where}.do.problem.{k}: text")
+        do["problem"] = dict(pr)
+    if "clear" in do:
+        cl = do["clear"]
+        cl = [cl] if isinstance(cl, str) else list(cl) if isinstance(cl, (list, tuple)) else None
+        if not cl or len(cl) > 10 or not all(isinstance(k, str) and k.strip() for k in cl):
+            raise WebhookError(f"{where}.do.clear: the key (a text, {{path}} placeholders allowed) of the message or "
+                               f"problem to end, or a list of up to 10")
+        do["clear"] = cl
     if "camera" in do and not (isinstance(do["camera"], str) and do["camera"].strip()):
         raise WebhookError(f"{where}.do.camera: the name of a camera")
     for k in ("page", "dashboard"):
@@ -439,6 +465,89 @@ class WebhookHub:
         self._last_fire: dict[tuple[str, int], float] = {}
         self._pending: dict[tuple[str, str], _Pending] = {}
         self.deliveries: dict[str, deque[Delivery]] = {}
+        # keyed messages and problems (#525): "hook:key" -> {"message": id, "problem": {...}}; ended by `clear` or the ttl
+        self._keys: dict[str, dict[str, Any]] = {}
+        self.restore()
+
+    # -- surviving a restart (#525) --------------------------------------------------------------------
+
+    def _persist(self) -> None:
+        save = getattr(self.store, "save_webhooks", None)
+        if save is None:
+            return
+        try:
+            save({"pending": [{"d": d, "prop": pr, "due": p.due, "prev": p.prev, "stamp": p.stamp, "by": p.by, "hook": p.hook}
+                              for (d, pr), p in self._pending.items()],
+                  "keys": self._keys})
+        except Exception:  # noqa: BLE001 - a save failure never loses the delivery
+            log.warning("webhooks: cannot save the state")
+
+    def restore(self) -> None:
+        """Load the pending ``for:`` returns, keyed messages and problems from the runtime state. A return that fell
+        due while ttywall was down happens at once (``_still_ours`` still guards it with the saved provenance)."""
+        doc = getattr(self.store, "webhook_state", None)
+        if not isinstance(doc, dict):
+            return
+        for e in doc.get("pending") or ():
+            try:
+                self._pending[(str(e["d"]), str(e["prop"]))] = _Pending(float(e["due"]), e.get("prev"), float(e["stamp"]),
+                                                                       str(e["by"])[:80], str(e["hook"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        keys = doc.get("keys")
+        now = self.clock()
+        if isinstance(keys, dict):
+            for k, v in list(keys.items())[:MAX_KEYS]:
+                if not isinstance(v, dict):
+                    continue
+                pr = v.get("problem")
+                if isinstance(pr, dict) and float(pr.get("until", 0) or 0) <= now:
+                    v = {kk: vv for kk, vv in v.items() if kk != "problem"}
+                msgs = getattr(self.store, "messages", None)
+                mid = v.get("message")
+                if mid and not (msgs is not None and mid in getattr(msgs, "_items", {})):
+                    v = {kk: vv for kk, vv in v.items() if kk != "message"}
+                if v:
+                    self._keys[str(k)] = v
+        if self._keys:
+            self._publish_problems()
+        for p in self._pending.values():
+            self._schedule(max(0.0, p.due - now))
+
+    def _schedule(self, delay: float) -> None:
+        try:
+            asyncio.get_running_loop().call_later(delay + 0.05, self.tick)
+        except RuntimeError:
+            pass  # no loop (tests): tick() is called by hand
+
+    def _publish_problems(self) -> None:
+        """Make the source ``webhooks`` hold exactly the live problems of the keys."""
+        from ttywall.core.severity import Severity
+        from ttywall.core.state import Item, Snapshot
+
+        sev = {"info": Severity.INFO, "warn": Severity.WARN, "crit": Severity.CRIT}
+        items = []
+        for k, v in sorted(self._keys.items()):
+            pr = v.get("problem")
+            if isinstance(pr, dict):
+                items.append(Item(key=k, title=str(pr.get("title", ""))[:MAX_FIELD * 2], severity=sev.get(pr.get("severity"), Severity.WARN),
+                                  detail=str(pr.get("detail") or "")[:200], since=pr.get("since"), labels={"hook": k.split(":", 1)[0]}))
+        try:
+            self.store.register_source(SOURCE_ID, 10.0**9)
+            self.store.publish(SOURCE_ID, Snapshot(items=tuple(items)))
+        except Exception:  # noqa: BLE001
+            log.exception("webhooks: cannot publish the problems")
+
+    def _end_key(self, k: str) -> bool:
+        v = self._keys.pop(k, None)
+        if not v:
+            return False
+        if v.get("message"):
+            try:
+                self.controller.delete_message(v["message"], by="webhook", audit=False)
+            except Exception:  # noqa: BLE001
+                log.warning("webhooks: cannot delete a message")
+        return True
 
     # -- the public entry (secret URL) ----------------------------------------------------------------
 
@@ -544,6 +653,10 @@ class WebhookHub:
             del self._last_fire[k]
         for k in [k for k, p in self._pending.items() if p.hook == hook_id]:
             del self._pending[k]
+        for k in [k for k in self._keys if k.startswith(hook_id + ":")]:
+            self._end_key(k)
+        self._publish_problems()
+        self._persist()
 
     def _targets(self, rule: Rule, cfg: Any) -> tuple[list[str], list[str]]:
         known = list(cfg.displays)
@@ -558,6 +671,12 @@ class WebhookHub:
         cfg, c, do = self.config(), self.controller, rule.do
         targets, unknown = self._targets(rule, cfg)
         notes = [f"unknown display {d}" for d in unknown]
+        for tmpl in do.get("clear", ()):
+            k = f"{hook.id}:{fill(tmpl, body)}"[:120]
+            notes.append(f"cleared {k.split(':', 1)[1]}" if self._end_key(k) else f"nothing to clear for {k.split(':', 1)[1]}")
+        if "clear" in do:
+            self._publish_problems()
+            self._persist()
         for d in targets:
             try:
                 if "dashboard" in do:
@@ -603,14 +722,48 @@ class WebhookHub:
             if m.get("flash") is not None:
                 fields["flash"] = bool(m["flash"])
             text = fill(m["text"], body)
+            mkey = f"{hook.id}:{fill(m['key'], body)}"[:120] if m.get("key") else None
+            if mkey is not None and mkey in self._keys and self._keys[mkey].get("message"):
+                self._end_key_message(mkey)  # a repeated firing replaces its message
             for target in ([None] if not rule.displays else targets):
                 try:
-                    c.post_message(text, by=by, origin="webhook", config=cfg, audit=False,
-                                   target="all" if target is None else f"display:{target}", **fields)
+                    posted = c.post_message(text, by=by, origin="webhook", config=cfg, audit=False,
+                                            target="all" if target is None else f"display:{target}", **fields)
                     notes.append("message" + ("" if target is None else f" for {target}"))
+                    if mkey is not None and target is None and len(self._keys) < MAX_KEYS:
+                        self._keys.setdefault(mkey, {})["message"] = posted.id
                 except MessageRefused as e:
                     notes.append(f"message refused: {e.code}")
+        if "problem" in do:
+            notes.append(self._raise_problem(hook, rule, body, now))
+        if "message" in do or "problem" in do:
+            self._persist()
         return notes
+
+    def _end_key_message(self, k: str) -> None:
+        v = self._keys.get(k, {})
+        mid = v.pop("message", None)
+        if mid:
+            try:
+                self.controller.delete_message(mid, by="webhook", audit=False)
+            except Exception:  # noqa: BLE001
+                log.warning("webhooks: cannot delete a message")
+        if not v:
+            self._keys.pop(k, None)
+
+    def _raise_problem(self, hook: Webhook, rule: Rule, body: Any, now: float) -> str:
+        pr = rule.do["problem"]
+        title = fill(pr["title"], body)
+        key = f"{hook.id}:{fill(pr['key'], body) if pr.get('key') else (rule.name or title)}"[:120]
+        if key not in self._keys and len(self._keys) >= MAX_KEYS:
+            return "problem refused: too many"
+        cur = self._keys.get(key, {}).get("problem") or {}
+        self._keys.setdefault(key, {})["problem"] = {
+            "title": title, "severity": pr.get("severity", "warn"), "detail": fill(pr.get("detail") or "", body),
+            "until": now + (rule.hold or PROBLEM_TTL), "since": cur.get("since") or now}
+        self._publish_problems()
+        self._schedule(rule.hold or PROBLEM_TTL)
+        return f"problem {title}"
 
     # -- `for:` --------------------------------------------------------------------------------------
 
@@ -639,16 +792,33 @@ class WebhookHub:
             return
         stamp = float(self.store.display_prov(d).get(prop, {}).get("at", now))
         self._pending[(d, prop)] = _Pending(now + rule.hold, prev, stamp, by, hook)
-        try:
-            asyncio.get_running_loop().call_later(rule.hold + 0.05, self.tick)
-        except RuntimeError:
-            pass  # no loop (tests): tick() is called by hand
+        self._schedule(rule.hold)
 
     def tick(self, now: float | None = None) -> list[str]:
         """Put back what ``for:`` has run out for, unless another command came after the hook's. Returns what it did."""
         now = self.clock() if now is None else now
         done: list[str] = []
-        for key in [k for k, p in self._pending.items() if p.due <= now]:
+        ended = [k for k, v in self._keys.items() if isinstance(v.get("problem"), dict) and float(v["problem"].get("until", 0)) <= now]
+        for k in ended:
+            v = self._keys[k]
+            v.pop("problem", None)
+            if not v:
+                del self._keys[k]
+        if ended:
+            self._publish_problems()
+        due = [k for k, p in self._pending.items() if p.due <= now]
+        board = getattr(self.store, "messages", None)
+        if board is not None:
+            board.prune()
+        msgs = getattr(board, "_items", None)
+        if msgs is not None:  # a message that ran out by itself leaves no key behind
+            for k, v in list(self._keys.items()):
+                if v.get("message") and v["message"] not in msgs:
+                    v.pop("message")
+                    if not v:
+                        del self._keys[k]
+                        ended.append(k)
+        for key in due:
             p = self._pending.pop(key)
             d, prop = key
             if not self._still_ours(d, prop, p):
@@ -667,6 +837,8 @@ class WebhookHub:
                 done.append(f"{d}.{prop}")
             except Exception:  # noqa: BLE001
                 log.exception("webhook %s: cannot put %s of %s back", p.hook, prop, d)
+        if ended or due:
+            self._persist()
         return done
 
     def pending(self) -> list[dict[str, Any]]:
@@ -681,10 +853,13 @@ PRESETS: dict[str, dict[str, Any]] = {
         "help": "Alertmanager's webhook_configs body (version 4): status, alerts[].labels.alertname. Add the URL as a "
                 "webhook receiver with send_resolved: true.",
         "rules": [{"name": "alert firing", "when": ['status == "firing"', 'alerts[*].labels.severity in ["critical", "page"]'],
-                   "do": {"message": {"text": "{alerts[0].labels.alertname}: {alerts[0].annotations.summary}", "severity": "crit"}},
+                   "do": {"message": {"text": "{alerts[0].labels.alertname}: {alerts[0].annotations.summary}", "severity": "crit",
+                                      "key": "{alerts[0].labels.alertname}"}},
                    "for": "1h"},
                   {"name": "warning firing", "when": ['status == "firing"', 'alerts[*].labels.severity == "warning"'],
-                   "do": {"message": {"text": "{alerts[0].labels.alertname}", "severity": "warn"}}, "for": "1h"}],
+                   "do": {"message": {"text": "{alerts[0].labels.alertname}", "severity": "warn",
+                                      "key": "{alerts[0].labels.alertname}"}}, "for": "1h"},
+                  {"name": "alert resolved", "when": ['status == "resolved"'], "do": {"clear": "{alerts[0].labels.alertname}"}}],
         "sample": {"version": "4", "status": "firing", "receiver": "ttywall",
                    "alerts": [{"status": "firing", "labels": {"alertname": "NodeDown", "severity": "critical", "instance": "node1"},
                                "annotations": {"summary": "node1 is down"}}]},
@@ -694,7 +869,8 @@ PRESETS: dict[str, dict[str, Any]] = {
         "help": "Uptime Kuma's Webhook notification (Content type: application/json): heartbeat.status is 0 for down and "
                 "1 for up.",
         "rules": [{"name": "monitor down", "when": ["heartbeat.status == 0"],
-                   "do": {"message": {"text": "{monitor.name} is down", "severity": "crit"}}, "for": "1h"}],
+                   "do": {"message": {"text": "{monitor.name} is down", "severity": "crit", "key": "{monitor.name}"}}, "for": "1h"},
+                  {"name": "monitor up", "when": ["heartbeat.status == 1"], "do": {"clear": "{monitor.name}"}}],
         "sample": {"msg": "[Example] [Down] connection refused", "monitor": {"name": "Example", "url": "https://example.com"},
                    "heartbeat": {"status": 0, "msg": "connection refused", "time": "2026-01-01 12:00:00"}},
     },
@@ -702,7 +878,9 @@ PRESETS: dict[str, dict[str, Any]] = {
         "title": "Grafana alerting",
         "help": "Grafana's webhook contact point (the Alertmanager-shaped body): status and alerts[].labels.alertname.",
         "rules": [{"name": "alert firing", "when": ['status == "firing"'],
-                   "do": {"message": {"text": "{alerts[0].labels.alertname}", "severity": "warn"}}, "for": "1h"}],
+                   "do": {"message": {"text": "{alerts[0].labels.alertname}", "severity": "warn",
+                                      "key": "{alerts[0].labels.alertname}"}}, "for": "1h"},
+                  {"name": "alert resolved", "when": ['status == "resolved"'], "do": {"clear": "{alerts[0].labels.alertname}"}}],
         "sample": {"status": "firing", "title": "[FIRING:1] HighLoad", "alerts": [{"status": "firing", "labels": {"alertname": "HighLoad"}}]},
     },
     "protect": {
