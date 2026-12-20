@@ -115,7 +115,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
-| `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect cameras: pictures and status. |
+| `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect: cameras (pictures), sensors, lights and NVR status. |
 
 **Cloud**
 

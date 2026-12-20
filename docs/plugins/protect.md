@@ -1,9 +1,9 @@
 # UniFi Protect plugin (`protect`)
 
-Cameras of a UniFi Protect console through its **Integration API**: the list of cameras (with an offline problem each),
-and snapshots (or, optionally, the RTSPS live stream through ffmpeg) for camera pages
+Cameras, sensors, lights and the console of a UniFi Protect console through its **Integration API**: the list of
+cameras (with an offline problem each), sensor and light health, NVR facts, and snapshots (or, optionally, the RTSPS live stream through ffmpeg) for camera pages
 ([camera.md](camera.md#a-camera-page)). Read-only: the plugin has one request function that can only issue `GET`, and
-only for four paths. The same API has `PATCH`, PTZ and a `POST` that creates streams: none of them is reachable.
+only for the paths in the table below. The same API has `PATCH`, PTZ and a `POST` that creates streams: none of them is reachable.
 
 **Needs `ffmpeg`** (in the container image) only when `stream` is not `off`; snapshots work without it. The source picker
 shows a needs-tool badge when `ffmpeg` is not on the server's PATH.
@@ -14,6 +14,9 @@ Checked against Ubiquiti's published OpenAPI document for UniFi Protect 7.2.105 
 |---|---|
 | Test | `GET /proxy/protect/integration/v1/meta/info` |
 | Camera list | `GET .../v1/cameras` (`id`, `name`, `state`: `CONNECTED`, `CONNECTING`, `DISCONNECTED`) |
+| Sensors (option `sensors`, default on) | `GET .../v1/sensors` (`state`, `batteryStatus.percentage`/`isLow`, `stats.temperature/humidity/light.value`, `isOpened`) |
+| Lights (option `lights`) | `GET .../v1/lights` (`state`, `isLightOn`) |
+| NVR (option `nvr`, default on) | `GET .../v1/nvrs` (name) and the version from `meta/info` |
 | Picture | `GET .../v1/cameras/{id}/snapshot?highQuality=true|false` (`image/jpeg`, 503 when the camera is offline) |
 | Live stream (optional) | `GET .../v1/cameras/{id}/rtsps-stream` (`high`/`medium`/`low`/`package`: a URL or null) |
 
@@ -26,7 +29,7 @@ Create an API key in Protect (Integrations) and give it as the `api_key` secret;
 1. The header is `X-API-KEY`.
 2. Whether a key can be limited to reading. The document has no scopes, so **the key can probably also change
    things**: make it with a dedicated, restricted Protect user if your version allows it. ttywall only ever sends the
-   four `GET`s above.
+   `GET`s above.
 3. A bad key answers 401 or 403 (both are "auth failed", not retried for 15 minutes) and what rate limit applies
    (429 backs off).
 4. The size and speed of a snapshot without `high_quality` (reports say 640x360).
@@ -46,8 +49,15 @@ verification off.
 | `high_quality` | boolean | `false` | **High quality snapshots.** Ask for the full resolution snapshot (larger, slower) |
 | `stream` | `off` / `low` / `medium` / `high` | `"off"` | **Live stream.** off: snapshots. Otherwise ffmpeg reads this RTSPS stream (VERIFY on a console) *Advanced.* |
 | `cameras` | list of text |  | **Only these cameras.** Camera names or ids, one per line (empty: all) |
+| `sensors` | boolean | `true` | **Sensors.** Read the sensors (battery, leak, door/window, temperature, humidity, light) |
+| `lights` | boolean | `false` | **Lights.** Read the floodlights (connected, on/off) |
+| `nvr` | boolean | `true` | **NVR.** Read the console (name, version; load and storage when the console reports them. VERIFY) |
 | `severity` | group |  | **Severity overrides.** *Advanced.* |
 | `severity.camera_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Camera offline.** |
+| `severity.sensor_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor or light offline.** |
+| `severity.battery_low` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor battery low.** |
+| `severity.leak` | `ok` / `info` / `warn` / `crit` | `"crit"` | **Leak detected.** |
+| `severity.tamper` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor tampering.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -69,3 +79,23 @@ are used. Snapshots go to the console one at a time (a console answers some requ
 A camera whose state is `DISCONNECTED` is an item `camera/<id>` with the severity `severity.camera_offline` (default
 warn); `CONNECTING` is not a problem. A source that cannot reach the console or is refused is the usual `failed` /
 `auth failed` source problem. A camera that is offline simply has no picture on a camera page (the tile says why).
+
+### Sensors, lights and the NVR (#52)
+
+Each is an extra list read every interval; a console or key that answers 403, 404 or 501 for one of them simply has
+none of it (no failure). Items: `sensor/<id>` (severity: offline = `sensor_offline`, leak = `leak` (default crit),
+tampered = `tamper`, battery low = `battery_low`; an open door or window is shown, not a problem; the detail shows
+the temperature and humidity) and `light/<id>` (offline only). Facts: `sensor/<id>/{name,state,battery,temperature,
+humidity,light,open,motion_at,open_at,leak_at}`, `light/<id>/{name,on}`, `nvr/{name,version}`.
+
+Widgets: `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
+first; option `max`).
+
+**What the published API does not offer, so it is not built:** recording mode or state, last motion, firmware and update
+availability, and NVR CPU, memory, temperature, storage, retention and disk health are **not in** Ubiquiti's document
+for 7.2.105 (the `nvrs` list has only the id, name and doorbell settings). The plugin reads `isRecording`,
+`firmwareVersion`, `updateAvailable`, `lastMotion` on cameras and `cpuLoad`, `memoryUsage`, `cpuTemperature`,
+`storageUsedPercent`, `retentionDays`, `uptime` on the NVR into facts (and the `nvr` meters) **if a console reports
+them: VERIFY**; otherwise they are simply absent. Events (doorbell rings, person/vehicle detections) are only in the
+WebSocket stream of the API, not in a `GET`, so there is no `events` widget. The live sensor leak and tamper flags
+(`isLeakDetected`, `isTampered`) are VERIFY as well. Doorbell, chimes and locks are not read.
