@@ -1249,7 +1249,7 @@
   }
   if (gf) {
     var g = attrJson(gf, 'doc') || {};
-    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-selfsource').checked = g.self_source !== false; $('g-time_format').value = g.time_format || '';
+    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-selfsource').checked = g.self_source !== false; $('g-time_format').value = g.time_format || ''; $('g-header_clock').value = g.header_clock || ''; $('g-header_date').checked = g.header_date !== false; $('g-header_seconds').checked = g.header_seconds !== false; $('g-header_spinner').checked = !!g.header_spinner;
     ['session_idle_days', 'session_absolute_days'].forEach(function (k) { $('g-' + k).value = g[k] == null ? '' : g[k]; });
     var gsec = attrJson(gf, 'secrets') || [];
     var tokStored = gsec.filter(function (x) { return x.name === 'metrics_token'; })[0];
@@ -1264,7 +1264,10 @@
       ev.preventDefault(); clearErr();
       var out = JSON.parse(JSON.stringify(g));
       Object.keys(out).forEach(function (k) { if (/_(file|env)$/.test(k)) delete out[k]; });  // shown redacted; the server keeps them
-      ['instance', 'timezone', 'time_format'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
+      ['instance', 'timezone', 'time_format', 'header_clock'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
+      if ($('g-header_date').checked) delete out.header_date; else out.header_date = false;
+      if ($('g-header_seconds').checked) delete out.header_seconds; else out.header_seconds = false;
+      if ($('g-header_spinner').checked) out.header_spinner = true; else delete out.header_spinner;
       if ($('g-selfsource').checked) delete out.self_source; else out.self_source = false;
       if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
       ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });

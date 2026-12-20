@@ -182,6 +182,11 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "properties": {
                 "timezone": {"type": "string"},
                 "time_format": {"type": "string", "enum": ["24h", "12h"]},
+                # header clock (17.7): position, date, seconds, activity spinner
+                "header_clock": {"type": "string", "enum": ["left", "center", "right", "off"]},
+                "header_date": {"type": "boolean"},
+                "header_seconds": {"type": "boolean"},
+                "header_spinner": {"type": "boolean"},
                 "instance": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$"},
                 # displays may use plain http/ws (off by default: the API key would travel in clear)
                 "allow_plaintext_displays": {"type": "boolean"},
@@ -716,6 +721,10 @@ class Config:
     session_absolute_timeout: float = 30 * 86400.0  # general.session_absolute_days
     timezone: str = "UTC"
     time_format: str = "24h"  # general.time_format: header clock and footer times, 24h | 12h
+    header_clock: str = "center"  # general.header_clock: left | center | right | off
+    header_date: bool = True
+    header_seconds: bool = True
+    header_spinner: bool = False
     theme: str = "dark16"
     max_viewers: int = 8
     state_file: str | None = None
@@ -948,6 +957,10 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         http_port=http_port,
         timezone=(data.get("general") or {}).get("timezone") or fallback_timezone(data),
         time_format=(data.get("general") or {}).get("time_format") or "24h",
+        header_clock=(data.get("general") or {}).get("header_clock") or "center",
+        header_date=bool((data.get("general") or {}).get("header_date", True)),
+        header_seconds=bool((data.get("general") or {}).get("header_seconds", True)),
+        header_spinner=bool((data.get("general") or {}).get("header_spinner", False)),
         theme=server.get("theme", "dark16"),
         max_viewers=server.get("max_viewers", 8),
         state_file=server.get("state_file"),

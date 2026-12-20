@@ -172,6 +172,11 @@ _CONTRAST = ("000000", "990000", "00cc00", "cc9900", "5555ff", "ff55ff", "00cccc
 _COLOURBLIND = ("0b0e14", "7a3300", "0072b2", "c8a000", "3a6fd0", "cc79a7", "56b4e9", "b8bcc4",
                 "4b5160", "ff8a3d", "56b4e9", "f0e442", "9ac8f0", "e0a0c8", "7fd0ff", "f0f2f5")
 
+# 17.7 console look: near-black, green / orange / pink-red / cyan / purple / amber, dim grey labels. Severity keeps its
+# slots (crit pink-red, warn amber, ok green); orange is the bright amber, so "high" reads between warn and crit.
+_CONSOLE = ("06080b", "e5484d", "3fb950", "d29922", "3b82c4", "a371f7", "2cb5c6", "c4c9d0",
+            "56606e", "ff6b81", "56d364", "ff9a3c", "58a6ff", "c297ff", "4fd8e8", "f4f6f8")
+
 BUILTIN: dict[str, Theme] = {t.id: t for t in (
     _make("dark16", "Dark (default)", DARK16_PALETTE, builtin=True),
     _make("light16", "Light", _LIGHT, builtin=True),
@@ -179,6 +184,7 @@ BUILTIN: dict[str, Theme] = {t.id: t for t in (
     _make("amber", "Amber monochrome", _mono((255, 176, 0)), (("acked", 3),), builtin=True),
     _make("green", "Green monochrome", _mono((51, 255, 102)), (("acked", 3),), builtin=True),
     _make("colour-blind", "Colour-blind safe (blue and orange)", _COLOURBLIND, (("acked", 1),), builtin=True),
+    _make("console", "Console (near-black, green and orange)", _CONSOLE, builtin=True),
 )}
 DEFAULT = BUILTIN["dark16"]
 

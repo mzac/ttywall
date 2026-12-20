@@ -104,7 +104,7 @@ Built and tested:
   - **Displays**: pairing, assignment, rename, identify, key rotation and revocation, and a live text mirror;
   - **Dashboards and pages** with a page editor and a server-rendered preview at any screen size, page rotation
     with dwell times that pauses on a page holding an unacknowledged critical problem;
-  - **Themes**: six built in (dark, light, high contrast, amber, green, colour-blind) and your own 16-colour palettes;
+  - **Themes**: seven built in (dark, light, high contrast, amber, green, colour-blind, console) and your own 16-colour palettes;
   - **Schedules** (screen off at night, another dashboard on weekends) with a clear precedence rule: a schedule acts
     at its start and end, in between the latest command wins;
   - **Alerts and rules**, **MQTT**, **Users** and roles, **History** with revert, **YAML export and import** with a

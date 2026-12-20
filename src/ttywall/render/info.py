@@ -16,6 +16,10 @@ class HeaderInfo:
     now: float  # epoch seconds (the viewer registry's clock)
     timezone: str = "UTC"  # IANA name, for the clock in the header
     time_format: str = "24h"  # general.time_format: the header clock and the footer's times, 24h | 12h
+    header_clock: str = "center"  # general.header_clock: where the header clock sits, left | center | right | off (17.7)
+    header_date: bool = True  # date before the time
+    header_seconds: bool = True
+    header_spinner: bool = False  # activity spinner after the clock
     connected_since: float | None = None  # epoch; None if unknown
     screen_on: bool = True
     rotating: bool = False

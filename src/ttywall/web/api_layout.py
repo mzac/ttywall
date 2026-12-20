@@ -524,8 +524,11 @@ def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T
     if messages is None:  # an editor preview: the ``messages`` box lists every active message (no banner)
         messages = tuple(ctx.store.messages.active())
     profile = T.apply_profile(LINUX, theme)
+    cfg = ctx.config_getter()
     info = HeaderInfo(display_id=name, page_name=page_name, page_index=page_index, page_count=page_count,
-                      now=float(int(ctx.store.clock())), timezone=ctx.config_getter().timezone, connected_since=None,
+                      now=float(int(ctx.store.clock())), timezone=cfg.timezone, time_format=cfg.time_format,
+                      header_clock=cfg.header_clock, header_date=cfg.header_date, header_seconds=cfg.header_seconds,
+                      header_spinner=cfg.header_spinner, connected_since=None,
                       rotating=rotating, camera_tiles=True, banner=banner, messages=messages)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
