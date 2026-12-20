@@ -146,6 +146,10 @@ resources:
   requests: {cpu: 20m, memory: 128Mi}
   limits: {memory: 256Mi}
 
+# Run the pod in the node's network namespace. Needed only for sources that listen for LAN broadcasts (weatherflow:
+# UDP 50222). Off by default: Pod Security "restricted" and "baseline" forbid it, the namespace must allow it, and
+# ports 8080/8443 are then taken on the node.
+hostNetwork: false
 podAnnotations: {}
 podLabels: {}
 nodeSelector: {}

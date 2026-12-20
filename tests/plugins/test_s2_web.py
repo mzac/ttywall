@@ -13,6 +13,7 @@ from tests.plugins.fakes.alerts import FakeAlerts
 from tests.plugins.fakes.httpjson import FakeHttpJson
 from tests.plugins.fakes.icinga import FakeIcinga
 from tests.plugins.fakes.librenms import FakeLibreNMS
+from tests.plugins.fakes.loki import FakeLoki
 from tests.plugins.fakes.prometheus import FakePrometheus
 from tests.plugins.fakes.tailscale import FakeTailscale
 from tests.plugins.fakes.talosctl import FakeTalos
@@ -20,7 +21,7 @@ from tests.plugins.fakes.unifi import FakeUnifi
 from tests.web.conftest import env  # noqa: F401 - the web environment fixture
 from tests.web.test_m10 import wire
 
-S2 = ("icinga", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json")
+S2 = ("icinga", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json", "logql")
 
 
 @pytest.fixture
@@ -65,6 +66,12 @@ async def _fake(kind: str, d):
         f.set("cpu", ({"instance": "node1"}, 12.5))
         await f.start()
         return f, {"url": f.url, "queries": ["cpu | unit=% warn=70 rows=instance | cpu"]}, {"token": f.token}, "cpu"
+    if kind == "logql":
+        f = FakeLoki("web-marker-loki-5151")
+        f.set("sum(count_over_time({app=\"web\"}[5m]))", ("scalar", 3))
+        await f.start()
+        return f, {"url": f.url, "queries": ['errors | warn=5 | sum(count_over_time({app="web"}[5m]))']}, \
+            {"token": f.token}, "errors"
     if kind == "http_json":
         f = FakeHttpJson("web-marker-json-5151")
         await f.start()

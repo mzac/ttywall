@@ -29,7 +29,7 @@ Temporary files, keys and logs go under `.dev/` (git-ignored), never `/tmp`. Gol
 | Path | What |
 |---|---|
 | `src/ttywall/plugin_api.py` | The public plugin contract (the only module a plugin imports) |
-| `src/ttywall/plugins/` | Built-in source plugins (`clock`, `selftest`, `homeassistant`, `kubernetes`, `icinga`, `unifi`, `librenms`, `adguard`, `pihole`, `nut`, `kuma`, `gatus`, `healthchecks`, `syncthing`, `netdata`, `glances`, `speedtest`, `dns`, `tailscale`, `talos`, `alerts`, `promql`, `http_json`, `adsb`, `ping`, `ntp`, `statuspage`, `domains`, `mqtt_topic`, `endoflife`, `timer`, `github`, `crowdsec`), `base.py` (Plugin, Context, registry) |
+| `src/ttywall/plugins/` | Built-in source plugins (`clock`, `selftest`, `homeassistant`, `kubernetes`, `icinga`, `checkmk`, `unifi`, `librenms`, `adguard`, `pihole`, `nut`, `kuma`, `gatus`, `healthchecks`, `cloudflare`, `syncthing`, `netdata`, `glances`, `mikrotik`, `speedtest`, `dns`, `tailscale`, `talos`, `alerts`, `promql`, `http_json`, `adsb`, `ping`, `ntp`, `bgp`, `statuspage`, `domains`, `mqtt_topic`, `endoflife`, `hazards`, `advisories`, `timer`, `github`, `zabbix`, `weather`, `weatherflow`, `jira`, `logql`, `crowdsec`), `base.py` (Plugin, Context, registry) |
 | `src/ttywall/core/` | State store, problem model, scheduler, HTTP sessions for plugins |
 | `src/ttywall/render/` | Cell grid, differ, layout, widgets helpers (internal) |
 | `src/ttywall/settings/` | Settings store (SQLite), secrets, `ttywall config` CLI |

@@ -23,6 +23,7 @@ map:
 ports:
   8443/tcp: 8443
   2222/tcp: null
+  50222/udp: null
 options:
   log_level: INFO
   log_format: text
