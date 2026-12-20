@@ -44,7 +44,7 @@ Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` 
 
 Which source fills what (first wave): `weatherflow` the observation, statistics and history fields; `weather`
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
-`hourly` and `daily`; `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
+`hourly` and `daily`; `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
 units the entity reports. Not done yet: optional sensor-entity mapping for Home Assistant, fallback per field
 between sources on one page, the WMO tendency code for sources other than the Tempest, the other adapters (Ecowitt,
