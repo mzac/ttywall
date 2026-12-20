@@ -11,6 +11,7 @@ addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no f
 | `network.yaml` | `example-network`: UniFi summary and devices, Tailscale devices, time servers, LibreNMS alerts, problems | `unifi`, `ts`, `ntp`, `librenms` |
 | `power.yaml` | `example-power`: UPS summary and detail, a host's CPU, memory, load and alerts, problems | `ups` (nut), `glances` |
 | `backups.yaml` | `example-backups`: one row per backup job, a summary and the jobs that are late or down | `hc` (healthchecks, tag `backup`) |
+| `syncthing.yaml` | `example-syncthing`: folders out of sync, devices away and the problems of one Syncthing instance | `sync` (syncthing) |
 | `home.yaml` | `example-home`: Home Assistant entities by area, climate, weather, presence, updates | `ha` |
 | `quiet.yaml` | `example-quiet`: a big clock, the weather, one line per source and a small problems box, for the evening | `clock`, `ha` |
 | `sources.yaml` | placeholder sources with the ids above (all but `clock` disabled) | |
