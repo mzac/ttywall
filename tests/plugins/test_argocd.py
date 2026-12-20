@@ -81,15 +81,32 @@ async def test_grace_for_out_of_sync_and_progressing(ar):
     assert k["app/argocd/a"].severity is Severity.INFO and k["app/argocd/b"].severity is Severity.INFO
     t[0] = NOW + 601
     k = by_key(await poll(ar, plugin))
-    assert k["app/argocd/a"].severity is Severity.WARN and k["app/argocd/b"].severity is Severity.WARN
+    assert k["app/argocd/a"].severity is Severity.INFO  # out of sync is info by default (manual sync)
+    assert k["app/argocd/b"].severity is Severity.WARN
+    k = by_key(await poll(ar, plugin, severity={"out_of_sync": "warn"}))
+    assert k["app/argocd/a"].severity is Severity.WARN
     ar.apps = [app("a"), app("b")]  # recovers, the clock resets
     assert all(i.severity is Severity.OK for i in (await poll(ar, plugin)).items)
     ar.apps = [app("a", "Healthy", "OutOfSync")]
-    assert by_key(await poll(ar, plugin))["app/argocd/a"].severity is Severity.INFO
-    k = by_key(await poll(ar, grace=0))
+    assert by_key(await poll(ar, plugin, severity={"out_of_sync": "warn"}))["app/argocd/a"].severity is Severity.INFO
+    k = by_key(await poll(ar, grace=0, severity={"out_of_sync": "warn"}))
     assert k["app/argocd/a"].severity is Severity.WARN
-    k = by_key(await poll(ar, grace=0, severity={"out_of_sync": "info"}))
+    k = by_key(await poll(ar, grace=0))
     assert k["app/argocd/a"].severity is Severity.INFO
+
+
+async def test_grace_has_its_own_clock(ar):
+    """Degraded for an hour, then a new sync starts: the out-of-sync part still gets its grace time."""
+    t = [NOW]
+    plugin = ArgocdPlugin(now=lambda: t[0])
+    ar.apps = [app("a", "Degraded")]
+    assert by_key(await poll(ar, plugin))["app/argocd/a"].severity is Severity.CRIT
+    t[0] = NOW + 3600
+    ar.apps = [app("a", "Progressing")]
+    item = by_key(await poll(ar, plugin))["app/argocd/a"]
+    assert item.severity is Severity.INFO and item.since == NOW  # the item keeps its first time
+    t[0] = NOW + 3600 + 601
+    assert by_key(await poll(ar, plugin))["app/argocd/a"].severity is Severity.WARN
 
 
 async def test_namespaces_and_ignore(ar):

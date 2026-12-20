@@ -29,7 +29,7 @@ PAGE = 500
 MAX_PAGES = 20
 MAX_LISTED = 300
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-SEVERITY_DEFAULTS = {"degraded": "crit", "missing": "crit", "sync_failed": "warn", "out_of_sync": "warn",
+SEVERITY_DEFAULTS = {"degraded": "crit", "missing": "crit", "sync_failed": "warn", "out_of_sync": "info",
                      "progressing": "warn", "unknown": "info"}
 GRACEFUL = ("out_of_sync", "progressing")  # normal for a while after a push: info until `grace` has passed
 
@@ -76,8 +76,8 @@ class ArgocdPlugin(Plugin):
                                      "problem; until then it is info",
                       "x-ttywall": {"order": 6, "group": "Problems", "unit": "s"}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
-                         "description": "out_of_sync and progressing apply after the grace time; set out_of_sync "
-                                        "to info or ok where manual sync is normal",
+                         "description": "out_of_sync and progressing apply after the grace time; out_of_sync is "
+                                        "info by default (manual sync): set warn where every app syncs itself",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d} for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 7, "group": "Problems", "advanced": True}},
         },
@@ -226,25 +226,32 @@ class ArgocdPlugin(Plugin):
                     graceful_only = False
                     level = max(level, s)
             since = None
+            gkey = "grace/" + key  # its own clock: a degraded app that starts to sync later still gets the grace
             if conds:
                 prev = self._since.get(key)
                 since = prev[1] if prev else now
                 self._since[key] = (Severity.WARN, since)
                 graces = [Severity.parse(sev[k]) for k, _ in conds if k in GRACEFUL]
                 if graces:
-                    late = now - since >= grace
+                    gprev = self._since.get(gkey)
+                    gsince = gprev[1] if gprev else now
+                    self._since[gkey] = (Severity.INFO, gsince)
+                    late = now - gsince >= grace
                     level = max(level, max(graces) if late else min(max(graces), Severity.INFO))
                     if not late and graceful_only:
-                        why.append(f"for {fmt_age(max(0.0, now - since))}")
+                        why.append(f"for {fmt_age(max(0.0, now - gsince))}")
+                else:
+                    self._since.pop(gkey, None)
             else:
                 self._since.pop(key, None)
+                self._since.pop(gkey, None)
             title = f"{ns}/{name}" if ns and not cfg.get("namespace", "argocd") else name
             detail = ", ".join(why) if why else f"{health.lower()}, {sync.lower()}"
             items.append(Item(key, title, level, detail, since if level is not Severity.OK else None,
                               labels={"kind": "application", "project": project, "health": health, "sync": sync}))
             rows.append({"name": title, "project": project, "health": health, "sync": sync, "phase": phase,
                          "level": level.name.lower(), "automated": bool((spec.get("syncPolicy") or {}).get("automated"))})
-        for k in [k for k in self._since if k.startswith("app/") and k not in seen]:
+        for k in [k for k in self._since if k.removeprefix("grace/") not in seen]:
             del self._since[k]
         rows.sort(key=lambda r: ({"crit": 0, "warn": 1, "info": 2}.get(r["level"], 3), r["name"]))
         facts = {"apps": rows[:MAX_LISTED], "app_count": len(rows),

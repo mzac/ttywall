@@ -27,11 +27,11 @@ with the `token` secret.
 | `namespace` | string | `"argocd"` | **Argo CD namespace.** Where the Application objects live; empty: all namespaces |
 | `ignore_apps` | list of text |  | **Ignore applications.** Patterns (* and ?) of the name, namespace/name or project/name: not published, so never a problem |
 | `grace` | integer | `600` | **Grace.** Seconds an application may be out of sync or progressing before it is a problem; until then it is info (s) |
-| `severity` | group |  | **Severity mapping.** out_of_sync and progressing apply after the grace time; set out_of_sync to info or ok where manual sync is normal *Advanced.* |
+| `severity` | group |  | **Severity mapping.** out_of_sync and progressing apply after the grace time; out_of_sync is info by default (manual sync): set warn where every app syncs itself *Advanced.* |
 | `severity.degraded` | `ok` / `info` / `warn` / `crit` | `"crit"` |  |
 | `severity.missing` | `ok` / `info` / `warn` / `crit` | `"crit"` |  |
 | `severity.sync_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
-| `severity.out_of_sync` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
+| `severity.out_of_sync` | `ok` / `info` / `warn` / `crit` | `"info"` |  |
 | `severity.progressing` | `ok` / `info` / `warn` / `crit` | `"warn"` |  |
 | `severity.unknown` | `ok` / `info` / `warn` / `crit` | `"info"` |  |
 
@@ -54,15 +54,16 @@ One item per application (`app/<namespace>/<name>`), with the worst of these con
 | Health `Degraded` | crit (`degraded`) |
 | Health `Missing` | crit (`missing`) |
 | The last sync operation failed (`Failed` or `Error`) and the application is not synced since | warn (`sync_failed`) |
-| Sync status `OutOfSync` for longer than `grace` (default 10 minutes) | warn (`out_of_sync`); before that `info` |
+| Sync status `OutOfSync` | info (`out_of_sync`); when set higher, it applies only after `grace` (default 10 minutes), before that `info` |
 | Health `Progressing` for longer than `grace` | warn (`progressing`); before that `info` |
 | Health or sync status `Unknown` | info (`unknown`) |
 | Health `Suspended`, or healthy and synced | ok |
 | API server not reachable, or Argo CD not installed | the source is `failed`: an unknown problem, the last data stays with its age |
 | Wrong token, or no permission for applications | `auth failed`, not retried quickly |
 
-Clusters with manual sync are often `OutOfSync` on purpose: set `severity.out_of_sync` to `info` or `ok`, or list
-those applications in `ignore_apps` (patterns with `*` and `?` matched against `name`, `namespace/name` and
+Clusters with manual sync are often `OutOfSync` on purpose, so `OutOfSync` alone is info by default. Where every
+application syncs itself, set `severity.out_of_sync` to `warn`; applications that should never show can be listed
+in `ignore_apps` (patterns with `*` and `?` matched against `name`, `namespace/name` and
 `project/name`). `namespace` defaults to `argocd`; empty reads the applications of all namespaces (then names are
 shown as `namespace/name`).
 
