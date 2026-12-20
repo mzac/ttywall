@@ -816,7 +816,7 @@ def test_hourly_observations_newest_first_and_capped():
     for i in range(130, 130 + 60 * 60):                        # 60 more hours: the table keeps its cap
         ts = T0 + i * 60
         put(p, fk.obs_st(ts, temp=10.0), ts)
-    assert len(p.hourly) <= 48 and len(p.facts(T0 + 3729 * 60)["obs_history"]) == 24
+    assert len(p.hourly) <= 48 and len(p.facts(T0 + 3729 * 60)["obs_history"]) == 48
 
 
 class _MemCtx:
@@ -895,8 +895,33 @@ def test_restore_bad_hour_values_and_old_hours_are_dropped():
     assert len(rows) == 1 and rows[0]["temp"] == 12.0 and "humidity" in rows[0] and rows[0]["rain"] == 0.4
 
 
-def test_hour_rows_only_the_last_24_hours():
+def test_hour_rows_only_the_last_48_hours():
     p = direct()
-    p._bucket(T0 - 30 * 3600).update(n=1, t=5.0, tn=1)
+    p._bucket(T0 - 60 * 3600).update(n=1, t=5.0, tn=1)
     p._bucket(T0 - 2 * 3600).update(n=1, t=6.0, tn=1)
     assert [r["temp"] for r in p.facts(T0)["obs_history"]] == [6.0]
+
+
+def test_long_history_lists_cover_48_hours_and_the_full_state_fits(tmp_path=None):
+    """#623: 48 h of observations give the *_history_long lists (one point per 10 minutes, equally long) and the saved
+    state stays well under the plugin API's 64 KiB with 48 hourly rows and 310 coarse points."""
+    start = T0 - 50 * 3600
+    p = direct(start)
+    n = 50 * 6
+    end = feed_day(p, start, [10 + 5 * ((i // 12) % 2) for i in range(n)], [1000 + i * 0.01 for i in range(n)],
+                   rain=lambda i: 0.1 if i % 30 == 0 else 0.0)
+    f = p.facts(end)
+    lens = {len(f[k]) for k in ("temp_history_long", "pressure_history_long", "wind_history_long", "rain_history_long")}
+    assert len(lens) == 1 and 280 <= lens.pop() <= 288
+    assert 47 <= f["history_long_hours"] <= 48 and len(f["obs_history"]) == 48
+    assert len(f["temp_history"]) <= 60 and f["history_hours"] == 6          # the short lists are what they were
+    ctx = _MemCtx()
+    p._save_rain(ctx, end, force=True)
+    size = len(json.dumps(ctx.state))
+    assert size < 30_000, size
+    assert len(ctx.state["hours"]) == 48 and len(ctx.state["coarse"]) <= 310
+    q = WeatherFlowPlugin(now=lambda: end)
+    q._setup(_Cfg(timezone="UTC"))
+    q._restore(ctx.state, end)
+    assert len(q.facts(end)["temp_history_long"]) >= 250               # a restart keeps the 48 h graphs
+    assert "temp_history_long" not in direct(end).facts(end)             # nothing heard yet: no lists

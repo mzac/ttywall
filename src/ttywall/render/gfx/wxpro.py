@@ -334,9 +334,10 @@ def _nice(lo, hi, step):
 
 def meteogram(c, x, y, w, h, d):
     hours = d["hours"]
+    short = " (all kept)" if d["span_short"] else ""
     if not (d["hist_temp"] or d["hist_press"] or d["rows"]):
-        return empty_card(c, x, y, w, h, f"Meteogram  ·  last {hours:g} h", msg="no history from this source")
-    card(c, x, y, w, h, f"Meteogram  ·  last {hours:g} h", "time local · now at the right")
+        return empty_card(c, x, y, w, h, f"Meteogram  ·  last {hours:g} h{short}", msg="no history from this source")
+    card(c, x, y, w, h, f"Meteogram  ·  last {hours:g} h{short}", "time local · now at the right")
     x0, x1 = x + 186, x + w - 300
     now = d["now"]
     tz = d["tzinfo"]
@@ -348,7 +349,7 @@ def meteogram(c, x, y, w, h, d):
 
     panels = {"T": (y + 50, y + 126), "P": (y + 136, y + 180), "B": (y + 186, y + 226), "W": (y + 228, y + 266),
               "R": (y + 274, y + 298)}
-    every = 3 if hours >= 18 else 2 if hours >= 10 else 1
+    every = 6 if hours >= 36 else 3 if hours >= 18 else 2 if hours >= 10 else 1
     dt = datetime.fromtimestamp(t0, tz)
     first = datetime(dt.year, dt.month, dt.day, dt.hour, tzinfo=tz).timestamp() + 3600
     ts_ = first
@@ -427,13 +428,13 @@ def meteogram(c, x, y, w, h, d):
     # barbs, hourly (kt)
     a, b = panels["B"]
     for r in rows:
-        if r["wind"] is None or r["dir"] is None:
+        if r["wind"] is None or r["dir"] is None or (hours > 24 and (r["ts"] // 3600) % 2):   # a barb is 23 wide: every other hour on 48 h
             continue
         X = tx(r["ts"] + 1800)
         if X < x0 or X > x1:
             continue
         barb(c, X, (a + b) / 2, r["dir"], r["wind"] / 1.852, 23, SOFT, width=1.7, calm_r=4)
-    _plabel(c, x, a + 6, "Barbs", "kt, hourly")
+    _plabel(c, x, a + 6, "Barbs", "kt, hourly" if hours <= 24 else "kt, 2-hourly")
     # wind speed / gust (fixed 0..100 km/h axis with the limit lines)
     a, b = panels["W"]
     wr = [r for r in rows if r["wind"] is not None and x0 <= tx(r["ts"] + 1800) <= x1]
@@ -492,7 +493,8 @@ def obs_table(c, x, y, w, h, d):
     rows = d["obs_rows"]
     if not rows:
         return empty_card(c, x, y, w, h, "Observations  ·  hourly, newest first", msg="no hourly observations from this source")
-    card(c, x, y, w, h, "Observations  ·  hourly, newest first")
+    st = d["obs_stride"]
+    card(c, x, y, w, h, "Observations  ·  " + ("hourly, newest first" if st == 1 else f"every {st} h, rain summed"))
     cols = (("TIME", 0, "l"), ("WIND", 66, "l"), ("T", 236, "r"), ("Td", 300, "r"), ("RH", 352, "r"), ("QNH", 436, "r"),
             ("3h", 504, "r"), ("RAIN", 572, "r"))
     x0 = x + 24

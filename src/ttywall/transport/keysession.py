@@ -126,6 +126,18 @@ class CamView:
         return self.sel is None and not self.full
 
 
+@dataclass
+class WxView:
+    """View state of a weather page on one display: the span of the graphs in hours (#623). Never saved, gone on page
+    change and after the keyboard's idle time."""
+
+    hours: int | None = None  # None: the page's own
+    at: float = 0.0
+
+    def is_default(self) -> bool:
+        return self.hours is None
+
+
 GAME_IDLE = 120.0  # a game ends after this long without a key (#604)
 
 
@@ -168,6 +180,7 @@ class KeyState:
     counts: dict[str, int] = field(default_factory=lambda: {r: 0 for r in WAKE_RESULTS})
     gfx: GfxView = field(default_factory=GfxView)
     cam: CamView = field(default_factory=CamView)
+    wx: WxView = field(default_factory=WxView)
     game: GameSession | None = None
     view_saved: float = -1e9  # when the radar view was last written to the database
     view_unsaved: bool = False
@@ -378,6 +391,7 @@ class Keyboard:
                 ks.clear_view()
                 ks.gfx = GfxView()
                 ks.cam = CamView()
+                ks.wx = WxView()
                 ks.game = None
             ks.page_seen, ks.dashboard_seen = v.page, did
             self._restore_view(v, ks)
@@ -433,6 +447,12 @@ class Keyboard:
             return None
         return "cameras" if kind == "cameras" else "clock" if kind in ("studioclock", "weather") else "radar"
 
+    @staticmethod
+    def is_weather(v: "Viewer") -> bool:
+        """The display shows the weather scene as pixels."""
+        key = getattr(v, "gfx_key", None)
+        return getattr(v, "gfx_pump", None) is not None and isinstance(key, tuple) and bool(key) and key[0] == "weather"
+
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
         pic = self.picture(v)
@@ -466,7 +486,7 @@ class Keyboard:
             action = K.resolve(name, ctx) or "no"
         else:
             action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner),
-                               focus=ks.gfx.focus if ctl else "map")
+                               focus=ks.gfx.focus if ctl else "map", weather=self.is_weather(v))
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -646,6 +666,48 @@ class Keyboard:
             return None, False
         c = self.cam_view(v, now)
         return c.sel, c.full
+
+    # -- weather pages: the span of the graphs (#623)
+    def wx_span(self, v: "Viewer", now: float) -> int | None:
+        """The span in hours this display chose on the weather page (None: the page's own, also after the idle time)."""
+        ks = v.keys
+        if ks is None:
+            return None
+        if ks.wx.hours is not None and now - ks.wx.at >= ks.cfg.idle:
+            ks.wx = WxView()
+        return ks.wx.hours
+
+    def _wx_step(self, v, ks, now, d: int) -> None:
+        from ttywall.core import weatheropts
+
+        spans = weatheropts.SPANS
+        cur = self.wx_span(v, now)
+        if cur is None:
+            cur = self.wx_page_span(v)
+        i = spans.index(cur) if cur in spans else spans.index(weatheropts.DEFAULT_SPAN)
+        j = max(0, min(len(spans) - 1, i + d))
+        if j == i:
+            self._say(ks, f"span {spans[i]} h is the {'shortest' if d < 0 else 'longest'}", now)
+        else:
+            ks.wx = WxView(spans[j], now)
+
+    def wx_page_span(self, v: "Viewer") -> int:
+        """The span the page's ``graphics.hours`` sets."""
+        from ttywall.core import weatheropts
+
+        g = self.reg.config.pages.get(v.page) if v.page else None
+        g = g.get("graphics") if isinstance(g, dict) else None
+        h = g.get("hours", weatheropts.DEFAULT_SPAN) if isinstance(g, dict) else weatheropts.DEFAULT_SPAN
+        return h if h in weatheropts.SPANS else weatheropts.DEFAULT_SPAN
+
+    def wx_shown(self, v: "Viewer", now: float) -> int:
+        return self.wx_span(v, now) or self.wx_page_span(v)
+
+    def _do_wx_shorter(self, v, ks, now, a) -> None:
+        self._wx_step(v, ks, now, -1)
+
+    def _do_wx_longer(self, v, ks, now, a) -> None:
+        self._wx_step(v, ks, now, 1)
 
     # -- games (#604)
     def game_opts(self, v: "Viewer") -> dict | None:
@@ -1386,7 +1448,7 @@ class Keyboard:
         radar = graphics and pic not in ("cameras", "clock")
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
         if show and graphics and pic == "clock":
-            hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
+            hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and not graphics and ks.overlay is None and (gst := self.game_state(v)) is not None:
@@ -1426,7 +1488,7 @@ class Keyboard:
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
         return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
-                              goto_key=self.goto_key(v, ks.cfg))
+                              goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys

@@ -64,6 +64,12 @@ FIELDS: dict[str, tuple[str, str]] = {
     "wind_history": ("wind_unit", "evenly spaced list ending now"),
     "wind_dir_history": ("", "evenly spaced list of wind directions in degrees ending now (null = unknown)"),
     "rain_history": ("rain_unit", "evenly spaced list ending now"),
+    "temp_history_long": ("temp_unit", "optional: the same over a longer time, history_long_hours (a graph's 48 h span)"),
+    "pressure_history_long": ("pressure_unit", "optional, as temp_history_long"),
+    "wind_history_long": ("wind_unit", "optional, as temp_history_long"),
+    "wind_dir_history_long": ("", "optional, as temp_history_long (null = unknown)"),
+    "rain_history_long": ("rain_unit", "optional, as temp_history_long"),
+    "history_long_hours": ("", "hours the *_history_long lists cover (they end now and are equally long)"),
 }
 UNIT_FACTS = ("temp_unit", "wind_unit", "pressure_unit", "rain_unit", "dist_unit")
 

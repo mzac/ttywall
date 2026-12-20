@@ -205,7 +205,7 @@ async def test_gap_is_backfilled_in_order(cloud):
         assert p.rain["mm"] == pytest.approx(0.2 + 2.9)                # the gap's rain joined today's total
         assert h.last.facts["temperature"] == 30.0                      # the latest value stays the live one
         q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
-        assert len(q) == 2 and f"time_start={int(T0 + 2400 - 86400)}" in q[1]   # at the start, then (hour rows still missing) the whole 24 h
+        assert len(q) == 2 and f"time_start={int(T0 + 2400 - 172800)}" in q[1]   # at the start, then (hour rows still missing) the whole 48 h
     finally:
         await h.stop()
 
@@ -250,7 +250,7 @@ async def test_state_restart_backfills_from_last_row(cloud):
         await h.stop()
     state = h.ctx.load_state()
     assert state and state["rain"]["ts"] == T0 - 120
-    # a second start asks for the 24 h while hour rows are missing
+    # a second start asks for the 48 h while hour rows are missing
     cloud.requests.clear()
     clock.advance(5 * 60)
     p2, h2 = mk(cloud, clock, mode="both")
@@ -260,7 +260,7 @@ async def test_state_restart_backfills_from_last_row(cloud):
         await h2.until(lambda: h2.snaps and h2.last.facts.get("mode"), 8)
         await h2.until(lambda: cloud.query_log("/better_forecast"), 8)
         q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
-        assert q and f"time_start={int(T0 + 300 - 86400)}" in q[0]     # the saved hour rows cover 1 h only: the 24 h are asked
+        assert q and f"time_start={int(T0 + 300 - 172800)}" in q[0]     # the saved hour rows cover 1 h only: the 48 h are asked
     finally:
         await h2.stop()
 
@@ -428,7 +428,7 @@ async def test_restart_fills_missing_hour_rows_without_counting_again(cloud):
     finally:
         await h2.stop()
     q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
-    assert q and f"time_start={int(T0 - 86400)}" in q[0]
+    assert q and f"time_start={int(T0 - 172800)}" in q[0]
     rows = {b["h"]: b for b in p2.hourly.values()}
     assert len(rows) >= 24
     assert all(rows[k][key] == v for k, r in before.items() for key, v in r.items())      # existing rows untouched

@@ -43,7 +43,9 @@ SEV_CHOICES = ["ok", "info", "warn", "crit"]
 WIND_UNITS = {"ms": ("m/s", 1.0), "kmh": ("km/h", 3.6), "mph": ("mph", 2.2369363), "kn": ("kn", 1.9438445)}
 DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
 PRECIP = {0: "none", 1: "rain", 2: "hail", 3: "rain+hail"}
-HOURS_KEPT = 24
+HOURS_KEPT = 48                 # hours of observations kept in memory (the long history lists, #623)
+HISTORY_MAX = 24                # the most ``history_hours`` can be (the text widgets' history)
+LONG_BUCKET = 600.0             # the long history lists have one point per 10 minutes
 HOUR_KEYS = ("h", "n", "t", "tn", "rh", "rhn", "w", "wn", "g", "d", "p", "rain", "uv", "s", "sn")
 TREND_SPAN = 3 * 3600.0         # the pressure trend is the change over 3 hours
 TREND_MIN_SPAN = 5400.0         # needs at least 90 minutes of history, scaled to 3 hours
@@ -53,14 +55,14 @@ WIND_WINDOW = 600.0             # seconds of rapid wind kept for the compass and
 WIND_BUCKET = 30.0
 SAVE_EVERY = 60.0               # seconds between saves of the plugin state (rain changes are saved at once)
 COARSE_STEP = 600.0             # one temperature/pressure point every 10 minutes is kept in the state
-COARSE_KEPT = 160               # 26 hours of them: the 3 h tendency and the 24 h change survive a restart
+COARSE_KEPT = 310               # 51 hours of them: the 3 h tendency, the 24 h change and the 48 h graphs survive a restart
 HOUR_ROWS = 48                  # hourly observation rows kept
 STATE_MAX = 56_000              # bytes of serialised state; the plugin API allows 64 KiB
 STRIKE_SPAN = 3 * 3600.0
 STRIKE_BANDS_KM = (5.0, 10.0, 20.0, 40.0)
 SEEN_NEAR = 30                  # seconds: a historic row this close to a row taken is a repeat
 GAP_S = 600.0                   # a gap of more than 10 minutes between observations is backfilled
-BACKFILL_S = 24 * 3600.0
+BACKFILL_S = HOURS_KEPT * 3600.0
 FORECAST_EVERY = 1800.0
 FORECAST_KEEP = 6 * 3600.0      # a forecast that could not be renewed for this long is no longer shown
 STATIONS_EVERY = 6 * 3600.0
@@ -133,7 +135,8 @@ class WeatherFlowPlugin(Plugin):
         "lightning_time", "observed_ts", "temp_high", "temp_low", "temp_high_time", "temp_low_time", "temp_history",
         "pressure_history", "wind_history", "wind_dir_history", "rain_history", "hourly", "daily", "condition",
         "condition_code", "wind_dir_hist", "wind_dir_hist16", "wind_dir_bands", "lightning_3h", "lightning_band_edges",
-        "lightning_bands", "strikes", "sunrise_ts", "sunset_ts", "day_length_change"})
+        "temp_history_long", "pressure_history_long", "wind_history_long", "wind_dir_history_long", "rain_history_long",
+        "history_long_hours", "lightning_bands", "strikes", "sunrise_ts", "sunset_ts", "day_length_change"})
     default_interval = 30.0
     config_schema = {
         "type": "object",
@@ -176,7 +179,7 @@ class WeatherFlowPlugin(Plugin):
             "stale_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 5, "title": "Offline after",
                               "description": "Minutes without a packet before the station is offline and the data stale",
                               "x-ttywall": {"order": 11, "unit": "min"}},
-            "history_hours": {"type": "integer", "minimum": 1, "maximum": HOURS_KEPT, "default": 6,
+            "history_hours": {"type": "integer", "minimum": 1, "maximum": HISTORY_MAX, "default": 6,
                               "title": "History shown", "description": "Hours the history widget shows (kept in memory)",
                               "x-ttywall": {"order": 12, "unit": "h"}},
             "lightning_km": {"type": "number", "minimum": 1, "maximum": 100, "default": 10, "title": "Lightning distance",
@@ -713,6 +716,7 @@ class WeatherFlowPlugin(Plugin):
         f["wind_dir_history"] = bucket_dirs([p for p in self.dir_series if t0 <= p[0] <= t1], t0, t1, n)
         f["rain_history"] = [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, t1, n, "sum")]
         f["history_hours"] = self.hours
+        f.update(self._long_history(now))
         f.update(self._derived(now, f))
         f.update(self._wind_limit(now, f))
         if self.obs_ts:
@@ -729,6 +733,26 @@ class WeatherFlowPlugin(Plugin):
                                           f"{f['humidity']:g}%" if f["humidity"] is not None else "",
                                           f"{f['wind']:g} {self.wind_unit}" if f["wind"] is not None else "") if x)
         return {k: v for k, v in f.items() if v is not None}
+
+    def _long_history(self, now: float) -> dict[str, Any]:
+        """The history lists over the last 48 hours, one point per 10 minutes (``*_history_long``), for graphs that show
+        a span longer than ``history_hours`` (#623). All lists end now and have the same length, which
+        ``history_long_hours`` times the bucket tells (a start with little history gives short lists)."""
+        n = int(HOURS_KEPT * 3600 / LONG_BUCKET)
+        t0 = now - HOURS_KEPT * 3600
+        pts = [p for p in self.series if t0 <= p[0] <= now]
+        lists = {
+            "temp_history": [_r(self._t(v)) for v in bucketise([(p[0], p[1]) for p in pts if p[1] is not None], t0, now, n)],
+            "pressure_history": [_r(self._p(v), 2) for v in bucketise([(p[0], p[2]) for p in pts if p[2] is not None], t0, now, n)],
+            "wind_history": [_r(self._w(v)) for v in bucketise([(p[0], p[3]) for p in pts if p[3] is not None], t0, now, n)],
+            "wind_dir_history": bucket_dirs([p for p in self.dir_series if t0 <= p[0] <= now], t0, now, n),
+            "rain_history": [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, now, n, "sum")]}
+        keep = min((len(v) for k, v in lists.items() if k != "wind_dir_history" and v), default=0)
+        if keep < 2:
+            return {}
+        out: dict[str, Any] = {f"{k}_long": v[-keep:] for k, v in lists.items() if v and (k != "wind_dir_history" or any(x is not None for x in v[-keep:]))}
+        out["history_long_hours"] = round(keep * LONG_BUCKET / 3600, 2)
+        return out
 
     # ---- derived facts: wind statistics, high and low, tendency, rain, lightning, sun, hourly rows ----------------
 
@@ -874,7 +898,7 @@ class WeatherFlowPlugin(Plugin):
         """Hourly observations, newest first (the first one is the hour in progress)."""
         out: list[dict[str, Any]] = []
         cur = int(datetime.fromtimestamp(now, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
-        for h in sorted((h for h in self.hourly if cur - 23 * 3600 <= h <= cur), reverse=True):   # the last 24 hours
+        for h in sorted((h for h in self.hourly if cur - (HOURS_KEPT - 1) * 3600 <= h <= cur), reverse=True):   # the last 48 hours
             b = self.hourly[h]
             t = b["t"] / b["tn"] if b.get("tn") else None
             rh = b["rh"] / b["rhn"] if b.get("rhn") else None

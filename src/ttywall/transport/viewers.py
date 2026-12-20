@@ -1601,6 +1601,7 @@ class ViewerRegistry:
         banner = v.msg_banner
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
+        span = self.keyboard.wx_span(v, now) if v.keys is not None else None
         motion = dash.effective_motion(self.config, self.store.display_state(v.display_id), v.display_id)
         ids = self.store.source_ids()
         views = [self.store.view(i) if i and i in ids else None for i in (src, fsrc)]
@@ -1615,6 +1616,7 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_motion(motion)
+            scene.set_span(span)
             if feed:
                 scene.set_data(facts, fc_facts)
 

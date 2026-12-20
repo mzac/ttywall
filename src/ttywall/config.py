@@ -549,6 +549,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "longitude": {"type": "number", "minimum": -180, "maximum": 180},
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
+                            "hours": {"enum": [6, 12, 24, 48]},
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},

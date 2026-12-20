@@ -519,10 +519,11 @@ def _axis(c, x0, pw, bot, hours):
 def history_card(c, x, y, w, h, d):
     tv, pv, mv, gv = d["hist_temp"], d["hist_press"], d["hist_wind"], d["hist_gust"]
     hours = d["hist_hours"]
+    title = f"Last {hours:g} hours" + (" (all kept)" if d["span_short"] else "")
     if not any((tv, pv, mv)):
-        return empty_card(c, x, y, w, h, f"Last {hours:g} hours", (150, 170, 200),
+        return empty_card(c, x, y, w, h, title, (150, 170, 200),
                           msg="no history from this source")
-    c.card(x, y, w, h, f"Last {hours:g} hours", (150, 170, 200))
+    c.card(x, y, w, h, title, (150, 170, 200))
     pw = (w - 52 - 2 * 36) / 3
     px0 = [x + 26 + i * (pw + 36) for i in range(3)]
     top, bot = y + 86, y + h - 34
