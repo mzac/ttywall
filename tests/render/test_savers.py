@@ -81,3 +81,26 @@ def test_draw_stays_inside_the_given_rows(name):
     g = Grid(40, 10)
     s.draw(g, top=1)
     assert all(chr(c) == " " for c in g.cp[:40]) and all(chr(c) == " " for c in g.cp[9 * 40:])
+
+
+@pytest.mark.parametrize("name", sorted(savers.REGISTRY))
+@pytest.mark.parametrize("size", [(160, 45), (240, 67)])
+def test_big_screens_fill_and_stay_cheap(name, size):
+    """160x45 must not break, 240x67 is the target: the saver covers the screen and a frame (step + draw) stays well
+    under the frame time in pure Python (generous bound: CI machines are slow)."""
+    import time
+
+    cols, rows = size
+    s = savers.make(name, cols, rows, LINUX_GLYPHS, seed=1)
+    for _ in range(40):
+        s.step()
+    t0 = time.perf_counter()
+    n = 20
+    for _ in range(n):
+        s.step()
+        g = Grid(cols, rows)
+        s.draw(g)
+    assert (time.perf_counter() - t0) / n < 0.05
+    used = [i for i, c in enumerate(g.cp) if c != ord(" ")]
+    assert {i % cols for i in used} and max(i % cols for i in used) > cols * 3 // 4
+    assert max(i // cols for i in used) > rows // 2

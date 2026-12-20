@@ -160,3 +160,31 @@ def test_config_validates():
         build_config({"displays": {"d1": {"screensaver": {"style": "nope"}}}})
     with pytest.raises(ConfigError):
         build_config({"schedules": {"n": {"start": "23:00", "end": "07:00", "set": {"screensaver": "nope"}}}})
+
+
+def test_resize_makes_a_saver_for_the_new_size(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    first = v.saver
+    assert first is not None and (first.cols, first.rows) == (60, 11)
+    reg.resize(v, 160, 45)
+    run(reg, clock, 1)
+    assert v.saver is not None and v.saver is not first and (v.saver.cols, v.saver.rows) == (160, 44)
+    assert not v.ss_failed
+
+
+def test_style_off_resets_the_quiet_time(keys, clock):
+    from ttywall.control.controller import StoreController
+
+    store, reg, v, out = setup(keys, clock)
+    c = StoreController(store, reg)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    c.set_screensaver("d1", "off", by="test")
+    reg.render_pass()
+    assert v.saver is None and v.ss_since is None
+    c.set_screensaver("d1", None, by="test")  # back to the setting: the full quiet time again
+    run(reg, clock, 50)
+    assert v.saver is None
+    run(reg, clock, 15)
+    assert v.saver is not None

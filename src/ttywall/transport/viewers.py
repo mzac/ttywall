@@ -134,6 +134,7 @@ class Viewer:
     # saver that raised (off for the rest of the session)
     saver: Any = None
     ss_req: str = ""
+    ss_size: tuple = (0, 0)
     ss_since: float | None = None
     ss_next: float = 0.0
     ss_sent: list = field(default_factory=list)
@@ -965,6 +966,11 @@ class ViewerRegistry:
         """True when a saver is showing on this viewer (this pass is then fully handled). A problem, a message, a
         key or a change of setting ends it: the same pass paints the dashboard in full."""
         style, forced = ss.effective(self.config, dstate, v.display_id)
+        if style == "off":  # the common case: no problem scan, and the quiet time starts when a saver is turned on
+            v.ss_since = None
+            if v.saver is not None:
+                self._saver_end(v)
+            return False
         cfg = ss.settings(self.config, v.display_id)
         if self._saver_blocked(v, now, msgs, dstate):
             v.ss_since = None
@@ -978,12 +984,12 @@ class ViewerRegistry:
                 self._saver_end(v)
             return False
         try:
-            if v.saver is not None and v.ss_req != style:
-                v.saver = None
+            if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows)):
+                v.saver = None  # another style, or the display was resized: a new saver for the new size
             if v.saver is None:
                 name = style if style in ss.SAVERS else ss.SAVERS[int(now) % len(ss.SAVERS)]
                 v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now))
-                v.ss_req, v.ss_next, v.ss_sent = style, now, []
+                v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.last_grid = None
                 self._m_ss_on.set(1, display=v.display_id)
             if now < v.ss_next and v.last_grid is not None:
