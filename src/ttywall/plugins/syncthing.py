@@ -246,7 +246,7 @@ class SyncthingPlugin(Plugin):
                 sev, detail = Severity.INFO, "paused"
             elif not connected:
                 away = now - ref if ref else 0.0
-                detail = f"last seen {fmt_age(away)} ago" if last else f"not seen since ttywall started {fmt_age(away)} ago"
+                detail = f"last seen {fmt_age(away)} ago" if last else f"never seen, away for {fmt_age(away)}"
                 if away >= dev_grace:
                     sev = Severity.WARN
                 else:
@@ -356,12 +356,12 @@ class DevicesWidget:
             else:
                 seen = "never"
             word = "paused" if r["paused"] else ("online" if r["connected"] else "away")
-            rate = f"{fmt_bytes(r.get('in_rate', 0))}/s {fmt_bytes(r.get('out_rate', 0))}/s" \
+            rate = f"{fmt_bytes(r.get('in_rate', 0))} {fmt_bytes(r.get('out_rate', 0))}" \
                 if r["connected"] and (r.get("in_rate") or r.get("out_rate")) else "-"
             rows.append((Cell(r["name"], C_WHITE), Cell(word, fg, r["severity"] == "warn"), Cell(seen, C_GREY),
                          Cell(rate, C_DIM)))
         used = draw_table(canvas, (Column("DEVICE", 6, 9, max_width=30), Column("STATE", 5, 8), Column("SEEN", 4, 3, "r"),
-                                   Column("IN/OUT", 12, 1, "r")), rows)
+                                   Column("IN OUT/s", 12, 1, "r")), rows)
         f = view.facts
         if used < canvas.h and (f.get("in_rate") or f.get("out_rate")):
             canvas.text_ellipsis(0, canvas.h - 1, f"in {fmt_bytes(f['in_rate'])}/s  out {fmt_bytes(f['out_rate'])}/s",

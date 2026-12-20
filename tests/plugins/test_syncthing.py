@@ -344,3 +344,15 @@ async def test_per_device_rates(st, run):
     r.clock.advance(60)
     d = (await r.poll()).facts["devices"][0]
     assert d["in_rate"] == 100 and d["out_rate"] == pytest.approx(2000 / 60)
+
+
+def test_devices_widget_shows_the_rate_per_device_at_40x8():
+    from ttywall.plugin_api import Snapshot
+    from ttywall.render.term import LINUX
+    rows = [{"id": "AAA", "name": "node1", "connected": True, "paused": False, "in_rate": 1_234_567.0,
+             "out_rate": 34_000.0, "last_seen": NOW, "address": "", "severity": "ok"},
+            {"id": "BBB", "name": "ups-rack", "connected": False, "paused": False, "in_rate": 0, "out_rate": 0,
+             "last_seen": NOW - 90000, "address": "", "severity": "warn"}]
+    view = view_of(Snapshot([], {"devices": rows}), now=NOW)
+    text = render(SyncthingPlugin.widgets["devices"]({}), view, 40, 8, LINUX)
+    assert "IN OUT/s" in text and "1.2 MB 34 kB" in text
