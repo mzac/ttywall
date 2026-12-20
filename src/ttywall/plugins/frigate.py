@@ -89,6 +89,8 @@ class FrigatePlugin(Plugin):
             headers[hdr] = f"Bearer {token}" if hdr.lower() == "authorization" else token
         base = str(ctx.config["url"]).rstrip("/")
         async with ctx.http().get(f"{base}{path}", headers=headers) as r:
+            if optional and r.status == 403:
+                return None  # a viewer that may read the stats but not this: the stats still count
             if r.status in (401, 403):
                 raise AuthError(f"Frigate rejected the request (HTTP {r.status}); check the token and header")
             if r.status != 200:

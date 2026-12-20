@@ -107,8 +107,9 @@ async def test_disabled_and_ignored_cameras_are_not_problems(fr):
 
 
 async def test_config_unavailable_still_works(fr):
-    fr.config_status = 404
-    assert len((await poll(fr)).items) == 4
+    for status in (404, 403):
+        fr.config_status = status
+        assert len((await poll(fr)).items) == 4
 
 
 async def test_detector_and_storage_thresholds(fr):

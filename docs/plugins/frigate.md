@@ -56,6 +56,11 @@ A camera with 0 fps is not a problem straight away: the time is counted by ttywa
 (kept over a restart), so a Frigate restart or a short network gap stays quiet. Every camera, detector and storage
 path gets one item, so a healthy box shows "no problems" rather than "no data".
 
+Frigate deletes the oldest recordings by itself when less than about an hour of recording space is left, so a
+recordings disk with a long `retain` can sit near full on purpose. If that is how your Frigate runs, raise
+`warn_usage`/`crit_usage` or map `storage`/`storage_full` to `info` in `severity`. `/api/config` and `/api/version`
+are optional: when they answer 403 (or are missing) the stats alone are used.
+
 ## Widgets
 
 | Widget | Shows |
