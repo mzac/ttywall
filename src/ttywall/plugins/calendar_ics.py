@@ -37,7 +37,7 @@ def feed_url(text: str) -> str:
 
 
 def _uid_hash(uid: str) -> str:
-    return hashlib.sha1(uid.encode("utf-8", "replace")).hexdigest()[:10]
+    return hashlib.sha256(uid.encode("utf-8", "replace")).hexdigest()[:12]
 
 
 class CalendarPlugin(Plugin):
@@ -256,12 +256,13 @@ class AgendaWidget:
         for n, (kind, v) in enumerate(rows):
             if y >= canvas.h:
                 break
+            left = sum(1 for k, _ in rows[n:] if k == "ev")
             if kind == "day":
                 if y == canvas.h - 1:  # a heading as the last line would show nothing under it
+                    canvas.text_ellipsis(0, y, f"+{left} more", canvas.w, C_DIM)
                     break
                 canvas.text_ellipsis(0, y, v, canvas.w, C_DIM, bold=True)
             else:
-                left = sum(1 for k, _ in rows[n:] if k == "ev")
                 if y == canvas.h - 1 and left > 1:
                     canvas.text_ellipsis(0, y, f"+{left} more", canvas.w, C_DIM)
                     break

@@ -201,3 +201,12 @@ async def test_allday_ended_yesterday_is_left_out_today_is_kept(ics):
 async def test_next_shows_the_calendar_name(ics):
     snap = await poll(ics, timezone="UTC", name="Team")
     assert "Team" in render(CalendarPlugin.widgets["next"]({}), view_of(snap, now=NOW), 40, 8, LINUX)
+
+
+async def test_agenda_says_more_when_cut_at_any_height(ics):
+    snap = await poll(ics, timezone="UTC", days=10)
+    last = sorted(snap.items, key=lambda i: int(i.labels["start"]))[-1].title
+    w = CalendarPlugin.widgets["agenda"]({})
+    for h in range(2, 30):
+        out = render(w, view_of(snap, now=NOW), 40, h, LINUX)
+        assert last in out or "more" in out, h  # a cut list always says so, also when a day heading is last
