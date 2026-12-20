@@ -1169,6 +1169,18 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   `tile_rects(..., at=, grid=)` draw it; the editor's canvas (`camerapage.js`) uses `static/pagelayout.js`. Tests:
   `tests/web/test_cameras_api.py`, `tests/e2e/test_web_camera_page.py`.
 
+### 16.w Weather pages: the span of the graphs (issue #623)
+
+- Page option `graphics.hours` (6, 12, 24 default, 48; `core/weatheropts.py` `SPANS`). Context `WX` in `core/keyboard.py`
+  (`resolve(..., weather=True)`): `-` `wx_shorter`, `+` and `=` `wx_longer`, tried first on the page of a weather scene
+  (`Keyboard.is_weather`), nowhere else. View state `WxView` per display in `KeyState.wx` (cleared on page change and after the
+  idle time, never saved); `Keyboard.wx_span(v, now)` -> `WeatherScene.set_span(hours)` on every render pass (None: the page's).
+  The key bar shows `- +  span N h` (`clock_hints(span=)`), the help a row for the keys.
+- `render/gfx/weatherdata.py` `window_facts(facts, span)` cuts the contract's history lists (`HIST_LISTS`) to the span before
+  either style builds its data; a source's optional `<list>_long` lists and `history_long_hours` (contract, `weatherflow`: 48 h at
+  10 minutes) serve spans beyond `history_hours`; `history_hours` of the result is what is shown, `_span_short` says it is less
+  than asked (titles read `(all kept)`). Tests: `tests/transport/test_weather_span_keys.py`, `tests/render/gfx/test_weather_scene.py`.
+
 ### 16.x Grouped rows in the problems list (issue #160)
 
 Every box takes `collapse: off|auto` (default `off`, #161). With `auto`, a box with nothing to show (a problems box without

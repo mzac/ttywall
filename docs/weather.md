@@ -34,6 +34,7 @@ pages:
 | `latitude`, `longitude` | degrees (both or none) | Only for **sunrise and sunset** (and the daylight arc). Without them the card shows the moon alone. A source that publishes `sunrise_ts`/`sunset_ts` (weatherflow with a location) needs no option |
 | `wind_warn`, `wind_alarm` | km/h, `wind_alarm` > `wind_warn` | The limits on the gust in style `pro` (amber, red; defaults: the source's `wind_limit`, else 50 and 75) |
 | `alerts` | `true` (default) | The border in the alert colour while there is an unacknowledged problem |
+| `hours` | `6`, `12`, `24` (default), `48` | The span of the history graphs the page starts with (see "The span of the graphs") |
 
 The options are checked when the configuration is saved or imported. The page editor keeps the `graphics` option of a weather
 page as it is while you edit the boxes; change the options in the YAML (Settings > Export/Import, or the configuration file).
@@ -56,7 +57,26 @@ Extra facts that a source may publish and the scene uses when they are there (al
 `pressure_high`/`pressure_low` (with `_time`), `obs_history` (the hourly rows of style `pro`: meteogram barbs and bars, the
 table), `wind_2min`, `wind_10min_max`, `wind_10min_min`, `wind_now`, `lightning_3h`, `outlook`, `sunrise_ts`, `sunset_ts`
 (`weatherflow` publishes them). The contract has no list of strikes, so the lightning card marks the last strike only. The
-time span of the history graphs is the source's `history_hours`.
+time span of the history graphs is the `hours` option and the display's keys (below), as far as the source keeps history.
+
+## The span of the graphs (6, 12, 24, 48 h)
+
+The graphs show the last 24 hours by default (page option `graphics.hours`). On a display with the keyboard on, **`-`** makes the
+span shorter and **`+`** (or `=`) longer, through 6, 12, 24 and 48 hours; the key bar shows `- +  span 12 h` and the `?` help
+lists the keys. The choice belongs to that display only: it is not saved, ends after the keyboard's idle time and on a page
+change, and changes nothing for other displays or the page itself. The text version of the page, the text mirror and `/view`
+always use the page's `hours`.
+
+What follows the span: style `dashboard` the "Last N hours" card (temperature, pressure, wind); style `pro` the meteogram (axis
+labels, hourly barbs, gust bars, rain bars, "mm in N h") and the observation table, which shows five rows: hourly for 6 h, then
+every 2, 4 and 8 hours (the rain column is then the sum of the hours the row stands for). The "24 h change" in the temperature
+card does not follow the span.
+
+A source that keeps less history than the span shows what it has, and the title says so (`Last 10 hours (all kept)`). Sources
+with only the `history_hours` lists (the contract's `temp_history` and friends) can show up to `history_hours`; a source that
+also gives the optional `*_history_long` lists (`weatherflow` keeps and publishes 48 hours, one point per 10 minutes;
+[weather-contract.md](weather-contract.md)) shows every span. The 10-minute gust list (`wind_gust_history`) is not drawn under
+an axis of hours any more: the wind card shows the mean wind bars.
 
 ## The storm look
 

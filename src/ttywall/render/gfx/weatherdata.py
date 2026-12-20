@@ -208,6 +208,11 @@ def _trend_per_hour(series: Sequence[float], hours: float) -> float | None:
     return series[-1] - series[-1 - k] if len(series) > k else None
 
 
+def _t24(m: Metric, fallback: list[float]) -> list[float]:
+    """The temperature list of the last 24 hours when the span cut the history shorter than that."""
+    return m.series("_temp24", m.t) or fallback
+
+
 def _change_24h(series: Sequence[float], hours: float) -> float | None:
     return series[-1] - series[0] if len(series) >= 3 and hours >= 23 else None
 
@@ -244,6 +249,58 @@ def storm_alert(d: Mapping[str, Any]) -> str | None:
 def _uv(v: float | None) -> float | None:
     """A negative index (a sensor offset) reads as 0; one over 30 is a fault."""
     return None if v is None or v > 30 else max(0.0, v)
+
+
+# ---- the time span of the history graphs (#623) --------------------------------------------------------------------
+
+HIST_LISTS = ("temp_history", "pressure_history", "wind_history", "wind_dir_history", "rain_history")
+HIST_POINTS = 60                     # a graph never gets more points than a 24 h list of a source has today
+LONG = "_long"                       # a source that keeps more history than ``history_hours`` also gives <list>_long
+OBS_STRIDE = ((6, 1), (12, 2), (24, 4), (48, 8))   # the observation table: one row every n hours (five rows) for a span up to n hours
+
+
+def _reduce(v: list, n: int, how: str) -> list:
+    """``v`` in at most ``n`` evenly spaced points: the mean of each bucket, the sum for rain, the last value for
+    directions (angles do not average)."""
+    if len(v) <= n:
+        return v
+    out: list = []
+    for i in range(n):
+        b = [x for x in v[i * len(v) // n:(i + 1) * len(v) // n] if x is not None]
+        out.append(None if not b else b[-1] if how == "last" else sum(b) if how == "sum" else sum(b) / len(b))
+    return out
+
+
+def window_facts(facts: Mapping[str, Any], span: float | None) -> Mapping[str, Any]:
+    """The facts with the history lists cut to the last ``span`` hours (or what the source has, which ``history_hours``
+    then says; ``_span_short`` is set when that is less). A source with ``history_long_hours`` and ``<list>_long`` lists
+    gives its long history; every other one its ``history_hours`` lists. No ``span``, or no known history: unchanged."""
+    f = facts or {}
+    if not span:
+        return f
+    long_h = num(f.get("history_long_hours"))
+    suffix = LONG if long_h and isinstance(f.get("temp_history" + LONG), (list, tuple)) else ""
+    avail = long_h if suffix else num(f.get("history_hours"))
+    if not avail or avail <= 0:
+        return f
+    shown = float(min(span, avail))
+    out = dict(f)
+    for name in HIST_LISTS:
+        v = f.get(name + suffix)
+        if not isinstance(v, (list, tuple)) or len(v) < 2:
+            if suffix:
+                out.pop(name, None)       # not the short list under a long title
+            continue
+        k = max(2, min(len(v), round(len(v) * shown / avail)))
+        how = "sum" if name == "rain_history" else "last" if name == "wind_dir_history" else "mean"
+        out[name] = _reduce(list(v)[-k:], HIST_POINTS, how)
+    tv = f.get("temp_history" + suffix)
+    if avail >= 23 and isinstance(tv, (list, tuple)) and len(tv) >= 3:      # the 24 h change does not follow the span
+        out["_temp24"] = list(tv)[-max(3, round(len(tv) * min(24.0, avail) / avail)):]
+    out.pop("wind_gust_history", None)     # a 10-minute list: it does not belong under an axis of hours
+    out["history_hours"] = shown
+    out["_span_short"] = shown < span
+    return out
 
 
 def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: float, o: Mapping[str, Any]) -> dict[str, Any]:
@@ -306,10 +363,11 @@ def dash_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: f
     m = Metric(f)
     d = common(f, fc_facts, t, o)
     hours = float(num(f.get("history_hours")) or 6)
+    d["span_short"] = bool(f.get("_span_short"))
     ts_ = m.series("temp_history", m.t)
     d.update(hist_temp=ts_, hist_press=m.series("pressure_history", m.p), hist_wind=m.series("wind_history", m.w),
              hist_gust=m.series("wind_gust_history", m.w), hist_hours=hours,
-             temp_trend=_trend_per_hour(ts_, hours), temp_24h=_change_24h(ts_, hours))
+             temp_trend=_trend_per_hour(ts_, hours), temp_24h=_change_24h(_t24(m, ts_), 24.0 if f.get("_temp24") else hours))
     d["rain_hourly"] = m.series("rain_history", m.r)[-24:]
     wind, gust, lull = m.wind("wind"), m.wind("wind_gust"), m.wind("wind_lull")
     bearing = num(wx.get(f, "wind_dir"))
@@ -374,6 +432,7 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     tz = str(o.get("tz") or "UTC")
     z = zone(tz)
     hours = float(num(f.get("history_hours")) or 6)
+    d["span_short"] = bool(f.get("_span_short"))
     view = _View(f, bool(d["live"]), d["age"], t)
     # wind: the statistics the source has (2-min mean, 10-min gust/lull), else the contract's
     try:
@@ -413,7 +472,7 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
         p_max_t=str(f.get("pressure_high_time") or ""), p_min_t=str(f.get("pressure_low_time") or ""),
         hours=hours, now=t, tzinfo=z, rows=rows, hist_temp=m.series("temp_history", m.t), hist_press=m.series("pressure_history", m.p),
         rain_total=(sum(r["rain"] for r in rows if r["rain"] is not None and r["ts"] >= t - hours * 3600) if any(r["rain"] is not None for r in rows) else None),
-        strike_ts=num(wx.get(f, "lightning_time")), temp_24h=_change_24h(m.series("temp_history", m.t), hours),
+        strike_ts=num(wx.get(f, "lightning_time")), temp_24h=_change_24h(_t24(m, m.series("temp_history", m.t)), 24.0 if f.get("_temp24") else hours),
     )
     d["obs"] = "" if obs is None else f"obs {datetime.fromtimestamp(obs, z).strftime('%H:%M:%S')}  ·  {age_text(d['age'] or 0)} ago"
     try:            # the helpers of the text widgets take what the source gave: an odd value (inf, a string) is "no value"
@@ -441,7 +500,10 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     # the hourly table: TIME WIND T Td RH QNH 3h RAIN, newest first, (text, level)
     table: list[list[tuple[str, int]]] = []
     stale0 = not d["live"]
-    for i, r in enumerate(rows[:5]):
+    stride = next((n for h, n in OBS_STRIDE if hours <= h), OBS_STRIDE[-1][1])      # a longer span: one row every few hours, rain summed
+    d["obs_stride"] = stride
+    for i, r in enumerate(rows[::stride][:5]):
+        j = i * stride
         if i == 0 and stale0:
             table.append([(r["time"] or "--:--", 0)] + [("---", -1)] * 7)
             continue
@@ -449,12 +511,14 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
         if r["gust"] is not None:
             wnd += f"G{r['gust']:.0f}"
         glvl = 0 if r["gust"] is None else 2 if r["gust"] >= alarm else 1 if r["gust"] >= warn else 0
-        p3 = rows[i + 3]["press"] if i + 3 < len(rows) else None
+        p3 = rows[j + 3]["press"] if j + 3 < len(rows) else None
         chg = "---" if r["press"] is None or p3 is None else f"{r['press'] - p3:+.1f}".replace("-", "−")
+        rains = [x["rain"] for x in rows[j:j + stride] if x["rain"] is not None]
+        rain = sum(rains) if rains else None
         table.append([((r["time"] or "--:--") + ("*" if r["partial"] else ""), 0), (wnd, glvl),
                       (_f1(r["temp"]), 0), (_f1(r["dew"]), 0), ("---" if r["rh"] is None else f"{r['rh']:.0f}", 0),
                       (_f1(r["press"]), 0), (chg, 1 if chg != "---" and r["press"] is not None and p3 is not None and r["press"] - p3 <= -3.6 else 0),
-                      (_f1(r["rain"]), 1 if r["rain"] is not None and r["rain"] >= 7.7 else 0)])
+                      (_f1(rain), 1 if stride == 1 and rain is not None and rain >= 7.7 else 0)])
     d["obs_rows"] = table
     parts = ["STATION OK" if d["live"] else "NO RECENT DATA"]
     if obs is not None:

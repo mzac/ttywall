@@ -21,6 +21,7 @@ from typing import Any, Mapping, Sequence
 from PIL import Image, ImageDraw
 
 from ttywall.render.gfx import wxcanvas as K
+from ttywall.core.weatheropts import SPANS
 from ttywall.render.gfx import weatherdata as D
 from ttywall.render.gfx.scene import font, scene_colours
 
@@ -46,7 +47,7 @@ class WeatherScene:
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", style: str = "dashboard", source: str = "", forecast: str = "",
                  title: str = "", tz: str = "UTC", hour_format: str = "24h", latitude: float | None = None,
                  longitude: float | None = None, alerts: bool = True, forecast_label: str = "", wind_warn: float | None = None,
-                 wind_alarm: float | None = None, tc: Sequence = (), **_ignored: Any) -> None:
+                 wind_alarm: float | None = None, hours: int = 24, tc: Sequence = (), **_ignored: Any) -> None:
         self.size = (max(16, int(w)), max(16, int(h)))
         self.fmt, self.style = fmt, style if style in STYLES else "dashboard"
         self.mod = _module(self.style)
@@ -54,6 +55,8 @@ class WeatherScene:
         self.alerts = bool(alerts)
         self.opts = {"title": title, "tz": tz, "hour_format": hour_format, "latitude": latitude, "longitude": longitude,
                      "forecast_label": forecast_label, "wind_warn": wind_warn, "wind_alarm": wind_alarm}
+        self.default_span = int(hours) if int(hours) in SPANS else 24
+        self.span = self.default_span                  # hours of history the graphs show (the display's keys change it, #623)
         self.alert = (0, 0, False, 0)
         self.flash = False
         self._banner: tuple = ()
@@ -118,6 +121,13 @@ class WeatherScene:
     def set_banner(self, banner: tuple = ()) -> None:
         self._banner = tuple(banner) if banner else ()
 
+    def set_span(self, hours: int | None) -> None:
+        """The span of the graphs this display chose (None: the page's)."""
+        h = self.default_span if hours is None or hours not in SPANS else int(hours)
+        if h != self.span:
+            self.span = h
+            self._version += 1
+
     def set_motion(self, on: bool) -> None:
         self.motion = bool(on)
 
@@ -141,8 +151,8 @@ class WeatherScene:
         return int(t // (10 if self.style == "pro" else 60))
 
     def _data(self, t: float) -> dict:
-        o = dict(self.opts)
-        return self.mod.make_data(self._facts, self._fc_facts, t, o)
+        o = dict(self.opts, hours=self.span)
+        return self.mod.make_data(D.window_facts(self._facts, self.span), self._fc_facts, t, o)
 
     def _draw_base(self, d: dict, k: Any, geom: tuple | None = None) -> Image.Image:
         """The whole static picture at the display's size (letterboxed above the key bar, if any)."""

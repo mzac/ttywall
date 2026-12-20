@@ -30,6 +30,7 @@ PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
 GOTO = "goto"  # the go-to page list (#232): Up/Down/PgUp/PgDn/Home/End move, Enter jumps, digits jump by number, Esc closes
 CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
+WX = "wx"  # a weather page (graphics scene): - and + step the span of the graphs (6, 12, 24, 48 h; #623)
 GFX_LIST = "gfx_list"  # radar control with the focus on the flight list (Tab): Up/Down select, PgUp/PgDn page
 GFX_OUT = "gfx_out"  # a radar picture outside radar control: the arrows change the page as on every page
 SCROLL_KEYS = {"up": "scroll_up", "down": "scroll_down", "pgup": "scroll_pgup", "pgdn": "scroll_pgdn",
@@ -67,6 +68,7 @@ _TABLE: dict[str, dict[str, str]] = {
     GFX_OUT: {"+": "zoom_in", "=": "zoom_in", "-": "zoom_out", "0": "gfx_centre", "s": "sweep", "enter": "gfx_control",
               "esc": "gfx_centre"},  # Esc: back to the page's view (the zoom and pan are remembered, #339)
     CAM: {"up": "cam_up", "down": "cam_down", "enter": "cam_enter", "esc": "cam_back"},
+    WX: {"-": "wx_shorter", "+": "wx_longer", "=": "wx_longer"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
@@ -156,7 +158,7 @@ def allowed(mode: str, action: str) -> bool:
 
 
 def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
-            cam: str | None = None, banner: bool = False, focus: str = "map") -> str | None:
+            cam: str | None = None, banner: bool = False, focus: str = "map", weather: bool = False) -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
     follow only in radar ``control`` (Enter), so the arrows change the page until then. ``focus`` ("map" | "list"): in
@@ -164,9 +166,12 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
     page is a camera picture in state "grid" | "sel" (a tile is highlighted) | "full" (one camera fills the picture) |
     "override" (a camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
     something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
-    dismisses it first (``x`` always does; docs/messages.md)."""
+    dismisses it first (``x`` always does; docs/messages.md). ``weather``: the page is the weather scene, ``-`` / ``+``
+    step the span of its graphs."""
     if banner and context == PAGE and key == "esc":
         return "msg_dismiss"
+    if weather and context == PAGE and key in _TABLE[WX]:
+        return _TABLE[WX][key]
     if cam and context == PAGE and key in _TABLE[CAM]:
         if cam == "override":
             if key == "esc":
@@ -209,7 +214,7 @@ ACTION_LABELS = {
     "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
     "gfx_control": "radar control", "gfx_focus": "radar focus", "gfx_sel_pgup": "radar select",
     "gfx_sel_pgdn": "radar select", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
-    "cam_back": "camera back", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
+    "cam_back": "camera back", "wx_shorter": "weather span shorter", "wx_longer": "weather span longer", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
     "goto": "page list (go to)", "goto_up": "page list", "goto_down": "page list",
@@ -410,9 +415,12 @@ def picture_hints(mode: str, cam: str = "grid", *, pages: int = 0, goto_key: str
     return out + [("?", "help", 0)]
 
 
-def clock_hints(mode: str, *, pages: int = 0, goto_key: str | None = None) -> list[Hint]:
-    """Keys on the studio clock: page change, pause, help; mute in operate (there is nothing to pick on a clock)."""
+def clock_hints(mode: str, *, pages: int = 0, goto_key: str | None = None, span: int | None = None) -> list[Hint]:
+    """Keys on the studio clock: page change, pause, help; mute in operate (there is nothing to pick on a clock).
+    ``span``: the weather page's graphs show this many hours (``-`` / ``+`` change it)."""
     out: list[Hint] = [("< >", "page", 3), ("Space", "pause", 4), ("1-9", "page", 7)]
+    if span is not None:
+        out.insert(0, ("- +", f"span {span} h", 1))
     if pages > 9:
         out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 8))
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
@@ -481,11 +489,12 @@ _WAKE_ROW = ("b", "screen off (any key turns it back on)")
 
 
 def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True,
-                 clock: bool = False, goto_key: str | None = None) -> list[tuple[str, str]]:
+                 clock: bool = False, goto_key: str | None = None, weather: bool = False) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
     g = goto_text(goto_key)
     if clock:
-        rows = [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
+        rows = [("-  +  =", "weather pages: the graphs show a shorter / longer span (6, 12, 24, 48 h; this display only)")] if weather else []
+        rows += [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:

@@ -176,6 +176,7 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `battery`, `rssi`, `hub_rssi`, `uptime`, `hub_uptime`, `firmware`, `hub_firmware`, `sensors`, `sensor_notes`, `sensor_raw`, `station`, `hub` | station health (`sensors`: failed sensors or `ok`; `sensor_notes`: lightning noise/disturber; `sensor_raw`: undocumented `sensor_status` bits in hex, empty when none) |
 | `wind_dir_history` | as `wind_history`, the direction per step (vector mean, `null` where it was calm or nothing was heard; memory only: empty after a restart until the hub has reported again, or refilled from the cloud history in `api`/`both` mode) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | up to 60 steps over `history_hours` (rain is the sum per step) |
+| `temp_history_long`, `pressure_history_long`, `wind_history_long`, `wind_dir_history_long`, `rain_history_long`, `history_long_hours` | the same over up to 48 hours, one point per 10 minutes, all ending now and equally long (`history_long_hours` says how much they cover, less right after a start); the graphs of a weather page use them for the spans 12, 24 and 48 h ([weather.md](../weather.md)) |
 | `wind_ms`, `wind_gust_ms`, `wind_lull_ms`, `wind_now_ms`, `beaufort` | the same speeds in m/s whatever `wind_unit` is, and the Beaufort number of the average (knot bands) |
 | `wind_2min`, `wind_2min_dir`, `wind_2min_dir_text` | 2-minute mean speed and direction (direction absent when calm) |
 | `wind_10min`, `wind_10min_max`, `wind_10min_min` | 10-minute mean, maximum and minimum of the rapid samples |
@@ -192,7 +193,7 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `sunrise`, `sunset`, `solar_noon` (`HH:MM`), `sunrise_ts`, `sunset_ts`, `day_length`, `day_length_change`, `daylight_left`, `sun_altitude`, `sun_up`, `polar` | with `latitude` and `longitude`: times in the source's time zone, minutes, degrees; `polar` is `day` or `night` when the sun does not set or rise |
 | `sun_hours` | peak sun hours so far today (kWh/m2) |
 | `month`, `hemisphere` | month number and `north`/`south` (latitude sign; only with `latitude` and `longitude`): the inputs, with `pressure`, `pressure_trend_hpa` and `wind_dir`, for a Zambretti or Sager forecast word |
-| `obs_history` | hourly rows of the last 24 hours, newest first (hours without an observation are left out; `partial` marks the hour in progress): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
+| `obs_history` | hourly rows of the last 48 hours, newest first (hours without an observation are left out; `partial` marks the hour in progress): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
 | `wind_limit_level`, `wind_limit_stat`, `wind_limit_label`, `wind_limit_value`, `wind_limit_warn`, `wind_limit_alarm`, `wind_limit_hold`, `wind_limit_since` | with the `wind_limit` option: level 0 ok, 1 warn, 2 alarm of the chosen statistic, the statistic and its words, the value now, the levels, the hold in minutes, `HH:MM` the level started |
 | `online`, `packets`, `dropped`, `other_stations`, `last_packet` | listener state |
 
@@ -219,8 +220,8 @@ source can also use WeatherFlow's cloud API (issue #608):
 | `both` | the hub's broadcasts | history after a start or a gap, the station's forecast |
 | `api` | the cloud's WebSocket (no UDP socket is opened) | the same: for Kubernetes, another subnet or a remote site where broadcasts cannot reach the server |
 
-- **History backfill.** At the start (from the last observation saved in the runtime state, at most 24 hours back; the
-  whole 24 hours while hour rows are missing in that window, e.g. a state saved before the hourly table existed: rows the
+- **History backfill.** At the start (from the last observation saved in the runtime state, at most 48 hours back; the
+  whole 48 hours while hour rows are missing in that window, e.g. a state saved before the hourly table existed: rows the
   saved state already counted then only fill the missing hour rows and the series, never the totals or the high and low
   again, and hours that have a row stay as they are) and
   after a gap of more than 10 minutes between observations, one request fetches the missing 1-minute observations and

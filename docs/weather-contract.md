@@ -43,6 +43,7 @@ Rules:
 | `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
 | `wind_dir_history` | | the same, wind directions in degrees (`null` where unknown), for the wind trace |
+| `temp_history_long`, `pressure_history_long`, `wind_history_long`, `wind_dir_history_long`, `rain_history_long`, `history_long_hours` | as above | optional: the same lists over a longer time (`weatherflow`: 48 h, one point per 10 minutes), all ending now, equally long, covering `history_long_hours`. A graph that shows a span longer than `history_hours` (the display's `-` / `+` keys, `graphics.hours`) uses them; a source without them shows its `history_hours` and says "(all kept)" |
 
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
 `lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.

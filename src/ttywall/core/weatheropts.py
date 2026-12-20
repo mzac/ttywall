@@ -9,7 +9,9 @@ from typing import Any, Mapping
 STYLES = ("dashboard", "pro")
 HOUR_FORMATS = ("inherit", "24h", "12h")
 KEYS = ("scene", "style", "source", "forecast", "title", "forecast_label", "tz", "hour_format", "latitude", "longitude",
-        "wind_warn", "wind_alarm", "alerts")
+        "wind_warn", "wind_alarm", "alerts", "hours")
+SPANS = (6, 12, 24, 48)              # hours of history the graphs show (#623); the display's keys step through them
+DEFAULT_SPAN = 24
 
 
 def _num(v: Any, where: str, lo: float, hi: float) -> float:
@@ -50,6 +52,9 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     alarm = _num(g["wind_alarm"], f"{where}.wind_alarm", 1, 500) if g.get("wind_alarm") is not None else None
     if warn is not None and alarm is not None and alarm <= warn:
         raise ValueError(f"{where}.wind_alarm: greater than wind_warn")
+    hours = g.get("hours", DEFAULT_SPAN)
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours not in SPANS:
+        raise ValueError(f"{where}.hours: one of {', '.join(str(h) for h in SPANS)} (the time span of the graphs)")
     return {"style": style, "source": src.strip(), "forecast": (fc or "").strip(), "title": title.strip(),
             "forecast_label": label.strip(), "tz": tz, "hour_format": hf, "latitude": lat, "longitude": lon,
-            "wind_warn": warn, "wind_alarm": alarm, "alerts": bool(g.get("alerts", True))}
+            "wind_warn": warn, "wind_alarm": alarm, "alerts": bool(g.get("alerts", True)), "hours": int(hours)}

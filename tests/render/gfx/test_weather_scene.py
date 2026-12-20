@@ -329,3 +329,101 @@ def test_the_windsock_stays_above_its_ground_line(style, kmh, deg):
         lowest = oy + bbox[3]
         ground = s.off[1] + gy * s.pic[1] / K.REF_H
         assert lowest <= ground + 14 * s.scale + 2, (style, kmh, deg, step)   # the ground ellipse's half height
+
+
+# ---- the time span of the graphs (#623) ----------------------------------------------------------------------------------
+
+def long_facts(hours_long: float = 48.0, hist: int = 6) -> dict:
+    """A source with 48 h of history (like weatherflow): the 6 h lists and the 10-minute long lists, 48 hourly rows."""
+    f = full()
+    n = int(hours_long * 6)
+    f.update(history_hours=hist, history_long_hours=hours_long,
+             temp_history=series(36, lambda x: 20 + 2 * x), pressure_history=series(36, lambda x: 1015 + x),
+             wind_history=series(36, lambda x: 10 + 4 * x), wind_dir_history=[200 + i % 40 for i in range(36)],
+             rain_history=[0.0] * 30 + [0.2] * 6,
+             temp_history_long=series(n, lambda x: 16 + 5 * math.sin(14 * x)), pressure_history_long=series(n, lambda x: 1022 - 12 * x),
+             wind_history_long=series(n, lambda x: 8 + 6 * abs(math.sin(9 * x))), wind_dir_history_long=[180 + (i * 7) % 90 for i in range(n)],
+             rain_history_long=[0.3 if (i // 20) % 4 == 0 else 0.0 for i in range(n)])
+    f["obs_history"] = [{"ts": (int(T) // 3600) * 3600 - 3600 * i, "time": f"{(14 - i) % 24:02d}:00", "wind": 6.0 + i % 9, "wind_gust": 12.0 + i % 13,
+                         "wind_dir": (200 + 9 * i) % 360, "temp": 18.0 - (i % 11) * 0.4, "dew_point": 11.0, "humidity": 55,
+                         "pressure": 1016.0 - i * 0.2, "rain": 0.4 if i % 7 == 0 else 0.0, "partial": i == 0} for i in range(48)]
+    return f
+
+
+def test_span_option():
+    assert WO.normalise({"source": "a"})["hours"] == 24
+    assert WO.normalise({"source": "a", "hours": 48})["hours"] == 48
+    for bad in (5, "24", True, 36, 0):
+        with pytest.raises(ValueError, match="hours"):
+            WO.normalise({"source": "a", "hours": bad})
+
+
+def test_window_facts_cut_the_long_lists_and_keep_the_24_h_change():
+    f = long_facts()
+    for span in (6, 12, 24, 48):
+        w = WD.window_facts(f, span)
+        assert w["history_hours"] == span and not w["_span_short"]
+        assert 2 <= len(w["temp_history"]) <= WD.HIST_POINTS and len(w["wind_dir_history"]) == len(w["temp_history"])
+        assert "wind_gust_history" not in w
+    w6 = WD.window_facts(f, 6)
+    assert len(w6["temp_history"]) == 36                              # 6 h of 10-minute points
+    assert w6["temp_history"][-1] == pytest.approx(f["temp_history_long"][-1])
+    assert len(w6["_temp24"]) == 144                                  # the 24 h change does not follow the span
+    assert sum(WD.window_facts(f, 48)["rain_history"]) == pytest.approx(sum(f["rain_history_long"]))   # rain is summed, not averaged
+
+
+def test_a_source_with_less_history_shows_what_it_has_and_says_so():
+    short = WD.window_facts(long_facts(hours_long=10.0), 48)
+    assert short["history_hours"] == 10.0 and short["_span_short"] is True
+    plain = full()                                                    # history_hours 24, no long lists
+    w = WD.window_facts(plain, 6)
+    assert w["history_hours"] == 6 and len(w["temp_history"]) == 12 and w["_span_short"] is False
+    w = WD.window_facts(plain, 48)
+    assert w["history_hours"] == 24 and w["_span_short"] is True and w["temp_history"] == plain["temp_history"]
+    assert WD.window_facts({"temperature": 1}, 12) == {"temperature": 1}      # no history at all: unchanged
+    assert WD.window_facts(plain, None) is plain
+
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+def test_every_span_renders_and_the_picture_changes(style, tmp_path):
+    imgs = {}
+    for span in (6, 12, 24, 48):
+        s = scene(1920, 1080, facts=long_facts(), style=style, hours=span)
+        assert s.span == span
+        imgs[span] = s.render(T)
+        imgs[span].save(tmp_path / f"{style}-{span}.png")
+    for a, b in ((6, 12), (12, 24), (24, 48)):
+        assert ImageChops.difference(imgs[a], imgs[b]).getbbox() is not None, (a, b)
+    s = scene(1280, 720, facts=long_facts(), style=style)
+    before = s.render(T).copy()
+
+    def settled() -> Image.Image:
+        s.render(T)                                  # a change starts the build of the static picture; the next frame has it
+        if s._building is not None:
+            s._building.join()
+        return s.render(T).copy()
+
+    s.set_span(48)
+    assert s.span == 48 and ImageChops.difference(before, settled()).getbbox() is not None
+    s.set_span(None)
+    assert s.span == 24 and ImageChops.difference(before, settled()).getbbox() is None
+
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+def test_a_short_source_renders_with_the_all_kept_title(style):
+    d = scene(1280, 720, facts=long_facts(hours_long=10.0), style=style, hours=48)._data(T)
+    assert d["span_short"] is True
+    if style == "pro":
+        assert d["obs_stride"] == 2                                   # 10 h of history: the table steps by what there is
+    assert (d["hist_hours"] if style == "dashboard" else d["hours"]) == 10.0
+    scene(1280, 720, facts=long_facts(hours_long=10.0), style=style, hours=48).render(T)
+
+
+def test_the_observation_table_steps_with_the_span():
+    rows = {}
+    for span in (6, 12, 24, 48):
+        d = scene(1920, 1080, facts=long_facts(), style="pro", hours=span)._data(T)
+        rows[span] = d["obs_rows"]
+        assert d["obs_stride"] == {6: 1, 12: 2, 24: 4, 48: 8}[span] and len(d["obs_rows"]) == 5
+    assert [r[0][0] for r in rows[6]] == ["14:00*", "13:00", "12:00", "11:00", "10:00"]
+    assert [r[0][0] for r in rows[24]] == ["14:00*", "10:00", "06:00", "02:00", "22:00"]
