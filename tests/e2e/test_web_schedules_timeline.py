@@ -91,6 +91,17 @@ def test_schedules_timeline(base, size, request):
             shot(pg, f"schedules-timeline-{tag}")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             # a bar opens that schedule's editor
+            # (the marker is at the server's time, which the test cannot set: whatever time of day it is, a marker
+            # moved over the middle of the bar must not take the click, #559/#561)
+            moved = pg.evaluate("""() => {
+                const w = document.querySelector("#why .tl-win[data-window='lunch']"), r = w.getBoundingClientRect();
+                const m = document.querySelector('#why .tl-now'), tr = w.parentElement.getBoundingClientRect();
+                m.style.left = ((r.left + r.width / 2 - tr.left) / tr.width * 100) + '%';
+                const q = m.getBoundingClientRect();
+                return document.elementFromPoint(q.left + q.width / 2, r.top + r.height / 2) === w;
+            }""")
+            assert moved, "the now marker swallows clicks on the window under it"
+            assert pg.evaluate("getComputedStyle(document.querySelector('#why .tl-now')).pointerEvents") == "none"
             pg.locator("#why .tl-win[data-window='lunch']").click()
             pg.wait_for_selector("#sched-box:not([hidden])")
             assert pg.input_value("#sched-id") == "lunch"
