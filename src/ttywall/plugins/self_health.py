@@ -4,17 +4,25 @@ The collector table (every configured source: state, last success, duration of t
 number of attached viewers and the MQTT connection. It reads what the server already holds; nothing is fetched and
 nothing is written. Errors are shown as the store holds them (the scheduler redacts secrets); URL credentials are cut
 again here, and long errors are shortened.
+
+Optional (``sys_topics``, off by default): the broker's own state. A short read-only subscription to a fixed list of
+``$SYS`` topics on the server's broker (or ``host``) gives clients connected, broker uptime, messages per second and
+the version. An unreachable broker is a warning. Nothing is ever published (``_mqtt.Subscriber`` cannot).
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import secrets as _secrets
+import ssl
 import time
 from typing import Any, Callable, Mapping
 
-from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
+from ttywall.plugins._mqtt import MqttAuthError, MqttError, Subscriber
 
 # Set by the application: returns ``{"sources": [{id, type, state, last_ok, last_error, interval, duration}],
 # "viewers": int, "mqtt": {configured, connected, last_error}, "started": epoch, "version": str}``.
@@ -42,6 +50,39 @@ _STATE_SEV = {"fresh": Severity.OK, "stale": Severity.WARN, "failed": Severity.C
 _STATE_WORD = {"fresh": "ok", "stale": "stale", "failed": "failed", "auth_failed": "auth"}
 
 
+SYS_VERSION = "$SYS/broker/version"
+SYS_UPTIME = "$SYS/broker/uptime"
+SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active")
+SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")
+SYS_FILTERS = [SYS_VERSION, SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE]   # a fixed list: never a wildcard
+SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
+SYS_TIMEOUT = 5.0         # connect and subscribe: a dead broker must not hold up the collector table for long
+
+
+def _num(payload: bytes) -> float | None:
+    """A leading number of a $SYS payload ("1234 seconds", "12.5"), or None."""
+    m = re.match(rb"\s*(-?\d+(?:\.\d+)?)", payload[:64])
+    return float(m.group(1)) if m else None
+
+
+def read_sys(msgs: Mapping[str, bytes]) -> dict[str, Any]:
+    """``{clients, uptime, rate, version}`` (keys absent when the broker did not say) from the $SYS payloads."""
+    out: dict[str, Any] = {}
+    for t in SYS_CLIENTS:
+        if t in msgs and (n := _num(msgs[t])) is not None:
+            out["clients"] = int(n)
+            break
+    if SYS_UPTIME in msgs and (n := _num(msgs[SYS_UPTIME])) is not None:
+        out["uptime"] = n
+    rates = [n / 60 for t in SYS_RATE if t in msgs and (n := _num(msgs[t])) is not None]
+    if rates:
+        out["rate"] = round(sum(rates), 2)
+    if SYS_VERSION in msgs:
+        v = " ".join(msgs[SYS_VERSION][:200].decode("utf-8", "replace").split())
+        out["version"] = "".join(c for c in v if c.isprintable())[:60]
+    return out
+
+
 class SelfPlugin(Plugin):
     api = 1
     name = "self"
@@ -50,6 +91,8 @@ class SelfPlugin(Plugin):
     summary = "ttywall's own health: every source's state, viewers, MQTT."
     keywords = ("collectors", "status", "sources", "health", "monitoring")
     default_interval = 10.0
+    inherits_server_mqtt = True      # no host: the broker ttywall itself uses (only read with sys_topics)
+    secrets = {"password": "Password of the MQTT user for $SYS (optional; empty uses the server's own MQTT password when no broker is named)"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
@@ -61,6 +104,20 @@ class SelfPlugin(Plugin):
                            "description": "Raise a warning while MQTT is configured but not connected (off: the item "
                                           "stays ok and shows the state; the built-in instance has it off)",
                            "x-ttywall": {"advanced": True}},
+            "sys_topics": {"type": "boolean", "default": False, "title": "Broker $SYS topics",
+                           "description": "Read the MQTT broker's own state (clients, uptime, messages per second, "
+                                          "version) from its $SYS topics; read-only. Off by default: the broker's access "
+                                          "rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning",
+                           "x-ttywall": {"order": 10}},
+            "host": {"type": "string", "maxLength": 253, "title": "Broker",
+                     "description": "Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses "
+                                    "(Settings > MQTT), with its port, TLS and login", "x-ttywall": {"advanced": True}},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535, "title": "Port",
+                     "description": "Default 1883, or 8883 with TLS", "x-ttywall": {"advanced": True}},
+            "tls": {"type": "boolean", "title": "TLS", "description": "Connect with TLS (ca_file and verify apply)",
+                    "x-ttywall": {"advanced": True}},
+            "username": {"type": "string", "maxLength": 128, "title": "User name",
+                         "description": "Only when the broker needs a login to read $SYS", "x-ttywall": {"advanced": True}},
         },
     }
 
@@ -68,8 +125,70 @@ class SelfPlugin(Plugin):
         self._now = now
 
     async def poll(self, ctx: Context) -> Snapshot:
-        data = PROVIDER() if PROVIDER else {}
+        data = dict(PROVIDER()) if PROVIDER else {}
+        if ctx.config.get("sys_topics"):
+            data["broker"] = await self._read_broker(ctx)
         return build_snapshot(data, ctx.config, self._now(), ctx.id)
+
+    async def test(self, ctx: Context) -> str:
+        if not ctx.config.get("sys_topics"):
+            return "nothing to reach: the source reads ttywall's own state (turn on $SYS topics to read the broker)"
+        b = await self._read_broker(ctx)
+        if not b["reachable"]:
+            raise MqttError(b["error"])
+        return f"connected to {b['host']}; {len(b['sys'])} $SYS value(s) read" if b["sys"] else \
+            f"connected to {b['host']}; the broker sent no $SYS values (access rules?)"
+
+    def _sub(self, ctx: Context) -> Subscriber:
+        host = str(ctx.config.get("host") or "")
+        if not host:
+            raise ValueError("no broker: set a host here or configure MQTT in the settings")
+        tls = bool(ctx.config.get("tls"))
+        port = int(ctx.config.get("port") or (8883 if tls else 1883))
+        sslctx = None
+        if tls:
+            sslctx = ssl.create_default_context(cafile=ctx.config.get("ca_file") or None)
+            if ctx.config.get("verify") is False:
+                sslctx.check_hostname = False
+                sslctx.verify_mode = ssl.CERT_NONE
+        user = ctx.value("username") or None
+        pw = (ctx.secret("password") or None) if user else None
+        return Subscriber(host, port, client_id=f"ttywall-self-{_secrets.token_hex(4)}", username=user, password=pw,
+                          tls=sslctx, timeout=min(float(ctx.config.get("timeout") or SYS_TIMEOUT), SYS_TIMEOUT), qos=0)
+
+    async def _read_broker(self, ctx: Context) -> dict[str, Any]:
+        """One short read of the $SYS values. A failure is data (``reachable`` false), never an exception."""
+        res: dict[str, Any] = {"reachable": False, "host": "", "error": "", "sys": {}, "refused": False}
+        try:
+            sub = self._sub(ctx)
+        except ValueError as e:
+            res["error"] = str(e)
+            return res
+        res["host"] = f"{sub.host}:{sub.port}"
+        try:
+            await sub.connect()
+            res["reachable"] = True
+            refused = await sub.subscribe(SYS_FILTERS)
+            res["refused"] = len(refused) == len(SYS_FILTERS)
+            msgs: dict[str, bytes] = {}
+            loop = asyncio.get_running_loop()
+            end = loop.time() + SYS_WINDOW
+            while not res["refused"] and loop.time() < end:
+                m = await sub.next(max(0.05, end - loop.time()))
+                if m is not None and m[1]:
+                    msgs[m[0]] = m[1]
+                if SYS_UPTIME in msgs and SYS_VERSION in msgs and any(t in msgs for t in SYS_CLIENTS) \
+                        and any(t in msgs for t in SYS_RATE):
+                    break
+            res["sys"] = read_sys(msgs)
+        except (MqttAuthError, AuthError) as e:
+            res["reachable"], res["error"] = False, f"login refused: {e}"
+        except (MqttError, OSError, asyncio.TimeoutError, ssl.SSLError) as e:
+            res["reachable"], res["error"] = False, f"{type(e).__name__}: {e}"
+        finally:
+            await sub.close()
+        res["error"] = clean_error(res["error"])
+        return res
 
 
 def build_snapshot(data: Mapping[str, Any], cfg: Mapping[str, Any], now: float, own_id: str = "") -> Snapshot:
@@ -103,6 +222,25 @@ def build_snapshot(data: Mapping[str, Any], cfg: Mapping[str, Any], now: float, 
         items.append(Item("mqtt", "MQTT", Severity.OK if connected or not cfg.get("mqtt_alert", True) else Severity.WARN,
                           "connected" if connected else "not connected" + (f": {clean_error(mq['last_error'])}" if mq.get("last_error") else ""),
                           labels={"kind": "mqtt"}))
+    bk = data.get("broker")
+    if bk is not None:
+        sysv = bk.get("sys") or {}
+        if not bk.get("reachable"):
+            items.append(Item("broker", "MQTT broker", Severity.WARN,
+                              "not reachable" + (f": {bk['error']}" if bk.get("error") else ""), labels={"kind": "broker"}))
+        else:
+            bits = []
+            if "clients" in sysv:
+                bits.append(f"{sysv['clients']} clients")
+            if "uptime" in sysv:
+                bits.append(f"up {fmt_age(sysv['uptime'])}")
+            if "rate" in sysv:
+                bits.append(f"{sysv['rate']:g} msg/s")
+            if sysv.get("version"):
+                bits.append(str(sysv["version"]))
+            items.append(Item("broker", "MQTT broker", Severity.OK,
+                              ", ".join(bits) or ("reachable, $SYS not readable" if bk.get("refused") else "reachable, no $SYS values"),
+                              labels={"kind": "broker"}))
     others = [e for e in table if e["id"] != own_id]
     facts: dict[str, Any] = {
         "kind": "self", "sources": table, "count": len(others),
@@ -111,6 +249,12 @@ def build_snapshot(data: Mapping[str, Any], cfg: Mapping[str, Any], now: float, 
         "failed": sum(e["state"] in ("failed", "auth_failed") for e in others),
         "viewers": viewers, "mqtt": "off" if not configured else "up" if connected else "down",
     }
+    if bk is not None:
+        facts["broker"] = "up" if bk.get("reachable") else "down"
+        for k, fk in (("clients", "broker_clients"), ("uptime", "broker_uptime"), ("rate", "broker_rate"),
+                      ("version", "broker_version")):
+            if k in (bk.get("sys") or {}):
+                facts[fk] = bk["sys"][k]
     if data.get("started") is not None:
         facts["uptime"] = max(0.0, now - float(data["started"]))
     if data.get("version"):
@@ -180,6 +324,17 @@ class SummaryWidget:
                  ("viewers", str(f["viewers"]), C_WHITE),
                  ("mqtt", {"up": "connected", "down": "NOT connected", "off": "off"}.get(mq, mq),
                   C_GREEN if mq == "up" else C_RED if mq == "down" else C_DIM)]
+        if f.get("broker") in ("up", "down"):
+            lines.append(("broker", "reachable" if f["broker"] == "up" else "NOT reachable",
+                          C_GREEN if f["broker"] == "up" else C_RED))
+            if f.get("broker_clients") is not None:
+                lines.append(("clients", str(f["broker_clients"]), C_WHITE))
+            if f.get("broker_rate") is not None:
+                lines.append(("msg/s", f"{f['broker_rate']:g}", C_GREY))
+            if f.get("broker_uptime") is not None:
+                lines.append(("broker up", fmt_age(f["broker_uptime"]), C_GREY))
+            if f.get("broker_version"):
+                lines.append(("broker v", str(f["broker_version"]), C_DIM))
         if f.get("uptime") is not None:
             lines.append(("uptime", fmt_age(f["uptime"]), C_GREY))
         if f.get("version"):
