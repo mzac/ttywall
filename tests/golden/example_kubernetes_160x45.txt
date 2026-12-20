@@ -42,7 +42,7 @@
 │                                                                                           │║                                                                 ║
 │                                                                                           │║                                                                 ║
 └───────────────────────────────────────────────────────────────────────────────────────────┘╚═════════════════════════════════════════════════════════════════╝
- ALERT  display desk-1 (160x45)   connected 1d 01:00   screen on   flash on   sources 12/12 fresh                                                               
+ ALERT  display desk-1 (160x45)   connected 1d 01:00   screen on   flash on   sources 15/15 fresh                                                               
 --- fg
 7777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777fffffffffffffffffffffffffffffffffffffffffffff
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
