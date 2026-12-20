@@ -146,6 +146,17 @@ def border(store: Store, jobs: list[Job], options: Mapping[str, Any], phase: int
 _TAG = {Severity.OK: "ok", Severity.WARN: "warn", Severity.CRIT: "crit"}
 
 
+def fmt_backup_age(seconds: float) -> str:
+    """Age in at most 5 characters, in hours up to 99 h: limits are usually in hours (26 h, 50 h), and ``1d`` for a
+    30 h old backup would hide that it is past a 26 h limit."""
+    s = max(0, int(seconds))
+    if s < 3600:
+        return W.fmt_age(s)
+    if s < 100 * 3600:
+        return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
 def draw_backups(canvas: Canvas, jobs: list[Job], options: Mapping[str, Any]) -> None:
     w, h = canvas.w, canvas.h
     if w <= 0 or h <= 0:
@@ -161,7 +172,7 @@ def draw_backups(canvas: Canvas, jobs: list[Job], options: Mapping[str, Any]) ->
     for y, j in enumerate(jobs[:rows]):
         fg = W.C_RED if j.sev is Severity.CRIT else W.C_AMBER if j.sev is Severity.WARN else W.C_LIGHTGREEN
         dim = not j.live
-        age = "never" if j.age is None else W.fmt_age(j.age)
+        age = "never" if j.age is None else fmt_backup_age(j.age)
         tail = f"{age:>5} {_TAG[j.sev]:<4}"
         x = w - len(tail)
         canvas.text_ellipsis(max(0, x), y, tail, w, W.C_DIM if dim else fg, bold=j.sev is Severity.CRIT and not dim)

@@ -88,3 +88,7 @@ def test_golden(cols, rows):
                       "boxes": [{"widget": "backups", "at": [0, 0, 12, rows - 2]}]}}
     g = render_page(s, "bk", cols, rows, LINUX_BLOCKS, 0, info(page_name="bk", page_count=1, now=s.clock()))
     check_golden(f"backups_{cols}x{rows}", g)
+
+
+def test_age_in_hours_below_100h():
+    assert [B.fmt_backup_age(x) for x in (30, 600, 30 * 3600, 99 * 3600, 100 * 3600)] == ["30s", "10m", "30h", "99h", "4d"]
