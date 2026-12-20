@@ -85,6 +85,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `pbs` | [Proxmox Backup Server](plugins/pbs.md) | Datastore usage, backup age per group and failed jobs from Proxmox Backup Server. |
 | `proxmox` | [Proxmox VE](plugins/proxmox.md) | Nodes, VMs and containers, storage, HA, replication, backups and quorum of a Proxmox VE cluster. |
 | `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
+| `truenas` | [TrueNAS](plugins/truenas.md) | Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS. |
 | `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
 
 **Home**
