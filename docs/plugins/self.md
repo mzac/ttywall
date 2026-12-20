@@ -22,7 +22,7 @@ ttywall uses (Settings > MQTT, with its port, TLS and login); `host`, `port`, `t
 (encrypted, or `password_file` / `password_env`) name another one. Nothing is ever published. Each poll only reads the
 latest values, so a slow or dead broker never delays the collector table (only the first poll after a start waits, two
 seconds at most). The item turns `warn` while the connection is lost (the task reconnects after 1 s, doubling to 60 s)
-and when the connection is up but no `$SYS` message has arrived for 90 seconds (Mosquitto sends them every
+and when the connection is up but no `$SYS` message has arrived for 90 seconds (counted from the connect; not when the broker refused every `$SYS` topic, which shows as "not readable"; Mosquitto sends them every
 `sys_interval`, 10 seconds by default; with `sys_interval 0` the values go stale after 90 seconds). The task stops with
 the source or when its settings change.
 

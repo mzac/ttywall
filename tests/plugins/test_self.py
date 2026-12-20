@@ -381,3 +381,28 @@ async def test_run_stops_the_subscription():
         S.set_provider(None)
         await h.sessions.close()
         await b.stop()
+
+
+@pytest.mark.parametrize("deny", [False, True])
+async def test_silent_broker_goes_stale_unless_sys_refused(monkeypatch, deny):
+    """Connected, but no $SYS message ever: warn after SYS_STALE; with every $SYS filter refused it stays ok."""
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    monkeypatch.setattr(S, "SYS_STALE", 0.2)
+    b = FakeMqtt(deny=tuple(S.SYS_FILTERS) if deny else ())
+    await b.start()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
+    try:
+        await h.plugin.poll(h.ctx)
+        await asyncio.sleep(0.4)
+        it = {i.key: i for i in (await h.plugin.poll(h.ctx)).items}["broker"]
+        if deny:
+            assert it.severity is Severity.OK and "not readable" in it.detail
+        else:
+            assert it.severity is Severity.WARN and "no $SYS update" in it.detail
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+        await b.stop()

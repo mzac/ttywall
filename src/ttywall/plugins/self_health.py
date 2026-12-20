@@ -87,6 +87,12 @@ def read_sys(msgs: Mapping[str, bytes]) -> dict[str, Any]:
     return out
 
 
+def _complete(msgs: Mapping[str, bytes]) -> bool:
+    """Every value the item shows has arrived."""
+    return SYS_UPTIME in msgs and SYS_VERSION in msgs and any(t in msgs for t in SYS_CLIENTS) \
+        and any(t in msgs for t in SYS_RATE)
+
+
 class _Watch:
     """What the background subscription knows (read by ``poll``, written by the task)."""
 
@@ -183,7 +189,7 @@ class SelfPlugin(Plugin):
         assert st is not None
         res["host"], res["refused"] = st.host, st.refused
         age = time.monotonic() - st.last_rx if st.last_rx else None
-        if st.connected and age is not None and age > SYS_STALE:
+        if st.connected and not st.refused and age is not None and age > SYS_STALE:
             res["error"] = f"no $SYS update for {int(age)} s"
         elif st.connected:
             res["reachable"], res["sys"] = True, read_sys(st.msgs)
@@ -203,18 +209,24 @@ class SelfPlugin(Plugin):
                 refused = await sub.subscribe(SYS_FILTERS)
                 st.refused = len(refused) == len(SYS_FILTERS)
                 st.connected, st.error, delay = True, "", 1.0
-                st.settled.set()
+                st.last_rx = time.monotonic()     # the stale clock starts at the connect: a broker that never sends warns
+                if st.refused:
+                    st.settled.set()
                 while True:
                     m = await sub.next(1.0)
                     if m is not None and m[1]:
                         st.msgs[m[0]] = m[1]
                         st.last_rx = time.monotonic()
+                        if not st.settled.is_set() and _complete(st.msgs):
+                            st.settled.set()      # the first poll waits for a full set (or SYS_WINDOW), not just the SUBACK
             except asyncio.CancelledError:
                 raise
             except (MqttAuthError, AuthError) as e:
                 st.error = f"login refused: {e}"
             except (MqttError, OSError, asyncio.TimeoutError, ssl.SSLError, ValueError) as e:
                 st.error = f"{type(e).__name__}: {e}"
+            except Exception as e:  # noqa: BLE001 anything else: keep the task alive, retry with back-off
+                st.error = type(e).__name__
             finally:
                 st.connected = False
                 if sub is not None:
@@ -271,8 +283,7 @@ class SelfPlugin(Plugin):
                 m = await sub.next(max(0.05, end - loop.time()))
                 if m is not None and m[1]:
                     msgs[m[0]] = m[1]
-                if SYS_UPTIME in msgs and SYS_VERSION in msgs and any(t in msgs for t in SYS_CLIENTS) \
-                        and any(t in msgs for t in SYS_RATE):
+                if _complete(msgs):
                     break
             res["sys"] = read_sys(msgs)
         except (MqttAuthError, AuthError) as e:
