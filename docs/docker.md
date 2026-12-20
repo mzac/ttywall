@@ -38,6 +38,19 @@ host's 8080 and 8443), or attach it to a macvlan/ipvlan network on the LAN. With
 received on UDP 50222" and shows the hint. A relay on the host that forwards the packets to a unicast port of the
 container works as well (set the source's `port`). See `docs/plugins/weatherflow.md`.
 
+**Built-in relay, no host networking for ttywall.** The image carries a UDP relay: `ttywall relay udp --listen
+0.0.0.0:50222 --to 127.0.0.1:50223` receives datagrams and sends each one unchanged to the target (at most 64 KiB, no
+parsing, only counts in the log, stops cleanly on SIGTERM; started as root it drops to uid 10001 before it opens the
+socket). `deploy/docker/compose.weatherflow.yml` runs it as a second service `tempest-relay` (same image,
+`network_mode: host`) and makes ttywall publish `127.0.0.1:50223:50222/udp`:
+
+```
+docker compose -f compose.yml -f deploy/docker/compose.weatherflow.yml up -d
+```
+
+Leave the source's `port` at 50222 (the port inside the container). The relay only listens and forwards to the
+loopback port; the web interface keeps its normal bridge-network ports.
+
 ## The entrypoint
 
 The image has no `USER` line. `python -m ttywall` checks its uid:

@@ -552,6 +552,10 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
 
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "relay":
+        from ttywall.relay import main as relay_main
+
+        return relay_main(argv[1:])
     if argv and argv[0] in ("config", "backup", "users", "secrets", "tokens"):
         # Import the command first: after the switch to the data directory's owner the source tree may no
         # longer be readable (a checkout under /root), and imports would fail half-way.

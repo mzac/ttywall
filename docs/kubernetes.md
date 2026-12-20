@@ -117,7 +117,7 @@ with `ttywall tokens revoke backup-job`.
   `hostNetwork: true` (chart value, off by default; it also sets `dnsPolicy: ClusterFirstWithHostNet`). Pod Security
   `restricted` and `baseline` forbid host networking, so the namespace must be labelled `privileged`, and ports 8080
   and 8443 are then taken on the node (pin the pod to the node that is on the weather station's network with
-  `nodeSelector`). The alternative that needs no host network: a UDP relay on a LAN host that forwards the broadcasts
+  `nodeSelector`). The alternative that needs no host network: a UDP relay (`ttywall relay udp --listen 0.0.0.0:50222 --to <service>:50222`, docs/docker.md) on a LAN host that forwards the broadcasts
   to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port.
 - Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`.
 

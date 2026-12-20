@@ -1,0 +1,22 @@
+# WeatherFlow Tempest on Docker with the default bridge network (docs/docker.md, docs/plugins/weatherflow.md).
+# The hub broadcasts to the LAN; a broadcast never enters a bridge network. The relay runs with host networking,
+# receives the broadcast and sends each packet unchanged to 127.0.0.1:50223, which ttywall publishes.
+# Use together with the production file:  docker compose -f compose.yml -f deploy/docker/compose.weatherflow.yml up -d
+# Then add the weatherflow source and set its "port" to 50222 (inside the container; the host side is 50223).
+services:
+  ttywall:
+    ports:
+      - "127.0.0.1:50223:50222/udp"
+
+  tempest-relay:
+    image: ghcr.io/mzac/ttywall:latest   # same image as ttywall; use the same tag
+    command: ["python", "-m", "ttywall", "relay", "udp", "--listen", "0.0.0.0:50222", "--to", "127.0.0.1:50223"]
+    network_mode: host
+    healthcheck:
+      disable: true   # the image's check asks the web interface, which the relay does not have
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # needs root only to start; the relay drops to uid 10001 before it opens a socket
+    cap_add: [SETUID, SETGID]

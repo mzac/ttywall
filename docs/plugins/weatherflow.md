@@ -15,14 +15,17 @@ No account, no token. The hub (the Tempest "Hub" or the older "Hub") broadcasts 
 50222**; the format is WeatherFlow's "Tempest UDP Reference" (firmware v171 and later). ttywall must be on the same
 layer-2 network as the hub and able to receive broadcasts:
 
-- **Docker**: a broadcast does not cross into the default bridge network, and publishing `50222/udp` does not help. Use
-  `network_mode: host` (the web interface then listens on the host's ports 8080 and 8443), or a macvlan/ipvlan
-  network (docs/docker.md).
+- **Docker**: a broadcast does not cross into the default bridge network, and publishing `50222/udp` does not help.
+  Best: run the built-in relay next to ttywall, `deploy/docker/compose.weatherflow.yml` (a second container of the same
+  image with host networking running `ttywall relay udp --listen 0.0.0.0:50222 --to 127.0.0.1:50223`; ttywall
+  publishes `127.0.0.1:50223:50222/udp`; docs/docker.md). Or `network_mode: host` for ttywall itself (the web
+  interface then listens on the host's ports 8080 and 8443), or a macvlan/ipvlan network.
 - **Kubernetes**: the chart value `hostNetwork: true` (off by default; the namespace must allow it, Pod Security
   `restricted` forbids it), docs/kubernetes.md.
 - **Home Assistant app**: apps cannot see LAN broadcasts. Run a relay on a host on the station's network and send the
   packets to the app's optional port 50222/udp (docs/home-assistant.md).
-- **A relay anywhere**: any UDP forwarder works, for example
+- **A relay anywhere**: `ttywall relay udp --listen 0.0.0.0:50222 --to <host>:<port>` (the same image or an installed
+  ttywall; needs no configuration), or any UDP forwarder, for example
   `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:ttywall.example.net:50222`. Set the source's `port` to the port the
   relay sends to (the relay's packets are unicast, the source accepts them the same way).
 
