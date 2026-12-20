@@ -107,6 +107,7 @@ class Scheduler:
         self._sleep = sleep
         self._clock = clock
         self._instances: dict[str, _Instance] = {}
+        self._durations: dict[str, float] = {}  # seconds the last successful poll took, by source id (``self`` source)
         self._sweeper: asyncio.Task | None = None
         if metrics is not None:
             self._m_up = metrics.gauge("ttywall_source_up", "1 if the source is fresh", ["source"])
@@ -161,6 +162,7 @@ class Scheduler:
         for sid in removed:
             self.store.remove_source(sid)
             self.rules.forget(sid)
+            self._durations.pop(sid, None)
             if self.metrics is not None:
                 for m in (self._m_up, self._m_ok):
                     m.remove(source=sid)
@@ -223,6 +225,31 @@ class Scheduler:
         self._instances[cfg.id] = _Instance(cfg, task)
 
     # ---- helpers -------------------------------------------------------------------
+
+    def collector_rows(self) -> list[dict[str, Any]]:
+        """What the ``self`` source shows: one row per configured source (state, last success, last error as the store
+        holds it (already redacted), interval, duration of the last poll). No option values, no URLs."""
+        rows = []
+        for sid, inst in sorted(self._instances.items()):
+            try:
+                st = self.store.view(sid).status
+            except KeyError:
+                continue
+            rows.append({"id": sid, "type": inst.cfg.type, "state": st.state.value, "last_ok": st.last_ok,
+                         "last_error": st.last_error, "interval": st.interval, "duration": self._durations.get(sid)})
+        return rows
+
+    def _time_polls(self, sid: str, plugin: Plugin) -> None:
+        """Measure ``poll`` (the default poll loop calls it); plugins with their own ``run`` just show no duration."""
+        poll = plugin.poll
+
+        async def timed(ctx: Any) -> Snapshot:
+            t0 = time.monotonic()
+            out = await poll(ctx)
+            self._durations[sid] = time.monotonic() - t0
+            return out
+
+        plugin.poll = timed  # type: ignore[method-assign]
 
     def _count_error(self, sid: str, kind: str) -> None:
         if self.metrics is not None:
@@ -309,6 +336,7 @@ class Scheduler:
             return
 
         secrets = _secret_values(plugin, raw, lookup)
+        self._time_polls(sid, plugin)
         first_publish: list[float] = []  # mutable cell: time of first publish of this run
 
         def publish(snap: Snapshot) -> None:

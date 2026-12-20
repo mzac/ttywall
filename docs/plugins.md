@@ -108,6 +108,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
 | `displays` | [Display health](plugins/displays.md) | Health of ttywall's own displays. |
+| `self` | [ttywall health](plugins/self.md) | ttywall's own health: every source's state, viewers, MQTT. |
 | `selftest` | [selftest](plugins/selftest.md) | Synthetic items to try ttywall out. |
 | `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
 <!-- END GENERATED:index -->
