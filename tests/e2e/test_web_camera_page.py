@@ -522,7 +522,7 @@ def test_custom_layout_tiles_follow_drag(base):
                 steps = 12
                 tx, ty = b[0] + b[2] / 2, b[1] + b[3] / 2
                 pg.mouse.move(tx, ty, steps=steps)
-                pg.wait_for_timeout(400)
+                settle(pg, '#pe-stage .cam-ov .pe-b')  # the other tile slid aside: read it at rest
                 assert pg.evaluate("document.querySelector('#pe-stage').classList.contains('dragging')") is True
                 moved = bx(1)
                 shot(pg, f"camera-tiles-follow-{size['width']}")

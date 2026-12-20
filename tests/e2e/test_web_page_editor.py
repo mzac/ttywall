@@ -345,7 +345,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             assert after[0] == [0, 2, 6, 4] and after[1][1] >= 6 and overlap_free(after), after
             assert pg.evaluate("document.querySelector('#pe-overlay').dataset.bad") == "no"
             # the server agrees (the answer to the same move is what the editor shows)
-            pg.wait_for_timeout(600)
+            settle(pg)
             assert pg.evaluate(BOXES) == after
             # one drag = one undo step: both boxes are back
             pg.click("#pe-undo")
@@ -358,7 +358,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             during = pg.evaluate(BOXES)
             assert during == [[0, 3, 6, 4], [0, 0, 6, 3]], during  # trade places, then gravity: the lower one floats up
             pg.mouse.up()
-            pg.wait_for_timeout(600)
+            settle(pg)
             assert pg.evaluate(BOXES) == [[0, 3, 6, 4], [0, 0, 6, 3]]
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
