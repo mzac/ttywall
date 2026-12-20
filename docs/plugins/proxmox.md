@@ -33,6 +33,9 @@ default): copy the SHA-256 fingerprint from the node's Certificates page into `f
 | `mem_warn` | number | `90` | **Node memory warning.** (%) *Advanced.* |
 | `backups` | boolean | `true` | **Backups.** Offer the newest good vzdump backup of every node to the backups widget; a failed run is a warning *Advanced.* |
 | `replication` | boolean | `true` | **Replication.** A replication job with failures is a warning (one extra request per online node) *Advanced.* |
+| `onboot` | boolean | `true` | **Start at boot.** A stopped guest set to start at boot is a warning (reads the config of stopped guests: at most 5 requests per poll, kept 10 minutes) *Advanced.* |
+| `failed_tasks` | boolean | `true` | **Failed tasks.** Tasks other than backups that failed in the last 24 hours are a warning per node *Advanced.* |
+| `pending_reboot` | boolean | `false` | **Pending kernel reboot.** Info when a newer kernel than the running one is installed (one extra request per online node; needs Sys.Audit on /nodes) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -72,14 +75,14 @@ A single node has no quorum item.
 
 `onboot`: the cluster list does not carry a guest's start-at-boot flag, so the plugin reads the config of each
 *stopped* guest (`GET nodes/<node>/<qemu|lxc>/<vmid>/config`), keeps the answer 10 minutes and asks for at most 5
-guests per poll; running guests are never asked. A guest already expected to run is reported as before. A config
-that cannot be read (moved, no permission) is skipped.
+guests per poll (a guest due for a refresh beyond that keeps its last answer); running guests are never asked. A guest
+already expected to run is reported as before. A config that cannot be read (moved, no permission) is skipped.
 
 `failed_tasks`: from the cluster task list, every task with an end time in the last 24 hours and a status other than
 `OK`/`WARNINGS` is counted per node (backups excluded: the backup item covers them). The list holds only recent history.
 
-`pending_reboot` (VERIFY against a real cluster): `nodes/<node>/apt/versions` lists the kernel packages and the
-running kernel; a kernel package newer than `RunningKernel` means a reboot is pending (info). It needs `Sys.Audit`
+`pending_reboot` (not yet checked against a real cluster): `nodes/<node>/apt/versions` lists the kernel packages and the
+running kernel; an installed kernel package newer than `RunningKernel` means a reboot is pending (info). It needs `Sys.Audit`
 and is off by default; a refused or unknown answer gives no item, never an error.
 
 ## Backups

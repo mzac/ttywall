@@ -63,7 +63,7 @@ def _pending_kernel(data: Any) -> str | None:
         if m:
             running = tuple(int(x) for x in m.group(1).split(".")) + (int(m.group(2)),)
         k = _KERNEL.match(str(p.get("Package") or ""))
-        if k and p.get("OldVersion") is not None:  # OldVersion = installed (the apt/versions field set)
+        if k and p.get("OldVersion") is not None and str(p.get("CurrentState") or "Installed") == "Installed":  # OldVersion = installed (the apt/versions field set)
             v = tuple(int(x) for x in k.group(1).split(".")) + (int(k.group(2)),)
             if best is None or v > best[0]:
                 best = (v, f"{k.group(1)}-{k.group(2)}-pve")
@@ -110,6 +110,17 @@ class ProxmoxPlugin(Plugin):
             "replication": {"type": "boolean", "default": True, "title": "Replication",
                             "description": "A replication job with failures is a warning (one extra request per online node)",
                             "x-ttywall": {"order": 9, "advanced": True}},
+            "onboot": {"type": "boolean", "default": True, "title": "Start at boot",
+                       "description": "A stopped guest set to start at boot is a warning (reads the config of stopped guests: "
+                                      "at most 5 requests per poll, kept 10 minutes)",
+                       "x-ttywall": {"order": 10, "advanced": True}},
+            "failed_tasks": {"type": "boolean", "default": True, "title": "Failed tasks",
+                             "description": "Tasks other than backups that failed in the last 24 hours are a warning per node",
+                             "x-ttywall": {"order": 11, "advanced": True}},
+            "pending_reboot": {"type": "boolean", "default": False, "title": "Pending kernel reboot",
+                               "description": "Info when a newer kernel than the running one is installed (one extra request "
+                                              "per online node; needs Sys.Audit on /nodes)",
+                               "x-ttywall": {"order": 12, "advanced": True}},
         },
     }
 
@@ -183,15 +194,21 @@ class ProxmoxPlugin(Plugin):
             hit = cache.get(vmid)
             if hit and now - hit[0] < _ONBOOT_TTL:
                 out[vmid] = hit[1]
-            elif budget > 0:
-                budget -= 1
-                try:
-                    cfg = await self._get(ctx, f"/nodes/{node}/{r['type']}/{vmid}/config")
-                except (ConnectionError, AuthError):
-                    continue  # one guest's config unreadable (moved, permission): skip it, not the poll
+                continue
+            if budget <= 0:
+                if hit:
+                    out[vmid] = hit[1]  # due for a refresh but over this poll's budget: keep the old answer (no flapping)
+                continue
+            budget -= 1
+            try:
+                cfg = await self._get(ctx, f"/nodes/{node}/{r['type']}/{vmid}/config")
+            except (ConnectionError, AuthError, ValueError):
+                # one guest's config unreadable (moved, permission): keep what we knew, do not ask again for a while
+                val = hit[1] if hit else False
+            else:
                 val = isinstance(cfg, dict) and str(cfg.get("onboot")) in ("1", "True", "true")
-                cache[vmid] = (now, val)
-                out[vmid] = val
+            cache[vmid] = (now, val)
+            out[vmid] = val
         live = {str(r.get("vmid")) for r in stopped}
         for k in [k for k in cache if k not in live]:
             del cache[k]  # a guest that runs again or is gone is forgotten

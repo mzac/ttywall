@@ -321,3 +321,22 @@ async def test_pending_kernel_reboot(pve):
     assert "reboot/node2" not in k
     pve.apt = {}  # 403 on every node: no information, no error
     assert not any(x.startswith("reboot/") for x in by_key(await poll(pve, pending_reboot=True)))
+
+
+async def test_onboot_expired_answers_over_budget_are_kept(pve):
+    pve.resources += [guest(400 + i, f"b{i}", "stopped") for i in range(7)]
+    pve.onboot = {400 + i: 1 for i in range(7)}
+    h = Harness(ProxmoxPlugin(), {"url": pve.url, "token_id": pve.token}, {"token_secret": SECRET})
+    try:
+        await h.plugin.poll(h.ctx)
+        k = by_key(await h.plugin.poll(h.ctx))  # second poll asks for the last two
+        assert all(f"guest/{400 + i}" in k for i in range(7))
+        cache = h.plugin.__dict__["_onboot_cache"]
+        for v in list(cache):
+            cache[v] = (cache[v][0] - 10_000, cache[v][1])  # all expired at once: only 5 are asked again
+        before = len(pve.config_requests)
+        k = by_key(await h.plugin.poll(h.ctx))
+        assert len(pve.config_requests) - before == 5
+        assert all(f"guest/{400 + i}" in k for i in range(7))  # the other two keep their old answer
+    finally:
+        await h.sessions.close()
