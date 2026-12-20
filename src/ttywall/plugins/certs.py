@@ -137,12 +137,12 @@ class Target:
         self.host = host
         self.default_port, self.starttls = SCHEMES[scheme]
         self.port = port or self.default_port
-        self.name = f"{host}:{self.port}"
         try:
-            ipaddress.ip_address(host)
+            addr = ipaddress.ip_address(host)
             self.sni = ""       # an address is not sent as SNI
         except ValueError:
-            self.sni = host
+            addr, self.sni = None, host
+        self.name = f"[{host}]:{self.port}" if addr is not None and addr.version == 6 else f"{host}:{self.port}"
 
 
 async def _line(reader: asyncio.StreamReader, timeout: float) -> bytes:
@@ -285,6 +285,29 @@ class CertsPlugin(Plugin):
         },
     }
 
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        for i, raw in enumerate(options.get("probes") or []):
+            try:
+                Target(raw)
+            except ValueError:
+                return ["probes", i], "host-port"
+        seen: set[str] = set()
+        for i, k in enumerate(options.get("known") or []):
+            try:
+                parse_when(k.get("expires", ""))
+            except ValueError:
+                return ["known", i, "expires"], "date"
+            name = _clean(k.get("name", ""), 60).lower()
+            if not name:
+                return ["known", i, "name"], "printable-name"
+            if name in seen:
+                return ["known", i, "name"], "unique-name"
+            seen.add(name)
+        if not options.get("probes") and not options.get("known"):
+            return ["probes"], "nothing-to-watch"
+        return None
+
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
 
@@ -299,9 +322,13 @@ class CertsPlugin(Plugin):
 
     @staticmethod
     def _known(ctx: Context) -> list[tuple[str, float]]:
-        out = []
+        out: list[tuple[str, float]] = []
+        seen: set[str] = set()
         for k in ctx.config.get("known") or []:
-            out.append((_clean(k["name"], 60), parse_when(k["expires"])))
+            name = _clean(k["name"], 60)
+            if name.lower() not in seen:    # one item per name (check_config refuses duplicates at save time)
+                seen.add(name.lower())
+                out.append((name, parse_when(k["expires"])))
         return out
 
     async def _one(self, ctx: Context, t: Target, sem: asyncio.Semaphore, timeout: float) -> tuple[dict[str, Any], str]:
@@ -368,7 +395,8 @@ class CertsPlugin(Plugin):
         if exp <= now:
             sev, parts = Severity.CRIT, [f"expired {when}"]
         else:
-            sev = Severity.CRIT if days <= crit_d else Severity.WARN if days <= warn_d else Severity.OK
+            left = exp - now    # "within N days" compares the exact time left, not the rounded-down days
+            sev = Severity.CRIT if left <= crit_d * 86400 else Severity.WARN if left <= warn_d * 86400 else Severity.OK
             parts = [f"expires {when} ({days}d)"]
         if problem:
             sev = max(sev, Severity.WARN)

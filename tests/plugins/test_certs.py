@@ -267,3 +267,32 @@ async def test_widgets_survive_tiny_empty_and_stale_views():
             for opts in ({}, {"max": 1, "only_problems": "true"}):
                 for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                     render(w(opts), view, *size, LINUX)
+
+
+def test_check_config_refuses_bad_probes_dates_and_duplicates():
+    base = {"id": "c", "type": "certs"}
+    for bad, path in (({"probes": ["example.com", "ftp://example.com"]}, ["probes", 1]),
+                      ({"known": [{"name": "t", "expires": "soon"}]}, ["known", 0, "expires"]),
+                      ({"known": [{"name": "t", "expires": "2027-01-01"}, {"name": "T", "expires": "2027-02-01"}]},
+                       ["known", 1, "name"]),
+                      ({}, ["probes"])):
+        with pytest.raises(jsonschema.ValidationError) as e:
+            validate_options(CertsPlugin, {**base, **bad})
+        assert list(e.value.path) == path
+
+
+def test_ipv6_name_is_bracketed():
+    assert Target("[2001:db8::1]:8443").name == "[2001:db8::1]:8443"
+    assert Target("192.0.2.5").name == "192.0.2.5:443"
+
+
+def test_thresholds_compare_the_exact_time_left():
+    p = CertsPlugin(now=lambda: 0.0)
+    # 3.5 days left: not "within 3 days" (crit), but within 14 (warn)
+    item, _row = p._judge("k", "n", "known", 3.5 * DAY, 0.0, 14, 3, "", "")
+    assert item.severity is Severity.WARN
+    item, _row = p._judge("k", "n", "known", 2.9 * DAY, 0.0, 14, 3, "", "")
+    assert item.severity is Severity.CRIT
+    # crit_days 0: only an expired certificate is critical
+    item, _row = p._judge("k", "n", "known", 0.5 * DAY, 0.0, 14, 0, "", "")
+    assert item.severity is Severity.WARN
