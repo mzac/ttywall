@@ -157,6 +157,149 @@ built.
 | `framebuffer` | `/dev/fb0` | Framebuffer device |
 | `rotate` | unset | Turn the console: `0`-`3` (quarter turns clockwise) or `0`/`90`/`180`/`270`. Unset leaves the console alone. See "Mounting the screen rotated" |
 
+## Hardware and the operating system
+
+What the installer does for you, and what stays your job. Items marked "by hand" are not done by the installer.
+
+| Device | Status | Notes |
+|---|---|---|
+| Raspberry Pi 4, 5, Zero 2 W with Raspberry Pi OS Lite 64-bit | First target | Pi 4 measured; the Pi-specific parts are the next sections. |
+| Mini PC or laptop, Debian 12+ or Ubuntu Server 22.04+ (amd64, arm64) | Supported | Kernel arguments go through GRUB, see "Mini PCs and laptops". |
+| Another distribution with systemd, a virtual console, Python 3.9+ and `setfont` | Not tested | The installer stops with exit code 3 and says what is missing; do the steps of "Install" by hand. |
+| A terminal window, tmux, a serial terminal | `ttywall-tty --view` | No blanking and no font control. |
+
+### HDMI to DVI on a Raspberry Pi
+
+- Use the Pi 4's **HDMI0** port (the micro-HDMI next to the USB-C power socket): the console is shown there.
+- A passive HDMI-to-DVI-D cable or adapter is enough; 1920x1080 at 60 Hz fits single-link DVI. DVI carries no audio and
+  no CEC, so the only way to switch the monitor off is to stop the video signal, after which the monitor goes to standby
+  by itself ("Screen power"). VGA is not a good choice: HDMI to VGA needs an active converter and the picture is soft for
+  small text.
+- Current Raspberry Pi OS uses the KMS driver (`dtoverlay=vc4-kms-v3d`). Under KMS the firmware settings `hdmi_group`,
+  `hdmi_mode` and `hdmi_drive` are ignored and `vcgencmd display_power` does nothing. The mode is set on the kernel
+  command line, the single line in `/boot/firmware/cmdline.txt`:
+
+      video=HDMI-A-1:1920x1080M@60D
+
+  The `D` forces the digital output on even when hot-plug detection is missing (some adapters, a monitor that was off at
+  boot). The installer adds this when you give `--video 1920x1080` (only if the line has no `video=` yet); without
+  the flag it leaves the mode to the monitor's EDID. Check the connector and what the monitor reports with
+  `cat /sys/class/drm/card*-HDMI-A-1/status /sys/class/drm/card*-HDMI-A-1/modes`.
+- If the adapter hides the monitor's EDID (wrong or tiny resolution), the forced mode above is normally enough. The last
+  resort, by hand, is an EDID file: put it in `/lib/firmware/edid/`, add `drm.edid_firmware=HDMI-A-1:edid/1920x1080.bin`
+  to the command line and rebuild the initramfs. The installer does not do this.
+- By hand, in `/boot/firmware/config.txt`, for a wired Pi: `dtparam=audio=off`, `dtoverlay=disable-wifi`,
+  `dtoverlay=disable-bt`. The installer only adds `disable_splash=1` there (and the watchdog line below).
+
+### A quiet console
+
+The installer (unless `--no-boot-config`) adds these arguments to the same command line, or on other machines to a GRUB
+drop-in:
+
+    quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 logo.nologo systemd.show_status=0
+
+and on a Pi changes `console=tty1` to `console=tty3` (`console=serial0,115200` stays). Effect: no automatic blanking (the
+server decides when the screen sleeps), no blinking cursor, no boot logo, and kernel and systemd messages go to tty3 instead
+of over the dashboard. `/etc/sysctl.d/ttywall.conf` sets `kernel.printk = 3 4 1 3`. A change to the boot files needs a
+reboot; the installer says so (exit code 6 with `--non-interactive`). `--uninstall` puts the original lines back.
+
+### Console font sizes
+
+The installer writes `/etc/default/console-setup` for the display's console (`ACTIVE_CONSOLES`, `CHARMAP="UTF-8"`,
+`CODESET="Uni2"`, `FONTFACE`, `FONTSIZE`); the default is `Terminus` `8x16`, change it with `--font FACE:SIZE`
+(`Terminus` or `TerminusBold`, the heavier strokes are easier to read from a distance). That is the device's boot default;
+afterwards the font is a setting of the display on the server (Displays > Settings), loaded with `setfont`. Grid at
+1920x1080:
+
+| Font size | Grid | Use |
+|---|---|---|
+| 6x12 | 320 x 90 | maximum density, small on a 24 inch panel |
+| 8x14 | 240 x 77 | dense |
+| **8x16** | **240 x 67** | default |
+| 10x20 | 192 x 54 | comfortable |
+| 12x24 | 160 x 45 | readable from 2 m |
+| 16x32 | 120 x 33 | wall display across a room |
+
+Check the result with `stty size < /dev/tty1` (rows and columns: `67 240` for the default). The server lays every page out
+for the grid the client reports, so another panel size or font simply gives another grid (columns = width / font width,
+rows = height / font height). Other PSF fonts work the same way; check that they have the block elements (see "What runs").
+
+### Why a service on tty1
+
+Three ways to start something on the console at boot were considered:
+
+| Way | Verdict |
+|---|---|
+| mgetty | A getty for modems and serial lines; it has no role on a virtual console. |
+| `getty@tty1` with autologin, client started from the user's `~/.profile` | Works, but a login shell sits behind the display: a crash of the client or Ctrl-C leaves a prompt with a logged-in user when a keyboard is plugged in; restart logic lives in shell loops and the logs are scattered. |
+| **A systemd service bound to tty1** (`ttywall-display.service`, `TTYPath=/dev/tty1`, `getty@tty1` masked) | Used. No shell and no login session, systemd restarts it (`Restart=always`), the logs are in one place (`journalctl -u ttywall-display`), it is ordered after the network, and it feeds the systemd watchdog. |
+
+### Power cuts, updates and the SD card
+
+The display holds nothing worth keeping, so the aim is only to wear the card little and to recover alone.
+
+- **Done by the installer** (unless `--no-low-write`): `Storage=volatile` for journald (logs in RAM, so read them with
+  `journalctl -u ttywall-display` while the device runs), `noatime` on an ext2/3/4 root in `/etc/fstab`, and on a Pi the
+  hardware watchdog: `dtparam=watchdog=on` in `config.txt` and `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min` for
+  systemd. A hung kernel reboots the Pi; a hung client is restarted by the unit's `WatchdogSec=30`. The client itself
+  writes one small file, at pairing, at key rotation and when the font changes.
+- **By hand: no swap file and `/tmp` on tmpfs.** Raspberry Pi OS Lite can have `dphys-swapfile` disabled; recent Debian
+  mounts `/tmp` on tmpfs.
+- **By hand: security updates.** Use `unattended-upgrades` (security and the Raspberry Pi archive) with an automatic
+  reboot at a quiet hour, or whatever already patches your machines.
+- **By hand, optional: read-only root.** `raspi-config` > Performance > Overlay File System puts the root on overlayfs
+  and the boot partition read-only, which makes the card immune to power cuts. The cost: every change, security updates
+  included, is lost at reboot unless the overlay is switched off first. That includes the display's key, so **pair, rotate
+  keys and run `--upgrade` with the overlay off**. It conflicts with unattended upgrades. The default recommendation is
+  no overlay (the low-write settings and a good card or a USB SSD last years); switch it on if a card is ever found
+  corrupted, and then patch monthly: overlay off, reboot, upgrade, overlay on, reboot. The device is disposable either way:
+  after a dead card, flash again, run the installer and pair again (about 10 minutes).
+- **Time.** `systemd-timesyncd` keeps the clock. A Pi 4 has no real-time clock, so right after a power cut with no
+  network the client shows `clock not synchronised` instead of a wrong time (see "What runs").
+- **Power supply.** Use the official 5.1 V 3 A supply. Under-voltage shows in `vcgencmd get_throttled`; the client
+  reports it in its health values and the server shows it (Displays page, the `displays` source).
+
+### Hardening
+
+The display sits on a desk, so the installer keeps it small:
+
+- Nothing listens on the device and `sshd` is not changed. Administer it over SSH with keys only
+  (`PasswordAuthentication no`); `--status` warns when password login is on. There is no getty on tty1 and none on other
+  VTs except the recovery console on tty2 (see "Install"; `--no-login-console` removes it).
+- The service user `ttywall` has no password, no sudo and no shell, and owns `/var/lib/ttywall/credentials.json` (0600).
+  Its API key can do one thing: open this display's stream and receive pictures.
+- The server cannot make the device do anything outside the closed control set (`docs/wire.md`) and never updates the
+  client: an upgrade is a person, or their automation, running the installer.
+- **A lost or stolen device: revoke its key.** In the web interface open Displays, the display, and revoke the key
+  (API: `DELETE /api/v1/displays/{id}/key`). The live session closes at once and the key never works again; install and
+  pair again to reuse the hardware.
+- A plugged-in keyboard reaches no shell. The installer closes SysRq, Ctrl-Alt-Del (also seven presses within two
+  seconds) and the power, suspend and reboot keys (`--keep-console-keys` skips this); what a keyboard may do on the
+  dashboard is described under "Keyboard".
+- By hand, if you want it: an nftables policy that allows inbound SSH from your management network only and outbound
+  DNS, NTP, the server's port and the package mirrors (the installer has no firewall option yet); disable what the device
+  does not need (`avahi-daemon`, `triggerhappy`, `ModemManager`, Wi-Fi and Bluetooth when wired); disable USB boot in the
+  Pi's bootloader EEPROM (`BOOT_ORDER`) when physical tampering is a concern.
+- A client-type VLAN is enough: the device needs to reach one TCP port of the server (8443 by default), plus DNS and NTP.
+
+### Mini PCs and laptops
+
+| Topic | What to know |
+|---|---|
+| Console | The same framebuffer console (`fbcon` on the DRM driver); font sizes and grids as above. |
+| Boot arguments | The installer writes `/etc/default/grub.d/ttywall.cfg` (the quiet arguments, `GRUB_TIMEOUT=0`, `GRUB_GFXPAYLOAD_LINUX` with `--video`) and runs `update-grub`. No `cmdline.txt`, no Pi firmware settings. Without `/etc/default/grub` (another boot loader) it changes nothing and prints the arguments to set yourself. |
+| Resolution | Usually right from the monitor's EDID. If not, add `video=<connector>:<mode>` to the kernel arguments by hand (connector names in `/sys/class/drm/`). |
+| Blanking | DPMS through the console usually works on desktop monitors; laptops use the backlight (`blank_method = backlight`; the udev rule covers `bl_power`). |
+| By hand: lid and suspend | Set `HandleLidSwitch=ignore` and `HandleLidSwitchExternalPower=ignore` in a file in `/etc/systemd/logind.conf.d/`, and `systemctl mask sleep.target suspend.target hibernate.target`: a display that suspends looks dead. The battery then works as a small UPS. Plymouth can be removed or disabled by hand to cut boot noise. |
+| Missing values | No `vcgencmd`, so no under-voltage flag; the temperature comes from `/sys/class/thermal` when present. Missing values are simply absent from the status. |
+| Low-write settings | Only the journald and `noatime` parts apply; there are no Pi watchdog settings. |
+
+### Not yet verified on real hardware
+
+The forced HDMI mode, the EDID fallback and the blanking order on a real DVI monitor are written from the design and the
+installer's code, and not confirmed on every device. If a step above does not match yours, open an issue with the model,
+the OS and what `--status` prints.
+
 ## Mounting the screen rotated
 
 For a screen mounted in portrait, upside down or turned the other way, turn the console (installer `--rotate N`, or
