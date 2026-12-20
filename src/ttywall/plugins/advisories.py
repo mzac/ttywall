@@ -21,7 +21,7 @@ from ttywall.plugins._common import C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, Proble
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 GITHUB_URL = "https://api.github.com"
-SEVERITY_DEFAULTS = {"kev": "warn", "critical": "warn", "advisory": "info"}
+SEVERITY_DEFAULTS = {"kev": "crit", "critical": "warn", "advisory": "info"}
 SEVERITY_TITLES = {"kev": "Known exploited (CISA KEV)", "critical": "Critical advisory (GitHub)",
                    "advisory": "Other new advisory"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -62,8 +62,19 @@ def _day(text: Any) -> date | None:
 
 
 def kev_match(row: Mapping[str, Any], needles: list[str]) -> bool:
+    """A needle matches at the start of a word of ``vendorProject product`` (``ssh`` does not match ``OpenSSH``,
+    ``forti`` matches ``FortiOS``), case-insensitive."""
     hay = f"{row.get('vendorProject', '')} {row.get('product', '')}".lower()
-    return any(n in hay for n in needles)
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(n), hay) for n in needles)
+
+
+def parse_products(values: Any) -> list[str]:
+    needles = []
+    for p in values or []:
+        if not PRODUCT_RE.match(str(p)) or len(str(p).strip()) < 2:
+            raise ValueError("a vendor/product is 2 to 60 printable characters")
+        needles.append(str(p).strip().lower())
+    return needles
 
 
 class AdvisoriesPlugin(Plugin):
@@ -110,6 +121,21 @@ class AdvisoriesPlugin(Plugin):
         },
     }
 
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        try:
+            needles = parse_products(options.get("products"))
+        except ValueError:
+            return ["products"], "bad-product"
+        for i, p in enumerate(options.get("packages") or []):
+            try:
+                parse_package(p)
+            except ValueError:
+                return ["packages", i], "ecosystem:package"
+        if not ((options.get("kev", True) and needles) or options.get("packages")):
+            return ["products"], "nothing-to-watch"
+        return None
+
     def __init__(self, now: Callable[[], float] = time.time, pause: float = PAUSE) -> None:
         self._now = now
         self._pause = pause
@@ -150,12 +176,13 @@ class AdvisoriesPlugin(Plugin):
             async with ctx.http().get(url, headers=h) as r:
                 if r.status == 304 and hit:
                     return hit["rows"], False
+                host = url.split("?")[0].split("/")[2] if url.count("/") >= 2 else "the feed"
                 if r.status == 401:
-                    raise AuthError("GitHub rejected the token (HTTP 401)")
+                    raise AuthError(f"{host} rejected the credentials (HTTP 401)")
                 if r.status in (403, 429):
-                    raise ConnectionError(f"rate limited or refused (HTTP {r.status}) by {url.split('?')[0].split('/')[2]}")
+                    raise ConnectionError(f"rate limited or refused (HTTP {r.status}) by {host}")
                 if r.status != 200:
-                    raise ConnectionError(f"HTTP {r.status} from {url.split('?')[0].split('/')[2]}")
+                    raise ConnectionError(f"HTTP {r.status} from {host}")
                 raw = await read_capped(r, MAX_BYTES, "the advisory feed")
                 etag, lm = r.headers.get("ETag", ""), r.headers.get("Last-Modified", "")
             rows = extract(json.loads(raw))[:MAX_ROWS]
@@ -208,11 +235,7 @@ class AdvisoriesPlugin(Plugin):
         days = int(cfg.get("days") or 14)
         floor = GHSA_LEVELS.index(cfg.get("min_severity") or "high")
         use_kev = cfg.get("kev", True)
-        needles = []
-        for p in cfg.get("products") or []:
-            if not PRODUCT_RE.match(str(p)):
-                raise ValueError(f"bad vendor/product {p!r}")
-            needles.append(str(p).strip().lower())
+        needles = parse_products(cfg.get("products"))
         packages = [parse_package(p) for p in cfg.get("packages") or []]
         if not ((use_kev and needles) or packages):
             raise ValueError("nothing to watch: list vendors/products (with the KEV catalog on) or packages")
@@ -222,7 +245,11 @@ class AdvisoriesPlugin(Plugin):
         stale = errors = sources = 0
         first: Exception | None = None
 
-        if use_kev and needles:
+        if not (use_kev and needles):
+            for k in [k for k in self._cache if k.startswith("kev:")]:
+                del self._cache[k]  # KEV switched off or no vendors left
+                self._dirty = True
+        else:
             sources += 1
             sig = hashlib.sha256("\n".join(sorted(needles)).encode()).hexdigest()[:16]
             key = f"kev:{sig}"

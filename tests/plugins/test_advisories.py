@@ -48,12 +48,29 @@ WATCH = {"products": ["examplevendor", "sample corp"], "packages": ["pip:example
 
 def test_schema_is_valid_and_strict():
     jsonschema.Draft202012Validator.check_schema(AdvisoriesPlugin.config_schema)
-    validate_options(AdvisoriesPlugin, {"id": "a", "type": "advisories", "products": ["x"], "days": 7, "interval": "1h"})
+    validate_options(AdvisoriesPlugin, {"id": "a", "type": "advisories", "products": ["xx"], "days": 7, "interval": "1h"})
     for bad in ({"id": "a", "type": "advisories", "days": 0}, {"id": "a", "type": "advisories", "min_severity": "x"},
                 {"id": "a", "type": "advisories", "severity": {"kev": "boom"}}, {"id": "a", "type": "advisories", "token": "x"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(AdvisoriesPlugin, bad)
     assert AdvisoriesPlugin.api == 1 and set(AdvisoriesPlugin.secrets) == {"token"}
+
+
+def test_check_config_at_save_time():
+    base = {"id": "a", "type": "advisories"}
+    validate_options(AdvisoriesPlugin, {**base, "packages": ["pip:django"], "kev": False})
+    for bad in ({"products": ["x"]}, {"packages": ["django"]}, {}, {"products": ["fortinet"], "kev": False},
+                {"products": ["bad\x01"]}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(AdvisoriesPlugin, {**base, **bad})
+
+
+def test_products_match_at_the_start_of_a_word():
+    from ttywall.plugins.advisories import kev_match
+    row = {"vendorProject": "Fortinet", "product": "FortiOS SSL-VPN"}
+    assert kev_match(row, ["forti"]) and kev_match(row, ["ssl"]) and kev_match(row, ["fortinet fortios"])
+    assert not kev_match(row, ["net"]) and not kev_match(row, ["os"])
+    assert not kev_match({"vendorProject": "OpenBSD", "product": "OpenSSH"}, ["ssh"])
 
 
 def test_package_entries():
@@ -68,7 +85,7 @@ async def test_kev_and_ghsa_rows_and_severities(fake):
     snap = await poll(fake, **WATCH)
     k = by_key(snap)
     assert set(k) == {"kev/CVE-2026-1001", "kev/CVE-2026-1002", "ghsa/GHSA-aaaa-bbbb-cccc", "ghsa/GHSA-dddd-eeee-ffff"}
-    assert k["kev/CVE-2026-1001"].severity is Severity.WARN and "ransomware" in k["kev/CVE-2026-1001"].detail
+    assert k["kev/CVE-2026-1001"].severity is Severity.CRIT and "ransomware" in k["kev/CVE-2026-1001"].detail
     assert k["ghsa/GHSA-aaaa-bbbb-cccc"].severity is Severity.WARN and k["ghsa/GHSA-aaaa-bbbb-cccc"].labels["score"] == "9.8"
     assert k["ghsa/GHSA-dddd-eeee-ffff"].severity is Severity.INFO
     assert snap.facts["advisories"] == 4 and snap.facts["kev"] == 2
@@ -79,8 +96,8 @@ async def test_window_floor_and_overrides(fake):
     assert set(k) == {"kev/CVE-2026-1001", "ghsa/GHSA-aaaa-bbbb-cccc"}  # 1002 and the XSS are older than 4 days
     k = by_key(await poll(fake, min_severity="low", **WATCH))
     assert "ghsa/GHSA-gggg-hhhh-iiii" in k
-    k = by_key(await poll(fake, severity={"kev": "crit", "critical": "info", "advisory": "ok"}, **WATCH))
-    assert k["kev/CVE-2026-1001"].severity is Severity.CRIT and k["ghsa/GHSA-aaaa-bbbb-cccc"].severity is Severity.INFO
+    k = by_key(await poll(fake, severity={"kev": "warn", "critical": "info", "advisory": "ok"}, **WATCH))
+    assert k["kev/CVE-2026-1001"].severity is Severity.WARN and k["ghsa/GHSA-aaaa-bbbb-cccc"].severity is Severity.INFO
     assert k["ghsa/GHSA-dddd-eeee-ffff"].severity is Severity.OK
 
 
@@ -127,6 +144,8 @@ async def test_changed_product_list_drops_the_filtered_cache(fake):
     snap = await poll(fake, p, products=["sample corp"])
     assert set(by_key(snap)) == {"kev/CVE-2026-1002"}
     assert len([k for k in p._cache if k.startswith("kev:")]) == 1
+    await poll(fake, p, kev=False, products=["sample corp"], packages=["pip:exampledjango"])
+    assert not [k for k in p._cache if k.startswith("kev:")]
 
 
 async def test_stale_cache_survives_an_outage_but_nothing_cached_raises(fake):
