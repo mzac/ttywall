@@ -436,6 +436,9 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                              config_getter=lambda: current["config"], registry=registry,
                              plugin_registry=plugin_registry, readonly=proc.readonly, tls=tls)
         web_ctx.reapply = reapply
+        from ttywall.web.api_webhooks import make_hub
+
+        web_ctx.webhooks = make_hub(web_ctx, metrics)  # now, not on the first delivery: pending `for:` returns resume (#525)
         if tls is not None:  # a planned certificate change survives a restart: announce its pin again (3.7)
             from ttywall.web.tls import resume_staged
 

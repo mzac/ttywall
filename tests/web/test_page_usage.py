@@ -90,3 +90,19 @@ async def test_bulk_delete_unused_pages(wenv):  # noqa: F811
     for bad in ({}, {"ids": []}, {"ids": [1]}, {"ids": "x"}):
         r = await e.client.post("/api/v1/pages/delete", json=bad, headers=e.hdr())
         assert r.status == 422
+
+
+def test_webhook_rules_count_and_follow_a_rename(wenv):  # noqa: F811
+    """#525: a webhook rule that shows a page counts as a use and is renamed with the page."""
+    s = wenv.settings
+    s.put_object("pages", "door", PAGE, actor="t")
+    s.put_object("webhooks", "protect", {"rules": [
+        {"name": "p", "when": ["a exists"], "do": {"page": "door"}, "for": "3m"},
+        {"name": "m", "when": ["b exists"], "do": {"message": "x"}}]}, actor="t")
+    use = page_usage(SimpleNamespace(settings=s))
+    assert use["door"] == [{"kind": "webhook", "id": "protect", "detail": "webhook protect"}]
+    refs = s.rename_page("door", "front", actor="t")
+    assert "webhooks/protect" in refs
+    doc = s.get_object("webhooks", "protect").doc
+    assert doc["rules"][0]["do"]["page"] == "front" and doc["rules"][1]["do"] == {"message": "x"}
+    assert "front" in page_usage(SimpleNamespace(settings=s))

@@ -265,6 +265,7 @@ class Store:
         self._prov: dict[str, dict[str, dict[str, Any]]] = {}
         self.plugin_state: dict[str, Any] = {}  # source id -> what the instance keeps (plugin API 1.6 ``save_state``)
         self.display_missing: dict[str, float] = {}  # display id -> when it was first missing from the config (prune grace)
+        self.webhook_state: dict[str, Any] = {}  # core/webhooks.py: pending `for:` returns, message/problem keys (#525)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
@@ -927,6 +928,12 @@ class Store:
         self.timers_state = state
         self._dirty_save()
 
+    def save_webhooks(self, state: dict[str, Any]) -> None:
+        """Persist what the webhook hub must not lose in a restart (pending ``for:`` returns, keyed messages and
+        problems) with the rest of the runtime state."""
+        self.webhook_state = state
+        self._dirty_save()
+
     def forget_display(self, display_id: str) -> None:
         """Drop the runtime state and provenance of a deleted display (called by the delete API at once and by
         ``ViewerRegistry.prune_unknown_displays`` once a display has been missing from the config for PRUNE_GRACE)."""
@@ -1044,6 +1051,7 @@ class Store:
             "messages": self.messages.to_doc(),
             "timeline": self.timeline.to_doc(self.clock()),
             "timers": self.timers_state,
+            "webhooks": self.webhook_state,
             "display_missing": self.display_missing,
             "plugins": self.plugin_state,
         }
@@ -1101,6 +1109,8 @@ class Store:
                         self.display_missing[str(k)] = float(v)
             if isinstance(data.get("timers"), dict):
                 self.timers_state = data["timers"]
+            if isinstance(data.get("webhooks"), dict):
+                self.webhook_state = data["webhooks"]
             if isinstance(data.get("plugins"), dict):
                 self.plugin_state = {str(k): v for k, v in data["plugins"].items()}
             for did, props in (data.get("provenance") or {}).items():

@@ -302,3 +302,165 @@ def test_presets_parse_and_match_their_samples():
     for name, p in W.PRESETS.items():
         hook = W.parse_hook(name, {"rules": p["rules"]}, __import__("ttywall.config", fromlist=["x"]).parse_duration)
         assert any(r.matches(p["sample"]) for r in hook.rules), name
+
+
+# ---- #525: problems, resolved alerts clear, restart ------------------------------------------------------------------
+
+AM_FIRING = {"status": "firing", "alerts": [{"labels": {"alertname": "NodeDown", "severity": "critical"},
+                                              "annotations": {"summary": "node1 is down"}}]}
+AM_RESOLVED = {"status": "resolved", "alerts": [{"labels": {"alertname": "NodeDown", "severity": "critical"}}]}
+
+
+def _alert_doc():
+    return {"secret_sha256": W.secret_hash("s3cret"), "rules": [
+        {"name": "firing", "when": ['status == "firing"'], "for": "1h",
+         "do": {"message": {"text": "{alerts[0].labels.alertname}", "severity": "crit", "key": "{alerts[0].labels.alertname}"},
+                "problem": {"title": "{alerts[0].labels.alertname}: {alerts[0].annotations.summary}", "severity": "crit",
+                            "key": "{alerts[0].labels.alertname}"}}},
+        {"name": "resolved", "when": ['status == "resolved"'], "do": {"clear": "{alerts[0].labels.alertname}"}}]}
+
+
+def test_problem_action_raises_and_resolved_payload_clears_message_and_problem():
+    e = Env(_alert_doc())
+    e.post(AM_FIRING)
+    e.post(AM_FIRING)  # a repeat replaces the message and updates the item
+    assert len(e.store.messages.to_doc()) == 1
+    v = e.store.view(W.SOURCE_ID)
+    assert [(i.key, i.title, i.severity.name) for i in v.items] == [("protect:NodeDown", "NodeDown: node1 is down", "CRIT")]
+    assert any(p.source_id == W.SOURCE_ID for p in e.store.problems())
+    e.post(AM_RESOLVED)
+    assert e.store.messages.to_doc() == [] and not e.store.view(W.SOURCE_ID).items
+    e.post(AM_RESOLVED)  # nothing left: not an error
+
+
+def test_problem_ends_after_for_and_default_ttl():
+    e = Env(_alert_doc())
+    e.post(AM_FIRING)
+    e.clock.advance(3601)
+    e.hub.tick()
+    assert not e.store.view(W.SOURCE_ID).items and e.hub._keys == {}
+    d = _alert_doc()
+    del d["rules"][0]["for"]
+    d["rules"][0]["do"].pop("message")
+    e2 = Env(d)
+    e2.post(AM_FIRING)
+    e2.clock.advance(W.PROBLEM_TTL - 5)
+    e2.hub.tick()
+    assert e2.store.view(W.SOURCE_ID).items
+    e2.clock.advance(10)
+    e2.hub.tick()
+    assert not e2.store.view(W.SOURCE_ID).items
+
+
+def test_clear_does_not_touch_another_hook():
+    e = Env(_alert_doc())
+    e.post(AM_FIRING)
+    e.hub._keys["other:NodeDown"] = {}
+    e.hub._end_key("other:NodeDown")
+    assert e.store.view(W.SOURCE_ID).items
+
+
+def test_bad_problem_and_clear_documents():
+    for do in ({"problem": {"severity": "warn"}}, {"problem": {"title": "x", "severity": "bad"}}, {"clear": ""},
+               {"clear": []}, {"message": {"text": "x", "key": ""}}):
+        with pytest.raises(W.WebhookError):
+            W.parse_rule("r", {"when": "a exists", "do": do}, lambda v: float(v or 0))
+
+
+def test_builtin_source_survives_a_reload_of_the_scheduler_view():
+    from ttywall.core.scheduler import BUILTIN_SOURCES
+
+    assert W.SOURCE_ID in BUILTIN_SOURCES
+
+
+class _Runtime:
+    def __init__(self):
+        self.doc = None
+
+    def runtime_read(self):
+        return self.doc
+
+    def runtime_write(self, d):
+        import json as _j
+        self.doc = _j.loads(_j.dumps(d))
+
+
+def _restart(e, rt):
+    clock = e.clock
+    store = Store(clock=clock, runtime=rt)
+    ctrl = StoreController(store, None)
+    hub = W.WebhookHub(store, ctrl, lambda: e.cfg, clock=clock)
+    return store, hub
+
+
+def test_pending_return_and_problem_survive_a_restart():
+    rt = _Runtime()
+    e = Env.__new__(Env)
+    e.clock = FakeClock()
+    e.store = Store(clock=e.clock, runtime=rt)
+    e.ctrl = StoreController(e.store, None)
+    doc = _hook_doc()
+    doc["rules"].append(_alert_doc()["rules"][0])
+    e.cfg = build_config({"displays": {"wall": {}}, "pages": {p: {"grid": {"cols": 12, "rows": 12}, "boxes": []} for p in ("main", "cam")},
+                          "webhooks": {"protect": doc}})
+    e.audit, e.metrics = [], Metrics()
+    e.hub = W.WebhookHub(e.store, e.ctrl, lambda: e.cfg, audit=lambda *a: None, clock=e.clock)
+    e.store.set_display_state("wall", page="main")
+    e.post()
+    e.post(AM_FIRING)
+    assert e.page() == "cam"
+    # restart: a new store and hub from the saved runtime state
+    store2, hub2 = _restart(e, rt)
+    assert store2.display_state("wall").get("page") == "cam"
+    assert [p["property"] for p in hub2.pending()] == ["page"]
+    assert [i.key for i in store2.view(W.SOURCE_ID).items] == ["protect:NodeDown"]
+    assert len(store2.messages.to_doc()) == 1
+    e.clock.advance(125)
+    assert hub2.tick() == ["wall.page"]
+    assert store2.display_state("wall").get("page") == "main"
+
+
+def test_a_command_before_the_restart_still_wins_after_it():
+    rt = _Runtime()
+    clock = FakeClock()
+    store = Store(clock=clock, runtime=rt)
+    ctrl = StoreController(store, None)
+    cfg = build_config({"displays": {"wall": {}}, "pages": {p: {"grid": {"cols": 12, "rows": 12}, "boxes": []} for p in ("main", "cam", "other")},
+                        "webhooks": {"protect": _hook_doc()}})
+    hub = W.WebhookHub(store, ctrl, lambda: cfg, clock=clock)
+    store.set_display_state("wall", page="main")
+    hub.receive("protect", "s3cret", json.dumps(PROTECT).encode(), ip="192.0.2.5")
+    ctrl.set_page("wall", "other", by="MQTT command")
+    store2 = Store(clock=clock, runtime=rt)
+    hub2 = W.WebhookHub(store2, StoreController(store2, None), lambda: cfg, clock=clock)
+    clock.advance(200)
+    assert hub2.tick() == [] and store2.display_state("wall").get("page") == "other"
+
+
+def test_presets_parse_and_the_alertmanager_one_clears():
+    for name, p in W.PRESETS.items():
+        for r in p["rules"]:
+            W.parse_rule(name, r, lambda v: 3600.0 if v else 0.0)
+    am = W.PRESETS["alertmanager"]["rules"]
+    assert any("clear" in r["do"] for r in am)
+
+
+def test_keyed_message_for_named_displays_is_cleared_on_each():
+    d = _alert_doc()
+    d["rules"][0]["displays"] = ["wall", "other"]
+    d["rules"][0]["do"].pop("problem")
+    e = Env(d)
+    e.post(AM_FIRING)
+    e.post(AM_FIRING)  # the repeat replaces both
+    assert len(e.store.messages.to_doc()) == 2
+    e.post(AM_RESOLVED)
+    assert e.store.messages.to_doc() == [] and e.hub._keys == {}
+
+
+def test_problem_refused_when_a_configured_source_owns_the_id():
+    e = Env(_alert_doc())
+    e.cfg = build_config({"displays": {"wall": {}}, "pages": {"main": {"grid": {"cols": 12, "rows": 12}, "boxes": []}},
+                          "plugins": [{"id": W.SOURCE_ID, "type": "clock"}],
+                          "webhooks": {"protect": _alert_doc()}})
+    e.post(AM_FIRING)
+    assert W.SOURCE_ID not in e.store.source_ids()

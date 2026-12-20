@@ -24,20 +24,23 @@ KIND = "webhooks"
 FIELDS = {"title", "enabled", "preset", "allow_ips", "rate", "rules"}
 
 
+def make_hub(ctx, metrics: Any = None) -> W.WebhookHub:
+    def signing(hid: str) -> str | None:
+        try:
+            return ctx.settings.get_secret(KIND, hid, W.SECRET_NAME)
+        except NeedsReentry:
+            return _secrets.token_hex(16)  # unreadable: nobody can sign it, so every delivery is refused
+
+    return W.WebhookHub(ctx.store, ctx.controller, ctx.config_getter, signing_secret=signing,
+                        audit=lambda a, act, t, ip: ctx.settings.audit(a, act, t, ip), metrics=metrics)
+
+
 def get_hub(request: web.Request) -> W.WebhookHub:
     ctx = request.app[CTX]
     if ctx.webhooks is None:
         from ttywall.control.http import _METRICS
 
-        def signing(hid: str) -> str | None:
-            try:
-                return ctx.settings.get_secret(KIND, hid, W.SECRET_NAME)
-            except NeedsReentry:
-                return _secrets.token_hex(16)  # unreadable: nobody can sign it, so every delivery is refused
-
-        ctx.webhooks = W.WebhookHub(ctx.store, ctx.controller, ctx.config_getter, signing_secret=signing,
-                                    audit=lambda a, act, t, ip: ctx.settings.audit(a, act, t, ip),
-                                    metrics=request.app.get(_METRICS))
+        ctx.webhooks = make_hub(ctx, request.app.get(_METRICS))
     return ctx.webhooks
 
 
