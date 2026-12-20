@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mzac/ttywall/blob/main/docs/snapshot.schema.json",
+  "title": "ttywall snapshot",
+  "description": "One snapshot of an external plugin (type exec: one per line of stdout; type http_snapshot: the answer body). Text is cut and reduced to printable characters; counts over the limits are refused. Generated from ttywall.core.state by ttywall.plugins._snapshot.snapshot_schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Item"
+      },
+      "maxItems": 500,
+      "description": "Keys must be unique."
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2000
+          }
+        ]
+      },
+      "maxProperties": 500,
+      "description": "Values for widgets: a number, text (cut at 240) or a list of numbers (at most 2000)."
+    },
+    "partial": {
+      "type": "boolean",
+      "description": "false: replaces everything this source holds; true: merges by key.",
+      "default": false
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 500,
+      "description": "Item keys to delete (with partial)."
+    },
+    "series": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Series"
+      },
+      "maxItems": 16,
+      "description": "Time series for graph widgets."
+    }
+  },
+  "$defs": {
+    "Item": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Stable, unique in the source: \"<kind>/<object>\". Never cut.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "One line; cut at 120 characters. Default: the key."
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "info",
+            "warn",
+            "unknown",
+            "crit"
+          ],
+          "description": "Warn, crit and unknown are problems.",
+          "default": "ok"
+        },
+        "detail": {
+          "type": "string",
+          "description": "One line; cut at 240 characters.",
+          "default": ""
+        },
+        "since": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Epoch seconds when it entered this severity; null: the first sighting."
+        },
+        "upstream_ack": {
+          "type": "boolean",
+          "description": "True when the source says it is acknowledged: shown, never flashes.",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Text to text, at most 16; values cut at 64.",
+          "maxProperties": 16
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "Series": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 16,
+          "default": ""
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "maxItems": 2000,
+          "description": "[epoch seconds, value] in time order."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  }
+}

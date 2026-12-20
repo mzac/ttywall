@@ -119,8 +119,10 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `calendar` | [Calendar (ICS feed)](plugins/calendar.md) | Upcoming events of an ICS calendar feed (Google, Outlook, Nextcloud...): agenda, next, today. |
+| `exec` | [Command (exec)](plugins/exec.md) | Run a command of yours that prints snapshot JSON (needs TTYWALL_ALLOW_EXEC=1). |
 | `hazards` | [Hazards (earthquakes, space weather)](plugins/hazards.md) | Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales. |
 | `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
+| `http_snapshot` | [HTTP snapshot](plugins/http_snapshot.md) | An endpoint of your own that answers ttywall's snapshot JSON. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS. |
 
