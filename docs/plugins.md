@@ -105,6 +105,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `hazards` | [Hazards (earthquakes, space weather)](plugins/hazards.md) | Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales. |
 | `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
 

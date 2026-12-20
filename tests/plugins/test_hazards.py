@@ -1,0 +1,218 @@
+"""hazards plugin against fake USGS and NOAA SWPC servers (synthetic events and coordinates only)."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.hazards import HOME, T0_MS, FakeHazards
+from tests.plugins.harness import Harness, check_golden, view_of
+from ttywall.plugin_api import Severity
+from ttywall.plugins.base import validate_options
+from ttywall.plugins.hazards import HazardsPlugin, clean, distance_km, parse_location
+
+NOW = T0_MS / 1000.0
+
+
+@pytest.fixture
+async def hz():
+    f = FakeHazards()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def make(hz, secrets=None, **config):
+    return Harness(HazardsPlugin(now=lambda: NOW), {"usgs_url": hz.url, "swpc_url": hz.url, **config},
+                   secrets={"location": HOME} if secrets is None else secrets)
+
+
+async def poll(hz, secrets=None, **config):
+    h = make(hz, secrets, **config)
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def by_key(snap):
+    return {i.key: i for i in snap.items}
+
+
+def test_schema_is_valid_and_strict():
+    jsonschema.Draft202012Validator.check_schema(HazardsPlugin.config_schema)
+    validate_options(HazardsPlugin, {"id": "h", "type": "hazards", "radius_km": 300, "warn_magnitude": 5, "warn_kp": 5,
+                                     "interval": "5m"})
+    for bad in ({"radius_km": -1}, {"feed": "huge"}, {"warn_scale": 6}, {"token": "x"}, {"alert_severity": "boom"}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(HazardsPlugin, {"id": "h", "type": "hazards", **bad})
+    assert HazardsPlugin.api == 1 and "location" in HazardsPlugin.secrets
+
+
+def test_helpers():
+    assert abs(distance_km(0, 0, 0, 1) - 111.2) < 0.5
+    assert parse_location(" 10.5 , -20 ") == (10.5, -20.0)
+    for bad in ("x", "1,2,3", "91,0", "0,181", "nan,0"):
+        with pytest.raises(ValueError):
+            parse_location(bad)
+    assert clean("a\x1b[31m b\n\tc", 20) == "a [31m b c"
+
+
+async def test_quakes_filtered_by_magnitude_radius_and_type_and_nothing_is_a_problem(hz):
+    snap = await poll(hz, space=False)
+    k = by_key(snap)
+    assert set(k) == {"quake/ex1", "quake/ex2"}  # far, tiny, quarry blast and the broken feature are out
+    assert all(i.severity is Severity.OK for i in snap.items)  # no threshold: no problem
+    assert k["quake/ex1"].labels["distance_km"] == "80" and "80 km" in k["quake/ex1"].detail
+    assert snap.facts["quakes"] == 2 and snap.facts["quake_max_mag"] == 6.1 and snap.facts["quake_nearest_km"] == 80
+    assert snap.facts["quake_latest_mag"] == 4.6 and "kp" not in snap.facts
+
+
+async def test_quake_thresholds_appear_and_clear(hz):
+    k = by_key(await poll(hz, space=False, warn_magnitude=4.5, crit_magnitude=6))
+    assert k["quake/ex1"].severity is Severity.WARN and k["quake/ex2"].severity is Severity.CRIT
+    hz.docs["feed"]["features"] = hz.docs["feed"]["features"][:1]  # the big one leaves the feed
+    k = by_key(await poll(hz, space=False, warn_magnitude=4.5, crit_magnitude=6))
+    assert set(k) == {"quake/ex1"} and k["quake/ex1"].severity is Severity.WARN
+
+
+async def test_radius_zero_and_no_location_are_worldwide_without_distance(hz):
+    k = by_key(await poll(hz, space=False, radius_km=0))
+    assert "quake/ex3" in k
+    snap = await poll(hz, secrets={}, space=False)
+    assert "quake/ex3" in by_key(snap) and all(i.labels["distance_km"] == "" for i in snap.items)
+    assert "quake_nearest_km" not in snap.facts
+
+
+async def test_no_location_ever_published(hz, caplog):
+    caplog.set_level(logging.DEBUG)
+    snap = await poll(hz)
+    blob = json.dumps([i.__dict__ for i in snap.items], default=str) + json.dumps(dict(snap.facts), default=str) + caplog.text.replace("latest", "")
+    assert HOME not in blob and "20.0" not in blob and "10.0," not in blob
+    h = make(hz, secrets={"location": "ZZSECRET,1"}, space=False)
+    try:
+        with pytest.raises(ValueError) as e:
+            await h.plugin.poll(h.ctx)
+        assert "ZZSECRET" not in str(e.value)
+    finally:
+        await h.sessions.close()
+
+
+async def test_space_weather_items_and_thresholds(hz):
+    snap = await poll(hz, quakes=False)
+    k = by_key(snap)
+    assert set(k) >= {"space/kp", "space/G", "space/R", "space/S"}
+    assert all(i.severity is Severity.OK for i in snap.items)
+    assert snap.facts["kp"] == 5.33 and snap.facts["g"] == 1 and snap.facts["r"] == 0 and snap.facts["s"] == 0
+    k = by_key(await poll(hz, quakes=False, warn_kp=5, crit_kp=7, warn_scale=1, crit_scale=3))
+    assert k["space/kp"].severity is Severity.WARN and k["space/G"].severity is Severity.WARN
+    assert k["space/R"].severity is Severity.OK
+    hz.docs["kp"] = [["time_tag", "Kp"], ["2026-12-19 09:00:00.000", "2.00"]]  # clears
+    hz.docs["scales"]["0"]["G"] = {"Scale": "0", "Text": "none"}
+    k = by_key(await poll(hz, quakes=False, warn_kp=5, warn_scale=1))
+    assert k["space/kp"].severity is Severity.OK and k["space/G"].severity is Severity.OK
+
+
+async def test_kp_in_object_form(hz):
+    hz.docs["kp"] = [{"time_tag": "2026-12-19T06:00:00", "Kp": 3.0}, {"time_tag": "2026-12-19T09:00:00", "Kp": 6.0}]
+    assert (await poll(hz, quakes=False)).facts["kp"] == 6.0
+
+
+async def test_alerts_window_severity_and_off(hz):
+    snap = await poll(hz, quakes=False, alert_severity="info")
+    al = [i for i in snap.items if i.labels["kind"] == "alert"]
+    assert len(al) == 1 and al[0].title == "ALERT: Geomagnetic K-index of 5" and al[0].severity is Severity.INFO
+    assert snap.facts["alerts"] == 1
+    before = hz.count("alerts")
+    snap = await poll(hz, quakes=False, alert_hours=0)
+    assert hz.count("alerts") == before and not [i for i in snap.items if i.labels["kind"] == "alert"]
+    snap = await poll(hz, quakes=False, alert_hours=72)
+    assert snap.facts["alerts"] == 2
+
+
+async def test_no_login_so_no_auth_failed(hz):
+    """Public feeds: a 401/403 is an ordinary failure (never AuthError), so it is retried with back-off."""
+    from ttywall.plugin_api import AuthError
+    hz.status = {p: 403 for p in ("feed", "scales", "kp", "alerts")}
+    with pytest.raises(ConnectionError) as e:
+        await poll(hz)
+    assert not isinstance(e.value, AuthError)
+
+
+async def test_location_secret_marker_never_leaks(hz, caplog):
+    caplog.set_level(logging.DEBUG)
+    snap = await poll(hz, secrets={"location": "10.123456,20.654321"})
+    blob = json.dumps([i.__dict__ for i in snap.items], default=str) + json.dumps(dict(snap.facts), default=str) + caplog.text
+    assert "123456" not in blob and "654321" not in blob  # leak marker
+
+
+async def test_one_part_failing_is_an_unknown_row_all_failing_raises(hz):
+    hz.status["scales"] = 500
+    snap = await poll(hz)
+    k = by_key(snap)
+    assert k["scales/error"].severity is Severity.UNKNOWN and "space/kp" in k and "quake/ex1" in k
+    hz.status = {p: 503 for p in ("feed", "scales", "kp", "alerts")}
+    with pytest.raises(ConnectionError):
+        await poll(hz)
+    await hz.stop()
+    with pytest.raises(Exception):
+        await poll(hz)
+
+
+async def test_malformed_answers(hz):
+    for part, raw in (("feed", "not json"), ("feed", "{}"), ("kp", "[]"), ("scales", '{"0": {"G": 1}}'), ("alerts", "{}")):
+        hz.raw = {part: raw}
+        only = {"feed": {"space": False}, "kp": {"quakes": False}, "scales": {"quakes": False}, "alerts": {"quakes": False}}[part]
+        h = make(hz, **only)
+        try:
+            snap = None
+            try:
+                snap = await h.plugin.poll(h.ctx)
+            except ValueError:
+                pass
+            if snap is not None:  # the other parts of the space group are fine: the bad one is a grey row
+                assert any(i.severity is Severity.UNKNOWN for i in snap.items)
+        finally:
+            await h.sessions.close()
+
+
+async def test_read_only_and_polite(hz):
+    await poll(hz)
+    assert hz.violations == [] and all(m == "GET" for m, _ in hz.requests)
+    assert {hz.count(p) for p in ("feed", "scales", "kp", "alerts")} == {1}  # one request each per poll
+
+
+async def test_nothing_enabled_and_test_method(hz):
+    with pytest.raises(ValueError):
+        await poll(hz, quakes=False, space=False)
+    h = make(hz, warn_magnitude=4)
+    try:
+        assert await h.plugin.test(h.ctx) == "connected; 2 quakes in range, space weather read, 2 need attention"
+    finally:
+        await h.sessions.close()
+
+
+async def test_untrusted_text_is_cleaned(hz):
+    hz.docs["feed"]["features"][0]["properties"]["place"] = "evil\x1b[2J\x07 place" + "x" * 200
+    k = by_key(await poll(hz, space=False))
+    assert "\x1b" not in k["quake/ex1"].title and len(k["quake/ex1"].labels["place"]) <= 60
+
+
+async def test_widget_golden_frames(hz):
+    snap = await poll(hz, warn_magnitude=4.5, crit_magnitude=6, warn_kp=5, warn_scale=1, alert_severity="info")
+    check_golden("hazards_quakes", HazardsPlugin.widgets["quakes"]({}), view_of(snap, now=NOW))
+    check_golden("hazards_space", HazardsPlugin.widgets["space"]({}), view_of(snap, now=NOW))
+    check_golden("hazards_problems", HazardsPlugin.widgets["problems"]({}), view_of(snap, now=NOW))
+
+
+def test_widgets_survive_empty_and_tiny_views():
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+    for name in ("quakes", "space"):
+        for w, h in ((40, 8), (1, 1), (0, 0)):
+            render(HazardsPlugin.widgets[name]({}), view_of(Snapshot()), w, h, LINUX)
+            render(HazardsPlugin.widgets[name]({}), view_of(Snapshot(facts={"quakes": 0})), w, h, LINUX)
