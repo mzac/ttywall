@@ -2572,7 +2572,7 @@ class Client:
             health, self._cpu_prev = read_health(self._cpu_prev)
             st.update(health)
             st["health"] = read_health_extra(state_dir=getattr(self.s, "state_dir", "") or "",
-                                             ip=local_ip(self.target.host),
+                                             ip=getattr(self, "_conn_ip", ""),
                                              throttled=st.get("throttled"))
             net = self._poll_net_report()
             if net:
@@ -2919,6 +2919,8 @@ class Client:
                 conn.writer.transport.abort()
                 raise
             self.accept_seen_pin(trust, conn.fingerprint)
+            sock = conn.writer.get_extra_info("sockname")  # the address the server sees us from (#16), no lookup
+            self._conn_ip = str(sock[0]) if isinstance(sock, tuple) and sock else ""
         except IdentityChanged as e:
             self.fatal = ("identity", e.seen)
             self.last_error = "SERVER IDENTITY CHANGED"

@@ -59,8 +59,8 @@ the display's settings dialog (Health), the `health` widget, MQTT diagnostic sen
 | Widget | Shows |
 |---|---|
 | `table` | One row per display: last report, CPU, memory, disk, temperature (coloured by the thresholds), load, host uptime. Renders from 40x8; narrow boxes drop LOAD and UP first. Options `temp_warn`, `temp_crit`, `disk_warn`, `disk_crit`, `mem_warn`, `mem_crit` |
-| `health` | The fuller table (#16): state, CPU/memory/disk meters, temperature, uptime, link (interface and Wi-Fi signal) and client version. Renders from 60x6 |
-| `summary` | One line: `3/4 displays online, 1 critical, 0 warning`. Facts `online`, `count`, `warn`, `crit` serve KPI blocks |
+| `health` | The fuller table (#16): state, CPU/memory/disk meters, temperature, uptime, link (interface and Wi-Fi signal) and client version. Renders from 40x8 (narrow boxes keep name, state, memory and disk). Wi-Fi signal and swap are shown, not judged |
+| `summary` | One line: `3/4 displays online, 1 critical, 0 warning` (`3/4 online, 1 crit, 0 warn` when narrow). Facts `online`, `count`, `warn`, `crit` serve KPI blocks |
 | `problems` | The problems of this source |
 
 ## Request rate

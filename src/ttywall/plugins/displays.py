@@ -221,10 +221,10 @@ def _meter(v: float | None, sev: Severity, width: int = 5) -> Cell:
 
 HEALTH_COLUMNS = (
     Column("DISPLAY", 6, 10, max_width=20),
-    Column("STATE", 4, 5),
-    Column("CPU", 10, 9),
-    Column("MEM", 10, 9),
-    Column("DISK", 10, 9),
+    Column("STATE", 4, 9),
+    Column("CPU", 10, 7),
+    Column("MEM", 10, 8),
+    Column("DISK", 10, 8),
     Column("TEMP", 4, 6, "r"),
     Column("UP", 3, 2, "r"),
     Column("LINK", 4, 3, max_width=20),
@@ -276,6 +276,8 @@ class SummaryWidget:
         text = f"{f.get('online', 0)}/{f['count']} displays online"
         if crit or warn:
             text += f", {crit} critical, {warn} warning"
+        if len(text) > canvas.w:  # narrow box: the short form
+            text = f"{f.get('online', 0)}/{f['count']} online" + (f", {crit} crit, {warn} warn" if crit or warn else "")
         canvas.text_ellipsis(0, 0, text, canvas.w, fg, bold=bool(crit or warn))
 
 

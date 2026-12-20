@@ -378,9 +378,11 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
             value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
         for key, label, unit, icon in HEALTH_SENSORS:
+            dc = HEALTH_DEVICE_CLASS.get(key)
             add("sensor", dev, dev_block, f"health_{key}", label, both, state_topic=n.d_state(d),
                 value_template="{{ value_json.health_%s }}" % key, entity_category="diagnostic", icon=icon,
-                **({"unit_of_measurement": unit, "state_class": "measurement"} if unit else {}))
+                state_class="measurement", **({"unit_of_measurement": unit} if unit else {}),
+                **({"device_class": dc} if dc else {}))
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
@@ -434,6 +436,7 @@ HEALTH_SENSORS = (("cpu_pct", "CPU", "%", "mdi:cpu-64-bit"), ("load1", "Load (1 
                   ("mem_pct", "Memory used", "%", "mdi:memory"), ("disk_pct", "Disk used", "%", "mdi:harddisk"),
                   ("host_uptime", "Device uptime", "s", "mdi:timer-outline"),
                   ("wifi_dbm", "Wi-Fi signal", "dBm", "mdi:wifi"))
+HEALTH_DEVICE_CLASS = {"host_uptime": "duration", "wifi_dbm": "signal_strength"}
 
 
 def _health_values(status: Mapping[str, Any]) -> dict[str, Any]:
