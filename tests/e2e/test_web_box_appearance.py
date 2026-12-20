@@ -48,3 +48,22 @@ def test_appearance_form(base, size, name):  # noqa: F811
             ctx.close()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_page_defaults_form(base, size, name):  # noqa: F811
+    """#535: the default look of a page's boxes is a form of the page editor; the preview shows it."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, size, "defaults-" + name)
+            pg.click("#pe-adv > summary")
+            pg.select_option("#f-pdef-border", "ascii")
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('+- PROBLEMS')")
+            pg.locator("#pe-pdef").scroll_into_view_if_needed()
+            shot_el(pg, "page-defaults-" + name)
+            pg.select_option("#f-pdef-border", "")
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

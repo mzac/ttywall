@@ -21,7 +21,7 @@ from ttywall.config import fallback_timezone
 from ttywall.core.keyboard import key_rules
 from ttywall.web.api_config import builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.render import themes as T
-from ttywall.render.appearance import APPEARANCE_SCHEMA
+from ttywall.render.appearance import APPEARANCE_SCHEMA, DEFAULTS_SCHEMA
 from ttywall.web.api_displays import _server_urls, display_docs
 from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
 from ttywall.web.api_status import state_doc
@@ -223,7 +223,7 @@ async def displays_page(request: web.Request) -> web.Response:
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
               "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
               "sources": [r.id for r in ctx.settings.list_objects("plugins")],
-              "appearance_schema": APPEARANCE_SCHEMA,  # the box look form of the page editor (#92)
+              "appearance_schema": APPEARANCE_SCHEMA, "defaults_schema": DEFAULTS_SCHEMA,  # the box look form of the page editor (#92)
               "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   clock_warn=clock_warn_seconds(cfg),
@@ -275,7 +275,7 @@ async def themes_page(request: web.Request) -> web.Response:
     cfg = ctx.config_getter()
     data = {"themes": theme_docs(ctx), "roles": {k: list(v) for k, v in T.ROLE_SLOTS.items()},
             "lines": list(T.LINE_STYLES), "page_names": list(cfg.pages), "displays": _layout_displays(ctx),
-            "readonly": ctx.readonly}
+            "readonly": ctx.readonly, "defaults_schema": DEFAULTS_SCHEMA}
     return render(request, "themes.html", title="Themes", page="themes", data=data)
 
 

@@ -114,7 +114,7 @@ def test_role_slots_default_to_todays_colours():
 
     for name in ("dark16", "light16", "high-contrast"):
         m = T.BUILTIN[name].remap()
-        assert len(m) == 24 and m[:16] == tuple(range(16)) and m[16:] == VIRTUAL_DEFAULTS
+        assert len(m) == 25 and m[:16] == tuple(range(16)) and m[16:] == VIRTUAL_DEFAULTS
     assert T.IDENTITY == T.DEFAULT.remap()
     # a default is seen through the other roles (today's red ack border follows a ``crit`` role) ...
     t = T.theme_from_doc("r", {"palette": ["000000"] * 16, "roles": {"crit": 3}})

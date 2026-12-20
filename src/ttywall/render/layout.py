@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
-from ttywall.render.appearance import Appearance, draw_frame, parse_appearance
+from ttywall.render.appearance import Appearance, draw_frame, fill_box, merge_defaults, parse_appearance
 from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
@@ -42,7 +42,8 @@ class Page:
     title: str = ""
 
 
-def parse_page(name: str, raw: Mapping[str, Any]) -> Page:
+def parse_page(name: str, raw: Mapping[str, Any], look: Any = ()) -> Page:
+    """``look``: the theme's default box appearance (#535); the page's own ``appearance`` and each box's go over it."""
     grid = raw.get("grid") or {}
     gc = max(1, int(grid.get("cols", 12)))
     gr = max(1, int(grid.get("rows", 12)))
@@ -59,7 +60,7 @@ def parse_page(name: str, raw: Mapping[str, Any]) -> Page:
                 h=int(at[3]),
                 title=str(b.get("title") or ""),
                 options=dict(b.get("options") or {}),
-                appearance=parse_appearance(b.get("appearance")),
+                appearance=parse_appearance(merge_defaults(b.get("appearance"), raw.get("appearance"), look)),
             )
         )
     return Page(name, gc, gr, tuple(boxes), str(raw.get("title") or ""))
@@ -725,7 +726,7 @@ def _render_page(
         _draw_notice(box, [f"page '{page_name}' is not configured"])
         return grid
     try:
-        page = parse_page(page_name, raw)
+        page = parse_page(page_name, raw, profile.look)
     except Exception:
         log.exception("bad page %s", page_name)
         box = area.box("single", "BAD PAGE", "", W.C_RED)
@@ -781,6 +782,8 @@ def _render_page(
             idx = next((i for i, pb in enumerate(page.boxes) if pb is b), len(page.boxes))
             _draw_box(store, area.sub(x, y, w, h), b, profile, phase, idx, grid.marks, scroll, env,
                       pixels is not None, grid.pixel_marks, header_info)
+            if b.appearance is not None and b.appearance.fill:
+                fill_box(area.sub(x, y, w, h))
         except Exception:
             log.exception("box %s failed", b.widget)
     return grid

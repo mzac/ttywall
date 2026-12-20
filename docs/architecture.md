@@ -1997,6 +1997,7 @@ A theme is three things:
 | Palette | 16 RGB colours, sent to the framebuffer console once at attach (`ESC ] P`) before a full repaint (2.3). For `xterm` profiles the same 16 are set with OSC 4 (**VERIFY**), else approximated with direct colours. |
 | Roles | Which palette entry is used for what: text, dim text, title, border, `ok`, `info`, `warn`, `crit`, `unknown`, acknowledged, flash phase A and B, bar and sparkline. Widgets ask for roles, never for colour numbers (3.4). |
 | Line style | Box drawing: single, double for alerts, or ASCII. |
+| Box defaults | Optional `appearance` (border, title, fill) for every box; the role `fill` is the box background (17.7). |
 
 Built in: `dark16` (default), `light16`, `high-contrast`, `amber` and `green` (monochrome looks; severity is
 then carried by words, borders and intensity, which every widget already must support, section 7),
@@ -2134,7 +2135,14 @@ crit flashes it whatever the style, the state tag is shown whenever the box is n
 becomes a title bar that turns into a bar in the state colour (flash colours for crit). `border: single` keeps the state's
 double/dotted line. Checks: `core/pageoptions.py` (write: error naming box and key; load: the wrong key is dropped with a
 warning). Editor: Appearance form in the page editor, generated from `APPEARANCE_SCHEMA` (`render/appearance.py`).
-Not built: theme default border style, background fill role.
+
+Defaults and fill (#535): a theme (`appearance:` in the theme document) and a page (`appearance:` next to `boxes`) can set `border`,
+`title` and `fill` for all their boxes. Precedence per key: the box's own `appearance` over the page's over the theme's. Wrong
+values are rejected on write (page: the configuration schema; theme: `ThemeError`). `fill: true` paints the box (frame included)
+with the theme role `fill` (slot 24, `V_FILL`): only cells on the plain background are painted, so the state's title bar, flash
+colours and a widget's own backgrounds win. The role is a palette entry 0-7 (the console has 8 background colours) and must
+differ from the text, dim, title, crit, ok and warn colours so text stays readable; unset it equals the background role, so
+`fill: true` shows nothing in a theme without it. The theme editor and the page editor have a "default look" form.
 
 #### Time and liveness on every page
 

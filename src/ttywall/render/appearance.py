@@ -41,8 +41,15 @@ APPEARANCE_SCHEMA: dict[str, Any] = {
         "state_tag": {"type": "boolean", "title": "State tag",
                       "description": "the state at the right of the title (ok, 1 warn); off hides it only while all is calm"},
         "padding": {"enum": [0, 1], "title": "Padding", "description": "empty cells between border and widget"},
+        "fill": {"type": "boolean", "title": "Fill",
+                 "description": "fill the box with the theme's fill colour (role fill; a theme without it shows no change). "
+                                "State colours keep their own background"},
     },
 }
+# what a page or a theme can set for all its boxes (#535); a box's own appearance wins over the page's, the page's over the theme's
+DEFAULT_KEYS = ("border", "title", "fill")
+DEFAULT_PROPS: dict[str, Any] = {k: APPEARANCE_SCHEMA["properties"][k] for k in DEFAULT_KEYS}
+DEFAULTS_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": DEFAULT_PROPS}
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,34 @@ class Appearance:
     title: str = "left"
     state_tag: bool = True
     padding: int = 0
+    fill: bool = False
+
+
+def merge_defaults(box: Any, page: Any = None, theme: Any = ()) -> Mapping[str, Any]:
+    """The box's appearance with the page's and the theme's defaults under it (box > page > theme), tolerant: a default
+    that does not check is ignored."""
+    out: dict[str, Any] = {}
+    for layer in (dict(theme) if theme else {}, page, box):
+        if isinstance(layer, Mapping):
+            for k, v in layer.items():
+                if layer is not box and k not in DEFAULT_KEYS:
+                    continue
+                if layer is not box and (isinstance(v, bool) != (k == "fill") or (k != "fill" and v not in DEFAULT_PROPS[k]["enum"])):
+                    continue
+                out[k] = v
+    return out
+
+
+def fill_box(canvas: Canvas) -> None:
+    """The fill role (#535): every cell of the box on the plain background gets the fill colour. Cells with another
+    background (the state's bars, flash colours, bars of a widget) keep theirs, so state always wins."""
+    from ttywall.render.term import V_FILL
+
+    g, w = canvas.grid, canvas.grid.cols
+    for y in range(canvas.y, canvas.y + canvas.h):
+        for i in range(y * w + canvas.x, y * w + canvas.x + canvas.w):
+            if g.bg[i] == W.C_BLACK:
+                g.bg[i] = V_FILL
 
 
 def parse_appearance(raw: Any) -> Appearance | None:
@@ -71,20 +106,22 @@ def parse_appearance(raw: Any) -> Appearance | None:
         title=ti if ti in TITLES else "left",
         state_tag=raw.get("state_tag") is not False,
         padding=1 if pad == 1 and not isinstance(pad, bool) else 0,
+        fill=raw.get("fill") is True,
     )
 
 
-def check_appearance(raw: Any, where: str = "appearance") -> list[tuple[str, str]]:
+def check_appearance(raw: Any, where: str = "appearance", props: Mapping[str, Any] | None = None) -> list[tuple[str, str]]:
     """(option, message) of every wrong setting (empty = fine); never echoes the value."""
     if raw is None:
         return []
     if not isinstance(raw, Mapping):
         return [("", f"{where}: must be a mapping")]
+    props = APPEARANCE_SCHEMA["properties"] if props is None else props
     out = []
     for k, v in raw.items():
-        sch = APPEARANCE_SCHEMA["properties"].get(k)
+        sch = props.get(k)
         if sch is None:
-            out.append((str(k), f"{where}: unknown option {k} (known: {', '.join(sorted(APPEARANCE_SCHEMA['properties']))})"))
+            out.append((str(k), f"{where}: unknown option {str(k)[:30]} (known: {', '.join(sorted(props))})"))
         elif "enum" in sch:
             if isinstance(v, bool) or v not in sch["enum"]:
                 out.append((k, f"{where}.{k}: allowed: {', '.join(str(e) for e in sch['enum'])}"))

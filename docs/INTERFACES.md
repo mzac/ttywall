@@ -866,7 +866,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `set_theme`, `set_schedules`, `set_flash`, `set_rotate_override`; `by=`/`at=` on `set_screen/set_page/rotate`. The rotate command is now persisted.
 - **`render/themes.py`**: `Theme` (palette, `roles` onto console slots, `lines` default|single|ascii), `BUILTIN` (dark16, light16,
   high-contrast, amber, green, colour-blind), `resolve(name, customs)` never fails (falls back to dark16), `apply_profile`, `recolour`.
-  Roles `acked`, `flash_a`, `flash_a_bg`, `flash_b`, `flash_b_bg`, `bar`, `bar_empty`, `spark` are slots 16-23 (`render.term` `V_*`,
+  Roles `acked`, `flash_a`, `flash_a_bg`, `flash_b`, `flash_b_bg`, `bar`, `bar_empty`, `spark` are slots 16-23 (and `fill`, slot 24, #535) (`render.term` `V_*`,
   defaults `VIRTUAL_DEFAULTS` = today's colours): widgets draw them, `render_page` resolves them unless the profile is a theme's
   (`TermProfile.virtual`, set by `apply_profile`), which the viewer/preview then recolours; a role set in a theme is final, an unset one
   follows the other roles. `bar`/`spark` apply where the widget passes no colour of its own; the source plugins' helpers (`plugins/_common.py` `bar`/`spark`) default to them
@@ -1529,4 +1529,8 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
 `render/appearance.py`: `APPEARANCE_SCHEMA`, `parse_appearance` (tolerant, used when drawing), `check_appearance`
 (`(option, message)` pairs, used by `core/pageoptions.option_errors` on every write; the error path starts at `appearance`),
 `draw_frame` (called by `layout._frame` for every widget box; `W.BorderStyle.state` tells it the alert state). The page editor
-reads the schema from the layout data (`appearance_schema`). See docs/architecture.md 17.7.
+reads the schema from the layout data (`appearance_schema`, and `defaults_schema` for the page and theme forms). #535:
+`merge_defaults(box, page, theme)` (box > page > theme, tolerant) is applied by `layout.parse_page(name, raw, look)`; `look` is
+`TermProfile.look`, set by `themes.apply_profile` from `Theme.appearance` (a theme document key `appearance`, checked by
+`check_appearance(..., DEFAULT_PROPS)`). `fill_box` paints cells with background 0 with the role slot `V_FILL` (24, theme role
+`fill`, 0-7). Page key `appearance` is in `CONFIG_SCHEMA` (a test keeps it equal to `DEFAULT_PROPS`). See docs/architecture.md 17.7.
