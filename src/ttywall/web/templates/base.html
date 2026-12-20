@@ -19,6 +19,7 @@
 <script src="static/users.js?v={{ asset }}" defer></script>
 <script src="static/messages.js?v={{ asset }}" defer></script>
 <script src="static/timers.js?v={{ asset }}" defer></script>
+<script src="static/help.js?v={{ asset }}" defer></script>
 <script src="static/webhooks.js?v={{ asset }}" defer></script>
 </head>
 <body data-page="{{ page }}"{% if page == "view" %} class="view"{% endif %}>
@@ -28,12 +29,24 @@
   <nav>{% for href, label in nav %}<a href="{{ href }}"{% if page == (label|lower) %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if ingress %} <span class="muted">Home Assistant</span>{% else %}{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button>{% endif %}</div>
   {% endif %}
+  {% if help %}<button type="button" id="help-toggle" class="help-toggle" aria-expanded="false" aria-controls="help-panel" aria-label="Help for this page" title="Help for this page">?</button>{% endif %}
   <button type="button" id="theme-toggle" class="theme-toggle">Theme: auto</button>
 </header>
 <main>
 {% if readonly and user %}<p class="warn">Configuration is read-only (TTYWALL_CONFIG_READONLY).</p>{% endif %}
 {% block body %}{% endblock %}
 </main>
+{% if help %}
+<aside id="help-panel" class="help-panel" role="complementary" aria-labelledby="help-title" tabindex="-1" hidden>
+  <div class="help-head"><h2 id="help-title">Help: {{ title }}</h2><button type="button" id="help-close" class="link" aria-label="Close help">Close</button></div>
+  <p>{{ help.about }}</p>
+  <h3>Common steps</h3>
+  <ul>{% for s in help.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+  {% if help.links %}<h3>Related</h3>
+  <ul>{% for label, href in help.links %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul>{% endif %}
+  <p><a href="{{ help.doc_url }}" target="_blank" rel="noopener noreferrer">Full documentation</a></p>
+</aside>
+{% endif %}
 <footer>ttywall {{ version }}</footer>
 </body>
 </html>

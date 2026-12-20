@@ -173,6 +173,7 @@
 
   document.addEventListener('keydown', function (ev) {
     var m = top(); if (!m) return;
+    if (ev.key === 'Escape' && window.TTYTips && window.TTYTips.dismiss()) { ev.preventDefault(); ev.stopPropagation(); return; }
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (m.opts.onEscape && m.opts.onEscape(ev) === true) return; if (m.isConfirm) { var b = m.dlg.querySelector('.modal-actions button'); if (b) b.click(); } else close(m); return; }
     if (ev.key !== 'Tab') return;
     var fs = focusables(m.dlg); if (!fs.length) { ev.preventDefault(); return; }

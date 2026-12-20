@@ -25,6 +25,7 @@ from ttywall.render.appearance import APPEARANCE_SCHEMA
 from ttywall.web.api_displays import _server_urls, display_docs
 from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
 from ttywall.web.api_status import state_doc
+from ttywall.web.help import help_for
 from ttywall.web.auth import PRINCIPAL, public_open, require
 from ttywall.web.context import CTX, JINJA, redact, visible
 
@@ -92,7 +93,7 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     nav = [(h, label) for h, label, lvl in NAV if p is not None and p.allows(lvl)] if p else []
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending,
-        readonly=ctx.readonly, ingress=ctx.auth.is_ingress(request) and p is not None and p.session_hash is None, **kw)
+        readonly=ctx.readonly, help=help_for(kw.get("page", ""), {h for h, _ in nav}) if p else None, ingress=ctx.auth.is_ingress(request) and p is not None and p.session_hash is None, **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 
 

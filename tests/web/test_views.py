@@ -13,6 +13,7 @@ from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot
 from ttywall.render.layout import render_page
 from ttywall.render.term import LINUX
+from ttywall.web.help import DOCS as HELP_DOCS
 
 XSS = "<script>alert(1)</script>"
 ESC = "boom \x1b[2J\x1b]0;pwned\x07 end"
@@ -165,7 +166,8 @@ async def test_shell_is_prefix_safe_and_has_logo(env):
         # every reference is relative: no href/src starting with a slash or a scheme
         refs = re.findall(r'(?:href|src|action)="([^"]*)"', html)
         assert refs, path
-        assert not [x for x in refs if x.startswith(("/", "http:", "https:", "//"))], (path, refs)
+        # the one exception: the help panel's "Full documentation" link to the repository's docs (a link, never fetched)
+        assert not [x for x in refs if x.startswith(("/", "http:", "https:", "//")) and not x.startswith(HELP_DOCS)], (path, refs)
         assert "static/logo.svg" in html and "static/app.js" in html and "static/app.css" in html
     js = await (await env.client.get("/static/app.js")).text()
     assert not re.search(r"""fetch\(\s*['"]/""", js) and "'api/v1/" in js and "EventSource('api/v1/events')" in js
