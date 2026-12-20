@@ -64,6 +64,8 @@ rbac:
   create: true
   # Extra read-only resources for enabled plugins, e.g. CRDs:
   #   - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
+  # For the argocd plugin:
+  #   - {apiGroups: ["argoproj.io"], resources: ["applications"]}
   # For the longhorn plugin:
   #   - {apiGroups: ["longhorn.io"], resources: ["volumes", "nodes", "engines", "backups", "backupvolumes"]}
   # Only get/list/watch is ever granted; secrets and wildcards are rejected by the schema.

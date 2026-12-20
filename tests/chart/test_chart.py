@@ -101,6 +101,17 @@ def test_clusterrole_ci_values():
     assert any("talos.dev" in r["apiGroups"] for r in rules)
 
 
+def test_argocd_extra_resources_pass_the_schema_and_the_checker():
+    v = load("values.yaml")
+    entry = {"apiGroups": ["argoproj.io"], "resources": ["applications"]}
+    v["rbac"]["extraResources"] = [entry]
+    jsonschema.validate(v, schema())
+    check_rules([{**entry, "verbs": ["get", "list", "watch"]}])
+    rules = clusterrole_rules(fallback_clusterrole([entry]))
+    check_rules(rules)
+    assert any(r["apiGroups"] == ["argoproj.io"] for r in rules)
+
+
 def test_longhorn_extra_resources_pass_the_schema_and_the_checker():
     v = load("values.yaml")
     entry = {"apiGroups": ["longhorn.io"], "resources": ["volumes", "nodes", "engines", "backups", "backupvolumes"]}

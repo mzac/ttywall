@@ -1,0 +1,23 @@
+# OPT-IN, not in the default kustomization: read access to the Argo CD Application objects for the argocd plugin.
+# list only (the plugin polls; it never watches, never writes, never reads Secrets). Add it to kustomization.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ttywall-argocd-reader
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ttywall-argocd-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ttywall-argocd-reader
+subjects:
+  - kind: ServiceAccount
+    name: ttywall
+    namespace: ttywall
