@@ -75,8 +75,10 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
 }
 
 
-def help_for(page: str) -> dict[str, Any] | None:
+def help_for(page: str, allowed: set[str] | None = None) -> dict[str, Any] | None:
+    """The help entry of a page; `allowed` (the hrefs of the user's navigation) drops links the user may not open."""
     h = PAGE_HELP.get(page)
     if h is None:
         return None
-    return {**h, "doc_url": DOCS + h["doc"]}
+    links = [(label, href) for label, href in h["links"] if allowed is None or href in allowed]
+    return {**h, "links": links, "doc_url": DOCS + h["doc"]}

@@ -18,3 +18,9 @@ def test_help_entries_are_short_and_relative():
             assert "://" not in href and not href.startswith("/"), (page, href)
         assert (Path(__file__).parents[2] / "docs" / h["doc"]).is_file(), (page, h["doc"])
         assert help_for(page)["doc_url"] == DOCS + h["doc"]
+
+
+def test_links_follow_the_users_navigation():
+    viewer = {"./", "problems", "messages", "timers"}
+    assert help_for("status", viewer)["links"] == [("Problems", "problems")]
+    assert ("Sources", "sources") in help_for("status")["links"]
