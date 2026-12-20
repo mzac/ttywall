@@ -46,6 +46,8 @@ The `ttywall-reader` ClusterRole is read-only (get/list/watch), has no Secrets a
 
 The [longhorn plugin](plugins/longhorn.md) needs read access to the `longhorn.io` resources: add `rbac.extraResources: [{apiGroups: [longhorn.io], resources: [volumes, nodes, engines, backups, backupvolumes]}]` (kustomize: add `rbac-longhorn.yaml`). Still get/list/watch only, no Secrets.
 
+The [certs plugin](plugins/certs.md) reads cert-manager `Certificates` with its option `certmanager`: add `rbac.extraResources: [{apiGroups: [cert-manager.io], resources: [certificates]}]` (kustomize: add `rbac-certmanager.yaml`). Still get/list/watch only, no Secrets (the plugin reads the `Certificate` resource, never the Secret that holds the key pair).
+
 ## Plain manifests (kustomize)
 
 ```sh

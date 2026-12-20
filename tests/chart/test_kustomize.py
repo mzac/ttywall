@@ -50,6 +50,14 @@ def test_longhorn_rbac_is_opt_in_and_read_only():
     assert [r["apiGroups"] for r in role["rules"]] == [["longhorn.io"]]
 
 
+def test_certmanager_rbac_is_opt_in_and_read_only():
+    k = yaml.safe_load((K / "kustomization.yaml").read_text())
+    assert "rbac-certmanager.yaml" not in k["resources"]
+    role = next(d for d in docs("rbac-certmanager.yaml") if d["kind"] == "ClusterRole")
+    check_rules(role["rules"])
+    assert [(r["apiGroups"], r["resources"]) for r in role["rules"]] == [(["cert-manager.io"], ["certificates"])]
+
+
 def test_deployment_meets_pod_security_restricted():
     dep = docs("deployment.yaml")[0]
     spec = dep["spec"]
