@@ -1,0 +1,175 @@
+"""checkmk plugin against the fake Checkmk REST API (synthetic data only)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.checkmk import FakeCheckmk
+from tests.plugins.harness import Harness, check_golden, render, view_of
+from ttywall.core.state import Snapshot, SourceState
+from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugins.base import validate_options
+from ttywall.plugins.checkmk import CheckmkPlugin
+
+SECRET = "synthetic-checkmk-secret-0001"
+CORE, NAS, WEB = "core1.example.com", "nas1.example.com", "web1.example.com"
+
+
+@pytest.fixture
+async def cm():
+    f = FakeCheckmk()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+async def poll(cm, secret=SECRET, **config):
+    h = Harness(CheckmkPlugin(), {"url": cm.url, "site": "mysite", "username": "ttywall-ro", **config},
+                {"automation_secret": secret})
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def test_schema_is_valid_and_strict():
+    jsonschema.Draft202012Validator.check_schema(CheckmkPlugin.config_schema)
+    validate_options(CheckmkPlugin, {"id": "c", "type": "checkmk", "url": "https://cmk.example.com", "site": "mysite",
+                                     "username": "ttywall-ro", "automation_secret_file": "/run/secrets/cmk"})
+    for bad in ({"id": "c", "type": "checkmk", "url": "https://x", "site": "s"},
+                {"id": "c", "type": "checkmk", "url": "https://x", "site": "a/b", "username": "u"},
+                {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "automation_secret": "x"},
+                {"id": "c", "type": "checkmk", "url": "https://x", "site": "s", "username": "u", "stream": True}):
+        with pytest.raises(Exception):
+            validate_options(CheckmkPlugin, bad)
+
+
+async def test_healthy_has_no_items_and_counts(cm):
+    snap = await poll(cm)
+    assert snap.items == () and snap.facts["hosts_up"] == 3 and snap.facts["hosts_down"] == 0
+    assert cm.violations == []
+
+
+async def test_states_map_to_severity_and_clear(cm):
+    cm.set(CORE, None, 1, plugin_output="PING CRITICAL - Packet loss = 100%")
+    cm.set(NAS, None, 2)
+    cm.set(NAS, "Filesystem /volume1", 2, plugin_output="CRIT - 95% used")
+    cm.set(WEB, "HTTP", 1, plugin_output="HTTP WARNING: 301")
+    cm.set(WEB, "CPU load", 3, plugin_output="no data")
+    snap = await poll(cm)
+    by = {i.key: i for i in snap.items}
+    assert by[f"host/{CORE}"].severity is Severity.CRIT and by[f"host/{NAS}"].severity is Severity.WARN
+    assert by[f"service/{NAS}!Filesystem /volume1"].severity is Severity.CRIT
+    assert by[f"service/{WEB}!HTTP"].severity is Severity.WARN and by[f"service/{WEB}!CPU load"].severity is Severity.WARN
+    assert by[f"host/{CORE}"].detail.startswith("PING CRITICAL") and by[f"host/{CORE}"].since == pytest.approx(by[f"host/{CORE}"].since)
+    f = snap.facts
+    assert (f["hosts_down"], f["hosts_unreachable"], f["hosts_up"], f["services_critical"], f["services_warning"],
+            f["services_unknown"], f["problems_services"]) == (1, 1, 1, 1, 1, 1, 3)
+    cm.set(CORE, None, 0)
+    cm.set(WEB, "HTTP", 0)
+    snap = await poll(cm)
+    assert f"host/{CORE}" not in {i.key for i in snap.items} and f"service/{WEB}!HTTP" not in {i.key for i in snap.items}
+
+
+async def test_acknowledged_and_downtime_are_upstream_ack(cm):
+    cm.set(CORE, None, 1, acknowledged=1)
+    cm.set(WEB, "HTTP", 2, scheduled_downtime_depth=1)
+    cm.set(WEB, "CPU load", 2, host_scheduled_downtime_depth=1)
+    cm.set(NAS, "Filesystem /volume1", 2)
+    by = {i.key: i for i in (await poll(cm)).items}
+    assert by[f"host/{CORE}"].upstream_ack and by[f"service/{WEB}!HTTP"].upstream_ack
+    assert by[f"service/{WEB}!CPU load"].upstream_ack and not by[f"service/{NAS}!Filesystem /volume1"].upstream_ack
+    assert by[f"host/{CORE}"].severity is Severity.CRIT  # same severity, shown as acknowledged
+
+
+async def test_soft_state_is_info_and_not_counted(cm):
+    cm.set(WEB, "HTTP", 2, state_type=0)
+    snap = await poll(cm)
+    i = snap.items[0]
+    assert i.severity is Severity.INFO and i.detail.startswith("soft ")
+    assert snap.facts["soft"] == 1 and snap.facts["services_critical"] == 0 and snap.facts["problems_services"] == 0
+
+
+async def test_severity_override(cm):
+    cm.set(WEB, "HTTP", 1)
+    cm.set(CORE, None, 1)
+    snap = await poll(cm, severity={"service_warning": "info", "host_down": "warn"})
+    by = {i.key: i for i in snap.items}
+    assert by[f"service/{WEB}!HTTP"].severity is Severity.INFO and by[f"host/{CORE}"].severity is Severity.WARN
+
+
+async def test_wrong_secret_is_auth_error(cm):
+    with pytest.raises(AuthError, match="401"):
+        await poll(cm, secret="wrong")
+
+
+@pytest.mark.parametrize("status,exc", [(403, AuthError), (500, ConnectionError)])
+async def test_http_errors(cm, status, exc):
+    cm.status_override = status
+    with pytest.raises(exc):
+        await poll(cm)
+
+
+async def test_unreachable():
+    h = Harness(CheckmkPlugin(), {"url": "http://127.0.0.1:9", "site": "mysite", "username": "u"}, {"automation_secret": "x"})
+    try:
+        with pytest.raises(Exception):
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+@pytest.mark.parametrize("raw", ["not json", "[]", '{"value": 3}', '{"value": [{"id": "x"}]}',
+                                 '{"value": [{"extensions": {"state": "x"}}]}'])
+async def test_malformed_answer(cm, raw):
+    cm.raw = raw
+    with pytest.raises(ValueError):
+        await poll(cm)
+
+
+async def test_only_get_and_secret_never_leaks(cm, caplog):
+    caplog.set_level(logging.DEBUG)
+    marker = "marker-secret-checkmk-4242"
+    cm.secret = marker
+    cm.set(WEB, "HTTP", 2)
+    snap = await poll(cm, secret=marker)
+    blob = json.dumps([[i.__dict__ for i in snap.items], dict(snap.facts)], default=str) + caplog.text
+    assert marker not in blob
+    assert cm.violations == [] and {m for m, _ in cm.requests} == {"GET"}
+    assert any("/service/collections/all" in p and "query=" in p for _, p in cm.requests)
+
+
+async def test_test_method(cm):
+    h = Harness(CheckmkPlugin(), {"url": cm.url, "site": "mysite", "username": "ttywall-ro"}, {"automation_secret": SECRET})
+    try:
+        assert await h.plugin.test(h.ctx) == "connected; Checkmk 2.3.0p12, site mysite"
+    finally:
+        await h.sessions.close()
+
+
+async def test_widget_golden_frames(cm):
+    cm.set(CORE, None, 1, plugin_output="PING CRITICAL - Packet loss = 100%")
+    cm.set(NAS, "Filesystem /volume1", 2, plugin_output="CRIT - 95% used")
+    cm.set(WEB, "HTTP", 1, plugin_output="HTTP WARNING: 301")
+    cm.set(WEB, "CPU load", 3, plugin_output="no data")
+    cm.set(WEB, "HTTP", 1, acknowledged=1)
+    snap = await poll(cm)
+    items = tuple(dataclasses.replace(i, since=1796000000 + 3600 * n) for n, i in enumerate(sorted(snap.items, key=lambda i: i.key)))
+    view = view_of(Snapshot(items=items, facts=snap.facts), now=1796000000 + 7200)
+    for name in ("summary", "alerts", "problems"):
+        check_golden(f"checkmk_{name}", CheckmkPlugin.widgets[name]({}), view)
+
+
+async def test_widgets_survive_tiny_empty_and_stale_views(cm):
+    from ttywall.render.term import LINUX
+
+    healthy = view_of(await poll(cm))
+    for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300), healthy):
+        for w in CheckmkPlugin.widgets.values():
+            for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+                render(w({}), view, *size, LINUX)

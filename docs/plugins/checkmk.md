@@ -1,0 +1,72 @@
+# Checkmk plugin (`checkmk`)
+
+Shows the hosts and services that are not OK in Checkmk (2.2 or newer, any edition), and honours acknowledgements and
+scheduled downtimes made in Checkmk. Read-only: it uses `GET` only and never acknowledges, schedules or changes anything.
+
+## The account to create
+
+Create an **automation user** in Checkmk (Setup, Users) with a role that may only see the hosts and services you want on
+the wall: the built-in **Normal monitoring user** role is enough, and **Guest** is enough for read access to everything
+if guests are allowed to see all hosts. It needs no permission to act on objects (no acknowledging, no downtimes, no
+commands). Copy its **automation secret** into ttywall as the `automation_secret` secret; the `username` option is the
+user's ID. The plugin sends `Authorization: Bearer <user> <secret>`.
+
+Checkmk's certificate is often private: give its CA as `ca_file` rather than setting `verify: false`.
+A wrong user or secret (401) or a role without access (403) shows `auth failed`.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `url` * | string (uri) |  | **Checkmk URL.** https://checkmk.example.com (without the site name) |
+| `site` * | string |  | **Site.** Name of the Checkmk site (the first part of the path in the web interface) |
+| `username` * | string |  | **Automation user.** ID of the automation user (the secret is a secret option) |
+| `severity` | group |  | **Severity mapping.** What each state means here *Advanced.* |
+| `severity.host_down` | `ok` / `info` / `warn` / `crit` | `"crit"` | **host down.** |
+| `severity.host_unreachable` | `ok` / `info` / `warn` / `crit` | `"warn"` | **host unreachable.** |
+| `severity.service_critical` | `ok` / `info` / `warn` / `crit` | `"crit"` | **service critical.** |
+| `severity.service_warning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service warning.** |
+| `severity.service_unknown` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service unknown.** |
+| `severity.soft` | `ok` / `info` / `warn` / `crit` | `"info"` | **soft.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `automation_secret` | Automation secret of the Checkmk automation user (read-only role, see the docs page) | `automation_secret_file: /path` or `automation_secret_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+## What counts as a problem
+
+| Object | Condition | Severity (key in `severity`) |
+|---|---|---|
+| Host | DOWN, hard state | crit (`host_down`) |
+| Host | UNREACHABLE, hard state | warn (`host_unreachable`) |
+| Service | CRIT, hard state | crit (`service_critical`) |
+| Service | WARN, hard state | warn (`service_warning`) |
+| Service | UNKNOWN, hard state | warn (`service_unknown`) |
+| Host or service | Any non-OK **soft** state (Checkmk is still retrying) | info (`soft`) |
+| Host or service | Acknowledged in Checkmk, or in a scheduled downtime (its own, or its host's for a service) | same severity, shown as acknowledged, never flashes |
+
+Only objects that are not OK have items (`host/<name>`, `service/<host>!<service>`). The detail is the check's plugin
+output (first line); the age counts from the last state change. Facts: `hosts_up`, `hosts_down`, `hosts_unreachable`,
+`services_warning`, `services_critical`, `services_unknown` (hard states only), `soft`, `acked`, `problems_hosts`,
+`problems_services`. Services that are OK are not read, so there is no count of them.
+
+## Widgets
+
+| Widget | Shows | Options |
+|---|---|---|
+| `summary` | Hosts up/down/unreachable, service problems by state, number of problems (and how many are acknowledged), `soft N retrying` when there are soft states. | none |
+| `alerts` | Non-OK hosts and services, unacknowledged first, with age and plugin output. | `max`, `soft` (also show soft states) |
+| `problems` | This source's problem list. | `max` |
+
+## Requests and rate
+
+Every `interval` (30 s) two `GET`s on `<url>/<site>/check_mk/api/1.0`: `/domain-types/host/collections/all` (all hosts,
+seven columns each, to count up hosts) and `/domain-types/service/collections/all` with the livestatus query
+`{"op":"!=","left":"state","right":"0"}` (only services that are not OK). **Test** calls `GET /version`. Answers larger
+than 32 MiB are refused.
