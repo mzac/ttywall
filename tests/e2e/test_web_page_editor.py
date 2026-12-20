@@ -16,7 +16,7 @@ import urllib.request
 import pytest
 import yaml
 
-from tests.e2e.helpers import settle  # noqa: F401
+from tests.e2e.helpers import settle
 from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port, shot
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
@@ -309,7 +309,8 @@ def set_boxes(pg, boxes):
     # the overlay and the preview (font fit, stage size) follow the typed values asynchronously: let them settle before
     # a test reads box positions or presses on a box
     pg.wait_for_function("(want) => JSON.stringify(" + BOXES + ") === JSON.stringify(want)", arg=boxes)
-    pg.wait_for_timeout(400)
+    pg.wait_for_timeout(200)  # the preview request goes out; settle() then waits for the stage and boxes to stop moving
+    settle(pg)
 
 
 def overlap_free(boxes):
@@ -349,6 +350,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             # one drag = one undo step: both boxes are back
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
+            settle(pg)  # the boxes slide back after the undo: aim at them only at rest
             # dragged further down, past the lower box: the two trade places (live and after the server answered)
             pg.check("#pe-float")
             x, y, _ = centre(pg, 0)
@@ -360,6 +362,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             assert pg.evaluate(BOXES) == [[0, 3, 6, 4], [0, 0, 6, 3]]
             pg.click("#pe-undo")
             assert pg.evaluate(BOXES) == [[0, 0, 6, 4], [0, 5, 6, 3]]
+            settle(pg)  # the boxes slide back after the undo: aim at them only at rest
             # gravity: dragging the upper box away lets the lower one float up
             x, y, _ = centre(pg, 0)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + cw * 3, y, steps=4); pg.mouse.move(x + cw * 6, y, steps=4)
@@ -369,6 +372,7 @@ def test_drag_pushes_the_box_in_the_way_desktop(base):
             # "Float boxes up" off (the default): no floating
             pg.click("#pe-undo")
             pg.uncheck("#pe-float")
+            settle(pg)
             x, y, _ = centre(pg, 0)
             pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + cw * 3, y, steps=4); pg.mouse.move(x + cw * 6, y, steps=4)
             pg.mouse.up()
