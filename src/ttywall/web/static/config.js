@@ -26,6 +26,18 @@
       });
     });
   }
+  // the ⓘ next to a label: the field's description as a tooltip (hover, focus, tap; Esc closes); http(s) links in it are clickable
+  // (after the control, not before: the first labelable element in a label is the one it labels)
+  var tipN = 0;
+  function tip(text, label) {
+    if (!text) return null;
+    var id = 'tip-' + (++tipN), body = el('span', { 'class': 'info-tip', role: 'tooltip', id: id });
+    String(text).split(/(https?:\/\/[^\s)'"]+)/).forEach(function (part, i) {
+      if (i % 2) body.appendChild(el('a', { href: part, target: '_blank', rel: 'noopener noreferrer', text: part }));
+      else if (part) body.appendChild(document.createTextNode(visible(part)));
+    });
+    return el('span', { 'class': 'info-wrap' }, [el('button', { type: 'button', 'class': 'info', 'aria-label': 'About ' + label, 'aria-describedby': id, text: 'i' }), body]);
+  }
   var M = window.TTYModal;
   // a destructive step asks in a modal (never the browser's confirm()); fn runs only on "yes"
   function ask(title, message, confirmText, fn) {
@@ -378,8 +390,7 @@
       return rows.map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; })
         .filter(function (o) { return Object.keys(o).length; });
     };
-    return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }),
-      s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, wrap]);
+    return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }), tip(s.description, label), wrap]);
   }
   function field(name, s, value, required) {
     var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
@@ -391,7 +402,7 @@
       input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
       input.value = value == null ? '' : String(value);
       input.setAttribute('placeholder', en.map(String).join(', ') + ' or a ' + (ty.indexOf('string') >= 0 ? 'value' : 'number'));
-      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+      return el('label', {}, [label + (required ? ' *' : ''), input, tip(s.description, label)]);
     }
     var tzt = s.format === 'timezone' && document.getElementById('tz-template');
     if (tzt) {
@@ -413,7 +424,7 @@
         if (q && first) input.value = first.value;
       });
       filt.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); input.focus(); } });
-      return el('label', {}, [label + (required ? ' *' : ''), filt, input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+      return el('label', {}, [label + (required ? ' *' : ''), filt, input, tip(s.description, label)]);
     } else if (en) {
       var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
       input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
@@ -449,7 +460,7 @@
       // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
       pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
     }
-    return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null, pick]);
+    return el('label', {}, [label + (required ? ' *' : ''), input, tip(s.description, label), pick]);
   }
   function collect(root) {
     var out = {};

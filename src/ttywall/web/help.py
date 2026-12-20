@@ -1,0 +1,81 @@
+"""Short help for each page of the web interface (the '?' panel in the header).
+
+Text is kept short on purpose: what the page is for, the common steps, related pages and the long docs page.
+Links to pages are relative (they work behind Home Assistant ingress); docs links point at the repository's docs.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+DOCS = "https://github.com/mzac/ttywall/blob/main/docs/"
+
+PAGE_HELP: dict[str, dict[str, Any]] = {
+    "status": {
+        "about": "The overview: how many problems there are, which sources are healthy and which displays are connected.",
+        "steps": ["Open a problem to acknowledge or mute it.", "A source that is stale or failed shows as unknown.",
+                  "Add a source, make a page and pair a display to get started."],
+        "links": [("Sources", "sources"), ("Displays", "displays"), ("Problems", "problems")], "doc": "architecture.md"},
+    "problems": {
+        "about": "Everything that needs attention now: warn and critical items and sources that stopped answering.",
+        "steps": ["Acknowledge a problem to stop it flashing; it ends when it resolves or gets worse.",
+                  "Mute all flashing for a set time.", "Filter by source or severity."],
+        "links": [("Alerts", "alerts"), ("Sources", "sources")], "doc": "architecture.md"},
+    "messages": {
+        "about": "Short notes shown as a banner on displays, for one display, one dashboard or all.",
+        "steps": ["Type the text, pick the severity and how long it stays.", "Choose where it goes: all, a display or a dashboard.",
+                  "Clear a message when it is no longer needed."],
+        "links": [("Displays", "displays")], "doc": "messages.md"},
+    "sources": {
+        "about": "Where the data comes from: one entry per monitored system. ttywall only reads from them.",
+        "steps": ["Add a source, pick its type and fill in the form (hover the info icons).",
+                  "Secrets are write-only: leave a stored secret empty to keep it.", "Use Test to check the settings before saving."],
+        "links": [("Status", "./"), ("Settings", "settings")], "doc": "plugins.md"},
+    "displays": {
+        "about": "The screens that show ttywall, and what each one shows: pages, dashboard, theme, font and schedules.",
+        "steps": ["Pair a new display with the code shown on its console.", "Pick pages or a dashboard for a display.",
+                  "Use the page editor to arrange boxes on a page."],
+        "links": [("Themes", "themes"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
+    "themes": {
+        "about": "Colours for the displays: built-in looks and your own palettes.",
+        "steps": ["Pick a look and check the preview.", "Copy a theme to make your own.", "Assign a theme to a display or a dashboard."],
+        "links": [("Displays", "displays")], "doc": "architecture.md"},
+    "timers": {
+        "about": "Countdowns, timers and stopwatches that can be shown on a page.",
+        "steps": ["Add a timer and choose its kind.", "Start, pause or clear it here or with a key on the display."],
+        "links": [("Displays", "displays")], "doc": "plugins/timer.md"},
+    "webhooks": {
+        "about": "Addresses other systems can call to send ttywall an event or a message.",
+        "steps": ["Add a webhook from a preset.", "Copy its address once; the secret part is shown only at creation.", "Send a test call."],
+        "links": [("Messages", "messages"), ("Sources", "sources")], "doc": "webhooks.md"},
+    "schedules": {
+        "about": "Times when a display changes: sleep, wake, a page or a dashboard.",
+        "steps": ["Add a schedule with its days and times.", "The timeline shows what is planned today.",
+                  "A schedule acts only at its start and end; a later command wins in between."],
+        "links": [("Displays", "displays")], "doc": "architecture.md"},
+    "alerts": {
+        "about": "How problems are judged and shown: flashing, acknowledging, muting and your own rules.",
+        "steps": ["Use the tabs: flashing, ack and mute, overrides, rules.", "Rules can ignore, cap, raise or rename an item.",
+                  "Save once for all tabs."],
+        "links": [("Problems", "problems"), ("Sources", "sources")], "doc": "architecture.md"},
+    "settings": {
+        "about": "General settings: server, MQTT, users, API tokens, pages and dashboards, export and backup.",
+        "steps": ["Change a setting and save.", "Export or import the configuration as YAML (a dry run shows the changes).",
+                  "Make a backup before big changes."],
+        "links": [("History", "history"), ("About", "about")], "doc": "docker.md"},
+    "history": {
+        "about": "Every settings change, with who made it and when. A change can be reverted.",
+        "steps": ["Open a row to see what changed.", "Revert puts the earlier value back."],
+        "links": [("Settings", "settings")], "doc": "architecture.md"},
+    "about": {
+        "about": "Version, platform, the display certificate pin and the server log (secrets removed).",
+        "steps": ["Copy the pin when pairing a display by hand.", "Check the log for source errors."],
+        "links": [("Status", "./")], "doc": "security.md"},
+}
+
+
+def help_for(page: str) -> dict[str, Any] | None:
+    h = PAGE_HELP.get(page)
+    if h is None:
+        return None
+    return {**h, "doc_url": DOCS + h["doc"]}
