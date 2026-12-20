@@ -4,7 +4,8 @@
 
 They read the weather data contract (``_weather.py``: ``wx.get``) plus the wind statistics and hourly rows a source
 that provides ``weather`` may add (``wind_2min``, ``wind_10min_max``, ``obs_history``, ... as ``weatherflow`` does).
-A source registers them with ``widgets.update(PRO_WIDGETS)``. The rules of docs/design/weather-graphics.md 10.4 hold in
+A source that keeps all of them registers ``PRO_WIDGETS``; any other weather source registers
+``widgets_for(weather_fields)`` (the panels its contract fields can feed). The rules of docs/design/weather-graphics.md 10.4 hold in
 all of them: the unit and the statistic next to every number, the observation time and age, ``---`` instead of a stale
 value, colour only for a threshold state (grey = unknown), derived values marked, fixed scales.
 """
@@ -85,10 +86,34 @@ def _celsius(f: Mapping[str, Any], v: float | None) -> float | None:
     return (v - 32) * 5 / 9 if "F" in str(f.get("temp_unit", "C")) else v
 
 
+def kn_speed(f: Mapping[str, Any], v: float) -> float:
+    """``v`` in knots (an unknown unit is taken as it is: only used for the calm test)."""
+    return v * (kn_factor(f) or 1.0)
+
+
 def limit_level(v: float | None, warn: Any, alarm: Any) -> int:
     if v is None:
         return -1
     return 2 if alarm and v >= alarm else 1 if warn and v >= warn else 0
+
+
+def mean_wind(f: Mapping[str, Any]) -> tuple[float | None, float | None, str, str]:
+    """The main wind number (rule 10.4: the 2-min mean when the source has it, else the contract ``wind`` over the
+    source's own ``wind_period``): (speed, from-direction or None when calm/unknown, words, short label)."""
+    if f.get("wind_2min") is not None:
+        return num(f, "wind_2min"), num(f, "wind_2min_dir"), "2-min mean", "2m"
+    p = wx.get(f, "wind_period")
+    p = float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) and p > 0 else None
+    words = "mean" if p is None else f"{p / 60:g}-min mean" if p >= 60 else f"{p:g}-s mean"
+    short = "mean" if p is None else f"{p / 60:g}m" if p >= 60 else f"{p:g}s"
+    return num(f, "wind"), num(f, "wind_dir"), words, short
+
+
+def gust_wind(f: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    """The gust next to the mean: the 10-minute maximum when the source has it, else the contract ``wind_gust``."""
+    if f.get("wind_10min_max") is not None:
+        return num(f, "wind_10min_max"), "10-min max gust", "G10m"
+    return num(f, "wind_gust"), "gust", "G"
 
 
 def tendency_info(f: Mapping[str, Any]) -> tuple[int | None, float | None]:
@@ -124,8 +149,8 @@ def meteo_data(view: SourceView, tzname: str) -> dict[str, Any]:
     code, ch = tendency_info(f)
     gust_rows = [r for r in rows if r["gust"] is not None]
     gmax = max(gust_rows, key=lambda r: r["gust"]) if gust_rows else None
-    wind = num(f, "wind_2min") if f.get("wind_2min") is not None else num(f, "wind")
-    g10 = f.get("wind_10min_max")
+    wind, _, _, w_short = mean_wind(f)
+    g10, _, g_short = gust_wind(f)
     td = num(f, "dew_point")
     d.update(temp=f.get("temp_history") or [], press=f.get("pressure_history") or [], wind=f.get("wind_history") or [],
              rows=rows, t_now=fnum(num(f, "temperature")), td_now="" if td is None else fnum(td),
@@ -133,11 +158,20 @@ def meteo_data(view: SourceView, tzname: str) -> dict[str, Any]:
              lo=fnum(num(f, "temp_low")), lo_t=str(f.get("temp_low_time") or "--:--"),
              p_now=fnum(num(f, "pressure")), code=code, word=str(f.get("trend_word") or ""),
              code_text=("" if code is None else f"a={code} ") + ("" if ch is None else f"{ch:+.1f}/3h") + " derived",
-             w_now=fnum(wind, 0), g_now="" if g10 is None else f"G{fnum(g10, 0)}",
+             w_now=fnum(wind, 0), g_now="" if g10 is None else f"G{fnum(g10, 0)}", w_lab=f"{w_short}/{g_short[1:] or 'gust'}",
              g_level=limit_level(g10, d["warn"], d["alarm"]) if g10 is not None else 0,
              gmax=fnum(gmax["gust"], 0) if gmax else "---", gmax_t=_hm(gmax["ts"] + 1800, tz) if gmax else "--:--",
              rain_total=fnum(sum(r["rain"] or 0 for r in rows if r["rain"] is not None), 1))
     return d
+
+
+def _wind_state(kn: float | None, direction: float | None) -> str:
+    """``barb``, ``calm`` (under 2.5 kt, a barb rounds to nothing) or ``missing`` (no speed, or no direction)."""
+    if kn is None:
+        return "missing"
+    if kn < 2.5:
+        return "calm"
+    return "barb" if direction is not None else "missing"
 
 
 def plot_data(view: SourceView, tzname: str) -> dict[str, Any]:
@@ -148,8 +182,7 @@ def plot_data(view: SourceView, tzname: str) -> dict[str, Any]:
         d["stale_text"] = "---"
         return d
     kf = kn_factor(f)
-    spd = f.get("wind_2min") if f.get("wind_2min") is not None else wx.get(f, "wind")
-    direction = f.get("wind_2min_dir") if "wind_2min" in f else wx.get(f, "wind_dir")
+    spd, direction, words, _ = mean_wind(f)
     code, ch = tendency_info(f)
     hpa = _hpa(f, num(f, "pressure"))
     ww = None
@@ -164,8 +197,9 @@ def plot_data(view: SourceView, tzname: str) -> dict[str, Any]:
              slp="---" if hpa is None else f"{round(hpa * 10) % 1000:03d}",
              chg="---" if ch is None else f"{'+' if ch >= 0 else '-'}{round(abs(ch) * 10):02d}", code=code,
              wind_kn=None if spd is None or kf is None else spd * kf, dir=direction, ww=ww,
+             wind_state=_wind_state(None if spd is None or kf is None else spd * kf, direction),
              key=[f"T, Td {f.get('temp_unit', '')} | SLP tens, units, tenths of hPa",
-                  f"barb kt (2-min mean) | a = {'-' if code is None else code} | ww derived"])
+                  f"barb kt ({words}) | a = {'-' if code is None else code} | ww derived"])
     return d
 
 
@@ -174,25 +208,24 @@ def metar_text(view: SourceView, tzname: str) -> str:
     f = view.facts
     if not is_live(view):
         return "OBS ---"
-    kf = kn_factor(f) or 1.0
+    kf = kn_factor(f)
     ident = "".join(ch for ch in str(f.get("place", "")).upper() if ch.isalpha())[:4] or "STN"
     ts = wx.get(f, "observed_ts")
     when = datetime.fromtimestamp(ts, timezone.utc).strftime("%d%H%MZ") if isinstance(ts, (int, float)) else "------Z"
-    mean = f.get("wind_2min") if f.get("wind_2min") is not None else wx.get(f, "wind")
-    spd = None if mean is None else mean * kf
+    mean, direction, _, _ = mean_wind(f)
+    spd = None if mean is None or kf is None else mean * kf          # an unknown wind unit is not guessed
     parts = ["OBS", ident, when]
     if spd is None:
         parts.append("/////KT")
     else:
-        direction = f.get("wind_2min_dir") if "wind_2min" in f else wx.get(f, "wind_dir")
-        gust = f.get("wind_10min_max")
+        gust = gust_wind(f)[0]
         g = "" if gust is None or gust * kf - spd < 10 else f"G{round(gust * kf):02d}"
         if round(spd) < 1:
             parts.append("00000KT")                                  # calm
-        elif f.get("wind_variable_text") == "VRB" and spd <= 3:
-            parts.append(f"VRB{round(spd):02d}KT")
+        elif direction is None or (f.get("wind_variable_text") == "VRB" and spd <= 3):
+            parts.append(f"VRB{round(spd):02d}{g}KT")
         else:
-            parts.append(f"{round(direction or 0) % 360 or 360:03d}{round(spd):02d}{g}KT")
+            parts.append(f"{round(direction) % 360 or 360:03d}{round(spd):02d}{g}KT")
             if f.get("wind_variable") and f.get("wind_variable_text") not in ("", "VRB", None):
                 parts.append(str(f["wind_variable_text"]))
     t, td = _celsius(f, num(f, "temperature")), _celsius(f, num(f, "dew_point"))
@@ -218,8 +251,6 @@ def obs_rows(view: SourceView, n: int) -> tuple[list[str], list[list[tuple[str, 
     blanked to ``---`` when the data is stale."""
     f = view.facts
     live = is_live(view)
-    kf = kn_factor(f)
-    wu = str(f.get("wind_unit", ""))
     warn, alarm = f.get("wind_limit_warn"), f.get("wind_limit_alarm")
     src = list(f.get("obs_history") or [])
     header = ["TIME", "WIND", "T", "Td", "RH", "QNH", "3h", "RAIN"]
@@ -239,7 +270,6 @@ def obs_rows(view: SourceView, n: int) -> tuple[list[str], list[list[tuple[str, 
         out.append([(r.get("time", "--:--") + ("*" if r.get("partial") else ""), 0), (wnd, max(glvl, 0)),
                     (fnum(r.get("temp")), 0), (fnum(r.get("dew_point")), 0), (fnum(r.get("humidity"), 0), 0),
                     (fnum(p, 1 if str(f.get("pressure_unit")) != "inHg" else 2), 0), (chg, 0), (fnum(r.get("rain")), 0)])
-    del kf
     return header, out
 
 
@@ -275,14 +305,16 @@ def components(view: SourceView, o: Mapping[str, Any]) -> dict[str, Any]:
     f = view.facts
     live = is_live(view)
     axis = float(o["axis"])
-    d: dict[str, Any] = {"live": live, "title": f"{o.get('label') or 'AXIS'} {axis:g} deg T   wind from 2-min mean"}
+    speed, direction, words, m_short = mean_wind(f)
+    gust, _, g_short = gust_wind(f)
+    d: dict[str, Any] = {"live": live, "title": f"{o.get('label') or 'AXIS'} {axis:g} deg T   wind from {words}",
+                         "cols": [f"{m_short} mean" if m_short != "mean" else "mean", g_short if g_short != "G" else "gust"]}
     wu = str(f.get("wind_unit", ""))
-    direction = f.get("wind_2min_dir")
-    if not live or direction is None or f.get("wind_2min") is None:
-        d["calm"] = live
-        d["rel"] = None
-        d["rows"] = []
-        d["note"] = "calm" if live else ""
+    if not live or speed is None or (direction is None and kn_speed(f, speed) >= 1):
+        d.update(live=False, calm=False, rel=None, rows=[], note="")   # no wind or no direction: ---
+        return d
+    if direction is None or kn_speed(f, speed) < 1:
+        d.update(calm=True, rel=None, rows=[], note="calm")
         return d
     rel = (direction - axis + 180) % 360 - 180
     cl, tl = o.get("cross_limit"), o.get("tail_limit")
@@ -294,7 +326,7 @@ def components(view: SourceView, o: Mapping[str, Any]) -> dict[str, Any]:
         return {"head": (hv, 1 if head < 0 and tl is not None and -head >= tl else 0),
                 "cross": (cv, 1 if cl is not None and abs(cross) >= cl else 0)}
 
-    m, g = row(float(f["wind_2min"])), row(float(f.get("wind_10min_max") or f["wind_2min"]))
+    m, g = row(speed), row(gust if gust is not None else speed)
     d["rel"] = rel
     d["rows"] = [{"name": "head/tail", "mean": m["head"], "gust": g["head"]},
                  {"name": f"cross {wu}", "mean": m["cross"], "gust": g["cross"]}]
@@ -338,8 +370,12 @@ class ProWidget:
     def draw(self, w: int, h: int, d: dict[str, Any], pal: Any, tz: Any) -> Any:
         raise NotImplementedError
 
+    def missing(self, view: SourceView) -> str | None:
+        """Why there is nothing to draw (then the text says so, also on a graphics display), else None."""
+        return None if view.facts else f"{self.name.replace('_', ' ')}: waiting for data"
+
     def pixel_state(self, view: SourceView, env: Any, now: float) -> Any:
-        if self.pixels == "off" or not view.facts:
+        if self.pixels == "off" or self.missing(view) is not None:
             return None
         d = self.data(view, env.timezone)
         return (self.name, json.dumps(d, sort_keys=True, default=str), env.fg, env.bg, env.accent)
@@ -367,10 +403,18 @@ class MeteogramWidget(ProWidget):
         from ttywall.render.gfx import weatherpro
         return weatherpro.meteogram(w, h, d, pal, tz)
 
-    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+    def missing(self, view: SourceView) -> str | None:
         f = view.facts
-        if "temp_history" not in f and "pressure_history" not in f:
-            _waiting(canvas, view, "meteogram: waiting for data")
+        if not f:
+            return "meteogram: waiting for data"
+        if not any(wx.get(f, k) for k in ("temp_history", "pressure_history", "wind_history")):
+            return "meteogram: this source keeps no history" if "history_hours" not in f else "meteogram: waiting for data"
+        return None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        why = self.missing(view)
+        if why:
+            _waiting(canvas, view, why)
             return
         d = meteo_data(view, view.tz)
         live = d["live"]
@@ -381,7 +425,7 @@ class MeteogramWidget(ProWidget):
              f"max {d.get('hi')}@{d.get('hi_t')} min {d.get('lo')}@{d.get('lo_t')}" if live else ""),
             ("P " + d["pu"], d.get("press"), d.get("p_now", "---") if live else "---",
              (f"{TEND_ASCII.get(d['code'], '')} {d.get('code_text', '')} {d.get('word', '')}".strip()) if live else ""),
-            ("Wind " + d["wu"], d.get("wind"), (f"{d.get('w_now')} {d.get('g_now')}".strip() + " 2m/10m") if live else "---",
+            ("Wind " + d["wu"], d.get("wind"), (f"{d.get('w_now')} {d.get('g_now')}".strip() + " " + d.get("w_lab", "")) if live else "---",
              f"max G{d.get('gmax')}@{d.get('gmax_t')}" if live else ""),
             ("Rain " + d["ru"] + "/h", [r.get("rain") or 0.0 for r in sorted(d.get("rows") or [], key=lambda r: r["ts"])] if live else [],
              f"{d.get('rain_total', '---')} in {d['hours']} h" if live else "---", "")]
@@ -440,12 +484,15 @@ class StationPlotWidget(ProWidget):
         _put(c, max(0, cx - 6), cy, [(ww, C_WHITE, True)])
         kn, deg = d.get("wind_kn"), d.get("dir")
         _put(c, cx - 1, cy, [("A", C_WHITE, True)])
-        if kn is not None and kn >= 2.5 and deg is not None:
+        state = d.get("wind_state")
+        if state == "barb":
             comp = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int(((deg % 360) + 22.5) // 45) % 8]
             _put(c, cx - 4, cy + 1, [(f"{comp} {round(deg) % 360:03d}/{round(kn / 5) * 5:02d}kt", C_CYAN, False)])
-        else:
+        elif state == "calm":
             _put(c, cx - 1, cy, [("(A)", C_WHITE, True)])
             _put(c, cx - 2, cy + 1, [("CALM", C_CYAN, False)])
+        else:
+            _put(c, cx - 3, cy + 1, [("wind ---", C_GREY, False)])
         for i, line in enumerate(reversed(d["key"])):
             if c.h - 1 - i > cy + 2:
                 _put(c, 0, c.h - 1 - i, [(line, C_DIM, False)])
@@ -506,9 +553,18 @@ class ObsTableWidget(ProWidget):
         widths = [c[1] for c in OBS_COLS]
         return weatherpro.mono_rows(w, h, d["header"], d["rows"], widths, [c[2] for c in OBS_COLS], pal, d["title"], d["sub"])
 
+    def missing(self, view: SourceView) -> str | None:
+        f = view.facts
+        if f.get("obs_history"):
+            return None
+        if f and "obs_history" not in f and "history_hours" not in f:
+            return "observations: this source keeps no hourly history"
+        return "observations: waiting for the first hour"
+
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
-        if not view.facts.get("obs_history"):
-            _waiting(canvas, view, "observations: waiting for the first hour")
+        why = self.missing(view)
+        if why:
+            _waiting(canvas, view, why)
             return
         header, rows = obs_rows(view, self.rows)
         tail = age_text(view, view.tz)
@@ -547,6 +603,9 @@ class WindLimitsWidget(ProWidget):
 
     name = "wind_limits"
     size_hints = SizeHints((40, 4), (60, 5), (120, 8), "width")
+
+    def missing(self, view: SourceView) -> str | None:
+        return None if "wind_limit_level" in view.facts else "no wind_limit set on this source"
 
     def data(self, view: SourceView, tzname: str) -> dict[str, Any]:
         return limits_data(view)
@@ -614,7 +673,8 @@ class WindComponentsWidget(ProWidget):
         if not d["rows"]:
             _put(canvas, 0, 2, [("CALM", C_WHITE, True)])
             return
-        _put(canvas, 14, 1, [(f"{'2m':>9}", C_DIM, False), (f"{'G10m':>9}", C_DIM, False)])
+        c1, c2 = d["cols"]
+        _put(canvas, 14, 1, [(f"{c1.split()[0]:>9}", C_DIM, False), (f"{c2:>9}", C_DIM, False)])
         for i, r in enumerate(d["rows"]):
             parts: list[tuple[str, int, bool]] = [(f"{r['name']:<13}", C_DIM, False)]
             for key in ("mean", "gust"):
@@ -626,3 +686,20 @@ class WindComponentsWidget(ProWidget):
 
 PRO_WIDGETS = {"meteogram": MeteogramWidget, "station_plot": StationPlotWidget, "metar_line": MetarLineWidget,
                "obs_table": ObsTableWidget, "wind_limits": WindLimitsWidget, "wind_components": WindComponentsWidget}
+
+# what a panel needs from a source's ``weather_fields`` (docs/weather-contract.md); ``obs_history`` and the wind limit
+# are not contract fields: only a source that keeps them (``weatherflow``) registers ``obs_table`` and ``wind_limits``
+NEEDS = {"meteogram": ("temp_history", "pressure_history", "wind_history"),
+         "station_plot": ("temperature", "dew_point", "pressure", "wind"),
+         "metar_line": ("temperature", "pressure", "wind"),
+         "wind_components": ("wind",)}
+
+
+def widgets_for(fields: Any) -> dict[str, Any]:
+    """The panels a weather source can feed from the contract fields it declares (any one of a panel's ``NEEDS``;
+    ``wind_components`` needs ``wind`` and ``wind_dir``). A source adds them with ``widgets = {..., **widgets_for(cls.weather_fields)}``."""
+    fs = set(fields or ())
+    out = {k: PRO_WIDGETS[k] for k, need in NEEDS.items() if fs & set(need)}
+    if "wind_components" in out and "wind_dir" not in fs:
+        del out["wind_components"]
+    return out

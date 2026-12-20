@@ -809,14 +809,14 @@ class WeatherFlowPlugin(Plugin):
                                 f"{facts.get('lightning_dist'):g} {facts['dist_unit']}, {int(max(0, now - ts) // 60)} min ago",
                                 labels={"kind": "lightning"}))
         lvl = facts.get("wind_limit_level")
-        if lvl is not None:
-            thr = facts["wind_limit_alarm" if lvl == 2 else "wind_limit_warn"]
-            detail = (f"{facts['wind_limit_label']} {facts.get('wind_limit_value'):g} {facts['wind_unit']} "
-                      f"{'>= ' + format(thr, 'g') if lvl else 'under the limits'}"
-                      + (f", since {facts['wind_limit_since']}" if lvl and facts.get("wind_limit_since") else ""))
+        lvl, val = facts.get("wind_limit_level"), facts.get("wind_limit_value")
+        if lvl is not None and (val is not None or lvl):
+            thr = facts.get("wind_limit_alarm" if lvl == 2 else "wind_limit_warn")
+            detail = (f"{facts['wind_limit_label']} {'---' if val is None else format(val, 'g')} {facts['wind_unit']} "
+                      + (("under the limits" if not lvl else f">= {thr:g}" if thr is not None else "over the limit")
+                         + (f", since {facts['wind_limit_since']}" if lvl and facts.get("wind_limit_since") else "")))
             sv = Severity.OK if lvl == 0 else sev["wind_alarm" if lvl == 2 else "wind_warn"]
-            if facts.get("wind_limit_value") is not None or lvl:
-                out.append(Item("wind_limit", f"{name} wind limit", sv, detail, labels={"kind": "wind"}))
+            out.append(Item("wind_limit", f"{name} wind limit", sv, detail, labels={"kind": "wind"}))
         if facts.get("raining"):
             out.append(Item("rain", f"{name} rain", Severity.INFO, "raining", labels={"kind": "rain"}))
         return out

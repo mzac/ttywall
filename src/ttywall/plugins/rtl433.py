@@ -24,6 +24,7 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
+import ttywall.plugins._weather_pro as wpro
 from ttywall.plugins._common import C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table, fmt_age, notice
 from ttywall.plugins._mqtt import MqttAuthError, MqttError, Subscriber, topic_matches, valid_filter
 
@@ -642,5 +643,5 @@ class ListWidget:
         draw_table(canvas, cols, cells, hide_empty=False)
 
 
-Rtl433Plugin.widgets = {"list": ListWidget}
+Rtl433Plugin.widgets = {"list": ListWidget, **wpro.widgets_for(Rtl433Plugin.weather_fields)}   # #568 panels
 ListWidget.size_hints = SizeHints((40, 3), (80, 8), None, "both")

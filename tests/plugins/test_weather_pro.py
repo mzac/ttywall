@@ -179,3 +179,75 @@ def test_no_limit_no_facts_no_item():
     p._setup(type("C", (), {"config": {"timezone": "UTC"}})())
     s = p.snapshot(T0)
     assert "wind_limit_level" not in s.facts and not any(i.key == "wind_limit" for i in s.items)
+
+
+def test_wind_limit_value_gone_keeps_the_problem():
+    """The statistic disappears (no rapid wind for 10 minutes) while a level is up: the item stays, no crash."""
+    p = _limited(warn=30, alarm=50, hold=10)
+    p.rapid.clear()
+    _gust(p, T0, 60)
+    assert p.snapshot(T0).facts["wind_limit_level"] == 2
+    p.rapid.clear()
+    s = p.snapshot(T0 + 30)
+    it = next(i for i in s.items if i.key == "wind_limit")
+    assert it.severity == Severity.CRIT and "---" in it.detail
+
+
+# ---- other weather sources: only the weather data contract (#587) ----------------------------------------------------
+
+CONTRACT = {"temperature": 12.3, "dew_point": 8.1, "humidity": 76, "pressure": 1008.4, "pressure_unit": "hPa",
+            "temp_unit": "C", "wind": 18.0, "wind_gust": 40.0, "wind_dir": 200, "wind_unit": "km/h", "observed_ts": T0 - 60}
+
+
+def _contract_view(**facts):
+    return view_of(type("S", (), {"items": (), "facts": CONTRACT | facts})(), T0)
+
+
+def _plugin_classes():
+    from ttywall.plugins import homeassistant, rtl433, weather
+    return {"weather": weather.WeatherPlugin, "homeassistant": homeassistant.HomeAssistantPlugin, "rtl433": rtl433.Rtl433Plugin}
+
+
+@pytest.mark.parametrize("plugin", ["weather", "homeassistant", "rtl433"])
+def test_other_weather_sources_get_the_panels_they_can_feed(plugin):
+    cls = _plugin_classes()[plugin]
+    got = {k for k, v in cls.widgets.items() if v in wp.PRO_WIDGETS.values()}
+    assert got == {"station_plot", "metar_line", "wind_components"}      # no history, no wind limit: no other panels
+    facts = {k: v for k, v in CONTRACT.items() if k in cls.weather_fields or k.endswith("_unit") or k == "observed_ts"}
+    v = view_of(type("S", (), {"items": (), "facts": facts})(), T0)
+    if plugin == "homeassistant":
+        return                     # tests/plugins/test_homeassistant.py makes the golden frames of every HA widget
+    for name in sorted(got):
+        check_golden(f"{plugin}_{name}", cls.widgets[name](OPTS.get(name)), v)
+
+
+def test_contract_only_wind_and_messages():
+    v = _contract_view()
+    t = wp.metar_text(v, "UTC")
+    assert "20010G22KT " in t and " 12/08 Q1008" in t                # contract mean and gust, 9.7 kt and 21.6 kt
+    d = wp.components(v, {"axis": 200})
+    assert d["title"].endswith("wind from mean") and d["rows"][0]["mean"][0] == "HEAD 18" and d["cols"] == ["mean", "gust"]
+    d = wp.components(_contract_view(wind_period=600), {"axis": 200})
+    assert d["title"].endswith("wind from 10-min mean")
+    assert wp.plot_data(v, "UTC")["key"][1].startswith("barb kt (mean)")
+    # direction unknown and not calm: blank, never CALM
+    d = wp.components(_contract_view(wind_dir=None), {"axis": 200})
+    assert not d["live"] and not d["rows"] and not d["calm"]
+    assert wp.components(_contract_view(wind=0.5, wind_dir=None), {"axis": 200})["calm"]
+    # an unknown wind unit is not taken as knots
+    assert "/////KT" in wp.metar_text(_contract_view(wind_unit="Beaufort"), "UTC")
+    # panels without history say so, also on a graphics display (no picture)
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    assert "no history" in render(wp.MeteogramWidget(), v, 60, 8, LINUX)
+    assert "no hourly history" in render(wp.ObsTableWidget(), v, 60, 8, LINUX)
+    assert wp.MeteogramWidget().pixel_state(v, ENV, T0) is None and wp.ObsTableWidget().pixel_state(v, ENV, T0) is None
+    assert wp.WindLimitsWidget().pixel_state(v, ENV, T0) is None
+    assert wp.StationPlotWidget().pixel_state(v, ENV, T0) is not None
+
+
+def test_widgets_for():
+    assert set(wp.widgets_for({"temperature"})) == {"station_plot", "metar_line"}
+    assert set(wp.widgets_for({"wind"})) == {"station_plot", "metar_line"}
+    assert "wind_components" in wp.widgets_for({"wind", "wind_dir"}) and wp.widgets_for(()) == {}
+    assert "meteogram" in wp.widgets_for({"temp_history"})

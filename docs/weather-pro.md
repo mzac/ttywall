@@ -1,6 +1,6 @@
 # Weather (pro): the panels a forecaster reads
 
-Six widgets of the `weatherflow` source (#568) for a page that looks like an operational weather display: plotted
+Six widgets of weather sources (#568) for a page that looks like an operational weather display: plotted
 observations, a time series on one axis, coded text, a table. Each one is a **pixel box** on a graphics display and the
 **same view as text** on every other display, in the web mirror and in `/view`; the text version is a first-class page,
 not a fallback. The design is `docs/design/weather-graphics.md` section 10 (mockups `weather-mockup-pro.png`). The
@@ -16,6 +16,21 @@ example page `example-weather-pro` ("Weather (pro)") in `examples/dashboards/wea
 | `wind_components` | head or tail wind and crosswind (left or right) for one orientation, for the 2-minute mean and the 10-minute maximum gust, drawn runway-relative. Options: `axis` (degrees **true**; runway headings are magnetic, convert them), `label`, `cross_limit`, `tail_limit` (amber when reached), all in the source's wind unit |
 
 All six take the option `pixels: auto|off` (`off`: always text).
+
+## Which source offers which panel
+
+The panels read the weather data contract ([weather-contract.md](weather-contract.md)), so they are not tied to one
+plugin; a source offers the panels its declared `weather_fields` can feed:
+
+| Source | Panels |
+|---|---|
+| `weatherflow` | all six (it keeps the 2-minute and 10-minute wind statistics, the WMO tendency code, the hourly history and the `wind_limit` option) |
+| `weather` (Open-Meteo), `homeassistant` (`weather_entity`), `rtl433` (a station marked `weather`) | `station_plot`, `metar_line`, `wind_components` |
+
+Without the Tempest's wind statistics the main wind number is the contract `wind` over the source's own
+`wind_period` (labelled `mean`, or `10-min mean` when the source says so) and the gust is `wind_gust` (labelled
+`gust`); a field a source does not have is `---`. A wind of unknown direction is `---`, never `CALM`, and a wind in a
+unit the panels do not know is not taken as knots (`/////KT`).
 
 ## Wind limits and the problem model
 
@@ -46,5 +61,5 @@ rules like any other. A level rises at once; it falls after the value stayed und
 
 Everything is computed from the facts of the source (`wx.get` of the weather data contract, plus the wind statistics and
 `obs_history` of `weatherflow`); nothing is requested from anywhere. Not built: cloud cover, visibility and a skew-T (a
-surface station has none), a day/night mode, and the same panels for the Open-Meteo `weather` source (it has no
-observation history).
+surface station has none), a day/night mode, a meteogram and observation table for sources without a history, and
+the `wind_limit` option on sources other than `weatherflow`.

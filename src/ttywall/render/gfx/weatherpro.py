@@ -360,10 +360,12 @@ def station_plot(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     cx, cy = w / 2, h * 0.5
     col = pal.fg
     fs = max(9.0, u * 0.42)
-    if d.get("wind_kn") is not None and d.get("dir") is not None:
+    state = d.get("wind_state", "barb" if d.get("wind_kn") is not None and d.get("dir") is not None else "calm")
+    if state == "barb":
         barb(s, cx, cy, d["dir"], d["wind_kn"], u * 1.2, col, max(1.5, u * 0.03), u * 0.12)
-    else:
+    elif state == "calm":
         barb(s, cx, cy, 0, 0, u, col, max(1.5, u * 0.03), u * 0.12)
+    # missing: no barb and no calm circle (a missing wind is not a calm)
     r = u * 0.14
     s.poly([(cx, cy - r), (cx - r * 0.9, cy + r * 0.6), (cx + r * 0.9, cy + r * 0.6)], pal.bg, col, max(1.5, u * 0.03))
     s.text(cx - u * 0.45, cy - u * 0.38, d.get("t", "---"), fs, col, "rs", True)
@@ -514,8 +516,9 @@ def wind_components(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Ima
         s.poly([(cx, cy), (cx - hx * r * 0.2 + hy * r * 0.1, cy - hy * r * 0.2 - hx * r * 0.1),
                 (cx - hx * r * 0.2 - hy * r * 0.1, cy - hy * r * 0.2 + hx * r * 0.1)], pal.fg)
     x = w * 0.5
-    s.text(x + (w - x) * 0.5, fs * 2.6, "2m mean", fs, pal.dim, "rs")
-    s.text(w - 6, fs * 2.6, "G10m", fs, pal.dim, "rs")
+    c1, c2 = d.get("cols") or ("2m mean", "G10m")
+    s.text(x + (w - x) * 0.5, fs * 2.6, c1, fs, pal.dim, "rs")
+    s.text(w - 6, fs * 2.6, c2, fs, pal.dim, "rs")
     for i, row in enumerate(d.get("rows") or []):
         y = fs * 4.4 + i * fs * 2.2
         s.text(x + (w - x) * 0.5, y, row["mean"][0], fs * 1.2, pal.level(row["mean"][1]), "rs", True)
