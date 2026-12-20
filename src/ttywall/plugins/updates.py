@@ -28,8 +28,9 @@ SEVERITY_TITLES = {"update": "Update available", "stale": "Update older than war
                    "security": "Release notes mention a security fix (GitHub, GitLab)"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 BACKENDS = ("wud", "github", "gitlab", "diun")
-DIUN_TOPIC = "diun/#"
-DIUN_MAX_PENDING = 200          # entries kept (state limit 64 KiB); the oldest go first
+DIUN_TOPIC = "docker/diun"     # the topic in Diun's own MQTT example (Diun has no default)
+DIUN_MAX_PENDING = 200          # entries kept; the oldest go first
+DIUN_STATE_BYTES = 60 * 1024    # under the 64 KiB a saved state may have (a larger one is not saved at all)
 DIUN_MAX_PAYLOAD = 64 * 1024
 DIUN_PUBLISH_EVERY = 1.0
 STATE_VERSION = 1
@@ -146,7 +147,7 @@ class DiunPending:
     def add(self, n: Mapping[str, Any]) -> bool:
         """Apply one parsed notification; True when the list changed."""
         tagkey, repokey = self._keys(n)
-        if n["status"] in ("unchanged", "uptodate", "up-to-date"):
+        if n["status"] in ("unchange", "unchanged"):     # Diun's status is "unchange" (watch.notifyOn)
             gone = [k for k in (tagkey, repokey) if k in self.entries and (k == tagkey or self.entries[k]["tag"] == n["tag"])]
             for k in gone:
                 del self.entries[k]
@@ -173,7 +174,15 @@ class DiunPending:
         return bool(old)
 
     def dump(self) -> dict[str, Any]:
-        return {"v": STATE_VERSION, "pending": dict(self.entries)}
+        """The saved state; the oldest entries are dropped (from the list too) until it fits ``DIUN_STATE_BYTES``."""
+        while True:
+            doc = {"v": STATE_VERSION, "pending": dict(self.entries)}
+            size = len(json.dumps(doc, sort_keys=True))     # measured as the store measures it
+            if size <= DIUN_STATE_BYTES or not self.entries:
+                return doc
+            for _ in range(max(1, len(self.entries) * (size - DIUN_STATE_BYTES) // size + 1)):
+                if self.entries:
+                    self.entries.popitem(last=False)
 
     @classmethod
     def load(cls, data: Any) -> "DiunPending":
@@ -233,7 +242,7 @@ class UpdatesPlugin(Plugin):
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 10, "advanced": True}},
             "topic": {"type": "string", "maxLength": 200, "default": DIUN_TOPIC, "title": "Diun topic",
-                      "description": "Backend diun: the topic filter Diun's MQTT notifier publishes to (+ and # work), e.g. diun/#",
+                      "description": "Backend diun: the topic (or a filter with + and #) of Diun's MQTT notifier, its notif.mqtt.topic",
                       "x-ttywall": {"order": 11}},
             "host": {"type": "string", "maxLength": 253, "title": "Broker",
                      "description": "Backend diun: host name of the MQTT broker, e.g. mqtt.example.net. Empty: the broker ttywall uses "

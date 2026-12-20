@@ -94,7 +94,7 @@ def test_pending_rules():
     assert p.entries["node1/example/db@linux/amd64:latest"]["seen"] == NOW
     assert add(note("example/db:latest", "update", "sha256:2222222222222222"), NOW + 10)
     assert len(p.entries) == 2
-    assert add(note("example/db:latest", "unchanged"))              # cleared
+    assert add(note("example/db:latest", "unchange"))               # cleared (Diun's status)
     assert not add(note("example/db:latest", "unchanged"))
     assert not add(note("example/web:1.3.0", "unchanged"))          # a different tag: nothing to clear
     assert add(note("example/web:1.4.0", "unchanged")) and not p.entries
@@ -115,24 +115,35 @@ def test_pending_is_bounded_and_load_is_tolerant():
     assert DiunPending.load({"v": 1, "pending": {"a": {"repo": "x/y"}}}).entries["a"]["tag"] == "latest"
 
 
+def test_saved_state_fits_the_store_limit():
+    p = DiunPending()
+    for n in range(200):   # long names: 200 entries would be well over the 64 KiB a saved state may have
+        p.add(parse_diun(note(f"registry.example.net/{'g' * 80}/app{n}:{'t' * 50}", "update", "sha256:" + "f" * 64,
+                              hostname="h" * 60).encode(), NOW))
+    assert len(p.entries) == 200
+    doc = p.dump()
+    assert len(json.dumps(doc, sort_keys=True)) <= 60 * 1024 and 0 < len(doc["pending"]) < 200
+    assert "app199" in json.dumps(doc) and "app0:" not in json.dumps(doc)     # the newest are kept
+
+
 async def test_notifications_become_rows_and_clear(broker):
     h = mk(broker)
     h.start()
     try:
         await h.until(lambda: h.snaps and len(broker.subs) == 1)
         assert h.last.items == () and h.last.facts["updates"] == 0
-        await broker.publish("diun/node1", note())
+        await broker.publish("docker/diun", note())
         await h.until(lambda: len(h.last.items) == 1)
         it = next(iter(keys(h).values()))
         assert it.severity is Severity.INFO and it.title.startswith("example/web") and it.labels["latest"] == "1.3.0"
         assert it.labels["update"] == "1" and it.labels["kind"] == "update" and "new tag 1.3.0" in it.detail
-        await broker.publish("diun/node1", note("example/db:15", "update", "sha256:abcdef0123456789"))
+        await broker.publish("docker/diun", note("example/db:15", "update", "sha256:abcdef0123456789"))
         await broker.publish("other/topic", note("example/ignored:1"))          # outside the filter
-        await broker.publish("diun/node1", "garbage")
+        await broker.publish("docker/diun", "garbage")
         await h.until(lambda: len(h.last.items) == 2)
         assert {i.labels["latest"] for i in h.last.items} == {"1.3.0", "15@abcdef01"}
         assert h.last.facts["updates"] == 2
-        await broker.publish("diun/node1", note("example/db:15", "unchanged"))
+        await broker.publish("docker/diun", note("example/db:15", "unchanged"))
         await h.until(lambda: len(h.last.items) == 1)
         assert broker.violations == [] and 3 not in broker.packets          # never a PUBLISH
     finally:
@@ -145,7 +156,7 @@ async def test_pending_survives_a_restart_and_ages_out(broker):
     h.start()
     try:
         await h.until(lambda: h.snaps and len(broker.subs) == 1)
-        await broker.publish("diun/node1", note())
+        await broker.publish("docker/diun", note())
         await h.until(lambda: len(h.last.items) == 1)
         await h.until(lambda: h.ctx.load_state() is not None)
         state = h.ctx.load_state()
@@ -175,14 +186,14 @@ async def test_login_wrong_filter_and_test_method(broker):
     h.start()
     try:
         await h.until(lambda: h.snaps and len(broker.subs) == 1)
-        await broker.publish("diun/x", note())
+        await broker.publish("docker/diun", note())
         await broker.publish("docker/diun", note())
         await h.until(lambda: len(h.last.items) == 1)
     finally:
         await h.stop()
     h = mk(broker)
     try:
-        assert "subscribed to diun/#" in await h.plugin.test(h.ctx)
+        assert "subscribed to docker/diun" in await h.plugin.test(h.ctx)
     finally:
         await h.sessions.close()
     h = mk(broker, host="")

@@ -24,8 +24,9 @@ pulls an image, never triggers or acknowledges anything in WUD and never changes
 
 ## Backend diun (MQTT)
 
-Diun has no API to read: it only pushes notifications. Turn on its MQTT notifier (`notif.mqtt`, with a `topic`, for
-example `diun/events`) and give ttywall the filter in `topic` (default `diun/#`). ttywall subscribes with the read-only
+Diun has no API to read: it only pushes notifications. Turn on its MQTT notifier (`notif.mqtt`; its `topic` is required,
+Diun's own example is `docker/diun`) and give ttywall the same topic, or a filter with `+` and `#`, in `topic` (default
+`docker/diun`). ttywall subscribes with the read-only
 client of the `mqtt_topic` source (it never publishes). With no `host`, it uses the broker ttywall itself uses
 (Settings > MQTT, with its port, TLS and login); a `host` names another broker (`port`, `tls`, `username` and the
 write-only `password` then apply).
@@ -37,9 +38,11 @@ which version you run, so the CURRENT column shows `-`. Messages that are not Di
 
 Notifications are not retained, so the pending list is kept in the source's saved state (it survives a restart of
 ttywall and is included in backups of the runtime state; it holds image names and digests, no secrets, at most 200
-entries). A pending entry is dropped when:
+entries, fewer with very long names as a saved state is limited to 64 KiB; the oldest go first). A pending entry is dropped when:
 
-- a newer notification for the same image says `unchanged` (Diun's own status; Diun itself rarely sends it);
+- a newer notification for the same image says `unchange` (Diun sends it only when its `watch.notifyOn` lists
+  `unchange`; Diun then reports `unchange` at its next check, as it compares with the digest it saw last, not with
+  what you run, so an entry stays only until Diun's next check);
 - a newer tag of the same image is reported as `new` (it replaces the older one), or the digest of the same tag
   changes again (the entry is renewed);
 - it is older than `max_age_days` (default 90; 0 keeps it until cleared). Diun never says that you pulled an image,
@@ -73,7 +76,7 @@ is followed only to the same scheme, host and port, so the token never goes to a
 | `severity.update` | `ok` / `info` / `warn` / `crit` | `"info"` | **Update available.** |
 | `severity.stale` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Update older than warn_days or a major version.** |
 | `severity.security` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Release notes mention a security fix (GitHub, GitLab).** |
-| `topic` | string | `"diun/#"` | **Diun topic.** Backend diun: the topic filter Diun's MQTT notifier publishes to (+ and # work), e.g. diun/# |
+| `topic` | string | `"docker/diun"` | **Diun topic.** Backend diun: the topic (or a filter with + and #) of Diun's MQTT notifier, its notif.mqtt.topic |
 | `host` | string |  | **Broker.** Backend diun: host name of the MQTT broker, e.g. mqtt.example.net. Empty: the broker ttywall uses (Settings > MQTT), with its port, TLS and login |
 | `port` | integer |  | **Port.** Backend diun: default 1883, or 8883 with TLS *Advanced.* |
 | `tls` | boolean |  | **TLS.** Backend diun: connect with TLS (the common options ca_file and verify apply) *Advanced.* |
