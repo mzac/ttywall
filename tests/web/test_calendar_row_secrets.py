@@ -43,6 +43,6 @@ async def test_typed_wins_and_bad_names(cenv):
     st, _ = await call(e, "put", "plugins/cal", {"config": {"calendars": ROWS}, "secrets": {"url2": "https://example.com/new.ics"},
                                                   "secret_moves": {"url2": "url3", "url3": "url2"}})
     assert st == 200 and sec(e, "url2") == "https://example.com/new.ics" and sec(e, "url3") == "https://example.com/a.ics"
-    for bad in ({"url": "url2"}, {"url2": "password"}, {"url9": None}, [1]):
+    for bad in ({"url": "url2"}, {"url2": "password"}, {"url9": None}, {"url2": ["url3"]}, [1]):
         st, _ = await call(e, "put", "plugins/cal", {"config": {"calendars": ROWS}, "secret_moves": bad})
         assert st in (400, 422), bad

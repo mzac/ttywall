@@ -197,14 +197,27 @@ def _secret_moves(body: Mapping[str, Any], cls: Any) -> dict[str, str | None]:
     if not isinstance(raw, dict) or len(raw) > 64:
         raise ApiError(400, "bad_request", "secret_moves must be an object of secret names")
     for k, v in raw.items():
-        if k not in allowed or not (v is None or v in allowed):
+        if k not in allowed or not (v is None or (isinstance(v, str) and v in allowed)):
             raise ApiError(422, "invalid", f"secret_moves: {k!r} is not a movable secret of this source")
     return dict(raw)
 
 
-def _apply_moves(ctx: Any, pid: str, moves: Mapping[str, str | None], actor: str) -> None:
-    """Read every moved value first, then write: a swap or a shift cannot overwrite its own source."""
-    values = {old: ctx.settings.get_secret("plugins", pid, old) for old in set(moves.values()) if old}
+def _moved_values(ctx: Any, pid: str, moves: Mapping[str, str | None]) -> dict[str, str | None]:
+    """The stored values the moves take, read before anything is written (a swap or a shift cannot overwrite its own
+    source). One that cannot be decrypted moves as nothing: the form already asks for it again."""
+    from ttywall.settings.secrets import NeedsReentry
+
+    values: dict[str, str | None] = {}
+    for old in {o for o in moves.values() if o}:
+        try:
+            values[old] = ctx.settings.get_secret("plugins", pid, old)
+        except NeedsReentry:
+            values[old] = None
+    return values
+
+
+def _apply_moves(ctx: Any, pid: str, moves: Mapping[str, str | None], values: Mapping[str, str | None],
+                 actor: str) -> None:
     for new in moves:
         try:
             ctx.settings.delete_secret("plugins", pid, new, actor=actor)
@@ -348,13 +361,14 @@ async def plugin_put(request: web.Request) -> web.Response:
     _check_pasted(cls, secrets, doc)
     _check_stored(ctx, cls, pid, secrets, doc, row.doc)
     moves = _secret_moves(body, cls)
+    moved = _moved_values(ctx, pid, moves)
     enabled = body["enabled"] if "enabled" in body else row.enabled
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
     p = request[PRINCIPAL]
     try:
         ctx.settings.put_object("plugins", pid, doc, enabled=enabled, actor=p.actor)
-        _apply_moves(ctx, pid, moves, p.actor)
+        _apply_moves(ctx, pid, moves, moved, p.actor)
         for name, value in secrets.items():
             ctx.settings.set_secret("plugins", pid, name, value, actor=p.actor)
     except (ConfigError, LockedError, KeyError) as e:
@@ -546,10 +560,14 @@ async def _probe_setup(request: web.Request, body: dict[str, Any]):
         raise _BadOptions(f"invalid option {describe_invalid(e)}",
                           ".".join(str(p) for p in e.absolute_path)[:120] or None) from None
     store_lookup = ctx.settings.secret_lookup("plugins", pid) if row is not None else None
+    moves = _secret_moves(body, cls) if row is not None else {}  # rows reordered but not saved yet
 
     def lookup(config: Mapping[str, Any], name: str) -> str | None:
         if name in typed:
             return typed[name]
+        if name in moves:  # a _file/_env reference stays with its position and wins, as after the save
+            old, ref = moves[name], get_secret(config, name)
+            return ref if ref is not None else ctx.settings.get_secret("plugins", pid, old) if old else None
         return store_lookup(config, name) if store_lookup else get_secret(config, name)
 
     from ttywall.plugins.base import inherit_server_mqtt

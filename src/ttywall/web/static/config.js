@@ -381,7 +381,8 @@
     }
     function addrCell(r, i) {
       // the address of this row: write-only; the stored state is the one of the row's own secret, wherever the row stands now
-      var on = r._origin == null ? null : sname(r._origin), st = on && rs.stored[on], ref = on && rs.refs[on];
+      // a _file/_env reference is a key of the configuration: it stays with the position, not with the row
+      var on = r._origin == null ? null : sname(r._origin), st = on && rs.stored[on], ref = !st && rs.refs[sname(i)];
       var inp = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Address, row ' + (i + 1), placeholder: st && !r._clear ? '********' : '' });
       inp.dataset.rowSecret = String(i); inp.value = r._typed || '';
       inp.addEventListener('input', function () { r._typed = inp.value; });
@@ -414,12 +415,12 @@
       return rows.filter(kept).map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; });
     };
     // the typed addresses by the secret name of the row's new place, and the stored ones to move there (null: delete)
-    wrap._secrets = function () {
+    if (rs) wrap._secrets = function () {
       var out = {};
       rows.filter(kept).forEach(function (r, j) { if (r._typed) out[sname(j)] = r._typed; });
       return out;
     };
-    wrap._moves = function () {
+    if (rs) wrap._moves = function () {
       var k = rows.filter(kept), out = {};
       for (var j = 0; j < rs.max; j++) {
         var n = sname(j), r = k[j], from = null;
@@ -562,7 +563,7 @@
       var g; try { g = gather(); } catch (e) { err(e); return; }
       var id = current.mode === 'add' ? (($('src-id') && $('src-id').value.trim()) || 'test') : current.id;
       var old = btn.textContent; btn.disabled = true; btn.textContent = 'reading the list...'; clearErr();
-      api('POST', 'plugins/' + encodeURIComponent(id) + '/choices', { type: current.type, field: btn.dataset.choices, config: g.config, secrets: g.secrets }).then(function (d) {
+      api('POST', 'plugins/' + encodeURIComponent(id) + '/choices', withMoves({ type: current.type, field: btn.dataset.choices, config: g.config, secrets: g.secrets }, g)).then(function (d) {
         showPicker(input, multi, btn.dataset.title || t.title, d.choices || [], !!d.truncated);
       }, err).then(function () { btn.disabled = false; btn.textContent = old; });
     }
@@ -719,6 +720,11 @@
       });
       return { config: cfg, secrets: sec, moves: moves };
     }
+    // the stored addresses of reordered rows (secret_moves): Save moves them, Test and the pickers read them where they will be
+    function withMoves(body, g) {
+      if (current.mode !== 'add' && g.moves && Object.keys(g.moves).length) body.secret_moves = g.moves;
+      return body;
+    }
     function contextSelect(names, current) {
       // the context field becomes a list of the names read from the file; the chosen value is kept
       var f = $('f-context');
@@ -786,7 +792,7 @@
       if (current.mode === 'add') {
         var id = $('src-id').value.trim();
         p = api('POST', 'plugins', { id: id, type: current.type, config: g.config, secrets: g.secrets });
-      } else p = api('PUT', 'plugins/' + encodeURIComponent(current.id), Object.keys(g.moves).length ? { config: g.config, secrets: g.secrets, secret_moves: g.moves } : { config: g.config, secrets: g.secrets });
+      } else p = api('PUT', 'plugins/' + encodeURIComponent(current.id), withMoves({ config: g.config, secrets: g.secrets }, g));
       p.then(reload, err);
     });
     form.addEventListener('click', function (ev) {
@@ -808,7 +814,7 @@
         var g; try { g = gather(); } catch (e) { err(e); return; }
         var id = current.mode === 'add' ? ($('src-id').value.trim() || 'test') : current.id;
         note('test-result', 'testing...'); note('src-test-result', 'testing...');
-        api('POST', 'plugins/' + encodeURIComponent(id) + '/test', { type: current.type, config: g.config, secrets: g.secrets }).then(function (d) {
+        api('POST', 'plugins/' + encodeURIComponent(id) + '/test', withMoves({ type: current.type, config: g.config, secrets: g.secrets }, g)).then(function (d) {
           var msg = (d.ok ? 'OK: ' : 'Failed: ') + d.message;
           note('test-result', msg); note('src-test-result', msg);
           if (!d.ok && d.field) { unmarkFields(); markField({ field: d.field, message: d.message }); }   // a refusal about one option
