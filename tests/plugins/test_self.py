@@ -135,3 +135,124 @@ def test_builtin_self_instance():
     assert list(ids({"plugins": [{"id": "self", "type": "clock"}]})) == [("self", "clock")]
     # a page may use it without a configured instance
     build_config({"pages": {"p": {"boxes": [{"widget": "self.collectors", "at": [0, 0, 12, 6]}]}}})
+
+
+# ---- broker state ($SYS topics) --------------------------------------------------------------------------------
+
+SYS = {"$SYS/broker/version": b"mosquitto version 2.0.18", "$SYS/broker/uptime": b"93784 seconds",
+       "$SYS/broker/clients/connected": b"7", "$SYS/broker/load/messages/received/1min": b"120.5",
+       "$SYS/broker/load/messages/sent/1min": b"60.0"}
+
+
+def test_read_sys():
+    out = S.read_sys(SYS)
+    assert out == {"clients": 7, "uptime": 93784.0, "rate": 3.01, "version": "mosquitto version 2.0.18"}
+    assert S.read_sys({"$SYS/broker/clients/active": b"3"}) == {"clients": 3}
+    assert S.read_sys({"$SYS/broker/uptime": b"soon"}) == {}
+
+
+def test_broker_items_and_facts():
+    d = data()
+    d["broker"] = {"reachable": True, "sys": S.read_sys(SYS), "host": "mqtt.example.net:1883"}
+    s = S.build_snapshot(d, {}, NOW, "self")
+    it = {i.key: i for i in s.items}["broker"]
+    assert it.severity is Severity.OK and "7 clients" in it.detail and "3.01 msg/s" in it.detail
+    assert s.facts["broker"] == "up" and s.facts["broker_clients"] == 7
+    d["broker"] = {"reachable": False, "error": "ConnectionRefusedError: refused", "sys": {}}
+    s = S.build_snapshot(d, {}, NOW, "self")
+    assert {i.key: i for i in s.items}["broker"].severity is Severity.WARN and s.facts["broker"] == "down"
+    assert "broker" not in S.build_snapshot(data(), {}, NOW, "self").facts      # off by default
+
+
+def test_broker_golden():
+    d = data()
+    d["broker"] = {"reachable": True, "sys": S.read_sys(SYS)}
+    check_golden("self_summary_broker", S.SummaryWidget(), view_of(S.build_snapshot(d, {}, NOW, "self"), NOW))
+    d["broker"] = {"reachable": False, "error": "refused"}
+    check_golden("self_summary_broker_down", S.SummaryWidget(), view_of(S.build_snapshot(d, {}, NOW, "self"), NOW))
+
+
+def test_sys_schema():
+    validate_options(S.SelfPlugin, {"id": "s", "type": "self", "sys_topics": True, "host": "mqtt.example.net",
+                                    "username": "ttywall", "password_env": "X"})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(S.SelfPlugin, {"id": "s", "type": "self", "password": "clear"})
+
+
+async def _poll(cfg, broker, secrets=None):
+    from tests.plugins.harness import Harness
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, **cfg}, secrets)
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        S.set_provider(None)
+        await h.sessions.close()
+
+
+async def test_poll_reads_sys_read_only():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    b = FakeMqtt(user="ttywall")
+    b.retained.update(SYS)
+    await b.start()
+    try:
+        snap_ = await _poll({"host": b.host, "port": b.port, "username": "ttywall"}, b, {"password": b.password})
+    finally:
+        await b.stop()
+    assert snap_.facts["broker"] == "up" and snap_.facts["broker_clients"] == 7
+    assert b.violations == [] and 3 not in b.packets            # never a PUBLISH
+    assert b.logins == [("ttywall", b.password)]
+
+
+async def test_poll_unreachable_broker_warns():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    b = FakeMqtt()
+    await b.start()
+    port = b.port
+    await b.stop()
+    s = await _poll({"host": "127.0.0.1", "port": port}, b)
+    assert {i.key: i for i in s.items}["broker"].severity is Severity.WARN and s.facts["broker"] == "down"
+    assert s.facts["count"] == 4                                  # the rest of the snapshot is intact
+
+
+async def test_poll_login_refused_and_sys_denied():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    b = FakeMqtt(user="ttywall")
+    await b.start()
+    try:
+        s = await _poll({"host": b.host, "port": b.port, "username": "other"}, b, {"password": "x"})
+        assert s.facts["broker"] == "down" and "login" in {i.key: i for i in s.items}["broker"].detail
+    finally:
+        await b.stop()
+    b = FakeMqtt(deny=tuple(S.SYS_FILTERS))
+    await b.start()
+    try:
+        s = await _poll({"host": b.host, "port": b.port}, b)
+    finally:
+        await b.stop()
+    it = {i.key: i for i in s.items}["broker"]
+    assert it.severity is Severity.OK and "not readable" in it.detail
+
+
+async def test_poll_no_broker_named_warns():
+    s = await _poll({}, None)
+    assert s.facts["broker"] == "down" and "no broker" in {i.key: i for i in s.items}["broker"].detail
+
+
+def test_inherits_server_broker():
+    from ttywall.plugins.base import inherit_server_mqtt
+    raw, _ = inherit_server_mqtt(S.SelfPlugin, {"id": "s", "sys_topics": True}, None,
+                                 ({"host": "mqtt.example.net", "port": 1883}, None))
+    assert raw["host"] == "mqtt.example.net"
+
+
+async def test_broker_password_not_leaked(caplog):
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    b = FakeMqtt(user="ttywall", password="synthetic-leak-marker-0042")
+    await b.start()
+    try:
+        with caplog.at_level("DEBUG"):
+            s = await _poll({"host": b.host, "port": b.port, "username": "wrong"}, b, {"password": b.password})
+    finally:
+        await b.stop()
+    assert b.password not in caplog.text and b.password not in repr(s)

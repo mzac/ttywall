@@ -13,15 +13,43 @@ To remove it, turn off "built-in source self" under Settings > General (`general
 other general settings). Widgets that name the source `self` then show no data. The footer's "sources N/M fresh"
 counts the same states.
 
+## Broker state (`sys_topics`, optional)
+
+Off by default. With `sys_topics: true` each poll also makes a short, read-only subscription (about two seconds at most)
+to a fixed list of the broker's `$SYS` topics and shows what the broker says about itself: clients connected, broker
+uptime, messages per second (the 1-minute received and sent load, divided by 60) and the version. The broker is the one
+ttywall uses (Settings > MQTT, with its port, TLS and login); `host`, `port`, `tls`, `username` and a `password`
+(encrypted, or `password_file` / `password_env`) name another one. Nothing is ever published.
+
+The topics read: `$SYS/broker/version`, `uptime`, `clients/connected` (or `clients/active`),
+`load/messages/received/1min` and `load/messages/sent/1min`. This is the Mosquitto layout; other brokers may send fewer
+topics, and the item then shows what arrived. The MQTT user needs read access to `$SYS/broker/#` (Mosquitto ACL
+`topic read $SYS/broker/#`), which is why the option is off by default. A broker that accepts the login but refuses
+`$SYS` stays `ok` and says "reachable, $SYS not readable".
+
+**Account.** An MQTT user with read-only access to `$SYS/broker/#` (no write rights). The server's own MQTT user works
+when its ACL allows that read.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `sys_topics` | boolean | `false` | **Broker $SYS topics.** Read the MQTT broker's own state (clients, uptime, messages per second, version) from its $SYS topics; read-only. Off by default: the broker's access rules must let this user read $SYS/#. A broker that cannot be reached is a warning |
+| `host` | string |  | **Broker.** Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses (Settings > MQTT), with its port, TLS and login *Advanced.* |
 | `mqtt_alert` | boolean | `true` | **MQTT warning.** Raise a warning while MQTT is configured but not connected (off: the item stays ok and shows the state; the built-in instance has it off) *Advanced.* |
+| `port` | integer |  | **Port.** Default 1883, or 8883 with TLS *Advanced.* |
 | `slow_after` | number | `0` | **Slow poll.** Warning on a source whose last poll took longer than this many seconds (0 = off) (s) *Advanced.* |
+| `tls` | boolean |  | **TLS.** Connect with TLS (ca_file and verify apply) *Advanced.* |
+| `username` | string |  | **User name.** Only when the broker needs a login to read $SYS *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `password` | Password of the MQTT user for $SYS (optional; empty uses the server's own MQTT password when no broker is named) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## Items
@@ -30,16 +58,22 @@ counts the same states.
 |---|---|
 | One per other source (the instance itself is left out), named like the source | `ok`, with the state and the last error as detail. A stale or failed source already raises its own `unknown` problem, so it is not announced twice. With `slow_after` set, `warn` when the last poll took longer |
 | `Viewers` | `ok`, "N attached" |
+| `MQTT broker` (only with `sys_topics`) | `ok` with clients, uptime, msg/s and version as detail; `warn` when the broker cannot be reached, the login is refused or no broker is configured |
 | `MQTT` (only when MQTT is configured) | `ok` when connected, `warn` when not (with the last connection error); always `ok` with `mqtt_alert: false` (the built-in instance) |
 
-Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `off`), `uptime` (seconds), `version`.
+Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `off`), `uptime` (seconds), `version`; with `sys_topics`: `broker` (`up`, `down`), `broker_clients`, `broker_uptime`, `broker_rate` (messages per second), `broker_version`.
+
+## What counts as a problem
+
+Only the MQTT broker being unreachable (`sys_topics` on, always `warn`) and, with the options set, a slow poll or
+ttywall's own MQTT connection being down (`mqtt_alert`). A stale or failed source raises its own `unknown` problem.
 
 ## Widgets
 
 | Widget | Shows |
 |---|---|
 | `collectors` | One row per source, failed first: SOURCE, STATE, LAST OK, TOOK, EVERY, TYPE, LAST ERROR. Renders from 40x8 (narrow boxes drop TYPE, EVERY and TOOK first, so the last error still shows at 40 columns) |
-| `summary` | A KPI block: sources fresh, failed, stale, viewers, MQTT, uptime, version. From 24x5 |
+| `summary` | A KPI block: sources fresh, failed, stale, viewers, MQTT, the broker rows (with `sys_topics`), uptime, version. From 24x5 |
 | `problems` | The problems of this source |
 
 ## What is never shown
@@ -51,4 +85,4 @@ that streams shows `-`.
 
 ## Request rate
 
-None: it reads the server's own state once per poll (default every 10 seconds).
+None towards a source: it reads the server's own state once per poll (default every 10 seconds). With `sys_topics` each poll opens one MQTT connection to the broker and closes it again (a few hundred bytes).
