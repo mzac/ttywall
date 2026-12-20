@@ -1,0 +1,73 @@
+"""A fake Open-Meteo /v1/forecast and NWS /alerts/active (synthetic data, coordinates 0,0). Only GET is allowed."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from aiohttp import web
+
+from tests.plugins.fakes.base import FakeBase
+
+TODAY = date(2026, 12, 17)
+NOW_HOUR = 14  # local time of the synthetic place: 2026-12-17 14:xx
+CODES = [2, 3, 61, 63, 80, 0, 71]
+
+
+def forecast(days: int = 7, hours: int = 24, imperial: bool = False) -> dict[str, Any]:
+    t = (lambda c: round(c * 9 / 5 + 32, 1)) if imperial else (lambda c: c)
+    htimes, hours_rows = [], []
+    for n in range(hours):
+        h = NOW_HOUR + n
+        htimes.append(f"{(TODAY + timedelta(days=h // 24)).isoformat()}T{h % 24:02d}:00")
+    return {
+        "latitude": 0.0, "longitude": 0.0, "utc_offset_seconds": 0, "timezone": "GMT",
+        "current": {"time": f"{TODAY.isoformat()}T{NOW_HOUR:02d}:00", "interval": 900, "temperature_2m": t(21.4),
+                    "relative_humidity_2m": 63, "apparent_temperature": t(20.1), "is_day": 1, "precipitation": 0.2,
+                    "weather_code": 2, "pressure_msl": 1016.3, "wind_speed_10m": 14.4 if not imperial else 8.9,
+                    "wind_direction_10m": 315, "wind_gusts_10m": 31.0 if not imperial else 19.3},
+        "hourly": {"time": htimes, "temperature_2m": [t(20 + (n % 6) - n // 8) for n in range(hours)],
+                   "precipitation_probability": [min(100, n * 5) for n in range(hours)],
+                   "weather_code": [CODES[n % len(CODES)] for n in range(hours)]},
+        "daily": {"time": [(TODAY + timedelta(days=n)).isoformat() for n in range(days)],
+                  "weather_code": [CODES[n % len(CODES)] for n in range(days)],
+                  "temperature_2m_max": [t(22 - n) for n in range(days)], "temperature_2m_min": [t(12 - n) for n in range(days)],
+                  "precipitation_sum": [round(n * 1.5, 1) for n in range(days)],
+                  "precipitation_probability_max": [10 * n for n in range(days)]},
+    }
+
+
+def alert(n: int, severity: str = "Severe", status: str = "Actual") -> dict[str, Any]:
+    return {"id": f"https://api.example.com/alerts/urn-{n}", "type": "Feature", "properties": {
+        "id": f"urn:example:alert:{n}", "event": f"Synthetic Warning {n}", "severity": severity, "status": status,
+        "headline": f"Synthetic Warning {n} issued for node1 County", "effective": "2026-12-17T12:00:00+00:00"}}
+
+
+class FakeWeather(FakeBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.alerts: list[dict[str, Any]] = []
+        self.raw: str | None = None
+        self.status_override: int | None = None
+        self.nws_status: int | None = None
+        self.nws_raw: str | None = None
+        self.user_agents: list[str] = []
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        self.user_agents.append(request.headers.get("User-Agent", ""))
+        q = request.query
+        if request.path == "/v1/forecast":
+            if self.status_override:
+                return web.json_response({"error": True, "reason": "Latitude must be in range of -90 to 90."},
+                                         status=self.status_override)
+            if self.raw is not None:
+                return web.Response(text=self.raw, content_type="application/json")
+            return web.json_response(forecast(int(q.get("forecast_days", 7)), int(q.get("forecast_hours", 24)),
+                                              q.get("temperature_unit") == "fahrenheit"))
+        if request.path == "/alerts/active":
+            if self.nws_status:
+                return web.Response(status=self.nws_status)
+            if self.nws_raw is not None:
+                return web.Response(text=self.nws_raw, content_type="application/geo+json")
+            return web.json_response({"type": "FeatureCollection", "features": self.alerts})
+        return web.json_response({"error": "not found"}, status=404)

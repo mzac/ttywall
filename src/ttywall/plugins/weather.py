@@ -1,0 +1,399 @@
+"""weather plugin: current conditions, forecast and (US) alerts (docs/plugins/weather.md).
+
+Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll, and with ``alerts: nws`` one
+``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
+personal data is required). Nothing else is ever requested.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Mapping
+
+from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
+                                     ProblemsWidget, notice, spark)
+
+DEFAULT_URL = "https://api.open-meteo.com"
+DEFAULT_NWS_URL = "https://api.weather.gov"
+USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"  # NWS asks for an identifying agent; no personal data
+SEV_CHOICES = ["ok", "info", "warn", "crit"]
+ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}
+MAX_ALERTS = 20
+TEMP_UNITS = {"metric": "C", "imperial": "F"}
+WIND_UNITS = {"kmh": "km/h", "ms": "m/s", "mph": "mph", "kn": "kn"}
+DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
+RAIN_UNITS = {"metric": "mm", "imperial": "in"}
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+
+# WMO weather code -> (text, 4 letter tag, colour). The tag is plain ASCII, so every glyph profile shows it.
+_CODES: dict[int, tuple[str, str, int]] = {
+    0: ("Clear sky", "CLR", C_YELLOW), 1: ("Mainly clear", "CLR", C_YELLOW), 2: ("Partly cloudy", "PCLD", C_GREY),
+    3: ("Overcast", "CLD", C_GREY), 45: ("Fog", "FOG", C_GREY), 48: ("Rime fog", "FOG", C_GREY),
+    51: ("Light drizzle", "DRZL", C_CYAN), 53: ("Drizzle", "DRZL", C_CYAN), 55: ("Dense drizzle", "DRZL", C_CYAN),
+    56: ("Freezing drizzle", "ICE", C_CYAN), 57: ("Freezing drizzle", "ICE", C_CYAN),
+    61: ("Light rain", "RAIN", C_CYAN), 63: ("Rain", "RAIN", C_CYAN), 65: ("Heavy rain", "RAIN", C_CYAN),
+    66: ("Freezing rain", "ICE", C_CYAN), 67: ("Freezing rain", "ICE", C_CYAN),
+    71: ("Light snow", "SNOW", C_WHITE), 73: ("Snow", "SNOW", C_WHITE), 75: ("Heavy snow", "SNOW", C_WHITE),
+    77: ("Snow grains", "SNOW", C_WHITE), 80: ("Light showers", "SHWR", C_CYAN), 81: ("Showers", "SHWR", C_CYAN),
+    82: ("Violent showers", "SHWR", C_CYAN), 85: ("Snow showers", "SNOW", C_WHITE),
+    86: ("Heavy snow showers", "SNOW", C_WHITE), 95: ("Thunderstorm", "TSTM", C_YELLOW),
+    96: ("Thunderstorm, hail", "TSTM", C_RED), 99: ("Thunderstorm, hail", "TSTM", C_RED),
+}
+
+
+def describe(code: Any) -> tuple[str, str, int]:
+    """(text, tag, colour) of a WMO weather code; an unknown code is shown as such, never guessed."""
+    if isinstance(code, int) and not isinstance(code, bool) and code in _CODES:
+        return _CODES[code]
+    return ("Unknown", "?", C_GREY)
+
+
+def compass(deg: Any) -> str:
+    if isinstance(deg, bool) or not isinstance(deg, (int, float)):
+        return ""
+    return COMPASS[int((float(deg) % 360) / 22.5 + 0.5) % 16]
+
+
+def _num(v: Any, what: str, *, optional: bool = False) -> float | None:
+    if v is None and optional:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        raise ValueError(f"number expected for {what}")
+    return float(v)
+
+
+def _round(v: float | None, n: int = 1) -> float | None:
+    return None if v is None else round(v, n)
+
+
+def _series(block: Any, names: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
+    """Rows of an Open-Meteo column block ``{"time": [...], "<name>": [...]}``; missing values stay None."""
+    if not isinstance(block, dict) or not isinstance(block.get("time"), list):
+        raise ValueError("forecast block expected")
+    times = block["time"]
+    cols = {n: block.get(n) for n in names}
+    rows = []
+    for i, t in enumerate(times[:limit]):
+        if not isinstance(t, str):
+            raise ValueError("time string expected")
+        row: dict[str, Any] = {"time": t}
+        for n, col in cols.items():
+            v = col[i] if isinstance(col, list) and i < len(col) else None
+            row[n] = None if v is None else _num(v, n) if n != "weather_code" else int(_num(v, n) or 0)
+        rows.append(row)
+    return rows
+
+
+def _when(v: Any) -> float | None:
+    if not isinstance(v, str):
+        return None
+    try:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _fmt(v: float | None, digits: int = 0) -> str:
+    if v is None:
+        return "-"
+    s = f"{v:.{digits}f}"
+    return "0" if s in ("-0", "-0.0") else s
+
+
+class WeatherPlugin(Plugin):
+    api = 1
+    name = "weather"
+    title = "Weather (Open-Meteo)"
+    category = "generic"
+    summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS."
+    keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws")
+    default_interval = 900.0
+    config_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["latitude", "longitude"],
+        "properties": {
+            "latitude": {"type": "number", "minimum": -90, "maximum": 90, "title": "Latitude",
+                         "description": "Decimal degrees north, e.g. 48.8584 (Eiffel Tower)", "x-ttywall": {"order": 1}},
+            "longitude": {"type": "number", "minimum": -180, "maximum": 180, "title": "Longitude",
+                          "description": "Decimal degrees east, e.g. 2.2945", "x-ttywall": {"order": 2}},
+            "name": {"type": "string", "maxLength": 40, "title": "Place name",
+                     "description": "Shown on the current widget. Empty: the coordinates", "x-ttywall": {"order": 3}},
+            "units": {"enum": ["metric", "imperial"], "default": "metric", "title": "Units",
+                      "description": "metric: C, km/h, mm. imperial: F, mph, inch", "x-ttywall": {"order": 4}},
+            "wind_unit": {"enum": ["kmh", "ms", "mph", "kn"], "title": "Wind speed unit",
+                          "description": "Empty: km/h (metric) or mph (imperial)", "x-ttywall": {"order": 5}},
+            "timezone": {"type": "string", "default": "auto", "maxLength": 64, "title": "Time zone",
+                         "description": "IANA name such as Europe/Paris, or auto (the place's own zone)",
+                         "x-ttywall": {"order": 6}},
+            "days": {"type": "integer", "minimum": 1, "maximum": 16, "default": 7, "title": "Forecast days",
+                     "x-ttywall": {"order": 7}},
+            "hours": {"type": "integer", "minimum": 1, "maximum": 48, "default": 24, "title": "Forecast hours",
+                      "x-ttywall": {"order": 8}},
+            "alerts": {"enum": ["none", "nws"], "default": "none", "title": "Weather alerts",
+                       "description": "nws: active alerts of the US National Weather Service for the place "
+                                      "(United States only). Each becomes an item (a problem from warn up)",
+                       "x-ttywall": {"order": 9}},
+            "alert_severity": {"type": "object", "additionalProperties": False, "title": "NWS severity mapping",
+                               "description": "What each NWS severity means here; ok hides that alert",
+                               "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
+                                              for k, d in ALERT_DEFAULTS.items()},
+                               "x-ttywall": {"order": 10, "advanced": True}},
+            "url": {"type": "string", "format": "uri", "default": DEFAULT_URL, "title": "Open-Meteo URL",
+                    "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 11, "advanced": True}},
+            "nws_url": {"type": "string", "format": "uri", "default": DEFAULT_NWS_URL, "title": "NWS URL",
+                        "x-ttywall": {"order": 12, "advanced": True}},
+        },
+    }
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+
+    async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str], accept: str) -> Any:
+        async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": accept}) as r:
+            if r.status != 200:
+                reason = ""
+                if what == "Open-Meteo":
+                    try:
+                        body = await r.json(content_type=None)
+                        if isinstance(body, dict) and isinstance(body.get("reason"), str):
+                            reason = ": " + body["reason"][:100]
+                    except ValueError:
+                        pass
+                raise ConnectionError(f"{what} answered HTTP {r.status}{reason}")
+            try:
+                return await r.json(content_type=None)
+            except ValueError:
+                raise ValueError(f"{what} answered non-JSON") from None
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        units = cfg.get("units") or "metric"
+        wind = cfg.get("wind_unit") or DEFAULT_WIND[units]
+        hours, days = int(cfg.get("hours") or 24), int(cfg.get("days") or 7)
+        lat, lon = float(cfg["latitude"]), float(cfg["longitude"])
+        params = {
+            "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
+            "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
+                       "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+            "hourly": "temperature_2m,precipitation_probability,weather_code",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
+                     "precipitation_probability_max",
+            "temperature_unit": "fahrenheit" if units == "imperial" else "celsius", "wind_speed_unit": wind,
+            "precipitation_unit": "inch" if units == "imperial" else "mm",
+            "forecast_days": str(days), "forecast_hours": str(hours),
+        }
+        base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
+        body = await self._get(ctx, "Open-Meteo", f"{base}/v1/forecast", params, "application/json")
+        try:
+            facts = self._facts(body, units, wind, hours, days, cfg.get("name"), lat, lon)
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ValueError(f"unexpected answer from Open-Meteo ({type(e).__name__})") from None
+        items = [Item("current", str(facts["place"]), Severity.OK,
+                      f"{facts['temperature']:g}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
+        if cfg.get("alerts") == "nws":
+            alert_items, alerts_error = await self._nws(ctx, lat, lon)
+            items += alert_items
+            facts["alerts"] = len(alert_items)
+            if alerts_error:
+                facts["alerts_error"] = alerts_error
+                items.append(Item("alerts", "alerts", Severity.UNKNOWN, alerts_error, labels={"kind": "alerts"}))
+        facts["strip"] = f"{facts['temperature']:g}{facts['temp_unit']} {facts['condition']}"
+        return Snapshot(items=tuple(items), facts=facts)
+
+    def _facts(self, body: Any, units: str, wind: str, hours: int, days: int, name: Any, lat: float,
+               lon: float) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ValueError("object expected")
+        cur = body["current"]
+        if not isinstance(cur, dict) or not isinstance(cur.get("time"), str):
+            raise ValueError("current block expected")
+        temp = _num(cur["temperature_2m"], "temperature")
+        code = cur.get("weather_code")
+        code = None if code is None else int(_num(code, "weather_code"))
+        condition = describe(code)[0]
+        hourly = [h for h in _series(body.get("hourly"), ("temperature_2m", "precipitation_probability", "weather_code"),
+                                     10_000) if h["time"][:13] >= cur["time"][:13]][:hours]
+        daily = _series(body.get("daily"), ("weather_code", "temperature_2m_max", "temperature_2m_min",
+                                            "precipitation_sum", "precipitation_probability_max"), days)
+        for d in daily:
+            date.fromisoformat(d["time"][:10])  # a bad date is a malformed answer
+        today = daily[0] if daily else {}
+        place = str(name).strip() if name and str(name).strip() else f"{lat:.2f},{lon:.2f}"
+        return {
+            "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
+            "humidity": _round(_num(cur.get("relative_humidity_2m"), "humidity", optional=True), 0),
+            "wind": _round(_num(cur.get("wind_speed_10m"), "wind", optional=True)),
+            "wind_gust": _round(_num(cur.get("wind_gusts_10m"), "gust", optional=True)),
+            "wind_dir": _round(_num(cur.get("wind_direction_10m"), "wind direction", optional=True), 0),
+            "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True)),
+            "pressure": _round(_num(cur.get("pressure_msl"), "pressure", optional=True), 0),
+            "is_day": bool(cur.get("is_day", 1)), "weather_code": code, "condition": condition,
+            "high": _round(today.get("temperature_2m_max")), "low": _round(today.get("temperature_2m_min")),
+            "rain_chance": today.get("precipitation_probability_max"),
+            "temp_unit": TEMP_UNITS[units], "wind_unit": WIND_UNITS[wind], "rain_unit": RAIN_UNITS[units],
+            "observed": cur["time"],
+            "hourly": [{"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
+                        "code": h["weather_code"]} for h in hourly],
+            "daily": [{"date": d["time"][:10], "high": _round(d["temperature_2m_max"]), "low": _round(d["temperature_2m_min"]),
+                       "rain": _round(d["precipitation_sum"]), "pop": d["precipitation_probability_max"],
+                       "code": d["weather_code"]} for d in daily],
+        }
+
+    async def _nws(self, ctx: Context, lat: float, lon: float) -> tuple[list[Item], str]:
+        """Active NWS alerts as items. A failure is reported as text (the weather itself is still good)."""
+        sev = {**ALERT_DEFAULTS, **(ctx.config.get("alert_severity") or {})}
+        base = str(ctx.config.get("nws_url") or DEFAULT_NWS_URL).rstrip("/")
+        try:
+            body = await self._get(ctx, "NWS", f"{base}/alerts/active", {"point": f"{lat:.4f},{lon:.4f}"},
+                                   "application/geo+json")
+            feats = body["features"]
+            if not isinstance(feats, list):
+                raise ValueError("list expected")
+            out: dict[str, Item] = {}
+            for f in feats:
+                p = f["properties"]
+                if str(p.get("status") or "Actual") != "Actual":
+                    continue  # tests and exercises
+                level = sev.get(str(p.get("severity") or "").lower(), "info")
+                if level == "ok":
+                    continue
+                aid = hashlib.sha1(str(p.get("id") or f.get("id") or p["event"]).encode()).hexdigest()[:12]
+                head = str(p.get("headline") or p.get("event"))
+                out[aid] = Item(f"alert/{aid}", str(p["event"])[:60], Severity.parse(level), head[:200],
+                                since=_when(p.get("effective") or p.get("sent")),
+                                labels={"kind": "alert", "nws_severity": str(p.get("severity") or "")[:16]})
+        except ConnectionError as e:
+            return [], str(e)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return [], "NWS answered something unexpected"
+        return sorted(out.values(), key=lambda i: (-int(i.severity), i.key))[:MAX_ALERTS], ""
+
+    async def test(self, ctx: Context) -> str:
+        snap = await self.poll(ctx)
+        f = snap.facts
+        extra = f", {f['alerts']} alerts" if "alerts" in f else ""
+        return f"connected; {f['place']}: {f['temperature']:g}{f['temp_unit']} {f['condition']}{extra}"
+
+
+# ---- widgets ---------------------------------------------------------------------------------------------------
+
+
+def _val(v: Any, unit: str = "", digits: int = 0) -> str:
+    return "-" if v is None else f"{_fmt(v, digits)}{unit}"
+
+
+class CurrentWidget:
+    """Place, temperature and condition, feels-like, humidity, wind, rain, today's high/low, alerts."""
+
+    size_hints = SizeHints((30, 6), (44, 8), (100, 20), "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "temperature" not in f:
+            notice(canvas, view, "no data")
+            return
+        tu = f["temp_unit"]
+        text, tag, colour = describe(f.get("weather_code"))
+        lines: list[list[tuple[str, int, bool]]] = [
+            [(str(f["place"]), C_DIM, False)],
+            [(f"{_val(f['temperature'], tu)}", C_WHITE, True), ("  " + text, colour, False)],
+            [("feels ", C_DIM, False), (_val(f.get("apparent"), tu), C_WHITE, False), ("  humidity ", C_DIM, False),
+             (_val(f.get("humidity"), "%"), C_WHITE, False)],
+            [("wind ", C_DIM, False), (f"{_val(f.get('wind'))} {f['wind_unit']} {compass(f.get('wind_dir'))}".rstrip(), C_WHITE, False)]
+            + ([(f"  gust {_val(f['wind_gust'])}", C_DIM, False)] if f.get("wind_gust") is not None else []),
+            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], 1), C_WHITE, False)]
+            + ([(f"  {_val(f['rain_chance'], '%')} today", C_DIM, False)] if f.get("rain_chance") is not None else []),
+            [("today ", C_DIM, False), (f"high {_val(f.get('high'), tu)}  low {_val(f.get('low'), tu)}", C_WHITE, False)],
+        ]
+        n = f.get("alerts")
+        if n:
+            worst = max((i.severity for i in view.items if i.labels.get("kind") == "alert"), default=Severity.INFO)
+            lines.append([(f"{n} weather alert{'s' if n != 1 else ''}", C_RED if worst >= Severity.CRIT else C_YELLOW, True)])
+        if f.get("alerts_error"):
+            lines.append([("alerts unavailable", C_GREY, False)])
+        stale = view.status.state.value != "fresh" and view.age is not None
+        if stale:
+            lines.append([(f"data {int(view.age // 60)}m old", C_GREY, False)])
+        for y, parts in enumerate(lines[: canvas.h]):
+            x = 0
+            for text_, fg, bold in parts:
+                if x >= canvas.w:
+                    break
+                x += canvas.text_ellipsis(x, y, text_, canvas.w - x, fg, bold=bold)
+
+
+def _strip(canvas: Canvas, cols: list[dict[str, Any]], cw: int, tu: str, spark_key: str = "temp") -> None:
+    """Columns of ``cw`` cells: label, temperature(s), tag, rain chance, and a sparkline of the temperatures."""
+    n = max(0, min(len(cols), canvas.w // cw))
+    for i, c in enumerate(cols[:n]):
+        x = i * cw
+        w = cw - 1
+        canvas.text_ellipsis(x, 0, c["label"], w, C_DIM)
+        if canvas.h > 1:
+            canvas.text_ellipsis(x, 1, c["top"], w, C_WHITE, bold=True)
+        if canvas.h > 2:
+            canvas.text_ellipsis(x, 2, c["sub"], w, C_GREY)
+        _, tag, colour = describe(c.get("code"))
+        if canvas.h > 3:
+            canvas.text_ellipsis(x, 3, tag, w, colour)
+        if canvas.h > 4:
+            canvas.text_ellipsis(x, 4, "-" if c.get("pop") is None else f"{_fmt(c['pop'])}%", w, C_CYAN)
+    if canvas.h > 6 and n >= 3:
+        vals = [c[spark_key] for c in cols[:n] if c.get(spark_key) is not None]
+        spark(canvas, 0, 6, len(vals), vals, V_SPARK, unit=tu, min_points=3)
+
+
+class HourlyWidget:
+    """Next hours as columns: hour, temperature, condition tag, rain chance, temperature sparkline.
+    Options: ``step`` (hours between columns, default 3)."""
+
+    size_hints = SizeHints((30, 5), (60, 8), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.step = max(1, int(o.get("step") or 3))
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        hours = f.get("hourly") or []
+        if not hours:
+            notice(canvas, view, "no forecast" if view.items else "no data")
+            return
+        tu = f["temp_unit"]
+        cols = [{"label": h["time"][11:13] + ":00", "top": _val(h["temp"], tu), "sub": "", "code": h["code"],
+                 "pop": h["pop"], "temp": h["temp"]} for h in hours[:: self.step]]
+        _strip(canvas, cols, 6, tu)
+
+
+class DailyWidget:
+    """Next days as columns: weekday, high, low, condition tag, rain chance, sparkline of the highs."""
+
+    size_hints = SizeHints((32, 5), (60, 8), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        days = f.get("daily") or []
+        if not days:
+            notice(canvas, view, "no forecast" if view.items else "no data")
+            return
+        tu = f["temp_unit"]
+        cols = [{"label": WEEKDAYS[date.fromisoformat(d["date"]).weekday()] + d["date"][8:10].rjust(3),
+                 "top": _val(d["high"], tu), "sub": _val(d["low"], tu), "code": d["code"], "pop": d["pop"],
+                 "temp": d["high"]} for d in days]
+        _strip(canvas, cols, 8, tu)
+
+
+WeatherPlugin.widgets = {"current": CurrentWidget, "hourly": HourlyWidget, "daily": DailyWidget,
+                         "problems": ProblemsWidget}
