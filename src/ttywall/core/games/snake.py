@@ -31,6 +31,7 @@ class SnakeFrame:
 
 
 class Snake:
+    name = "snake"
     def __init__(self, w: int, h: int, *, seed: int = 1, speed: int = 5, walls: bool = True) -> None:
         self.w, self.h = max(MIN_SIZE[0], w), max(MIN_SIZE[1], h)
         self.speed, self.walls = max(1, min(10, int(speed))), bool(walls)
@@ -49,6 +50,11 @@ class Snake:
         self.new_high = False
         self.food: tuple[int, int] | None = None
         self._place_food()
+
+    @property
+    def record(self) -> int:
+        """What the per-display best keeps."""
+        return self.score
 
     # ---- control
     def start(self) -> None:

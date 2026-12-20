@@ -88,11 +88,19 @@ _GAME_STEER = {"up": "game_up", "w": "game_up", "down": "game_down", "s": "game_
                "left": "game_left", "a": "game_left", "right": "game_right", "d": "game_right"}
 
 
-def game_action(key: str, state: str) -> str | None:
+_PADDLE_STEER = {"w": "game_p1_up", "s": "game_p1_down", "up": "game_p2_up", "down": "game_p2_down",
+                 # no use in paddle ball, but kept in the game: a stray Left/Right must not change the page mid-rally
+                 "left": "game_none", "right": "game_none", "a": "game_none", "d": "game_none"}
+
+
+def game_action(key: str, state: str, game: str = "snake") -> str | None:
     """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
     key then does what it does on any page."""
     if state in ("running", "paused"):
-        if key in _GAME_STEER:
+        if game == "paddle":
+            if key in _PADDLE_STEER:
+                return _PADDLE_STEER[key]
+        elif key in _GAME_STEER:
             return _GAME_STEER[key]
         return {"space": "game_start", "enter": "game_start", "p": "game_pause", "esc": "game_stop"}.get(key)
     if key in ("space", "enter"):
@@ -102,10 +110,12 @@ def game_action(key: str, state: str) -> str | None:
     return None
 
 
-def game_hints(state: str) -> list[Hint]:
+def game_hints(state: str, game: str = "snake", players: int = 1) -> list[Hint]:
     """Footer keys on a game page (#604): the game's keys, not the rotation pause."""
     if state in ("running", "paused"):
-        return [("arrows/WASD", "steer", 1), ("Space", "resume" if state == "paused" else "pause", 2),
+        steer = ("W/S  Up/Down", "paddles", 1) if game == "paddle" and players == 2 else \
+            ("W/S or Up/Down", "paddle", 1) if game == "paddle" else ("arrows/WASD", "steer", 1)
+        return [steer, ("Space", "resume" if state == "paused" else "pause", 2),
                 ("Esc", "stop", 3), ("?", "help", 0)]
     return [("Space", "play", 1), ("< >", "page", 3), ("Esc", "stop" if state == "over" else "back", 4), ("?", "help", 0)]
 
@@ -207,7 +217,7 @@ ACTION_LABELS = {
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
     "msg_dismiss": "dismiss message", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
-    **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_start", "game_pause", "game_stop", "game_leave")},
+    **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_none", "game_start", "game_pause", "game_stop", "game_leave")},
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
     f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))
