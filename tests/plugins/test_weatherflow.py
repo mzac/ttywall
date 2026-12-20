@@ -518,3 +518,48 @@ def test_golden_waiting_and_offline():
     snap = p.snapshot(T0)
     assert snap.items[0].severity is Severity.WARN
     check_golden("weatherflow_offline_empty", WindWidget(), view_of(snap, T0))
+
+
+# ---- review follow-ups -----------------------------------------------------------------------------------------------
+
+
+def _plain():
+    p = WeatherFlowPlugin(now=Clock(T0))
+    p._setup(type("C", (), {"config": {"timezone": "UTC"}})())
+    p.started = T0
+    p._roll_rain(T0)
+    return p
+
+
+def test_calm_has_no_direction():
+    """A calm station reports direction 0: that is not wind from the north (histogram, compass text, wind_dir)."""
+    p = _plain()
+    for i in range(10):
+        p.feed(tp.parse_packet(fk.rapid_wind(T0 - 30 + i * 3, 0.0, 0)), T0)
+    p.feed(tp.parse_packet(fk.obs_st(T0, avg=0.0, lull=0.0, gust=0.0, wdir=0)), T0)
+    f = p.facts(T0)
+    assert sum(f["wind_dir_hist"]) == 0
+    assert f["wind_dir_text"] == "" and "wind_dir" not in f and f["wind_now_text"] == ""
+
+
+def test_other_stations_bounded():
+    """Anyone on the LAN can send packets with made-up serial numbers: the set of other stations stays small."""
+    p = _plain()
+    p.on_datagram(fk.obs_st(T0))
+    for i in range(500):
+        p.on_datagram(fk.obs_st(T0, serial=f"ST-9{i:07d}", hub=f"HB-9{i:07d}"))
+    assert len(p.other) <= 64
+
+
+def test_dry_rain_history_is_blank():
+    """A dry period draws nothing on the rain row (zero is the bottom, not the middle of the scale)."""
+    p = _plain()
+    for i in range(0, 361, 5):
+        t = T0 - 6 * 3600 + i * 60
+        p.feed(tp.parse_packet(fk.obs_st(t, rain=0.0)), t)
+    p.last_packet = T0
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    out = render(HistoryWidget(), view_of(p.snapshot(T0), T0), 80, 8, LINUX)
+    rain_row = next(line for line in out.splitlines() if line.startswith("rain"))
+    assert rain_row[18:].strip() == ""

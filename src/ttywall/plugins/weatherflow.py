@@ -34,6 +34,7 @@ STEADY_HPA = 1.0                # less than this over 3 hours is "steady"
 RAIN_NOW_S = 15 * 60            # a rain-start event keeps the "raining" item this long
 WIND_WINDOW = 600.0             # seconds of rapid wind kept for the compass and the gust sparkline
 WIND_BUCKET = 30.0
+MAX_OTHER = 64                  # other stations' serial numbers remembered (only counted)
 
 
 def _r(v: float | None, d: int = 1) -> float | None:
@@ -140,7 +141,7 @@ class WeatherFlowPlugin(Plugin):
         self.latest: dict[str, Any] = {}
         self.obs_ts = 0.0
         self.obs_t = 0.0                 # the station's own time of the latest observation
-        self.series: deque[tuple[float, float | None, float | None, float | None, float | None]] = deque(maxlen=HOURS_KEPT * 60 + 60)
+        self.series: deque[tuple[float, float | None, float | None, float | None, float | None]] = deque(maxlen=2 * (HOURS_KEPT * 60 + 60))  # AIR + SKY: two observations a minute
         self.rain: dict[str, Any] = {"day": "", "mm": 0.0, "ts": 0.0}
         self.rain_saved: dict[str, Any] = {}
         self.precip_event = 0.0
@@ -188,7 +189,8 @@ class WeatherFlowPlugin(Plugin):
             self.dropped += 1
             return
         if not self.accepts(pkt):
-            self.other.add(pkt["serial"])
+            if len(self.other) < MAX_OTHER:          # anyone on the LAN can send packets: keep the set bounded
+                self.other.add(pkt["serial"])
             return
         self.feed(pkt, self.now())
 
@@ -200,7 +202,8 @@ class WeatherFlowPlugin(Plugin):
         if kind in ("obs_st", "obs_air", "obs_sky"):
             self._obs(pkt, now)
         elif kind == "rapid_wind":
-            self.rapid.append((pkt["ts"], pkt["speed"], pkt["dir"]))
+            # calm: the station sends direction 0, which is not "from the north"
+            self.rapid.append((pkt["ts"], pkt["speed"], pkt["dir"] if pkt["speed"] > 0 else None))
         elif kind == "evt_strike":
             self.strike_events.append(pkt["ts"])
             if self.last_strike is None or pkt["ts"] >= self.last_strike[0]:
@@ -315,7 +318,7 @@ class WeatherFlowPlugin(Plugin):
                  pressure_trend=_r(self._p(trend), 2 if self.units == "imperial" else 1) if trend is not None else None,
                  trend=("" if trend is None else "steady" if abs(trend) < STEADY_HPA else "rising" if trend > 0 else "falling"),
                  wind=_r(self._w(wavg)), wind_gust=_r(self._w(L.get("wind_gust"))), wind_lull=_r(self._w(L.get("wind_lull"))),
-                 wind_dir=_r(L.get("wind_dir"), 0), wind_dir_text=tp.compass(L.get("wind_dir")),
+                 wind_dir=_r(L.get("wind_dir"), 0) if wavg else None, wind_dir_text=tp.compass(L.get("wind_dir")) if wavg else "",
                  precipitation=_r(self._rain(L.get("rain")), 2), rain_today=_r(self._rain(self.rain["mm"]), 2),
                  precip_type=PRECIP.get(int(L["precip_type"]), "none") if L.get("precip_type") is not None else "",
                  uv=_r(L.get("uv")), illuminance=_r(L.get("illuminance"), 0), solar=_r(L.get("solar"), 0),
@@ -652,8 +655,22 @@ class HistoryWidget:
             canvas.text_ellipsis(lw, y, val, 8, C_WHITE, bold=True)
             sx = lw + 9
             if label == "rain":
-                canvas.text_ellipsis(sx, y, "", 0, C_DIM)
-            spark(canvas, sx, y, canvas.w - sx, hist or [], V_SPARK, unit=unit, min_span=(0.5 if label == "rain" else None))
+                _rain_spark(canvas, sx, y, canvas.w - sx, hist or [], 0.02 if unit == "in" else 0.5)
+            else:
+                spark(canvas, sx, y, canvas.w - sx, hist or [], V_SPARK, unit=unit)
+
+
+def _rain_spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], full: float) -> None:
+    """Rain sums from zero: a dry bucket is the lowest level (blank), the top is the largest sum or ``full``."""
+    if w <= 0 or len(values) < 2:
+        return
+    vals = list(values)[-w:]
+    top = max(max(vals), full)
+    levels = canvas.glyphs.spark
+    x0 = x + w - len(vals)
+    for i, v in enumerate(vals):
+        if v > 0:
+            canvas.text_ellipsis(x0 + i, y, levels[max(1, min(len(levels) - 1, int(v / top * (len(levels) - 1) + 0.5)))], 1, V_SPARK)
 
 
 def _uptime(s: Any) -> str:
