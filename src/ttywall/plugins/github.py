@@ -27,6 +27,7 @@ EXPIRY_HEADER = "github-authentication-token-expiration"
 ALLOWED = (
     re.compile(r"^/search/issues$"),
     re.compile(r"^/repos/[\w.-]+/[\w.-]+/actions/runs$"),
+    re.compile(r"^/repos/[\w.-]+/[\w.-]+$"),  # the default branch of a repository
     re.compile(r"^/rate_limit$"),
     re.compile(r"^/user$"),
 )
@@ -46,7 +47,7 @@ REPO_URL_RE = re.compile(r"/repos/([\w.-]+/[\w.-]+)$")
 
 
 def parse_actions(lines: Any) -> list[dict[str, str]]:
-    """``owner/repo [branch] [workflow file]`` per line (branch defaults to ``main``)."""
+    """``owner/repo [branch] [workflow file]`` per line (an empty branch: the repository's default branch)."""
     out = []
     for n, line in enumerate(lines or [], 1):
         where = f"actions line {n}"
@@ -62,7 +63,6 @@ def parse_actions(lines: Any) -> list[dict[str, str]]:
                 branch = p
             else:
                 raise ValueError(f"{where}: cannot read {p[:30]!r} as a branch or a workflow file")
-        branch = branch or "main"
         out.append({"repo": parts[0], "branch": branch, "workflow": wf})
     return out
 
@@ -114,7 +114,7 @@ class GitHubPlugin(Plugin):
             "actions": {"type": "array", "maxItems": 50,
                         "items": {"type": "string", "maxLength": 200}, "title": "Actions runs",
                         "description": "One per line: owner/repo [branch] [workflow file]. The latest completed run "
-                                       "per workflow on the branch (default main)", "x-ttywall": {"order": 3}},
+                                       "per workflow on the branch (default: the repository's default branch)", "x-ttywall": {"order": 3}},
             "show": {"enum": list(T.SHOW_MODES), "default": "ids", "title": "What to show",
                      "description": "ids: id, priority, age; titles adds the title; counts: only per queue",
                      "x-ttywall": {"order": 4}},
@@ -154,6 +154,8 @@ class GitHubPlugin(Plugin):
         self._last: tuple[Snapshot, float] | None = None
         self._expiry: str = ""
         self._remaining: dict[str, int] = {}
+        self._history: dict[str, list[int]] = {}
+        self._default_branch: dict[str, str] = {}
 
     # ---- configuration --------------------------------------------------------------------------------------
 
@@ -285,8 +287,20 @@ class GitHubPlugin(Plugin):
 
     # ---- Actions --------------------------------------------------------------------------------------------
 
+    async def _default_branch_of(self, ctx: Context, repo: str) -> str:
+        """The repository's default branch (one cached GET /repos/{owner}/{repo}); ``main`` when it cannot be read."""
+        if repo in self._default_branch:
+            return self._default_branch[repo]
+        status, body = await self._get(ctx, f"/repos/{quote(repo, safe='/')}", soft403=True)
+        name = body.get("default_branch") if status == 200 and isinstance(body, dict) else None
+        if isinstance(name, str) and BRANCH_RE.match(name):
+            self._default_branch[repo] = name
+            return name
+        return "main"  # not cached: tried again on the next poll
+
     async def _runs(self, ctx: Context, line: Mapping[str, str], o: T.Options) -> list[Item]:
-        repo, branch, wf = line["repo"], line["branch"], line["workflow"]
+        repo, wf = line["repo"], line["workflow"]
+        branch = line["branch"] or await self._default_branch_of(ctx, repo)
         path = f"/repos/{quote(repo, safe='/')}/actions/runs"
         status, body = await self._get(ctx, path, {"branch": branch, "status": "completed", "per_page": "100",
                                                    "exclude_pull_requests": "true"}, cache=True,
@@ -372,6 +386,7 @@ class GitHubPlugin(Plugin):
             items += qi
             facts.update(qf)
         T.totals(results, facts)
+        T.record_history(self._history, results, facts)
         runs: list[Item] = []
         for line in actions:
             runs += await self._runs(ctx, line, o)

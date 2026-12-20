@@ -25,7 +25,7 @@ code scanning alerts.
 |---|---|---|---|
 | `url` | string (uri) | `"https://api.github.com"` | **API URL.** https://api.github.com, or https://github.example.com/api/v3 for GitHub Enterprise Server |
 | `queues` | list of text |  | **Queues.** One per line: name / options / GitHub search query, e.g. reviews / title="Review" kind=pr / is:pr is:open review:required org:example-org. Options: title max (1-100) warn crit oldest=4h kind=ticket/pr show=ids/titles/counts count_only=yes |
-| `actions` | list of text |  | **Actions runs.** One per line: owner/repo [branch] [workflow file]. The latest completed run per workflow on the branch (default main) |
+| `actions` | list of text |  | **Actions runs.** One per line: owner/repo [branch] [workflow file]. The latest completed run per workflow on the branch (default: the repository's default branch) |
 | `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: id, priority, age; titles adds the title; counts: only per queue |
 | `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: a ticket somebody is assigned to does not flash *Advanced.* |
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
@@ -66,6 +66,9 @@ get `draft:false` added unless the query contains `draft:`. A ticket matching tw
 An item `ticket/<owner>/<repo>#<n>` (or `pr/...`) per listed ticket and an item `queue/<name>` per queue. Only the
 first page of results is read, so counts of priorities, unassigned and the oldest age cover the listed tickets; the
 open count (`<queue>_open`) is GitHub's `total_count`, and `<queue>_truncated` is 1 when more matched than were listed.
+`<queue>_more` is how many matched but were not listed (not set for `count_only` or `show: counts`), and
+`<queue>_history` is the last 48 open counts, one per poll, for a sparkline (kept in memory: it starts again when
+ttywall restarts).
 
 ## Priority
 
@@ -77,7 +80,7 @@ not flash) unless `acked_when` is `never`. GitHub has no SLA: use `oldest=` and 
 
 ## Actions runs
 
-`actions` lines: `owner/repo [branch] [workflow file]` (branch defaults to `main`). The latest completed run per
+`actions` lines: `owner/repo [branch] [workflow file]` (without a branch, the repository's default branch is used: one cached `GET /repos/{owner}/{repo}` per repository, `main` if it cannot be read). The latest completed run per
 workflow on that branch (from the newest 100 runs): `failure`, `timed_out` and `startup_failure` are `ci_failed` (warn),
 `cancelled` is `ci_cancelled` (info), a run still in progress does not hide the last result. Items
 `run/<owner>/<repo>/<file>@<branch>`; facts `runs_failed` (failed runs, whatever severity they map to) and
@@ -111,8 +114,9 @@ need before building anything and never logs a response. Assignee names only wit
 
 | Widget | Shows |
 |---|---|
-| `tickets` | Table of tickets and pull requests: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE (narrow: ID, PRI, AGE first). Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`) |
+| `tickets` | Table of tickets and pull requests: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE (narrow: ID, PRI, AGE first). Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`). With `only: all`, a last row `+N more` counts what the search found beyond the queue's `max` plus the rows the box has no room for |
 | `queues` | One row per queue: open, P1, P2, P3+, unassigned, oldest. Box option `max` |
+| `tiles` | One tile per queue: the open count (big digits when the box is tall), coloured by the queue's severity, with P1 count in the label and the history as a sparkline. Box options `queue`, `max`, `size` (`auto`/`small`/`big`) |
 | `runs` | REPO, WORKFLOW, BRANCH, RESULT, AGE. Box options `max`, `only_problems` |
 | `problems` | The problems of this source |
 
