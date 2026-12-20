@@ -73,6 +73,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "hazards": "ttywall.plugins.hazards:HazardsPlugin",
     "weather": "ttywall.plugins.weather:WeatherPlugin",
     "advisories": "ttywall.plugins.advisories:AdvisoriesPlugin",
+    "calendar": "ttywall.plugins.calendar_ics:CalendarPlugin",
     "updates": "ttywall.plugins.updates:UpdatesPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
     "github": "ttywall.plugins.github:GitHubPlugin",
