@@ -347,6 +347,11 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             command_topic=n.d_entity_set(d, "next_page"), payload_press="PRESS", icon="mdi:page-next")
         add("button", dev, dev_block, "prev_page", "Previous page", both,
             command_topic=n.d_entity_set(d, "prev_page"), payload_press="PRESS", icon="mdi:page-previous")
+        if config.dashboards:
+            add("button", dev, dev_block, "next_dashboard", "Next dashboard", both,
+                command_topic=n.d_entity_set(d, "next_dashboard"), payload_press="PRESS", icon="mdi:view-dashboard")
+            add("button", dev, dev_block, "prev_dashboard", "Previous dashboard", both,
+                command_topic=n.d_entity_set(d, "prev_dashboard"), payload_press="PRESS", icon="mdi:view-dashboard")
         add("switch", dev, dev_block, "rotate", "Rotate pages", both,
             command_topic=n.d_entity_set(d, "rotate"), state_topic=n.d_entity_state(d, "rotate"),
             payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
@@ -662,7 +667,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "motion", "camera", "message",
+        valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view"}
     elif len(parts) == 4 and parts[0] == "timer":
@@ -681,7 +686,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return None if b is None else Command(entity, display, b)
     if entity == "message":
         return _parse_message(display, payload)
-    if entity in ("next_page", "prev_page", "identify", "reset_radar_view", "ack_all", "clear_messages"):
+    if entity in ("next_page", "prev_page", "next_dashboard", "prev_dashboard", "identify", "reset_radar_view", "ack_all", "clear_messages"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
         return Command(entity, display, p) if p in page_options(config, display or "") else None
@@ -969,6 +974,13 @@ class MqttBridge:
             c.next_page(d)  # type: ignore[arg-type]
         elif cmd.name == "prev_page":
             c.prev_page(d)  # type: ignore[arg-type]
+        elif cmd.name in ("next_dashboard", "prev_dashboard"):
+            names = list(self.config.dashboards)
+            if names:
+                cur = effective_dashboard(self.config, self.store.display_state(d), d)  # type: ignore[arg-type]
+                i = names.index(cur.id) if cur is not None and cur.id in names else -1
+                step = 1 if cmd.name == "next_dashboard" else -1
+                c.set_dashboard(d, names[(i + step) % len(names)])  # type: ignore[arg-type]
         elif cmd.name == "rotate":
             c.rotate(d, v)  # type: ignore[arg-type]
         elif cmd.name == "identify":

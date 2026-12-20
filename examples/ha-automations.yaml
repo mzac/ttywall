@@ -14,18 +14,21 @@
     - action: "switch.turn_{{ trigger.to_state.state }}"
       target: {entity_id: switch.ttywall_desk_1_screen}
 
-- alias: Desk button, press acknowledges all problems
+# One button (a Zigbee button here), three gestures: single = next page, double = next dashboard, long = acknowledge all.
+# Replace event.desk_button_action with your button's event entity; the event_type names (single, double, long) are
+# the ones many Zigbee2MQTT / ZHA buttons use, check yours under Developer tools > States.
+- alias: Desk button, single press shows the next page
   triggers:
     - trigger: state
-      entity_id: event.desk_button_action     # replace with your button's entity
+      entity_id: event.desk_button_action
   conditions:
     - condition: template
       value_template: "{{ trigger.to_state.attributes.event_type == 'single' }}"
   actions:
     - action: button.press
-      target: {entity_id: button.ttywall_acknowledge_all}
+      target: {entity_id: button.ttywall_desk_1_next_page}
 
-- alias: Desk button, double press shows the next page
+- alias: Desk button, double press shows the next dashboard
   triggers:
     - trigger: state
       entity_id: event.desk_button_action
@@ -34,7 +37,23 @@
       value_template: "{{ trigger.to_state.attributes.event_type == 'double' }}"
   actions:
     - action: button.press
-      target: {entity_id: button.ttywall_desk_1_next_page}
+      target: {entity_id: button.ttywall_desk_1_next_dashboard}
+
+- alias: Desk button, long press acknowledges all problems
+  triggers:
+    - trigger: state
+      entity_id: event.desk_button_action
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.event_type == 'long' }}"
+  actions:
+    - action: button.press
+      target: {entity_id: button.ttywall_acknowledge_all}
+
+# A second button (or a 'hold' gesture) can go back: button.ttywall_desk_1_previous_page and
+# button.ttywall_desk_1_previous_dashboard exist per display too.
+# The select entities work as well: select.select_next on select.ttywall_desk_1_dashboard, or
+# select.select_option with a dashboard name.
 
 - alias: A critical problem wakes the screen even when nobody is in the office
   triggers:
