@@ -10,10 +10,10 @@ import time
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
-from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot
-from ttywall.plugin_api import SourceView, TermProfile
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, Tile,
-                                     draw_table, draw_tiles, fmt_age, fmt_num, meter_row, notice, read_capped)
+from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView
+from ttywall.plugin_api import TermProfile
+from ttywall.plugins._common import (C_GREEN, C_RED, C_WHITE, C_YELLOW, ProblemsWidget, Tile, draw_tiles, fmt_age,
+                                     fmt_num, meter_row, notice, read_capped)
 
 MAX_BODY = 8 * 1024 * 1024
 MAX_GROUPS = 500
@@ -36,12 +36,10 @@ TYPE_WORD = {"garbage_collection": "garbage collection", "verificationjob": "ver
              "verify_group": "verify", "verify_snapshot": "verify", "prunejob": "prune", "prune": "prune",
              "syncjob": "sync", "backup": "backup"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-SEVERITY_DEFAULTS = {"datastore_unavailable": "crit", "datastore_full": "warn", "datastore_critical": "crit", "backup_late": "warn",
-                     "backup_very_late": "crit", "verify_failed": "crit", "task_failed": "warn"}
+SEVERITY_DEFAULTS = {"datastore_unavailable": "crit", "datastore_full": "warn", "datastore_critical": "crit",
+                     "verify_failed": "crit", "task_failed": "warn"}
 
 
-_RANK = {"crit": 0, "warn": 1, "info": 2, "unknown": 3, "ok": 4}
-_FG = {"crit": C_RED, "warn": C_YELLOW, "ok": C_GREEN, "info": C_GREY, "unknown": C_GREY}
 
 
 def fmt_bytes(n: float) -> str:
@@ -76,23 +74,17 @@ class PbsPlugin(Plugin):
             "ignore_groups": {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 100,
                               "title": "Ignore backup groups",
                               "description": "Patterns of store/type/id or store/namespace/type/id (for example "
-                                             "main/vm/9*, */host/test-* or main/lab/*): "
-                                             "not shown and never late", "x-ttywall": {"order": 4}},
+                                             "main/vm/9*, */host/test-* or main/lab/*): not published, so never late",
+                              "x-ttywall": {"order": 4}},
             "warn_usage": {"type": "number", "minimum": 0, "maximum": 100, "default": 85,
                            "title": "Datastore warning at (%)", "x-ttywall": {"order": 5}},
             "crit_usage": {"type": "number", "minimum": 0, "maximum": 100, "default": 95,
                            "title": "Datastore critical at (%)", "x-ttywall": {"order": 6}},
-            "backup_warn_hours": {"type": "number", "minimum": 0, "maximum": 8760, "default": 26,
-                                  "title": "Backup late after (hours)",
-                                  "description": "Age of a group's newest backup; 0: off", "x-ttywall": {"order": 7}},
-            "backup_crit_hours": {"type": "number", "minimum": 0, "maximum": 8760, "default": 50,
-                                  "title": "Backup very late after (hours)", "description": "0: off",
-                                  "x-ttywall": {"order": 8}},
             "task_window_hours": {"type": "number", "minimum": 1, "maximum": 720, "default": 72,
                                   "title": "Look at tasks of the last (hours)",
                                   "description": "A failed garbage collection, verify, prune, sync or backup task is a "
                                                  "problem until the same job runs well again, or this time passes",
-                                  "x-ttywall": {"order": 9, "advanced": True}},
+                                  "x-ttywall": {"order": 7, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": t} for k, d, t in (
@@ -100,11 +92,9 @@ class PbsPlugin(Plugin):
                                                                "maintenance)"),
                              ("datastore_full", "warn", "datastore above the warning level"),
                              ("datastore_critical", "crit", "datastore above the critical level"),
-                             ("backup_late", "warn", "backup late"),
-                             ("backup_very_late", "crit", "backup very late"),
                              ("verify_failed", "crit", "verify task failed"),
                              ("task_failed", "warn", "garbage collection, prune, sync or backup task failed"))},
-                         "x-ttywall": {"order": 10, "advanced": True}},
+                         "x-ttywall": {"order": 8, "advanced": True}},
         },
     }
 
@@ -158,7 +148,6 @@ class PbsPlugin(Plugin):
         wanted = {str(d) for d in cfg.get("datastores") or []}
         ignore = [str(p) for p in cfg.get("ignore_groups") or []]
         warn_use, crit_use = float(cfg.get("warn_usage", 85)), float(cfg.get("crit_usage", 95))
-        warn_h, crit_h = float(cfg.get("backup_warn_hours", 26)), float(cfg.get("backup_crit_hours", 50))
         items: list[Item] = []
         facts: dict[str, Any] = {}
 
@@ -193,7 +182,7 @@ class PbsPlugin(Plugin):
         facts["fullest_pct"] = max((s["pct"] for s in stores), default=0.0)
         facts["datastores_unavailable"] = sum(1 for s in stores if s["level"] == "unavailable")
 
-        backups: list[dict[str, Any]] = []
+        backups: list[float | None] = []
         for st in sorted(s["name"] for s in stores if s["level"] != "unavailable"):
             groups = []
             for ns in await self._namespaces(ctx, st):
@@ -208,23 +197,16 @@ class PbsPlugin(Plugin):
                 if any(fnmatch.fnmatchcase(path, p) for p in ignore) or len(backups) >= MAX_GROUPS:
                     continue
                 ok = isinstance(last, (int, float)) and not isinstance(last, bool) and last > 0
-                age = max(0.0, now - float(last)) if ok else None
-                level = Severity.OK
-                if age is None or (crit_h and age >= crit_h * 3600):
-                    level = Severity.parse(sev["backup_very_late"])
-                elif warn_h and age >= warn_h * 3600:
-                    level = Severity.parse(sev["backup_late"])
-                if age is None:
-                    detail = "no backup yet"
-                else:
-                    detail = f"last backup {fmt_age(age)} ago" + (", late" if level is not Severity.OK else "")
-                items.append(Item(f"backup/{path}", path, level, detail, labels={
+                # the item stays ok: the store judges the age by problems.backups (core/backups.py, one home of the
+                # limits) and raises the late problem; the core backups box shows these groups
+                detail = f"newest backup at {time.strftime('%Y-%m-%d %H:%M', time.gmtime(float(last)))} UTC" if ok \
+                    else "no backup yet"
+                items.append(Item(f"backup/{path}", path, Severity.OK, detail, labels={
                     "kind": "backup", "backup": path, "backup_last_ok": f"{float(last):.0f}" if ok else ""}))
-                backups.append({"name": path, "age": age, "level": level.name.lower()})
-        backups.sort(key=lambda b: (_RANK.get(b["level"], 9), -(b["age"] if b["age"] is not None else 1e12)))
-        facts["backups"] = backups[:MAX_LISTED]
+                backups.append(float(last) if ok else None)
         facts["backup_count"] = len(backups)
-        facts["backups_late"] = sum(1 for b in backups if b["level"] != "ok")
+        facts["backups_never"] = sum(1 for b in backups if b is None)
+        facts["oldest_backup"] = min((b for b in backups if b is not None), default=None)
 
         window = float(cfg.get("task_window_hours", 72)) * 3600
         tasks = await self._get(ctx, "/nodes/localhost/tasks",
@@ -270,7 +252,7 @@ class PbsPlugin(Plugin):
 
 
 class SummaryWidget:
-    """KPI blocks: datastores, fullest, late backups, failed jobs."""
+    """KPI blocks: fullest datastore, backup groups (and the oldest newest backup), failed jobs."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
@@ -280,12 +262,13 @@ class SummaryWidget:
         if "datastore_count" not in f:
             notice(canvas, view, "no data")
             return
-        late, failed = f.get("backups_late", 0), f.get("failed_task_count", 0)
+        failed, never, oldest = f.get("failed_task_count", 0), f.get("backups_never", 0), f.get("oldest_backup")
         down = f.get("datastores_unavailable", 0)
         tiles = [Tile("fullest", f"{f.get('fullest_pct', 0):.0f}%", C_RED if down else C_WHITE,
                       f"{down} unavailable" if down else f"{f['datastore_count']} datastores"),
-                 Tile("backups", fmt_num(f.get("backup_count", 0)), C_GREEN if not late else C_YELLOW,
-                      f"{late} late" if late else "all in time"),
+                 Tile("backup groups", fmt_num(f.get("backup_count", 0)), C_RED if never else C_WHITE,
+                      f"{never} never backed up" if never else
+                      f"oldest {fmt_age(max(0.0, view.now - oldest))}" if isinstance(oldest, (int, float)) else ""),
                  Tile("failed jobs", fmt_num(failed), C_RED if failed else C_GREEN,
                       "needs attention" if failed else "none")]
         if view.status.state.value != "fresh":
@@ -317,37 +300,6 @@ class DatastoresWidget:
             meter_row(canvas, y, s["name"], pct / 100, text, fg, name_w, val_w)
 
 
-class BackupsWidget:
-    """Newest backup of every group, worst first. Box options ``max`` and ``only_problems``."""
-
-    COLUMNS = (Column("STATE", 5, 10), Column("GROUP", 8, 9, max_width=40), Column("AGE", 6, 3))
-
-    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        o = options or {}
-        self.max = int(o["max"]) if o.get("max") else None
-        self.only_problems = bool(o.get("only_problems"))
-
-    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
-        rows_in = view.facts.get("backups")
-        if not isinstance(rows_in, list):
-            notice(canvas, view, "no data")
-            return
-        if self.only_problems:
-            rows_in = [b for b in rows_in if b["level"] != "ok"]
-        rows_in = sorted(rows_in, key=lambda b: (_RANK.get(b["level"], 9), -(1e12 if b["age"] is None else b["age"])))
-        if not rows_in:
-            notice(canvas, view, "all backups in time" if view.facts.get("backup_count") else "no backup groups")
-            return
-        if self.max:
-            rows_in = rows_in[: self.max]
-        rows = [(Cell(b["level"].upper(), _FG.get(b["level"], C_GREY), True), Cell(b["name"], C_WHITE),
-                 Cell("never" if b["age"] is None else fmt_age(b["age"]), C_DIM if b["level"] == "ok" else C_GREY))
-                for b in rows_in]
-        draw_table(canvas, self.COLUMNS, rows)
-
-
-PbsPlugin.widgets = {"summary": SummaryWidget, "datastores": DatastoresWidget, "backups": BackupsWidget,
-                     "problems": ProblemsWidget}
+PbsPlugin.widgets = {"summary": SummaryWidget, "datastores": DatastoresWidget, "problems": ProblemsWidget}
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 DatastoresWidget.size_hints = SizeHints((30, 3), (60, 8), None, "both")
-BackupsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

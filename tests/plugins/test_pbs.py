@@ -63,7 +63,8 @@ async def test_healthy(pbs):
     assert k["datastore/main"].detail.startswith("50% used")
     it = k["backup/main/vm/100"]  # the core backups widget convention
     assert it.labels["backup"] == "main/vm/100" and it.labels["backup_last_ok"] == f"{NOW - 3 * H:.0f}"
-    assert snap.facts["failed_task_count"] == 0 and snap.facts["backups_late"] == 0
+    assert snap.facts["failed_task_count"] == 0 and snap.facts["backups_never"] == 0
+    assert snap.facts["oldest_backup"] == NOW - 20 * H
 
 
 async def test_datastore_levels_and_filter(pbs):
@@ -79,29 +80,38 @@ async def test_datastore_levels_and_filter(pbs):
     assert k["datastore/main"].severity is Severity.OK and k["datastore/offsite"].severity is Severity.WARN
 
 
-async def test_backup_age_appears_clears_and_ignore(pbs):
+async def test_backup_groups_are_jobs_the_core_judges(pbs):
+    """The plugin publishes every group as an ok job item; the store raises the late problem (problems.backups)."""
+    from ttywall.core.state import Store
+
     pbs.groups["main"][2]["last-backup"] = NOW - 27 * H
-    k = by_key(await poll(pbs))
-    assert k["backup/main/host/node1"].severity is Severity.WARN and "late" in k["backup/main/host/node1"].detail
-    pbs.groups["main"][2]["last-backup"] = NOW - 60 * H
-    assert by_key(await poll(pbs))["backup/main/host/node1"].severity is Severity.CRIT
+    snap = await poll(pbs)
+    it = by_key(snap)["backup/main/host/node1"]
+    assert it.severity is Severity.OK and "backup_judged" not in it.labels
+    store = Store(clock=lambda: NOW)
+    store.register_source("pbs1", 600, widgets={})
+    store.publish("pbs1", snap)
+    late = {p.item_key: p for p in store.problems()}
+    assert late["backup/main/host/node1"].severity is Severity.WARN and "late" in late["backup/main/host/node1"].detail
     pbs.groups["main"][2].pop("last-backup")
-    k = by_key(await poll(pbs))["backup/main/host/node1"]
-    assert k.severity is Severity.CRIT and k.labels["backup_last_ok"] == "" and k.detail == "no backup yet"
+    snap = await poll(pbs)
+    it = by_key(snap)["backup/main/host/node1"]
+    assert it.labels["backup_last_ok"] == "" and it.detail == "no backup yet" and snap.facts["backups_never"] == 1
+    store.publish("pbs1", snap)
+    assert {p.item_key: p for p in store.problems()}["backup/main/host/node1"].severity is Severity.CRIT
     assert "backup/main/host/node1" not in by_key(await poll(pbs, ignore_groups=["*/host/*"]))
     pbs.groups["main"][2]["last-backup"] = NOW - 1 * H  # a new backup clears it
-    assert by_key(await poll(pbs))["backup/main/host/node1"].severity is Severity.OK
-    pbs.groups["main"][2]["last-backup"] = NOW - 100 * H
-    assert by_key(await poll(pbs, backup_warn_hours=0, backup_crit_hours=0))["backup/main/host/node1"].severity is Severity.OK
+    store.publish("pbs1", await poll(pbs))
+    assert "backup/main/host/node1" not in {p.item_key for p in store.problems()}
 
 
 async def test_namespaces_and_servers_without_them(pbs):
     pbs.ns_groups = {("main", "lab"): [{"backup-type": "vm", "backup-id": "300", "last-backup": NOW - 30 * H}],
                      ("main", "lab/deep"): [{"backup-type": "ct", "backup-id": "301", "last-backup": NOW - H}]}
     k = by_key(await poll(pbs))
-    assert k["backup/main/lab/vm/300"].severity is Severity.WARN
+    assert k["backup/main/lab/vm/300"].labels["backup_last_ok"] == f"{NOW - 30 * H:.0f}"
     assert k["backup/main/lab/vm/300"].labels["backup"] == "main/lab/vm/300"
-    assert k["backup/main/lab/deep/ct/301"].severity is Severity.OK
+    assert "backup/main/lab/deep/ct/301" in k
     assert "backup/main/vm/100" in k  # the root namespace stays
     assert "backup/main/lab/vm/300" not in by_key(await poll(pbs, ignore_groups=["main/lab/*"]))
     pbs.ns_groups = None  # an older server: the namespace list answers 404, only the root is read
@@ -197,7 +207,7 @@ async def test_widget_golden_frames(pbs):
     pbs.tasks.append({"upid": "u6", "worker_type": "garbage_collection", "worker_id": "main",
                       "starttime": NOW - 2 * H, "endtime": NOW - 2 * H + 5, "status": "ERROR: gc failed"})
     view = view_of(await poll(pbs), now=NOW)
-    for wn in ("summary", "datastores", "backups", "problems"):
+    for wn in ("summary", "datastores", "problems"):
         check_golden(f"pbs_{wn}", PbsPlugin.widgets[wn]({}), view)
 
 
@@ -208,4 +218,3 @@ async def test_widgets_survive_tiny_empty_and_stale_views(pbs):
         for w in PbsPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
-        render(PbsPlugin.widgets["backups"]({"only_problems": True, "max": 2}), view, 80, 24, LINUX)

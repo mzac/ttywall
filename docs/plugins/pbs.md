@@ -29,18 +29,14 @@ dashboard) or give a `ca_file`.
 | `url` * | string (uri) |  | **Server URL.** e.g. https://pbs.example.com:8007 |
 | `token_id` * | string |  | **API token ID.** user@realm!tokenname, e.g. wall@pbs!ttywall |
 | `datastores` | list of text |  | **Datastores.** Only these; empty: every datastore the token can see |
-| `ignore_groups` | list of text |  | **Ignore backup groups.** Patterns of store/type/id or store/namespace/type/id (for example main/vm/9*, */host/test-* or main/lab/*): not shown and never late |
+| `ignore_groups` | list of text |  | **Ignore backup groups.** Patterns of store/type/id or store/namespace/type/id (for example main/vm/9*, */host/test-* or main/lab/*): not published, so never late |
 | `warn_usage` | number | `85` | **Datastore warning at (%).** |
 | `crit_usage` | number | `95` | **Datastore critical at (%).** |
-| `backup_warn_hours` | number | `26` | **Backup late after (hours).** Age of a group's newest backup; 0: off |
-| `backup_crit_hours` | number | `50` | **Backup very late after (hours).** 0: off |
 | `task_window_hours` | number | `72` | **Look at tasks of the last (hours).** A failed garbage collection, verify, prune, sync or backup task is a problem until the same job runs well again, or this time passes *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.datastore_unavailable` | `ok` / `info` / `warn` / `crit` | `"crit"` | **datastore unavailable (offline, not mounted, maintenance).** |
 | `severity.datastore_full` | `ok` / `info` / `warn` / `crit` | `"warn"` | **datastore above the warning level.** |
 | `severity.datastore_critical` | `ok` / `info` / `warn` / `crit` | `"crit"` | **datastore above the critical level.** |
-| `severity.backup_late` | `ok` / `info` / `warn` / `crit` | `"warn"` | **backup late.** |
-| `severity.backup_very_late` | `ok` / `info` / `warn` / `crit` | `"crit"` | **backup very late.** |
 | `severity.verify_failed` | `ok` / `info` / `warn` / `crit` | `"crit"` | **verify task failed.** |
 | `severity.task_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **garbage collection, prune, sync or backup task failed.** |
 
@@ -60,8 +56,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Datastore unavailable (offline, a removable datastore not mounted, maintenance mode `offline`) | crit (`datastore_unavailable`); its groups are not read |
 | Datastore at or above `warn_usage` (default 85 %) | warn (`datastore_full`) |
 | Datastore at or above `crit_usage` (default 95 %) | crit (`datastore_critical`) |
-| Newest backup of a group older than `backup_warn_hours` (default 26) | warn (`backup_late`) |
-| Newest backup older than `backup_crit_hours` (default 50), or a group with no backup | crit (`backup_very_late`) |
+| Newest backup of a group older than 26 h / 50 h, or a group with no backup | warn / crit, raised by the core from `problems.backups` (see below) |
 | The latest verify task of a job or group failed | crit (`verify_failed`) |
 | The latest garbage collection, prune, sync or backup task of a job failed | warn (`task_failed`) |
 | PBS not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
@@ -83,22 +78,27 @@ cluster that backs up into its own namespace is covered. A group in a namespace 
 (for example `main/lab/vm/300`); `ignore_groups` matches that name (`main/lab/*` hides a whole namespace). A server
 older than PBS 2.2 has no namespaces: only the root is read.
 
-## Backups widget
+## Late backups and the backups box
 
-Every backup group is published with the labels `backup` (`store/type/id`) and `backup_last_ok` (epoch seconds of the
-newest backup, empty when there is none), so a core `backups` box shows them next to other sources (docs/plugins.md,
-core widgets). The core widget measures the age itself with its own limits; this source raises its own
-problems from `backup_warn_hours`/`backup_crit_hours`. `ignore_groups` (patterns of `store/type/id`, such as
-`*/host/test-*`) hides groups from both. PBS reports the time of the newest snapshot, whether or not it verified.
+Every backup group is published as one backup job: an `ok` item with the labels `backup` (`store/type/id`, or
+`store/namespace/type/id`) and `backup_last_ok` (epoch seconds of the newest backup, empty when there is none). The
+core judges the age (docs/plugins.md, core widgets): a group whose newest backup is older than the limits of the
+settings section `problems.backups` (default 26 h warn, 50 h crit, per job through `jobs`, for example
+`{match: "offsite/*", warn_age: 8d, crit_age: 10d}`) or that never had one is a late-backup problem in the problems
+list, flashing and MQTT, and it ends with the next backup. A core `backups` box (`sources: [<this source's id>]`)
+lists the groups with the same limits. Such a problem is the store's, so this source's own `problems` widget does not
+list it. `ignore_groups` (patterns such as `*/host/test-*`) keeps a group out entirely. PBS reports the time of the
+newest snapshot, whether or not it verified; a failed verify is its own problem (above).
 
 ## Widgets
 
 | Widget | Shows |
 |---|---|
-| `summary` | KPI blocks: fullest datastore, backups (and how many are late), failed jobs. Renders from 40x8 |
+| `summary` | KPI blocks: fullest datastore, backup groups (with the age of the oldest newest backup, or how many never had one), failed jobs. Renders from 40x8 |
 | `datastores` | One bar per datastore with the share used and the size, coloured by its severity; an unavailable one first, in red |
-| `backups` | Table of the backup groups, worst first, with the age of the newest backup. Box options `max` and `only_problems` |
-| `problems` | The problems of this source |
+| `problems` | The problems this source raises (datastores, failed tasks; late backups are in the core problems list) |
+
+For the backup groups use the core `backups` box (above).
 
 ## Request rate
 
