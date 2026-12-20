@@ -114,6 +114,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+| `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS. |
 
 **Built-in**
 
