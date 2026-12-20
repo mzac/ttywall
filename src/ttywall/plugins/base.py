@@ -75,6 +75,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "printer3d": "ttywall.plugins.printer3d:Printer3dPlugin",
     "promql": "ttywall.plugins.promql:PromqlPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
+    "proxmox": "ttywall.plugins.proxmox:ProxmoxPlugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",

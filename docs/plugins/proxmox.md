@@ -1,0 +1,83 @@
+# Proxmox VE plugin (`proxmox`)
+
+Shows a Proxmox VE cluster (or a single node): nodes online with CPU and memory, VMs and containers that are not
+running although they should be, storage usage, HA service problems, failing replication jobs, the newest good
+backup of every node and cluster quorum. One source per cluster; ask any node. Read-only: every request is a `GET`
+on a fixed allow-list of `/api2/json` paths (`cluster/status`, `cluster/resources`, `cluster/ha/status/current`,
+`cluster/tasks`, `nodes/<node>/replication`, `version`); the plugin refuses to build any other path.
+
+## The account to create
+
+An API token with the read-only `PVEAuditor` role, nothing else:
+
+1. Datacenter > Permissions > Users: add `ttywall@pve` (realm `pve`, no password needed).
+2. Datacenter > Permissions > API Tokens: add token `wall` for that user. Tick **Privilege Separation** only if you
+   then also give the token itself the role. The token ID is `ttywall@pve!wall`; the secret is shown once.
+3. Datacenter > Permissions: add path `/`, the user (and token if privilege-separated), role `PVEAuditor`,
+   propagate.
+
+Enter the token ID as `token_id` and the secret as the `token_secret` secret. A self-signed certificate (the Proxmox
+default): copy the SHA-256 fingerprint from the node's Certificates page into `fingerprint`, or give `ca_file`.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `url` * | string (uri) |  | **Proxmox VE URL.** Any node of the cluster, e.g. https://pve1.example.net:8006 (the plugin adds /api2/json; a self-signed certificate: pin it with `fingerprint`) |
+| `token_id` * | string |  | **API token ID.** user@realm!tokenname, e.g. ttywall@pve!wall |
+| `expected_running` | list of text |  | **Guests that must run.** One per line, VM ID or name pattern (* and ? allowed). A stopped guest that matches, or that HA wants started, is a problem |
+| `ignore` | list of text |  | **Ignored.** One per line, patterns of guest names/IDs, storages and nodes that are never a problem *Advanced.* |
+| `storage_warn` | number | `85` | **Storage warning.** (%) *Advanced.* |
+| `storage_crit` | number | `95` | **Storage critical.** (%) *Advanced.* |
+| `mem_warn` | number | `90` | **Node memory warning.** (%) *Advanced.* |
+| `backups` | boolean | `true` | **Backups.** Offer the newest good vzdump backup of every node to the backups widget; a failed run is a warning *Advanced.* |
+| `replication` | boolean | `true` | **Replication.** A replication job with failures is a warning (one extra request per online node) *Advanced.* |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `token_secret` | Secret (the UUID) of the API token; the token needs the PVEAuditor role | `token_secret_file: /path` or `token_secret_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+## What counts as a problem
+
+| Condition | Severity |
+|---|---|
+| Cluster without quorum (the cluster is read-only) | crit |
+| Node offline | crit |
+| Node memory at or above `mem_warn` | warn |
+| VM/CT stopped that matches `expected_running` | crit |
+| VM/CT stopped that HA wants started (request state `started`) | warn |
+| Storage at or above `storage_warn` / `storage_crit` | warn / crit |
+| Storage not `available` | crit |
+| HA service in state `error` or `fence` | crit |
+| HA service in state `recovery`, or an HA agent (LRM) not answering | warn |
+| Replication job with failures (`fail_count` above 0 or an error) | warn |
+| Newest finished vzdump task of a node did not end `OK` (`WARNINGS` is accepted) | warn |
+| Proxmox VE not reachable | the source is `failed`; the last data stays on screen with its age |
+| Wrong token or missing role | `auth failed`, not retried quickly |
+
+Templates are not guests. A stopped guest that nothing expects to run is not a problem. Shared storage (listed once
+per node by Proxmox) is shown once; local storage as `node/name`. A cluster without HA configured has no HA problems.
+A single node has no quorum item.
+
+## Backups
+
+Each node that has vzdump tasks in the cluster task list gives one item with the labels `backup` (`<node> vzdump`)
+and `backup_last_ok` (end time of its newest good run), which the core `backups` widget turns into an age with its
+own limits (docs/plugins.md, `backups`). The task list holds only recent history: a node whose last run has rotated
+out shows no item. Switch off with `backups: false`.
+
+## Widgets
+
+`proxmox.summary` (quorum, nodes, guests, fullest storage), `proxmox.nodes`, `proxmox.guests` (not running first;
+options `max`, `all` to list running guests too), `proxmox.storage` (options `max`), `proxmox.problems`.
+
+## Request rate
+
+Every 30 seconds: 3 requests (`cluster/status`, `cluster/resources`, `cluster/ha/status/current`) plus
+`cluster/tasks` (backups) plus one `replication` request per online node (switch off with `replication: false`).
