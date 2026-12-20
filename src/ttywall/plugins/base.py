@@ -62,6 +62,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "ping": "ttywall.plugins.ping:PingPlugin",
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
+    "bgp": "ttywall.plugins.bgp:BgpPlugin",
     "domains": "ttywall.plugins.domains:DomainsPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
