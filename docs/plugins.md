@@ -81,6 +81,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
+| `ceph` | [Ceph](plugins/ceph.md) | Cluster health, OSDs, PGs and capacity from the Ceph manager's Prometheus module. |
 | `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |
 | `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
@@ -91,6 +92,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
 | `truenas` | [TrueNAS](plugins/truenas.md) | Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS. |
 | `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
+| `zfs` | [ZFS](plugins/zfs.md) | ZFS pool health and capacity from zfs_exporter or node_exporter. |
 
 **Home**
 
