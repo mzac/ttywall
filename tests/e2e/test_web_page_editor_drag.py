@@ -8,6 +8,7 @@ import random
 
 import pytest
 
+from tests.e2e.helpers import settle
 from tests.e2e.test_web_page_editor import (BOXES, CHROMIUM, DESKTOP, PHONE, base, cell_px, centre,  # noqa: F401
                                             open_editor, overlap_free, set_boxes, sync_playwright, two_boxes)
 
@@ -44,10 +45,6 @@ def drag(pg, x, y, dx, dy, steps=12, trace=None, release=True):
             trace.append(pg.evaluate(BOXES))
     if release:
         pg.mouse.up()
-
-
-def settle(pg):
-    pg.wait_for_timeout(500)
 
 
 @pytest.fixture()
