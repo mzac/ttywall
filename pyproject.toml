@@ -16,8 +16,8 @@ dependencies = [
     "jsonschema",
     "cryptography",
     "Jinja2",
-    "icalendar",  # source `calendar`: ICS parsing (VTIMEZONE, all-day), imported only by plugins/_ical.py
-    "recurring-ical-events",  # source `calendar`: RRULE/RDATE/EXDATE/RECURRENCE-ID expansion
+    "icalendar>=6.1",  # source `calendar`: ICS parsing (VTIMEZONE, all-day), imported only by plugins/_ical.py
+    "recurring-ical-events>=3",  # source `calendar`: RRULE/RDATE/EXDATE/RECURRENCE-ID expansion
     "Pillow",  # graphics pages (D26); imported lazily, the server runs text-only without it
 ]
 

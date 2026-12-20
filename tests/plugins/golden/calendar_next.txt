@@ -1,7 +1,7 @@
 === 40x8 linux-blocks ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -19,7 +19,7 @@ Sat 19 Dec 15:00-17:00
 === 40x8 linux ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -37,7 +37,7 @@ Sat 19 Dec 15:00-17:00
 === 40x8 xterm ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -55,7 +55,7 @@ Sat 19 Dec 15:00-17:00
 === 80x24 linux-blocks ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -105,7 +105,7 @@ Sat 19 Dec 15:00-17:00
 === 80x24 linux ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -155,7 +155,7 @@ Sat 19 Dec 15:00-17:00
 === 80x24 xterm ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 
@@ -205,7 +205,7 @@ Sat 19 Dec 15:00-17:00
 === 240x67 linux-blocks ===
 Next in 2h
 Network maintenance window
-Sat 19 Dec 15:00-17:00
+Sat 19 Dec 15:00-17:00  Team
 
 
 

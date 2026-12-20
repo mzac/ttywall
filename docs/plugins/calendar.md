@@ -26,15 +26,15 @@ One source is one calendar; add a source per calendar. Several calendars on one 
 ## Request rate
 
 Default interval **10 minutes**, minimum 1 minute. One request per poll, with a size limit of 8 MB.
-The feed is parsed on the server's event loop; a very large feed (many years of events) costs some CPU per poll,
-so keep the interval long for those.
+The feed is parsed in a worker thread, off the event loop; a very large feed (many years of events) still costs some
+CPU per poll, so keep the interval long for those.
 
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `name` | string |  | **Calendar name.** Shown on the wall next to the events (optional) |
+| `name` | string |  | **Calendar name.** Shown under the next event in the `next` widget (optional) |
 | `timezone` | string | `"UTC"` | **Time zone.** Where the wall is: events are shown in it, and events without a time zone and all-day events are read in it |
 | `days` | integer | `7` | **Days ahead.** (days) |
 | `color` | `blue` / `green` / `cyan` / `red` / `yellow` / `magenta` / `grey` / `white` | `"cyan"` | **Colour.** Colour of this calendar's events (16-colour console) |
@@ -74,7 +74,7 @@ other source.
 | Widget | Shows |
 |---|---|
 | `agenda` | Day headings (Today, Tomorrow, then the date) with time range and title per event; all-day events say `all day`; a running event is bold. Option `max` limits the events. Renders from 34x7; the last line says `+N more` when the box is full |
-| `next` | `Next in 2h 05m` / `Now ends in 20 min` with the title and date below. For a KPI block |
+| `next` | `Next in 2h 05m` / `Now ends in 20 min` with the title, then the date and the calendar's `name`. For a KPI block |
 | `today` | Compact: start time (or `now`, `all day`) and title for what is left of today. Renders from 24x3. Option `max` |
 
 The widgets count from the clock at drawing time, so the countdown and the list stay right between polls; finished

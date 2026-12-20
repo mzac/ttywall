@@ -54,7 +54,7 @@ class CalendarPlugin(Plugin):
         "additionalProperties": False,
         "properties": {
             "name": {"type": "string", "maxLength": 40, "title": "Calendar name",
-                     "description": "Shown on the wall next to the events (optional)", "x-ttywall": {"order": 1}},
+                     "description": "Shown under the next event in the `next` widget (optional)", "x-ttywall": {"order": 1}},
             "timezone": {"type": "string", "format": "timezone", "default": "UTC", "title": "Time zone",
                          "description": "Where the wall is: events are shown in it, and events without a time zone "
                                         "and all-day events are read in it",
@@ -109,8 +109,8 @@ class CalendarPlugin(Plugin):
         today0 = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
         horizon = today0 + timedelta(days=int(ctx.config.get("days") or 7))
         data = await self._fetch(ctx, url)
-        try:
-            events, skipped = parse(data, today0, horizon, tz)
+        try:  # a big feed costs CPU: parsed off the event loop (pure function, no shared state)
+            events, skipped = await asyncio.get_running_loop().run_in_executor(None, parse, data, today0, horizon, tz)
         except NotCalendar as e:
             raise ValueError(str(e)) from None
         busy_only = bool(ctx.config.get("busy_only"))
@@ -120,7 +120,7 @@ class CalendarPlugin(Plugin):
         items: list[Item] = []
         seen: dict[str, int] = {}
         for ev in events:
-            if ev.end <= now and not ev.allday:
+            if ev.end <= now:  # all-day events end at midnight after their last day
                 continue
             hit = any(w in ev.title.lower() for w in words)  # matched on the real title, shown or not
             title = BUSY if busy_only else (ev.title or "(no title)")
@@ -159,7 +159,7 @@ def _when(ev: Event, tz: Any) -> str:
 class Ev:
     """An event item read back for drawing."""
 
-    __slots__ = ("title", "start", "end", "allday", "colour", "key", "info", "tz")
+    __slots__ = ("title", "start", "end", "allday", "colour", "key", "info", "tz", "cal")
 
     def __init__(self, it: Item) -> None:
         lab = it.labels
@@ -170,6 +170,7 @@ class Ev:
         self.info = it.severity is Severity.INFO
         self.tz = zone(lab.get("tz", "UTC"))
         self.key = it.key
+        self.cal = lab.get("calendar", "")
 
 
 def events_of(view: SourceView) -> list[Ev]:
@@ -330,8 +331,8 @@ class NextWidget:
         canvas.text_ellipsis(0, 1, e.title, canvas.w, e.colour, bold=True)
         if canvas.h > 2:
             s = datetime.fromtimestamp(e.start, e.tz)
-            canvas.text_ellipsis(0, 2, s.strftime("%a %d %b") + (", all day" if e.allday else f" {_span(e)}"),
-                                 canvas.w, C_GREY)
+            line = s.strftime("%a %d %b") + (", all day" if e.allday else f" {_span(e)}")
+            canvas.text_ellipsis(0, 2, line + (f"  {e.cal}" if e.cal else ""), canvas.w, C_GREY)
 
 
 CalendarPlugin.widgets = {"agenda": AgendaWidget, "today": TodayWidget, "next": NextWidget}

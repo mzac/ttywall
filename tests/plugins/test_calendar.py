@@ -186,3 +186,18 @@ async def test_keyword_info_appears_and_clears(ics):
     assert any(i.severity is Severity.INFO for i in (await poll(ics, keywords=["maintenance"])).items)
     ics.body = ICS.replace("Network maintenance window", "Network update window")  # the problem clears
     assert not any(i.severity is Severity.INFO for i in (await poll(ics, keywords=["maintenance"])).items)
+
+
+async def test_allday_ended_yesterday_is_left_out_today_is_kept(ics):
+    extra = ("BEGIN:VEVENT\r\nUID:y1@example.com\r\nDTSTART;VALUE=DATE:20261218\r\nDTEND;VALUE=DATE:20261219\r\n"
+             "SUMMARY:Yesterday trip\r\nEND:VEVENT\r\n"
+             "BEGIN:VEVENT\r\nUID:t1@example.com\r\nDTSTART;VALUE=DATE:20261219\r\nDTEND;VALUE=DATE:20261220\r\n"
+             "SUMMARY:Office closed\r\nEND:VEVENT\r\nEND:VCALENDAR")
+    ics.body = ICS.replace("END:VCALENDAR", extra)
+    snap = await poll(ics, timezone="UTC")
+    assert "Yesterday trip" not in titles(snap) and "Office closed" in titles(snap)
+
+
+async def test_next_shows_the_calendar_name(ics):
+    snap = await poll(ics, timezone="UTC", name="Team")
+    assert "Team" in render(CalendarPlugin.widgets["next"]({}), view_of(snap, now=NOW), 40, 8, LINUX)

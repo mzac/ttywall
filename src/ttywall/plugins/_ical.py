@@ -1,7 +1,9 @@
 """iCalendar parsing for the ``calendar`` source: an ICS feed -> the events inside a time window.
 
 The only module that imports ``icalendar`` and ``recurring-ical-events`` (RRULE, RDATE, EXDATE, RECURRENCE-ID,
-VTIMEZONE, all-day events); a plugin never touches them directly. Pure: bytes in, plain records out, no I/O.
+VTIMEZONE, all-day events); a plugin never touches them directly. They are imported on the first parse, so the plugin
+catalogue still loads where they are missing. Pure: bytes in, plain records out, no I/O (``parse`` may run in a
+worker thread).
 """
 
 from __future__ import annotations
@@ -9,9 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, tzinfo
 from typing import Any
-
-import icalendar
-import recurring_ical_events
 
 
 class NotCalendar(ValueError):
@@ -50,6 +49,11 @@ def parse(data: bytes, start: datetime, end: datetime, tz: tzinfo) -> tuple[list
     if not head[:15].upper().startswith(b"BEGIN:VCALENDAR"):
         raise NotCalendar("the answer is not an iCalendar feed")
     try:
+        import icalendar
+        import recurring_ical_events
+    except ImportError:
+        raise NotCalendar("the iCalendar libraries are not installed (icalendar, recurring-ical-events)") from None
+    try:
         cal = icalendar.Calendar.from_ical(data)
         found = recurring_ical_events.of(cal).between(start, end)
     except Exception as e:  # noqa: BLE001  (a library error never carries the feed's text into the message)
@@ -65,7 +69,7 @@ def parse(data: bytes, start: datetime, end: datetime, tz: tzinfo) -> tuple[list
             e, _ = _instant(ev.end, tz)
             if e <= s:
                 e = s + (86400.0 if allday else 0.0)
-            if e < lo or s >= hi:
+            if e <= lo or s >= hi:
                 continue
             out.append(Event(clean(ev.get("UID", ""), 120), clean(ev.get("SUMMARY", "")), s, e, allday))
         except Exception:  # noqa: BLE001  (one odd event does not cost the others)
