@@ -21,25 +21,25 @@ Pixel versions for graphics displays are separate work.
 - Colour only means a threshold: amber or red from a configured `thresholds: {warn, crit}`, or for wind from Beaufort 8
   (gale) and 10. Everything else is neutral; unknown or missing is grey. Structure (the spread of wind directions) is cyan.
 - Fixed scales: give `min` and `max` on a row and the graph never moves. Without them the range snaps to round
-  numbers (pressure in hPa snaps to 5). Time runs left to right, the newest data at the right edge (`now`), hour labels
-  every 3 h (local time).
+  numbers (pressure in hPa snaps to 5). Time runs left to right and the right edge is now (`now`), so data that
+  stopped coming moves left; hour labels every 3 h (local time).
 - Min and max come with their times: `max 18.4 @13:12  min 6.1 @05:47`. Derived values are marked (`Δ3h`).
 - Colour is never the only carrier: the words (`CALM`, `Gentle breeze`, `rising`) are always there.
 
 ## Options
 
-All widgets: `source`, `stale`. In the page editor each has a form.
+All widgets: `source`, `stale`. The page editor shows a form generated from the options.
 
 - `wind`: `speed`, `gust`, `lull`, `dir`, `spread` (fact keys; defaults `wind`, `wind_gust`, `wind_lull`, `wind_dir`,
   `wind_dir_hist`), `unit` (default fact `wind_unit`), `average` (the name of the statistic, default `avg`),
   `thresholds`. Under 1 kt the widget says `CALM` and hides the direction.
-- `trend`: `kind` (`pressure` | `rain`), `value`, `fact`, `series`, `unit`, `unit_fact`, `delta`, `hours`, `min`, `max`,
-  `digits`, `label`.
+- `trend`: `kind` (`pressure` | `rain`), `value`, `fact`, `series`, `unit`, `unit_fact`, `delta`, `hours` (as for `history`), `min`, `max`,
+  `digits` (default 1, 2 for `inHg` and `in`), `label`.
 - `suntimes`: `sunrise`, `sunset` (fact keys; epoch seconds, ISO time or `HH:MM`), or `latitude` and `longitude` to
   compute them here (about a minute accurate, polar day and night are said so).
 - `forecast`: `mode` (`daily` | `hourly`), `count`, `step` (hourly: hours between columns). Reads the `daily` / `hourly`
   facts of the `weather` source.
-- `history`: `hours` (1 to 168), `rows`, each with `label`, `series` (name of a published series) or `fact` (a list fact
+- `history`: `hours` (1 to 168; default 24, or the source's `history_hours` when every row reads a list fact), `rows`, each with `label`, `series` (name of a published series) or `fact` (a list fact
   of evenly spaced values ending now, as the `*_history` facts of `weatherflow`, with `step` seconds between points),
   `value` (fact with the current value), `unit` / `unit_fact`, `min`, `max`, `digits`, `style` (`area` | `line`),
   `thresholds`, `source` (per row).

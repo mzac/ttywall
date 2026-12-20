@@ -171,3 +171,68 @@ def test_options_checked_and_page_accepts_widgets():
     bad = {"p": {"boxes": [{"widget": "history", "x": 0, "y": 0, "w": 1, "h": 1, "options": {"rows": []}}]}}
     assert not check_pages(good, {})
     assert check_pages(bad, {})
+
+
+WEATHER_PAGE = {"grid": {"cols": 12, "rows": 12}, "boxes": [
+    {"widget": "wind", "at": [0, 0, 4, 6], "options": CASES["wind"]},
+    {"widget": "trend", "at": [4, 0, 4, 3], "options": CASES["trend"]},
+    {"widget": "suntimes", "at": [8, 0, 4, 3], "options": CASES["suntimes"]},
+    {"widget": "forecast", "at": [4, 3, 8, 3], "options": CASES["forecast"]},
+    {"widget": "history", "at": [0, 6, 12, 6], "options": CASES["history"]}]}
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (80, 24), (40, 8)])
+@pytest.mark.parametrize("profile", [LINUX, XTERM], ids=lambda p: p.name)
+def test_weather_page_renders_at_display_sizes(cols, rows, profile):
+    from ttywall.render.info import HeaderInfo
+    from ttywall.render.layout import render_page
+
+    s = mk_store()
+    s.pages = {"wx": WEATHER_PAGE}
+    g = render_page(s, "wx", cols, rows, profile, 0, HeaderInfo(display_id="d", page_name="wx", page_index=0, page_count=1,
+                                                                now=T0, timezone="UTC", connected_since=T0))
+    text = "\n".join(g.text_lines())
+    assert "render error" not in text
+    if cols >= 160:
+        assert "avg 14.2 km/h" in text and "obs 08:00" in text and "Temperature" in text
+
+
+def test_wind_keeps_numbers_and_age_beside_a_tall_ring():
+    _, out = draw("wind", mk_store(), {"source": "wx"}, 40, 20)
+    assert "gust 19.1 km/h" in out and "obs 08:00" in out and "@" in out
+
+
+def test_trend_digits_follow_the_unit_fact():
+    s = mk_store(pressure=29.92, pressure_unit="inHg", pressure_trend=0.06,
+                 pressure_history=[29.8 + i * 0.002 for i in range(60)])
+    _, out = draw("trend", s, {"source": "wx"}, 60, 8)
+    assert "29.92 inHg" in out and "+0.06 inHg/3h" in out
+
+
+def test_trend_hours_default_to_the_history_window():
+    _, out = draw("trend", mk_store(history_hours=6, pressure_history=[1008 + i * 0.1 for i in range(36)]), {"source": "wx"}, 60, 8)
+    axis = out.split("\n")[-1]
+    assert "02:00" in axis or "03:00" in axis   # 6 h ending 08:00: labels from 03:00, not from yesterday
+    assert "15:00" not in axis and "21:00" not in axis
+
+
+def test_history_axis_ends_now_and_old_data_moves_left():
+    clock = FakeClock(T0)
+    s = Store(clock=clock)
+    s.register_source("p", 60, widgets={})
+    s.publish("p", Snapshot(facts={"h": [5.0] * 6, "history_hours": 1}))
+    s.tick()
+    clock.advance(2400)
+    g, out = draw("history", s, {"source": "p", "hours": 1, "stale": 3600, "rows": [{"fact": "h", "label": "H", "min": 0, "max": 10}]}, 40, 6)
+    graph = out.split("\n")[1:4]
+    assert all(not ln[-5:].strip() for ln in graph)      # nothing drawn after the data (and its gap allowance)
+    assert any(ln[:10].strip() for ln in "\n".join(graph).split("\n"))
+
+
+def test_suntimes_from_the_position_while_the_source_is_stale():
+    clock = FakeClock(T0)
+    s = mk_store(clock, sunrise=None, sunset=None)
+    clock.advance(10 * 86400)
+    s.tick()
+    _, out = draw("suntimes", s, {"source": "wx", "latitude": 51.5, "longitude": -0.12}, 40, 4)
+    assert "rise " in out and "computed" in out

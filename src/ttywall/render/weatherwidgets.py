@@ -56,6 +56,8 @@ _THRESHOLDS = {
 }
 _STALE = {"type": "number", "minimum": 10, "maximum": 604800, "title": "Stale after (s)",
           "description": "past this age of the source's data the values show --- (dim)"}
+_HOURS = {"type": "number", "minimum": 1, "maximum": HOURS_MAX,
+          "description": "default 24, or the source's history_hours when every row reads a list fact"}
 _COMMON = {"source": {"type": "string", "maxLength": 64, "title": "Source"}, "stale": _STALE}
 _GRAPH_ROW = {
     "label": {"type": "string", "maxLength": 40}, "source": {"type": "string", "maxLength": 64},
@@ -69,7 +71,7 @@ _GRAPH_ROW = {
 }
 HISTORY_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["rows"],
-    "properties": {**_COMMON, "hours": {"type": "number", "minimum": 1, "maximum": HOURS_MAX, "default": 24},
+    "properties": {**_COMMON, "hours": _HOURS,
                    "rows": {"type": "array", "minItems": 1, "maxItems": MAX_ROWS,
                             "items": {"type": "object", "additionalProperties": False, "properties": _GRAPH_ROW}}},
 }
@@ -92,7 +94,7 @@ TREND_SCHEMA: dict[str, Any] = {
                    "fact": {**_STR, "description": "list fact for the graph (default pressure_history / rain_history)"},
                    "series": {"type": "string", "maxLength": 64}, "unit": {"type": "string", "maxLength": 16},
                    "unit_fact": _STR, "delta": {**_STR, "description": "fact with the change per 3 h (default pressure_trend)"},
-                   "hours": {"type": "number", "minimum": 1, "maximum": HOURS_MAX, "default": 24},
+                   "hours": _HOURS,
                    "min": {"type": "number"}, "max": {"type": "number"}, "digits": {"type": "integer", "minimum": 0, "maximum": 4}},
 }
 SUN_SCHEMA: dict[str, Any] = {
@@ -255,6 +257,9 @@ def draw_wind(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) ->
         rows.append([("10 min ", W.C_DIM, False), ("/".join(COMPASS16[i * 2] for i in sorted(sectors)), W.C_CYAN, False)])
     ry = (h - 1) // 2
     rx = min(ry * 2, (w - 1) // 2)
+    if w - (2 * rx + 3) < 22 and (w - 25) // 2 >= 6:      # leave the numbers and the age line room at the right
+        rx = (w - 25) // 2
+        ry = min(ry, max(3, (rx + 1) // 2))
     if not (ry >= 3 and rx >= 6):                       # no room for the ring: the numbers as lines
         if h == 1:
             _line(canvas, 0, [(word + "  ", dim, True), (f"{stat} {sv(speed)}", colour if live else W.C_DIM, True),
@@ -304,7 +309,8 @@ def nice_range(lo: float, hi: float) -> tuple[float, float]:
 
 
 def row_points(view: SourceView, row: Mapping[str, Any], hours: float, now_t: float) -> list[tuple[float, float]]:
-    """The points of one graph row inside the last ``hours`` hours: the named series, else the list fact."""
+    """The points of one graph row inside the last ``hours`` hours before ``now_t``: the named series, else the list
+    fact (its last point is the time of the source's last update)."""
     pts: list[tuple[float, float]] = []
     name = row.get("series")
     if name and str(name) in view.series:
@@ -313,7 +319,8 @@ def row_points(view: SourceView, row: Mapping[str, Any], hours: float, now_t: fl
         raw = [num(v) for v in view.facts[str(row["fact"])]]
         window = num(view.facts.get("history_hours")) or hours
         step = num(row.get("step")) or window * 3600.0 / max(2, min(60, window * 6))
-        pts = [(now_t - (len(raw) - 1 - i) * step, v) for i, v in enumerate(raw) if v is not None]
+        end = view.status.last_ok if view.status.last_ok is not None else now_t
+        pts = [(end - (len(raw) - 1 - i) * step, v) for i, v in enumerate(raw) if v is not None]
     return [(t, v) for t, v in pts if now_t - hours * 3600 <= t <= now_t + 60]
 
 
@@ -376,13 +383,21 @@ def _time_axis(canvas: Canvas, y: int, w: int, hours: float, now_t: float, tz: s
         end = x + 5
 
 
-def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, Any]], o: Mapping[str, Any],
+def default_hours(views: Sequence[SourceView | None], rows: Sequence[Mapping[str, Any]], o: Mapping[str, Any]) -> float:
+    """``hours`` of the options; without it, the ``history_hours`` fact of the source when every row reads a list
+    fact (the window the ``weatherflow`` history covers), else 24."""
+    h = num(o.get("hours"))
+    if h is None and rows and all(r.get("fact") and not r.get("series") for r in rows):
+        h = next((num(v.facts.get("history_hours")) for v in views if v is not None and num(v.facts.get("history_hours"))), None)
+    return max(1.0, min(float(HOURS_MAX), h or 24.0))
+
+
+def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, Any]], o: Mapping[str, Any], now: float,
                       extra: Sequence[Sequence[Part]] = (), snap: float | None = None) -> None:
     """Rows stacked on one time axis. Each row block: a header (label, min/max with times, current value and unit) and
     the graph below it; one-line blocks hold label, graph and value. ``extra`` lines go above the first header."""
     w, h = canvas.w, canvas.h
     top = str(o.get("source") or "")
-    hours = max(1.0, min(float(HOURS_MAX), num(o.get("hours")) or 24.0))
     stale = float(o.get("stale") or STALE_OBS)
     if not rows:
         canvas.text(0, 0, "history: set rows", W.C_AMBER, max_w=w)
@@ -396,8 +411,8 @@ def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, 
     axis = 1 if h - y0 >= 2 * len(rows) + 1 and w >= 20 else 0
     block = max(1, (h - y0 - axis) // len(rows))
     views = [get_view(store, str(r.get("source") or top)) for r in rows]
-    newest = [v.status.last_ok for v in views if v is not None and v.status.last_ok is not None]
-    now_t = max(newest) if newest else store.clock()      # the right edge of the time axis: the newest data
+    hours = default_hours(views, rows, o)
+    now_t = now                                            # the right edge of the time axis is now; old data moves left
     tz = next((v.tz for v in views if v is not None), "UTC")
     for i, (r, view) in enumerate(zip(rows, views)):
         live = is_live(view, stale)
@@ -451,7 +466,7 @@ def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, 
 
 
 def draw_history(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
-    draw_history_rows(canvas, store, [r for r in o.get("rows") or [] if isinstance(r, Mapping)], o)
+    draw_history_rows(canvas, store, [r for r in o.get("rows") or [] if isinstance(r, Mapping)], o, now)
 
 
 # ---- trend -----------------------------------------------------------------------------------------------------
@@ -469,24 +484,26 @@ def draw_trend(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -
     pressure = o.get("kind") != "rain"
     view = get_view(store, str(o.get("source") or ""))
     live = is_live(view, float(o.get("stale") or STALE_OBS))
+    f = view.facts if view is not None else {}
+    unit_fact = str(o.get("unit_fact") or ("pressure_unit" if pressure else "rain_unit"))
+    unit = sanitize(str(o.get("unit") or f.get(unit_fact) or ""))[:16]
+    fine = unit.lower() in ("inhg", "in")                  # inches need two decimals
     row: dict[str, Any] = {"label": str(o.get("label") or ("Pressure" if pressure else "Rain today")),
                            "value": str(o.get("value") or ("pressure" if pressure else "rain_today")),
                            "fact": str(o.get("fact") or ("pressure_history" if pressure else "rain_history")),
-                           "unit_fact": str(o.get("unit_fact") or ("pressure_unit" if pressure else "rain_unit")),
+                           "unit_fact": unit_fact,
                            "style": "line" if pressure else "area"}
     row.update({k: o[k] for k in ("series", "unit", "min", "max", "digits") if o.get(k) is not None})
-    row.setdefault("digits", 2 if pressure and str(o.get("unit") or "").lower() == "inhg" else 1)
+    row.setdefault("digits", 2 if fine else 1)
     if not pressure and row.get("min") is None:
         row["min"] = 0.0
-    f = view.facts if view is not None else {}
-    unit = sanitize(str(o.get("unit") or f.get("pressure_unit" if pressure else "rain_unit") or ""))
     extra: list[list[Part]] = []
     if pressure and view is not None:
         d = num(f.get(str(o.get("delta") or "pressure_trend"))) if live else None
-        extra.append([("Δ3h ", W.C_DIM, False)] + ([(f"{'+' if d > 0 else ''}{fmt_num(d, 1)} {unit}/3h", W.C_WHITE, False),
+        extra.append([("Δ3h ", W.C_DIM, False)] + ([(f"{'+' if d > 0 else ''}{fmt_num(d, 2 if fine else 1)} {unit}/3h", W.C_WHITE, False),
                                                     (f"  {tendency(d, unit)}", W.C_WHITE, True)]
                                                    if d is not None else [(NO_VALUE, W.C_DIM, False)]))
-    draw_history_rows(canvas, store, [row], {"source": o.get("source"), "hours": o.get("hours") or 24, "stale": o.get("stale")},
+    draw_history_rows(canvas, store, [row], {"source": o.get("source"), "hours": o.get("hours"), "stale": o.get("stale")}, now,
                       extra, snap=5.0 if pressure and unit.lower() == "hpa" else None)
 
 
@@ -558,7 +575,7 @@ def draw_suntimes(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
     if view is not None and live:
         rise = parse_time(view.facts.get(str(o.get("sunrise") or "sunrise")), today, tz)
         sset = parse_time(view.facts.get(str(o.get("sunset") or "sunset")), today, tz)
-    if (rise is None or sset is None) and live and num(o.get("latitude")) is not None and num(o.get("longitude")) is not None:
+    if (rise is None or sset is None) and num(o.get("latitude")) is not None and num(o.get("longitude")) is not None:
         rise, sset = sun_times(float(o["latitude"]), float(o["longitude"]), today, tz)
         computed = True
         if rise is None:
@@ -596,7 +613,7 @@ COL_W = 9
 
 
 def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
-    from ttywall.plugins.weather import describe
+    from ttywall.plugins.weather import WEEKDAYS, describe
 
     w, h = canvas.w, canvas.h
     view = get_view(store, str(o.get("source") or ""))
@@ -619,7 +636,8 @@ def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
             label = sanitize(str(it.get("time") or ""))[11:16] or "--:--"
         else:
             try:
-                label = date.fromisoformat(str(it.get("date"))[:10]).strftime("%a %d")
+                d = date.fromisoformat(str(it.get("date"))[:10])
+                label = f"{WEEKDAYS[d.weekday()]} {d.day:02d}"
             except ValueError:
                 label = NO_VALUE
         hi, lo, tp = num(it.get("high")), num(it.get("low")), num(it.get("temp"))
