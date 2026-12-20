@@ -65,6 +65,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._tickets",
     "ttywall.plugins._uptime",
     "ttywall.plugins._weather",
+    "ttywall.plugins._weather_pro",
     "ttywall.plugins.kubernetes",
     "ttywall.plugins.promql",
     "yaml",

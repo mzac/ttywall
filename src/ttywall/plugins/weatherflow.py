@@ -21,12 +21,17 @@ from typing import Any, Callable, Mapping, Sequence
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView, TermProfile
 import ttywall.plugins._tempest as tp
 import ttywall.plugins._weather as wx
+import ttywall.plugins._weather_pro as wpro
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
                                      notice, spark, zone)
 
 log = logging.getLogger(__name__)
 
-SEVERITY_DEFAULTS = {"offline": "warn", "sensor": "warn", "battery": "warn", "lightning": "warn"}
+SEVERITY_DEFAULTS = {"offline": "warn", "sensor": "warn", "battery": "warn", "lightning": "warn",
+                     "wind_warn": "warn", "wind_alarm": "crit"}
+# wind_limit statistics (#568): the option value -> (fact it tests, words for the widget)
+LIMIT_STATS = {"mean_2m": ("wind_2min", "2-min mean"), "mean_10m": ("wind_10min", "10-min mean"),
+               "gust_10m": ("wind_10min_max", "10-min max gust"), "rapid_3s": ("wind_now", "3-s wind")}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 WIND_UNITS = {"ms": ("m/s", 1.0), "kmh": ("km/h", 3.6), "mph": ("mph", 2.2369363), "kn": ("kn", 1.9438445)}
 DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
@@ -144,6 +149,19 @@ class WeatherFlowPlugin(Plugin):
             "low_battery_v": {"type": "number", "minimum": 0, "maximum": 10, "default": 2.4, "title": "Low battery",
                               "description": "Battery voltage below this is a problem (Tempest: 2.4 V)",
                               "x-ttywall": {"order": 15, "unit": "V", "advanced": True}},
+            "wind_limit": {"type": "object", "additionalProperties": False, "title": "Wind limit",
+                           "description": "A warn and an alarm level on one wind statistic (a crane, a gate, an awning). "
+                                          "Crossing a level is a problem, so it flashes and can be acknowledged. Levels are "
+                                          "in the wind speed unit above",
+                           "properties": {
+                               "statistic": {"enum": list(LIMIT_STATS), "default": "gust_10m", "title": "Statistic",
+                                             "description": "mean_2m, mean_10m, gust_10m (the 10-minute maximum) or rapid_3s"},
+                               "warn": {"type": "number", "minimum": 0, "maximum": 500, "title": "Warn at"},
+                               "alarm": {"type": "number", "minimum": 0, "maximum": 500, "title": "Alarm at"},
+                               "hold": {"type": "integer", "minimum": 0, "maximum": 240, "default": 0, "title": "Hold",
+                                        "description": "Minutes the wind must stay under a level before it clears",
+                                        "x-ttywall": {"unit": "min"}}},
+                           "x-ttywall": {"order": 15.5, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
@@ -162,6 +180,8 @@ class WeatherFlowPlugin(Plugin):
         self.wind_unit, self.wind_k, self.stale_s, self.hours, self.name_ = "km/h", 3.6, 300.0, 6, ""
         self.sev = dict(SEVERITY_DEFAULTS)
         self.port, self.low_v, self.light_km, self.light_min = 50222, 2.4, 10.0, 30
+        self.limit: dict[str, Any] = {}
+        self.lim_level, self.lim_since, self.lim_below = 0, 0.0, None   # wind limit state (#568)
         self.hub: str | None = None
         self.accept_serials: tuple[str, ...] = ()
         self.last_packet = 0.0           # self.now() at the last accepted packet
@@ -437,6 +457,9 @@ class WeatherFlowPlugin(Plugin):
         self.low_v = float(cfg.get("low_battery_v", 2.4))
         self.light_km = float(cfg.get("lightning_km", 10))
         self.light_min = int(cfg.get("lightning_minutes", 30))
+        wl = cfg.get("wind_limit") or {}
+        self.limit = ({"stat": wl.get("statistic") or "gust_10m", "warn": wl.get("warn"), "alarm": wl.get("alarm"),
+                       "hold": int(wl.get("hold") or 0)} if wl.get("warn") is not None or wl.get("alarm") is not None else {})
         self.lat = float(cfg["latitude"]) if cfg.get("latitude") is not None and cfg.get("longitude") is not None else None
         self.lon = float(cfg["longitude"]) if self.lat is not None else None
 
@@ -550,6 +573,7 @@ class WeatherFlowPlugin(Plugin):
         f["rain_history"] = [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, t1, n, "sum")]
         f["history_hours"] = self.hours
         f.update(self._derived(now, f))
+        f.update(self._wind_limit(now, f))
         if self.obs_ts:
             f["observed_ts"] = int(self.obs_ts)
         if L.get("interval"):
@@ -717,6 +741,34 @@ class WeatherFlowPlugin(Plugin):
                 "solar": _r(b["s"] / b["sn"], 0) if b.get("sn") else None}.items() if v is not None})
         return out
 
+    def _wind_limit(self, now: float, f: Mapping[str, Any]) -> dict[str, Any]:
+        """Level (0 ok, 1 warn, 2 alarm) of the configured statistic against its limits, with the ``hold`` (#568).
+        A level rises at once and falls only after the value stayed below it for ``hold`` minutes."""
+        lim = self.limit
+        if not lim:
+            return {}
+        fact, label = LIMIT_STATS[lim["stat"]]
+        v = f.get(fact)
+        warn, alarm = lim["warn"], lim["alarm"]
+        if v is not None:
+            raw = 2 if alarm is not None and v >= alarm else 1 if warn is not None and v >= warn else 0
+            if not self.lim_since:
+                self.lim_since = now
+            if raw > self.lim_level or (raw < self.lim_level and lim["hold"] <= 0):
+                self.lim_level, self.lim_since, self.lim_below = raw, now, None
+            elif raw < self.lim_level:
+                self.lim_below = self.lim_below or now
+                if now - self.lim_below >= lim["hold"] * 60:
+                    self.lim_level, self.lim_since, self.lim_below = raw, now, None
+            else:
+                self.lim_below = None
+        out: dict[str, Any] = {"wind_limit_stat": lim["stat"], "wind_limit_label": label, "wind_limit_level": self.lim_level,
+                               "wind_limit_value": v, "wind_limit_warn": warn, "wind_limit_alarm": alarm,
+                               "wind_limit_hold": lim["hold"]}
+        if self.lim_since:
+            out["wind_limit_since"] = self._hhmm(self.lim_since)
+        return out
+
     def _derived(self, now: float, f: Mapping[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for part in (self._wind_stats, self._pressure_stats, self._temp_stats, self._rain_stats, self._lightning_stats,
@@ -756,6 +808,15 @@ class WeatherFlowPlugin(Plugin):
                 out.append(Item("lightning", f"{name} lightning", sev["lightning"],
                                 f"{facts.get('lightning_dist'):g} {facts['dist_unit']}, {int(max(0, now - ts) // 60)} min ago",
                                 labels={"kind": "lightning"}))
+        lvl = facts.get("wind_limit_level")
+        if lvl is not None:
+            thr = facts["wind_limit_alarm" if lvl == 2 else "wind_limit_warn"]
+            detail = (f"{facts['wind_limit_label']} {facts.get('wind_limit_value'):g} {facts['wind_unit']} "
+                      f"{'>= ' + format(thr, 'g') if lvl else 'under the limits'}"
+                      + (f", since {facts['wind_limit_since']}" if lvl and facts.get("wind_limit_since") else ""))
+            sv = Severity.OK if lvl == 0 else sev["wind_alarm" if lvl == 2 else "wind_warn"]
+            if facts.get("wind_limit_value") is not None or lvl:
+                out.append(Item("wind_limit", f"{name} wind limit", sv, detail, labels={"kind": "wind"}))
         if facts.get("raining"):
             out.append(Item("rain", f"{name} rain", Severity.INFO, "raining", labels={"kind": "rain"}))
         return out
@@ -1076,4 +1137,5 @@ class StationWidget:
             _put(canvas, 0, y, parts)
 
 
-WeatherFlowPlugin.widgets = {"now": NowWidget, "wind": WindWidget, "history": HistoryWidget, "station": StationWidget}
+WeatherFlowPlugin.widgets = {"now": NowWidget, "wind": WindWidget, "history": HistoryWidget, "station": StationWidget,
+                             **wpro.PRO_WIDGETS}

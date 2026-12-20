@@ -56,11 +56,18 @@ at the same time: the socket is opened with `SO_REUSEADDR`, and every listener g
 | `lightning_km` | number | `10` | **Lightning distance.** A strike closer than this is a problem (km) (km) |
 | `lightning_minutes` | integer | `30` | **Lightning stays.** Minutes a close strike stays a problem (min) |
 | `low_battery_v` | number | `2.4` | **Low battery.** Battery voltage below this is a problem (Tempest: 2.4 V) (V) *Advanced.* |
+| `wind_limit` | group |  | **Wind limit.** A warn and an alarm level on one wind statistic (a crane, a gate, an awning). Crossing a level is a problem, so it flashes and can be acknowledged. Levels are in the wind speed unit above *Advanced.* |
+| `wind_limit.statistic` | `mean_2m` / `mean_10m` / `gust_10m` / `rapid_3s` | `"gust_10m"` | **Statistic.** mean_2m, mean_10m, gust_10m (the 10-minute maximum) or rapid_3s |
+| `wind_limit.warn` | number |  | **Warn at.** |
+| `wind_limit.alarm` | number |  | **Alarm at.** |
+| `wind_limit.hold` | integer | `0` | **Hold.** Minutes the wind must stay under a level before it clears (min) |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **offline.** |
 | `severity.sensor` | `ok` / `info` / `warn` / `crit` | `"warn"` | **sensor.** |
 | `severity.battery` | `ok` / `info` / `warn` / `crit` | `"warn"` | **battery.** |
 | `severity.lightning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **lightning.** |
+| `severity.wind_warn` | `ok` / `info` / `warn` / `crit` | `"warn"` | **wind warn.** |
+| `severity.wind_alarm` | `ok` / `info` / `warn` / `crit` | `"crit"` | **wind alarm.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
@@ -131,9 +138,10 @@ numbers; serial numbers are limited to printable text.
 | `battery` | battery below `low_battery_v` (2.4 V) | `warn` |
 | `sensor/<name>` | a failed sensor (lightning, pressure, temperature, humidity, wind, rain, light/UV): the station flags it in `sensor_status` AND the latest observation has no value for it (with AIR + SKY, the latest value from either device); or a depleted power booster. Flags with values present, and undocumented upper bits, are no problem (the station widget shows the bits raw, in hex: fact `sensor_raw`); lightning noise and disturbers are only notes (fact `sensor_notes`) | `warn` (`sensor`) |
 | `lightning` | the last strike is closer than `lightning_km` and not older than `lightning_minutes` | `warn` |
+| `wind_limit` | only with the `wind_limit` option: ok under `warn`, `warn` (`wind_warn`, default warn) at the warn level, `crit` (`wind_alarm`, default crit) at the alarm level, on the chosen statistic; a level falls after `hold` minutes below it. The widget `wind_limits` shows it | warn / crit |
 | `rain` | rain started (`evt_precip`, 15 minutes) or the station reports precipitation | `info` |
 
-`severity` maps `offline`, `sensor`, `battery` and `lightning` to ok, info, warn or crit (ok hides the item). A healthy
+`severity` maps `offline`, `sensor`, `battery`, `lightning`, `wind_warn` and `wind_alarm` to ok, info, warn or crit (ok hides the item). A healthy
 station has one `ok` item. Packets from the station give the keep-alive; while no packet has arrived for
 `stale_minutes` the source is stale and the last values stay on screen with their age.
 
@@ -172,6 +180,7 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `sun_hours` | peak sun hours so far today (kWh/m2) |
 | `month`, `hemisphere` | month number and `north`/`south` (latitude sign; only with `latitude` and `longitude`): the inputs, with `pressure`, `pressure_trend_hpa` and `wind_dir`, for a Zambretti or Sager forecast word |
 | `obs_history` | hourly rows of the last 24 hours, newest first (hours without an observation are left out; `partial` marks the hour in progress): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
+| `wind_limit_level`, `wind_limit_stat`, `wind_limit_label`, `wind_limit_value`, `wind_limit_warn`, `wind_limit_alarm`, `wind_limit_hold`, `wind_limit_since` | with the `wind_limit` option: level 0 ok, 1 warn, 2 alarm of the chosen statistic, the statistic and its words, the value now, the levels, the hold in minutes, `HH:MM` the level started |
 | `online`, `packets`, `dropped`, `other_stations`, `last_packet` | listener state |
 
 ## Widgets
@@ -182,8 +191,9 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `<id>.wind` | a compass with the marker on the side the wind comes from, speed, gust, lull and average, the 10-minute gust sparkline, a direction histogram |
 | `<id>.history` | temperature, pressure, wind and rain over the last hours as sparklines |
 | `<id>.station` | serial numbers, battery, signal, sensor status, uptime, firmware, age of the last packet |
+| `<id>.meteogram`, `<id>.station_plot`, `<id>.metar_line`, `<id>.obs_table`, `<id>.wind_limits`, `<id>.wind_components` | the professional panels (pixel boxes on graphics displays, text everywhere): [docs/weather-pro.md](../weather-pro.md). Set `history_hours: 24` for the meteogram |
 
-All render from 40x8. In graphics mode the same text is drawn; a wind compass and charts as pixels are not built.
+The first four render from 40x8 and are text on every display; the professional panels draw pixels on graphics displays and the same views as text elsewhere. A wind compass as pixels is not built.
 
 ## Request rate
 

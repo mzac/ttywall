@@ -16,5 +16,5 @@ plugins:
   - {id: sync, type: syncthing, url: "http://node1.example.net:8384", enabled: false}
   - {id: ha, type: homeassistant, url: "http://homeassistant.example.net:8123", enabled: false}
   - {id: wx, type: weather, name: Home, enabled: false}          # the place ("lat,lon") is a secret: enter it in Sources
-  - {id: wf, type: weatherflow, name: Station, enabled: false}   # listens for the hub's UDP broadcast, no login
+  - {id: wf, type: weatherflow, name: Station, history_hours: 24, wind_limit: {statistic: gust_10m, warn: 40, alarm: 60}, enabled: false}   # listens for the hub's UDP broadcast, no login; the limit is in the wind unit
   - {id: hz, type: hazards, enabled: false}                      # public USGS and NOAA feeds; the location is optional

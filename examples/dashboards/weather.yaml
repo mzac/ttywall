@@ -9,6 +9,7 @@
 # thermometer, UV, barometer, humidity, rain gauge) read the weather data contract from the source named in `source`
 # (wf here, any weather source works), the forecast strip reads wx (Open-Meteo). On text displays, the mirror and /view
 # every box draws its text version; on a graphics display the pictures move unless the display has `motion: off`.
+# The page example-weather-pro (Weather (pro), docs/weather-pro.md) holds the professional panels of wf, the same way.
 pages:
   example-weather-now:
     grid: {cols: 24, rows: 12}
@@ -51,8 +52,24 @@ pages:
       - {widget: forecast, at: [112, 30, 80, 8], title: Next days, options: {source: wx, mode: daily}}
       - {widget: wf.history, at: [112, 38, 80, 16], title: Last hours}
 
+  # "Weather (pro)" (#568): the panels a forecaster reads, from the station source wf. They are pixel boxes on graphics
+  # displays and the same views as text everywhere else. Set history_hours: 24 and a wind_limit on wf (sources.yaml).
+  example-weather-pro:
+    title: Weather (pro)
+    grid: {cols: 24, rows: 24}
+    boxes:
+      - {widget: wf.metar_line, at: [0, 0, 24, 2], title: "Observation (not a METAR)"}
+      - {widget: wf.meteogram, at: [0, 2, 18, 10], title: Meteogram}
+      - {widget: wf.station_plot, at: [18, 2, 6, 10], title: Station plot}
+      - {widget: wf.obs_table, at: [0, 12, 14, 8], title: Observations}
+      - {widget: wf.wind_limits, at: [14, 12, 10, 4], title: Wind limit}
+      - {widget: wf.wind_components, at: [14, 16, 10, 4], title: Crosswind, options: {axis: 240, label: RWY 24, cross_limit: 25}}
+      - {widget: problems, at: [0, 20, 24, 4], title: Problems}
+
 dashboards:
   example-weather-wall:
     pages: [example-weather-wall]
+  example-weather-pro:
+    pages: [example-weather-pro]
   example-weather:
     pages: [example-weather-now, example-weather-hours, example-weather-days]

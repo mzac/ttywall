@@ -168,3 +168,24 @@ async def test_weather_pages_with_data():
                 assert bad not in text, f"{name} {cols}x{rows}: {bad}"
             if cols >= 160:
                 assert all(w_ in text for w_ in words), (name, cols, [w_ for w_ in words if w_ not in text])
+
+
+def test_weather_pro_page_with_data():
+    """Issue #568: the Weather (pro) page with the weatherflow golden's station at four sizes: every panel has its
+    content and none breaks."""
+    from tests.plugins import test_weatherflow as twf
+
+    wf = twf._full_view()
+    s = _store(FakeClock(T0))
+    facts = dict(wf.facts) | {"wind_limit_level": 1, "wind_limit_label": "10-min max gust", "wind_limit_value": 38.0,
+                              "wind_limit_warn": 30.0, "wind_limit_alarm": 50.0, "wind_limit_since": "07:40"}
+    s.publish("wf", Snapshot(items=tuple(wf.items), facts=facts))
+    s.tick()
+    for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
+        g = render_page(s, "example-weather-pro", cols, rows, LINUX, 0, info(page_name="example-weather-pro", page_count=1, now=s.clock()))
+        text = "\n".join(g.text_lines())
+        for bad in ("render error", "widget error", "does not exist", "no widget", "waiting for"):
+            assert bad not in text, f"{cols}x{rows}: {bad}"
+        if cols >= 160:
+            for word in ("OBS GARD", "T/Td", "OBSERVATIONS", "RWY 24", "WIND LIMITS"):
+                assert word in text, (cols, word)
