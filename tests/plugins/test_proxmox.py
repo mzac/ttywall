@@ -269,3 +269,55 @@ async def test_widgets_survive_tiny_empty_and_stale_views(pve):
             for opts in ({}, {"all": True, "max": 2}):
                 for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                     render(w(opts), view, *size, LINUX)
+
+
+async def test_onboot_guest_not_running_cached_and_limited(pve):
+    pve.resources += [guest(102, "scratch", "stopped"), guest(103, "boots", "stopped", node="node2")]
+    pve.onboot = {103: 1, 102: 0}
+    h = Harness(ProxmoxPlugin(), {"url": pve.url, "token_id": pve.token}, {"token_secret": SECRET})
+    try:
+        k = by_key(await h.plugin.poll(h.ctx))
+        assert k["guest/103"].severity is Severity.WARN and "start at boot" in k["guest/103"].detail
+        assert "guest/102" not in k
+        assert sorted(pve.config_requests) == ["/nodes/node1/qemu/102/config", "/nodes/node2/qemu/103/config"]
+        await h.plugin.poll(h.ctx)
+        assert len(pve.config_requests) == 2  # cached; running guests are never asked
+        assert not any("/100/" in p or "/200/" in p for p in pve.config_requests)
+    finally:
+        await h.sessions.close()
+    assert "guest/103" not in by_key(await poll(pve, ignore=["boots"]))
+    assert "guest/103" not in by_key(await poll(pve, onboot=False))
+
+
+async def test_onboot_requests_per_poll_are_limited(pve):
+    pve.resources += [guest(300 + i, f"g{i}", "stopped") for i in range(8)]
+    pve.config_requests.clear()
+    await poll(pve)
+    assert len(pve.config_requests) == 5
+
+
+async def test_failed_tasks_in_24h(pve):
+    import time
+    now = int(time.time())
+    pve.tasks += [{"upid": "u1", "type": "qmstart", "node": "node1", "starttime": now - 100, "endtime": now - 90, "status": "command failed"},
+                  {"upid": "u2", "type": "qmstart", "node": "node1", "starttime": now - 50, "endtime": now - 40, "status": "OK"},
+                  {"upid": "u3", "type": "vzcreate", "node": "node2", "starttime": now - 200000, "endtime": now - 199000, "status": "error"},
+                  {"upid": "u4", "type": "qmigrate", "node": "node2", "starttime": now - 10, "status": "running"}]
+    k = by_key(await poll(pve))
+    assert k["tasks/node1"].severity is Severity.WARN and "1 failed" in k["tasks/node1"].detail and "qmstart" in k["tasks/node1"].detail
+    assert "tasks/node2" not in k  # too old, and a running task is not a failure
+    assert "tasks/node1" not in by_key(await poll(pve, failed_tasks=False))
+    assert "tasks/node1" not in by_key(await poll(pve, ignore=["node1"]))
+
+
+async def test_pending_kernel_reboot(pve):
+    pve.apt = {"node1": [{"Package": "proxmox-kernel-6.8.12-4-pve-signed", "OldVersion": "6.8.12-4", "RunningKernel": "6.8.12-4-pve"},
+                         {"Package": "proxmox-kernel-6.8.12-5-pve-signed", "OldVersion": "6.8.12-5"}],
+               "node2": [{"Package": "proxmox-kernel-6.8.12-4-pve-signed", "OldVersion": "6.8.12-4", "RunningKernel": "6.8.12-4-pve"}]}
+    k = by_key(await poll(pve))
+    assert not any(x.startswith("reboot/") for x in k)  # off by default
+    k = by_key(await poll(pve, pending_reboot=True))
+    assert k["reboot/node1"].severity is Severity.INFO and "6.8.12-5-pve" in k["reboot/node1"].detail
+    assert "reboot/node2" not in k
+    pve.apt = {}  # 403 on every node: no information, no error
+    assert not any(x.startswith("reboot/") for x in by_key(await poll(pve, pending_reboot=True)))

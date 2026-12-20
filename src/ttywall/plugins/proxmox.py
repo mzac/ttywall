@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import time
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
@@ -17,10 +18,16 @@ from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_Y
 
 # the only paths this plugin ever asks for (a node name is a host name: no "/", never starting with ".")
 _ALLOWED = (re.compile(r"^/(cluster/status|cluster/resources|cluster/ha/status/current|cluster/tasks)$"),
-            re.compile(r"^/nodes/[A-Za-z0-9][A-Za-z0-9._-]*/(replication|version)$"),
+            re.compile(r"^/nodes/[A-Za-z0-9][A-Za-z0-9._-]*/(replication|version|apt/versions)$"),
+            re.compile(r"^/nodes/[A-Za-z0-9][A-Za-z0-9._-]*/(qemu|lxc)/[0-9]{1,12}/config$"),
             re.compile(r"^/version$"))
 _HA_BAD = {"error": Severity.CRIT, "fence": Severity.CRIT, "recovery": Severity.WARN}
 _FG = {Severity.OK: C_GREEN, Severity.WARN: C_YELLOW, Severity.CRIT: C_RED, Severity.INFO: C_DIM}
+_NODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_KERNEL = re.compile(r"^(?:proxmox|pve)-kernel-(\d+(?:\.\d+)+)-(\d+)-pve(?:-signed)?$")
+_ONBOOT_TTL = 600.0  # seconds a guest's onboot flag is kept
+_ONBOOT_PER_POLL = 5  # new config requests per poll at most
+_FAILED_WINDOW = 24 * 3600
 _TOKEN = re.compile(r"^[^\s!@=]+@[^\s!@=]+![^\s!@=]+$")
 
 
@@ -40,6 +47,27 @@ def _rows(data: Any) -> list[dict[str, Any]]:
 
 def _match(patterns: list[str], *names: str) -> bool:
     return any(fnmatch.fnmatchcase(n.lower(), p.lower()) for p in patterns for n in names if n)
+
+
+def _pending_kernel(data: Any) -> str | None:
+    """The newest installed kernel version when it is newer than the running one, from ``apt/versions`` (VERIFY).
+
+    Entries of the kernel packages carry ``RunningKernel`` (e.g. ``6.8.12-4-pve``); the package name carries the ABI
+    (``proxmox-kernel-6.8.12-5-pve``). Anything unexpected means no information, never a guess.
+    """
+    running: tuple[int, ...] | None = None
+    best: tuple[tuple[int, ...], str] | None = None
+    for p in _rows(data):
+        rk = str(p.get("RunningKernel") or "")
+        m = re.fullmatch(r"(\d+(?:\.\d+)+)-(\d+)-pve", rk)
+        if m:
+            running = tuple(int(x) for x in m.group(1).split(".")) + (int(m.group(2)),)
+        k = _KERNEL.match(str(p.get("Package") or ""))
+        if k and p.get("OldVersion") is not None:  # OldVersion = installed (the apt/versions field set)
+            v = tuple(int(x) for x in k.group(1).split(".")) + (int(k.group(2)),)
+            if best is None or v > best[0]:
+                best = (v, f"{k.group(1)}-{k.group(2)}-pve")
+    return best[1] if best and running and best[0] > running else None
 
 
 class ProxmoxPlugin(Plugin):
@@ -115,20 +143,63 @@ class ProxmoxPlugin(Plugin):
             ha = await self._get(ctx, "/cluster/ha/status/current")
         except ConnectionError:
             ha = None  # HA not configured on some versions answers 5xx; no HA means no HA problems
-        tasks = await self._get(ctx, "/cluster/tasks") if ctx.config.get("backups", True) else []
+        want_tasks = ctx.config.get("backups", True) or ctx.config.get("failed_tasks", True)
+        tasks = await self._get(ctx, "/cluster/tasks") if want_tasks else []
         res_rows = _rows(resources)
         repl: dict[str, Any] = {}
         if ctx.config.get("replication", True):
             for r in res_rows:
                 if r.get("type") == "node" and r.get("status") == "online" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(r.get("node", ""))):
                     repl[str(r["node"])] = await self._get(ctx, f"/nodes/{r['node']}/replication")
+        onboot = await self._onboot(ctx, res_rows) if ctx.config.get("onboot", True) else {}
+        reboot: dict[str, str] = {}
+        if ctx.config.get("pending_reboot", False):
+            for r in res_rows:
+                if r.get("type") == "node" and r.get("status") == "online" and _NODE.fullmatch(str(r.get("node", ""))):
+                    try:
+                        found = _pending_kernel(await self._get(ctx, f"/nodes/{r['node']}/apt/versions"))
+                    except (ConnectionError, ValueError, AuthError):
+                        continue  # no permission or not offered by this version: no info, never an error
+                    if found:
+                        reboot[str(r["node"])] = found
         try:
-            return self._build(ctx.config, _rows(status), res_rows, None if ha is None else _rows(ha), _rows(tasks), repl)
+            return self._build(ctx.config, _rows(status), res_rows, None if ha is None else _rows(ha), _rows(tasks), repl,
+                               onboot=onboot, reboot=reboot, now=time.time())
         except (KeyError, TypeError, AttributeError) as e:
             raise ValueError(f"unexpected answer from Proxmox VE ({type(e).__name__})") from None
 
+    async def _onboot(self, ctx: Context, resources: list[dict[str, Any]]) -> dict[str, bool]:
+        """vmid -> onboot for the stopped guests (the cluster list lacks it). Cached, a few requests per poll."""
+        cache: dict[str, tuple[float, bool]] = self.__dict__.setdefault("_onboot_cache", {})
+        now = time.monotonic()
+        out: dict[str, bool] = {}
+        budget = _ONBOOT_PER_POLL
+        stopped = [r for r in resources if r.get("type") in ("qemu", "lxc") and not r.get("template")
+                   and r.get("status") != "running"]
+        for r in stopped:
+            vmid, node = str(r.get("vmid", "")), str(r.get("node", ""))
+            if not vmid.isdigit() or not _NODE.fullmatch(node):
+                continue
+            hit = cache.get(vmid)
+            if hit and now - hit[0] < _ONBOOT_TTL:
+                out[vmid] = hit[1]
+            elif budget > 0:
+                budget -= 1
+                try:
+                    cfg = await self._get(ctx, f"/nodes/{node}/{r['type']}/{vmid}/config")
+                except (ConnectionError, AuthError):
+                    continue  # one guest's config unreadable (moved, permission): skip it, not the poll
+                val = isinstance(cfg, dict) and str(cfg.get("onboot")) in ("1", "True", "true")
+                cache[vmid] = (now, val)
+                out[vmid] = val
+        live = {str(r.get("vmid")) for r in stopped}
+        for k in [k for k in cache if k not in live]:
+            del cache[k]  # a guest that runs again or is gone is forgotten
+        return out
+
     def _build(self, cfg: Mapping[str, Any], status: list, resources: list, ha: list | None, tasks: list,
-               repl: Mapping[str, Any]) -> Snapshot:
+               repl: Mapping[str, Any], onboot: Mapping[str, bool] | None = None, reboot: Mapping[str, str] | None = None,
+               now: float | None = None) -> Snapshot:
         ignore = [str(x) for x in cfg.get("ignore") or []]
         expect = [str(x) for x in cfg.get("expected_running") or []]
         st_warn, st_crit = float(cfg.get("storage_warn", 85)), float(cfg.get("storage_crit", 95))
@@ -195,6 +266,10 @@ class ProxmoxPlugin(Plugin):
                 items.append(Item(f"guest/{vmid}", f"{name} ({vmid})", Severity.CRIT if _match(expect, vmid, name) else Severity.WARN,
                                   f"{r.get('status') or 'not running'}, expected running",
                                   labels={"kind": "guest", "vmid": vmid, "node": str(r.get("node") or "")}))
+            elif not running and not must and (onboot or {}).get(vmid) and not _match(ignore, vmid, name):
+                items.append(Item(f"guest/{vmid}", f"{name} ({vmid})", Severity.WARN,
+                                  f"{r.get('status') or 'not running'}, set to start at boot",
+                                  labels={"kind": "guest", "vmid": vmid, "node": str(r.get("node") or "")}))
 
         # storage: shared storage is listed once per node by the API; count it once
         # an offline node reports its storage as "unknown": the node is the problem, not each of its storages
@@ -254,6 +329,28 @@ class ProxmoxPlugin(Plugin):
                                   f"last run failed: {str(done[-1]['status'])[:60]}" if bad else "ok",
                                   labels={"kind": "backup", "node": node, "backup": f"{node} vzdump",
                                           "backup_last_ok": f"{last_ok:.0f}" if last_ok else ""}))
+
+        # failed tasks (not vzdump: the backup item covers it) that ended in the last 24 h, one item per node
+        if cfg.get("failed_tasks", True) and now is not None:
+            failed: dict[str, list[str]] = {}
+            for t in tasks:
+                end, st = _num(t.get("endtime")), str(t.get("status") or "")
+                if (t.get("type") != "vzdump" and t.get("node") and end is not None and now - _FAILED_WINDOW <= end <= now + 60
+                        and st and st != "OK" and not st.startswith("WARNINGS") and st != "running"):
+                    failed.setdefault(str(t["node"]), []).append(str(t.get("type") or "task"))
+            for node, kinds in sorted(failed.items()):
+                if _match(ignore, node):
+                    continue
+                uniq = ", ".join(sorted(set(kinds))[:4])
+                items.append(Item(f"tasks/{node}", f"{node} tasks", Severity.WARN,
+                                  f"{len(kinds)} failed task(s) in 24 h: {uniq}"[:100],
+                                  labels={"kind": "tasks", "node": node}))
+
+        # a kernel newer than the running one is installed (VERIFY against a real cluster)
+        for node, ver in sorted((reboot or {}).items()):
+            if not _match(ignore, node):
+                items.append(Item(f"reboot/{node}", f"{node} kernel", Severity.INFO, f"reboot pending, kernel {ver} installed",
+                                  labels={"kind": "reboot", "node": node}))
 
         running = [g for g in guests if g["running"]]
         facts = {"nodes": nodes, "guests": guests, "storage": stores, "quorate": quorate,

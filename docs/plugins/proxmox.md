@@ -4,7 +4,7 @@ Shows a Proxmox VE cluster (or a single node): nodes online with CPU and memory,
 running although they should be, storage usage, HA service problems, failing replication jobs, the newest good
 backup of every node and cluster quorum. One source per cluster; ask any node. Read-only: every request is a `GET`
 on a fixed allow-list of `/api2/json` paths (`cluster/status`, `cluster/resources`, `cluster/ha/status/current`,
-`cluster/tasks`, `nodes/<node>/replication`, `version`); the plugin refuses to build any other path.
+`cluster/tasks`, `nodes/<node>/replication`, `nodes/<node>/apt/versions`, `nodes/<node>/<qemu|lxc>/<vmid>/config`, `version`); the plugin refuses to build any other path.
 
 ## The account to create
 
@@ -56,6 +56,9 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Storage not `available` (shared storage: on any online node; an offline node's storage counts as the node's problem only) | crit |
 | HA service in state `error` or `fence` | crit |
 | HA service in state `recovery`, or an HA agent (LRM) not answering | warn |
+| VM/CT stopped that is set to start at boot (`onboot=1`) | warn |
+| Task other than a backup that ended with an error in the last 24 hours (one item per node) | warn |
+| A newer kernel than the running one is installed (`pending_reboot`, off by default) | info |
 | Replication job with failures (`fail_count` above 0 or an error) | warn |
 | Newest finished vzdump task of a node did not end `OK` (`WARNINGS` is accepted) | warn |
 | Proxmox VE not reachable | the source is `failed`; the last data stays on screen with its age |
@@ -64,6 +67,20 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 Templates are not guests. A stopped guest that nothing expects to run is not a problem. Shared storage (listed once
 per node by Proxmox) is shown once; local storage as `node/name`. A cluster without HA configured has no HA problems.
 A single node has no quorum item.
+
+## Start at boot, failed tasks, pending reboot
+
+`onboot`: the cluster list does not carry a guest's start-at-boot flag, so the plugin reads the config of each
+*stopped* guest (`GET nodes/<node>/<qemu|lxc>/<vmid>/config`), keeps the answer 10 minutes and asks for at most 5
+guests per poll; running guests are never asked. A guest already expected to run is reported as before. A config
+that cannot be read (moved, no permission) is skipped.
+
+`failed_tasks`: from the cluster task list, every task with an end time in the last 24 hours and a status other than
+`OK`/`WARNINGS` is counted per node (backups excluded: the backup item covers them). The list holds only recent history.
+
+`pending_reboot` (VERIFY against a real cluster): `nodes/<node>/apt/versions` lists the kernel packages and the
+running kernel; a kernel package newer than `RunningKernel` means a reboot is pending (info). It needs `Sys.Audit`
+and is off by default; a refused or unknown answer gives no item, never an error.
 
 ## Backups
 

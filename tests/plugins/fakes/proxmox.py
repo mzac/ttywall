@@ -53,12 +53,16 @@ class FakeProxmox(FakeBase):
         self.raw: str | None = None
         self.status_override: int | None = None
         self.no_ha = False
+        self.onboot: dict[int, int] = {}  # vmid -> onboot flag in the guest config
+        self.config_requests: list[str] = []
+        self.apt: dict[str, Any] = {}  # node -> apt/versions answer
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and path.startswith("/api2/json/") and any(
             re.fullmatch(p, path[len("/api2/json"):]) for p in (
                 r"/cluster/status", r"/cluster/resources", r"/cluster/ha/status/current", r"/cluster/tasks",
-                r"/nodes/[A-Za-z0-9._-]+/replication", r"/version"))
+                r"/nodes/[A-Za-z0-9._-]+/replication", r"/version", r"/nodes/[A-Za-z0-9._-]+/apt/versions",
+                r"/nodes/[A-Za-z0-9._-]+/(qemu|lxc)/[0-9]+/config"))
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("Authorization") != f"PVEAPIToken={self.token}={self.secret}":
@@ -76,6 +80,15 @@ class FakeProxmox(FakeBase):
         m = re.fullmatch(r"/nodes/([A-Za-z0-9._-]+)/replication", p)
         if m:
             table[p] = self.replication.get(m.group(1), [])
+        m = re.fullmatch(r"/nodes/([A-Za-z0-9._-]+)/(?:qemu|lxc)/([0-9]+)/config", p)
+        if m:
+            self.config_requests.append(p)
+            table[p] = {"onboot": self.onboot[int(m.group(2))]} if int(m.group(2)) in self.onboot else {"name": "x"}
+        m = re.fullmatch(r"/nodes/([A-Za-z0-9._-]+)/apt/versions", p)
+        if m:
+            if m.group(1) not in self.apt:
+                return web.json_response({"errors": "forbidden"}, status=403)
+            table[p] = self.apt[m.group(1)]
         if p in table:
             return web.json_response({"data": table[p]})
         return web.json_response({"errors": "not found"}, status=404)
