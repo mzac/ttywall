@@ -171,7 +171,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "template", "messages", "backups"):
+    if box.widget in ("value", "note", "template", "messages", "backups", "timeline"):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():

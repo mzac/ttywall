@@ -599,6 +599,13 @@ class KubernetesPlugin(Plugin):
                                 "description": "Patterns of 'namespace/name' (* and ? allowed) for CronJobs that run backups: "
                                                "each is offered to the core backups widget with its last successful run",
                                 "x-ttywall": {"order": 9, "group": "Scope"}},
+            "backup_warn_age": {"type": "string", "default": "26h", "title": "Backup late (warn)",
+                                "description": "A backup CronJob without a successful run for this long is a warning "
+                                               "(seconds, or 30m / 26h / 2d); 0 = never a problem",
+                                "x-ttywall": {"order": 9, "group": "Scope"}},
+            "backup_crit_age": {"type": "string", "default": "50h", "title": "Backup late (critical)",
+                                "description": "Same, critical; a CronJob that never succeeded counts from its creation",
+                                "x-ttywall": {"order": 9, "group": "Scope"}},
             "pod_namespaces": {"type": "array", "items": {"type": "string"}, "title": "Pod problems: only these namespaces",
                                "description": "Pod problems and the unhealthy-pods widget only look here (empty = all in scope)",
                                "x-ttywall": {"order": 9, "group": "Problems"}},
@@ -1204,11 +1211,28 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
     # CronJobs that run backups, for the core backups widget (render/backupswidget.py)
     patterns = [str(x).lower() for x in cfg.get("backup_cronjobs") or () if str(x).strip()]
     if patterns:
+        from ttywall.config import ConfigError, parse_duration
+
+        def _age(key: str, default: float) -> float:
+            try:
+                return parse_duration(cfg.get(key, default))
+            except ConfigError:
+                return default
+
+        # the same limits as the backups widget's defaults; the widget measures the age itself and ignores this
+        # severity, so a late backup is one problem (here) and one box state (there), never counted twice
+        bk_warn, bk_crit = _age("backup_warn_age", 26 * 3600.0), _age("backup_crit_age", 50 * 3600.0)
         for (ns, name), c in sorted(caches.get("cronjobs", {}).items()):
             if skip(c) or not any(fnmatch.fnmatchcase(f"{ns}/{name}".lower(), pat) for pat in patterns):
                 continue
             last = ts((c.get("status") or {}).get("lastSuccessfulTime"))
-            add(f"backup/{ns}/{name}", f"{ns}/{name}", Severity.OK,
+            base = last or ts(meta(c).get("creationTimestamp")) or now
+            age = max(0.0, now - base)
+            sev = Severity.CRIT if bk_crit and age >= bk_crit else Severity.WARN if bk_warn and age >= bk_warn \
+                else Severity.OK
+            add(f"backup/{ns}/{name}", f"{ns}/{name}", sev,
+                (f"backup late: last success {fmt_age(age)} ago" if last else f"backup late: no success in {fmt_age(age)}")
+                if sev is not Severity.OK else
                 f"last success {fmt_age(now - last)} ago" if last else "no successful run yet", c, None,
                 {"backup": f"{ns}/{name}", "backup_last_ok": f"{last:.0f}" if last else ""})
 

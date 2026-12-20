@@ -1265,3 +1265,25 @@ def test_backup_cronjobs_offered_to_the_backups_widget():
     assert items["backup/apps/Db-Backup"].labels["backup_last_ok"] == f"{ts_of(last):.0f}"
     assert items["backup/apps/files-backup"].labels["backup_last_ok"] == ""
     assert all(i.severity is Severity.OK for k, i in items.items() if k.startswith("backup/"))
+
+
+def test_late_backup_cronjob_is_a_problem():
+    from ttywall.plugins.kubernetes import evaluate
+
+    cj = lambda n, status: {"metadata": {"name": n, "namespace": "apps", "creationTimestamp": "2099-01-01T00:00:00Z"},
+                            "spec": {"schedule": "0 3 * * *"}, "status": status}
+    caches = {"cronjobs": {("apps", "a-backup"): cj("a-backup", {"lastSuccessfulTime": "2099-01-02T03:00:00Z"}),
+                           ("apps", "b-backup"): cj("b-backup", {"lastSuccessfulTime": "2099-01-01T03:00:00Z"}),
+                           ("apps", "c-backup"): cj("c-backup", {"lastSuccessfulTime": "2098-12-20T03:00:00Z"}),
+                           ("apps", "d-backup"): cj("d-backup", {})}}
+    now = ts_of("2099-01-02T12:00:00Z")
+    items = {i.key: i for i in evaluate(caches, now, {"backup_cronjobs": ["apps/*"]}, {}, "m")[0]}
+    sev = {k.split("/")[-1]: i.severity for k, i in items.items() if k.startswith("backup/")}
+    assert sev == {"a-backup": Severity.OK, "b-backup": Severity.WARN, "c-backup": Severity.CRIT,
+                   "d-backup": Severity.WARN}
+    assert items["backup/apps/c-backup"].detail.startswith("backup late")
+    assert items["backup/apps/c-backup"].labels["backup"] == "apps/c-backup"
+    items = {i.key: i for i in evaluate(caches, now, {"backup_cronjobs": ["apps/*"], "backup_warn_age": "0",
+                                                      "backup_crit_age": "10d"}, {}, "m")[0]}
+    assert items["backup/apps/b-backup"].severity is Severity.OK
+    assert items["backup/apps/c-backup"].severity is Severity.CRIT
