@@ -6,7 +6,7 @@ new version and how long ago it was published. A pending update is `info`; it be
 new major version (option) or the release notes mention a security fix.
 
 Read-only: only `GET <url>/api/containers` (WUD) and `GET /repos/<owner>/<repo>/releases/latest` (GitHub) and
-`GET /api/v4/projects/<id or path>/releases/permalink/latest` (GitLab). It never
+`GET /api/v4/projects/<id or path>/releases/permalink/latest` plus the release it redirects to (GitLab). It never
 pulls an image, never triggers or acknowledges anything in WUD and never changes a repository.
 
 ## The account to create
@@ -24,8 +24,10 @@ pulls an image, never triggers or acknowledges anything in WUD and never changes
 
 ## Request rate
 
-Default interval one hour. WUD: one request per poll to your own WUD. GitLab: one request per listed project per poll, no ETag. GitHub: one request per listed repository per poll
-(ETag, so unchanged answers are 304 and cheap), one after the other, with a `User-Agent` of `ttywall`.
+Default interval one hour. WUD: one request per poll to your own WUD. GitHub: one request per listed repository per poll
+(ETag, so unchanged answers are 304 and cheap), one after the other, with a `User-Agent` of `ttywall`. GitLab: two
+requests per listed project per poll (`permalink/latest` answers with a redirect to the release), no ETag. The redirect
+is followed only to the same scheme, host and port, so the token never goes to another server.
 
 ## Options
 

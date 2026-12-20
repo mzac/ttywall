@@ -1,9 +1,10 @@
-"""Fake What's Up Docker (/api/containers) and GitHub releases API (synthetic). Only GET is allowed."""
+"""Fake What's Up Docker (/api/containers), GitHub and GitLab releases APIs (synthetic). Only GET is allowed."""
 
 from __future__ import annotations
 
 import base64
 from typing import Any
+from urllib.parse import quote, unquote
 
 from aiohttp import web
 
@@ -42,6 +43,7 @@ class FakeUpdates(FakeBase):
         self.token: str | None = None  # expected GitHub token
         self.projects = {k: dict(v) for k, v in PROJECTS.items()}
         self.gl_token: str | None = None  # expected GitLab PRIVATE-TOKEN
+        self.gl_redirect: str | None = None  # Location for permalink/latest instead of the release's own path
         self.status_override: int | None = None
         self.raw: str | None = None
         self.headers_seen: list[dict[str, str]] = []
@@ -58,14 +60,20 @@ class FakeUpdates(FakeBase):
             if self.raw is not None:
                 return web.Response(text=self.raw, content_type="application/json")
             return web.json_response(self.containers)
-        pre, suf = "/api/v4/projects/", "/releases/permalink/latest"
+        pre = "/api/v4/projects/"
         raw = request.raw_path.split("?")[0]
-        if raw.startswith(pre) and raw.endswith(suf):
+        if raw.startswith(pre) and "/releases/" in raw:
+            # like GitLab: permalink/latest answers 302 to /releases/<tag>, which answers the release
             if self.gl_token is not None and request.headers.get("PRIVATE-TOKEN") != self.gl_token:
                 return web.Response(status=401)
-            from urllib.parse import unquote
-            rel = self.projects.get(unquote(raw[len(pre):-len(suf)]))
+            proj, _, rest = raw[len(pre):].partition("/releases/")
+            rel = self.projects.get(unquote(proj))
             if rel is None:
+                return web.json_response({"message": "404 Not found"}, status=404)
+            if rest == "permalink/latest":
+                loc = self.gl_redirect or f"{pre}{proj}/releases/{quote(rel['tag_name'], safe='')}"
+                raise web.HTTPFound(loc)
+            if unquote(rest) != rel["tag_name"]:
                 return web.json_response({"message": "404 Not found"}, status=404)
             return web.json_response(rel)
         parts = request.path.strip("/").split("/")

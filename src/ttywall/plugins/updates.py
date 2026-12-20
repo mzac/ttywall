@@ -1,7 +1,7 @@
 """updates plugin: what has a newer version (docs/plugins/updates.md).
 
 Read-only: ``GET <wud url>/api/containers`` of What's Up Docker, and ``GET /repos/<owner>/<repo>/releases/latest`` of
-the GitHub API (with ETag, token optional), ``GET /api/v4/projects/<id>/releases/permalink/latest`` of GitLab. It never pulls, updates or changes anything.
+the GitHub API (with ETag, token optional), ``GET /api/v4/projects/<id>/releases/permalink/latest`` (and the release it redirects to) of GitLab. It never pulls, updates or changes anything.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, notice, parse_iso, read_capped
@@ -253,6 +253,23 @@ class UpdatesPlugin(Plugin):
             raise errors[0]
         return out, len(entries)
 
+    async def _gitlab_get(self, ctx: Context, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        """GET following at most a few redirects, and only to the same scheme, host and port: ``permalink/latest``
+        answers 302 to ``/releases/<tag>``, and the ``PRIVATE-TOKEN`` header must never travel to another host."""
+        origin = urlsplit(url)[:2]
+        for _ in range(4):
+            async with ctx.http().get(url, headers=headers, allow_redirects=False) as r:
+                if r.status in (301, 302, 303, 307, 308):
+                    nxt = urljoin(url, r.headers.get("Location") or "")
+                    if urlsplit(nxt)[:2] != origin:
+                        raise ConnectionError("GitLab redirected to another host (not followed)")
+                    url = nxt
+                    continue
+                if r.status != 200:
+                    return r.status, b""
+                return 200, await read_capped(r, MAX_BODY, "the GitLab answer")
+        raise ConnectionError("GitLab redirected too often")
+
     async def _gitlab(self, ctx: Context) -> tuple[list[dict[str, Any]], int]:
         entries = [parse_project(e) for e in ctx.config.get("projects") or []]
         if not entries:
@@ -268,19 +285,21 @@ class UpdatesPlugin(Plugin):
             key = f"gitlab/{proj}"
             url = f"{base}/api/v4/projects/{quote(proj, safe='')}/releases/permalink/latest"
             try:
-                async with ctx.http().get(url, headers=headers) as r:
-                    if r.status == 404:
-                        out.append({"key": key, "name": proj, "current": current or "", "latest": "", "error": "no release found"})
-                        continue
-                    if r.status in (401, 403):
-                        raise AuthError(f"GitLab rejected the token (HTTP {r.status})")
-                    if r.status == 429:
-                        raise ConnectionError("GitLab rate limit reached (HTTP 429); set a token")
-                    if r.status != 200:
-                        raise ConnectionError(f"GitLab answered HTTP {r.status}")
-                    rel = json.loads(await read_capped(r, MAX_BODY, "the GitLab answer"))
-                    if not isinstance(rel, dict) or not isinstance(rel.get("tag_name"), str):
-                        raise ValueError("unexpected answer from GitLab")
+                status, raw = await self._gitlab_get(ctx, url, headers)
+                if status == 404:
+                    # GitLab also answers 404 for a private project without a token that may read it
+                    out.append({"key": key, "name": proj, "current": current or "", "latest": "",
+                                "error": "no release found (or no access)"})
+                    continue
+                if status in (401, 403):
+                    raise AuthError(f"GitLab rejected the token (HTTP {status})")
+                if status == 429:
+                    raise ConnectionError("GitLab rate limit reached (HTTP 429); set a token")
+                if status != 200:
+                    raise ConnectionError(f"GitLab answered HTTP {status}")
+                rel = json.loads(raw)
+                if not isinstance(rel, dict) or not isinstance(rel.get("tag_name"), str):
+                    raise ValueError("unexpected answer from GitLab")
             except AuthError:
                 raise
             except Exception as e:

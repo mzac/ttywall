@@ -231,6 +231,17 @@ async def test_gitlab_token_and_errors(fake):
         await poll(fake, backend="gitlab", projects=[])
 
 
+async def test_gitlab_token_never_follows_a_redirect_to_another_host(fake):
+    fake.gl_redirect = "http://other.example.net/api/v4/projects/1/releases/v2.4.0"
+    with pytest.raises(ConnectionError, match="another host"):
+        await poll(fake, secrets={"token": "glpat-synthetic"}, backend="gitlab", projects=["example/app:1"])
+    assert not any("other.example.net" in p for _, p in fake.requests)
+    fake.gl_redirect = None
+    snap = await poll(fake, secrets={"token": "glpat-synthetic"}, backend="gitlab", projects=["example/app:1"])
+    assert by_key(snap)["gitlab/example/app"].severity is not Severity.UNKNOWN
+    assert any(p.endswith("/releases/v2.4.0") for _, p in fake.requests)
+
+
 def test_parse_project_and_save_time_checks():
     assert parse_project("grp/sub/lib:1.0") == ("grp/sub/lib", "1.0") and parse_project("42") == ("42", None)
     for bad in ("", "lib", "a/../b", "a/b:c d", "a b/c"):
