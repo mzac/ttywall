@@ -42,6 +42,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
 | `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
