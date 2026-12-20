@@ -209,6 +209,29 @@ async def test_rate_limit_unreachable_and_malformed(jira):
     await jira.start()
 
 
+async def test_rate_limit_grace_keeps_last_answer_and_waits(jira):
+    p = plugin()
+    t = [1_000_000.0]
+    p.now = lambda: t[0]
+    good = await poll(p, jira, queues=QUEUES)
+    jira.limited = True
+    t[0] += 60
+    snap = await poll(p, jira, queues=QUEUES)  # 429 within the grace: the last answer, marked
+    assert snap.facts["rate_limited"] == 1 and [i.key for i in snap.items] == [i.key for i in good.items]
+    jira.limited = False
+    n = len(jira.jqls)
+    t[0] += 10  # before Retry-After (30 s): no request at all
+    snap = await poll(p, jira, queues=QUEUES)
+    assert len(jira.jqls) == n and snap.facts["rate_limited"] == 1
+    t[0] += 30  # after Retry-After: asks again
+    snap = await poll(p, jira, queues=QUEUES)
+    assert len(jira.jqls) > n and "rate_limited" not in snap.facts
+    jira.limited = True
+    t[0] += 4 * 60  # past the grace: the poll fails
+    with pytest.raises(ConnectionError, match="rate limited"):
+        await poll(p, jira, queues=QUEUES)
+
+
 async def test_read_only_allow_list_and_secret_leak(jira, caplog):
     caplog.set_level(logging.DEBUG)
     snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA])

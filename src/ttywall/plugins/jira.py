@@ -17,6 +17,7 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 100
 PAGE = 100  # issues per request on Cloud (the largest page with fields)
 COUNT_CAP = 500  # Cloud's search has no total: count up to this many (5 pages), then say "500+"
+GRACE_POLLS = 3  # a rate-limited poll keeps the last good answer for this many intervals
 SLA_FIELD_RE = r"^customfield_\d{3,8}$"
 
 # the closed allow-list: every request is a GET to one of these paths
@@ -57,6 +58,14 @@ def sla_state(value: Any, warn_within_ms: float) -> str:
         if millis <= warn_within_ms:
             return "risk"
     return ""
+
+
+class RateLimited(Exception):
+    """Jira answered 429. Not an authentication failure."""
+
+    def __init__(self, until: float) -> None:
+        super().__init__("rate limited by Jira")
+        self.until = until
 
 
 class JiraPlugin(Plugin):
@@ -132,6 +141,8 @@ class JiraPlugin(Plugin):
     def __init__(self) -> None:
         self.now = time.time
         self._history: dict[str, list[int]] = {}
+        self._not_before = 0.0  # Retry-After of the last 429
+        self._last: tuple[Snapshot, float] | None = None
 
     # ---- configuration --------------------------------------------------------------------------------------
 
@@ -186,7 +197,9 @@ class JiraPlugin(Plugin):
                 raise AuthError(f"Jira rejected the credentials (HTTP {r.status})")
             if r.status == 429:
                 ra = r.headers.get("retry-after", "")
-                raise ConnectionError("rate limited by Jira" + (f" (retry in {ra} s)" if ra.isdigit() else ""))
+                wait = float(ra) if ra.isdigit() else 60.0
+                self._not_before = self.now() + min(3600.0, max(5.0, wait))
+                raise RateLimited(self._not_before)
             if r.status == 400:
                 return 400, None
             if r.status != 200:
@@ -284,10 +297,23 @@ class JiraPlugin(Plugin):
     # ---- the poll -------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
+        now = self.now()
+        try:
+            if self._not_before > now:  # Jira asked to wait: do not ask again before Retry-After
+                raise RateLimited(self._not_before)
+            snap = await self._collect(ctx, now)
+        except RateLimited as e:
+            if self._last is not None and now - self._last[1] < GRACE_POLLS * ctx.interval:
+                old = self._last[0]
+                return Snapshot(items=old.items, facts={**old.facts, "rate_limited": 1})
+            raise ConnectionError(f"rate limited by Jira (retry in {max(0, int(e.until - now))} s)") from None
+        self._last = (snap, now)
+        return snap
+
+    async def _collect(self, ctx: Context, now: float) -> Snapshot:
         o = self._options(ctx)
         queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
         pmap = T.parse_priority_map(ctx.config.get("priority_map"), DEFAULT_PRIORITY_MAP)
-        now = self.now()
         items: list[Item] = []
         facts: dict[str, Any] = {}
         results = []

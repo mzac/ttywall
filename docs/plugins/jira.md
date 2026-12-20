@@ -15,7 +15,9 @@ queues also being an agent of the service project so the SLA fields are visible)
   bearer token. No email.
 
 The URL is the base: `https://example.atlassian.net` or `https://jira.example.com` (with a context path if you have
-one, e.g. `https://example.com/jira`).
+one, e.g. `https://example.com/jira`). An API token with scopes (it needs `read:jira-work`) works only through
+Atlassian's gateway: give `https://api.atlassian.com/ex/jira/<cloud id>` as the URL (not yet tried against a real
+site).
 
 ## Options
 
@@ -101,13 +103,14 @@ keep `max` large enough for the SLA queue. Without `sla_fields` nothing about SL
 | Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
 | A JQL Jira rejects (400) | that queue is unknown, the others keep working |
 | Credentials rejected (401, 403) | `auth failed`, not retried quickly |
-| Rate limited (429) | the poll fails and is retried with back-off |
+| Rate limited (429) | the last answer is kept (fact `rate_limited` 1) for up to three intervals and nothing is asked before `Retry-After`; after that the poll fails and is retried with back-off |
 
 ## Privacy
 
 `show: ids` (default) requests no summary: the search asks only for priority, assignee, created, project and the SLA
 fields, so titles and descriptions never leave Jira. `titles` adds the summary cut to 80 characters; `counts` creates no
-issue items. Assignee names only with `show_assignee` (without it only "has an assignee" is known). Test reports only
+issue items. Assignee names only with `show_assignee` (Jira sends the `assignee` field as a whole, so without it the name
+is dropped on arrival and only "has an assignee" is kept). Test reports only
 "credentials accepted", not the account's name.
 
 ## Widgets
