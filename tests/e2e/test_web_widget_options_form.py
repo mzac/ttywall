@@ -47,6 +47,13 @@ def test_widget_options_form(base, size, name):  # noqa: F811
             assert "x" in pg.locator("#pe-opts-form").inner_text()
             pg.select_option("#f-columns", "2")
             assert opts(pg) == {"columns": 2, "collapse": "auto", "x": 1}  # other keys are kept
+            # a stored value the form does not offer is shown and kept, not dropped by the next edit
+            pg.check("#pe-opts-json")
+            pg.fill("#pe-opts-text", json.dumps({"columns": 3}))
+            pg.uncheck("#pe-opts-json")
+            assert pg.locator("#f-columns").input_value() == "3"
+            pg.select_option("#f-group", "auto")
+            assert opts(pg) == {"columns": 3, "group": "auto"}
             # a widget with its own form has no generic one
             pg.select_option("#pe-widget", "note")
             assert not pg.locator("#pe-opts").is_visible()

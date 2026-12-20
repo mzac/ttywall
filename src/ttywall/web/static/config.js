@@ -383,6 +383,15 @@
   function field(name, s, value, required) {
     var ty = schemaTypes(s), id = 'f-' + name, input, en = enumOf(s);
     var label = s.title || name;
+    // a word or a free value ({anyOf: [{enum: ['auto']}, {type: 'number'}]}): a text field, the words in the hint, so a
+    // number is not lost to a select that only offers the words
+    var freeAlt = !s.enum && en && ty.some(function (t) { return t === 'number' || t === 'integer' || t === 'string'; });
+    if (freeAlt) {
+      input = el('input', { id: id, 'data-name': name, 'data-kind': ty.indexOf('number') >= 0 || ty.indexOf('integer') >= 0 ? 'mixed' : 'str', type: 'text' });
+      input.value = value == null ? '' : String(value);
+      input.setAttribute('placeholder', en.map(String).join(', ') + ' or a ' + (ty.indexOf('string') >= 0 ? 'value' : 'number'));
+      return el('label', {}, [label + (required ? ' *' : ''), input, s.description ? el('span', { 'class': 'field-help', text: s.description }) : null]);
+    }
     var tzt = s.format === 'timezone' && document.getElementById('tz-template');
     if (tzt) {
       // an IANA time zone: the same grouped, filterable list as Settings > General
@@ -408,6 +417,9 @@
       var numEnum = en.length && en.every(function (v) { return typeof v === 'number'; });
       input = el('select', { id: id, 'data-name': name, 'data-kind': numEnum ? 'num' : 'enum' }, [el('option', { value: '', text: required ? '' : '(default)' })].concat(en.map(function (v) { return el('option', { value: String(v), text: String(v) }); })));
       input.value = value == null ? '' : String(value);
+      if (value != null && input.value !== String(value)) {  // a stored value the list does not offer: show it, never drop it unseen
+        input.appendChild(el('option', { value: String(value), text: String(value) + ' (not allowed)' })); input.value = String(value);
+      }
     } else if (ty.indexOf('boolean') >= 0 && ty.length === 1) {
       input = el('select', { id: id, 'data-name': name, 'data-kind': 'bool' }, [el('option', { value: '', text: '(default)' }), el('option', { value: 'true', text: 'yes' }), el('option', { value: 'false', text: 'no' })]);
       input.value = value == null ? '' : String(value);
