@@ -47,14 +47,18 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 Facts: `folders` (state, files and bytes still needed, errors per folder), `devices` (connected, last seen),
 `need_bytes`, `need_files`, `folders_out_of_sync`, `devices_away`, `in_rate` and `out_rate` (bytes per second,
-over the whole instance, from the change of the byte counters between two polls).
+over the whole instance, from the change of the byte counters between two polls). Each `devices` row also has
+`in_rate` and `out_rate` for that device (0 while it is not connected).
+
+The times a folder has been behind, has had errors, or a device has been away are saved with the source's state, so a
+restart of ttywall does not restart the `out_of_sync_minutes` and `device_hours` clocks.
 
 ## Widgets
 
 | Widget | Shows |
 |---|---|
 | `folders` | One row per folder, folders with a problem first: state and what is still needed (files and bytes, or the error count). Option `max`. Renders from 40x8 |
-| `devices` | One row per remote device: online, away or paused and when it was last seen; the transfer rates on the last line. Option `max`. Renders from 40x8 |
+| `devices` | One row per remote device: online, away or paused and when it was last seen; the transfer rate per device in the last column and the total on the last line. Option `max`. Renders from 40x8 |
 | `problems` | The problems of this source |
 
 ## Request rate
