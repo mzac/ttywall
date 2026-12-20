@@ -58,13 +58,14 @@ Use `ca_file` or `fingerprint` for an internal certificate authority; avoid `ver
 | Problem | High / Disaster | crit (`high`, `disaster`) |
 | Problem | Acknowledged in Zabbix | same severity, shown as acknowledged, never flashes |
 | Problem | Suppressed by a maintenance | `suppressed: ack` (default) as acknowledged, `show` like any other, `hide` left out |
-| Host | An interface Zabbix marks unavailable (agent/SNMP/IPMI/JMX) | warn (`host_unavailable`); a host in maintenance is shown as acknowledged |
+| Host | An interface Zabbix marks unavailable (agent/SNMP/IPMI/JMX), or its active agent checks | warn (`host_unavailable`); a host in maintenance is shown as acknowledged |
 
 Problems are the ones Zabbix lists as active (`problem.get`, not recently resolved); they clear when Zabbix resolves
 them. Only problems of triggers (not internal or service events) are read. Healthy hosts have no item: they are
-counted (`hosts`, `hosts_unavailable`, `hosts_maintenance`). Item keys: `problem/<eventid>`, `host/<name>`. Facts:
+counted (`hosts`, `hosts_unavailable`, `hosts_maintenance`). Item keys: `problem/<eventid>`, `host/<hostid>`. Facts:
 `problems`, `problems_acked`, `problems_<severity>` (`not_classified`, `information`, `warning`, `average`, `high`,
-`disaster`) and the host counts.
+`disaster`), `problems_truncated` (true when `limit` was reached, so there may be more) and the host counts. At most
+200 unavailable hosts become items; `hosts_unavailable` counts all of them.
 
 Filters: `host_groups` (names with `*` globs; hosts and problems both follow it; a pattern that matches no group fails
 the source with a clear message instead of showing everything), `tags` (a problem needs to match any line) and
@@ -82,6 +83,8 @@ untrusted: only printable characters reach the screen.
 
 Per poll, sequentially, every 60 seconds by default: `problem.get`, `trigger.get` (only when there are problems, to
 get the host names), `host.get` (unless `hosts: false`) and `hostgroup.get` (only with `host_groups`). With a
-password instead of a token one `user.login` on the first poll and again after Zabbix drops the session. `Test` asks
+password instead of a token one `user.login` on the first poll; when Zabbix has ended that session the request is
+repeated once after a new `user.login` (the plugin never sends `user.logout`, so its session ends when Zabbix expires
+it). An answer larger than 16 MiB fails the source. `Test` asks
 `apiinfo.version` and `hostgroup.get`. Not a stream: if Zabbix cannot be read the source fails and the screen shows the
 age of the old data; rejected credentials are `auth failed`.

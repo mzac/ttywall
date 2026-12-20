@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table, fmt_age,
-                                     notice)
+                                     notice, read_capped)
 
 # The only JSON-RPC methods this plugin ever sends. Everything else (event.acknowledge, *.update, *.delete,
 # user.logout, ...) raises before a request is made.
@@ -26,8 +26,10 @@ LEVELS = ("not_classified", "information", "warning", "average", "high", "disast
 SEVERITY_DEFAULTS = {"not_classified": "info", "information": "info", "warning": "warn", "average": "warn",
                      "high": "crit", "disaster": "crit", "host_unavailable": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-LEVEL_WORD = ("NC", "INFO", "WARN", "AVG", "HIGH", "DISA")
 MAX_PROBLEMS = 500
+MAX_HOST_ITEMS = 200  # unavailable hosts become items up to this many; the facts still count all of them
+MAX_BODY = 16 * 1024 * 1024  # one JSON-RPC answer (host.get on a large installation is the biggest)
+IFACE_WORD = {1: "agent", 2: "SNMP", 3: "IPMI", 4: "JMX"}  # interface.type
 
 
 def _int(v: Any, default: int = 0) -> int:
@@ -120,6 +122,18 @@ class ZabbixPlugin(Plugin):
         return base if base.endswith(".php") else f"{base}/api_jsonrpc.php"
 
     async def _rpc(self, ctx: Context, method: str, params: Any, *, auth: bool = True) -> Any:
+        if method not in ALLOWED_METHODS:  # checked here too, so even the retry below cannot send another method
+            raise ValueError(f"method {method!r} is not allowed (zabbix is read-only)")
+        relogin = auth and not ctx.secret("token") and self._session is not None
+        try:
+            return await self._call(ctx, method, params, auth=auth)
+        except AuthError:
+            if not relogin:
+                raise
+        # a cached user.login session ran out (Zabbix ends idle sessions): log in again once, then give up
+        return await self._call(ctx, method, params, auth=auth)
+
+    async def _call(self, ctx: Context, method: str, params: Any, *, auth: bool) -> Any:
         if method not in ALLOWED_METHODS:  # the read-only guarantee: nothing outside the list leaves the process
             raise ValueError(f"method {method!r} is not allowed (zabbix is read-only)")
         headers = {"Content-Type": "application/json-rpc", "Accept": "application/json"}
@@ -133,10 +147,11 @@ class ZabbixPlugin(Plugin):
                                 "its user has read access")
             if r.status != 200:
                 raise ConnectionError(f"Zabbix answered HTTP {r.status} for {method}")
-            try:
-                doc = await r.json(content_type=None)
-            except ValueError:
-                raise ValueError(f"Zabbix answered non-JSON for {method}") from None
+            raw = await read_capped(r, MAX_BODY, f"the Zabbix answer to {method}")
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            raise ValueError(f"Zabbix answered non-JSON for {method}") from None
         if not isinstance(doc, dict):
             raise ValueError(f"unexpected answer from Zabbix for {method}")
         err = doc.get("error")
@@ -161,7 +176,7 @@ class ZabbixPlugin(Plugin):
         if not user:  # no token and no user: say what is missing (raises ConfigError for a missing token)
             ctx.secret("token", required=True)
         password = ctx.secret("password", required=True)
-        res = await self._rpc(ctx, "user.login", {"username": user, "password": password}, auth=False)
+        res = await self._call(ctx, "user.login", {"username": user, "password": password}, auth=False)
         if not isinstance(res, str) or not res:
             raise ValueError("unexpected answer from Zabbix for user.login")
         self._session = res
@@ -221,18 +236,18 @@ class ZabbixPlugin(Plugin):
                 raise ValueError(f"unexpected answer from Zabbix ({type(e).__name__})") from None
         hosts = None
         if ctx.config.get("hosts", True):
-            hp: dict[str, Any] = {"output": ["hostid", "name", "status", "maintenance_status"],
-                                  "selectInterfaces": ["available"], "monitored_hosts": True}
+            hp: dict[str, Any] = {"output": ["hostid", "name", "status", "maintenance_status", "active_available"],
+                                  "selectInterfaces": ["type", "available"], "monitored_hosts": True}
             if gids:
                 hp["groupids"] = gids
             hosts = await self._rpc(ctx, "host.get", hp)
         try:
-            return self._build(sev, now, mode, problems, hosts_of, hosts)
+            return self._build(sev, now, mode, problems, hosts_of, hosts, len(problems) >= params["limit"])
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Zabbix ({type(e).__name__})") from None
 
     def _build(self, sev: Mapping[str, str], now: float, mode: str, problems: Any, hosts_of: Mapping[str, str],
-               hosts: Any) -> Snapshot:
+               hosts: Any, truncated: bool = False) -> Snapshot:
         items: list[Item] = []
         counts = {k: 0 for k in LEVELS}
         acked = 0
@@ -254,7 +269,7 @@ class ZabbixPlugin(Plugin):
                               labels={"host": host, "kind": "problem", "severity": LEVELS[level],
                                       **({"suppressed": "yes"} if suppressed else {}),
                                       **{f"tag.{k}": v for k, v in list(tags.items())[:4]}}))
-        facts: dict[str, Any] = {"problems": len(items), "problems_acked": acked,
+        facts: dict[str, Any] = {"problems": len(items), "problems_acked": acked, "problems_truncated": truncated,
                                  **{f"problems_{k}": v for k, v in counts.items()}}
         if hosts is not None:
             if not isinstance(hosts, list):
@@ -264,13 +279,18 @@ class ZabbixPlugin(Plugin):
                 nm = str(h.get("name") or h["hostid"])
                 if _int(h.get("maintenance_status")) == 1:
                     maint += 1
-                # interface.available: 0 unknown, 1 available, 2 unavailable
-                if any(_int(i.get("available")) == 2 for i in (h.get("interfaces") or [])
-                       if isinstance(i, dict)) or _int(h.get("active_available")) == 2:
+                # interface.available and active_available (active agent checks): 0 unknown, 1 yes, 2 unavailable
+                bad = sorted({IFACE_WORD.get(_int(i.get("type")), "interface") for i in (h.get("interfaces") or [])
+                              if isinstance(i, dict) and _int(i.get("available")) == 2})
+                if _int(h.get("active_available")) == 2 and "agent" not in bad:
+                    bad.append("active agent")
+                if bad:
                     down += 1
-                    items.append(Item(f"host/{nm}", nm, Severity.parse(sev["host_unavailable"]), "agent unavailable",
-                                      upstream_ack=_int(h.get("maintenance_status")) == 1 and mode == "ack",
-                                      labels={"host": nm, "kind": "host"}))
+                    if down <= MAX_HOST_ITEMS:
+                        items.append(Item(f"host/{h['hostid']}", nm, Severity.parse(sev["host_unavailable"]),
+                                          ", ".join(bad) + " unavailable",
+                                          upstream_ack=_int(h.get("maintenance_status")) == 1 and mode == "ack",
+                                          labels={"host": nm, "kind": "host"}))
             facts.update({"hosts": len(hosts), "hosts_unavailable": down, "hosts_maintenance": maint})
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -283,8 +303,14 @@ class ZabbixPlugin(Plugin):
 # ---- widgets -------------------------------------------------------------------------------------------------------
 
 
+def _level(item: Item) -> int:
+    """Zabbix severity 0..5 of a problem item (disaster before high when both map to crit)."""
+    lv = item.labels.get("severity", "")
+    return LEVELS.index(lv) if lv in LEVELS else 0
+
+
 class ProblemsWidget:
-    """Zabbix problems, unacknowledged and worst first. Options: ``max``."""
+    """Zabbix problems: unacknowledged first, then worst (ttywall, then Zabbix severity), then oldest. Option ``max``."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -292,7 +318,7 @@ class ProblemsWidget:
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         rows_in = sorted((i for i in view.items if i.key.startswith("problem/")),
-                         key=lambda i: (i.upstream_ack, -int(i.severity), i.since or 0.0))
+                         key=lambda i: (i.upstream_ack, -int(i.severity), -_level(i), i.since or 0.0))
         if self.max:
             rows_in = rows_in[: self.max]
         if not rows_in:

@@ -133,14 +133,29 @@ async def test_unavailable_host_appears_and_clears(zbx):
     zbx.host("10002")["interfaces"][0]["available"] = "2"
     snap = await poll(zbx)
     k = by_key(snap)
-    assert k["host/sw1"].severity is Severity.WARN and snap.facts["hosts_unavailable"] == 1
+    assert k["host/10002"].severity is Severity.WARN and snap.facts["hosts_unavailable"] == 1
     zbx.host("10002")["maintenance_status"] = "1"
     snap = await poll(zbx)
-    assert by_key(snap)["host/sw1"].upstream_ack is True and snap.facts["hosts_maintenance"] == 1
+    assert by_key(snap)["host/10002"].upstream_ack is True and snap.facts["hosts_maintenance"] == 1
     zbx.host("10002")["interfaces"][0]["available"] = "1"
-    assert "host/sw1" not in by_key(await poll(zbx))
+    assert "host/10002" not in by_key(await poll(zbx))
     snap = await poll(zbx, hosts=False)
     assert "hosts" not in snap.facts
+    assert zbx.params["host.get"]["selectInterfaces"] == ["type", "available"]
+
+
+async def test_unavailable_detail_names_the_interface_and_active_checks(zbx):
+    zbx.host("10002")["interfaces"][0]["available"] = "2"
+    zbx.host("10001")["active_available"] = "2"
+    k = by_key(await poll(zbx))
+    assert k["host/10002"].detail == "SNMP unavailable" and k["host/10001"].detail == "active agent unavailable"
+
+
+async def test_limit_reached_is_a_fact(zbx):
+    for n in range(3):
+        zbx.problem("5001", f"p{n}", 4)
+    assert (await poll(zbx, limit=3)).facts["problems_truncated"] is True
+    assert (await poll(zbx, limit=4)).facts["problems_truncated"] is False
 
 
 async def test_untrusted_text_stays_text(zbx):
@@ -169,11 +184,14 @@ async def test_user_login_fallback_and_relogin(zbx):
         await h.plugin.poll(h.ctx)
         await h.plugin.poll(h.ctx)
         assert zbx.methods.count("user.login") == 1  # the session is reused
-        zbx.session = "synthetic-zbx-session-0002"  # the server forgot it
-        with pytest.raises(AuthError):
-            await h.plugin.poll(h.ctx)
-        await h.plugin.poll(h.ctx)  # logs in again on the next poll
+        zbx.session = "synthetic-zbx-session-0002"  # the server ended the old session
+        await h.plugin.poll(h.ctx)  # logs in again and repeats the request within the same poll
         assert zbx.methods.count("user.login") == 2
+        zbx.password = "changed-meanwhile"
+        zbx.session = "synthetic-zbx-session-0003"
+        with pytest.raises(AuthError):  # one new login, refused: auth failed, no loop
+            await h.plugin.poll(h.ctx)
+        assert zbx.methods.count("user.login") == 3
     finally:
         await h.sessions.close()
     bad = Harness(ZabbixPlugin(now=lambda: NOW), {"url": zbx.url, "username": "viewer"}, {"password": "wrong-pw-marker"})

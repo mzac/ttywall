@@ -1,7 +1,7 @@
 === 40x8 linux-blocks ===
 SEV   HOST    PROBLEM                AGE
-CRIT  node1   Disk space is low on…  50m
 CRIT  sw1     Interface Gi1/0/1: l…  40m
+CRIT  node1   Disk space is low on…  50m
 ACK   lab1    Fan failure             1h
 ACK   node1   High CPU load           1h
 
@@ -18,8 +18,8 @@ ACK   node1   High CPU load           1h
 7777777777777777777777777777777777777777
 === 40x8 linux ===
 SEV   HOST    PROBLEM                AGE
-CRIT  node1   Disk space is low on…  50m
 CRIT  sw1     Interface Gi1/0/1: l…  40m
+CRIT  node1   Disk space is low on…  50m
 ACK   lab1    Fan failure             1h
 ACK   node1   High CPU load           1h
 
@@ -36,8 +36,8 @@ ACK   node1   High CPU load           1h
 7777777777777777777777777777777777777777
 === 40x8 xterm ===
 SEV   HOST    PROBLEM                AGE
-CRIT  node1   Disk space is low on…  50m
 CRIT  sw1     Interface Gi1/0/1: l…  40m
+CRIT  node1   Disk space is low on…  50m
 ACK   lab1    Fan failure             1h
 ACK   node1   High CPU load           1h
 
@@ -54,8 +54,8 @@ ACK   node1   High CPU load           1h
 7777777777777777777777777777777777777777
 === 80x24 linux-blocks ===
 SEV   HOST    PROBLEM                       AGE
-CRIT  node1   Disk space is low on /var     50m
 CRIT  sw1     Interface Gi1/0/1: link down  40m
+CRIT  node1   Disk space is low on /var     50m
 ACK   lab1    Fan failure                    1h
 ACK   node1   High CPU load                  1h
 
@@ -104,8 +104,8 @@ ACK   node1   High CPU load                  1h
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 SEV   HOST    PROBLEM                       AGE
-CRIT  node1   Disk space is low on /var     50m
 CRIT  sw1     Interface Gi1/0/1: link down  40m
+CRIT  node1   Disk space is low on /var     50m
 ACK   lab1    Fan failure                    1h
 ACK   node1   High CPU load                  1h
 
@@ -154,8 +154,8 @@ ACK   node1   High CPU load                  1h
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 SEV   HOST    PROBLEM                       AGE
-CRIT  node1   Disk space is low on /var     50m
 CRIT  sw1     Interface Gi1/0/1: link down  40m
+CRIT  node1   Disk space is low on /var     50m
 ACK   lab1    Fan failure                    1h
 ACK   node1   High CPU load                  1h
 
@@ -204,8 +204,8 @@ ACK   node1   High CPU load                  1h
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 SEV   HOST    PROBLEM                       AGE
-CRIT  node1   Disk space is low on /var     50m
 CRIT  sw1     Interface Gi1/0/1: link down  40m
+CRIT  node1   Disk space is low on /var     50m
 ACK   lab1    Fan failure                    1h
 ACK   node1   High CPU load                  1h
 
