@@ -14,7 +14,7 @@ sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 SIZES = ({"width": 1280, "height": 800}, {"width": 1920, "height": 1080}, {"width": 390, "height": 844})
 IDS = ["desktop", "wide", "phone"]
-SETTINGS = ("general", "backup", "import-export", "mqtt", "users", "tokens", "viewer-keys")
+SETTINGS = ("general", "backup", "import-export", "mqtt", "users", "webhooks", "tokens", "viewer-keys")
 ALERTS = ("flashing", "ack-mute", "overrides", "rules")
 
 

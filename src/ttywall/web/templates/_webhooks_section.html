@@ -1,4 +1,5 @@
 <section id="tab-webhooks" data-tabpanel="webhooks" role="tabpanel" aria-labelledby="tabl-webhooks" hidden>
+<h2>Webhooks</h2>
 <p class="dim">Other systems (UniFi Protect, Alertmanager, Uptime Kuma, Grafana, scripts) call a secret URL with a JSON body; the rules of the
 webhook decide what the displays do. The URL is shown once when the webhook is made or its secret renewed. Needs the app's own port (not Home Assistant ingress).
 Documentation: <code>docs/webhooks.md</code>.</p>
@@ -12,7 +13,6 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 <p><button type="button" id="secret-copy" class="cfg">Copy</button> <button type="button" id="secret-close" class="cfg">Done</button></p>
 </section>
 
-<h2>Webhooks</h2>
 <table id="hooks-table" class="cards"><thead><tr><th>Id</th><th>Rules</th><th>Last delivery</th><th>Security</th><th></th></tr></thead><tbody></tbody></table>
 {% if not data.readonly %}<p><button type="button" id="hook-new" class="cfg primary">Add a webhook</button></p>{% endif %}
 </section>
