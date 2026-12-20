@@ -104,9 +104,16 @@ class TempestApi:
 # ---- stations ------------------------------------------------------------------------------------------------------
 
 
+def _position(st: dict[str, Any]) -> tuple[float, float] | None:
+    """The station's latitude and longitude when both are sane numbers (kept in memory, for the sun facts only)."""
+    la, lo = st.get("latitude"), st.get("longitude")
+    ok = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (la, lo))
+    return (float(la), float(lo)) if ok and -90 <= la <= 90 and -180 <= lo <= 180 else None
+
+
 def pick_station(body: Any, want: str, serials: tuple[str, ...]) -> dict[str, Any]:
     """The station to use from ``/stations``: ``want`` (name or id), else the only one, else the one whose device
-    serial numbers match ``serials``. Returns ``{id, name, device_id, serial}``."""
+    serial numbers match ``serials``. Returns ``{id, name, device_id, serial, pos}`` (``pos`` is never to be shown)."""
     stations = [s for s in (body.get("stations") if isinstance(body, dict) else None) or [] if isinstance(s, dict)]
     if not stations:
         raise ValueError("the token has no stations")
@@ -133,7 +140,7 @@ def pick_station(body: Any, want: str, serials: tuple[str, ...]) -> dict[str, An
     if st is None:
         raise ValueError("the station has no Tempest (ST) device")
     return {"id": int(chosen["station_id"]), "name": str(chosen.get("name") or "")[:40], "device_id": st["device_id"],
-            "serial": str(st.get("serial_number") or "")}
+            "serial": str(st.get("serial_number") or ""), "pos": _position(chosen)}
 
 
 # ---- forecast ------------------------------------------------------------------------------------------------------

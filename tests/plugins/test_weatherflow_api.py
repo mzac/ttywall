@@ -205,7 +205,7 @@ async def test_gap_is_backfilled_in_order(cloud):
         assert p.rain["mm"] == pytest.approx(0.2 + 2.9)                # the gap's rain joined today's total
         assert h.last.facts["temperature"] == 30.0                      # the latest value stays the live one
         q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
-        assert len(q) == 2 and f"time_start={int(T0 - 0) + 1}" in q[1]       # at the start, then from the last row before the gap
+        assert len(q) == 2 and f"time_start={int(T0 + 2400 - 86400)}" in q[1]   # at the start, then (hour rows still missing) the whole 24 h
     finally:
         await h.stop()
 
@@ -250,7 +250,7 @@ async def test_state_restart_backfills_from_last_row(cloud):
         await h.stop()
     state = h.ctx.load_state()
     assert state and state["rain"]["ts"] == T0 - 120
-    # a second start with the saved state asks only from the last row on
+    # a second start asks for the 24 h while hour rows are missing
     cloud.requests.clear()
     clock.advance(5 * 60)
     p2, h2 = mk(cloud, clock, mode="both")
@@ -260,7 +260,7 @@ async def test_state_restart_backfills_from_last_row(cloud):
         await h2.until(lambda: h2.snaps and h2.last.facts.get("mode"), 8)
         await h2.until(lambda: cloud.query_log("/better_forecast"), 8)
         q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
-        assert q and f"time_start={int(T0 - 120) + 1}" in q[0]
+        assert q and f"time_start={int(T0 + 300 - 86400)}" in q[0]     # the saved hour rows cover 1 h only: the 24 h are asked
     finally:
         await h2.stop()
 
@@ -400,3 +400,67 @@ async def test_forecast_cards_fill_from_the_source(cloud):
     assert len(d["fc"]) == 5 and d["fc"][0][2] is not None and d["fc_note"] == "Tempest"
     d2 = WD.dash_data(facts, None, T0, {"tz": "UTC"})         # or its own source
     assert len(d2["fc"]) == 5
+
+
+async def test_restart_fills_missing_hour_rows_without_counting_again(cloud):
+    clock = Clock(T0)
+    cloud.history = hist(T0 - 24 * 3600, T0 - 60, rain=0.1)
+    p, h = mk(cloud, clock, mode="both")
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("backfilled"), 8)
+    finally:
+        await h.stop()
+    state = h.ctx.load_state()
+    rain_mm, acc = state["rain"]["mm"], dict(state["acc"])
+    # an older saved state: hour rows only for the last 7 hours
+    cut = max(x["h"] for x in state["hours"]) - 6 * 3600
+    kept = [x for x in state["hours"] if x["h"] >= cut]
+    assert 7 <= len(kept) < len(state["hours"])
+    state = {**state, "hours": [dict(x) for x in kept]}
+    before = {x["h"]: dict(x) for x in state["hours"]}
+    cloud.requests.clear()
+    p2, h2 = mk(cloud, clock, mode="both")
+    h2.ctx._state_mem = state
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps and h2.last.facts.get("backfilled"), 8)
+    finally:
+        await h2.stop()
+    q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))
+    assert q and f"time_start={int(T0 - 86400)}" in q[0]
+    rows = {b["h"]: b for b in p2.hourly.values()}
+    assert len(rows) >= 24
+    assert all(rows[k][key] == v for k, r in before.items() for key, v in r.items())      # existing rows untouched
+    filled = [b for k, b in rows.items() if k not in before and k >= T0 - 24 * 3600]
+    assert filled and all(b["rh"] and b["w"] is not None and b["g"] for b in filled)
+    assert p2.rain["mm"] == rain_mm                                    # no double counting
+    for k in ("strikes_day", "strikes_month", "thi", "tlo", "phi", "plo"):
+        assert p2.acc[k] == acc[k]
+
+
+async def test_station_position_gives_sun_facts_and_never_leaks(cloud, caplog):
+    cloud.position = (47.123456, 8.654321)
+    cloud.history = hist(T0 - 3600, T0 - 60)
+    p, h = mk(cloud, mode="api")
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("backfilled"), 8)
+        f = h.last.facts
+        assert f.get("sunrise_ts") and f.get("sunset_ts") and f["hemisphere"] == "north"
+        blob = everything(h) + ours(caplog) + repr(p._payload())
+        assert "47.1234" not in blob and "8.6543" not in blob
+    finally:
+        await h.stop()
+
+
+async def test_options_win_over_the_station_position(cloud):
+    cloud.position = (-33.0, 151.0)
+    cloud.history = hist(T0 - 3600, T0 - 60)
+    p, h = mk(cloud, mode="api", latitude=47.0, longitude=8.0)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("backfilled"), 8)
+        assert h.last.facts["hemisphere"] == "north"
+    finally:
+        await h.stop()

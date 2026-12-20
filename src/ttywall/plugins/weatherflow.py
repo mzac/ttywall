@@ -267,6 +267,9 @@ class WeatherFlowPlugin(Plugin):
         self.api_ok_ts = 0.0
         self.backfilled = 0                        # rows the last backfill took
         self.seen: set[int] = set()                # 10-s slots of observations taken, to skip rows a backfill repeats
+        self.restored_ts = 0.0                     # the saved state's last rain row: rows up to it were counted before the restart
+        self.fillable: set[int] = set()            # hours whose row a backfill may fill (they had none), while it runs
+        self.station_pos: tuple[float, float] | None = None   # the cloud station's position: memory only, sun facts only
         self.gap_from: float | None = None         # a live gap > GAP_S ended: backfill from here
         self.api_wake: asyncio.Event | None = None
         self.station_ev: asyncio.Event | None = None
@@ -336,6 +339,7 @@ class WeatherFlowPlugin(Plugin):
         if isinstance(r, dict) and isinstance(r.get("day"), str) and isinstance(r.get("mm"), num):
             rts = r.get("ts")
             self.rain = {"day": r["day"], "mm": float(r["mm"]), "ts": float(rts) if isinstance(rts, num) else 0.0}
+            self.restored_ts = self.rain["ts"]
         a = saved.get("acc")
         if isinstance(a, dict):
             for k, dv in new_acc().items():
@@ -428,6 +432,9 @@ class WeatherFlowPlugin(Plugin):
         self.seen.add(k)
         if len(self.seen) > 6000:
             self.seen = {x for x in self.seen if x * 10 >= now - 26 * 3600}
+        if historic and extra is not None and ts <= self.restored_ts:
+            self._refill(pkt, extra)       # counted before the restart: only missing hour rows and the series
+            return True
         if not historic and self.obs_t and ts - self.obs_t > GAP_S and self.api is not None:
             self.gap_from = self.obs_t if self.gap_from is None else min(self.gap_from, self.obs_t)   # the cloud has the rows
             if self.api_wake is not None:
@@ -502,6 +509,21 @@ class WeatherFlowPlugin(Plugin):
         self._extremes(ts, temp, slp)
         self._hour(ts, temp, slp, pkt)
 
+    def _refill(self, pkt: Mapping[str, Any], extra: list) -> None:
+        """A historic row the saved state already counted (totals, high and low): it may only fill an hour row that
+        was missing and add to the series. Hours that have a row are left as they are."""
+        ts, rain = pkt["ts"], pkt.get("rain")
+        temp = pkt.get("temp")
+        slp = tp.sea_level(pkt.get("pressure"), temp, self.elevation)
+        extra.append((ts, temp, slp, pkt.get("wind_avg"), rain))
+        if pkt.get("wind_avg") and pkt.get("wind_dir") is not None:
+            self.dir_series.append((ts, float(pkt["wind_dir"]) % 360))
+        if self._hour_key(ts) in self.fillable:
+            self._hour(ts, temp, slp, pkt)
+            if rain is not None:      # the hour's rain is not in the totals again: only in its row
+                b = self._bucket(ts)
+                b["rain"] = round((b.get("rain") or 0.0) + rain, 3)
+
     def _merge_series(self, extra: list) -> None:
         if extra:
             merged = sorted([*self.series, *extra], key=lambda r: r[0])
@@ -523,8 +545,11 @@ class WeatherFlowPlugin(Plugin):
             if lo is None or v < lo[0]:
                 self.acc[key + "lo"] = [v, ts]
 
+    def _hour_key(self, ts: float) -> int:
+        return int(datetime.fromtimestamp(ts, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
+
     def _bucket(self, ts: float) -> dict[str, Any]:
-        h = int(datetime.fromtimestamp(ts, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
+        h = self._hour_key(ts)
         b = self.hourly.get(h)
         if b is None:
             b = self.hourly[h] = {k: None for k in HOUR_KEYS} | {"h": h, "n": 0, "tn": 0, "rhn": 0, "wn": 0, "sn": 0}
@@ -820,16 +845,17 @@ class WeatherFlowPlugin(Plugin):
 
     def _sun_stats(self, now: float) -> dict[str, Any]:
         out: dict[str, Any] = {"sun_hours": _r(self.acc["sun_wh"] / 1000.0, 2)}
-        if self.lat is None or self.lon is None:
+        lat, lon = (self.lat, self.lon) if self.lat is not None and self.lon is not None else (self.station_pos or (None, None))
+        if lat is None or lon is None:
             return out
         tz = self._tz()
         day = datetime.fromtimestamp(now, tz).date()
         noon = datetime.combine(day, dtime(12), tzinfo=tz).timestamp()
-        today, yday = tp.sun_times(noon, self.lat, self.lon), tp.sun_times(noon - 86400, self.lat, self.lon)
-        out["sun_altitude"] = _r(tp.sun_altitude(now, self.lat, self.lon))
+        today, yday = tp.sun_times(noon, lat, lon), tp.sun_times(noon - 86400, lat, lon)
+        out["sun_altitude"] = _r(tp.sun_altitude(now, lat, lon))
         out["sun_up"] = out["sun_altitude"] > -0.833
         out["solar_noon"] = self._hhmm(today["noon"])
-        out["hemisphere"] = "south" if self.lat < 0 else "north"
+        out["hemisphere"] = "south" if lat < 0 else "north"
         if today["rise"] is None:
             out["day_length"] = 1440 if today["polar"] == "day" else 0
             out["polar"] = today["polar"]
@@ -971,6 +997,8 @@ class WeatherFlowPlugin(Plugin):
         body = await self.api.get("/stations")
         hub = (self.hub,) if self.hub else ()
         self.station = tapi.pick_station(body, self.station_opt, (*self.accept_serials, *hub))
+        pos = self.station.pop("pos", None)      # the position stays out of everything but the sun facts
+        self.station_pos = pos if isinstance(pos, tuple) else None
         if self.station_ev is not None:
             self.station_ev.set()
 
@@ -979,6 +1007,11 @@ class WeatherFlowPlugin(Plugin):
         normal path as historic rows (no events, no problems; rows already taken are skipped)."""
         assert self.api is not None
         start = max(now - BACKFILL_S, frm + 1 if frm is not None else (self.rain["ts"] + 1 if self.rain["ts"] else 0))
+        # hour rows missing in the last 24 h (a state from before the hourly rows, a long outage): ask for the whole window
+        want = {self._hour_key(t) for t in range(int(now - BACKFILL_S), int(now) + 1, 3600)}
+        self.fillable = want - set(self.hourly)
+        if self.fillable:
+            start = min(start, now - BACKFILL_S)
         if now - start < 60:
             return 0
         body = await self.api.get(f"/observations/device/{self.station['device_id']}", time_start=int(start), time_end=int(now))
@@ -993,6 +1026,7 @@ class WeatherFlowPlugin(Plugin):
                 continue
             n += bool(self._obs(pkt, now, historic=True, extra=extra))
         self._merge_series(extra)
+        self.fillable = set()
         self.backfilled += n
         return n
 

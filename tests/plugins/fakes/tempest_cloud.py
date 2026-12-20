@@ -19,10 +19,11 @@ ALLOWED = [r"^/swd/rest/stations$", r"^/swd/rest/stations/\d+$", r"^/swd/rest/ob
            r"^/swd/rest/observations/device/\d+$", r"^/swd/rest/better_forecast$"]
 
 
-def stations(n: int = 1) -> dict[str, Any]:
+def stations(n: int = 1, position: tuple[float, float] | None = None) -> dict[str, Any]:
     out = []
     for i in range(n):
         out.append({"station_id": STATION_ID + i, "name": f"Test Station {i + 1}", "timezone": "UTC",
+                    **({"latitude": position[0], "longitude": position[1]} if position else {}),
                     "devices": [{"device_id": HUB_ID + 10 * i, "serial_number": f"HB-0000000{i + 1}", "device_type": "HB"},
                                 {"device_id": DEVICE_ID + 10 * i, "serial_number": f"ST-0000000{i + 1}", "device_type": "ST"}]})
     return {"status": {"status_code": 0, "status_message": "SUCCESS"}, "stations": out}
@@ -76,7 +77,7 @@ class FakeTempestCloud(FakeBase):
                 return web.json_response({"status": {"status_code": status}}, status=status)
         status = {"status_code": self.status_code, "status_message": "SUCCESS" if not self.status_code else "DATA_ERROR - null"}
         if request.path == "/swd/rest/stations":
-            return web.json_response({**stations(self.n_stations), "status": status})
+            return web.json_response({**stations(self.n_stations, getattr(self, 'position', None)), "status": status})
         if request.path.startswith("/swd/rest/observations/device/"):
             t0, t1 = int(request.query.get("time_start", 0)), int(request.query.get("time_end", 1 << 40))
             obs = [r for r in self.history if t0 <= r[0] <= t1]
