@@ -221,7 +221,8 @@
     var s = document.querySelector('#sources tbody');
     if (s) fill(s, state.sources, 4, function (x) {
       var tr = document.createElement('tr');
-      cell(tr, x.id); cell(tr, x.state, 'st-' + x.state); cell(tr, age(x.age)); cell(tr, x.items); return tr;
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'link srcopen'; b.dataset.source = x.id; b.setAttribute('aria-haspopup', 'dialog'); b.title = 'Show what this source publishes'; b.textContent = visible(x.id);
+      tr.dataset.source = x.id; cell(tr, '').appendChild(b); cell(tr, x.state, 'st-' + x.state); cell(tr, age(x.age)); cell(tr, x.items); return tr;
     });
     var d = document.querySelector('#displays tbody');
     if (d) fill(d, state.displays, 5, function (x) {

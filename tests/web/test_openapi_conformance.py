@@ -75,6 +75,8 @@ async def test_typed_responses_match_the_handlers(env):  # noqa: F811
     await hit("GET", "/auth/methods")
     await hit("GET", "/auth/me")
     await hit("GET", "/state")
+    d = await hit("GET", "/plugins/{id}/data", "/plugins/a/data")  # #550
+    assert d["items"] and d["items"][0]["key"] == "x1"
     d = await hit("GET", "/problems")
     await hit("POST", "/problems/ack", json={"keys": [d["problems"][0]["key"], "a|gone"]})
     await hit("POST", "/mute", json={"minutes": 5})
