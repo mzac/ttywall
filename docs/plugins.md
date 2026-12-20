@@ -88,6 +88,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+| `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 
 **Media**
 
