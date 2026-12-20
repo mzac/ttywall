@@ -618,6 +618,23 @@ def draw_suntimes(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
 COL_W = 9
 
 
+def _zoned(text: str, tz: str) -> str:
+    """A forecast time as local ISO text: a time with a zone (``...T14:00:00+00:00``, Home Assistant) is moved to the
+    displays' zone; a local time without one (Open-Meteo) or a plain date is kept as it is."""
+    if len(text) <= 10:
+        return text
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if dt.tzinfo is None:
+        return text
+    try:
+        return dt.astimezone(ZoneInfo(tz)).isoformat()
+    except Exception:  # noqa: BLE001 - an unknown zone name: UTC
+        return dt.astimezone(timezone.utc).isoformat()
+
+
 def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
     from ttywall.plugins.weather import WEEKDAYS, describe
 
@@ -638,11 +655,12 @@ def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
     body = W.C_WHITE if live else W.C_DIM
     foot = 1 if h >= 6 else 0
     for i, it in enumerate(items[:n]):
+        when = _zoned(str(it.get("time" if hourly else "date") or ""), view.tz)
         if hourly:
-            label = sanitize(str(it.get("time") or ""))[11:16] or "--:--"
+            label = sanitize(when)[11:16] or "--:--"
         else:
             try:
-                d = date.fromisoformat(str(it.get("date"))[:10])
+                d = date.fromisoformat(when[:10])
                 label = f"{WEEKDAYS[d.weekday()]} {d.day:02d}"
             except ValueError:
                 label = NO_VALUE

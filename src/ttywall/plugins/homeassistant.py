@@ -1014,7 +1014,7 @@ class HomeAssistantPlugin(Plugin):
             out["temp_high"], out["temp_low"] = daily[0].get("high"), daily[0].get("low")
         if hourly:
             out["hourly"] = hourly
-        return wx.alias({k: v for k, v in out.items() if v is not None})
+        return wx.alias({k: v for k, v in out.items() if v is not None and v != ""})   # no empty unit facts
 
     def _timer_rows(self, selected: frozenset[str]) -> list[dict[str, Any]]:
         """Home Assistant's own timers as countdown rows for the ``timer`` widgets (``from: <this source>``): ``timer.*``

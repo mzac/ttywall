@@ -18,6 +18,7 @@ from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
 from ttywall.plugin_api import Severity
 from ttywall.plugins import _tempest as tp
+from ttywall.plugins import _weather as wx
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.weatherflow import (HistoryWidget, NowWidget, StationWidget, WeatherFlowPlugin, WindWidget,
                                          bucketise)
@@ -163,6 +164,9 @@ async def test_obs_wind_and_derived_facts():
         assert f["lightning_dist"] == 8 and f["battery"] == 2.6 and f["rssi"] == -62 and f["hub_rssi"] == -42 and f["sensors"] == "ok"
         assert f["online"] and f["station"] == fk.ST and f["hub"] == fk.HB and f["firmware"] == "165" and f["hub_firmware"] == "194"
         assert f["strip"] == "22.4C 50% 10.8 km/h"
+        assert f["wind_period"] == 60 and f["observed_ts"] == int(T0)   # the weather data contract (#587)
+        assert f["feels_like"] == f["apparent"] and f["lightning_count"] == f["lightning_1h"] == 3
+        assert not wx.check_facts(f, WeatherFlowPlugin.weather_fields)
         assert h.item("station").severity is Severity.OK
         violations = hub.received()
         assert violations == []                           # the plugin never sent a packet

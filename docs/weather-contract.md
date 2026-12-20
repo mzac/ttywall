@@ -36,7 +36,7 @@ Rules:
 | `condition`, `condition_code` | | text and the fixed set above |
 | `observed_ts` | | epoch seconds of the observation |
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
-| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}` |
+| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
 
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,

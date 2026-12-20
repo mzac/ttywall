@@ -553,7 +553,7 @@ class WeatherFlowPlugin(Plugin):
         if self.obs_ts:
             f["observed_ts"] = int(self.obs_ts)
         if L.get("interval"):
-            f["wind_period"] = int(L["interval"])           # the obs wind values average over the report interval
+            f["wind_period"] = int(L["interval"] * 60)      # seconds: the obs wind averages over the report interval (minutes)
         wx.alias(f)
         f["strip"] = " ".join(x for x in (f"{f['temperature']:g}{tu}" if f["temperature"] is not None else "",
                                           f"{f['humidity']:g}%" if f["humidity"] is not None else "",
