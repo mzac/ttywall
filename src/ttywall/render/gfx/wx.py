@@ -489,7 +489,8 @@ def barometer(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     tcol = {"rise": GOOD, "fall": WARN, "fast": CRIT}.get(str(d.get("dcol")), pal.soft)
     for frac, word in ((0.12, "Stormy"), (0.33, "Rain"), (0.55, "Change"), (0.76, "Fair"), (0.93, "Dry")):
         x, y = pol(cx, cy, R + 34, pb(lo + (hi - lo) * frac))
-        a.text(x, y + 5, word, 17, pal.dim, "ms")
+        half = a.tw(word, 17) / 2 + 2                  # kept inside the reference width (Stormy would be cut off)
+        a.text(max(half - a.ox / a.k, min(400 + a.ox / a.k - half, x)), y + 5, word, 17, pal.dim, "ms")
     if p is not None and p3 is not None:
         a.arc(cx, cy, R, *sorted((pb(p3), pb(p))), 16, tcol, caps=True)
         gb = pb(p3)
@@ -532,7 +533,7 @@ def humidity(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     for v in (0, 100):
         x, y = pol(cx, cy, R, pb(v))
         a.text(x, y + 36, str(v), 18, pal.dim, "ms")
-    a.text(cx, cy + 68, "comfort 30-60", 18, mix(GOOD, pal.label, 0.4), "ms")
+    a.text(cx, cy + 66, "comfort 30-60", 16, mix(GOOD, pal.label, 0.4), "ms")
     dew = d.get("dew")
     a.text(30, cy + 196, "dew point", 22, pal.label)
     if dew is not None:

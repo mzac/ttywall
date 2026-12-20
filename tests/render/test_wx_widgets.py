@@ -201,3 +201,20 @@ def test_unknown_option_is_refused_and_missing_source_says_so():
     assert check_pages(_page("thermometer", {"bogus": 1}).pages, {}, ())
     s = _page("thermometer", {"source": "nope"})
     assert "does not exist" in "\n".join(_render(s, True).text_lines())
+
+
+HOSTILE = [dict(uv=-0.5, wind=-3, rain_today=-1, rain_rate=-2, humidity=-5, pressure=-10, temperature=-80),
+           dict(uv=40, wind=900, wind_gust=2000, rain_today=1e6, rain_rate=1e5, humidity=500, pressure=1e5, pressure_trend=1e4),
+           dict(wind_unit=None, temp_unit=None, pressure_unit=None, rain_unit=None),
+           dict(uv="x", wind=float("inf"), wind_dir_hist=[1, "a", None, 2, 0, 0, 0, 0], rain_history="abc")]
+
+
+@pytest.mark.parametrize("kind", WX_KINDS)
+@pytest.mark.parametrize("over", HOSTILE)
+def test_odd_values_never_break_text_or_picture(kind, over):
+    s = mk(**over)
+    for w, h in [(40, 8), (3, 2), (192, 54)]:
+        text(kind, s, w, h)
+    b = WX.WxBox(kind, OPT)
+    hash(b.pixel_state(s.view("wx"), ENV, T0))
+    assert b.render_pixels(s.view("wx"), ENV, 200, 150, T0).size == (200, 150)

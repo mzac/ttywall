@@ -111,7 +111,8 @@ class WxBox:
         elif k == "rain_gauge":
             self._rain(d, f, g)
         elif k == "uv_meter":
-            d["uv"], d["solar"] = _round(g("uv")), _round(g("solar"), 0)
+            uv = g("uv")                                   # a negative index (a sensor offset) reads as 0
+            d["uv"], d["solar"] = _round(None if uv is None else max(0.0, uv)), _round(g("solar"), 0)
         return d
 
     def _wind(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
