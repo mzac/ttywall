@@ -60,6 +60,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._mqtt",
     "ttywall.plugins._sbs",
     "ttywall.plugins._snapshot",
+    "ttywall.plugins._snmp",
     "ttywall.plugins._sntp",
     "ttywall.plugins._tempest",
     "ttywall.plugins._tickets",
