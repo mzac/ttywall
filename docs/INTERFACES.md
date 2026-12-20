@@ -1485,3 +1485,25 @@ mirrored graph from `PixelCanvas`, a time axis under it from 8 graph rows, a lat
 `unifi` (classic API, option `wan_history`, default on) publishes `wan.rx`, `wan.rx_max`, `wan.tx`, `wan.tx_max` (bit/s),
 `wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
 every 5 minutes; a failing or forbidden history never fails the source.
+
+## 24. Inbound webhooks (#151; user documentation in `docs/webhooks.md`)
+
+`core/webhooks.py`: the condition language (`parse_condition`, `Condition.test`, `fill`), the document (`parse_hook` ->
+`Webhook`/`Rule`, `Config.webhooks`, `webhooks:` in the bootstrap file, object kind `webhooks`, table added by schema
+migration 3) and `WebhookHub` (one per server, made on first use in `web/api_webhooks.get_hub`, kept in
+`WebContext.webhooks`). A hook document holds `title`, `enabled`, `preset`, `secret_sha256` (set by the server; the API
+refuses it in a body and keeps the stored one), `allow_ips`, `rate`, `rules[{name, when, displays, cooldown, for, do}]`; its
+signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_secret`).
+
+* `WebhookHub.receive(hook_id, secret, raw, ip=, signature=)` is the only unauthenticated write: per-address rate limit,
+  constant-time secret compare (unknown/wrong/disabled all `Refused(404)`), allow-list, 64 KiB, signature, per-hook rate,
+  JSON object, then `process`. It raises `Refused(status, code, message, result, hook)`; `result` is the metric label.
+* `process(hook, body, ip=, run=)` evaluates the rules; with `run` it acts through the `StoreController` with
+  `by="webhook <id>"` (commands, provenance) and audits `webhook_fire` as actor `webhook <id>`. The message action posts
+  with origin `webhook`. `for` keeps `(display, property) -> previous value + the provenance stamp`; `tick()` (armed with
+  `loop.call_later`, callable by hand) restores it only when the stamp is still the latest on that property.
+* Routes: `POST /api/v1/hooks/{id}/{secret}` (public, ungated by roles), `GET /webhooks`, `PUT|DELETE /webhooks/{id}`,
+  `POST /webhooks/{id}/regenerate|test`, `PUT|DELETE /webhooks/{id}/signing-secret` (admin). `PUT` of a new id answers 201 with
+  `secret` and `url` once. The page `/webhooks` (nav, admin) and `static/webhooks.js` use them.
+* `ViewerRegistry.current_page(display)` gives the page a connected display shows (what `for:` restores when the display has
+  no stored page).

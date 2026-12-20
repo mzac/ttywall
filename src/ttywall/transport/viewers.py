@@ -615,6 +615,11 @@ class ViewerRegistry:
         self._set_page(v, page, manual=True)
         return True
 
+    def current_page(self, display: str) -> str | None:
+        """The page a connected display shows now (None when it is not connected): what a ``for:`` webhook puts back."""
+        v = self._viewers.get(display)
+        return v.page if v is not None else None
+
     def command_next_page(self, display: str) -> bool:
         v = self._viewers.get(display)
         if v is None:

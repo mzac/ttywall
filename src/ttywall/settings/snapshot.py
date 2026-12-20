@@ -32,7 +32,7 @@ def snapshot_data(store: Any) -> dict[str, Any]:
     pages = {o.id: o.doc for o in store.list_objects("pages", only_enabled=True)}
     if pages:
         data["pages"] = pages
-    for kind in ("dashboards", "themes", "schedules"):
+    for kind in ("dashboards", "themes", "schedules", "webhooks"):
         objs = {o.id: o.doc for o in store.list_objects(kind, only_enabled=True)}
         if objs:
             data[kind] = objs

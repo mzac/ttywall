@@ -84,7 +84,9 @@ def sort(pg, panel, table, col, direction="ascending"):
         for _ in range(2):
             if pg.get_attribute(f"#{table} th[data-sort={col}]", "aria-sort") == direction:
                 break
-            pg.click(f"#{table} th[data-sort={col}] button")
+            btn = pg.locator(f"#{table} th[data-sort={col}] button")
+            btn.evaluate("b => b.scrollIntoView({block: 'nearest'})")  # below the fold on a phone: Playwright's own scroll can race the tab code
+            btn.click()
     else:
         pg.select_option(f"{panel} .sortsel select", f"{col}:{direction}")
     assert pg.get_attribute(f"#{table} th[data-sort={col}]", "aria-sort") == direction

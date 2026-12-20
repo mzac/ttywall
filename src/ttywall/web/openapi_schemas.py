@@ -184,10 +184,20 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "DELETE /themes/{id}": (200, obj("deleted", deleted=STR)),
     "POST /pages/delete": (200, obj("deleted skipped", deleted=arr(STR), skipped=_Y)),
     "POST /pages/{id}/rename": (200, obj("id updated", id=STR, updated=arr({}))),
+    # #151: inbound webhooks (the URL secret is returned once, by the create and regenerate answers only)
+    "POST /hooks/{id}/{secret}": (200, obj("ok matched", ok=BOOL, matched=INT)),
+    "GET /webhooks": (200, obj("webhooks presets limits", webhooks=arr(_Y), presets=_Y, limits=_Y)),
+    "PUT /webhooks/{id}": (200, obj("id doc origin locked", id=STR, doc=_Y, origin=STR, locked=BOOL, has_secret=BOOL,
+                                    signing=BOOL, url=STR, deliveries=arr(_Y), secret=STR)),
+    "DELETE /webhooks/{id}": (200, obj("deleted", deleted=STR)),
+    "POST /webhooks/{id}/regenerate": (200, obj("id secret url", id=STR, secret=STR, url=STR)),
+    "PUT /webhooks/{id}/signing-secret": (200, obj("id signing", id=STR, signing=BOOL, signing_secret=STR)),
+    "DELETE /webhooks/{id}/signing-secret": (200, obj("id signing", id=STR, signing=BOOL)),
+    "POST /webhooks/{id}/test": (200, obj("run matched", run=BOOL, matched=arr(_Y))),
 }
 
 # Routes that answer 201 instead of the listed status when they create (same schema).
-ALSO_CREATED: frozenset[str] = frozenset({"PUT /pages/{id}", "PUT /dashboards/{id}", "PUT /schedules/{id}",
+ALSO_CREATED: frozenset[str] = frozenset({"PUT /webhooks/{id}", "PUT /pages/{id}", "PUT /dashboards/{id}", "PUT /schedules/{id}",
                                           "PUT /themes/{id}"})
 
 # Routes whose responses are not typed yet (they answer the generic 200 in the document).

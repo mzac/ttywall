@@ -291,6 +291,38 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "webhooks": {
+            "type": "object",
+            "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"},
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string"},
+                    "enabled": {"type": "boolean"},
+                    "preset": {"type": "string"},
+                    "secret_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+                    "allow_ips": {"type": "array", "items": {"type": "string"}},
+                    "rate": {"type": "integer", "minimum": 1, "maximum": 600},
+                    "rules": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["when", "do"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "name": {"type": "string"},
+                                "when": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                                "displays": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                                "cooldown": {"type": ["string", "number"]},
+                                "for": {"type": ["string", "number"]},
+                                "do": {"type": "object"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
         "mqtt": {
             "type": "object",
             "required": ["host"],
@@ -657,6 +689,7 @@ class Config:
     dashboards: dict[str, Dashboard] = field(default_factory=dict)
     themes: Mapping[str, Any] = field(default_factory=dict)  # custom themes (documents), by id
     schedules: list[Schedule] = field(default_factory=list)
+    webhooks: dict[str, Any] = field(default_factory=dict)  # id -> core.webhooks.Webhook (#151)
     data_dir: str | None = None
     revision: int = 0  # settings store revision this snapshot was built from
     displays_revision: int = 0  # revision of the paired-displays table this snapshot was built from
@@ -845,6 +878,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
     pages = clean_pages(pages, plugin_types_of(with_self.get("plugins", [])), data.get("plugin_dirs", ()))
     dashboards, themes, schedules = _layout_objects(data, pages, displays)
+    webhooks = _webhooks(data)
 
     return Config(
         raw=data,
@@ -875,8 +909,21 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         dashboards=dashboards,
         themes=themes,
         schedules=schedules,
+        webhooks=webhooks,
         data_dir=data_dir,
     )
+
+
+def _webhooks(data: Mapping[str, Any]) -> dict[str, Any]:
+    from ttywall.core.webhooks import WebhookError, parse_hook
+
+    out: dict[str, Any] = {}
+    for hid, doc in (data.get("webhooks") or {}).items():
+        try:
+            out[hid] = parse_hook(hid, doc, parse_duration)
+        except WebhookError as e:
+            raise ConfigError(str(e) if str(e).startswith("webhooks.") else f"webhooks.{hid}: {e}") from None
+    return out
 
 
 def _layout_objects(data: Mapping[str, Any], pages: Mapping[str, Any], displays: Mapping[str, DisplayConfig]):

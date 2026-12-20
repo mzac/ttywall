@@ -555,3 +555,5 @@ form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 .pe-optsform .field-help { display:block; }
 #pe-opts-text { width:100%; box-sizing:border-box; font-family:monospace; }
 #pe-opts-text[hidden], .pe-optsform[hidden] { display:none; }
+#t-out { white-space:pre-wrap; overflow-wrap:anywhere; }
+#hook-form textarea, #t-body { font-family:ui-monospace,monospace; font-size:.85rem; }
