@@ -525,7 +525,7 @@ input.cam-crop { width:4.5rem; min-width:0; }
 .tl-win.link:hover, .tl-win.link:focus-visible { border-color:var(--fg); }
 .tl-win.on { border-color:var(--green); background:var(--warn-bg); color:var(--green); }
 .tl-none { position:absolute; left:.4rem; top:0; font-size:.75rem; line-height:1.5rem; }
-.tl-now { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--red); }
+.tl-now { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--red); pointer-events:none; }  /* never swallows a click on the window under it */
 @media (max-width: 600px) { .tl-axis { margin-left:0; } .tl-lane { flex-wrap:wrap; gap:0; } .tl-name { flex-basis:100%; } .tl-track { flex-basis:100%; } .tl-win { font-size:0; } }
 
 /* a refused value names its input (error.field, #329) */
