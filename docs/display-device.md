@@ -354,7 +354,7 @@ Settings: `hints` (`auto` shows the hint bar from the first key until `idle`, `a
 default 60 s: back to the plain dashboard), `hold` (a key holds the page for this long, default 5 min; Space pauses
 until pressed again, at most 60 min), `wake` and `wake_for` (any key wakes a dark screen, whoever turned it off, and it stays on; with `wake_for`
 set it goes off again that long after the last key, but not if Home Assistant, the web interface or a schedule said anything about the screen meanwhile),
-`dashboards` (which dashboards the chooser offers besides the display's own), `goto_key` (another key for the go-to page list, a letter or F2-F4, F6-F12; `G` always works; a dashboard can set it too, the display's wins; the help writes it as `g  G`, and the hint bars name it when there are more than nine pages). A page command from anywhere else wins
+`dashboards` (which dashboards the chooser offers besides the display's own), `goto_key` (another key for the go-to page list, a letter or F2-F4, F6-F12; `G` always works; a dashboard can set it too, the display's wins; the help writes it as `g  G`, and the hint bars name it when there are more than nine pages). The help (`?` or F1) also lists the pages of the dashboard (number, custom key, title, a marker on the page shown, `(too small)` for pages this display cannot show). A page command from anywhere else wins
 over a hold. While the keyboard is in use a new critical problem does not pull the page away; the header and footer
 signal still show it. The MQTT entity "Keyboard active" is on from a key until idle. Acknowledge, mute, screen and
 dashboard actions are audited as `display <name> keyboard`; navigation is not.
