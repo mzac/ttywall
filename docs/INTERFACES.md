@@ -1520,7 +1520,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `loop.call_later`, callable by hand) restores it only when the stamp is still the latest on that property.
 * Routes: `POST /api/v1/hooks/{id}/{secret}` (public, ungated by roles), `GET /webhooks`, `PUT|DELETE /webhooks/{id}`,
   `POST /webhooks/{id}/regenerate|test`, `PUT|DELETE /webhooks/{id}/signing-secret` (admin). `PUT` of a new id answers 201 with
-  `secret` and `url` once. The page `/webhooks` (nav, admin) and `static/webhooks.js` use them.
+  `secret` and `url` once. The Webhooks section of Settings (`/settings#webhooks`; `/webhooks` redirects there) and `static/webhooks.js` use them.
 * `ViewerRegistry.current_page(display)` gives the page a connected display shows (what `for:` restores when the display has
   no stored page).
 

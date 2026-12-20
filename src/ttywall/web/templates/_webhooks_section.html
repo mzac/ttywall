@@ -1,11 +1,9 @@
-{% extends "base.html" %}
-{% block body %}
-<h1>Webhooks</h1>
+<section id="tab-webhooks" data-tabpanel="webhooks" role="tabpanel" aria-labelledby="tabl-webhooks" hidden>
+<h2>Webhooks</h2>
 <p class="dim">Other systems (UniFi Protect, Alertmanager, Uptime Kuma, Grafana, scripts) call a secret URL with a JSON body; the rules of the
 webhook decide what the displays do. The URL is shown once when the webhook is made or its secret renewed. Needs the app's own port (not Home Assistant ingress).
 Documentation: <code>docs/webhooks.md</code>.</p>
 {% if data.ingress %}<p class="note">You are using ttywall through Home Assistant ingress: senders cannot reach webhooks that way. Use the app's own port.</p>{% endif %}
-<p class="error" id="form-error" role="alert"></p>
 <script type="application/json" id="webhooks-data">{{ data|tojson }}</script>
 
 <section id="secret-box" hidden>
@@ -15,8 +13,6 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 <p><button type="button" id="secret-copy" class="cfg">Copy</button> <button type="button" id="secret-close" class="cfg">Done</button></p>
 </section>
 
-<section>
-<h2>Webhooks</h2>
 <table id="hooks-table" class="cards"><thead><tr><th>Id</th><th>Rules</th><th>Last delivery</th><th>Security</th><th></th></tr></thead><tbody></tbody></table>
 {% if not data.readonly %}<p><button type="button" id="hook-new" class="cfg primary">Add a webhook</button></p>{% endif %}
 </section>
@@ -50,4 +46,4 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 <h3>Last deliveries</h3>
 <table id="deliv-table" class="cards"><thead><tr><th>When</th><th>From</th><th>Result</th><th>Rules</th><th>Actions</th></tr></thead><tbody></tbody></table>
 </section>
-{% endblock %}
+</section>

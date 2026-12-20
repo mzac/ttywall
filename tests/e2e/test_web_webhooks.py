@@ -88,8 +88,11 @@ def test_webhooks_page(server, size):
         try:
             ctx, pg = _login(br, base, size)
             w = Watch(pg)
-            pg.goto(base + "webhooks")
-            assert pg.locator("nav a.on").inner_text() == "Webhooks"
+            assert "Webhooks" not in pg.locator("header nav, nav").first.inner_text()     # not in the top menu any more
+            pg.goto(base + "webhooks")                                                    # the old URL leads to Settings
+            pg.wait_for_url(base + "settings#webhooks")
+            assert pg.locator("nav a.on[href=settings]").inner_text() == "Settings"
+            assert pg.is_visible("#tab-webhooks")
             pg.wait_for_selector("#hooks-table tbody td.empty")
             pg.click("#hook-new")
             pg.fill("#f-id", hid)

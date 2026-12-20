@@ -4,7 +4,7 @@ Other systems can drive the displays without Home Assistant in between: UniFi Pr
 Uptime Kuma, Grafana, Alertmanager, a script on a NAS. Each system calls a **secret URL** with its own JSON body; the
 **rules** of the webhook look at the body and command displays (issue #151).
 
-Webhooks are settings objects like pages and schedules: Webhooks in the web interface, `/api/v1/webhooks`, or
+Webhooks are settings objects like pages and schedules: Settings > Webhooks in the web interface, `/api/v1/webhooks`, or
 `webhooks:` in the bootstrap file. They are not available through Home Assistant ingress (a sender cannot sign in there):
 use the app's own port, and put a TLS-terminating proxy in front of it when the sender is not on your network.
 
@@ -127,7 +127,7 @@ that show it, and the page's "used by" list names the webhook.
 
 ## Test and history
 
-Webhooks > Test runs a body through the rules. Without "run the actions" it only shows which rules match; with it the
+Settings > Webhooks > Test runs a body through the rules. Without "run the actions" it only shows which rules match; with it the
 actions happen as for a real delivery. The last 20 deliveries of each webhook are kept in memory as metadata only (time,
 address, result, rule names, number of actions) and shown there. Metric `ttywall_webhook_deliveries_total{hook,result}`
 (`ok`, `no_match`, `cooldown`, `bad_secret`, `forbidden_ip`, `bad_signature`, `rate_limited`, `too_large`, `bad_body`;
@@ -136,4 +136,4 @@ refused calls that do not name a valid webhook count under `hook="-"`).
 ## Not built yet
 
 A form editor for the rules (the form takes the rules as JSON), dashboards of a rule followed when they are renamed
-(dashboards cannot be renamed yet), moving Webhooks under Settings.
+(dashboards cannot be renamed yet).
