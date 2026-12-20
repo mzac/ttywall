@@ -377,6 +377,12 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             state_class="measurement", entity_category="diagnostic", icon="mdi:clock-alert-outline")
         add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
             value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
+        for key, label, unit, icon in HEALTH_SENSORS:
+            dc = HEALTH_DEVICE_CLASS.get(key)
+            add("sensor", dev, dev_block, f"health_{key}", label, both, state_topic=n.d_state(d),
+                value_template="{{ value_json.health_%s }}" % key, entity_category="diagnostic", icon=icon,
+                state_class="measurement", **({"unit_of_measurement": unit} if unit else {}),
+                **({"device_class": dc} if dc else {}))
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
@@ -423,6 +429,24 @@ def _throttled_bits(th: Any) -> int | None:
     if isinstance(th, int) and not isinstance(th, bool):
         return th
     return None
+
+
+# (key, name, unit, icon) of the diagnostic sensors made from the health a display reports (#16)
+HEALTH_SENSORS = (("cpu_pct", "CPU", "%", "mdi:cpu-64-bit"), ("load1", "Load (1 min)", None, "mdi:gauge"),
+                  ("mem_pct", "Memory used", "%", "mdi:memory"), ("disk_pct", "Disk used", "%", "mdi:harddisk"),
+                  ("host_uptime", "Device uptime", "s", "mdi:timer-outline"),
+                  ("wifi_dbm", "Wi-Fi signal", "dBm", "mdi:wifi"))
+HEALTH_DEVICE_CLASS = {"host_uptime": "duration", "wifi_dbm": "signal_strength"}
+
+
+def _health_values(status: Mapping[str, Any]) -> dict[str, Any]:
+    """``health_<key>`` state values; None (unknown in Home Assistant) for what the display did not report."""
+    extra = status.get("health") if isinstance(status.get("health"), Mapping) else {}
+    out: dict[str, Any] = {}
+    for key, _l, _u, _i in HEALTH_SENSORS:
+        v = status.get(key, extra.get(key))
+        out[f"health_{key}"] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return out
 
 
 def _undervoltage(status: Mapping[str, Any]) -> bool:
@@ -574,6 +598,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "update_available": _onoff(_client_outdated(registry, d)),
             "clock_skew": _clock_skew(status if v is not None else {}),
             **_net_checks(status if v is not None else {}),
+            **_health_values(status if v is not None else {}),
         }
         out.append((n.d_availability(d), "online" if v is not None else "offline", True))
         out.append((n.d_state(d), json.dumps(dstate), False))

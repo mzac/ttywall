@@ -210,6 +210,7 @@ All keys optional except `screen`; unknown keys are ignored.
 | `disk_pct` | float | 2 | Root file system used, percent (`statvfs("/")`). |
 | `host_uptime` | int | 2 | Seconds since the device booted (`/proc/uptime`); `uptime` is the client's. |
 | `cores` | int | 2 | CPU cores (`os.cpu_count()`), for judging `load1`. |
+| `health` | object | 2 | #16: more health, a fixed set of fields read from `/proc`, `/sys` and `statvfs` only: numbers `load5`, `load15`, `mem_used_mb`, `mem_total_mb`, `swap_used_mb`, `swap_total_mb`, `disk_used_mb`, `disk_total_mb`, `state_disk_pct` (the state directory's file system, only when it is not the root one), `wifi_dbm` (`/proc/net/wireless`), `arm_mhz` (cpufreq); text `iface` (default route), `ip`, `os` (`PRETTY_NAME`), `kernel`, `model` (`/proc/device-tree/model`), `version` (client); bool `under_voltage_seen` (bit 16 of `throttled`). `temp_c` is the hottest thermal zone. The server keeps only these keys, numbers in range and text printable and cut to 16-60 characters; the rest is dropped. Sent with the other health keys (`report_health = no` stops it); an older client without it is simply not judged. |
 | `font` | string | 2 | Console font in use. |
 | `font_error` | string | 2 | Why the last font change was not applied. |
 | `glyphs` | string | 2 | `blocks` or `basic`, as in `J`; a change makes the server repaint in full with the matching glyph set. |
@@ -226,6 +227,11 @@ in `client.conf` it sends none of them. The server checks each
 one: a number in range (percent 0-100, `cores` an integer up to 4096, `temp_c` -50..200, `throttled` an unsigned
 32-bit integer), otherwise the key
 is dropped. The built-in `displays` source (docs/plugins/displays.md) turns them into problems and a table.
+
+The Displays page (Settings dialog, Health), `GET /api/v1/displays` (`health_extra`), the widgets `displays.health` and
+`displays.summary`, the MQTT diagnostic sensors (CPU, load, memory, disk, device uptime, Wi-Fi signal) and the metrics
+`ttywall_display_{cpu_percent,memory_percent,disk_percent,load1,temperature_celsius,host_uptime_seconds,throttled_bits}{display}`
+show them; the metrics and sensors disappear/turn unknown while the display is offline.
 
 The MQTT bridge maps `temp_c` to the display's "Temperature" sensor and bit 0 of `throttled` to its
 "Under-voltage" binary sensor.

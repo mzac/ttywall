@@ -399,6 +399,9 @@ table.cards tr[hidden], table.cards tr[data-id][hidden] { display:none; }
 .now-row > select { width:auto; flex:0 1 auto; margin:0; }
 .now-row button { margin-bottom:.1rem; white-space:nowrap; }
 .now-box .grid2 { margin:.3rem 0 .5rem; }
+dl.kv { display:grid; grid-template-columns:max-content 1fr; gap:.25rem 1rem; margin:.3rem 0; }
+dl.kv dt { color:var(--dim, #888); }
+dl.kv dd { margin:0; }
 fieldset.muted > :not(legend):not(#assign-own-note) { opacity:.55; }
 #install-cmds { overflow-wrap:anywhere; white-space:pre-wrap; }
 fieldset > p.field-help { margin:.2rem 0 .5rem; }

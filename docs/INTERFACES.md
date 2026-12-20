@@ -310,6 +310,10 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and
   `DisplayRow.public()` exposes `health`. The `displays` plugin reads them through `plugins.displays.set_provider`
   (wired in `app.py`; plugins never see the settings store).
+- Health object (#16): `S` may carry `health {...}` (docs/wire.md): `displayws._clean_health_extra` keeps a fixed set (`HEALTH_EXTRA_NUMBERS`,
+  `HEALTH_EXTRA_TEXT`), `record_seen` stores it in `last_status["health"]`, `DisplayRow.public()` exposes `health_extra`; the `displays` plugin
+  copies it into the facts' `displays` entries (+ `online`, `warn`, `crit` counts) for the widgets `health` and `summary`; gauges `ttywall_display_*`
+  (`viewers.HEALTH_GAUGES`) and MQTT `health_*` sensors (`control.mqtt.HEALTH_SENSORS`).
 - Routes: admin `GET/POST /displays`, `GET/PATCH/DELETE /displays/{id}`, `POST/DELETE /displays/{id}/key`, `POST /displays/{id}/command`,
   `GET /pairing/requests`, `POST /pairing/window`, `POST /pairing/requests/{id}/approve|deny`; device (`@public`) `POST /pair/start`,
   `POST /pair/poll`, `GET /display/ws`; `@public_open` `GET /client/{install.sh,ttywall-tty,SHA256SUMS}`.

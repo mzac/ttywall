@@ -895,6 +895,94 @@ def read_temp(path: str = "/sys/class/thermal/thermal_zone0/temp") -> float | No
         return None
 
 
+def read_temp_max(base: str = "/sys/class/thermal") -> float | None:
+    """The hottest thermal zone in degrees Celsius (#16); None when there is none. Zones that cannot be read or give
+    a value that is no temperature (-50..200) are skipped."""
+    best: float | None = None
+    try:
+        names = sorted(n for n in os.listdir(base) if n.startswith("thermal_zone"))
+    except OSError:
+        return None
+    for n in names:
+        t = read_temp(f"{base}/{n}/temp")
+        if t is not None and -50 <= t <= 200 and (best is None or t > best):
+            best = t
+    return best
+
+
+def _text(v: Any, n: int) -> str:
+    return "".join(ch for ch in str(v) if ch.isprintable())[:n].strip()
+
+
+def read_health_extra(proc: str = "/proc", sysdir: str = "/sys", root: str = "/", state_dir: str = "",
+                      ip: str = "", throttled: int | None = None) -> dict[str, Any]:
+    """The fixed set of further health fields for the S frame's ``health`` object (#16), from files only: load5/15,
+    memory and swap in MB, root (and the state directory's, when on another file system) disk, wifi signal, arm clock,
+    interface, ip, os, kernel, model, client version. Fields that cannot be read are left out."""
+    out: dict[str, Any] = {"version": VERSION}
+    parts = (_read_first(f"{proc}/loadavg") or "").split()
+    for i, k in ((1, "load5"), (2, "load15")):
+        try:
+            out[k] = round(float(parts[i]), 2)
+        except (ValueError, IndexError):
+            pass
+    mem: dict[str, int] = {}
+    for line in (_read_first(f"{proc}/meminfo") or "").splitlines():
+        k, _, v = line.partition(":")
+        if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+            try:
+                mem[k] = int(v.split()[0])
+            except (ValueError, IndexError):
+                pass
+    if mem.get("MemTotal") and "MemAvailable" in mem:
+        out["mem_total_mb"] = mem["MemTotal"] // 1024
+        out["mem_used_mb"] = (mem["MemTotal"] - mem["MemAvailable"]) // 1024
+    if mem.get("SwapTotal") and "SwapFree" in mem:
+        out["swap_total_mb"] = mem["SwapTotal"] // 1024
+        out["swap_used_mb"] = (mem["SwapTotal"] - mem["SwapFree"]) // 1024
+    try:
+        st = os.statvfs(root)
+        if st.f_blocks:
+            out["disk_total_mb"] = st.f_blocks * st.f_frsize // 1048576
+            out["disk_used_mb"] = (st.f_blocks - st.f_bfree) * st.f_frsize // 1048576
+        if state_dir and os.stat(state_dir).st_dev != os.stat(root).st_dev:
+            sd = os.statvfs(state_dir)
+            if sd.f_blocks:
+                out["state_disk_pct"] = round(100.0 * (1 - sd.f_bavail / sd.f_blocks), 1)
+    except OSError:
+        pass
+    wl = _read_first(f"{proc}/net/wireless") or ""
+    for line in wl.splitlines()[2:3]:
+        f = line.split()
+        try:
+            out["wifi_dbm"] = int(float(f[3].rstrip(".")))
+        except (ValueError, IndexError):
+            pass
+    mhz = _read_first(f"{sysdir}/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    try:
+        if mhz:
+            out["arm_mhz"] = int(mhz.strip()) // 1000
+    except ValueError:
+        pass
+    iface = default_route_iface(f"{proc}/net/route")
+    if iface:
+        out["iface"] = _text(iface, 16)
+    if ip:
+        out["ip"] = _text(ip, 45)
+    if throttled is not None:
+        out["under_voltage_seen"] = bool(throttled & 0x10000)
+    model = (_read_first(f"{proc}/device-tree/model") or "").replace("\0", "")
+    if model:
+        out["model"] = _text(model, 60)
+    kernel = (_read_first(f"{proc}/sys/kernel/osrelease") or "").strip()
+    if kernel:
+        out["kernel"] = _text(kernel, 60)
+    for line in (_read_first(os.path.join(root, "etc/os-release")) or "").splitlines():
+        if line.startswith("PRETTY_NAME="):
+            out["os"] = _text(line.split("=", 1)[1].strip('"\''), 60)
+    return out
+
+
 def _read_first(path: str) -> str | None:
     try:
         with open(path) as fh:
@@ -2473,7 +2561,9 @@ class Client:
         if self.blank_method_used:
             st["blank_method"] = self.blank_method_used
         if self._probes and getattr(self.s, "report_health", True):
-            t = read_temp()
+            t = read_temp_max()
+            if t is None:
+                t = read_temp()
             if t is not None:
                 st["temp_c"] = t
             th = read_throttled()
@@ -2481,6 +2571,9 @@ class Client:
                 st["throttled"] = int(th["raw"], 16)  # raw bits, see docs/wire.md
             health, self._cpu_prev = read_health(self._cpu_prev)
             st.update(health)
+            st["health"] = read_health_extra(state_dir=getattr(self.s, "state_dir", "") or "",
+                                             ip=getattr(self, "_conn_ip", ""),
+                                             throttled=st.get("throttled"))
             net = self._poll_net_report()
             if net:
                 st["net"] = net
@@ -2826,6 +2919,8 @@ class Client:
                 conn.writer.transport.abort()
                 raise
             self.accept_seen_pin(trust, conn.fingerprint)
+            sock = conn.writer.get_extra_info("sockname")  # the address the server sees us from (#16), no lookup
+            self._conn_ip = str(sock[0]) if isinstance(sock, tuple) and sock else ""
         except IdentityChanged as e:
             self.fatal = ("identity", e.seen)
             self.last_error = "SERVER IDENTITY CHANGED"

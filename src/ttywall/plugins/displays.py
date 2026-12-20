@@ -73,6 +73,11 @@ class DisplaysPlugin(Plugin):
         return build_snapshot(rows, ctx.config, self._now())
 
 
+EXTRA_FIELDS = ("load5", "load15", "mem_used_mb", "mem_total_mb", "swap_used_mb", "swap_total_mb", "disk_used_mb",
+                "disk_total_mb", "state_disk_pct", "wifi_dbm", "arm_mhz", "iface", "ip", "os", "kernel", "model",
+                "version", "under_voltage_seen")
+
+
 def _num(st: Mapping[str, Any], key: str) -> float | None:
     v = st.get(key)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
@@ -109,6 +114,10 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
         skew = _num(st, "clock_skew")
         if skew is not None:
             entry["clock_skew"] = skew
+        extra = st.get("health") if isinstance(st.get("health"), Mapping) else {}
+        for k in EXTRA_FIELDS:  # reported in the `health` object (#16); the server already checked them
+            if extra.get(k) is not None:
+                entry[k] = extra[k]
         table.append(entry)
         if not online:
             # silent for offline_after: its last readings are stale, so no health item; with offline_unknown set, a
@@ -140,7 +149,15 @@ def build_snapshot(rows: list[dict[str, Any]], cfg: Mapping[str, Any], now: floa
         shown = [k for k in ("cpu_pct", "mem_pct", "disk_pct", "temp_c") if k in entry]
         detail = ", ".join(t for _, t in bad) if bad else ("healthy" if shown else "no health data yet")
         items.append(Item(entry["id"], entry["name"], worst, detail, labels={"kind": "display"}))
-    return Snapshot(items=items, facts={"kind": "displays", "count": len(table), "displays": table})
+    for it in items:
+        e = next((x for x in table if x["id"] == it.key), None)
+        if e is not None:
+            e["severity"] = it.severity.name.lower()
+    facts = {"kind": "displays", "count": len(table), "displays": table,
+             "online": sum(1 for e in table if e["online"]),
+             "warn": sum(1 for i in items if i.severity is Severity.WARN),
+             "crit": sum(1 for i in items if i.severity is Severity.CRIT)}
+    return Snapshot(items=items, facts=facts)
 
 
 COLUMNS = (
@@ -193,8 +210,82 @@ class TableWidget:
         draw_table(canvas, COLUMNS, rows)
 
 
-DisplaysPlugin.widgets = {"table": TableWidget, "problems": ProblemsWidget}
+def _meter(v: float | None, sev: Severity, width: int = 5) -> Cell:
+    """``###.. 62%``: a bar of `width` characters and the percentage (ASCII, any console font)."""
+    if v is None:
+        return Cell("-", C_DIM)
+    fg = {Severity.CRIT: C_RED, Severity.WARN: C_YELLOW}.get(sev, C_GREEN)
+    n = max(0, min(width, round(v / 100 * width)))
+    return Cell(f"{'#' * n}{'.' * (width - n)} {v:.0f}%", fg, sev > Severity.OK)
+
+
+HEALTH_COLUMNS = (
+    Column("DISPLAY", 6, 10, max_width=20),
+    Column("STATE", 4, 9),
+    Column("CPU", 10, 7),
+    Column("MEM", 10, 8),
+    Column("DISK", 10, 8),
+    Column("TEMP", 4, 6, "r"),
+    Column("UP", 3, 2, "r"),
+    Column("LINK", 4, 3, max_width=20),
+    Column("VERSION", 7, 1, max_width=12),
+)
+
+
+class HealthWidget(TableWidget):
+    """The fuller table (#16): state, CPU/memory/disk meters, temperature, uptime, link and client version."""
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        shown = view.facts.get("displays") or ()
+        if not shown:
+            notice(canvas, view, "no displays" if view.items or view.facts else "no data")
+            return
+        rows = []
+        for e in shown:
+            online = bool(e.get("online"))
+            sev = Severity.parse(str(e.get("severity", "ok"))) if online else Severity.UNKNOWN
+            state = Cell("offline" if not online else {Severity.CRIT: "crit", Severity.WARN: "warn"}.get(sev, "ok"),
+                         C_DIM if not online else {Severity.CRIT: C_RED, Severity.WARN: C_YELLOW}.get(sev, C_GREEN))
+            up = e.get("host_uptime")
+            link = e.get("iface") or ""
+            if e.get("wifi_dbm") is not None:
+                link += f" {e['wifi_dbm']:.0f}dBm"
+            rows.append((Cell(str(e["name"]), C_WHITE if online else C_DIM), state,
+                         _meter(e.get("cpu_pct"), Severity.OK),
+                         _meter(e.get("mem_pct"), _level(e.get("mem_pct"), *self.m)),
+                         _meter(e.get("disk_pct"), _level(e.get("disk_pct"), *self.d)),
+                         _fmt(e, "temp_c", "C", _level(e.get("temp_c"), *self.t)),
+                         Cell(fmt_age(up) if up is not None else "-", C_GREY),
+                         Cell(link.strip() or "-", C_GREY), Cell(str(e.get("version") or "-"), C_DIM)))
+        draw_table(canvas, HEALTH_COLUMNS, rows)
+
+
+class SummaryWidget:
+    """One line: how many displays are online and how many have a warning or critical problem."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "count" not in f:
+            notice(canvas, view, "no data")
+            return
+        crit, warn = int(f.get("crit", 0)), int(f.get("warn", 0))
+        fg = C_RED if crit else C_YELLOW if warn else C_GREEN
+        text = f"{f.get('online', 0)}/{f['count']} displays online"
+        if crit or warn:
+            text += f", {crit} critical, {warn} warning"
+        if len(text) > canvas.w:  # narrow box: the short form
+            text = f"{f.get('online', 0)}/{f['count']} online" + (f", {crit} crit, {warn} warn" if crit or warn else "")
+        canvas.text_ellipsis(0, 0, text, canvas.w, fg, bold=bool(crit or warn))
+
+
+DisplaysPlugin.widgets = {"table": TableWidget, "health": HealthWidget, "summary": SummaryWidget,
+                          "problems": ProblemsWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 TableWidget.size_hints = SizeHints((40, 6), (100, 12), None, "both")
+HealthWidget.size_hints = SizeHints((60, 6), (120, 12), None, "both")
+SummaryWidget.size_hints = SizeHints((24, 1), (50, 1), None, "both")

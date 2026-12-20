@@ -68,6 +68,7 @@
 <a href="#screen" role="tab" id="asec-tab-screen" aria-controls="asec-screen" data-sec="screen">Screen</a>
 <a href="#alerts" role="tab" id="asec-tab-alerts" aria-controls="asec-alerts" data-sec="alerts">Alerts and messages</a>
 <a href="#keyboard" role="tab" id="asec-tab-keyboard" aria-controls="asec-keyboard" data-sec="keyboard">Keyboard</a>
+<a href="#health" role="tab" id="asec-tab-health" aria-controls="asec-health" data-sec="health">Health</a>
 <a href="#now" role="tab" id="asec-tab-now" aria-controls="asec-now" data-sec="now">Right now</a>
 </nav>
 <div class="dlg-panels">
@@ -151,6 +152,12 @@
 <h3>Custom keys</h3>
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>
+</fieldset>
+</div>
+<div id="asec-health" data-dsec="health" role="tabpanel" aria-labelledby="asec-tab-health" tabindex="-1" hidden>
+<fieldset class="stack"><legend>Health the device reports</legend>
+<p class="field-help">As of its last status frame (every 30 seconds while connected). Read-only; the thresholds are options of the <code>displays</code> source.</p>
+<dl id="health-list" class="kv"></dl>
 </fieldset>
 </div>
 <div id="asec-now" data-dsec="now" role="tabpanel" aria-labelledby="asec-tab-now" tabindex="-1" hidden>

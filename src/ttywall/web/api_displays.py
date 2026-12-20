@@ -71,7 +71,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                                     if row.hello else None)
         else:
             doc.update({"name": did, "key_id": None, "enabled": True, "created": None, "last_seen": None,
-                        "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None, "health": {}, "net": None, "clock_skew": None,
+                        "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None, "health": {}, "health_extra": {}, "net": None, "clock_skew": None,
                         "rekey_pending": False})
             doc["client_status"] = None
         out.append(doc)

@@ -16,7 +16,7 @@ from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, shot
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
-SECS = ["content", "screen", "alerts", "keyboard", "now"]
+SECS = ["content", "screen", "alerts", "keyboard", "health", "now"]
 
 
 @pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])

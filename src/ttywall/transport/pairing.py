@@ -78,6 +78,7 @@ class DisplayRow:
                 "temp_c": self.status.get("temp_c"), "throttled": self.status.get("throttled"),
                 "health": {k: self.status[k] for k in ("cpu_pct", "mem_pct", "disk_pct", "load1", "cores", "host_uptime")
                            if k in self.status},
+                "health_extra": self.status.get("health") if isinstance(self.status.get("health"), dict) else {},
                 "rekey_pending": self.pending_rekey}
 
 

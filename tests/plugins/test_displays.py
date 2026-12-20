@@ -152,3 +152,32 @@ def test_status_time_becomes_skew_only_when_plausible():
     for bad in ("now", True, -1, float("nan"), float("inf"), 1e12, None):
         assert "time" not in _clean_status({"time": bad})
     assert "clock_skew" not in _clean_status({"clock_skew": 5})
+
+
+def test_clean_status_keeps_only_the_fixed_health_object():
+    st = _clean_status({"health": {"load5": 1.5, "mem_total_mb": 2000, "wifi_dbm": -60, "ip": "192.0.2.5\x1b[31m",
+                                   "model": "x" * 200, "evil": 1, "arm_mhz": "fast", "disk_total_mb": -1,
+                                   "under_voltage_seen": True}})
+    h = st["health"]
+    assert h["load5"] == 1.5 and h["wifi_dbm"] == -60 and h["under_voltage_seen"] is True
+    assert h["ip"] == "192.0.2.5[31m" and len(h["model"]) == 60
+    assert "evil" not in h and "arm_mhz" not in h and "disk_total_mb" not in h
+    assert "health" not in _clean_status({"health": {"evil": 1}}) and "health" not in _clean_status({"health": 5})
+
+
+def test_extra_health_reaches_facts_and_widgets():
+    r = rows()
+    r[0]["status"]["health"] = {"iface": "wlan0", "wifi_dbm": -58, "version": "1.0.0", "mem_used_mb": 300}
+    s = D.build_snapshot(r, {}, NOW)
+    e = {x["id"]: x for x in s.facts["displays"]}
+    assert e["desk-1"]["wifi_dbm"] == -58 and e["desk-1"]["severity"] == "ok" and e["hall"]["severity"] == "crit"
+    assert s.facts["online"] == 3 and s.facts["crit"] == 1
+    assert "health" in D.DisplaysPlugin.widgets and "summary" in D.DisplaysPlugin.widgets
+
+
+def test_golden_health_and_summary():
+    r = rows()
+    r[0]["status"]["health"] = {"iface": "wlan0", "wifi_dbm": -58, "version": "1.0.0"}
+    s = D.build_snapshot(r, {}, NOW)
+    check_golden("displays_health", D.HealthWidget(), view_of(s, NOW))
+    check_golden("displays_summary", D.SummaryWidget(), view_of(s, NOW))
