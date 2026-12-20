@@ -1,0 +1,13 @@
+# Example: SYNC page: the folders that are behind or have errors and the devices that are away, from one
+# Syncthing instance. Source: sync, a syncthing source (docs/plugins/syncthing.md); enter the API key in Sources.
+pages:
+  example-syncthing:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: sync.folders, at: [0, 0, 14, 12], title: Folders}
+      - {widget: sync.devices, at: [14, 0, 10, 8], title: Devices}
+      - {widget: sync.problems, at: [14, 8, 10, 4], title: Problems}
+
+dashboards:
+  example-syncthing:
+    pages: [example-syncthing]

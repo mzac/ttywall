@@ -21,6 +21,8 @@ plugins:
     flaps:
       - {key: demo/flap, title: Demo flapper, severity: warn, period: 20s, detail: latency high}
   - {id: clock, type: clock}
+  # Placeholder Syncthing, disabled so the demo does not flash: enter a real URL and the API key, then enable it.
+  - {id: sync, type: syncthing, url: "http://node1.example.net:8384", enabled: false}
 
 pages:
   overview:
@@ -38,3 +40,8 @@ pages:
     grid: {cols: 12, rows: 12}
     boxes:
       - {widget: wan.graph, at: [0, 0, 12, 12], options: {title: INTERNET}}
+  sync:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: sync.folders, at: [0, 0, 7, 12], title: Folders}
+      - {widget: sync.devices, at: [7, 0, 5, 12], title: Devices}

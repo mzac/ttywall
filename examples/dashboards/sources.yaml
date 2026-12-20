@@ -13,4 +13,5 @@ plugins:
   - {id: ups, type: nut, host: nut.example.net, enabled: false}
   - {id: glances, type: glances, url: "http://node1.example.net:61208", enabled: false}
   - {id: hc, type: healthchecks, url: "https://healthchecks.io", tags: [backup], enabled: false}
+  - {id: sync, type: syncthing, url: "http://node1.example.net:8384", enabled: false}
   - {id: ha, type: homeassistant, url: "http://homeassistant.example.net:8123", enabled: false}
