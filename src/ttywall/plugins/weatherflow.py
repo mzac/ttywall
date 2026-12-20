@@ -518,6 +518,8 @@ class WeatherFlowPlugin(Plugin):
         extra.append((ts, temp, slp, pkt.get("wind_avg"), rain))
         if pkt.get("wind_avg") and pkt.get("wind_dir") is not None:
             self.dir_series.append((ts, float(pkt["wind_dir"]) % 360))
+        if pkt.get("strike_count"):       # memory only (lightning in the last hour), not a total
+            self.strike_obs.append((ts, pkt["strike_count"]))
         if self._hour_key(ts) in self.fillable:
             self._hour(ts, temp, slp, pkt)
             if rain is not None:      # the hour's rain is not in the totals again: only in its row

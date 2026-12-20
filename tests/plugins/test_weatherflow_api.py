@@ -464,3 +464,13 @@ async def test_options_win_over_the_station_position(cloud):
         assert h.last.facts["hemisphere"] == "north"
     finally:
         await h.stop()
+
+
+def test_refill_keeps_lightning_in_the_memory_series_only():
+    p = WeatherFlowPlugin(now=Clock(T0))
+    p.tzname, p.elevation = "UTC", None
+    p.restored_ts = T0
+    before = dict(p.acc)
+    p._refill({"ts": T0 - 600, "temp": 20.0, "pressure": 1000.0, "rain": 0.0, "strike_count": 3}, [])
+    assert p.lightning_hour(T0) == 3                                   # the last hour's lightning after a restart
+    assert p.acc == before                                             # the totals counted it before the restart
