@@ -20,6 +20,7 @@ class FakeRipeStat(FakeBase):
         }
         self.rpki: dict[tuple[str, str], str] = {}  # (asn, prefix) -> status; default valid
         self.announced: dict[str, list[str]] = {"64496": ["192.0.2.0/24", "2001:db8::/32"]}
+        self.withdrawn: set[str] = set()  # announced earlier in the two-week window, not now
         self.raw: str | None = None
         self.status_override: int | None = None
         self.sourceapps: set[str] = set()
@@ -54,6 +55,10 @@ class FakeRipeStat(FakeBase):
                                                                "validating_roas": []}})
         if call == "announced-prefixes":
             asn = res.removeprefix("AS")
-            return web.json_response({"status": "ok", "data": {"resource": asn, "prefixes": [
-                {"prefix": p, "timelines": []} for p in self.announced.get(asn, [])]}})
+            end = "2026-12-19T16:00:00"
+            return web.json_response({"status": "ok", "data": {
+                "resource": asn, "query_starttime": "2026-12-05T16:00:00", "query_endtime": end, "prefixes": [
+                    {"prefix": p, "timelines": [{"starttime": "2026-12-05T16:00:00",
+                                                 "endtime": "2026-12-10T08:00:00" if p in self.withdrawn else end}]}
+                    for p in self.announced.get(asn, [])]}})
         return web.json_response({"status": "error"}, status=404)

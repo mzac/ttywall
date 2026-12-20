@@ -52,9 +52,9 @@ detail names them. Severities can be changed in `severity`.
 | Fewer than `min_visibility` percent (default 80) of the collectors see it | warn (`low_visibility`) |
 | An origin AS other than the expected ones announces it (possible hijack) | crit (`origin_mismatch`) |
 | RPKI `invalid_asn` or `invalid_length` for the expected (else the first seen) origin | crit (`rpki_invalid`) |
-| RPKI `unknown`: no ROA covers the prefix | info (`rpki_unknown`) |
+| RPKI `unknown` (or `not_found`): no ROA covers the prefix | info (`rpki_unknown`) |
 | A more-specific of the prefix is announced that is not in your list | warn (`more_specific`), item `prefix/more-specific/<sub>`, at most 5 per prefix |
-| An AS in `asns` announces a prefix that is neither in the list nor inside a listed one | warn (`unlisted`), item `AS<n>/<prefix>` |
+| An AS in `asns` announces a prefix that is neither in the list nor inside a listed one | warn (`unlisted`), item `AS<n>/<prefix>`; prefixes RIPEstat saw only earlier in its two-week window (withdrawn) do not count |
 | One prefix (or AS) not readable while others are | that item is `unknown`; the others stay current |
 | Nothing readable (HTTP error, rate limit, malformed answer) | the source fails: an unknown problem, the last data stays with its age |
 
@@ -65,7 +65,7 @@ received text.
 
 | Widget | Shows |
 |---|---|
-| `prefixes` | One row per prefix, worst first: status, prefix, origin AS, visibility, RPKI state, note. Box options `max` and `only_problems`. Renders from 40x8 |
+| `prefixes` | One row per prefix, worst first: status, name, prefix, origin AS, visibility, RPKI state, note (narrow boxes drop the note, RPKI and name first). Box options `max` and `only_problems`. Renders from 40x8 |
 | `problems` | The problems of this source |
 
 ## Request rate

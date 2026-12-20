@@ -113,6 +113,8 @@ async def test_rpki_invalid_and_unknown(rs):
     assert k["2001:db8::/32"].severity is Severity.INFO
     k = by_key(await poll(rs, severity={"rpki_unknown": "warn", "rpki_invalid": "warn"}))
     assert k["192.0.2.0/24"].severity is Severity.WARN and k["2001:db8::/32"].severity is Severity.WARN
+    rs.rpki[("64496", "2001:db8::/32")] = "not_found"
+    assert by_key(await poll(rs))["2001:db8::/32"].severity is Severity.INFO
     rs.rpki.clear()
     assert all(i.severity is Severity.OK for i in (await poll(rs)).items)
 
@@ -129,6 +131,10 @@ async def test_new_more_specific_and_unlisted_prefix(rs):
     assert un.severity is Severity.WARN and un.detail == "not in the prefix list"
     assert "AS64496/192.0.2.0/25" not in k  # inside a listed prefix: a more-specific, not an unlisted one
     assert snap.facts["asns"][0]["unlisted"] == 1
+    # a prefix withdrawn earlier in RIPEstat's two-week window is not announced any more
+    rs.withdrawn.add("198.51.100.0/24")
+    snap2 = await poll(rs, asns=["AS64496"])
+    assert "AS64496/198.51.100.0/24" not in by_key(snap2) and snap2.facts["asns"][0]["announced"] == 3
     # the prefix itself stays ok; listing the more-specific clears it
     assert k["192.0.2.0/24"].severity is Severity.OK
     k = by_key(await poll(rs, prefixes=LIST + ["192.0.2.128/25 AS64496"]))

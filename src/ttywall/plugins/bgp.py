@@ -44,7 +44,8 @@ ORIGINS_RE = re.compile(r"^(?:AS)?\d+(?:,(?:AS)?\d+)*$", re.I)
 STATE_ORDER = {"crit": 0, "unknown": 1, "warn": 2, "ok": 3}
 STATE_FG = {"crit": C_RED, "unknown": C_GREY, "warn": C_YELLOW, "ok": C_GREEN}
 STATE_WORD = {"crit": "CRIT", "unknown": "UNKNOWN", "warn": "WARN", "ok": "OK"}
-RPKI_WORD = {"valid": "valid", "unknown": "no ROA", "invalid_asn": "invalid", "invalid_length": "invalid"}
+RPKI_WORD = {"valid": "valid", "unknown": "no ROA", "not_found": "no ROA", "invalid_asn": "invalid",
+             "invalid_length": "invalid"}
 
 
 def parse_asn(text: Any) -> int:
@@ -246,7 +247,7 @@ class BgpPlugin(Plugin):
             rpki = status
             if status.startswith("invalid"):
                 flag("rpki_invalid", f"RPKI {status.replace('_', ' ')} for AS{probe}")
-            elif status == "unknown":
+            elif status in ("unknown", "not_found", "not-found", "notfound"):
                 flag("rpki_unknown", f"no ROA for AS{probe}")
         items: list[Item] = []
         extra = 0
@@ -284,10 +285,15 @@ class BgpPlugin(Plugin):
             raise ValueError("announced-prefixes without a list")
         items: list[Item] = []
         announced = 0
+        # the call looks back two weeks: a prefix whose last timeline ends before the query's end is withdrawn
+        until = str(data.get("query_endtime") or "")
         for p in data["prefixes"]:
             try:
                 net = ipaddress.ip_network(str(p.get("prefix") if isinstance(p, dict) else ""), strict=True)
             except ValueError:
+                continue
+            ends = [str(t.get("endtime") or "") for t in p.get("timelines") or [] if isinstance(t, dict)]
+            if until and ends and max(ends) < until:
                 continue
             announced += 1
             if any(net.version == n.version and net.subnet_of(n) for n in nets):
@@ -354,11 +360,11 @@ class BgpPlugin(Plugin):
 
 
 class PrefixesWidget:
-    """Table of the prefixes, worst first: status, prefix, origin AS, visibility, RPKI. Options ``max``, ``only_problems``."""
+    """Table of the prefixes, worst first: status, name, prefix, origin AS, visibility, RPKI. Options ``max``, ``only_problems``."""
 
-    COLUMNS = (Column("STATUS", 6, 10), Column("PREFIX", 12, 9, max_width=43), Column("ORIGIN", 7, 8, max_width=11),
-               Column("VIS", 3, 7, max_width=4), Column("RPKI", 5, 6, max_width=7),
-               Column("NOTE", 10, 3))
+    COLUMNS = (Column("STATUS", 6, 10), Column("NAME", 6, 4, max_width=20), Column("PREFIX", 12, 9, max_width=43),
+               Column("ORIGIN", 7, 8, max_width=11), Column("VIS", 3, 7, "r", max_width=4),
+               Column("RPKI", 5, 6, max_width=7), Column("NOTE", 10, 3))
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -382,7 +388,7 @@ class PrefixesWidget:
             origin = ",".join(f"AS{a}" for a in p.get("origins") or [])
             vis = "" if p.get("visibility") is None else f"{p['visibility']}%"
             rows.append((Cell(STATE_WORD.get(p["state"], "?"), STATE_FG.get(p["state"], C_GREY), True),
-                         Cell(p["prefix"], C_WHITE), Cell(origin, C_GREY), Cell(vis, C_GREY),
+                         Cell(p["name"] if p["name"] != p["prefix"] else "", C_WHITE), Cell(p["prefix"], C_WHITE), Cell(origin, C_GREY), Cell(vis, C_GREY),
                          Cell(RPKI_WORD.get(p.get("rpki") or "", p.get("rpki") or ""), C_GREY),
                          Cell(p["detail"] if p["state"] != "ok" else "", C_GREY)))
         draw_table(canvas, self.COLUMNS, rows)
