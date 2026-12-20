@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
@@ -97,6 +97,21 @@ def parse_pipelines(lines: Any) -> list[dict[str, str]]:
     return out
 
 
+def due_state(value: Any, now: float) -> str:
+    """GitLab's ``due_date`` (``YYYY-MM-DD``, a date without a time) -> "" | "risk" (due today) | "breached" (past the
+    end of that day). Days are the server's local days; anything that is not a date is ignored."""
+    if not isinstance(value, str):
+        return ""
+    try:
+        day = datetime.strptime(value[:10], "%Y-%m-%d")
+    except ValueError:
+        return ""
+    end = (day + timedelta(days=1)).timestamp()  # naive: the end of the day in the server's time zone
+    if now >= end:
+        return "breached"
+    return "risk" if now >= day.timestamp() else ""
+
+
 class RateLimited(Exception):
     """GitLab answered 429 or has no requests left. Not an authentication failure."""
 
@@ -151,6 +166,16 @@ class GitLabPlugin(Plugin):
                                             "(P1, priority::1, severity::1 = p1; P2, priority::2 ... = p2 ...). "
                                             "Incidents use their own severity",
                              "x-ttywall": {"order": 8, "advanced": True}},
+            "in_progress_labels": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 100},
+                                   "title": "In-progress labels",
+                                   "description": "One label per line (case-insensitive), e.g. workflow::in progress: "
+                                                  "a ticket carrying one has the state in progress and counts as "
+                                                  "acknowledged like an assigned one",
+                                   "x-ttywall": {"order": 10, "advanced": True}},
+            "due_date_as_sla": {"type": "boolean", "default": False, "title": "Due date as SLA",
+                                "description": "An issue due today is SLA at risk, one past the end of its due day "
+                                               "(server time zone) SLA breached",
+                                "x-ttywall": {"order": 11, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
@@ -161,7 +186,11 @@ class GitLabPlugin(Plugin):
                              "ci_failed": {"enum": SEV_CHOICES, "default": "warn", "title": "pipeline failed"},
                              "ci_cancelled": {"enum": SEV_CHOICES, "default": "info", "title": "pipeline cancelled"},
                              "token_expiry": {"enum": SEV_CHOICES, "default": "warn",
-                                              "title": "token expires within 14 days"}},
+                                              "title": "token expires within 14 days"},
+                             "sla_breached": {"enum": SEV_CHOICES, "default": "crit",
+                                              "title": "past the due date (due_date_as_sla)"},
+                             "sla_risk": {"enum": SEV_CHOICES, "default": "warn",
+                                          "title": "due today (due_date_as_sla)"}},
                          "x-ttywall": {"order": 9, "advanced": True}},
         },
     }
@@ -273,7 +302,8 @@ class GitLabPlugin(Plugin):
                              INCIDENT_SEVERITY.get(str(raw.get("severity") or "").upper(), "")) if x]
         return min(found) if found else ""
 
-    def _ticket(self, raw: Any, kind: str, show: str, o: T.Options, pmap: Mapping[str, str]) -> T.Ticket:
+    def _ticket(self, raw: Any, kind: str, show: str, o: T.Options, pmap: Mapping[str, str],
+                progress: frozenset[str] = frozenset(), due_sla: bool = False, now: float = 0.0) -> T.Ticket:
         try:
             full = str(raw["references"]["full"])
             m = re.fullmatch(r"(.+?)[#!](\d+)", full)
@@ -289,7 +319,9 @@ class GitLabPlugin(Plugin):
             pri = self._priority(raw, labels, pmap)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from GitLab (list)") from None
-        return T.Ticket(full, kind, pri, bool(assignees), m.group(1), opened.timestamp(), title, assignee)
+        busy = bool(progress) and any(x.lower() in progress for x in labels)
+        sla = due_state(raw.get("due_date"), now) if due_sla else ""
+        return T.Ticket(full, kind, pri, bool(assignees), m.group(1), opened.timestamp(), title, assignee, sla, busy)
 
     async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str]) -> T.QueueResult:
         scope, path, filters = parse_scope(q.query)
@@ -305,7 +337,11 @@ class GitLabPlugin(Plugin):
         if not isinstance(body, list):
             raise ValueError("unexpected answer from GitLab (list)")
         show = T.effective_show(q, o)
-        tickets = [] if q.count_only else [self._ticket(x, q.kind, show, o, pmap) for x in body[: q.max]]
+        progress = frozenset(str(x).strip().lower() for x in ctx.config.get("in_progress_labels") or [] if str(x).strip())
+        due_sla = bool(ctx.config.get("due_date_as_sla"))
+        now = self.now()
+        tickets = [] if q.count_only else [self._ticket(x, q.kind, show, o, pmap, progress, due_sla, now)
+                                           for x in body[: q.max]]
         if total_h.isdigit():
             total = int(total_h)
         elif len(body) < (1 if q.count_only else q.max):

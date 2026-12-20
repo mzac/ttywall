@@ -147,6 +147,46 @@ async def test_titles_and_assignee(gl):
     assert [i.key for i in snap.items] == ["queue/i"]
 
 
+def _local_day(offset_days: int) -> str:
+    """The server's local date ``offset_days`` from NOW (due dates are local days)."""
+    return datetime.fromtimestamp(NOW + offset_days * 86400).strftime("%Y-%m-%d")
+
+
+def test_due_state():
+    from ttywall.plugins.gitlab import due_state
+    assert due_state(_local_day(-1), NOW) == "breached"
+    assert due_state(_local_day(0), NOW) == "risk"
+    assert due_state(_local_day(1), NOW) == ""
+    assert due_state(None, NOW) == "" and due_state("soon", NOW) == "" and due_state(20260101, NOW) == ""
+
+
+async def test_in_progress_labels_and_due_date_as_sla(gl):
+    gl.items[3]["labels"] = ["bug", "Workflow::In Progress"]  # lib#8, unassigned
+    gl.items[3]["due_date"] = _local_day(-2)
+    gl.items[2]["due_date"] = _local_day(0)  # lib#7, LOW incident
+    q = ["all | | group=example-group"]
+    snap = await poll(plugin(), gl, queues=q)  # both options off: nothing changes
+    k = by_key(snap)
+    assert k["ticket/example-group/lib#8"].labels["state"] == "open" and "sla" not in k["ticket/example-group/lib#8"].labels
+    assert not k["ticket/example-group/lib#8"].upstream_ack
+    snap = await poll(plugin(), gl, queues=q, in_progress_labels=["workflow::in progress"], due_date_as_sla=True)
+    k = by_key(snap)
+    b = k["ticket/example-group/lib#8"]
+    assert b.labels["state"] == "in_progress" and b.labels["assigned"] == "no"
+    assert b.labels["sla"] == "breached" and b.severity is Severity.CRIT
+    assert not b.upstream_ack  # a breached service level still flashes, in progress or not
+    assert "in progress" in b.detail and "SLA breached" in b.detail
+    r = k["ticket/example-group/lib#7"]
+    assert r.labels["sla"] == "risk" and r.severity is Severity.WARN
+    snap = await poll(plugin(), gl, queues=q, in_progress_labels=["workflow::in progress"])
+    b = by_key(snap)["ticket/example-group/lib#8"]
+    assert b.upstream_ack and b.severity is Severity.INFO  # in progress counts as acknowledged
+    snap = await poll(plugin(), gl, queues=q, in_progress_labels=["workflow::in progress"], acked_when="never",
+                      due_date_as_sla=True, severity={"sla_breached": "warn"})
+    b = by_key(snap)["ticket/example-group/lib#8"]
+    assert not b.upstream_ack and b.severity is Severity.WARN
+
+
 async def test_merge_requests_drafts_left_out(gl):
     snap = await poll(plugin(), gl, queues=[MRS])
     k = by_key(snap)

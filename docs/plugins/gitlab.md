@@ -41,6 +41,10 @@ days before it ends. Where GitLab does not answer that request, no item is made.
 | `severity.ci_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **pipeline failed.** |
 | `severity.ci_cancelled` | `ok` / `info` / `warn` / `crit` | `"info"` | **pipeline cancelled.** |
 | `severity.token_expiry` | `ok` / `info` / `warn` / `crit` | `"warn"` | **token expires within 14 days.** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **past the due date (due_date_as_sla).** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due today (due_date_as_sla).** |
+| `in_progress_labels` | list of text |  | **In-progress labels.** One label per line (case-insensitive), e.g. workflow::in progress: a ticket carrying one has the state in progress and counts as acknowledged like an assigned one *Advanced.* |
+| `due_date_as_sla` | boolean | `false` | **Due date as SLA.** An issue due today is SLA at risk, one past the end of its due day (server time zone) SLA breached *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -84,8 +88,14 @@ are mapped with `priority_map` (lines `label = p1`, case-insensitive) over these
 `severity::1`, `priority::critical` = p1; `P2`, `priority::2`, `severity::2`, `priority::high` = p2; `P3`, `priority::3`,
 `severity::3`, `priority::medium` = p3; `P4`, `priority::4`, `severity::4`, `priority::low` = p4. The most urgent of
 severity and labels wins. A ticket with an assignee has the state `assigned` and counts as acknowledged upstream (it does
-not flash) unless `acked_when` is `never`. Use `oldest=` and `unassigned_after` for timing. Not built yet: `due_date` as
-an SLA, "in progress" from labels, the paid tiers' incident SLA timer (GraphQL only).
+not flash) unless `acked_when` is `never`. GitLab has no "in progress" state: list the labels that mean it in
+`in_progress_labels` (case-insensitive, e.g. `workflow::in progress`); a ticket carrying one has the state `in_progress`
+and counts as acknowledged like an assigned one. Use `oldest=` and `unassigned_after` for timing.
+
+With `due_date_as_sla` on, an issue's `due_date` (a date without a time, read in the server's time zone) works as a
+service level: due today is `sla_risk` (warn), past the end of its due day is `sla_breached` (crit). A ticket with a
+service level at stake flashes even when assigned or in progress. Merge requests have no due date. Not built: the paid
+tiers' incident SLA timer (GraphQL only).
 
 ## Pipelines
 
