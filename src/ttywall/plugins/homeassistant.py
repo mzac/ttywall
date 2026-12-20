@@ -57,7 +57,7 @@ CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
 CAMERA_NAME_REFRESH = 600.0  # seconds between re-reads of a registry-less camera's friendly name
 STATE_BODY_LIMIT = 256 * 1024  # one entity state read for a camera caption
 log = logging.getLogger("ttywall.plugin.homeassistant")
-# Set by the application: called with a ``core.timers.Event`` (bell=True) when a timer.* entity runs out (#442).
+# Set by the application: called with an event shaped like ``core.timers.Event`` (bell=True) when a timer.* entity runs out (#442).
 TIMER_BELL_HOOK: Callable[[Any], None] | None = None
 TIMER_END_SLACK = 5.0  # an active -> idle change this close to (or after) the end is "finished"; earlier is a cancel
 BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
@@ -733,10 +733,11 @@ class HomeAssistantPlugin(Plugin):
         hook = TIMER_BELL_HOOK
         if hook is None:
             return
-        try:
-            from ttywall.core.timers import Event
+        try:  # the same fields as ``core.timers.Event`` (plugins import only ttywall.plugin_api)
+            from types import SimpleNamespace
 
-            hook(Event(f"{self._source_id}/{eid}", self._source_id, eid, self._name(eid, st), "timer", now, False, True))
+            hook(SimpleNamespace(key=f"{self._source_id}/{eid}", source=self._source_id, id=eid, label=self._name(eid, st),
+                                 kind="timer", at=now, quick=False, bell=True))
         except Exception:  # noqa: BLE001 a bell must never break the state stream
             log.exception("timer bell hook failed")
 
