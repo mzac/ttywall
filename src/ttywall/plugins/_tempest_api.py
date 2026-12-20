@@ -111,9 +111,24 @@ def _position(st: dict[str, Any]) -> tuple[float, float] | None:
     return (float(la), float(lo)) if ok and -90 <= la <= 90 and -180 <= lo <= 180 else None
 
 
+def _zone_name(st: dict[str, Any]) -> str:
+    """The station's IANA time zone when it is one this host knows, else ``""``."""
+    name = st.get("timezone")
+    if not isinstance(name, str) or not name or len(name) > 64:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(name)
+    except Exception:  # noqa: BLE001  (unknown name or no zone data)
+        return ""
+    return name
+
+
 def pick_station(body: Any, want: str, serials: tuple[str, ...]) -> dict[str, Any]:
     """The station to use from ``/stations``: ``want`` (name or id), else the only one, else the one whose device
-    serial numbers match ``serials``. Returns ``{id, name, device_id, serial, pos}`` (``pos`` is never to be shown)."""
+    serial numbers match ``serials``. Returns ``{id, name, device_id, serial, pos, tz}`` (``pos`` is never to be shown; ``tz`` the station's
+    time zone name or ``""``)."""
     stations = [s for s in (body.get("stations") if isinstance(body, dict) else None) or [] if isinstance(s, dict)]
     if not stations:
         raise ValueError("the token has no stations")
@@ -140,7 +155,7 @@ def pick_station(body: Any, want: str, serials: tuple[str, ...]) -> dict[str, An
     if st is None:
         raise ValueError("the station has no Tempest (ST) device")
     return {"id": int(chosen["station_id"]), "name": str(chosen.get("name") or "")[:40], "device_id": st["device_id"],
-            "serial": str(st.get("serial_number") or ""), "pos": _position(chosen)}
+            "serial": str(st.get("serial_number") or ""), "pos": _position(chosen), "tz": _zone_name(chosen)}
 
 
 # ---- forecast ------------------------------------------------------------------------------------------------------

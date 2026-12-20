@@ -50,7 +50,7 @@ at the same time: the socket is opened with `SO_REUSEADDR`, and every listener g
 | `units` | `metric` / `imperial` | `"metric"` | **Units.** metric: C, km/h, mm, hPa. imperial: F, mph, inch, inHg |
 | `wind_unit` | `kmh` / `ms` / `mph` / `kn` |  | **Wind speed unit.** Empty: km/h (metric) or mph (imperial) |
 | `elevation` | number |  | **Station elevation (m).** Metres above sea level; gives the sea-level pressure and its trend. Empty: the station pressure (m) |
-| `timezone` | string |  | **Time zone.** Where the day's rain total restarts at midnight. Empty: the server's zone |
+| `timezone` | string |  | **Time zone.** Where the day's rain total restarts at midnight and the zone of the times shown. Empty: the cloud station's zone (modes api and both), else the server's zone |
 | `latitude` | number |  | **Latitude.** Degrees, north positive. With the longitude: sunrise, sunset, day length and the sun's height, computed here (never shown or sent anywhere). Empty: no sun facts (deg) |
 | `longitude` | number |  | **Longitude.** Degrees, east positive (deg) |
 | `stale_minutes` | integer | `5` | **Offline after.** Minutes without a packet before the station is offline and the data stale (min) |
@@ -116,7 +116,7 @@ numbers; serial numbers are limited to printable text.
   enough history; a restart starts the history again.
 - **Feels like**: heat index (NWS) from 26.7 C with 40 % humidity or more, wind chill (Environment Canada) at 10 C or
   less with wind above 4.8 km/h, the plain temperature in between. **Dew point**: Magnus formula.
-- **Rain today**: the sum of the observations since local midnight (`timezone`, else the server's zone), a repeated
+- **Rain today**: the sum of the observations since local midnight (`timezone`, else the cloud station's zone, else the server's zone), a repeated
   observation is not counted twice, the total restarts at midnight even when no packet arrives, and it survives a
   restart of ttywall within the same day.
 - **Lightning in the last hour** (and 3 hours): the count of the observations plus strike events newer than the last observation.
@@ -242,8 +242,9 @@ source can also use WeatherFlow's cloud API (issue #608):
   goes stale like a silent hub does.
 - **Station.** Found with `/stations` at the start and every 6 hours: the only station of the token, else the option
   `station` (name or id), else the one whose device serial number is in `serials` or was heard on UDP. Only the Tempest
-  (`ST`) device is used; an AIR + SKY pair is UDP only. Ids stay in memory. Set `timezone` (where the day starts) and
-  `elevation` (sea-level pressure) yourself: they are not taken from the cloud.
+  (`ST`) device is used; an AIR + SKY pair is UDP only. Ids stay in memory. With `timezone` empty, the station's own
+  time zone from `/stations` is used (where the day starts, and the times shown); when it replaces the server's zone the
+  running day keeps its totals. Set `elevation` (sea-level pressure) yourself: it is not taken from the cloud.
 - **Failures.** A rejected token (401/403) makes the source `auth_failed` (re-enter the token). 429, 5xx, timeouts: an
   item "Tempest cloud" (info) with the reason, retried with back-off up to 5 minutes; in `both` mode the UDP data keeps
   flowing and only the forecast goes stale. The facts `api_ok`, `api_error`, `forecast_ts` and `backfilled` show the state.
