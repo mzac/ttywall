@@ -1,7 +1,7 @@
 """protect plugin: cameras of a UniFi Protect console through its Integration API (docs/plugins/protect.md).
 
-Read-only by construction: every request goes through ``_get``, which can only issue GET and only for four paths
-(meta/info, cameras, one snapshot, one rtsps-stream lookup). The same API has PATCH, PTZ and a POST that creates
+Read-only by construction: every request goes through ``_get``, which can only issue GET and only for the paths in
+``ALLOWED`` (meta/info, the lists of cameras, sensors, lights and NVRs, one snapshot, one rtsps-stream lookup). The same API has PATCH, PTZ and a POST that creates
 streams; none of them is reachable from here. Checked against Ubiquiti's published OpenAPI document (UniFi Protect
 API 7.2.105); parts that are not in it are marked VERIFY."""
 from __future__ import annotations
@@ -12,13 +12,16 @@ import time
 from typing import Any, Callable
 from urllib.parse import quote
 
-from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile, SizeHints
+from ttywall.plugins._common import (C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, SEV_WORD, Cell, draw_table,
+                                     fmt_age, meter_row, notice)
 import ttywall.plugins._ffmpeg as _ffmpeg
 from ttywall.plugins._camera import CameraWidget, describe, read_limited, snapshot_loop
 
 BASE = "/proxy/protect/integration"
 _ID = r"[A-Za-z0-9_-]{1,64}"
-ALLOWED = (re.compile(r"/v1/meta/info"), re.compile(r"/v1/cameras"), re.compile(rf"/v1/cameras/{_ID}/snapshot"),
+ALLOWED = (re.compile(r"/v1/meta/info"), re.compile(r"/v1/cameras"), re.compile(r"/v1/sensors"), re.compile(r"/v1/lights"),
+           re.compile(r"/v1/nvrs"), re.compile(rf"/v1/cameras/{_ID}/snapshot"),
            re.compile(rf"/v1/cameras/{_ID}/rtsps-stream"))
 OFFLINE = {"DISCONNECTED"}
 # A console answers some snapshot requests that arrive together with 500 "Unexpected error" (seen when a camera page
@@ -26,6 +29,31 @@ OFFLINE = {"DISCONNECTED"}
 RETRY_STATUS = {500, 502, 504}
 RETRY_WAIT = 0.5
 BUSY = {"CONNECTING"}
+UNAVAILABLE = {403, 404, 501}    # an extra list this console or key does not offer: skipped, not a failure
+SEV_CHOICES = ["ok", "info", "warn", "crit"]
+
+
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _stat(d: Any, key: str) -> float | None:
+    s = d.get(key) if isinstance(d, dict) else None
+    return _num(s.get("value")) if isinstance(s, dict) else None
+
+
+def _when(v: Any) -> float | None:
+    """A time from the console as epoch seconds: epoch milliseconds or an ISO 8601 string. VERIFY the format."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v) / 1000.0 if v > 1e11 else float(v)
+    if isinstance(v, str) and v:
+        from datetime import datetime, timezone
+        try:
+            d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    return None
 
 
 class ProtectPlugin(Plugin):
@@ -33,7 +61,7 @@ class ProtectPlugin(Plugin):
     name = "protect"
     title = "UniFi Protect cameras"
     category = "media"
-    summary = "UniFi Protect cameras: pictures and status."
+    summary = "UniFi Protect: cameras (pictures), sensors, lights and NVR status."
     keywords = ('ubiquiti', 'cctv', 'nvr', 'video')
     default_interval = 30.0
     requires = ("ffmpeg",)  # only for `stream` other than off; snapshots work without
@@ -56,10 +84,23 @@ class ProtectPlugin(Plugin):
             "cameras": {"type": "array", "items": {"type": "string"}, "maxItems": 64, "title": "Only these cameras",
                         "description": "Camera names or ids, one per line (empty: all)",
                         "x-ttywall": {"order": 4, "group": "Selection"}},
+            "sensors": {"type": "boolean", "default": True, "title": "Sensors",
+                        "description": "Read the sensors (battery, leak, door/window, temperature, humidity, light)",
+                        "x-ttywall": {"order": 5, "group": "Health"}},
+            "lights": {"type": "boolean", "default": False, "title": "Lights",
+                       "description": "Read the floodlights (connected, on/off)",
+                       "x-ttywall": {"order": 6, "group": "Health"}},
+            "nvr": {"type": "boolean", "default": True, "title": "NVR",
+                    "description": "Read the console (name, version; load and storage when the console reports them. VERIFY)",
+                    "x-ttywall": {"order": 7, "group": "Health"}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity overrides",
-                         "properties": {"camera_offline": {"enum": ["ok", "info", "warn", "crit"], "default": "warn",
-                                                           "title": "Camera offline"}},
-                         "x-ttywall": {"order": 5, "group": "Problems", "advanced": True}},
+                         "properties": {
+                             "camera_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Camera offline"},
+                             "sensor_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor or light offline"},
+                             "battery_low": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor battery low"},
+                             "leak": {"enum": SEV_CHOICES, "default": "crit", "title": "Leak detected"},
+                             "tamper": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor tampering"}},
+                         "x-ttywall": {"order": 8, "group": "Problems", "advanced": True}},
         },
     }
 
@@ -105,20 +146,140 @@ class ProtectPlugin(Plugin):
 
     # -- the source --
 
+    async def _optional(self, ctx: Context, path: str) -> list[dict[str, Any]] | None:
+        """A list the console may not offer (older version, key without the right): None then, never a failure."""
+        async with await self._get(ctx, path) as r:
+            if r.status in UNAVAILABLE:
+                return None
+            self._check(r.status)
+            data = await r.json(content_type=None)
+        if not isinstance(data, list):
+            return None
+        return [x for x in data if isinstance(x, dict) and re.fullmatch(_ID, str(x.get("id", "")))]
+
+    @staticmethod
+    def _sev(ctx: Context, name: str, default: str) -> Severity:
+        return Severity.parse((ctx.config.get("severity") or {}).get(name, default))
+
+    def _camera_items(self, ctx: Context, cams: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
+        sev = self._sev(ctx, "camera_offline", "warn")
+        items: list[Item] = []
+        for c in cams:
+            cid, name = str(c["id"]), str(c.get("name") or c["id"])[:60]
+            state = str(c.get("state", ""))
+            facts[f"camera/{cid}/name"] = name
+            facts[f"camera/{cid}/state"] = state.lower()
+            # VERIFY: not in the published document; read when a console reports them
+            if isinstance(c.get("isRecording"), bool):
+                facts[f"camera/{cid}/recording"] = c["isRecording"]
+            if isinstance(c.get("firmwareVersion"), str):
+                facts[f"camera/{cid}/firmware"] = c["firmwareVersion"][:30]
+            if isinstance(c.get("updateAvailable"), bool):
+                facts[f"camera/{cid}/update"] = c["updateAvailable"]
+            motion = _when(c.get("lastMotion", c.get("lastMotionAt")))
+            if motion is not None:
+                facts[f"camera/{cid}/last_motion"] = motion
+            down = state in OFFLINE
+            items.append(Item(f"camera/{cid}", name, sev if down else Severity.OK,
+                              "offline" if down else state.lower(), self._now() if down else None))
+        return items
+
+    def _sensor_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
+        off, low = self._sev(ctx, "sensor_offline", "warn"), self._sev(ctx, "battery_low", "warn")
+        leak, tamper = self._sev(ctx, "leak", "crit"), self._sev(ctx, "tamper", "warn")
+        items: list[Item] = []
+        facts["sensors"] = len(rows)
+        for s in rows:
+            sid, name = str(s["id"]), str(s.get("name") or s["id"])[:60]
+            state = str(s.get("state", ""))
+            bat = s.get("batteryStatus") if isinstance(s.get("batteryStatus"), dict) else {}
+            stats = s.get("stats")
+            pct, temp, hum, light = _num(bat.get("percentage")), _stat(stats, "temperature"), _stat(stats, "humidity"), _stat(stats, "light")
+            facts[f"sensor/{sid}/name"] = name
+            facts[f"sensor/{sid}/state"] = state.lower()
+            for k, v in (("battery", pct), ("temperature", temp), ("humidity", hum), ("light", light)):
+                if v is not None:
+                    facts[f"sensor/{sid}/{k}"] = v
+            if isinstance(s.get("isOpened"), bool):
+                facts[f"sensor/{sid}/open"] = s["isOpened"]
+            for k, field in (("motion_at", "motionDetectedAt"), ("open_at", "openStatusChangedAt"), ("leak_at", "leakDetectedAt")):
+                t = _when(s.get(field))
+                if t is not None:
+                    facts[f"sensor/{sid}/{k}"] = t
+            sevr, detail = Severity.OK, []
+            if state in OFFLINE:
+                sevr, detail = off, ["offline"]
+            else:
+                # VERIFY: the live leak and tamper flags are not in the published document; a past leakDetectedAt alone is history
+                if s.get("isLeakDetected") is True or s.get("leakDetected") is True:
+                    sevr, detail = max(sevr, leak), detail + ["LEAK"]
+                if s.get("isTampered") is True or s.get("tamperingDetected") is True:
+                    sevr, detail = max(sevr, tamper), detail + ["tampered"]
+                if bat.get("isLow") is True:
+                    sevr, detail = max(sevr, low), detail + ["battery low"]
+                if s.get("isOpened") is True:
+                    detail.append("open")
+                if temp is not None:
+                    detail.append(f"{temp:.1f} C")
+                if hum is not None:
+                    detail.append(f"{hum:.0f}%")
+            items.append(Item(f"sensor/{sid}", name, sevr, ", ".join(detail) or state.lower(),
+                              self._now() if sevr >= Severity.WARN else None))
+        return items
+
+    def _light_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
+        off = self._sev(ctx, "sensor_offline", "warn")
+        items: list[Item] = []
+        for x in rows:
+            lid, name = str(x["id"]), str(x.get("name") or x["id"])[:60]
+            down = str(x.get("state", "")) in OFFLINE
+            on = x.get("isLightOn")
+            facts[f"light/{lid}/name"] = name
+            if isinstance(on, bool):
+                facts[f"light/{lid}/on"] = on
+            items.append(Item(f"light/{lid}", name, off if down else Severity.OK,
+                              "offline" if down else ("on" if on else "off" if on is False else str(x.get("state", "")).lower()),
+                              self._now() if down else None))
+        return items
+
+    async def _nvr_facts(self, ctx: Context, facts: dict[str, Any]) -> None:
+        async with await self._get(ctx, "/v1/meta/info") as r:
+            if r.status == 200:
+                info = await r.json(content_type=None)
+                if isinstance(info, dict) and info.get("applicationVersion"):
+                    facts["nvr/version"] = str(info["applicationVersion"])[:20]
+            elif r.status in (401, 403):
+                self._check(r.status)
+        rows = await self._optional(ctx, "/v1/nvrs")
+        if rows:
+            n = rows[0]
+            facts["nvr/name"] = str(n.get("name") or "")[:40]
+            # VERIFY: the published document lists only id, name and doorbell settings; these are read if a console has them
+            for k, field in (("cpu", "cpuLoad"), ("mem", "memoryUsage"), ("temperature", "cpuTemperature"),
+                             ("storage_used", "storageUsedPercent"), ("storage_total", "storageTotalBytes"),
+                             ("storage_used_bytes", "storageUsedBytes"), ("retention_days", "retentionDays")):
+                v = _num(n.get(field))
+                if v is not None:
+                    facts[f"nvr/{k}"] = v
+            up = _num(n.get("uptime"))
+            if up is not None:
+                facts["nvr/uptime"] = up
+
     async def run(self, ctx: Context) -> None:
-        sev = Severity.parse((ctx.config.get("severity") or {}).get("camera_offline", "warn"))
         while True:
             cams = await self._cameras(ctx)
             facts: dict[str, Any] = {}
-            items: list[Item] = []
-            for c in cams:
-                cid, name = str(c["id"]), str(c.get("name") or c["id"])[:60]
-                state = str(c.get("state", ""))
-                facts[f"camera/{cid}/name"] = name
-                facts[f"camera/{cid}/state"] = state.lower()
-                down = state in OFFLINE
-                items.append(Item(f"camera/{cid}", name, sev if down else Severity.OK,
-                                  "offline" if down else state.lower(), self._now() if down else None))
+            items = self._camera_items(ctx, cams, facts)
+            if ctx.config.get("nvr", True):
+                await self._nvr_facts(ctx, facts)
+            if ctx.config.get("sensors", True):
+                rows = await self._optional(ctx, "/v1/sensors")
+                if rows is not None:
+                    items += self._sensor_items(ctx, [x for x in rows if self._keep(ctx, x)], facts)
+            if ctx.config.get("lights", False):
+                rows = await self._optional(ctx, "/v1/lights")
+                if rows is not None:
+                    items += self._light_items(ctx, rows, facts)
             ctx.publish(Snapshot(items=tuple(items), facts=facts))
             await asyncio.sleep(ctx.interval)
 
@@ -183,4 +344,70 @@ class ProtectPlugin(Plugin):
             yield data
 
 
-ProtectPlugin.widgets = {"camera": CameraWidget}
+
+# ---- widgets ---------------------------------------------------------------------------------------------------
+
+
+def _sev_cell(i: Item) -> Cell:
+    return Cell(SEV_WORD.get(i.severity, "?"), SEV_FG.get(i.severity, C_GREY), i.severity >= Severity.WARN)
+
+
+class NvrWidget:
+    """The console: name and version, load and storage meters when the console reports them, the counts of cameras
+    and sensors that are offline or need attention."""
+
+    def __init__(self, options: Any = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if not view.items and not any(k.startswith("nvr/") for k in f):
+            notice(canvas, view, "no data")
+            return
+        y = 0
+        for label, key in (("cpu", "nvr/cpu"), ("mem", "nvr/mem"), ("disk", "nvr/storage_used")):
+            v = f.get(key)
+            if v is not None and y < canvas.h:
+                meter_row(canvas, y, label, v / 100.0, f"{v:.0f}%", C_RED if v >= 90 else C_GREEN, 5, 4)
+                y += 1
+        cams = [i for i in view.items if i.key.startswith("camera/")]
+        sens = [i for i in view.items if i.key.startswith("sensor/")]
+        bad_c = sum(1 for i in cams if i.severity >= Severity.WARN)
+        bad_s = sum(1 for i in sens if i.severity >= Severity.WARN)
+        lines = [(f"{(f.get('nvr/name') or 'NVR')} {f.get('nvr/version', '')}".strip(), C_WHITE),
+                 (f"cameras {len(cams) - bad_c} ok, {bad_c} down", C_RED if bad_c else C_GREEN)]
+        if sens:
+            lines.append((f"sensors {len(sens) - bad_s} ok, {bad_s} to check", C_YELLOW if bad_s else C_GREEN))
+        if f.get("nvr/retention_days") is not None:
+            lines.append((f"retention {f['nvr/retention_days']:.0f} days", C_WHITE))
+        if f.get("nvr/uptime") is not None:
+            lines.append((f"up {fmt_age(f['nvr/uptime'])}", C_GREY))
+        for text, fg in lines:
+            if y >= canvas.h:
+                break
+            canvas.text_ellipsis(0, y, text, canvas.w, fg)
+            y += 1
+
+
+class SensorsWidget:
+    """Sensors and lights, worst first. Options: ``max``."""
+
+    def __init__(self, options: Any = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = sorted((i for i in view.items if i.key.startswith(("sensor/", "light/"))),
+                     key=lambda i: (-int(i.severity), i.title))
+        if self.max:
+            its = its[: self.max]
+        if not its:
+            notice(canvas, view, "no sensors" if view.items else "no data")
+            return
+        rows = [(_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY)) for i in its]
+        draw_table(canvas, (Column("SEV", 4, 10), Column("SENSOR", 8, 9), Column("STATE", 10, 5)), rows)
+
+
+ProtectPlugin.widgets = {"camera": CameraWidget, "nvr": NvrWidget, "sensors": SensorsWidget}
+NvrWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+SensorsWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")

@@ -47,7 +47,7 @@ async def test_run_lists_cameras_and_offline_items(pr):
         await h.until(lambda: h.snaps)
         s = h.last
         assert s.facts["camera/cam0001/name"] == "Front" and s.facts["camera/cam0002/state"] == "disconnected"
-        assert {i.key: i.severity.label for i in s.items} == {"camera/cam0001": "ok", "camera/cam0002": "warn"}
+        assert {i.key: i.severity.label for i in s.items if i.key.startswith("camera/")} == {"camera/cam0001": "ok", "camera/cam0002": "warn"}
     finally:
         await h.stop()
     assert pr.violations == []
@@ -158,6 +158,80 @@ async def test_offline_problem_appears_and_clears(pr):
         assert h.item("camera/cam0002").severity.label == "ok"
     finally:
         await h.stop()
+
+
+async def test_sensors_lights_and_nvr(pr):
+    h = mk(pr, lights=True)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        s = h.last
+        by = {i.key: i for i in s.items}
+        assert by["sensor/sen0001"].severity.label == "ok" and "open" in by["sensor/sen0001"].detail
+        assert s.facts["sensor/sen0001/temperature"] == 18.5 and s.facts["sensor/sen0001/battery"] == 80
+        assert by["sensor/sen0002"].severity.label == "crit" and "battery low" in by["sensor/sen0002"].detail
+        assert by["light/lig0001"].detail == "off"
+        assert s.facts["nvr/version"] == "7.2.105" and s.facts["nvr/name"] == "Console"
+    finally:
+        await h.stop()
+    assert pr.violations == []
+
+
+async def test_extras_can_be_off_and_a_404_is_skipped(pr):
+    h = mk(pr, sensors=False, nvr=False)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert not [i for i in h.last.items if i.key.startswith("sensor/")] and "nvr/version" not in h.last.facts
+    finally:
+        await h.stop()
+    assert not any(p.endswith(("/sensors", "/nvrs")) for _m, p in pr.requests)
+    pr.missing = {"sensors", "nvrs"}
+    h = mk(pr)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert {i.key for i in h.last.items} == {"camera/cam0001", "camera/cam0002"}
+    finally:
+        await h.stop()
+
+
+async def test_sensor_severity_overrides_and_offline(pr):
+    pr.sensors[0]["state"] = "DISCONNECTED"
+    h = mk(pr, severity={"leak": "info", "sensor_offline": "crit"})
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        by = {i.key: i for i in h.last.items}
+        assert by["sensor/sen0001"].severity.label == "crit" and by["sensor/sen0002"].severity.label == "warn"
+    finally:
+        await h.stop()
+
+
+async def test_new_paths_are_get_only_and_exact(pr):
+    h = mk(pr)
+    for path in ("/v1/sensors/abc", "/v1/nvrs/x/restart", "/v1/lights/abc"):
+        with pytest.raises(ValueError, match="not allowed"):
+            await h.plugin._get(h.ctx, path)
+    await h.sessions.close()
+
+
+async def test_widgets_render_and_survive_tiny_and_empty(pr):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    h = mk(pr, lights=True)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        view = view_of(h.last)
+    finally:
+        await h.stop()
+    check_golden("protect_nvr", ProtectPlugin.widgets["nvr"]({}), view)
+    check_golden("protect_sensors", ProtectPlugin.widgets["sensors"]({}), view)
+    for name in ("nvr", "sensors"):
+        for v in (view, view_of(Snapshot(items=(), facts={}))):
+            for w, hh in ((40, 8), (20, 3), (1, 1)):
+                render(ProtectPlugin.widgets[name]({}), v, w, hh, LINUX)
 
 
 def test_widget_golden_frames():

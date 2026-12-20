@@ -11,6 +11,8 @@ from tests.camfakes import card, jpeg
 from tests.plugins.fakes.base import FakeBase
 
 ALLOWED = [re.compile(p) for p in (r"/proxy/protect/integration/v1/meta/info", r"/proxy/protect/integration/v1/cameras",
+                                   r"/proxy/protect/integration/v1/sensors", r"/proxy/protect/integration/v1/lights",
+                                   r"/proxy/protect/integration/v1/nvrs",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/snapshot",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/rtsps-stream")]
 
@@ -21,6 +23,15 @@ class FakeProtect(FakeBase):
         self.key = key
         self.cameras = [{"id": "cam0001", "name": "Front", "state": "CONNECTED", "modelKey": "camera"},
                         {"id": "cam0002", "name": "Rear", "state": "DISCONNECTED", "modelKey": "camera"}]
+        self.sensors = [{"id": "sen0001", "name": "Garage door", "state": "CONNECTED", "isOpened": True,
+                         "batteryStatus": {"percentage": 80, "isLow": False},
+                         "stats": {"temperature": {"value": 18.5, "status": "NEUTRAL"}, "humidity": {"value": 45, "status": "NEUTRAL"},
+                                   "light": {"value": 10, "status": "NEUTRAL"}}},
+                        {"id": "sen0002", "name": "Cellar", "state": "CONNECTED", "isLeakDetected": True,
+                         "batteryStatus": {"percentage": 8, "isLow": True}, "stats": {}}]
+        self.lights = [{"id": "lig0001", "name": "Floodlight", "state": "CONNECTED", "isLightOn": False}]
+        self.nvrs = [{"id": "nvr0001", "name": "Console", "modelKey": "nvr", "doorbellSettings": {}}]
+        self.missing: set[str] = set()     # list paths answered with 404 (an older console)
         self.streams: dict[str, dict] = {}
         self.picture = jpeg(card(320, 180, "P"))
         self.fail_next = 0          # answer this many snapshot requests with 500 "Unexpected error"
@@ -38,6 +49,11 @@ class FakeProtect(FakeBase):
             return web.json_response({"applicationVersion": "7.2.105"})
         if p == "/v1/cameras":
             return web.json_response(self.cameras)
+        for name, rows in (("sensors", self.sensors), ("lights", self.lights), ("nvrs", self.nvrs)):
+            if p == f"/v1/{name}":
+                if name in self.missing:
+                    return web.json_response({"error": "not found", "name": "NOT_FOUND"}, status=404)
+                return web.json_response(rows)
         m = re.fullmatch(r"/v1/cameras/([^/]+)/(snapshot|rtsps-stream)", p)
         if m:
             cam = next((c for c in self.cameras if c["id"] == m.group(1)), None)
