@@ -32,6 +32,12 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.select_option("#assign-ss-style", "starfield")
             pg.fill("#assign-ss-after", "3")
             pg.locator("#assign-ss-style").scroll_into_view_if_needed()
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
+            assert "all clear since" in pg.inner_text("#assign-ss-pic")
+            pg.select_option("#assign-ss-pstyle", "rain")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_function("document.querySelector('#assign-ss-pic').textContent.length > 100")
             shot(pg, f"screensaver-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

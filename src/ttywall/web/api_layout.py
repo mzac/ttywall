@@ -834,6 +834,48 @@ async def font_preview(request: web.Request) -> web.Response:
         "X-Cell": f"{cell[0]}x{cell[1]}", "X-Sample-Grid": f"{FP.SAMPLE_COLS}x{FP.SAMPLE_ROWS}"})
 
 
+SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams and stars have spread over the area
+
+
+@require("admin")
+async def screensaver_preview(request: web.Request) -> web.Response:
+    """A screensaver drawn as the display would show it (#537): ``style`` (rain|starfield), size (``cols``/``rows`` or
+    ``display``), optional ``theme``. Server-rendered cells, the same code as the display; nothing is sent anywhere."""
+    from ttywall.core import screensaver as ss
+    from ttywall.render import savers
+
+    ctx = request.app[CTX]
+    body = await read_json(request)
+    style = body.get("style")
+    if style not in ss.SAVERS:
+        raise ApiError(422, "invalid", "style is one of: " + ", ".join(ss.SAVERS))
+    cols, rows = _size(body, ctx)
+    if cols < savers.Saver.min_size[0] or rows < savers.Saver.min_size[1] + 1:
+        raise ApiError(422, "invalid", f"a screensaver needs at least {savers.Saver.min_size[0]}x{savers.Saver.min_size[1] + 1}")
+    if body.get("theme") is None and body.get("theme_doc") is None and body.get("display") is not None:
+        from ttywall.core.dashboards import effective_theme_name  # no theme asked for: the display's own, as it shows
+
+        did = str(body["display"])
+        theme = T.resolve(effective_theme_name(ctx.config_getter(), ctx.store.display_state(did), did),
+                          ctx.config_getter().themes)
+    else:
+        theme = _theme_arg(ctx, body)
+    profile = T.apply_profile(LINUX, theme)
+    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7)
+    for _ in range(SAVER_PREVIEW_TICKS):
+        saver.step()
+    grid = Grid(cols, rows)
+    saver.draw(grid, 1)
+    cfg = ctx.config_getter()
+    from ttywall.render import widgets as W
+
+    t = ctx.store.clock()
+    savers.status_row(grid, 0, 0, f"{W.format_hhmm(t, cfg.timezone, cfg.time_format)}  all clear since {W.format_hhmm(t, cfg.timezone, cfg.time_format)}")
+    grid = T.recolour(grid, theme.remap())
+    return web.json_response({"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
+                              "theme": theme.id, "style": style})
+
+
 def add_routes(app: web.Application, prefix: str) -> None:
     r = app.router
     for kind in ("dashboards", "schedules"):
@@ -861,3 +903,4 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_post(prefix + "/pages/template-preview", template_preview)
     r.add_post(prefix + "/pages/layout", layout_op)
     r.add_post(prefix + "/themes/preview", theme_preview)
+    r.add_post(prefix + "/screensaver/preview", screensaver_preview)

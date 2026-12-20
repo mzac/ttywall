@@ -125,7 +125,7 @@ def test_display_state(world):
     assert m["ttywall/display/desk-1/availability"] == ("online", True)
     d = json.loads(m["ttywall/display/desk-1/state"][0])
     assert d == {"connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
-                 "keyboard_active": "OFF", "update_available": "OFF", "clock_skew": None,
+                 "keyboard_active": "OFF", "screensaver_showing": "OFF", "update_available": "OFF", "clock_skew": None,
                  "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None}
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
@@ -482,3 +482,15 @@ def test_clock_skew_entity(world):
     by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
     e = by["ttywall_desk-1_clock_skew"]
     assert e["unit_of_measurement"] == "s" and e["value_template"] == "{{ value_json.clock_skew }}"
+
+
+def test_screensaver_showing_entity(world):  # #537
+    cfg, store, reg = world
+    reg.add("desk-1")
+    by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
+    e = by["ttywall_desk-1_screensaver_showing"]
+    assert e["value_template"] == "{{ value_json.screensaver_showing }}" and e["payload_on"] == "ON"
+    assert [a["topic"] for a in e["availability"]] == ["ttywall/availability", "ttywall/display/desk-1/availability"]
+    reg.screensaver_showing = lambda d: d == "desk-1"
+    d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
+    assert d["screensaver_showing"] == "ON"

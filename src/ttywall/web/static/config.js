@@ -2903,6 +2903,10 @@
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';
+        $('assign-ss-preview').dataset.id = info.id;
+        $('assign-ss-pic').hidden = true; $('assign-ss-pic').textContent = '';
+        delete $('assign-ss-pstyle').dataset.touched;
+        if (sv.style === 'rain' || sv.style === 'starfield') $('assign-ss-pstyle').value = sv.style;
         var ssn = (info.effective && info.effective.screensaver) || null;
         $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.' +
           (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
@@ -2962,6 +2966,17 @@
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     }
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
+    $('assign-ss-preview').addEventListener('click', function () {
+      var id = this.dataset.id, pic = $('assign-ss-pic'), st = $('assign-ss-style').value, ps = $('assign-ss-pstyle');
+      if ((st === 'rain' || st === 'starfield') && !ps.dataset.touched) ps.value = st;  // follow the style until one is picked here
+      var body = { style: ps.value, theme: $('assign-theme').value || null, display: id };
+      function draw(d) { pic.hidden = false; drawRuns(pic, d.lines, d.palette); }
+      api('POST', 'screensaver/preview', body).then(draw, function () {  // a display that has not reported a size: a usual one
+        body.display = undefined; body.cols = 120; body.rows = 33;
+        api('POST', 'screensaver/preview', body).then(draw, err);
+      });
+    });
+    $('assign-ss-pstyle').addEventListener('change', function () { this.dataset.touched = '1'; });
     $('assign-bq-drop').addEventListener('click', function () {
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'bell_quiet_clear' }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     });

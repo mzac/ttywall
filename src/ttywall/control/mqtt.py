@@ -359,6 +359,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("binary_sensor", dev, dev_block, "keyboard_active", "Keyboard active", both, state_topic=n.d_state(d),
             value_template="{{ value_json.keyboard_active }}", payload_on="ON", payload_off="OFF",
             device_class="occupancy", icon="mdi:keyboard")
+        add("binary_sensor", dev, dev_block, "screensaver_showing", "Screensaver showing", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.screensaver_showing }}", payload_on="ON", payload_off="OFF",
+            icon="mdi:monitor-star")
         add("binary_sensor", dev, dev_block, "update_available", "Update available", both, state_topic=n.d_state(d),
             value_template="{{ value_json.update_available }}", payload_on="ON", payload_off="OFF",
             device_class="update", entity_category="diagnostic")
@@ -563,6 +566,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "undervoltage": _onoff(_undervoltage(status)),
             "keyboard_active": _onoff(bool(registry is not None and getattr(registry, "keyboard_active", None)
                                            and registry.keyboard_active(d))),
+            "screensaver_showing": _onoff(bool(registry is not None and getattr(registry, "screensaver_showing", None)
+                                               and registry.screensaver_showing(d))),
             "update_available": _onoff(_client_outdated(registry, d)),
             "clock_skew": _clock_skew(status if v is not None else {}),
             **_net_checks(status if v is not None else {}),
