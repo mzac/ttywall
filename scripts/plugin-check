@@ -52,7 +52,6 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._aircraftdb",
     "ttywall.plugins._camera",
     "ttywall.plugins._common",
-    "ttywall.plugins._weather",
     "ttywall.plugins._dnsblock",
     "ttywall.plugins._ffmpeg",
     "ttywall.plugins._fr24",
@@ -65,6 +64,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._tempest",
     "ttywall.plugins._tickets",
     "ttywall.plugins._uptime",
+    "ttywall.plugins._weather",
     "ttywall.plugins.promql",
     "yaml",
 }
