@@ -30,6 +30,7 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ttywall.core.state import SourceState, SourceView, Store
+from ttywall.plugins import _weather as wx
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.raster import PixelCanvas
@@ -221,13 +222,18 @@ def draw_wind(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) ->
     unit = sanitize(str(o.get("unit") or f.get("wind_unit") or ""))[:16]
 
     def fact(key: str, default: str) -> float | None:
-        return num(f.get(str(o.get(key) or default))) if live else None
+        if not live:
+            return None
+        return num(f.get(str(o[key]))) if o.get(key) else num(wx.get(f, default))   # the contract name, else older ones
 
     speed, gust, lull, bearing = fact("speed", "wind"), fact("gust", "wind_gust"), fact("lull", "wind_lull"), fact("dir", "wind_dir")
     k = TO_MS.get(unit.lower())
     ms = speed * k if speed is not None and k else None
     calm = ms is not None and ms < CALM_MS
     stat = sanitize(str(o.get("average") or "avg"))[:12]
+    period = num(f.get("wind_period")) if live and not o.get("average") else None   # the contract's averaging period
+    if period:
+        stat = f"avg {period / 60:g} min" if period >= 60 else f"avg {period:g} s"
     colour = W.C_WHITE
     if speed is not None:
         if o.get("thresholds"):
@@ -643,7 +649,8 @@ def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
         hi, lo, tp = num(it.get("high")), num(it.get("low")), num(it.get("temp"))
         pop, rain = num(it.get("pop")), num(it.get("rain"))
         code = it.get("code")
-        cond = describe(code if isinstance(code, int) and not isinstance(code, bool) else None)[0]
+        cond = (wx.CONDITION_LABELS[code] if isinstance(code, str) and code in wx.CONDITION_LABELS   # contract code
+                else describe(code if isinstance(code, int) and not isinstance(code, bool) else None)[0])
         temp = (f"{fmt_num(hi, 0)}/{fmt_num(lo, 0)}{tu}" if hi is not None and lo is not None
                 else f"{fmt_num(tp, 0)}{tu}" if tp is not None else "")
         cells: list[Part] = [(label, body, True), (cond if live else NO_VALUE, body, False),

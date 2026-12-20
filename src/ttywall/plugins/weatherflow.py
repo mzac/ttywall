@@ -20,6 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView, TermProfile
 import ttywall.plugins._tempest as tp
+import ttywall.plugins._weather as wx
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
                                      notice, spark, zone)
 
@@ -89,6 +90,13 @@ class WeatherFlowPlugin(Plugin):
     category = "home"
     summary = "A Tempest weather station from its hub's local UDP broadcasts."
     keywords = ("weather", "tempest", "weatherflow", "wind", "rain", "lightning", "udp")
+    provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
+    weather_fields = frozenset({
+        "temperature", "feels_like", "dew_point", "humidity", "pressure", "pressure_station", "pressure_trend",
+        "pressure_tendency", "wind", "wind_gust", "wind_lull", "wind_dir", "wind_period", "rain_rate", "rain_today",
+        "rain_yesterday", "rain_month", "rain_year", "uv", "solar", "illuminance", "lightning_count", "lightning_dist",
+        "lightning_time", "observed_ts", "temp_high", "temp_low", "temp_high_time", "temp_low_time", "temp_history",
+        "pressure_history", "wind_history", "rain_history"})
     default_interval = 30.0
     config_schema = {
         "type": "object",
@@ -542,6 +550,11 @@ class WeatherFlowPlugin(Plugin):
         f["rain_history"] = [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, t1, n, "sum")]
         f["history_hours"] = self.hours
         f.update(self._derived(now, f))
+        if self.obs_ts:
+            f["observed_ts"] = int(self.obs_ts)
+        if L.get("interval"):
+            f["wind_period"] = int(L["interval"])           # the obs wind values average over the report interval
+        wx.alias(f)
         f["strip"] = " ".join(x for x in (f"{f['temperature']:g}{tu}" if f["temperature"] is not None else "",
                                           f"{f['humidity']:g}%" if f["humidity"] is not None else "",
                                           f"{f['wind']:g} {self.wind_unit}" if f["wind"] is not None else "") if x)

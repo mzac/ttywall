@@ -1,0 +1,136 @@
+"""The weather data contract (issue #587): one set of fact names every weather source fills and every weather
+widget reads (``docs/weather-contract.md``).
+
+A source declares ``provides = ("weather",)`` and ``weather_fields`` (the contract fields it fills) and publishes
+plain facts. Every field is optional; a widget shows what exists and ``---`` for the rest. Values are in the
+source's own units, each with a companion unit fact (``temp_unit``, ``wind_unit``, ``pressure_unit``, ``rain_unit``,
+``dist_unit``); conversion for display happens in the widgets, never here. Names from before the contract stay
+published (``LEGACY``) and :func:`get` reads either.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable, Mapping
+
+# field -> (unit fact or "", what it is). The unit fact is published next to the value.
+FIELDS: dict[str, tuple[str, str]] = {
+    "temperature": ("temp_unit", "air temperature"),
+    "feels_like": ("temp_unit", "apparent temperature (heat index / wind chill)"),
+    "dew_point": ("temp_unit", "dew point"),
+    "humidity": ("", "relative humidity, percent"),
+    "pressure": ("pressure_unit", "pressure reduced to sea level (QNH style)"),
+    "pressure_station": ("pressure_unit", "pressure at the station"),
+    "pressure_trend": ("pressure_unit", "change over 3 hours"),
+    "pressure_tendency": ("", "WMO tendency code 0-8 (WMO 0200)"),
+    "wind": ("wind_unit", "mean wind speed over wind_period"),
+    "wind_gust": ("wind_unit", "gust (peak) over the same window"),
+    "wind_lull": ("wind_unit", "lull (minimum) over the same window"),
+    "wind_dir": ("", "direction the wind blows from, degrees"),
+    "wind_period": ("", "averaging period of wind in seconds (3, 120, 600 ...)"),
+    "rain_rate": ("rain_unit", "rain per hour now"),
+    "rain_today": ("rain_unit", "rain since local midnight"),
+    "rain_yesterday": ("rain_unit", "rain yesterday"),
+    "rain_month": ("rain_unit", "rain this month"),
+    "rain_year": ("rain_unit", "rain this year"),
+    "uv": ("", "UV index"),
+    "solar": ("", "solar radiation, W/m2"),
+    "illuminance": ("", "illuminance, lux"),
+    "lightning_count": ("", "strikes in the last hour"),
+    "lightning_dist": ("dist_unit", "distance of the last strike"),
+    "lightning_time": ("", "time of the last strike, epoch seconds"),
+    "visibility": ("dist_unit", "visibility"),
+    "cloud_cover": ("", "cloud cover, percent"),
+    "condition": ("", "condition text for display"),
+    "condition_code": ("", "one of CONDITIONS"),
+    "observed_ts": ("", "observation time, epoch seconds"),
+    "temp_high": ("temp_unit", "today's high"),
+    "temp_low": ("temp_unit", "today's low"),
+    "temp_high_time": ("", "time of the high, HH:MM local"),
+    "temp_low_time": ("", "time of the low, HH:MM local"),
+    "hourly": ("", "forecast hours: list of {time, temp, pop, code}"),
+    "daily": ("", "forecast days: list of {date, high, low, rain, pop, code}"),
+    "temp_history": ("temp_unit", "evenly spaced list ending now (meteogram)"),
+    "pressure_history": ("pressure_unit", "evenly spaced list ending now"),
+    "wind_history": ("wind_unit", "evenly spaced list ending now"),
+    "rain_history": ("rain_unit", "evenly spaced list ending now"),
+}
+UNIT_FACTS = ("temp_unit", "wind_unit", "pressure_unit", "rain_unit", "dist_unit")
+
+# contract name -> names used before the contract; both stay published
+LEGACY: dict[str, tuple[str, ...]] = {
+    "feels_like": ("apparent",),
+    "temp_high": ("high",),
+    "temp_low": ("low",),
+    "lightning_count": ("lightning_1h",),
+    "lightning_time": ("lightning_last_ts",),
+    "pressure_tendency": ("tendency_code",),
+}
+
+CONDITIONS = ("clear", "partly_cloudy", "cloudy", "fog", "drizzle", "rain", "heavy_rain", "snow", "sleet", "hail",
+              "thunderstorm", "windy", "unknown")
+
+CONDITION_LABELS = {"clear": "Clear", "partly_cloudy": "Part cloudy", "cloudy": "Cloudy", "fog": "Fog",
+                    "drizzle": "Drizzle", "rain": "Rain", "heavy_rain": "Heavy rain", "snow": "Snow", "sleet": "Sleet",
+                    "hail": "Hail", "thunderstorm": "Thunderstorm", "windy": "Windy", "unknown": "Unknown"}
+
+_WMO = {0: "clear", 1: "clear", 2: "partly_cloudy", 3: "cloudy", 45: "fog", 48: "fog", 51: "drizzle", 53: "drizzle",
+        55: "drizzle", 56: "sleet", 57: "sleet", 61: "rain", 63: "rain", 65: "heavy_rain", 66: "sleet", 67: "sleet",
+        71: "snow", 73: "snow", 75: "snow", 77: "snow", 80: "rain", 81: "rain", 82: "heavy_rain", 85: "snow",
+        86: "snow", 95: "thunderstorm", 96: "hail", 99: "hail"}
+_HA = {"clear-night": "clear", "sunny": "clear", "partlycloudy": "partly_cloudy", "cloudy": "cloudy", "fog": "fog",
+       "rainy": "rain", "pouring": "heavy_rain", "snowy": "snow", "snowy-rainy": "sleet", "hail": "hail",
+       "lightning": "thunderstorm", "lightning-rainy": "thunderstorm", "windy": "windy", "windy-variant": "windy",
+       "exceptional": "unknown"}
+
+
+def condition_from_wmo(code: Any) -> str:
+    """WMO weather interpretation code (Open-Meteo ``weather_code``) -> one of ``CONDITIONS``."""
+    if isinstance(code, bool) or not isinstance(code, int):
+        return "unknown"
+    return _WMO.get(code, "unknown")
+
+
+def condition_from_ha(state: Any) -> str:
+    """Home Assistant ``weather`` entity state -> one of ``CONDITIONS``."""
+    return _HA.get(str(state), "unknown")
+
+
+def get(facts: Mapping[str, Any], name: str, default: Any = None) -> Any:
+    """A contract field from a source's facts: the contract name, else a name used before the contract."""
+    for key in (name, *LEGACY.get(name, ())):
+        v = facts.get(key)
+        if v is not None:
+            return v
+    return default
+
+
+def alias(facts: dict[str, Any]) -> dict[str, Any]:
+    """Make the contract names and the older names agree (fills whichever side is missing); returns ``facts``."""
+    for name, old in LEGACY.items():
+        v = get(facts, name)
+        if v is None:
+            continue
+        for key in (name, *old):
+            facts.setdefault(key, v)
+    return facts
+
+
+def declared_fields(cls: Any) -> frozenset[str]:
+    return frozenset(getattr(cls, "weather_fields", ()) or ())
+
+
+def check_facts(facts: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
+    """Problems of a source's published facts against the contract (used by ``scripts/plugin-check`` and tests)."""
+    declared = set(fields)
+    problems = [f"weather_fields names unknown field {n!r}" for n in sorted(declared - set(FIELDS))]
+    for name in sorted(declared & set(FIELDS)):
+        unit = FIELDS[name][0]
+        if facts.get(name) is not None and unit and not facts.get(unit):
+            problems.append(f"{name} is published without {unit}")
+    for name in sorted(set(FIELDS) & set(facts)):
+        if name not in declared and facts[name] is not None:
+            problems.append(f"{name} is published but not in weather_fields")
+    cc = facts.get("condition_code")
+    if cc is not None and cc not in CONDITIONS:
+        problems.append(f"condition_code {cc!r} is not one of CONDITIONS")
+    return problems

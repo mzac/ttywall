@@ -141,3 +141,7 @@ cameras and media artwork are never fetched. Updates arrive by push (under a sec
 four snapshots a second. It sends a ping when the connection is quiet and treats three silent intervals-thirds as a
 hung connection (it then fails and reconnects with back-off). The forecast is read every `weather_interval`
 (30 min), the history once at start.
+
+## Weather data contract
+
+This source fills the shared weather facts described in [weather-contract.md](../weather-contract.md) (the fields it fills are its `weather_fields`), so the core `wind`, `trend` and `forecast` widgets and the weather pages work with it.
