@@ -420,7 +420,7 @@ Quiet hours (Displays > Settings > "Quiet hours", `displays.<id>.bell_quiet: {fr
 the server's time zone): inside the window the bell is off, or with `mode: once` it rings once and does not repeat. A
 message posted with "Bell: ring once" and a timer with "Ring the bell when finished" also ring the console of displays whose
 bell is not `off` (never in the quiet window with `mode: off`, never while muted). Home Assistant `timer.*` rows shown through
-`from:` ring too when the `homeassistant` source has `timer_bell: true` (a timer that runs out, not one that is cancelled).
+`from:` ring too when the `homeassistant` source has `timer_bell: true` (only the timers listed in `timer_bell_entities` when that is set; a timer that runs out, not one that is cancelled).
 Quiet hours can be changed from Home Assistant: per display the MQTT `text` entities "Bell quiet from" and "Bell quiet to"
 (`HH:MM`; empty goes back to the configured value; the same time in both switches the quiet hours off) and the select "Bell in
 quiet hours" (`off` | `once`) override the setting, like the select "Bell on critical" does; saving the quiet hours in the
