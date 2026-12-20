@@ -47,6 +47,7 @@ DOMAIN_OK_SUFFIX = (
     "docker.io", "healthchecks.io", "status.io", "coreos.com", "openstreetmap.fr", "victoriametrics.com", "longhorn.io",
     "cnpg.io", "argoproj.io", "example.edu", "example.xyz", "tailnet-synthetic.ts.net", "a.b.ts.net",
     "json-schema.org", "iana.org", "crazymax.dev", "naturalearthdata.com", "ourairports.com", "naciscdn.org",
+    "llmstxt.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
 )
 # File-name-like tails that look like domains (module.attr, file.ext, ...).
@@ -63,6 +64,7 @@ TLDS = {
     "com", "net", "org", "io", "dev", "co", "uk", "nl", "fr", "eu", "biz", "xyz",
     "cloud", "ai", "tv", "cc", "se", "fi", "dk", "pl", "cz", "au", "nz", "jp", "cn",
     "ru", "br", "site", "online", "tech", "pro", "mil", "gov", "edu", "int", "mobi",
+    "de", "ca", "ch", "us", "be", "ie", "es", "me", "it", "systems", "coffee",
 }
 
 SKIP_SUFFIX = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".psf", ".gz", ".zip", ".db",

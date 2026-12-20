@@ -18,10 +18,10 @@ SUMMARY = (
     "to their tty. Runs as a Docker container, on Kubernetes or as a Home Assistant app."
 )
 SECTIONS = [
-    ("Start here", ["README.md", "AGENTS.md", "CONTRIBUTING.md"]),
+    ("Start here", ["README.md", "AGENTS.md", "docs/plugins.md", "CONTRIBUTING.md"]),
     ("Guides", ["docs/docker.md", "docs/kubernetes.md", "docs/home-assistant.md", "docs/display-device.md",
                 "docs/security.md", "docs/examples.md", "docs/graph.md", "docs/messages.md", "docs/ai-agents.md"]),
-    ("Reference", ["docs/api.md", "docs/wire.md", "docs/INTERFACES.md", "docs/architecture.md", "docs/plugins.md"]),
+    ("Reference", ["docs/api.md", "docs/wire.md", "docs/INTERFACES.md", "docs/architecture.md"]),
 ]
 # Where the first paragraph is not a description, the line is written here (checked: the file must exist).
 OVERRIDE = {
@@ -47,7 +47,9 @@ def describe(path: Path) -> tuple[str, str]:
             title = re.sub(r"[`*]", "", m.group(1)).strip()
             continue
         if title != path.stem or path.name == "README.md":
-            if line.strip() and not line.startswith(("#", "<", "|", "!", "[!", "-", ">", "[")):
+            starts_block = line.startswith(("#", "<", "|", "!", "[!", "-", ">"))
+            # A paragraph starts with text; once started, a line beginning with a link continues it.
+            if line.strip() and not starts_block and (para or not line.startswith("[")):
                 para.append(line.strip())
             elif para:
                 break
@@ -57,7 +59,9 @@ def describe(path: Path) -> tuple[str, str]:
     desc = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", desc)
     desc = re.sub(r"[`*]", "", desc)
     m = re.match(r"(.+?[.!?])(\s|$)", desc)
-    desc = (m.group(1) if m else desc)[:200].rstrip()
+    desc = m.group(1) if m else desc
+    if len(desc) > 200:
+        desc = desc[:200].rsplit(" ", 1)[0].rstrip(",;:( ") + " ..."
     if path.name == "README.md":
         title = "ttywall"
     return title, desc
@@ -74,7 +78,9 @@ def build() -> str:
     for name, files in SECTIONS:
         out += [f"## {name}", ""] + [entry(f) for f in files if (ROOT / f).is_file()] + [""]
     plugins = sorted((ROOT / "docs" / "plugins").glob("*.md"))
-    out += ["## Source plugins", ""] + [entry(f"docs/plugins/{p.name}") for p in plugins] + [""]
+    out += ["## Source plugins", "",
+            f"- [Plugin template]({BASE.replace('/blob/', '/tree/')}examples/plugin-template): a working plugin with "
+            "fake server, fixtures, golden frames and tests to copy."] + [entry(f"docs/plugins/{p.name}") for p in plugins] + [""]
     return "\n".join(out)
 
 
