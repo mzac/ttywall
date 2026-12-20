@@ -71,6 +71,11 @@ def parse_packet(data: bytes) -> dict[str, Any]:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise ValueError("not JSON") from None
+    return parse_doc(doc)
+
+
+def parse_doc(doc: Any) -> dict[str, Any]:
+    """One decoded message (a UDP datagram, or a WebSocket message of the cloud API with a serial number added)."""
     if not isinstance(doc, dict):
         raise ValueError("not an object")
     kind = doc.get("type")

@@ -63,6 +63,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._snmp",
     "ttywall.plugins._sntp",
     "ttywall.plugins._tempest",
+    "ttywall.plugins._tempest_api",
     "ttywall.plugins._tickets",
     "ttywall.plugins._uptime",
     "ttywall.plugins._weather",

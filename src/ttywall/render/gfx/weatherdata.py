@@ -285,7 +285,7 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
     if d["hi_fc"] is None and d["lo_fc"] is None and not days:
         d["hi_fc"], d["lo_fc"] = d["hi"], d["lo"]
     d["fc"] = [(WEEKDAYS[r[0].weekday()], r[1], r[2], r[3], r[4]) for r in nxt]
-    d["fc_note"] = str(o.get("forecast_label") or "")[:24]
+    d["fc_note"] = str(o.get("forecast_label") or fcf.get("forecast_credit") or "")[:24]   # a source may credit itself ("Tempest")
     # the moon always, the sun when the page names a place
     lit, waxing, name = moon_phase(t)
     d.update(moon_lit=lit, moon_waxing=waxing, moon_name=name, sunrise=None, sunset=None, now_min=None)
