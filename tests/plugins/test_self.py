@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import jsonschema
 import pytest
 
@@ -187,6 +190,7 @@ async def _poll(cfg, broker, secrets=None):
         return await h.plugin.poll(h.ctx)
     finally:
         S.set_provider(None)
+        await h.plugin.close()
         await h.sessions.close()
 
 
@@ -257,3 +261,123 @@ async def test_broker_password_not_leaked(caplog):
     finally:
         await b.stop()
     assert b.password not in caplog.text and b.password not in repr(s)
+
+
+async def _until(pred, timeout=5.0):
+    end = asyncio.get_running_loop().time() + timeout
+    while not pred():
+        assert asyncio.get_running_loop().time() < end, "timed out"
+        await asyncio.sleep(0.02)
+
+
+async def test_one_connection_over_several_polls():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    b = FakeMqtt()
+    b.retained.update(SYS)
+    await b.start()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
+    try:
+        for _ in range(3):
+            snap_ = await h.plugin.poll(h.ctx)
+            assert snap_.facts["broker"] == "up" and snap_.facts["broker_clients"] == 7
+        assert b.packets.count(1) == 1                          # CONNECT once
+        await b.publish("$SYS/broker/clients/connected", b"9")   # a later value shows without a new connection
+        await _until(lambda: b"9" in h.plugin._watch_state.msgs.values())
+        assert (await h.plugin.poll(h.ctx)).facts["broker_clients"] == 9
+        assert b.packets.count(1) == 1 and b.violations == [] and 3 not in b.packets
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+        await b.stop()
+    assert h.plugin._watch_task is None
+
+
+async def test_reconnects_after_loss(monkeypatch):
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    b = FakeMqtt()
+    b.retained.update(SYS)
+    await b.start()
+    port = b.port
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": port})
+    try:
+        assert (await h.plugin.poll(h.ctx)).facts["broker"] == "up"
+        for w, _ in list(b.subs):
+            w.close()                                           # the broker drops the client
+        await _until(lambda: not h.plugin._watch_state.connected)
+        s = await h.plugin.poll(h.ctx)                          # no waiting: warn at once
+        assert s.facts["broker"] == "down" and {i.key: i for i in s.items}["broker"].severity is Severity.WARN
+        await _until(lambda: h.plugin._watch_state.connected, 8)   # back-off 1 s, then connected again
+        assert (await h.plugin.poll(h.ctx)).facts["broker"] == "up"
+        assert b.packets.count(1) == 2
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+        await b.stop()
+
+
+async def test_stale_values_warn(monkeypatch):
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    monkeypatch.setattr(S, "SYS_STALE", 0.2)
+    b = FakeMqtt()
+    b.retained.update(SYS)
+    await b.start()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
+    try:
+        assert (await h.plugin.poll(h.ctx)).facts["broker"] == "up"
+        await asyncio.sleep(0.4)                                # connected, but nothing new
+        s = await h.plugin.poll(h.ctx)
+        it = {i.key: i for i in s.items}["broker"]
+        assert it.severity is Severity.WARN and "no $SYS update" in it.detail
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+        await b.stop()
+
+
+async def test_dead_broker_does_not_hold_later_polls():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    b = FakeMqtt()
+    await b.start()
+    port = b.port
+    await b.stop()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": "127.0.0.1", "port": port})
+    try:
+        await h.plugin.poll(h.ctx)
+        t0 = time.monotonic()
+        s = await h.plugin.poll(h.ctx)
+        assert time.monotonic() - t0 < 0.2 and s.facts["broker"] == "down"
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+
+
+async def test_run_stops_the_subscription():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    b = FakeMqtt()
+    b.retained.update(SYS)
+    await b.start()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
+    try:
+        h.start()
+        await h.until(lambda: h.snaps)
+        task = h.plugin._watch_task
+        await h.stop()
+        assert h.plugin._watch_task is None and task.done()
+    finally:
+        S.set_provider(None)
+        await h.sessions.close()
+        await b.stop()

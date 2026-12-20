@@ -15,11 +15,16 @@ counts the same states.
 
 ## Broker state (`sys_topics`, optional)
 
-Off by default. With `sys_topics: true` each poll also makes a short, read-only subscription (about two seconds at most)
-to a fixed list of the broker's `$SYS` topics and shows what the broker says about itself: clients connected, broker
+Off by default. With `sys_topics: true` the source keeps one long-lived, read-only subscription (a background task, reconnecting with
+back-off) to a fixed list of the broker's `$SYS` topics and shows what the broker says about itself: clients connected, broker
 uptime, messages per second (the 1-minute received and sent load, divided by 60) and the version. The broker is the one
 ttywall uses (Settings > MQTT, with its port, TLS and login); `host`, `port`, `tls`, `username` and a `password`
-(encrypted, or `password_file` / `password_env`) name another one. Nothing is ever published.
+(encrypted, or `password_file` / `password_env`) name another one. Nothing is ever published. Each poll only reads the
+latest values, so a slow or dead broker never delays the collector table (only the first poll after a start waits, two
+seconds at most). The item turns `warn` while the connection is lost (the task reconnects after 1 s, doubling to 60 s)
+and when the connection is up but no `$SYS` message has arrived for 90 seconds (Mosquitto sends them every
+`sys_interval`, 10 seconds by default; with `sys_interval 0` the values go stale after 90 seconds). The task stops with
+the source or when its settings change.
 
 The topics read: `$SYS/broker/version`, `uptime`, `clients/connected` (or `clients/active`),
 `load/messages/received/1min` and `load/messages/sent/1min`. This is the Mosquitto layout; other brokers may send fewer
@@ -61,7 +66,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 |---|---|
 | One per other source (the instance itself is left out), named like the source | `ok`, with the state and the last error as detail. A stale or failed source already raises its own `unknown` problem, so it is not announced twice. With `slow_after` set, `warn` when the last poll took longer |
 | `Viewers` | `ok`, "N attached" |
-| `MQTT broker` (only with `sys_topics`) | `ok` with clients, uptime, msg/s and version as detail; `warn` when the broker cannot be reached, the login is refused or no broker is configured |
+| `MQTT broker` (only with `sys_topics`) | `ok` with clients, uptime, msg/s and version as detail; `warn` when the connection is lost, the login is refused, no broker is configured or no `$SYS` update arrived for 90 seconds |
 | `MQTT` (only when MQTT is configured) | `ok` when connected, `warn` when not (with the last connection error); always `ok` with `mqtt_alert: false` (the built-in instance) |
 
 Facts: `count`, `fresh`, `stale`, `failed`, `viewers`, `mqtt` (`up`, `down`, `off`), `uptime` (seconds), `version`; with `sys_topics`: `broker` (`up`, `down`), `broker_clients`, `broker_uptime`, `broker_rate` (messages per second), `broker_version`.
@@ -88,4 +93,4 @@ that streams shows `-`.
 
 ## Request rate
 
-None towards a source: it reads the server's own state once per poll (default every 10 seconds). With `sys_topics` each poll opens one MQTT connection to the broker and closes it again (a few hundred bytes; at most 5 seconds to connect and 2 seconds of listening, so an unreachable broker delays the collector table by at most a few seconds).
+None towards a source: it reads the server's own state once per poll (default every 10 seconds). With `sys_topics` one MQTT connection stays open to the broker (a few hundred bytes per `$SYS` update, a keep-alive ping every 15 seconds); it is opened once, not per poll, and shows once in the broker's log.

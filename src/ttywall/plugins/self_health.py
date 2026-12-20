@@ -5,9 +5,11 @@ number of attached viewers and the MQTT connection. It reads what the server alr
 nothing is written. Errors are shown as the store holds them (the scheduler redacts secrets); URL credentials are cut
 again here, and long errors are shortened.
 
-Optional (``sys_topics``, off by default): the broker's own state. A short read-only subscription to a fixed list of
-``$SYS`` topics on the server's broker (or ``host``) gives clients connected, broker uptime, messages per second and
-the version. An unreachable broker is a warning. Nothing is ever published (``_mqtt.Subscriber`` cannot).
+Optional (``sys_topics``, off by default): the broker's own state. One long-lived read-only subscription to a fixed
+list of ``$SYS`` topics on the server's broker (or ``host``), kept by a background task (reconnect with back-off), gives
+clients connected, broker uptime, messages per second and the version. Each poll only reads the latest values and never
+waits for the broker (except the very first one, for two seconds at most). A lost connection, or values older than
+``SYS_STALE`` seconds, is a warning. Nothing is ever published (``_mqtt.Subscriber`` cannot).
 """
 
 from __future__ import annotations
@@ -56,6 +58,8 @@ SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active")
 SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")
 SYS_FILTERS = [SYS_VERSION, SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE]   # a fixed list: never a wildcard
 SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
+SYS_STALE = 90.0          # seconds without any $SYS message (the broker sends them every ``sys_interval``, 10 s by default)
+SYS_BACKOFF_MAX = 60.0    # reconnect back-off ceiling
 SYS_TIMEOUT = 5.0         # connect and subscribe: a dead broker must not hold up the collector table for long
 
 
@@ -81,6 +85,19 @@ def read_sys(msgs: Mapping[str, bytes]) -> dict[str, Any]:
         v = " ".join(msgs[SYS_VERSION][:200].decode("utf-8", "replace").split())
         out["version"] = "".join(c for c in v if c.isprintable())[:60]
     return out
+
+
+class _Watch:
+    """What the background subscription knows (read by ``poll``, written by the task)."""
+
+    def __init__(self) -> None:
+        self.connected = False
+        self.refused = False
+        self.host = ""
+        self.error = ""
+        self.msgs: dict[str, bytes] = {}
+        self.last_rx = 0.0          # time.monotonic() of the last $SYS message
+        self.settled = asyncio.Event()
 
 
 class SelfPlugin(Plugin):
@@ -123,12 +140,89 @@ class SelfPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._watch_state: _Watch | None = None
+        self._watch_task: asyncio.Task | None = None
+
+    async def run(self, ctx: Context) -> None:
+        try:
+            await super().run(ctx)
+        finally:
+            await self.close()
+
+    async def close(self) -> None:
+        """Stop the background subscription (the source stopped or restarts)."""
+        t, self._watch_task, self._watch_state = self._watch_task, None, None
+        if t is not None:
+            t.cancel()
+            await asyncio.gather(t, return_exceptions=True)
 
     async def poll(self, ctx: Context) -> Snapshot:
         data = dict(PROVIDER()) if PROVIDER else {}
         if ctx.config.get("sys_topics"):
-            data["broker"] = await self._read_broker(ctx)
+            data["broker"] = await self._latest_broker(ctx)
         return build_snapshot(data, ctx.config, self._now(), ctx.id)
+
+    async def _latest_broker(self, ctx: Context) -> dict[str, Any]:
+        """What the background subscription holds now. Starts it on the first call; only that call waits (briefly)."""
+        res: dict[str, Any] = {"reachable": False, "host": "", "error": "", "sys": {}, "refused": False}
+        if self._watch_task is None or self._watch_task.done():
+            try:
+                self._sub(ctx)                    # a missing broker is reported at once, without a task
+            except ValueError as e:
+                res["error"] = clean_error(str(e))
+                return res
+            first = self._watch_state is None
+            st = self._watch_state = self._watch_state or _Watch()
+            self._watch_task = asyncio.create_task(self._watch(ctx, st), name="self-broker")
+            if first:
+                try:
+                    await asyncio.wait_for(st.settled.wait(), SYS_WINDOW)
+                except asyncio.TimeoutError:
+                    pass
+        st = self._watch_state
+        assert st is not None
+        res["host"], res["refused"] = st.host, st.refused
+        age = time.monotonic() - st.last_rx if st.last_rx else None
+        if st.connected and age is not None and age > SYS_STALE:
+            res["error"] = f"no $SYS update for {int(age)} s"
+        elif st.connected:
+            res["reachable"], res["sys"] = True, read_sys(st.msgs)
+        else:
+            res["error"] = st.error or "connecting"
+        return res
+
+    async def _watch(self, ctx: Context, st: "_Watch") -> None:
+        """The long-lived read-only subscription: connect, subscribe, keep the latest payloads; reconnect with back-off."""
+        delay = 1.0
+        while True:
+            sub = None
+            try:
+                sub = self._sub(ctx)
+                st.host = f"{sub.host}:{sub.port}"
+                await sub.connect()
+                refused = await sub.subscribe(SYS_FILTERS)
+                st.refused = len(refused) == len(SYS_FILTERS)
+                st.connected, st.error, delay = True, "", 1.0
+                st.settled.set()
+                while True:
+                    m = await sub.next(1.0)
+                    if m is not None and m[1]:
+                        st.msgs[m[0]] = m[1]
+                        st.last_rx = time.monotonic()
+            except asyncio.CancelledError:
+                raise
+            except (MqttAuthError, AuthError) as e:
+                st.error = f"login refused: {e}"
+            except (MqttError, OSError, asyncio.TimeoutError, ssl.SSLError, ValueError) as e:
+                st.error = f"{type(e).__name__}: {e}"
+            finally:
+                st.connected = False
+                if sub is not None:
+                    await asyncio.shield(sub.close())
+            st.error = clean_error(st.error)
+            st.settled.set()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, SYS_BACKOFF_MAX)
 
     async def test(self, ctx: Context) -> str:
         if not ctx.config.get("sys_topics"):
