@@ -70,6 +70,11 @@ class Metric:
         k = TO_HPA.get(self.pu, 1.0 if not self.pu else None)
         return None if v is None or k is None else sane(v * k, 300.0, 1200.0)
 
+    def dp(self, v: float | None) -> float | None:
+        """A pressure change (``pressure_trend``): the unit's factor without the check for an absolute pressure."""
+        k = TO_HPA.get(self.pu, 1.0 if not self.pu else None)
+        return None if v is None or k is None else sane(v * k, -100.0, 100.0)
+
     def r(self, v: float | None) -> float | None:
         k = TO_MM.get(self.ru)
         return None if v is None or k is None else sane(v * k, 0.0, 5000.0)
@@ -266,7 +271,7 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
         "rain_today": m.rain("rain_today"), "rain_rate": m.rain("rain_rate"), "rain_yday": m.rain("rain_yesterday"),
         "rain_month": m.rain("rain_month"), "rain_year": m.rain("rain_year"),
     }
-    tr = m.press("pressure_trend")
+    tr = m.dp(m.raw("pressure_trend"))
     d["press_3h"] = None if tr is None or d["press"] is None else d["press"] - tr
     d["outlook"] = str(f.get("outlook") or "")[:60]
     d["uv_peak"] = str(f.get("uv_peak") or "")[:12]

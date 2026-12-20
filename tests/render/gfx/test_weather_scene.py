@@ -94,6 +94,16 @@ def test_units_are_converted_and_unknown_units_leave_the_value_out():
     assert d["wind"] is None
 
 
+def test_pressure_trend_is_a_change_not_a_pressure():
+    """The 3 h change (a few hPa) must not go through the check for an absolute pressure (it was always dropped)."""
+    f = {"pressure_unit": "hPa", "pressure": 1016.4, "pressure_trend": -1.2, "observed_ts": T}
+    for make in (WD.dash_data, WD.pro_data):
+        assert make(f, None, T, {"tz": "UTC"})["press_3h"] == pytest.approx(1017.6)
+    d = WD.dash_data({"pressure_unit": "inHg", "pressure": 30.0, "pressure_trend": 0.03, "observed_ts": T}, None, T, {})
+    assert d["press"] - d["press_3h"] == pytest.approx(1.016, abs=0.01)
+    assert WD.dash_data({**f, "pressure_trend": 5000.0}, None, T, {})["press_3h"] is None
+
+
 def test_missing_and_odd_values_are_none_not_errors():
     f = {"temperature": float("nan"), "wind": "fast", "humidity": True, "pressure": float("inf"), "temp_unit": "C", "wind_unit": "km/h",
          "daily": "no", "temp_history": [1, None, 3], "observed_ts": "yesterday", "wind_dir": [1], "uv": -3}
