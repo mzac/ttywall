@@ -30,7 +30,7 @@ from ttywall.control.controller import Controller, StoreController, command_sour
 from ttywall.control.metrics import Metrics
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
 from ttywall.core.screensaver import STYLES as SS_STYLES, effective as ss_effective
-from ttywall.core.dashboards import effective_bell, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
+from ttywall.core.dashboards import effective_bell, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 
@@ -332,6 +332,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("switch", dev, dev_block, "lock_vt", "Lock console switching", both,
             command_topic=n.d_entity_set(d, "lock_vt"), state_topic=n.d_entity_state(d, "lock_vt"),
             payload_on="ON", payload_off="OFF", icon="mdi:keyboard-off", entity_category="config")
+        add("switch", dev, dev_block, "motion", "Pixel motion", both,
+            command_topic=n.d_entity_set(d, "motion"), state_topic=n.d_entity_state(d, "motion"),
+            payload_on="ON", payload_off="OFF", icon="mdi:animation-play", entity_category="config")
         add("select", dev, dev_block, "camera", "Camera", both, command_topic=n.d_entity_set(d, "camera"),
             state_topic=n.d_entity_state(d, "camera"), options=(cameras or {}).get(d) or ["none"],
             icon="mdi:cctv")
@@ -594,6 +597,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         q_mode = ds.get("bell_quiet_mode")
         out.append((n.d_entity_state(d, "bell_quiet_mode"), q_mode if q_mode in ("off", "once") else base[2] if base else "off", True))
         out.append((n.d_entity_state(d, "lock_vt"), _onoff(effective_vt_lock(config, ds, d)), True))
+        out.append((n.d_entity_state(d, "motion"), _onoff(effective_motion(config, ds, d)), True))
         out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
         shown = registry.camera_of(d) if registry is not None and hasattr(registry, "camera_of") else None
         out.append((n.d_entity_state(d, "camera"), shown or "none", True))
@@ -633,7 +637,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "camera", "message",
+        valid = {"screen", "page", "next_page", "prev_page", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view"}
     elif len(parts) == 4 and parts[0] == "timer":
@@ -647,7 +651,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity not in valid:
         return None
     p = payload.strip()
-    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt"):
+    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt", "motion"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
     if entity == "message":
@@ -960,6 +964,8 @@ class MqttBridge:
             c.set_bell_quiet(d, cmd.name[len("bell_quiet_"):], v or None)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "lock_vt":
             c.set_vt_lock(d, v)  # type: ignore[arg-type,attr-defined]
+        elif cmd.name == "motion":
+            c.set_motion(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "schedules":
             c.set_schedules(d, v)  # type: ignore[arg-type]
         elif cmd.name == "camera":

@@ -291,9 +291,10 @@ page costs next to nothing). Limits per display (Displays > Settings, or `fps` a
 | `mode` | `text` | `text`, `graphics` | `graphics` only with a client that offered a framebuffer |
 | `fps` | 15 | 5 to 20 | Ceiling for pictures per second (the client's `graphics_fps` is a second ceiling) |
 | `bandwidth` | 500 | 50 and up (kB/s) | Pictures are skipped while the cap is spent; the cost is a lower frame rate, never a queue |
+| `motion` | `true` | `true`, `false` | Pixel boxes that ask for it (plugin API 1.12 `pixel_motion`) animate; `false` shows still frames. Also an MQTT switch "Pixel motion" |
 
 The server also lowers the rate by itself when a picture takes too long to render or the client acknowledges slowly
-(down to 5 fps) and recovers slowly. `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
+(down to 5 fps) and recovers slowly. Animation of pixel boxes stops first (full, then half, then still frames) before the rate is lowered, and comes back after a minute of calm (`ttywall_gfx_motion`, 1, 0.5 or 0). `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
 `ttywall_gfx_bytes_total`, `ttywall_gfx_render_seconds_total` and `ttywall_gfx_active` per display; the Displays page
 shows the live numbers. Rendering uses at most one core of the server (a worker thread shared by all displays), about
 10 to 15 ms per 1080p picture on a desktop CPU, and several times that on a Raspberry Pi: a server on a Pi 4 should

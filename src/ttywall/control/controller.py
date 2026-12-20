@@ -219,6 +219,10 @@ class StoreController:
         """#272: refuse console switching on this display now; None goes back to its setting."""
         self._override(display, "lock_vt", on, by, at)
 
+    def set_motion(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:
+        """#562: let pixel boxes animate on this display now; None goes back to its setting."""
+        self._override(display, "motion", on, by, at)
+
     def set_screensaver(self, display: str, style: str | None, *, by: str | None = None,
                         at: float | None = None) -> None:
         """#89: ``off``, a saver name or ``random`` for this display now (it shows after a short quiet time);

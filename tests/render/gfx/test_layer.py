@@ -196,3 +196,131 @@ def test_hello_and_status_cell_are_validated():
     assert "layer" not in _clean_gfx(no_tc)
     assert _clean_status({"cell": [8, 16]})["cell"] == [8, 16]
     assert "cell" not in _clean_status({"cell": [999, 16]})
+
+
+# ---- animation (#562, PixelBox.pixel_motion) ---------------------------------------------------------------------
+
+class Mover:
+    """A tiny pixel box: a bar at x = f(now) while it wants ``fps`` frames, otherwise its still frame (x = 0)."""
+
+    def __init__(self, fps=4.0):
+        self.fps, self.calls = fps, 0
+
+    def pixel_motion(self, view, env, now):
+        return self.fps
+
+    def render_pixels(self, view, env, w, h, now):
+        self.calls += 1
+        im = Image.new("RGB", (w, h), (10, 10, 10))
+        x = int(now * 10) % (w - 8) if self.fps else 0
+        im.paste((250, 250, 250), (x, 0, x + 8, h))
+        return im
+
+
+def _mover_scene(widget):
+    sc = LayerScene(W, H, boxes=BOXES[:1])
+    sc.set([(widget, None, None, "tok")])
+    return sc
+
+
+def test_a_moving_box_is_redrawn_at_its_own_rate_and_a_still_scene_costs_nothing():
+    w = Mover(4.0)
+    sc = _mover_scene(w)
+    p0 = sc.render(0.0)
+    assert sc.render(0.1) is p0 and w.calls == 1                      # not due: the same object
+    p1 = sc.render(0.3)                                                # 4 fps: due after 0.25 s
+    assert p1 is not p0 and w.calls == 2 and p1.tobytes() != p0.tobytes()
+    sc.render(0.4)
+    assert w.calls == 2
+    w2 = Widget(card(96, 64))                                          # no pixel_motion: never redrawn for time
+    sc2 = _mover_scene(w2)
+    a = sc2.render(0.0)
+    assert sc2.render(50.0) is a and w2.calls == 1
+
+
+def test_motion_never_runs_faster_than_the_pump_and_only_moving_boxes_are_redrawn():
+    w, still = Mover(100.0), Widget(card(96, 64))
+    sc = LayerScene(W, H, boxes=BOXES)
+    sc.set([(w, None, None, "m"), (still, None, None, "s")])
+    sc.max_fps = 5.0
+    sc.render(0.0)
+    sc.render(0.1)
+    assert w.calls == 1
+    sc.render(0.25)
+    assert (w.calls, still.calls) == (2, 1)
+
+
+def test_motion_off_and_the_pumps_scale_stop_it_with_one_last_still_frame():
+    w = Mover(4.0)
+    sc = _mover_scene(w)
+    sc.render(0.0)
+    sc.render(0.3)
+    assert w.calls == 2
+    sc.set_motion(False)
+    w.fps = 0.0                                                         # the widget reports its resting state
+    still = sc.render(0.6)
+    assert w.calls == 3                                                 # the still frame, once
+    assert sc.render(5.0) is still and w.calls == 3
+    sc2 = _mover_scene(Mover(4.0))
+    sc2.set_motion_scale(0.5)
+    assert sc2._want(0, sc2._items[0], 0.0) == 2.0                         # half the frame rate
+    sc2.set_motion_scale(0.0)
+    assert sc2._want(0, sc2._items[0], 0.0) == 0.0
+
+
+def test_a_broken_pixel_motion_means_no_motion():
+    class Bad(Mover):
+        def pixel_motion(self, view, env, now):
+            raise RuntimeError("x")
+
+    w = Bad()
+    sc = _mover_scene(w)
+    a = sc.render(0.0)
+    assert sc.render(9.0) is a and not sc.wants_motion
+
+
+def test_a_broken_hook_or_picture_is_logged_once_per_state_not_per_frame(caplog):
+    class Bad(Mover):
+        n = 0
+
+        def pixel_motion(self, view, env, now):
+            Bad.n += 1
+            raise RuntimeError("x")
+
+    sc = _mover_scene(Bad())
+    with caplog.at_level("ERROR", logger="ttywall.gfx"):
+        for k in range(20):
+            sc.render(k * 0.5)
+    assert Bad.n == 1 and caplog.text.count("pixel_motion of Bad failed") == 1
+    sc.set([(sc._items[0][0], None, None, "tok2")])                    # a new state: it may try again
+    sc.render(11.0)
+    assert Bad.n == 2
+
+    class BadPicture(Mover):
+        def render_pixels(self, view, env, w, h, now):
+            if now > 0:
+                raise RuntimeError("y")
+            return super().render_pixels(view, env, w, h, now)
+
+    caplog.clear()
+    sc = _mover_scene(BadPicture(4.0))
+    with caplog.at_level("ERROR", logger="ttywall.gfx"):
+        sc.render(0.0)
+        for k in range(1, 20):
+            sc.render(k * 0.5)
+    assert caplog.text.count("pixel box BadPicture failed") == 1     # one red tile, then still until the state changes
+    assert not sc.animating
+
+
+def test_moving_frames_send_only_changed_tiles():
+    sc = _mover_scene(Mover(4.0))
+    enc = TrueColourEncoder("rgb565", 8, clip=BOXES[:1])
+    enc.key(sc.render(0.0))
+    msgs = enc.delta(sc.render(0.3))
+    seq, flags, e, n = struct.unpack_from("<IBBH", msgs[0])
+    assert n >= 1
+    boxx, boxy, boxw, boxh = BOXES[0]
+    for i in range(n):
+        x, y, rw, rh = struct.unpack_from("<HHHH", msgs[0], 8 + 8 * i)
+        assert boxx <= x and x + rw <= boxx + boxw and boxy <= y and y + rh <= boxy + boxh
+        assert rw * rh < boxw * boxh                                    # a bar moved: not the whole box

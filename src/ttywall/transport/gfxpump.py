@@ -8,7 +8,9 @@ renders the scene "now", diffs against the last picture SENT, and writes the cha
   off and on again, a palette change); a key picture covers everything.
 * Rendering, diffing and zlib run in ONE shared worker thread (graphics cannot take more than one core; Pillow and
   zlib release the GIL). The scene may be fed from the event loop through ``with_scene`` (same lock).
-* The rate follows the measured render time and ack latency (halves down to 5 fps, recovers slowly).
+* The rate follows the measured render time and ack latency (halves down to 5 fps, recovers slowly). Before it lowers the
+  rate, a scene that animates (``LayerScene``, #562) is told to move less: ``motion_scale`` 1 -> 0.5 -> 0 (still frames);
+  it goes back up one step after ``MOTION_CALM`` seconds of calm. Overload counts a spent bandwidth cap too.
 
 Pillow is imported lazily (``ttywall.render.gfx``): without it nothing here runs and the server stays text-only.
 """
@@ -30,6 +32,7 @@ ACK = struct.Struct("<IH")        # seq, milliseconds the client needed (u16, cl
 MIN_FPS, MAX_FPS, FPS_FLOOR = 1.0, 30.0, 5.0
 ACK_TIMEOUT = 10.0                # an ack that never comes (with an empty write queue) reopens the window with a key picture
 ADAPT_EVERY = 2.0                 # seconds between rate decisions
+MOTION_CALM = 60.0                # seconds without overload before animation steps back up (#562)
 BUDGET = 0.5                      # share of one core the pump may use (render + diff + encode)
 
 _pool: ThreadPoolExecutor | None = None
@@ -119,6 +122,10 @@ class GfxPump:
         self._load = self._rtt = 0.0         # smoothed: render seconds per second, ack round trip
         self._adapt_at = clock()
         self._calm_since = clock()
+        self._motion_calm_since = clock()
+        self._capped_seen = 0
+        self.motion = 1.0                    # animation step the pump allows (the scene's motion_scale)
+        self._set_motion(1.0, log_it=False)
 
     # ---- control ---------------------------------------------------------------------------------------------
 
@@ -283,6 +290,8 @@ class GfxPump:
         t0 = time.perf_counter()
         with self.lock:
             self._apply_pending()
+            if hasattr(self.scene, "max_fps"):
+                self.scene.max_fps = self.fps          # a box never moves faster than the pictures go out
             img = self.scene.render(t)
             if img is self._last_img and not key:
                 return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
@@ -305,14 +314,43 @@ class GfxPump:
         # smoothed cost of one tick, as a share of a core at the current rate
         self._load = (0.7 * self._load + 0.3 * render_s * self.fps) if self._load else render_s * self.fps
 
+    def _set_motion(self, scale: float, *, log_it: bool = True) -> None:
+        """Tell an animating scene how much to move (1, 0.5, 0); a scene that cannot animate is left alone."""
+        if not hasattr(self.scene, "set_motion_scale"):
+            return
+        self.motion_before, self.motion = getattr(self, "motion", 1.0), scale
+        self.with_scene_async(lambda sc, _s=scale: (sc.set_motion_scale(_s), setattr(sc, "max_fps", self.fps)))
+        if log_it:
+            did = getattr(getattr(self.session, "row", None), "id", "?")
+            if scale < self.motion_before:
+                log.warning("graphics link of display %s is overloaded or capped: pixel motion %s", did,
+                            "slowed to half" if scale > 0 else "stopped (still frames)")
+            else:
+                log.info("graphics link of display %s is calm again: pixel motion %s", did,
+                         "back to full" if scale >= 1 else "at half")
+
     def _adapt(self) -> None:
         now = self._clock()
         if now - self._adapt_at < ADAPT_EVERY:
             return
         self._adapt_at = now
         period_ms = 1000.0 / self.fps
+        capped_now, self._capped_seen = self.capped > self._capped_seen, self.capped
         overloaded = self._load > BUDGET or self._rtt > 2 * period_ms
         floor = min(FPS_FLOOR, self.base_fps)
+        # only a scene in which some box asks for motion (and the display allows it): a layer of camera boxes alone
+        # goes straight to a lower rate, without a word about motion
+        animating = hasattr(self.scene, "set_motion_scale") and bool(getattr(self.scene, "wants_motion", False))
+        if (overloaded or capped_now) and animating and self.motion > 0:
+            # motion goes first: it is the first thing to give up, before data updates slow down
+            self._calm_since = self._motion_calm_since = now
+            self._set_motion(0.5 if self.motion > 0.5 else 0.0)
+            return
+        if overloaded or capped_now:
+            self._motion_calm_since = now
+        elif animating and self.motion < 1.0 and now - self._motion_calm_since > MOTION_CALM and self.fps >= self.base_fps:
+            self._motion_calm_since = now
+            self._set_motion(1.0 if self.motion >= 0.5 else 0.5)
         if overloaded:
             self._calm_since = now
             self.fps = max(floor, self.fps / 2)
@@ -324,4 +362,4 @@ class GfxPump:
     def stats(self) -> dict[str, Any]:
         return {"fps": round(self.fps, 1), "frames": self.frames, "skipped": self.skipped, "capped": self.capped, "keys": self.keys,
                 "bytes": self.bytes, "render_seconds": round(self.render_seconds, 3),
-                "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale}
+                "motion": self.motion, "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale}

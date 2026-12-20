@@ -52,6 +52,14 @@ DOMAIN_OK_SUFFIX = (
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "pagerduty.com",
     "atlassian.com", "example.atlassian.net",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
+    # Public references cited by the research in docs/design/weather-graphics.md (standards bodies, met services,
+    # manufacturers' manuals, papers).
+    "wmo.int", "ecmwf.int", "metoffice.gov.uk", "aviationweather.gov", "faa.gov", "cdc.gov", "bts.gov", "mt.gov",
+    "gov.bc.ca", "who.int", "icnirp.org", "ametsoc.org", "ucar.edu", "wisc.edu", "uky.edu", "utah.edu", "montana.edu",
+    "ubc.ca", "springer.com", "grdc.com.au", "cpa.uk.net", "vaisala.com", "campbellsci.com", "davisinstruments.com",
+    "raymarine.com", "garmin.com", "earthnetworks.com", "xweather.com", "esri.com", "cumuluswiki.org",
+    "pilotinstitute.com", "weatherandclimate.com", "barani.squarespace.com", "ifactoryapp.com", "manualmachine.com",
+    "manualsdir.com", "manula.com",
 )
 # File-name-like tails that look like domains (module.attr, file.ext, ...).
 NOT_TLD = {

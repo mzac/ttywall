@@ -932,7 +932,7 @@ class Store:
         self, display_id: str, *, page: str | None = None, screen: bool | None = None,
         dashboard: str | None = None, theme: str | None = None, rotate: bool | None = None,
         flash: bool | None = None, schedules: bool | None = None, mode: str | None = None,
-        bell: str | None = None, lock_vt: bool | None = None,
+        bell: str | None = None, lock_vt: bool | None = None, motion: bool | None = None,
         bell_quiet_from: str | None = None, bell_quiet_to: str | None = None, bell_quiet_mode: str | None = None,
         screensaver: str | None = None,
         by: str | None = None, at: float | None = None,
@@ -944,7 +944,7 @@ class Store:
         before = dict(d)
         for name, value in (("page", page), ("screen", screen), ("dashboard", dashboard), ("theme", theme),
                             ("rotate", rotate), ("flash", flash), ("schedules", schedules), ("mode", mode),
-                            ("bell", bell), ("lock_vt", lock_vt), ("bell_quiet_from", bell_quiet_from),
+                            ("bell", bell), ("lock_vt", lock_vt), ("motion", motion), ("bell_quiet_from", bell_quiet_from),
                             ("bell_quiet_to", bell_quiet_to), ("bell_quiet_mode", bell_quiet_mode),
                             ("screensaver", screensaver)):
             if value is not None:
@@ -1162,7 +1162,7 @@ class Store:
             for did, d in data.get("displays", {}).items():
                 self._display[str(did)] = {
                     k: v for k, v in d.items()
-                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt",
+                    if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt", "motion",
                              "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode", "screensaver")
                 }
                 r = d.get("radar")
