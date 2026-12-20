@@ -67,11 +67,13 @@ class FakeUpdates(FakeBase):
             if self.gl_token is not None and request.headers.get("PRIVATE-TOKEN") != self.gl_token:
                 return web.Response(status=401)
             proj, _, rest = raw[len(pre):].partition("/releases/")
-            rel = self.projects.get(unquote(proj))
-            if rel is None:
+            # the redirect is built from the fake's own table only, never from the request
+            name = next((k for k in self.projects if k == unquote(proj)), None)
+            if name is None:
                 return web.json_response({"message": "404 Not found"}, status=404)
+            rel = self.projects[name]
             if rest == "permalink/latest":
-                loc = self.gl_redirect or f"{pre}{proj}/releases/{quote(rel['tag_name'], safe='')}"
+                loc = self.gl_redirect or f"{pre}{quote(name, safe='')}/releases/{quote(rel['tag_name'], safe='')}"
                 raise web.HTTPFound(loc)
             if unquote(rest) != rel["tag_name"]:
                 return web.json_response({"message": "404 Not found"}, status=404)

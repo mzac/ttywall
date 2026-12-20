@@ -233,9 +233,10 @@ async def test_gitlab_token_and_errors(fake):
 
 async def test_gitlab_token_never_follows_a_redirect_to_another_host(fake):
     fake.gl_redirect = "http://other.example.net/api/v4/projects/1/releases/v2.4.0"
+    before = len(fake.requests)
     with pytest.raises(ConnectionError, match="another host"):
         await poll(fake, secrets={"token": "glpat-synthetic"}, backend="gitlab", projects=["example/app:1"])
-    assert not any("other.example.net" in p for _, p in fake.requests)
+    assert [p.split("/releases/")[1] for _, p in fake.requests[before:]] == ["permalink/latest"]  # not followed
     fake.gl_redirect = None
     snap = await poll(fake, secrets={"token": "glpat-synthetic"}, backend="gitlab", projects=["example/app:1"])
     assert by_key(snap)["gitlab/example/app"].severity is not Severity.UNKNOWN
