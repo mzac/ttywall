@@ -127,6 +127,20 @@ def source_docs(ctx) -> list[dict[str, Any]]:
     return out
 
 
+def builtin_source_doc(ctx) -> dict[str, Any] | None:
+    """#461: the implicit ``self`` source (read-only, not stored) as a row for the Sources page, or None when it does not
+    run (turned off in Settings > General, or a stored ``self`` source/id exists)."""
+    from ttywall.config import BUILTIN_SELF, builtin_self_wanted
+    cfg = ctx.config_getter()
+    raw = cfg.raw if isinstance(cfg.raw, dict) else {}
+    if not builtin_self_wanted(raw.get("general"), list(cfg.plugins)):
+        return None
+    v = ctx.store.view("self") if "self" in ctx.store.source_ids() else None
+    return {"id": "self", "type": "self", "state": v.status.state.value if v else None,
+            "last_error": v.status.last_error if v else None, "age": v.age if v else None,
+            "items": len(v.items) if v else None, "config": dict(BUILTIN_SELF)}
+
+
 @require("admin")
 async def plugin_types(request: web.Request) -> web.Response:
     ctx = request.app[CTX]

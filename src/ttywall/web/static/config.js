@@ -810,7 +810,8 @@
       if (!b) return;
       var tr = b.closest('tr'), id = tr.dataset.id, act = b.dataset.act, eid = encodeURIComponent(id);
       clearErr();
-      if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
+      if (act === 'builtin-edit') ask('Make editable', 'Store the built-in source self as an editable source with the same id and options? It then replaces the built-in one.', 'Make editable', function () { return api('POST', 'plugins', { id: 'self', type: 'self', config: { mqtt_alert: false } }).then(reload, err); });
+      else if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
       else if (act === 'test') { note('test-result', 'testing ' + id + '...'); api('POST', 'plugins/' + eid + '/test', {}).then(function (d) { note('test-result', id + ': ' + (d.ok ? 'OK: ' : 'failed: ') + d.message); }, err); }
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
       else if (act === 'delete') api('GET', 'plugins/' + eid + '/references').then(function (d) {

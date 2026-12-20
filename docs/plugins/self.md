@@ -6,7 +6,7 @@ MQTT connection. Nothing is fetched and nothing is written: it reads what the se
 account to create and nothing to reach.
 
 One instance with the id `self` exists on every installation without a step (nothing is stored for it: it is not in
-exports, backups or the sources list). Put its widgets on a detail page (or any page); the page editor offers them like any other source's. The built-in instance raises no
+exports or backups; the Sources page shows it as a read-only row marked "built-in", with a link to Settings > General to turn it off and a "Make editable" button that stores a `self` instance with the same id and options). Put its widgets on a detail page (or any page); the page editor offers them like any other source's. The built-in instance raises no
 problems: its MQTT item stays `ok` and only shows "not connected". To get the MQTT warning, or `slow_after`, add your own
 instance (type `self`); the built-in one then steps aside, as it does when a source with the id `self` already exists.
 To remove it, turn off "built-in source self" under Settings > General (`general.self_source: false`, kept with the
