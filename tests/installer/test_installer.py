@@ -327,3 +327,11 @@ def test_no_rotate_leaves_cmdline_and_conf_alone(script, tmp_path):
     sh(script, r, *COMMON)
     assert "fbcon" not in (r / "boot/firmware/cmdline.txt").read_text()
     assert "rotate" not in (r / "etc/ttywall/client.conf").read_text()
+
+
+def test_rotate_replaces_every_fbcon_rotate_already_there(script, tmp_path):
+    r = make_root(tmp_path)
+    cl = r / "boot/firmware/cmdline.txt"
+    cl.write_text(cl.read_text().rstrip("\n") + " fbcon=rotate:1 fbcon=rotate:2\n")
+    sh(script, r, *COMMON, "--rotate", "270")
+    assert [w for w in cl.read_text().split() if w.startswith("fbcon=")] == ["fbcon=rotate:3"]

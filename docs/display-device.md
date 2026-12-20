@@ -175,9 +175,10 @@ For a screen mounted in portrait, upside down or turned the other way, turn the 
   the GRUB drop-in), so the first boot messages are turned too. `--rotate 0` removes it again. Uninstall restores
   the original command line. `--no-boot-config` leaves the command line alone (the unit still sets the rotation).
 - The columns and rows change (portrait: fewer columns, more rows); the client reports its new size, so every page is
-  laid out again. Pages with a percentage grid adapt by themselves; check the page editor's preview at a portrait
-  size such as 135x120 or 67x60.
-- The client reports the rotation the kernel says is in force (`rotate` in the hello, and `gfx.rotate`).
+  laid out again. Pages with a percentage grid adapt by themselves; check the page editor's preview at its portrait
+  sizes 135x120 and 67x60.
+- The client reports the rotation the kernel says is in force (`rotate` in the hello, and `gfx.rotate`); the Displays
+  page shows it beside the console size ("135x120 · portrait (turned 90°)").
 - Graphics pages: the framebuffer itself is not turned by fbcon. The server draws the upright picture at the turned
   size (1080x1920 for a 1080p panel in portrait) and rotates it before encoding, so the differ and the encoders
   work on the picture the framebuffer holds. Pictures inside text pages (pixel boxes) are not offered on a rotated

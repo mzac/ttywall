@@ -84,6 +84,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                                       "bell_quiet": _quiet_doc(effective_bell_quiet(cfg, ctx.store.display_state(row.id), row.id)),
                                       "bell_quiet_override": _quiet_override(ctx.store.display_state(row.id))},
                         "console_lock": _console_lock_doc(dict(row.hello), dict(row.status), False),
+                        "console_rotate": _console_rotate(dict(row.hello)),
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], "radar_views": [], **row.public(),
                         "client_status": clientver.assess(dict(row.hello), server_info, clientver.wanted(
@@ -158,7 +159,15 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                           "bell_quiet_override": _quiet_override(state),
                           "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
-            "fonts": fonts, "too_small_pages": small, "console_lock": _console_lock_doc(hello, status, v is not None)}
+            "fonts": fonts, "too_small_pages": small, "console_lock": _console_lock_doc(hello, status, v is not None),
+            "console_rotate": _console_rotate(hello)}
+
+
+def _console_rotate(hello: dict) -> int:
+    """#147: the fbcon rotation the client reported (quarter turns clockwise, 0 = not turned). Not ``rotate``: that
+    is the page rotation interval of the display."""
+    r = hello.get("rotate")
+    return r if isinstance(r, int) and not isinstance(r, bool) and r in (1, 2, 3) else 0
 
 
 def _console_lock_doc(hello: dict, status: dict, connected: bool) -> dict[str, Any]:

@@ -421,7 +421,7 @@ step_boot_pi() {
   line=$(printf ' %s ' "$line" | sed -e 's/ console=tty1 / console=tty3 /' -e 's/^ //' -e 's/ $//')
   rot=$(rotate_wanted)
   if [ -n "$rot" ]; then   # text from the first boot message on (the unit sets the same at service start)
-    line=$(printf ' %s ' "$line" | sed -e 's/ fbcon=rotate:[0-9] / /g' -e 's/^ //' -e 's/ $//')
+    line=$(printf ' %s ' "$line" | sed -e ':a' -e 's/ fbcon=rotate:[0-9] / /' -e 'ta' -e 's/^ //' -e 's/ $//')   # every one, even side by side
     [ "$rot" = 0 ] || line="$line fbcon=rotate:$rot"
   fi
   if [ -n "$VIDEO" ]; then

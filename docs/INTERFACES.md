@@ -910,7 +910,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`. #272: `lock_vt` (setting), `effective.lock_vt`
   (with an MQTT override) and `console_lock` (`supported`: the client lists `vtlock`; `owned`; `locked`: in force at the last `S`, null
   when not reported; `local`: client.conf decides); saving `lock_vt` drops the MQTT override, and the web form sends it only when
-  the box was changed. A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
+  the box was changed. #147: `console_rotate` (0-3, the fbcon rotation the client reported in its hello; not `rotate`, the page rotation interval). A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
 - **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
