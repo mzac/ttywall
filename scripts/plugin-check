@@ -50,6 +50,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._adsb",
     "ttywall.plugins._adsb_scope",
     "ttywall.plugins._aircraftdb",
+    "ttywall.plugins._caldav",
     "ttywall.plugins._camera",
     "ttywall.plugins._common",
     "ttywall.plugins._dnsblock",

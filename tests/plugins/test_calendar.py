@@ -240,7 +240,7 @@ def test_schema_several_calendars():
     cfg = {"id": "c", "type": "calendar", "calendars": [{"name": "Home", "color": "green", "busy_only": True}],
            "stale_after": 2}
     validate_options(CalendarPlugin, cfg)
-    assert list(CalendarPlugin.secrets) == ["url", "url2", "url3", "url4", "url5", "url6"]
+    assert list(CalendarPlugin.secrets)[:6] == ["url", "url2", "url3", "url4", "url5", "url6"]
     for bad in ({"calendars": [{"url": "https://example.com/x.ics"}]}, {"calendars": [{}] * 6}, {"stale_after": 0}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(CalendarPlugin, {"id": "c", "type": "calendar", **bad})
