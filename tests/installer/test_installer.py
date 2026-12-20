@@ -335,3 +335,123 @@ def test_rotate_replaces_every_fbcon_rotate_already_there(script, tmp_path):
     cl.write_text(cl.read_text().rstrip("\n") + " fbcon=rotate:1 fbcon=rotate:2\n")
     sh(script, r, *COMMON, "--rotate", "270")
     assert [w for w in cl.read_text().split() if w.startswith("fbcon=")] == ["fbcon=rotate:3"]
+
+
+SLEEP_UNITS = ("sleep.target", "suspend.target", "hibernate.target", "hybrid-sleep.target")
+LID = "etc/systemd/logind.conf.d/ttywall-lid.conf"
+FW = "etc/ttywall-firewall.nft"
+FWUNIT = "etc/systemd/system/ttywall-firewall.service"
+FWLINK = "etc/systemd/system/multi-user.target.wants/ttywall-firewall.service"
+
+
+def test_sleep_and_lid_are_closed_by_default_and_reported(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    for u in SLEEP_UNITS:
+        assert os.readlink(r / "etc/systemd/system" / u) == "/dev/null"
+    assert "HandleLidSwitch=ignore" in (r / LID).read_text()
+    st = sh(script, r, "--status").stdout
+    assert "suspend and hibernate masked" in st and "lid switch          ignored" in st
+    after = snapshot(r)
+    assert "wrote" not in sh(script, r, *COMMON).stdout and snapshot(r) == after
+
+
+def test_keep_sleep_and_keep_lid_switch(script, tmp_path):
+    r = make_root(tmp_path)
+    out = sh(script, r, *COMMON, "--keep-sleep", "--keep-lid-switch").stdout
+    assert "--keep-sleep" in out and "--keep-lid-switch" in out
+    for u in SLEEP_UNITS:
+        assert not os.path.lexists(r / "etc/systemd/system" / u)
+    assert not (r / LID).exists()
+
+
+def test_sleep_lid_uninstall_restores_every_byte(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+def test_an_existing_sleep_unit_is_left_alone(script, tmp_path):
+    r = make_root(tmp_path)
+    (r / "etc/systemd/system").mkdir(parents=True)
+    (r / "etc/systemd/system/suspend.target").symlink_to("/lib/systemd/system/suspend.target")
+    assert "left alone" in sh(script, r, *COMMON).stderr
+    sh(script, r, "--uninstall", "--purge")
+    assert os.readlink(r / "etc/systemd/system/suspend.target") == "/lib/systemd/system/suspend.target"
+
+
+def test_no_firewall_by_default(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    assert not (r / FW).exists() and not (r / FWUNIT).exists()
+    assert "firewall            none" in sh(script, r, "--status").stdout
+
+
+def test_firewall_rules_unit_and_status(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON, "--firewall")
+    rules = (r / FW).read_text()
+    assert "policy drop" in rules and "tcp dport 22 accept" in rules
+    assert "tcp dport 8443 accept" in rules  # the server's port
+    assert "udp dport { 53, 123 } accept" in rules
+    assert "delete table inet ttywall" in rules and "flush ruleset" not in rules
+    unit = (r / FWUNIT).read_text()
+    assert "nft delete table inet ttywall" in unit
+    assert os.readlink(r / FWLINK) == "/etc/systemd/system/ttywall-firewall.service"
+    assert "nftables rules installed" in sh(script, r, "--status").stdout
+    after = snapshot(r)
+    assert "wrote" not in sh(script, r, *COMMON, "--firewall").stdout and snapshot(r) == after
+
+
+def test_firewall_ssh_from_and_default_port(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, "--no-pair", "--no-packages", "--yes", "--server", "https://node1.example.com", "--pin", PIN,
+       "--firewall", "--ssh-from", "192.0.2.0/24,2001:db8::/32")
+    rules = (r / FW).read_text()
+    assert "ip saddr { 192.0.2.0/24 } tcp dport 22 accept" in rules
+    assert "ip6 saddr { 2001:db8::/32 } tcp dport 22 accept" in rules
+    assert "tcp dport 443 accept" in rules
+
+
+def test_firewall_uninstall_restores_every_byte(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/24")
+    assert "ttywall-firewall.service" in (r / "var/lib/ttywall/install-manifest").read_text()
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+def test_firewall_dry_run_changes_nothing(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    out = sh(script, r, *COMMON, "--firewall", "--dry-run").stdout
+    assert "ttywall-firewall.nft" in out
+    assert snapshot(r) == before
+
+
+def test_firewall_option_errors(script, tmp_path):
+    r = make_root(tmp_path)
+    assert sh(script, r, *COMMON, "--ssh-from", "192.0.2.0/24", check=False).returncode == 2
+    assert sh(script, r, *COMMON, "--firewall", "--ssh-from", "bad net", check=False).returncode == 2
+    assert sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/24,,x", check=False).returncode == 2
+
+
+def test_nft_accepts_the_generated_rules_when_available(script, tmp_path):
+    nft = shutil.which("nft")
+    if not nft:
+        pytest.skip("nft not installed")
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/24,2001:db8::/32")
+    res = subprocess.run([nft, "-c", "-f", str(r / FW)], capture_output=True, text=True)
+    if "Operation not permitted" in res.stderr:
+        pytest.skip("nft needs privileges")
+    assert res.returncode == 0, res.stderr
+
+
+def test_usage_lists_the_hardening_options(script, tmp_path):
+    h = sh(script, make_root(tmp_path), "--help").stdout
+    for o in ("--firewall", "--ssh-from", "--keep-sleep", "--keep-lid-switch"):
+        assert o in h
