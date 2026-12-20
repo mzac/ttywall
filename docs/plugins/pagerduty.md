@@ -6,7 +6,7 @@ schedules or escalation policies you choose. Read-only: only `GET` requests to `
 
 ## The account to create
 
-A **REST API key** (Integrations > API Access Keys) with **Read-only API Key** ticked, as the secret `api_key`.
+A **REST API key** (Integrations > API Access Keys, under Developer Tools in newer menus; account admin or owner) with **Read-only API Key** ticked, as the secret `api_key`.
 Such a key cannot change anything. A user-level token also works; use a read-only one. The key is sent as
 `Authorization: Token token=...`.
 
@@ -56,8 +56,9 @@ incident not acknowledged), `show` (`ids`, `titles`, `counts`; a queue may be st
 at most 5 pages); `<queue>_open` is PagerDuty's `total` and `<queue>_more` how many were not listed.
 
 Items `ticket/#<number>` per incident and `queue/<name>` per queue; facts `<queue>_open`, `_p1` ... `_p5`,
-`_unassigned`, `_oldest_age`, `_more`, `_history` (last 48 counts, memory only) and `open`, `p1`, `unassigned`,
-`queues`, `queues_failed`.
+`_unassigned`, `_oldest_age`, `_more`, `_history` (last 48 counts, memory only), `_triggered`, `_acknowledged`,
+`_high`, `_low` (PagerDuty status and urgency of the listed incidents; not with `count_only`) and `open`, `p1`,
+`unassigned`, `queues`, `queues_failed`, `triggered`, `acknowledged`, `high`, `low`.
 
 ## What counts as a problem
 
@@ -84,10 +85,11 @@ schedule/policy (the person on call now, repeated entries removed), fact `<name>
 
 ## Privacy
 
-`names` (default `full`) controls every person's name: `full`, `initials` (`A.E.`) or `hidden` (no name is kept; the
-widget says "on call"). Assignees of incidents appear only with `show_assignee` and follow `names`. Incident titles
-only with `show: titles`; the service name is kept unless `show: counts`. Details, notes, e-mail addresses and
-user ids beyond the ones on call are never kept. The plugin never logs an answer.
+Nobody's name is requested unless you add `oncalls` lines (without them `/oncalls` is never called) or turn on
+`show_assignee`. `names` (default `full`) then controls every person's name: `full`, `initials` (`A.E.`) or `hidden`
+(neither the name nor the PagerDuty user id is kept; the widget says "on call"). Assignees of incidents appear only with `show_assignee` and follow `names`. Incident titles
+only with `show: titles`; the service name is kept unless `show: counts`. Incident bodies, alert details, notes, log
+entries, e-mail addresses and contact methods are never kept. The plugin never logs an answer.
 
 ## Widgets
 
@@ -103,6 +105,10 @@ All render from 40x8 (28x4 for `oncall`).
 
 ## Request rate
 
-Per poll (default 60 s): one `GET /incidents` per queue and page and one `GET /oncalls` per `oncalls` line. PagerDuty
-allows 960 REST requests a minute per account; on `429` the `ratelimit-reset` / `retry-after` header is honoured.
-Test uses `GET /abilities`.
+Per poll (default 30 s: incidents are the urgent kind): one `GET /incidents` per queue and page (100 incidents a
+page) and one `GET /oncalls` per `oncalls` line and page. With three queues and one on-call line that is 8 requests a
+minute. PagerDuty limits REST requests per minute per key (the published number has changed over time; see PagerDuty's
+rate limit documentation). On `429` the `ratelimit-reset` / `retry-after` header is honoured and no request is made
+before it. Test uses `GET /abilities`.
+
+Not verified against a real PagerDuty account yet.

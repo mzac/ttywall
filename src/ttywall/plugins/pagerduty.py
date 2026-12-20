@@ -152,7 +152,7 @@ class PagerDutyPlugin(Plugin):
     category = "ticketing"
     summary = "Open PagerDuty incidents and who is on call."
     keywords = ("incidents", "on-call", "oncall", "alerting", "pager")
-    default_interval = 60.0
+    default_interval = 30.0  # incidents are the urgent kind
     secrets = {"api_key": "PagerDuty REST API key, read-only (a General Access REST API key with Read-only access)"}
     config_schema = {
         "type": "object", "additionalProperties": False,
@@ -329,7 +329,7 @@ class PagerDutyPlugin(Plugin):
             raise ValueError("unexpected answer from PagerDuty (incident)") from None
         return T.Ticket(f"#{number}", "ticket", priority, acked, service, opened.timestamp(), title, assignee)
 
-    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, names: str) -> T.QueueResult:
+    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, names: str) -> tuple[T.QueueResult, dict[str, int]]:
         params = parse_filter(q.query, INCIDENT_FILTERS, "queue")
         params += [("statuses[]", "triggered"), ("statuses[]", "acknowledged"), ("sort_by", "created_at:asc")]
         if q.count_only:
@@ -338,10 +338,16 @@ class PagerDutyPlugin(Plugin):
             if not isinstance(raws, list):
                 raise ValueError("unexpected answer from PagerDuty (incidents)")
             t = body.get("total")
-            return T.QueueResult(q, [], t if isinstance(t, int) else len(raws) + (1 if body.get("more") else 0))
+            return T.QueueResult(q, [], t if isinstance(t, int) else len(raws) + (1 if body.get("more") else 0)), {}
         raws, total = await self._pages(ctx, "/incidents", params, "incidents", q.max)
         show = T.effective_show(q, o)
-        return T.QueueResult(q, [self._ticket(x, show, o, names) for x in raws], total)
+        tickets = [self._ticket(x, show, o, names) for x in raws]
+        # PagerDuty's own counts of the listed incidents (status and urgency, before any priority)
+        counts = {"triggered": sum(1 for x in raws if x.get("status") == "triggered"),
+                  "acknowledged": sum(1 for x in raws if x.get("status") == "acknowledged"),
+                  "high": sum(1 for x in raws if x.get("urgency") == "high"),
+                  "low": sum(1 for x in raws if x.get("urgency") == "low")}
+        return T.QueueResult(q, tickets, total), counts
 
     # ---- on call --------------------------------------------------------------------------------------------
 
@@ -361,10 +367,12 @@ class PagerDutyPlugin(Plugin):
                 uid = str(user.get("id") or "")
                 where = T.clean((r.get("schedule") or {}).get("summary")
                                 or (r.get("escalation_policy") or {}).get("summary") or title, 40)
-                key = f"oncall/{line.name}/{where}/{level}/{uid}"
-                if key in seen:
+                dedup = f"{where}/{level}/{uid}"
+                if dedup in seen:
                     continue
-                seen.add(key)
+                seen.add(dedup)
+                # with names hidden the user id stays out of the item too (a count per schedule and level instead)
+                key = f"oncall/{line.name}/{where}/{level}/{uid if names != 'hidden' else len(seen)}"
                 end = parse_iso(r.get("end")) if r.get("end") else None
                 who = person(str(user.get("summary") or ""), names)
                 labels = {"kind": "oncall", "line": line.name, "level": str(level), "person": who}
@@ -403,22 +411,29 @@ class PagerDutyPlugin(Plugin):
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
+        status = {"triggered": 0, "acknowledged": 0, "high": 0, "low": 0}
         for q in queues:
-            res = await self._queue(ctx, q, o, names)
+            res, counts = await self._queue(ctx, q, o, names)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
             facts.update(qf)
+            for k, n in counts.items():
+                facts[f"{q.name}_{k}"] = n
+                status[k] += n
         if queues:
             T.totals(results, facts)
             T.record_history(self._history, results, facts)
+            facts.update(status)
+        empty = 0
         for line in lines:
             li, n = await self._oncall(ctx, line, now, names, o)
             items += li
             facts[f"{line.name}_oncall"] = n
+            empty += n == 0
         if lines:
             facts["oncall_lines"] = len(lines)
-            facts["oncall_empty"] = sum(1 for k in facts if k.endswith("_oncall") and facts[k] == 0)
+            facts["oncall_empty"] = empty
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:

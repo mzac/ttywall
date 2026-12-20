@@ -40,6 +40,7 @@ class FakePagerDuty(FakeBase):
         self.limited = False
         self.raw: str | None = None
         self.page_cap = 100
+        self.forbidden = False  # answer 403 (a key without access)
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and path in ("/incidents", "/oncalls", "/abilities")
@@ -47,6 +48,8 @@ class FakePagerDuty(FakeBase):
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if self.key is not None and request.headers.get("Authorization") != f"Token token={self.key}":
             return web.json_response({"error": {"message": "Unauthorized"}}, status=401)
+        if self.forbidden:
+            return web.json_response({"error": {"message": "Forbidden"}}, status=403)
         if self.limited:
             return web.json_response({"error": {"message": "rate"}}, status=429, headers={"ratelimit-reset": "30"})
         p = request.path

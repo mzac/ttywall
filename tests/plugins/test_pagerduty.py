@@ -109,6 +109,10 @@ async def test_incidents_severity_ack_and_privacy(pd):
         assert secret not in text
     f = snap.facts
     assert (f["prod_open"], f["prod_p1"], f["prod_p2"], f["prod_unassigned"]) == (3, 1, 1, 2) and f["open"] == 3
+    assert (f["prod_triggered"], f["prod_acknowledged"], f["prod_high"], f["prod_low"]) == (2, 1, 1, 2)
+    assert (f["triggered"], f["acknowledged"], f["high"], f["low"]) == (2, 1, 1, 2)
+    # no oncalls lines: /oncalls is never requested
+    assert not [p for _, p in pd.requests if p.startswith("/oncalls")]
 
 
 async def test_titles_assignee_and_names_privacy(pd):
@@ -163,6 +167,8 @@ async def test_oncalls(pd):
     assert "Alex" not in repr(hid) and by_key(hid)["oncall/primary/Primary rota/1/PUSR1"].labels["person"] == "A.E."
     hid = await poll(plugin(), pd, oncalls=["primary | | *"], names="hidden")
     assert "Alex" not in repr(hid) and "secret@example.com" not in repr(hid)
+    assert "PUSR" not in repr(hid)  # nor the user ids
+    assert len([i for i in hid.items if i.labels.get("level") == "1"]) == 2
     pd.oncalls = []
     snap = await poll(plugin(), pd, oncalls=["primary | title=Primary | *"])
     assert by_key(snap)["oncall/primary/none"].severity is Severity.WARN and snap.facts["oncall_empty"] == 1
@@ -176,6 +182,10 @@ async def test_wrong_key_is_auth_failed(pd):
     assert "WRONGKEY" not in str(e.value)
     with pytest.raises(AuthError):
         await poll(plugin(), pd, secrets={}, queues=QUEUES)
+    pd.forbidden = True
+    with pytest.raises(AuthError, match="403"):
+        await poll(plugin(), pd, queues=QUEUES)
+    pd.forbidden = False
 
 
 async def test_rate_limit_keeps_picture_for_grace_then_raises(pd):
