@@ -114,7 +114,7 @@ need before building anything and never logs a response. Assignee names only wit
 
 | Widget | Shows |
 |---|---|
-| `tickets` | Table of tickets and pull requests: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE (narrow: ID, PRI, AGE first). Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`). With `only: all`, a last row `+N more not listed` counts what the search found beyond the queue's `max` |
+| `tickets` | Table of tickets and pull requests: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE (narrow: ID, PRI, AGE first). Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`). With `only: all`, a last row `+N more` counts what the search found beyond the queue's `max` plus the rows the box has no room for |
 | `queues` | One row per queue: open, P1, P2, P3+, unassigned, oldest. Box option `max` |
 | `tiles` | One tile per queue: the open count (big digits when the box is tall), coloured by the queue's severity, with P1 count in the label and the history as a sparkline. Box options `queue`, `max`, `size` (`auto`/`small`/`big`) |
 | `runs` | REPO, WORKFLOW, BRANCH, RESULT, AGE. Box options `max`, `only_problems` |

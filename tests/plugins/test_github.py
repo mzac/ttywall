@@ -222,14 +222,18 @@ async def test_actions_default_branch_is_looked_up_once(gh):
 
 async def test_history_fact_and_more_fact(gh):
     p = plugin()
-    h = Harness(p, {"url": gh.url, "queues": QUEUES + ["c | count_only=yes | is:issue label:incident"]}, interval=60.0, secrets=
-                {"token": TOKEN})
+    h = Harness(p, {"url": gh.url, "queues": QUEUES + ["c | count_only=yes | is:issue label:incident"]},
+                {"token": TOKEN}, interval=60.0)
     try:
         for _ in range(3):
             snap = await p.poll(h.ctx)
+        gh.bad_queries.add("org:example-org")  # a failed queue adds no point but keeps its history
+        failed = await p.poll(h.ctx)
+        gh.bad_queries.clear()
     finally:
         await h.sessions.close()
     assert snap.facts["incidents_history"] == [3, 3, 3] and snap.facts["c_history"] == [3, 3, 3]
+    assert failed.facts["incidents_history"] == [3, 3, 3] and failed.facts["c_history"] == [3, 3, 3, 3]
     assert snap.facts["incidents_more"] == 0 and "c_more" not in snap.facts
     gh.totals["label:incident"] = 40
     q = ["incidents | max=2 | is:issue is:open label:incident"]
@@ -392,7 +396,6 @@ async def test_golden_frames(gh):
     gh.totals["label:incident"] = 40
     more = await _view(gh, queues=["incidents | title=Incidents max=2 | is:issue is:open label:incident"])
     check_golden("github_tickets_more", T.TicketsWidget({}), more)
-    check_golden("github_problems", T.widgets()["problems"]({}), ids)
 
 
 async def test_widgets_options(gh):

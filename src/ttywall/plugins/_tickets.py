@@ -235,12 +235,12 @@ def record_history(store: dict[str, list[int]], results: Sequence[QueueResult], 
     for gone in [k for k in store if k not in names]:
         del store[gone]
     for r in results:
-        if r.error:
-            continue
         h = store.setdefault(r.queue.name, [])
-        h.append(r.total)
-        del h[:-HISTORY_POINTS]
-        facts[f"{r.queue.name}_history"] = list(h)
+        if not r.error:  # a failed poll adds no point, but the history so far stays published
+            h.append(r.total)
+            del h[:-HISTORY_POINTS]
+        if h:
+            facts[f"{r.queue.name}_history"] = list(h)
 
 
 def totals(results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
@@ -322,11 +322,6 @@ class TicketsWidget:
             names = [self.queue] if self.queue else [i.labels.get("queue", "") for i in view.items
                                                      if i.labels.get("kind") == "queue"]
             more = sum(int(view.facts.get(f"{n}_more", 0) or 0) for n in names)
-        if more and canvas.h >= 3:
-            full = canvas
-            canvas = full.sub(0, 0, full.w, full.h - 1)
-        else:
-            more = 0
         rows = []
         owners = {lb.get("id", "").split("/", 1)[0] for lb in (i.labels for i in items) if "/" in lb.get("id", "")}
         strip = len(owners) == 1 and all("/" in i.labels.get("id", "") for i in items)  # one owner: drop it
@@ -338,9 +333,17 @@ class TicketsWidget:
                          Cell("-" if pri == "none" else pri.upper(), SEV_FG.get(i.severity, C_GREY)),
                          fmt_age(view.now - i.since) if i.since else "-", Cell(lb.get("title", ""), C_WHITE),
                          lb.get("queue", ""), lb.get("state", ""), lb.get("assignee", "")))
-        y = draw_table(canvas, TICKET_COLUMNS, rows)
-        if more:
-            full.text_ellipsis(0, min(y, full.h - 1), f"+{more} more not listed", full.w, C_DIM)
+        if not more or canvas.h < 3:
+            draw_table(canvas, TICKET_COLUMNS, rows)
+            return
+        # one last line for everything not shown: rows the box has no room for plus what the search did not list
+        body = canvas.sub(0, 0, canvas.w, canvas.h - 1)
+        room = body.h - (1 if body.h > 1 else 0)
+        if len(rows) > room:
+            more += len(rows) - room
+            rows = rows[:room]
+        y = draw_table(body, TICKET_COLUMNS, rows)
+        canvas.text_ellipsis(0, y, f"+{more} more", canvas.w, C_DIM)
 
 
 class QueuesWidget:
@@ -446,4 +449,5 @@ class RunsWidget:
 
 
 def widgets() -> dict[str, Any]:
-    return {"tickets": TicketsWidget, "queues": QueuesWidget, "tiles": TilesWidget, "runs": RunsWidget, "problems": ProblemsWidget}
+    return {"tickets": TicketsWidget, "queues": QueuesWidget, "tiles": TilesWidget, "runs": RunsWidget,
+            "problems": ProblemsWidget}
