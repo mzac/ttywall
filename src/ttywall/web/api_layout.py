@@ -12,6 +12,7 @@ store, as rows of styled text runs plus the theme's 16 colours: what a display o
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from aiohttp import web
@@ -417,6 +418,8 @@ def widget_hints(ctx) -> dict[str, PL.Spec]:
 def widget_docs(ctx) -> list[dict[str, Any]]:
     """Every ``<source>.<widget>`` the configured sources provide, plus the built-in ``problems``."""
     hints = widget_hints(ctx)
+    from ttywall.core.pageoptions import core_schema
+
     out: list[dict[str, Any]] = [{"widget": "problems", "source": None, "title": "Problems (all sources)",
                                   **PL.size_chars("problems")},
                                  {"widget": "value", "source": None, "title": "Big value (any source)",
@@ -431,6 +434,10 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("strip")},
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
+    for entry in out:  # the core widgets' option schemas (#72); a source widget's own comes from its class below
+        schema = core_schema(entry["widget"])
+        if schema is not None:
+            entry["options_schema"] = schema
     reg = ctx.plugin_registry
     for p in plugins_with_builtin(ctx.config_getter()):  # #445: the built-in self source too
         cls = None
@@ -438,9 +445,12 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
             cls = reg.get(p.type) if reg is not None else None
         except KeyError:
             cls = None
-        for w in sorted(getattr(cls, "widgets", {}) or {}):
+        for w, factory in sorted((getattr(cls, "widgets", {}) or {}).items()):
             out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}",
                         **PL.size_chars(f"{p.id}.{w}", hints)})
+            schema = getattr(factory, "options_schema", None)
+            if isinstance(schema, Mapping):
+                out[-1]["options_schema"] = schema
     return out
 
 

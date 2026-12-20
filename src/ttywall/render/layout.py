@@ -96,6 +96,25 @@ def _mark(grid_marks: list[BoxMark], canvas: Canvas, inner: Canvas, box: Box, in
     grid_marks.append(m)
 
 
+# JSON Schemas of the options of the two layout-level core widgets (#72): the page editor builds their forms from them,
+# pageoptions checks them on a write. ``collapse`` is the layout's own option and is not listed here.
+PROBLEMS_OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "group": {"enum": ["auto", "off"], "title": "Group",
+                  "description": "auto: problems of one kind on several objects are shown as one line; off: one line each"},
+        "columns": {"enum": [1, 2], "title": "Columns", "description": "2 shows the problems in two columns"},
+    },
+}
+MESSAGES_OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "title": "Most messages shown",
+                  "description": "default 20"},
+    },
+}
+
+
 def problems_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """``group: auto|off`` and ``columns: 1|2`` of a problems box (anything else is the default)."""
     group = str(options.get("group", "auto")).lower()

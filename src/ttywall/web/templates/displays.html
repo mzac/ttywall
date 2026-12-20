@@ -280,6 +280,10 @@
 <label title="every source, in the order they were added"><input type="checkbox" id="pe-strip-all"> All sources</label></p>
 <p class="actions" id="pe-strip-srcs" role="group" aria-label="sources on the strip, shown in the order ticked"></p>
 <ol class="pe-strip-order" id="pe-strip-order" aria-label="order and labels of the sources on the strip"></ol></fieldset>
+<fieldset class="pe-note" id="pe-opts" hidden><legend>Options</legend>
+<p class="actions"><label title="edit the box options as JSON instead of the form"><input type="checkbox" id="pe-opts-json"> Edit as JSON</label></p>
+<div class="pe-optsform" id="pe-opts-form"></div>
+<textarea id="pe-opts-text" rows="5" cols="40" hidden spellcheck="false" aria-label="box options as JSON text"></textarea></fieldset>
 <div class="pe-pad" role="group" aria-label="move the selected box">
 <span class="dim">Move</span>
 <button type="button" id="pe-up" aria-label="move up">&#8593;</button><button type="button" id="pe-left" aria-label="move left">&#8592;</button><button type="button" id="pe-down" aria-label="move down">&#8595;</button><button type="button" id="pe-right" aria-label="move right">&#8594;</button>

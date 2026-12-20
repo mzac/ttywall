@@ -43,6 +43,10 @@ _QUIET: Schema = {"type": "object", "properties": {"from": STR, "to": STR, "mode
 SEVERITY = {"type": "string", "enum": ["ok", "info", "warn", "crit", "unknown"]}
 
 COMPONENTS: dict[str, Schema] = {
+    "Widget": obj("widget title", widget=STR, source=nullable(STR), title=STR, min=arr(INT), default=arr(INT),
+                  max=nullable(arr(INT)), grow=STR,
+                  options_schema={"type": "object", "additionalProperties": True,
+                                  "description": "JSON Schema of the widget's box options; absent when it declares none"}),
     "Error": obj("error", error=obj("code message", code=STR, message=STR)),
     "Ok": obj("ok", ok={"type": "boolean", "enum": [True]}),
     "Counts": {"type": "object", "additionalProperties": INT,
@@ -168,6 +172,7 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "GET /pages": (200, obj("pages", pages=arr(ref("PageRow")))),
     "GET /dashboards": (200, obj("dashboards", dashboards=arr(ref("ConfigObject")))),
     "GET /schedules": (200, obj("schedules", schedules=arr(ref("ConfigObject")))),
+    "GET /widgets": (200, obj("widgets", widgets=arr(ref("Widget")))),
     "GET /themes": (200, obj("themes roles lines", themes=arr(ref("Theme")), roles=_Y, lines=arr(STR))),
     "PUT /pages/{id}": (200, ref("ConfigObject")),
     "PUT /dashboards/{id}": (200, ref("ConfigObject")),
@@ -215,7 +220,6 @@ PENDING: frozenset[str] = frozenset({
     "GET /system/log",
     "GET /timers",
     "GET /view",
-    "GET /widgets",
     "PATCH /plugins/{id}",
     "POST /config/history/{rev}/revert",
     "POST /config/import",
