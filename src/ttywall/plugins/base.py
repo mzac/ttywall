@@ -73,6 +73,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "nut": "ttywall.plugins.nut:NutPlugin",
+    "scrutiny": "ttywall.plugins.scrutiny:ScrutinyPlugin",
     "pagerduty": "ttywall.plugins.pagerduty:PagerDutyPlugin",
     "pbs": "ttywall.plugins.pbs:PbsPlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
