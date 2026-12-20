@@ -414,7 +414,7 @@ def test_a_short_source_renders_with_the_all_kept_title(style):
     d = scene(1280, 720, facts=long_facts(hours_long=10.0), style=style, hours=48)._data(T)
     assert d["span_short"] is True
     if style == "pro":
-        assert d["obs_stride"] == 2                                   # 10 h of history: the table steps by what there is
+        assert d["obs_stride"] == 1                                   # 10 h of history: the table steps by what there is
     assert (d["hist_hours"] if style == "dashboard" else d["hours"]) == 10.0
     scene(1280, 720, facts=long_facts(hours_long=10.0), style=style, hours=48).render(T)
 
@@ -424,6 +424,7 @@ def test_the_observation_table_steps_with_the_span():
     for span in (6, 12, 24, 48):
         d = scene(1920, 1080, facts=long_facts(), style="pro", hours=span)._data(T)
         rows[span] = d["obs_rows"]
-        assert d["obs_stride"] == {6: 1, 12: 2, 24: 4, 48: 8}[span] and len(d["obs_rows"]) == 5
+        assert d["obs_stride"] == {6: 1, 12: 1, 24: 1, 48: 2}[span] and len(d["obs_rows"]) == 5
     assert [r[0][0] for r in rows[6]] == ["14:00*", "13:00", "12:00", "11:00", "10:00"]
-    assert [r[0][0] for r in rows[24]] == ["14:00*", "10:00", "06:00", "02:00", "22:00"]
+    assert [r[0][0] for r in rows[24]] == [r[0][0] for r in rows[6]]  # up to 24 h: hourly, the look before the span keys
+    assert [r[0][0] for r in rows[48]] == ["14:00*", "12:00", "10:00", "08:00", "06:00"]

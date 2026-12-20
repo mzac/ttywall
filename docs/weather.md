@@ -68,8 +68,8 @@ change, and changes nothing for other displays or the page itself. The text vers
 always use the page's `hours`.
 
 What follows the span: style `dashboard` the "Last N hours" card (temperature, pressure, wind); style `pro` the meteogram (axis
-labels, hourly barbs, gust bars, rain bars, "mm in N h") and the observation table, which shows five rows: hourly for 6 h, then
-every 2, 4 and 8 hours (the rain column is then the sum of the hours the row stands for). The "24 h change" in the temperature
+labels, hourly barbs, gust bars, rain bars, "mm in N h") and the observation table, which shows five rows: hourly up to 24 h, every
+2 hours at 48 h (the rain column is then the sum of the two hours the row stands for). The "24 h change" in the temperature
 card does not follow the span.
 
 A source that keeps less history than the span shows what it has, and the title says so (`Last 10 hours (all kept)`). Sources

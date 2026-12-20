@@ -493,7 +493,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
     g = goto_text(goto_key)
     if clock:
-        rows = [("-  +  =", "weather pages: the graphs show a shorter / longer span (6, 12, 24, 48 h; this display only)")] if weather else []
+        rows = [("-  +  =", "graphs: shorter / longer span (6, 12, 24, 48 h)")] if weather else []
         rows += [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]

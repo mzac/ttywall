@@ -256,7 +256,7 @@ def _uv(v: float | None) -> float | None:
 HIST_LISTS = ("temp_history", "pressure_history", "wind_history", "wind_dir_history", "rain_history")
 HIST_POINTS = 60                     # a graph never gets more points than a 24 h list of a source has today
 LONG = "_long"                       # a source that keeps more history than ``history_hours`` also gives <list>_long
-OBS_STRIDE = ((6, 1), (12, 2), (24, 4), (48, 8))   # the observation table: one row every n hours (five rows) for a span up to n hours
+OBS_STRIDE = ((24, 1), (48, 2))   # the observation table (five rows): hourly up to 24 h (the look before #623), every 2 h at 48 h
 
 
 def _reduce(v: list, n: int, how: str) -> list:
