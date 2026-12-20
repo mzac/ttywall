@@ -582,14 +582,23 @@ string, at most 40 characters are shown (comment in `examples/plugin-template/ex
 
 **`timeline`** (core, no source prefix, issue #133) shows the last 24 hours of problems: a header row with the span, ticks
 and `now`, then one row per source with a bar (each cell is the worst state in that slice of time: red `█` crit, grey `░`
-stale, failed or unknown, amber `▒` warning, a dim line for ok; `#` `.` `:` on a console without those glyphs) and the
-**uptime** of the window at the right. Options (`render/timelinewidget.py`): `sources` (order and labels, as for `strip`;
+stale, failed or unknown, amber `▒` warning, a dim line for ok; `#` `.` `:` on a console without those glyphs; with half
+blocks (xterm, the patched console font) a cell holds two slices, so an incident that starts or ends inside a cell shows as
+`▐` or `▌`) and the **uptime** of the window at the right. Options (`render/timelinewidget.py`): `sources` (order and labels, as for `strip`;
 default every source with history), `hours` (1 to 168, default 24), `strict` (a warning counts as down; by default only crit
-and stale do), `hide_ok` (only sources with an incident in the window), `uptime` (false hides the percentage). The history is
+and stale do), `hide_ok` (only sources with an incident in the window), `uptime` (false hides the percentage), `target` (percent: the uptime is green at or above it, red below; without it
+green from 99.9 %, amber from 99 %, red below). The history is
 kept by ttywall itself (start and end of each incident per source, at most 100 per source and 31 days, saved with the runtime
 state, no problem text) and survives a restart; a source starts with no history, the bar is blank before it was first seen.
 Every source also gets the facts `uptime_24h`, `uptime_7d` and `uptime_30d` (percent) for `value` and `template` boxes, such
 as `{{ net.uptime_7d }}`. It needs 3 rows or more for the header and renders from 40x8.
+
+**`sla`** (core, no source prefix, issue #133) shows the uptime of each source as tiles, such as `NET 30d (SLA 99.9%)`
+`99.95%` in big digits: green at or above the target, red below, a dim `--` for a source without history. Options
+(`render/timelinewidget.py` `SLA_OPTIONS_SCHEMA`): `sources` (as for `timeline`), `window` (`24h`, `7d` or `30d`, the
+default), `target` (percent, default 99.9), `strict` (a warning counts as down), `size` (`auto`, `small`, `big`, as for
+`value`). The numbers come from the same incident history as `timeline`; a box too small for tiles shows one line per
+source. It renders from 22x3.
 
 **`qr`** (core, no source, issue #132) draws a QR code: join a Wi-Fi network, open the browser view, save a contact.
 Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page editor):

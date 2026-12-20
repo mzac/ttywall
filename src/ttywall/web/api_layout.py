@@ -439,6 +439,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("strip")},
                                  {"widget": "timeline", "source": None, "title": "Timeline (incidents per source, uptime)",
                                   **PL.size_chars("timeline")},
+                                 {"widget": "sla", "source": None, "title": "SLA (uptime per source against a target)",
+                                  **PL.size_chars("sla")},
                                  {"widget": "backups", "source": None, "title": "Backups (newest good backup per job)",
                                   **PL.size_chars("backups")},
                                  *({"widget": k, "source": None, "title": t, **PL.size_chars(k)} for k, t in (

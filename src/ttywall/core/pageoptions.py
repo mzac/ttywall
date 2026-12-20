@@ -53,6 +53,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.timelinewidget import OPTIONS_SCHEMA as TIMELINE
 
         return TIMELINE
+    if widget == "sla":  # the core uptime/SLA tiles (#133)
+        from ttywall.render.timelinewidget import SLA_OPTIONS_SCHEMA as SLA
+
+        return SLA
     if widget == "backups":  # the core backups widget (#49)
         from ttywall.render.backupswidget import OPTIONS_SCHEMA as BACKUPS
 

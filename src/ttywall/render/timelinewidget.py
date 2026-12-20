@@ -1,14 +1,18 @@
 """The core ``timeline`` widget (issue #133): one row per source, the last 24 hours (1 h to 7 d) as a bar of cells,
-and the uptime of the window as a percentage. Data: ``Store.timeline`` (core/timeline.py).
+and the uptime of the window as a percentage. Data: ``Store.timeline`` (core/timeline.py). Also the core ``sla``
+widget: the uptime of each source over 24 h, 7 d or 30 d as tiles, coloured against a target.
 
 Cell of the bar: the worst level in that slice of time. crit red, stale/unknown (source stale, failed, item unknown) grey,
 warn amber, ok a dim green line; a slice before the source was first seen is blank. Each level has its own character
-as well as its colour (the shades of the glyph profile: ``#`` ``.`` ``:`` in ASCII) so it reads without colour. A
-header row shows the span at the left, ticks at whole hours (days beyond 36 h) and ``now`` at the right.
+as well as its colour (the shades of the glyph profile: ``#`` ``.`` ``:`` in ASCII) so it reads without colour. With
+half blocks (xterm, ``linux-blocks``) a cell holds two slices: where a problem starts or ends inside a cell and the
+other half is ok, the cell is ``▌`` or ``▐`` (two different problem levels in one cell show the worse one). A header
+row shows the span at the left, ticks at whole hours (days beyond 36 h) and ``now`` at the right.
 
 Options (``OPTIONS_SCHEMA``): ``sources`` (order; each an id or ``{source, label}``; default every source with
 history), ``hours`` (1-168, default 24), ``strict`` (warn counts as down in the uptime), ``hide_ok`` (leave out sources
-without a problem in the window), ``uptime`` (show the percentage, default true).
+without a problem in the window), ``uptime`` (show the percentage, default true), ``target`` (percent: the uptime is
+green at or above it, red below; without it green from 99.9, amber from 99, else red).
 Rows that do not fit are replaced by ``+N more``. Needs 3 rows for the header; with 1 or 2 only the rows.
 """
 
@@ -32,6 +36,19 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strict": {"type": "boolean"},
         "hide_ok": {"type": "boolean"},
         "uptime": {"type": "boolean"},
+        "target": {"type": "number", "minimum": 0, "maximum": 100},
+    },
+}
+SLA_WINDOWS = {"24h": 86400.0, "7d": 7 * 86400.0, "30d": 30 * 86400.0}
+SLA_OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "sources": {"type": "array", "maxItems": MAX_SOURCES, "items": _SRC},
+        "window": {"enum": list(SLA_WINDOWS)},
+        "target": {"type": "number", "minimum": 0, "maximum": 100},
+        "strict": {"type": "boolean"},
+        "size": {"enum": ["auto", "small", "big"]},
     },
 }
 
@@ -55,6 +72,19 @@ def _fmt(v: float | None) -> str:
     if v >= 99.995:
         return "100%"
     return f"{v:.2f}%" if v >= 99 else f"{v:.1f}%"
+
+
+def _target(options: Mapping[str, Any]) -> float | None:
+    t = options.get("target")
+    return float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t <= 100 else None
+
+
+def _up_colour(v: float | None, target: float | None) -> int:
+    if v is None:
+        return W.C_DIM
+    if target is not None:
+        return W.C_LIGHTGREEN if v >= target else W.C_RED
+    return W.C_LIGHTGREEN if v >= 99.9 else W.C_AMBER if v >= 99 else W.C_RED
 
 
 def _cell_style(level: int, g: Any) -> tuple[str, int, bool]:
@@ -90,6 +120,7 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     window = hours * 3600.0
     strict = bool(options.get("strict"))
     show_up = options.get("uptime") is not False
+    target = _target(options)
     rows = _rows(store, options)
     if options.get("hide_ok"):
         rows = [r for r in rows if store.timeline.segments(r[0], now - window, now)]
@@ -97,6 +128,7 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
         canvas.text_ellipsis(0, 0, "timeline: no history yet" if not options.get("hide_ok") else "no incidents", canvas.w, W.C_DIM)
         return
     g = canvas.glyphs
+    half = bool(g.half_blocks)
     labels = [sanitize(lb) for _, lb in rows]
     up_w = 6 if show_up else 0
     lab_w = min(max(len(x) for x in labels), max(4, canvas.w // 3), 14)
@@ -125,17 +157,80 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
         y = y0 + i
         canvas.text_ellipsis(0, y, labels[i], lab_w, W.C_GREY, bold=True)
         first = store.timeline.first_seen(sid)
-        levels = TL.bucket_levels(store.timeline.segments(sid, start, now), start, step, bar_w)
-        for x, lv in enumerate(levels):
-            t_end = start + (x + 1) * step
-            if first is None or t_end <= first:
-                continue  # before the source was first seen: blank
-            ch, fg, bold = _cell_style(lv, g)
-            canvas.put(bar_x + x, y, ch, fg, W.C_BLACK, bold)
+        segs = store.timeline.segments(sid, start, now)
+        if half:  # two slices per cell
+            hl = TL.bucket_levels(segs, start, step / 2, 2 * bar_w)
+            for x in range(bar_w):
+                seen = [first is not None and start + (2 * x + k + 1) * step / 2 > first for k in (0, 1)]
+                if not any(seen):
+                    continue  # before the source was first seen: blank
+                a, b = (hl[2 * x] if seen[0] else 0), (hl[2 * x + 1] if seen[1] else 0)
+                if a == b or (a and b):  # one level, or two problem levels: the worse fills the cell
+                    lv = a if TL.RANK[a] >= TL.RANK[b] else b
+                    if lv or all(seen):
+                        ch, fg, bold = _cell_style(lv, g)
+                        canvas.put(bar_x + x, y, ch, fg, W.C_BLACK, bold)
+                    continue
+                _, fg, bold = _cell_style(a or b, g)
+                canvas.put(bar_x + x, y, "\u258c" if a else "\u2590", fg, W.C_BLACK, bold)
+        else:
+            levels = TL.bucket_levels(segs, start, step, bar_w)
+            for x, lv in enumerate(levels):
+                t_end = start + (x + 1) * step
+                if first is None or t_end <= first:
+                    continue  # before the source was first seen: blank
+                ch, fg, bold = _cell_style(lv, g)
+                canvas.put(bar_x + x, y, ch, fg, W.C_BLACK, bold)
         if show_up:
             v = store.timeline.uptime(sid, window, now, strict)
-            fg = W.C_DIM if v is None else W.C_LIGHTGREEN if v >= 99.9 else W.C_AMBER if v >= 99 else W.C_RED
+            fg = _up_colour(v, target)
             txt = _fmt(v)
-            canvas.text(canvas.w - len(txt), y, txt, fg, bold=v is not None and v < 99)
+            canvas.text(canvas.w - len(txt), y, txt, fg, bold=fg in (W.C_RED, W.C_AMBER))
     if len(shown) < n:
         canvas.text_ellipsis(0, y0 + room - 1, f"+{n - len(shown)} more", canvas.w, W.C_DIM)
+
+
+def _sla_fmt(v: float) -> str:
+    if v >= 99.995:
+        return "100"
+    return f"{v:.2f}" if v >= 99 else f"{v:.1f}"
+
+
+def draw_sla(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> None:
+    """The core ``sla`` widget: one tile per source with its uptime over ``window`` (24h, 7d, default 30d), green at
+    or above ``target`` (default 99.9), red below, dim without history. The label carries the window and the target."""
+    from ttywall.plugins._common import KpiTile, _tile_layout, draw_tile_grid
+
+    if canvas.w <= 0 or canvas.h <= 0:
+        return
+    now = store.clock()
+    wname = options.get("window") if options.get("window") in SLA_WINDOWS else "30d"
+    window = SLA_WINDOWS[str(wname)]
+    target = _target(options)
+    if target is None:
+        target = 99.9
+    strict = bool(options.get("strict"))
+    rows = _rows(store, options)
+    if not rows:
+        canvas.text_ellipsis(0, 0, "sla: no history yet", canvas.w, W.C_DIM)
+        return
+    tgt = f"{target:g}"
+    tiles = []
+    for sid, label in rows:
+        v = store.timeline.uptime(sid, window, now, strict)
+        lab = f"{sanitize(label)} {wname} (SLA {tgt}%)"
+        if v is None:
+            tiles.append(KpiTile(lab, "--", W.C_DIM, "--", "", (), None, True))
+            continue
+        num = _sla_fmt(v)
+        tiles.append(KpiTile(lab, f"{num}%", _up_colour(v, target), num, "%"))
+    if _tile_layout(len(tiles), canvas.w, canvas.h, 22, 16) is None:
+        # too small for tiles: one row each (label left, value right)
+        room = canvas.h if len(tiles) <= canvas.h else max(1, canvas.h - 1)
+        for i, t in enumerate(tiles[:room]):
+            canvas.text(max(0, canvas.w - len(t.value)), i, t.value, t.fg, bold=t.fg == W.C_RED)
+            canvas.text_ellipsis(0, i, t.label, max(0, canvas.w - len(t.value) - 1), W.C_GREY)
+        if len(tiles) > room:
+            canvas.text_ellipsis(0, canvas.h - 1, f"+{len(tiles) - room} more", canvas.w, W.C_DIM)
+        return
+    draw_tile_grid(canvas, tiles, size=str(options.get("size") or "auto"))
