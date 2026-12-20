@@ -1,0 +1,164 @@
+"""Incident history (issue #133): when each source had a problem, kept in the runtime state.
+
+For every source a short list of *segments* ``[start, end, level]`` (``end`` is ``None`` while open) of the time the
+source was not ok. Written on transitions only (a segment opens when the level changes from ok or to another
+non-ok level, and closes when it changes again), so the size follows the number of incidents, not the time.
+
+Levels (what the source was, worst first by ``RANK``): ``CRIT`` (an item is critical), ``STALE`` (the source is stale,
+failed, or an item is unknown: we cannot tell) and ``WARN``. Acknowledged and muted problems still count: an ack is
+about attention, not about the state of the source.
+
+Bounded: at most ``MAX_SOURCES`` sources, ``MAX_SEGMENTS`` segments each (the oldest go first), nothing older than
+``RETENTION`` (31 days). Only source ids, times and levels are kept: no item titles, details or secrets.
+
+Uptime is the share of the time since the source was first seen (at most the window) it was not down. Down is crit or
+stale; ``strict`` also counts warn. Time in which ttywall itself was not running is counted as up. ``uptime_24h``,
+``uptime_7d`` and ``uptime_30d`` are offered as facts of every source with history (``Store.view``).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+WARN, CRIT, STALE = 1, 2, 3
+RANK = {0: 0, WARN: 1, STALE: 2, CRIT: 3}
+MAX_SOURCES = 100
+MAX_SEGMENTS = 100
+RETENTION = 31 * 86400.0
+RESTART_GAP = 300.0  # an incident open when ttywall stopped is closed at that time when the gap is longer
+WINDOWS = {"uptime_24h": 86400.0, "uptime_7d": 7 * 86400.0, "uptime_30d": 30 * 86400.0}
+
+
+class _Src:
+    __slots__ = ("first", "segs")
+
+    def __init__(self, first: float) -> None:
+        self.first = first
+        self.segs: list[list[Any]] = []  # [start, end | None, level]
+
+
+class Timeline:
+    def __init__(self) -> None:
+        self._src: dict[str, _Src] = {}
+        self._cache: dict[tuple[str, float, bool], tuple[int, float]] = {}
+
+    def observe(self, sid: str, level: int, now: float) -> bool:
+        """Record the level of ``sid`` at ``now``; True when it changed history (worth saving)."""
+        s = self._src.get(sid)
+        if s is None:
+            if len(self._src) >= MAX_SOURCES:
+                return False
+            s = self._src[sid] = _Src(now)
+            changed = True
+        else:
+            changed = False
+        cur = s.segs[-1] if s.segs and s.segs[-1][1] is None else None
+        if cur is not None and cur[2] == level:
+            return changed
+        if cur is not None:
+            cur[1] = max(cur[0], now)
+        if level:
+            s.segs.append([now, None, level])
+        if len(s.segs) > MAX_SEGMENTS:
+            del s.segs[: len(s.segs) - MAX_SEGMENTS]
+        horizon = now - RETENTION
+        while s.segs and s.segs[0][1] is not None and s.segs[0][1] < horizon:
+            s.segs.pop(0)
+        self._cache.clear()
+        return True
+
+    def forget(self, sid: str) -> None:
+        self._src.pop(sid, None)
+        self._cache.clear()
+
+    def sources(self) -> list[str]:
+        return list(self._src)
+
+    def first_seen(self, sid: str) -> float | None:
+        s = self._src.get(sid)
+        return s.first if s else None
+
+    def segments(self, sid: str, start: float, end: float) -> list[tuple[float, float, int]]:
+        """Segments overlapping [start, end], an open one ending at ``end``, clipped to the window."""
+        s = self._src.get(sid)
+        if s is None:
+            return []
+        out = []
+        for a, b, lv in s.segs:
+            b = end if b is None else b
+            if b > start and a < end:
+                out.append((max(a, start), min(b, end), lv))
+        return out
+
+    def uptime(self, sid: str, window: float, now: float, strict: bool = False) -> float | None:
+        """Percent of the window (or of the time since first seen) the source was up; ``None`` without history."""
+        s = self._src.get(sid)
+        if s is None:
+            return None
+        key = (sid, window, strict)
+        hit = self._cache.get(key)
+        if hit is not None and hit[0] == int(now // 30):
+            return hit[1]
+        start = max(now - window, s.first)
+        span = now - start
+        if span <= 0:
+            return None
+        down = 0.0
+        for a, b, lv in self.segments(sid, start, now):
+            if strict or lv != WARN:
+                down += b - a
+        v = round(max(0.0, 100.0 * (1.0 - down / span)), 3)
+        self._cache[key] = (int(now // 30), v)
+        return v
+
+    def facts(self, sid: str, now: float) -> dict[str, float]:
+        out = {}
+        for k, w in WINDOWS.items():
+            v = self.uptime(sid, w, now)
+            if v is not None:
+                out[k] = v
+        return out
+
+    # ---- persistence -----------------------------------------------------------------
+
+    def to_doc(self, now: float) -> dict[str, Any]:
+        return {"seen": now, "sources": {sid: {"first": s.first, "segs": s.segs} for sid, s in self._src.items()}}
+
+    def load(self, doc: Any, now: float) -> None:
+        """Read the saved history; a bad entry is dropped, never an error. An incident open at the last save is closed
+        there when ttywall was away for longer than ``RESTART_GAP``."""
+        if not isinstance(doc, dict) or not isinstance(doc.get("sources"), dict):
+            return
+        seen = doc.get("seen")
+        seen = float(seen) if _num(seen) else now
+        gone = now - seen > RESTART_GAP
+        for sid, d in list(doc["sources"].items())[:MAX_SOURCES]:
+            if not isinstance(d, dict) or not _num(d.get("first")) or not isinstance(d.get("segs"), list):
+                continue
+            s = _Src(float(d["first"]))
+            for seg in d["segs"][-MAX_SEGMENTS:]:
+                if not (isinstance(seg, (list, tuple)) and len(seg) == 3 and _num(seg[0]) and seg[2] in (WARN, CRIT, STALE)
+                        and (seg[1] is None or _num(seg[1]))):
+                    continue
+                end = None if seg[1] is None else float(seg[1])
+                if end is None and gone:
+                    end = max(float(seg[0]), seen)
+                s.segs.append([float(seg[0]), end, int(seg[2])])
+            s.segs.sort(key=lambda x: x[0])
+            self._src[str(sid)[:100]] = s
+
+
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e12
+
+
+def bucket_levels(segs: Iterable[tuple[float, float, int]], start: float, step: float, n: int) -> list[int]:
+    """The worst level in each of ``n`` buckets of ``step`` seconds from ``start`` (0 = ok)."""
+    out = [0] * n
+    for a, b, lv in segs:
+        i0 = max(0, int((a - start) // step))
+        i1 = min(n - 1, int((b - start - 1e-9) // step))
+        for i in range(i0, i1 + 1):
+            if RANK[lv] > RANK[out[i]]:
+                out[i] = lv
+    return out

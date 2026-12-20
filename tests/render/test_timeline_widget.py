@@ -1,0 +1,180 @@
+"""Incident history (core/timeline.py) and the core ``timeline`` widget (#133)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from tests.conftest import FakeClock
+from tests.render.test_layout import T0, check_golden, info
+from ttywall.core import timeline as TL
+from ttywall.core.pageoptions import check_pages
+from ttywall.core.severity import Severity
+from ttywall.core.state import Item, Snapshot, Store
+from ttywall.render import timelinewidget as TW
+from ttywall.render import widgets as W
+from ttywall.render.cells import Canvas, Grid
+from ttywall.render.layout import render_page
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM_ASCII
+
+H = 3600.0
+
+
+def pub(s, sid, sev, key="x"):
+    s.publish(sid, Snapshot(items=(Item(key, key, sev, "d"),)))
+    s.tick()
+
+
+def mk_store() -> Store:
+    """node1 ok except a crit hour and a warn hour; net always ok; dns stale at the end. History of 24 h."""
+    clk = FakeClock(T0 - 24 * H)
+    s = Store(clock=clk)
+    for sid in ("k8s", "net", "dns"):
+        s.register_source(sid, 7200, widgets={})
+    for step in range(24 * 4):  # every 15 minutes
+        t = step * 900
+        sev = Severity.OK
+        if 5 * H <= t < 6 * H:
+            sev = Severity.CRIT
+        if 12 * H <= t < 13 * H:
+            sev = Severity.WARN
+        pub(s, "k8s", sev)
+        pub(s, "net", Severity.OK)
+        if t < 22 * H:
+            pub(s, "dns", Severity.OK)
+        clk.advance(900)
+    s.tick()
+    return s
+
+
+def test_transitions_only_and_uptime():
+    s = mk_store()
+    segs = s.timeline.segments("k8s", T0 - 24 * H, T0)
+    assert [lv for _, _, lv in segs] == [TL.CRIT, TL.WARN]
+    assert s.timeline.segments("net", T0 - 24 * H, T0) == []
+    up = s.timeline.uptime("k8s", 24 * H, T0)
+    assert 95.0 < up < 96.0  # one crit hour of 24 (warn does not count)
+    assert s.timeline.uptime("k8s", 24 * H, T0, strict=True) < 92
+    assert s.timeline.uptime("net", 24 * H, T0) == 100.0
+    assert s.view("k8s").facts["uptime_24h"] == up
+    assert s.view("net").facts["uptime_7d"] == 100.0
+
+
+def test_stale_source_counts_as_down():
+    s = mk_store()
+    s.clock.advance(8 * H)
+    s.tick()
+    assert s.timeline.segments("dns", T0, T0 + 9 * H)[-1][2] == TL.STALE
+
+
+def test_bounded():
+    t = TL.Timeline()
+    t.observe("old", TL.WARN, 0.0)
+    t.observe("old", 0, 10.0)
+    t.observe("old", TL.WARN, TL.RETENTION + 100)
+    assert all(seg[0] > 10 for seg in t._src["old"].segs)
+    for i in range(1000):
+        t.observe("a", TL.CRIT if i % 2 == 0 else 0, 1000.0 + i)
+    assert len(t._src["a"].segs) <= TL.MAX_SEGMENTS
+    for i in range(TL.MAX_SOURCES + 20):
+        t.observe(f"s{i}", 0, 5.0)
+    assert len(t.sources()) <= TL.MAX_SOURCES
+
+
+def test_survives_restart_through_runtime_state(tmp_path):
+    clk = FakeClock(T0)
+    p = tmp_path / "state.json"
+    s = Store(path=p, clock=clk)
+    s.register_source("a", 60, widgets={})
+    pub(s, "a", Severity.CRIT)
+    clk.advance(120)
+    pub(s, "a", Severity.OK)
+    clk.advance(60)
+    pub(s, "a", Severity.CRIT)
+    s.save()
+    doc = json.loads(p.read_text())
+    assert doc["timeline"]["sources"]["a"]["segs"][0][1] is not None
+    assert "titles" not in json.dumps(doc["timeline"])
+    s2 = Store(path=p, clock=FakeClock(T0 + 200))  # quick restart: the open incident continues
+    assert s2.timeline.segments("a", T0, T0 + 200)[-1][1] == T0 + 200
+    s3 = Store(path=p, clock=FakeClock(T0 + 4 * H))  # long gap: closed where it was last seen
+    segs = s3.timeline.segments("a", T0, T0 + 4 * H)
+    assert segs[-1][1] < T0 + 1000
+
+
+def test_bad_saved_history_is_ignored():
+    t = TL.Timeline()
+    t.load({"seen": "x", "sources": {"a": {"first": 1, "segs": [[1, 2, 9], "junk", [1, None, 2]]}, "b": 3}}, 100.0)
+    assert t.sources() == ["a"] and len(t._src["a"].segs) == 1
+
+
+def draw(store, options, w, h, profile=LINUX_BLOCKS):
+    g = Grid(w, h)
+    TW.draw_timeline(Canvas(g, glyphs=profile.glyphs), store, options)
+    return g, g.text_lines()
+
+
+def test_rows_header_uptime_and_colours():
+    s = mk_store()
+    g, lines = draw(s, {}, 60, 5)
+    assert "-24h" in lines[0] and "now" in lines[0]
+    assert lines[1].startswith("K8S") and lines[1].rstrip().endswith("95.8%")
+    assert lines[2].startswith("NET") and lines[2].rstrip().endswith("100%")
+    bar = lines[1]
+    assert "\u2588" in bar and "\u2592" in bar
+    assert g.fg[bar.index("\u2588") + 60] == W.C_RED
+    assert g.fg[bar.index("\u2592") + 60] == W.C_AMBER
+
+
+def test_ascii_profile_has_no_unicode():
+    s = mk_store()
+    _, lines = draw(s, {}, 60, 5, XTERM_ASCII)
+    assert all(ch < "\x7f" for line in lines for ch in line)
+    assert "#" in lines[1] and ":" in lines[1]
+
+
+def test_options_hours_sources_hide_ok_and_overflow():
+    s = mk_store()
+    _, lines = draw(s, {"hours": 2, "sources": [{"source": "net", "label": "WAN"}]}, 50, 4)
+    assert "-2h" in lines[0] and lines[1].startswith("WAN")
+    _, lines = draw(s, {"hide_ok": True}, 50, 6)
+    assert lines[1].startswith("K8S") and not lines[3].strip() or "DNS" in lines[2]
+    _, lines = draw(s, {}, 50, 3)
+    assert "+2 more" in lines[2]
+    _, lines = draw(s, {"sources": []}, 50, 4)
+    assert "no history" in lines[0] or lines[0].strip() == ""
+
+
+def test_empty_and_tiny_never_crash():
+    empty = Store(clock=FakeClock(T0))
+    assert "no history" in draw(empty, {}, 30, 3)[1][0]
+    s = mk_store()
+    for w, h in [(1, 1), (3, 1), (8, 2), (10, 3), (20, 1)]:
+        draw(s, {}, w, h)
+        draw(s, {"hours": 168, "uptime": False}, w, h)
+
+
+def test_options_are_checked():
+    def page(**o):
+        return {"p": {"boxes": [{"widget": "timeline", "at": [0, 0, 12, 4], "options": o}]}}
+
+    assert check_pages(page(hours=6, strict=True, sources=["a"]), {}) == []
+    assert "hours" in check_pages(page(hours=500), {})[0]
+    assert "unknown option" in check_pages(page(colour="red"), {})[0]
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8)])
+def test_golden(cols, rows):
+    s = mk_store()
+    n = rows - 2
+    s.pages = {"tl": {"title": "Timeline", "grid": {"cols": 12, "rows": n},
+                      "boxes": [{"widget": "timeline", "at": [0, 0, 12, n]}]}}
+    g = render_page(s, "tl", cols, rows, LINUX_BLOCKS, 0, info(page_name="tl", page_count=1, now=s.clock()))
+    check_golden(f"timeline_{cols}x{rows}", g)
+
+
+def test_linux_profile_uses_stock_glyphs():
+    s = mk_store()
+    _, lines = draw(s, {}, 60, 5, LINUX)
+    assert "\u2593" not in "".join(lines)

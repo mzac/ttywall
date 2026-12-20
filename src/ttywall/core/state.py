@@ -272,6 +272,10 @@ class Store:
 
         # the message board (#130): kept in the runtime state; a change saves and wakes the render loop
         self.messages = MessageBoard(clock=clock, on_change=self._messages_changed)
+        from ttywall.core.timeline import Timeline
+
+        self.timeline = Timeline()  # incident history (#133), kept in the runtime state
+        self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
         if self.path or self._runtime is not None:
             self._load()
 
@@ -353,6 +357,8 @@ class Store:
         self._series_ro.pop(source_id, None)
         self._status.pop(source_id, None)
         self._widgets.pop(source_id, None)
+        self._facts_up.pop(source_id, None)
+        self.timeline.forget(source_id)
         if self.plugin_state.pop(source_id, None) is not None:
             self._dirty_save()
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
@@ -433,8 +439,30 @@ class Store:
                 changed = True
         if self._expire(now):
             changed = True
+        self._observe(source_id, now)
         if changed:
             self._bump()
+
+    def _level(self, sid: str, now: float) -> int:
+        """The incident level of a source (core/timeline.py): crit, stale/unknown, warn or 0."""
+        from ttywall.core import timeline as TL
+
+        st = self._status.get(sid)
+        level = 0
+        if st is not None and self._source_problem(sid, st, now) is not None:
+            level = TL.STALE
+        for it in self._items.get(sid, {}).values():
+            if it.severity >= Severity.CRIT:
+                return TL.CRIT
+            if it.severity is Severity.UNKNOWN:
+                level = TL.STALE
+            elif it.severity is Severity.WARN and not level:
+                level = TL.WARN
+        return level
+
+    def _observe(self, sid: str, now: float) -> None:
+        if sid in self._status and self.timeline.observe(sid, self._level(sid, now), now):
+            self._dirty_save()
 
     def set_source_status(
         self,
@@ -467,6 +495,7 @@ class Store:
             return
         if new != st:
             self._status[source_id] = new
+            self._observe(source_id, now)
             self._bump()
 
     def sweep_stale(self) -> None:
@@ -485,12 +514,28 @@ class Store:
         return SourceView(
             source_id=source_id,
             items=tuple(self._items.get(source_id, {}).values()),
-            facts=self._facts_ro.get(source_id) or _NO_FACTS,
+            facts=self._facts_with_uptime(source_id),
             status=st,
             now=self.clock(),
             tz=self.timezone,
             series=self._series_ro.get(source_id) or _NO_SERIES,
         )
+
+    def _facts_with_uptime(self, sid: str) -> Mapping[str, Any]:
+        """The facts of a source plus ``uptime_24h/7d/30d`` (percent, core/timeline.py) once it has history; recomputed
+        every 30 s at most. A fact the plugin publishes under the same name wins."""
+        base = self._facts_ro.get(sid) or _NO_FACTS
+        now = self.clock()
+        up = self.timeline.facts(sid, now) if sid in self._status else {}
+        if not up:
+            return base
+        bucket = int(now // 30)
+        hit = self._facts_up.get(sid)
+        if hit is not None and hit[0] is base and hit[1] == bucket:
+            return hit[2]
+        merged = MappingProxyType({**up, **base})
+        self._facts_up[sid] = (base, bucket, merged)
+        return merged
 
     # ---- problems ----------------------------------------------------------------
 
@@ -604,7 +649,10 @@ class Store:
         Call about once a second. Bumps the version when something changed.
         """
         self.sweep_stale()
-        changed = self._expire(self.clock())
+        now = self.clock()
+        for sid in list(self._status):
+            self._observe(sid, now)  # a source past its start-up grace without data is a problem too
+        changed = self._expire(now)
         if changed:
             self._bump()
         return changed
@@ -987,6 +1035,7 @@ class Store:
             "displays": self._display,
             "provenance": self._prov,
             "messages": self.messages.to_doc(),
+            "timeline": self.timeline.to_doc(self.clock()),
             "timers": self.timers_state,
             "display_missing": self.display_missing,
             "plugins": self.plugin_state,
@@ -1037,6 +1086,7 @@ class Store:
                     if ok:
                         self._display[str(did)]["radar"] = ok
             self.messages.load(data.get("messages"))
+            self.timeline.load(data.get("timeline"), self.clock())
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():
                     if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace
