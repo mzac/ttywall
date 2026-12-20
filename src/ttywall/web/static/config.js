@@ -330,7 +330,9 @@
     });
     return simple ? o : null;
   }
-  function rowsField(name, s, value, required) {
+  // rs (optional): {prefix, first, names: [secret names], stored: {name: info}, refs: {name: kind}}: each row carries the
+  // write-only address of its own secret (<prefix><first + row>); reordering or removing rows moves the stored secret along
+  function rowsField(name, s, value, required, rs) {
     var os = rowSchema(s), cols = Object.keys(os.properties), need = os.required || [];
     var strFields = (s['x-ttywall'] || {}).string_fields || [];  // how an entry written as one string maps to the columns
     var label = s.title || name;
@@ -344,8 +346,15 @@
       return r;
     }
     var rows = (Array.isArray(value) ? value : []).map(fromValue);
+    function sname(i) { return rs.prefix + (rs.first + i); }
+    if (rs) {
+      // a stored address past the last entry keeps a row of its own: it must stay visible and removable
+      var top = -1; rs.names.forEach(function (n) { var k = Number(n.slice(rs.prefix.length)) - rs.first; if (rs.stored[n] || rs.refs[n]) top = Math.max(top, k); });
+      while (rows.length <= top && rows.length < rs.max) rows.push({});
+      rows.forEach(function (r, i) { r._origin = i; });
+    }
     if (!rows.length) rows.push({});
-    var head = el('tr', {}, cols.map(function (c) { var p = os.properties[c]; return el('th', { text: (p.title || c) + (need.indexOf(c) >= 0 ? ' *' : '') }); }).concat([el('th', { text: '' })]));
+    var head = el('tr', {}, cols.map(function (c) { var p = os.properties[c]; return el('th', { text: (p.title || c) + (need.indexOf(c) >= 0 ? ' *' : '') }); }).concat(rs ? [el('th', { text: 'Address (write-only)' })] : [], [el('th', { text: '' })]));
     var body = el('tbody', {});
     var table = el('table', { 'class': 'rows-table' }, [el('thead', {}, [head]), body]);
     var wrap = el('div', { id: 'f-' + name, 'data-name': name, 'data-kind': 'rows', 'class': 'rows-field', role: 'group', 'aria-label': label });
@@ -370,6 +379,18 @@
       inp.addEventListener('input', upd); inp.addEventListener('change', upd);
       return el('td', { 'data-label': p.title || c }, [inp]);
     }
+    function addrCell(r, i) {
+      // the address of this row: write-only; the stored state is the one of the row's own secret, wherever the row stands now
+      // a _file/_env reference is a key of the configuration: it stays with the position, not with the row
+      var on = r._origin == null ? null : sname(r._origin), st = on && rs.stored[on], ref = !st && rs.refs[sname(i)];
+      var inp = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Address, row ' + (i + 1), placeholder: st && !r._clear ? '********' : '' });
+      inp.dataset.rowSecret = String(i); inp.value = r._typed || '';
+      inp.addEventListener('input', function () { r._typed = inp.value; });
+      var state = r._clear ? 'will be cleared when you save' : st ? (st.needs_reentry ? 'stored, but cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : ref ? 'read from a ' + ref + ' named in the configuration' : 'not set';
+      var kids = [inp, el('span', { 'class': 'field-help', text: state })];
+      if (st && !r._clear) kids.push(btn('Clear stored value', function () { r._clear = true; render(); }, 'row-clear-secret'));
+      return el('td', { 'data-label': 'Address (write-only)', 'class': 'rows-secret' }, kids);
+    }
     function render() {
       body.textContent = '';
       rows.forEach(function (r, i) {
@@ -379,16 +400,34 @@
           btn('Remove', function () { rows.splice(i, 1); if (!rows.length) rows.push({}); render(); }, 'row-remove')]);
         tools.querySelector('.row-up').disabled = i === 0; tools.querySelector('.row-down').disabled = i === rows.length - 1;
         [].forEach.call(tools.querySelectorAll('button'), function (b) { b.setAttribute('aria-label', b.textContent + ' row ' + (i + 1)); });
-        body.appendChild(el('tr', { 'class': 'row-entry' }, cols.map(function (c) { return cell(r, c, i); }).concat([tools])));
+        body.appendChild(el('tr', { 'class': 'row-entry' }, cols.map(function (c) { return cell(r, c, i); }).concat(rs ? [addrCell(r, i)] : [], [tools])));
       });
     }
     render();
     wrap.appendChild(el('div', { 'class': 'rows-scroll' }, [table]));
-    wrap.appendChild(btn('Add row', function () { rows.push({}); render(); var l = body.lastChild.querySelector('input,select'); if (l) l.focus(); }, 'row-add'));
+    wrap.appendChild(btn('Add row', function () { if (rs && rows.length >= rs.max) return; rows.push({}); render(); var l = body.lastChild.querySelector('input,select'); if (l) l.focus(); }, 'row-add'));
     // the entries as the option's value: rows with nothing in them are dropped, empty cells left out
+    function kept(r) {
+      if (cols.some(function (c) { return r[c] !== undefined && r[c] !== ''; })) return true;
+      return !!rs && (!!r._typed || (r._origin != null && !r._clear && !!(rs.stored[sname(r._origin)] || rs.refs[sname(r._origin)])));
+    }
     wrap._rows = function () {
-      return rows.map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; })
-        .filter(function (o) { return Object.keys(o).length; });
+      return rows.filter(kept).map(function (r) { var o = {}; cols.forEach(function (c) { if (r[c] !== undefined && r[c] !== '') o[c] = r[c]; }); return o; });
+    };
+    // the typed addresses by the secret name of the row's new place, and the stored ones to move there (null: delete)
+    if (rs) wrap._secrets = function () {
+      var out = {};
+      rows.filter(kept).forEach(function (r, j) { if (r._typed) out[sname(j)] = r._typed; });
+      return out;
+    };
+    if (rs) wrap._moves = function () {
+      var k = rows.filter(kept), out = {};
+      for (var j = 0; j < rs.max; j++) {
+        var n = sname(j), r = k[j], from = null;
+        if (r && r._origin != null && !r._clear && rs.stored[sname(r._origin)]) from = sname(r._origin);
+        if (from !== n && (from !== null || rs.stored[n])) out[n] = from;
+      }
+      return out;
     };
     return el('div', { 'class': 'field-rows' }, [el('span', { 'class': 'rows-label', text: label + (required ? ' *' : '') }), tip(s.description, label), wrap]);
   }
@@ -524,7 +563,7 @@
       var g; try { g = gather(); } catch (e) { err(e); return; }
       var id = current.mode === 'add' ? (($('src-id') && $('src-id').value.trim()) || 'test') : current.id;
       var old = btn.textContent; btn.disabled = true; btn.textContent = 'reading the list...'; clearErr();
-      api('POST', 'plugins/' + encodeURIComponent(id) + '/choices', { type: current.type, field: btn.dataset.choices, config: g.config, secrets: g.secrets }).then(function (d) {
+      api('POST', 'plugins/' + encodeURIComponent(id) + '/choices', withMoves({ type: current.type, field: btn.dataset.choices, config: g.config, secrets: g.secrets }, g)).then(function (d) {
         showPicker(input, multi, btn.dataset.title || t.title, d.choices || [], !!d.truncated);
       }, err).then(function () { btn.disabled = false; btn.textContent = old; });
     }
@@ -608,7 +647,21 @@
       var main = el('div', { id: 'src-options' });
       var keys = Object.keys(props).filter(function (k) { return (t.secrets || {})[k] === undefined; });
       keys = keys.filter(function (k) { return req.indexOf(k) >= 0; }).concat(keys.filter(function (k) { return req.indexOf(k) < 0; }));
-      keys.forEach(function (k) { main.appendChild(field(k, props[k], opts[k], req.indexOf(k) >= 0)); });
+      var rowSecretNames = [];
+      keys.forEach(function (k) {
+        var rsh = (props[k]['x-ttywall'] || {}).row_secret;
+        if (rsh && rowSchema(props[k])) {
+          var rs = { prefix: rsh.prefix, first: rsh.first, max: props[k].maxItems || 10, names: [], stored: {}, refs: {} };
+          Object.keys(t.secrets || {}).forEach(function (n) {
+            if (n.indexOf(rs.prefix) === 0 && /^\d+$/.test(n.slice(rs.prefix.length)) && Number(n.slice(rs.prefix.length)) >= rs.first) {
+              rs.names.push(n); rowSecretNames.push(n);
+              var st = src && src.secrets.filter(function (x) { return x.name === n; })[0]; if (st) rs.stored[n] = st;
+              if (src && src.secret_refs && src.secret_refs[n]) rs.refs[n] = src.secret_refs[n];
+            }
+          });
+          main.appendChild(rowsField(k, props[k], opts[k], req.indexOf(k) >= 0, rs));
+        } else main.appendChild(field(k, props[k], opts[k], req.indexOf(k) >= 0));
+      });
       form.appendChild(main);
       var det = el('details', {}, [el('summary', { text: 'Connection options' })]);
       var common = el('div', { id: 'src-common' });
@@ -620,7 +673,7 @@
       det.appendChild(common); form.appendChild(det);
       var names = Object.keys(t.secrets || {});
       var multiNames = names.filter(function (n) { return (t.secrets_multiline || []).indexOf(n) >= 0; });
-      var plainNames = names.filter(function (n) { return multiNames.indexOf(n) < 0; });
+      var plainNames = names.filter(function (n) { return multiNames.indexOf(n) < 0 && rowSecretNames.indexOf(n) < 0; });
       function secretField(n) {
         var stored = src && src.secrets.filter(function (s) { return s.name === n; })[0];
         var ref = src && src.secret_refs && src.secret_refs[n];
@@ -660,7 +713,17 @@
       Object.keys(c2).forEach(function (k) { cfg[k] = c2[k]; });
       var sec = {};
       form.querySelectorAll('[data-secret]').forEach(function (n) { if (n.value) sec[n.dataset.secret] = n.value; });
-      return { config: cfg, secrets: sec };
+      var moves = {};
+      form.querySelectorAll('.rows-field').forEach(function (w) {
+        if (!w._moves) return;
+        Object.assign(sec, w._secrets()); Object.assign(moves, w._moves());
+      });
+      return { config: cfg, secrets: sec, moves: moves };
+    }
+    // the stored addresses of reordered rows (secret_moves): Save moves them, Test and the pickers read them where they will be
+    function withMoves(body, g) {
+      if (current.mode !== 'add' && g.moves && Object.keys(g.moves).length) body.secret_moves = g.moves;
+      return body;
     }
     function contextSelect(names, current) {
       // the context field becomes a list of the names read from the file; the chosen value is kept
@@ -729,7 +792,7 @@
       if (current.mode === 'add') {
         var id = $('src-id').value.trim();
         p = api('POST', 'plugins', { id: id, type: current.type, config: g.config, secrets: g.secrets });
-      } else p = api('PUT', 'plugins/' + encodeURIComponent(current.id), { config: g.config, secrets: g.secrets });
+      } else p = api('PUT', 'plugins/' + encodeURIComponent(current.id), withMoves({ config: g.config, secrets: g.secrets }, g));
       p.then(reload, err);
     });
     form.addEventListener('click', function (ev) {
@@ -751,7 +814,7 @@
         var g; try { g = gather(); } catch (e) { err(e); return; }
         var id = current.mode === 'add' ? ($('src-id').value.trim() || 'test') : current.id;
         note('test-result', 'testing...'); note('src-test-result', 'testing...');
-        api('POST', 'plugins/' + encodeURIComponent(id) + '/test', { type: current.type, config: g.config, secrets: g.secrets }).then(function (d) {
+        api('POST', 'plugins/' + encodeURIComponent(id) + '/test', withMoves({ type: current.type, config: g.config, secrets: g.secrets }, g)).then(function (d) {
           var msg = (d.ok ? 'OK: ' : 'Failed: ') + d.message;
           note('test-result', msg); note('src-test-result', msg);
           if (!d.ok && d.field) { unmarkFields(); markField({ field: d.field, message: d.message }); }   // a refusal about one option

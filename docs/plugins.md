@@ -408,6 +408,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `unit` | text shown after the input (s, %, h) |
 | `choices` | name of a list the plugin offers through choices() (a Choose from the list button) |
 | `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
+| `row_secret` | arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it |
 | `fact_refs` | list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>) |
 <!-- END GENERATED:form-keywords -->
 
