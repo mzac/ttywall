@@ -124,9 +124,10 @@ class CephPlugin(Plugin):
         total_b = first(data, "ceph_cluster_total_bytes")
         used_b = first(data, "ceph_cluster_total_used_bytes")
         pct = used_b / total_b * 100 if total_b and used_b is not None else None
+        cap_warn = float(config.get("capacity_warn", 75)) or None
+        cap_crit = float(config.get("capacity_crit", 90)) or None
         if pct is not None:
-            cs = threshold_severity(pct, float(config.get("capacity_warn", 75)) or None,
-                                    float(config.get("capacity_crit", 90)) or None)
+            cs = threshold_severity(pct, cap_warn, cap_crit)
             items.append(Item("capacity", "Ceph capacity", cs, f"{pct:.0f}% used", labels={"kind": "capacity"}))
 
         names = {l.get("pool_id", ""): clean(l.get("name", "")) for l, _ in data.get("ceph_pool_metadata", [])}
@@ -140,7 +141,8 @@ class CephPlugin(Plugin):
                  "checks": checks[:50], "osd_total": len(up), "osd_up": len(up) - len(down),
                  "osd_in": sum(1 for d in up if inn.get(d, 1) >= 1), "osd_down": len(down), "osd_out": len(out),
                  "osds_down": down[:50], "osds_out": out[:50], "pgs": pgs, "capacity_bytes": total_b,
-                 "used_bytes": used_b, "used_pct": pct, "pools": pools[:30],
+                 "used_bytes": used_b, "used_pct": pct, "capacity_warn": cap_warn, "capacity_crit": cap_crit,
+                 "pools": pools[:30],
                  "problem_count": sum(1 for i in items if i.severity >= Severity.WARN)}
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -207,9 +209,9 @@ class OsdsWidget:
             y += 1
         pgs = f.get("pgs") or {}
         if pgs and y < canvas.h:
-            clean, total = pgs.get("clean", 0), pgs.get("total", 0)
+            n_clean, n_total = pgs.get("clean", 0), pgs.get("total", 0)
             bad = [(k, v) for k, v in pgs.items() if k in PG_BAD and v > 0]
-            meter_row(canvas, y, "PG clean", clean / total if total else 0.0, f"{clean}/{total}",
+            meter_row(canvas, y, "PG clean", n_clean / n_total if n_total else 0.0, f"{n_clean}/{n_total}",
                       C_RED if any(k in PG_CRIT for k, _ in bad) else C_YELLOW if bad else C_GREEN, 8, 9)
             y += 1
             line = " ".join(f"{k} {v}" for k, v in bad + [(k, pgs[k]) for k in PG_BUSY if pgs.get(k)])
@@ -235,14 +237,19 @@ class CapacityWidget:
         if pct is None:
             notice(canvas, view, "no capacity data" if view.facts else "no data")
             return
-        fg = C_RED if pct >= 90 else C_YELLOW if pct >= 75 else C_GREEN
+        warn, crit = f.get("capacity_warn"), f.get("capacity_crit")
+
+        def colour(q: float, ok: int) -> int:
+            return C_RED if crit and q >= crit else C_YELLOW if warn and q >= warn else ok
+
+        fg = colour(pct, C_GREEN)
         meter_row(canvas, 0, "raw", pct / 100, f"{pct:.0f}% {_size(f['used_bytes'])}/{_size(f['capacity_bytes'])}", fg, 5, 16)
         pools = f.get("pools") or []
         if self.max:
             pools = pools[: self.max]
         for y, p in enumerate(pools[: max(0, canvas.h - 1)], 1):
             q = p["used_pct"]
-            meter_row(canvas, y, p["name"], q / 100, f"{q:.0f}%", C_RED if q >= 90 else C_YELLOW if q >= 75 else C_DIM, 12, 4)
+            meter_row(canvas, y, p["name"], q / 100, f"{q:.0f}%", colour(q, C_DIM), 12, 4)
 
 
 CephPlugin.widgets = {"health": HealthWidget, "capacity": CapacityWidget, "osds": OsdsWidget,

@@ -145,3 +145,10 @@ async def test_widgets_survive_tiny_empty_and_stale_views(fake):
         for w in ZfsPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_capacity_severity_kept_apart_from_state(fake):
+    fake.text = zfs_exporter_page({"tank": (1, 10 * T, 9.5 * T), "fast": (1, 10 * T, 1 * T)})
+    pools = {p["name"]: p for p in (await poll(fake)).facts["pools"]}
+    assert pools["tank"]["cap_severity"] == "crit" and pools["fast"]["cap_severity"] == "ok"
+    assert pools["tank"]["severity"] == pools["fast"]["severity"] == "crit"

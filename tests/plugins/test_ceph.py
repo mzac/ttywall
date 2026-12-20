@@ -70,9 +70,12 @@ async def test_checks_osds_pgs_and_capacity(fake):
     assert k["pg/degraded"].severity is Severity.WARN and k["pg/degraded"].detail == "12 of 128"
     assert k["pg/inactive"].severity is Severity.CRIT
     assert k["capacity"].severity is Severity.CRIT
-    k = by_key(await poll(fake, severity={"osd_down": "crit", "pg": "info"}, capacity_crit=0, capacity_warn=0))
+    snap = await poll(fake, severity={"osd_down": "crit", "pg": "info"}, capacity_crit=0, capacity_warn=0)
+    k = by_key(snap)
     assert k["osd/osd.1"].severity is Severity.CRIT and k["pg/degraded"].severity is Severity.INFO
     assert k["capacity"].severity is Severity.OK
+    # the capacity widget colours with the configured thresholds (off here)
+    assert snap.facts["capacity_warn"] is None and snap.facts["capacity_crit"] is None
 
 
 async def test_ignored_check_and_old_release_without_detail(fake):

@@ -107,6 +107,7 @@ class ZfsPlugin(Plugin):
             key = "degraded" if state == "DEGRADED" else "offline" if state == "OFFLINE" else "faulted"
             s = Severity.OK if state == "ONLINE" else Severity.parse(sev[key])
             reasons = [] if state == "ONLINE" else [state]
+            cs = Severity.OK
             pct = alloc[pool] / size[pool] * 100 if size.get(pool) and pool in alloc else None
             if pct is not None:
                 cs = threshold_severity(pct, warn, crit)
@@ -121,7 +122,8 @@ class ZfsPlugin(Plugin):
                               (f"ONLINE, {pct:.0f}% used" if pct is not None else "ONLINE"), labels={"kind": "pool"}))
             pools.append({"name": pool, "state": state, "used_pct": pct, "size": size.get(pool),
                           "allocated": alloc.get(pool), "frag": frag.get(pool) if pool in frag else None,
-                          "readonly": bool(ro.get(pool)), "severity": s.name.lower()})
+                          "readonly": bool(ro.get(pool)), "severity": s.name.lower(),
+                          "cap_severity": cs.name.lower()})
         facts = {"pools": pools, "pool_count": len(pools),
                  "unhealthy": sum(1 for p in pools if p["state"] != "ONLINE"),
                  "problem_count": sum(1 for i in items if i.severity >= Severity.WARN),
@@ -169,9 +171,10 @@ class PoolsWidget:
             s = p["severity"]
             fg = C_RED if s == "crit" else C_YELLOW if s == "warn" else C_GREEN
             u = p["used_pct"]
+            cap = p.get("cap_severity", "ok")
             rows.append((Cell(p["state"][:8], fg, s != "ok"), Cell(p["name"], C_WHITE),
-                         Cell(f"{u:.0f}%" if u is not None else "-", C_RED if u is not None and s == "crit" and p["state"] == "ONLINE"
-                              else C_YELLOW if u is not None and s == "warn" else C_DIM),
+                         Cell(f"{u:.0f}%" if u is not None else "-",
+                              C_RED if cap == "crit" else C_YELLOW if cap == "warn" else C_DIM),
                          Cell(_size(p["size"]), C_DIM),
                          Cell(f"{p['frag'] * 100 if p['frag'] is not None and p['frag'] <= 1 else p['frag']:.0f}%"
                               if p["frag"] is not None else "-", C_DIM)))
