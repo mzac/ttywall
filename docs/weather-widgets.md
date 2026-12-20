@@ -60,7 +60,7 @@ The box border follows the problems of the sources read, like a `value` box.
 
 ## Pixel weather widgets (graphics displays)
 
-Eight widgets that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
+Thirteen widgets (eight, plus five of set 2 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
 and text on text displays, the web mirror and `/view`. They read the [weather data contract](weather-contract.md), so
 any weather source works (`weatherflow`, `weather`, a Home Assistant weather entity); the box says which with
 `source`. Values stay in the source's units: wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
@@ -76,6 +76,20 @@ the Beaufort force are converted from it. Past `stale` seconds (default 600) the
 | `rain_gauge` | graduated tube with today's rain (scale 5, 10, 25 ... by the amount), rate with its band word and colour, hourly bars from `rain_history`, drops falling only while it rains | `12.4 mm today`, `rate 9.8 mm/h HEAVY`, a sparkline | 36x24 |
 | `uv_meter` | the index on a chip in the WHO colour, risk word, 11 segments, solar radiation | `UV 7 HIGH` and 11 coloured cells | 36x15 |
 | `anemometer` | three cups, rotation follows the speed, translucent blur from Beaufort 8, force and name | `Bft 5 Fresh breeze` and a 13-cell bar | 48x15 |
+
+Set 2 (#565) shares the look of the weather scene (the scene's icons, moon and rain drop, the Beaufort and temperature colours):
+
+| Widget | Picture | Text version | Pixel size (best) |
+|---|---|---|---|
+| `wind_rose` | 16 petals (8 when the source only has `wind_dir_hist`) as long as their share of the last 10 minutes' samples, stacked by speed band in the Beaufort colours (`wind_dir_bands`; one colour without bands), share rings, the dominant direction in the middle, an arrow on the rim at the wind now | `SE 31% of 71 samples`, a row of bars per petal, N/E/S/W | 40x20 cells |
+| `wind_trace` | direction dots over time (north at both ends of the axis) in the Beaufort colour of the speed, the speed as bars under it; reads `wind_dir_history` (the contract's direction list) and `wind_history` | head line, cardinal letters per step, a speed sparkline | 64x18 |
+| `lightning` | distance rings (the source's band edges, else 5/10/20/40 km or 3/6/12/25 mi), each zone shaded by its strikes in the last 3 h, the newest strike's zone outlined in a colour that follows its distance (no bearing is known, so nothing is placed on a side), the count in the last hour, last distance and age | `* 14 strikes/1 h, last 8 km 3 min ago` and a bar per zone | 36x22 |
+| `sun_arc` | horizon, the day's path with the sun disc at its time (dim on the horizon at night), sunrise, sunset, day length and change against yesterday, daylight left, the moon with its phase | the `suntimes` text plus the moon | 50x16 |
+| `forecast_strip` | columns of weekday (or hour), icon, high, low and chance of rain from the `daily` (or `hourly`) fact; as many columns as fit the box | the `forecast` text | 80x12 |
+
+`sun_arc` takes its times from `sunrise_ts`/`sunset_ts` (or `sunrise`/`sunset`) facts, else from the options `latitude` and
+`longitude`. `forecast_strip` takes `mode` (`daily` | `hourly`), `count` and `step` like `forecast`. None of the set 2 widgets
+moves; they redraw when the data changes (the sun once a minute).
 
 Options: `source`, `stale`, `pixels` (`auto` | `off`: `off` always draws text), `wind_compass` `max` (end of the speed
 ring in the source's wind unit, default 40 kt), `thermometer` and `barometer` `min`/`max` (a fixed scale), `rain_gauge`

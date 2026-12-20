@@ -101,6 +101,21 @@ def bucketise(points: Sequence[tuple[float, float]], t0: float, t1: float, n: in
     return out
 
 
+def bucket_dirs(points: Sequence[tuple[float, float]], t0: float, t1: float, n: int) -> list[float | None]:
+    """Wind directions (degrees) in ``n`` equal buckets over [t0, t1): the vector mean per bucket, None where nothing
+    was heard. Always ``n`` long (``wind_dir_history`` ends now, like the other ``*_history`` lists)."""
+    if t1 <= t0 or n <= 0:
+        return []
+    width = (t1 - t0) / n
+    sums = [[0.0, 0.0] for _ in range(n)]
+    for t, d in points:
+        if t0 <= t < t1:
+            b = sums[min(n - 1, int((t - t0) / width))]
+            b[0] += math.sin(math.radians(d))
+            b[1] += math.cos(math.radians(d))
+    return [None if abs(x) + abs(y) < 1e-9 else round(math.degrees(math.atan2(x, y)) % 360) % 360 for x, y in sums]
+
+
 class WeatherFlowPlugin(Plugin):
     api = 1
     name = "weatherflow"
@@ -116,7 +131,8 @@ class WeatherFlowPlugin(Plugin):
         "pressure_tendency", "wind", "wind_gust", "wind_lull", "wind_dir", "wind_period", "rain_rate", "rain_today",
         "rain_yesterday", "rain_month", "rain_year", "uv", "solar", "illuminance", "lightning_count", "lightning_dist",
         "lightning_time", "observed_ts", "temp_high", "temp_low", "temp_high_time", "temp_low_time", "temp_history",
-        "pressure_history", "wind_history", "rain_history", "hourly", "daily", "condition", "condition_code"})
+        "pressure_history", "wind_history", "wind_dir_history", "rain_history", "hourly", "daily", "condition",
+        "condition_code"})
     default_interval = 30.0
     config_schema = {
         "type": "object",
@@ -235,6 +251,7 @@ class WeatherFlowPlugin(Plugin):
         self.strike_obs: deque[tuple[float, float]] = deque(maxlen=300)
         self.last_strike: tuple[float, float | None, float | None] | None = None
         self.rapid: deque[tuple[float, float, float | None]] = deque(maxlen=int(WIND_WINDOW / 2) + 20)
+        self.dir_series: deque[tuple[float, float]] = deque(maxlen=2 * (HOURS_KEPT * 60 + 60))   # (time, wind direction), memory only
         self.device: dict[str, Any] = {}
         self.hubinfo: dict[str, Any] = {}
         self.dirty = False
@@ -453,6 +470,8 @@ class WeatherFlowPlugin(Plugin):
             temp = self.latest.get("temp")
             slp = tp.sea_level(self.latest.get("pressure"), temp, self.elevation)
             self.series.append((ts, temp, slp, self.latest.get("wind_avg"), pkt.get("rain")))
+            if self.latest.get("wind_avg") and self.latest.get("wind_dir") is not None:
+                self.dir_series.append((ts, float(self.latest["wind_dir"]) % 360))
             if not self.coarse or ts - self.coarse[-1][0] >= COARSE_STEP:
                 self.coarse.append((ts, _r(temp, 2), _r(slp, 2)))
             self._extremes(ts, temp, slp)
@@ -658,6 +677,7 @@ class WeatherFlowPlugin(Plugin):
         f["temp_history"] = [_r(self._t(v)) for v in bucketise([(p[0], p[1]) for p in pts if p[1] is not None], t0, t1, n)]
         f["pressure_history"] = [_r(self._p(v), 2) for v in bucketise([(p[0], p[2]) for p in pts if p[2] is not None], t0, t1, n)]
         f["wind_history"] = [_r(self._w(v)) for v in bucketise([(p[0], p[3]) for p in pts if p[3] is not None], t0, t1, n)]
+        f["wind_dir_history"] = bucket_dirs([p for p in self.dir_series if t0 <= p[0] <= t1], t0, t1, n)
         f["rain_history"] = [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, t1, n, "sum")]
         f["history_hours"] = self.hours
         f.update(self._derived(now, f))

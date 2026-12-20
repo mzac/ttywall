@@ -172,6 +172,7 @@ facts (today's `high` and `low` of that source are `temp_high` and `temp_low` he
 | `uv`, `illuminance`, `solar` | UV index, lux, W/m2 |
 | `lightning_1h`, `lightning_dist`, `lightning_age` | strikes in the last hour, distance of the last one, minutes since |
 | `battery`, `rssi`, `hub_rssi`, `uptime`, `hub_uptime`, `firmware`, `hub_firmware`, `sensors`, `sensor_notes`, `sensor_raw`, `station`, `hub` | station health (`sensors`: failed sensors or `ok`; `sensor_notes`: lightning noise/disturber; `sensor_raw`: undocumented `sensor_status` bits in hex, empty when none) |
+| `wind_dir_history` | as `wind_history`, the direction per step (vector mean, `null` where it was calm or nothing was heard; memory only, empty after a restart) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | up to 60 steps over `history_hours` (rain is the sum per step) |
 | `wind_ms`, `wind_gust_ms`, `wind_lull_ms`, `wind_now_ms`, `beaufort` | the same speeds in m/s whatever `wind_unit` is, and the Beaufort number of the average (knot bands) |
 | `wind_2min`, `wind_2min_dir`, `wind_2min_dir_text` | 2-minute mean speed and direction (direction absent when calm) |

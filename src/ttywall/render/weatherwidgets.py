@@ -136,12 +136,19 @@ WX_SCHEMAS: dict[str, dict[str, Any]] = {
                                   "description": "today's rain at the top of the tube (default: 5, 10, 25 ... by the amount)"}),
     "uv_meter": _wx_schema(),
     "anemometer": _wx_schema(),
+    "wind_rose": _wx_schema(),
+    "wind_trace": _wx_schema(),
+    "lightning": _wx_schema(),
+    "sun_arc": _wx_schema(**{"latitude": SUN_SCHEMA["properties"]["latitude"], "longitude": SUN_SCHEMA["properties"]["longitude"]}),
+    "forecast_strip": _wx_schema(**{k: v for k, v in FORECAST_SCHEMA["properties"].items() if k in ("mode", "count", "step")}),
 }
 SCHEMAS = {"wind": WIND_SCHEMA, "trend": TREND_SCHEMA, "suntimes": SUN_SCHEMA, "forecast": FORECAST_SCHEMA, "history": HISTORY_SCHEMA,
            **WX_SCHEMAS}
 TITLES = {"wind": "WIND", "trend": "TREND", "suntimes": "SUN", "forecast": "FORECAST", "history": "HISTORY",
           "wind_compass": "WIND", "thermometer": "TEMPERATURE", "wind_sock": "WINDSOCK", "barometer": "PRESSURE",
-          "humidity": "HUMIDITY", "rain_gauge": "RAIN", "uv_meter": "UV", "anemometer": "ANEMOMETER"}
+          "humidity": "HUMIDITY", "rain_gauge": "RAIN", "uv_meter": "UV", "anemometer": "ANEMOMETER",
+          "wind_rose": "WIND ROSE", "wind_trace": "WIND DIRECTION", "lightning": "LIGHTNING", "sun_arc": "SUN",
+          "forecast_strip": "FORECAST"}
 
 
 def shown_sources(widget: str, options: Mapping[str, Any] | None) -> set[str]:
@@ -602,8 +609,11 @@ def parse_time(v: Any, day: date, tz: str) -> float | None:
 
 
 def draw_suntimes(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
+    draw_suntimes_view(canvas, get_view(store, str(o.get("source") or "")), o, now)
+
+
+def draw_suntimes_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any], now: float) -> None:
     w, h = canvas.w, canvas.h
-    view = get_view(store, str(o.get("source") or ""))
     tz = view.tz if view is not None else "UTC"
     live = is_live(view, float(o.get("stale") or STALE_OBS * 6)) if view is not None else True
     today = local_dt(now, tz).date()
@@ -667,10 +677,13 @@ def _zoned(text: str, tz: str) -> str:
 
 
 def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
+    draw_forecast_view(canvas, get_view(store, str(o.get("source") or "")), o, now)
+
+
+def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any], now: float) -> None:
     from ttywall.plugins.weather import WEEKDAYS, describe
 
     w, h = canvas.w, canvas.h
-    view = get_view(store, str(o.get("source") or ""))
     live = is_live(view, float(o.get("stale") or STALE_FORECAST))
     hourly = o.get("mode") == "hourly"
     raw = view.facts.get("hourly" if hourly else "daily") if view is not None else None

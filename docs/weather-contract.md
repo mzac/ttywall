@@ -38,6 +38,7 @@ Rules:
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
 | `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
+| `wind_dir_history` | | the same, wind directions in degrees (`null` where unknown), for the wind trace |
 
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
 `lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.

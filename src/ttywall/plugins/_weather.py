@@ -52,6 +52,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "temp_history": ("temp_unit", "evenly spaced list ending now (meteogram)"),
     "pressure_history": ("pressure_unit", "evenly spaced list ending now"),
     "wind_history": ("wind_unit", "evenly spaced list ending now"),
+    "wind_dir_history": ("", "evenly spaced list of wind directions in degrees ending now (null = unknown)"),
     "rain_history": ("rain_unit", "evenly spaced list ending now"),
 }
 UNIT_FACTS = ("temp_unit", "wind_unit", "pressure_unit", "rain_unit", "dist_unit")
