@@ -18,6 +18,7 @@ resources:
 # - ingress.yaml          # optional: a web interface host name (copy and edit it first)
 # - httproute.yaml        # optional: Gateway API HTTPRoute instead of ingress.yaml (copy and edit it first)
 # - service-ssh.yaml      # optional: the SSH pty viewer (off by default; needs a host key Secret)
+# - rbac-longhorn.yaml    # opt-in: read access to the longhorn.io resources for the longhorn plugin
 # - rbac-kubelet-stats.yaml  # opt-in: node disk/network/uptime (nodes/proxy get; read its warning first)
 labels:
   - pairs:

@@ -34,6 +34,14 @@ def test_kubelet_stats_rbac_is_opt_in_and_get_only():
     assert role["rules"] == [{"apiGroups": [""], "resources": ["nodes/proxy"], "verbs": ["get"]}]
 
 
+def test_longhorn_rbac_is_opt_in_and_read_only():
+    k = yaml.safe_load((K / "kustomization.yaml").read_text())
+    assert "rbac-longhorn.yaml" not in k["resources"]
+    role = next(d for d in docs("rbac-longhorn.yaml") if d["kind"] == "ClusterRole")
+    check_rules(role["rules"])
+    assert [r["apiGroups"] for r in role["rules"]] == [["longhorn.io"]]
+
+
 def test_deployment_meets_pod_security_restricted():
     dep = docs("deployment.yaml")[0]
     spec = dep["spec"]

@@ -71,6 +71,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `docker` | [Docker](plugins/docker.md) | Unhealthy, restarting and stopped containers and host info of a Docker Engine. |
 | `kubernetes` | [Kubernetes](plugins/kubernetes.md) | Nodes, pods and workloads of a Kubernetes cluster. |
+| `longhorn` | [Longhorn](plugins/longhorn.md) | Longhorn volumes (health, rebuilds), nodes and disks, and backups, from the Kubernetes API. |
 | `talos` | [Talos Linux](plugins/talos.md) | Nodes and services of a Talos Linux cluster (talosctl). |
 
 **Servers**
