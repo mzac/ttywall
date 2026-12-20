@@ -16,6 +16,10 @@ SEVERITY_DEFAULTS = {"failed": "crit", "warning": "warn", "temperature": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 
 
+def _norm(v: Any) -> str:
+    return str(v).strip().lower().removeprefix("/dev/")
+
+
 def _num(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
@@ -43,7 +47,7 @@ class ScrutinyPlugin(Plugin):
                           "description": "A disk at or above this temperature is a warning; 0 switches it off",
                           "x-ttywall": {"order": 2}},
             "ignore": {"type": "array", "items": {"type": "string"}, "title": "Ignored disks",
-                       "description": "One per line: a WWN, serial-less device name (sda) or label that is never a problem",
+                       "description": "One per line: a WWN, device name (sda) or label that is never a problem",
                        "x-ttywall": {"order": 3, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "failed: SMART itself reports failure; warning: Scrutiny's own thresholds are "
@@ -87,17 +91,19 @@ class ScrutinyPlugin(Plugin):
     def _build(self, summary: Mapping[str, Any], config: Mapping[str, Any]) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(config.get("severity") or {})}
         limit = _num(config.get("temp_warn", 55)) or 0
-        ignore = {str(n).lower() for n in (config.get("ignore") or [])}
+        ignore = {_norm(n) for n in (config.get("ignore") or [])} - {""}
         items: list[Item] = []
         disks: list[dict[str, Any]] = []
         for wwn, entry in summary.items():
             dev = entry["device"]
             if not isinstance(dev, dict):
                 raise ValueError("device object expected")
+            if dev.get("archived") is True:  # archived in Scrutiny: hidden from its dashboard too
+                continue
             smart = entry.get("smart") if isinstance(entry.get("smart"), dict) else {}
             name = str(dev.get("device_name") or wwn)[:30]
             label = str(dev.get("label") or "")[:40]
-            if {str(wwn).lower(), name.lower(), label.lower()} & ignore:
+            if {_norm(wwn), _norm(name), _norm(label)} & ignore:
                 continue
             model = str(dev.get("model_name") or "")[:40]
             host = str(dev.get("host_id") or "")[:40]
@@ -109,16 +115,17 @@ class ScrutinyPlugin(Plugin):
                 sevs.append((Severity.parse(sev["failed"]), "SMART failed"))
             if status & 2:
                 sevs.append((Severity.parse(sev["warning"]), "SMART warning"))
-            if temp is not None and limit and temp >= limit:
+            hot = temp is not None and bool(limit) and temp >= limit
+            if hot:
                 sevs.append((Severity.parse(sev["temperature"]), f"{temp:.0f} C"))
             worst = max((s for s, _ in sevs), default=Severity.OK)
             reasons = [t for s, t in sevs if s == worst] if worst != Severity.OK else []
             detail = ", ".join(reasons) or (f"{temp:.0f} C" if temp is not None else "passed")
             title = " ".join(p for p in (f"{host}:" if host else "", f"/dev/{name.removeprefix('/dev/')}", model) if p)
-            items.append(Item(f"disk/{wwn}", title[:80], worst, detail,
+            items.append(Item(f"disk/{wwn}", title[:80], worst, detail, upstream_ack=dev.get("muted") is True,
                               labels={"host": host, "device": name, "kind": "disk", "protocol": str(dev.get("device_protocol") or "")}))
             disks.append({"wwn": str(wwn), "host": host, "device": name, "model": model, "label": label, "temp": temp,
-                          "hours": hours, "status": status,
+                          "hours": hours, "status": status, "hot": hot,
                           "protocol": str(dev.get("device_protocol") or ""),
                           "capacity": _num(dev.get("capacity")), "severity": worst.name.lower()})
         temps = [d["temp"] for d in disks if d["temp"] is not None]
@@ -147,8 +154,15 @@ def _size(b: float | None) -> str:
     return f"{b / 1e6:.0f}M"
 
 
+def _age(hours: float | None) -> str:
+    if hours is None:
+        return "-"
+    days = hours / 24
+    return f"{days:.0f}d" if days < 365 else f"{days / 365:.1f}y"
+
+
 class DisksWidget:
-    """One row per disk, worst first: state, device, model, temperature, power-on days, size. Option ``max``."""
+    """One row per disk, worst first: state, device, model, temperature, power-on time, size. Option ``max``."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -167,15 +181,15 @@ class DisksWidget:
             s = d["severity"]
             word, fg = ("FAIL", C_RED) if s == "crit" else ("WARN", C_YELLOW) if s == "warn" else ("ok", C_GREEN)
             t = d["temp"]
-            hot = s != "ok" and t is not None
+            hot = bool(d.get("hot"))
             rows.append((Cell(word, fg, s != "ok"),
                          Cell((d["host"] + ":" if d["host"] else "") + d["device"], C_WHITE),
                          Cell(d["model"], C_GREY),
                          Cell(f"{t:.0f}C" if t is not None else "-", C_YELLOW if hot else C_DIM),
-                         Cell(f"{d['hours'] / 24:.0f}d" if d["hours"] is not None else "-", C_DIM),
+                         Cell(_age(d["hours"]), C_DIM),
                          Cell(_size(d["capacity"]), C_DIM)))
-        draw_table(canvas, (Column("", 4, 10), Column("DISK", 6, 9, max_width=28), Column("MODEL", 8, 3),
-                            Column("TEMP", 4, 8, "r"), Column("AGE", 3, 5, "r"), Column("SIZE", 4, 4, "r")), rows)
+        draw_table(canvas, (Column("", 4, 10), Column("DISK", 6, 9, max_width=28), Column("MODEL", 12, 3),
+                            Column("TEMP", 4, 8, "r"), Column("AGE", 4, 5, "r"), Column("SIZE", 4, 4, "r")), rows)
 
 
 ScrutinyPlugin.widgets = {"disks": DisksWidget, "problems": ProblemsWidget}

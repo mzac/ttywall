@@ -79,6 +79,17 @@ async def test_both_bits_is_the_worst_and_options(sc):
     assert k[f"disk/{B}"].severity is Severity.OK and k[f"disk/{A}"].severity is Severity.CRIT
 
 
+async def test_empty_ignore_line_archived_and_muted(sc):
+    sc.disks[A] = disk(A, status=1, muted=True)
+    sc.disks[B] = disk(B, "sdb", status=1, archived=True)
+    sc.disks[C] = disk(C, "sdc", status=2, label="backup")
+    k = by_key(await poll(sc, ignore=["", "  "]))
+    assert k[f"disk/{A}"].severity is Severity.CRIT and k[f"disk/{A}"].upstream_ack
+    assert f"disk/{B}" not in k and k[f"disk/{C}"].severity is Severity.WARN and not k[f"disk/{C}"].upstream_ack
+    k = by_key(await poll(sc, ignore=["/dev/sda", "Backup"]))
+    assert set(k) == set()
+
+
 async def test_bearer_token_and_wrong_token_is_auth_error_without_the_secret(sc, caplog):
     caplog.set_level(logging.DEBUG)
     sc.token = TOKEN
@@ -137,7 +148,7 @@ async def test_test_method(sc):
 
 
 async def test_widget_golden_frames(sc):
-    sc.disks[B] = disk(B, "sdb", "EXAMPLE SSD 1TB", status=1, temp=41, hours=9_000, capacity=1_000_204_886_016)
+    sc.disks[B] = disk(B, "sdb", "EXAMPLE SSD 1TB", status=1, temp=41, hours=19_000, capacity=1_000_204_886_016)
     sc.disks[C] = disk(C, "nvme0n1", "EXAMPLE NVME 500GB", temp=62, hours=1_200, capacity=500_107_862_016)
     view = view_of(await poll(sc), now=NOW)
     for name in ("disks", "problems"):

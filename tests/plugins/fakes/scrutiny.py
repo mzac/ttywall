@@ -10,9 +10,11 @@ from tests.plugins.fakes.base import FakeBase
 
 
 def disk(wwn: str, name: str = "sda", model: str = "EXAMPLE DISK 4TB", status: int = 0, temp: int = 34,
-         hours: int = 24_000, host: str = "node1", capacity: int = 4_000_787_030_016) -> dict[str, Any]:
+         hours: int = 24_000, host: str = "node1", capacity: int = 4_000_787_030_016, label: str = "", archived: bool = False,
+         muted: bool = False) -> dict[str, Any]:
     return {"device": {"wwn": wwn, "device_name": name, "model_name": model, "host_id": host, "device_status": status,
-                       "device_protocol": "ATA", "capacity": capacity, "label": ""},
+                       "device_protocol": "ATA", "capacity": capacity, "label": label, "archived": archived,
+                       "muted": muted},
             "smart": {"temp": temp, "power_on_hours": hours, "collector_date": "2026-01-01T00:00:00Z"}}
 
 
