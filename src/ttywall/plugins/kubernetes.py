@@ -1242,7 +1242,7 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
                 (f"backup late: last success {fmt_age(age)} ago" if last else f"backup late: no success in {fmt_age(age)}")
                 if sev is not Severity.OK else
                 f"last success {fmt_age(now - last)} ago" if last else "no successful run yet", c, None,
-                {"backup": f"{ns}/{name}", "backup_last_ok": f"{last:.0f}" if last else ""})
+                {"backup": f"{ns}/{name}", "backup_judged": "1", "backup_last_ok": f"{last:.0f}" if last else ""})
 
     # pvcs and pdbs
     facts["pvcs/total"] = facts["pvcs/bound"] = 0

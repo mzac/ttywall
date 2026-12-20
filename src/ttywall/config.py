@@ -358,6 +358,22 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "screen_signal": {"enum": ["border", "header", "none"]},
                 "flash_rate": {"enum": [0.5, 1]},
                 "flashing": {"type": "boolean"},
+                "backups": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "warn_age": {"$ref": "#/$defs/duration"},
+                        "crit_age": {"$ref": "#/$defs/duration"},
+                        "jobs": {
+                            "type": "array", "maxItems": 100,
+                            "items": {"type": "object", "additionalProperties": False, "required": ["match"],
+                                      "properties": {"match": {"type": "string", "minLength": 1, "maxLength": 80},
+                                                     "warn_age": {"$ref": "#/$defs/duration"},
+                                                     "crit_age": {"$ref": "#/$defs/duration"}}},
+                        },
+                    },
+                },
                 "sources": {
                     "type": "object",
                     "additionalProperties": {
@@ -1052,6 +1068,22 @@ def _problems_policy(p: Mapping[str, Any]) -> ProblemsPolicy:
         pol.flash_rate = float(p["flash_rate"])
     if "flashing" in p:
         pol.flashing = bool(p["flashing"])
+    b = p.get("backups") or {}
+    if b:
+        from ttywall.core.backups import BackupPolicy, JobLimits
+
+        bp = BackupPolicy(enabled=bool(b.get("enabled", True)))
+        if "warn_age" in b:
+            bp.warn = _dur(b["warn_age"], "problems", "backups", "warn_age")
+        if "crit_age" in b:
+            bp.crit = _dur(b["crit_age"], "problems", "backups", "crit_age")
+        for i, j in enumerate(b.get("jobs") or ()):
+            where = ("problems", "backups", "jobs", i)
+            bp.jobs.append(JobLimits(
+                str(j["match"]),
+                _dur(j["warn_age"], *where, "warn_age") if "warn_age" in j else None,
+                _dur(j["crit_age"], *where, "crit_age") if "crit_age" in j else None))
+        pol.backups = bp
     for sid, o in p.get("sources", {}).items():
         pol.sources[sid] = SourceAlertPolicy(
             never=bool(o.get("never_flash", False)),

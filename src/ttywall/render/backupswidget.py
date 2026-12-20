@@ -3,7 +3,8 @@
 The convention a source follows (no plugin API change): an item that describes one backup job carries the labels
 ``backup`` (the job's name, up to 60 characters) and ``backup_last_ok`` (epoch seconds of its newest good backup;
 absent or empty when there never was one). The item's own severity is not used: the widget measures the age itself, so
-one set of limits applies to every source. Jobs with the same name from several sources are one job, with the newest
+the limits are the store's ``problems.backups`` (core/backups.py, the same ones that raise the problems) unless the
+box sets its own ``warn_age``/``crit_age``, which then change the box only. Jobs with the same name from several sources are one job, with the newest
 time of them all. The ``kubernetes`` source publishes such items for the CronJobs named in its ``backup_cronjobs``
 option.
 
@@ -81,9 +82,10 @@ class Job:
     age: float | None = None
 
 
-def _limits(options: Mapping[str, Any], name: str) -> tuple[str, float, float]:
-    warn = _seconds(options.get("warn_age"), DEFAULT_WARN)
-    crit = _seconds(options.get("crit_age"), DEFAULT_CRIT)
+def _limits(options: Mapping[str, Any], name: str, policy: Any = None) -> tuple[str, float, float]:
+    warn, crit = policy.limits(name) if policy is not None else (DEFAULT_WARN, DEFAULT_CRIT)
+    warn = _seconds(options.get("warn_age"), warn)
+    crit = _seconds(options.get("crit_age"), crit)
     label = name
     for j in options.get("jobs") or ():
         if isinstance(j, Mapping) and fnmatch.fnmatchcase(name.lower(), str(j.get("match", "")).lower()):
@@ -118,7 +120,7 @@ def collect(store: Store, options: Mapping[str, Any], now: float) -> list[Job]:
                 merged[name] = Job(name, ts, sid, live, f"{sid}|{it.key}")
     out = []
     for job in merged.values():
-        label, warn, crit = _limits(options, job.name)
+        label, warn, crit = _limits(options, job.name, store.policy.backups)
         job.name = label
         if job.last_ok is None:
             job.sev = Severity.CRIT

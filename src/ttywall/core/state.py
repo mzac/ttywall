@@ -23,6 +23,8 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
+from ttywall.core import backups as BK
+from ttywall.core.backups import BackupPolicy
 from ttywall.core.severity import Severity, is_problem, worst
 
 log = logging.getLogger(__name__)
@@ -220,6 +222,7 @@ class ProblemsPolicy:
     displays: dict[str, DisplayAlertPolicy] = field(default_factory=dict)
     stale_factor: float = 3.0  # source is stale after stale_factor * interval
     startup_grace: float = 30.0  # no synthetic problem for a never-seen source this long
+    backups: BackupPolicy = field(default_factory=BackupPolicy)  # late backup jobs (core/backups.py)
 
 
 @dataclass
@@ -269,6 +272,10 @@ class Store:
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
+        # newest good backup per job (core/backups.py), rebuilt when items change; and the late-job state the last
+        # tick saw, so a job that becomes late with time alone (no new snapshot) still wakes renders and MQTT
+        self._backups_cache: dict[str, tuple[float | None, tuple[str, str]]] | None = None
+        self._backups_seen: tuple[tuple[str, int], ...] = ()
         self._event = asyncio.Event()
         from ttywall.core.messages import MessageBoard
 
@@ -290,6 +297,7 @@ class Store:
     def policy(self, value: ProblemsPolicy) -> None:
         self._policy = value
         self._problems_cache = None
+        self._backups_cache = None
 
     def _messages_changed(self) -> None:
         self._dirty_save()
@@ -354,6 +362,7 @@ class Store:
         its problems (config reload removed or retyped the plugin)."""
         known = source_id in self._status or source_id in self._items
         self._items.pop(source_id, None)
+        self._backups_cache = None
         self._facts.pop(source_id, None)
         self._facts_ro.pop(source_id, None)
         self._series.pop(source_id, None)
@@ -426,6 +435,8 @@ class Store:
         self._series[source_id] = series
         self._series_ro[source_id] = MappingProxyType(series)
         self._items[source_id] = new
+        if new is not old:
+            self._backups_cache = None
         self._facts[source_id] = facts
         self._facts_ro[source_id] = MappingProxyType(facts)
         st = self._status[source_id]
@@ -452,14 +463,16 @@ class Store:
 
         st = self._status.get(sid)
         level = 0
+        newest = self._newest_backups()
         if st is not None and self._source_problem(sid, st, now) is not None:
             level = TL.STALE
         for it in self._items.get(sid, {}).values():
-            if it.severity >= Severity.CRIT:
+            sev = self._effective(sid, it, now, newest)[0]
+            if sev >= Severity.CRIT:
                 return TL.CRIT
-            if it.severity is Severity.UNKNOWN:
+            if sev is Severity.UNKNOWN:
                 level = TL.STALE
-            elif it.severity is Severity.WARN and not level:
+            elif sev is Severity.WARN and not level:
                 level = TL.WARN
         return level
 
@@ -579,14 +592,72 @@ class Store:
             synthetic=True,
         )
 
+    def _newest_backups(self) -> dict[str, tuple[float | None, tuple[str, str]]]:
+        """Newest good backup per job name over every source (a job reported by several sources is one job, owned by
+        the item with the newest backup; when that item's source judged the age itself, no core problem is raised).
+        Cached until the items or the policy change."""
+        if not self._policy.backups.enabled:
+            return {}
+        if self._backups_cache is not None:
+            return self._backups_cache
+        out: dict[str, tuple[float | None, tuple[str, str]]] = {}
+        for sid, items in self._items.items():
+            for it in items.values():
+                if BK.LABEL_JOB not in it.labels:
+                    continue
+                name = str(it.labels[BK.LABEL_JOB]).strip()
+                if not name:
+                    continue
+                ts = BK.last_ok(it.labels)
+                cur = out.get(name)
+                if cur is None or (ts is not None and (cur[0] is None or ts > cur[0])):
+                    out[name] = (ts, (sid, it.key))  # one owner per job: one problem, not one per source
+        self._backups_cache = out
+        return out
+
+    def _backups_state(self, now: float) -> tuple[tuple[str, int], ...]:
+        """Late-job severities of the jobs the core judges, to notice a job crossing a limit between snapshots."""
+        out = []
+        for name, (ts, (sid, key)) in self._newest_backups().items():
+            it = self._items.get(sid, {}).get(key)
+            if it is not None and BK.LABEL_JUDGED not in it.labels:
+                out.append((name, int(BK.late_severity(name, ts, now, self._policy.backups)[0])))
+        return tuple(sorted(out))
+
+    def _effective(self, sid: str, it: Item, now: float, newest: dict[str, tuple[float | None, tuple[str, str]]] | None = None) -> tuple[Severity, float | None]:
+        """Severity of an item for the problem list and the time it began (None: the item's own ``since``).
+        A backup job item the source did not judge itself is late by the policy's age limits (core/backups.py),
+        measured from the newest good backup of the job over all sources."""
+        labels = it.labels
+        if it.severity is not Severity.OK or BK.LABEL_JOB not in labels or BK.LABEL_JUDGED in labels \
+                or not self._policy.backups.enabled:
+            return it.severity, None
+        name = str(labels[BK.LABEL_JOB]).strip()
+        if not name:
+            return it.severity, None
+        if newest is None:
+            newest = self._newest_backups()
+        ts, owner = newest.get(name, (None, (sid, it.key)))
+        if owner != (sid, it.key):
+            return it.severity, None
+        sev, _age, began = BK.late_severity(name, ts, now, self._policy.backups)
+        return (sev, began or None) if sev is not Severity.OK else (it.severity, None)
+
+    def _late_detail(self, it: Item, now: float, newest: dict[str, tuple[float | None, tuple[str, str]]]) -> str:
+        name = str(it.labels[BK.LABEL_JOB]).strip()
+        _sev, age, _began = BK.late_severity(name, newest[name][0], now, self._policy.backups)
+        return "backup late: no good backup on record" if age is None else f"backup late: last good backup {_fmt_age(int(age))} ago"
+
     def _raw_problems(self) -> list[Problem]:
         """Open problems with ``acked`` set, unsorted, without expiring anything."""
         now = self.clock()
         acks = self._acks
+        newest = self._newest_backups()
         out: list[Problem] = []
         for sid, items in self._items.items():
             for it in items.values():
-                if is_problem(it.severity):
+                sev, began = self._effective(sid, it, now, newest)
+                if is_problem(sev):
                     key = self.problem_key(sid, it.key)
                     out.append(
                         Problem(
@@ -594,11 +665,11 @@ class Store:
                             source_id=sid,
                             item_key=it.key,
                             title=it.title,
-                            severity=it.severity,
-                            detail=it.detail,
-                            since=it.since if it.since is not None else now,
+                            severity=sev,
+                            detail=it.detail if sev is it.severity else self._late_detail(it, now, newest),
+                            since=began if began is not None else it.since if it.since is not None else now,
                             acked=key in acks
-                            or (it.severity >= Severity.WARN and bool(it.upstream_ack)),
+                            or (sev >= Severity.WARN and bool(it.upstream_ack)),
                         )
                     )
         for sid, st in self._status.items():
@@ -614,8 +685,10 @@ class Store:
             p = self._source_problem(source_id, st, now) if st is not None else None
             return p.severity if p is not None else None
         it = self._items.get(source_id, {}).get(item_key)
-        if it is not None and is_problem(it.severity):
-            return it.severity
+        if it is not None:
+            sev = self._effective(source_id, it, now)[0]
+            if is_problem(sev):
+                return sev
         return None
 
     def _expire(self, now: float) -> bool:
@@ -659,6 +732,10 @@ class Store:
             # an open incident's end after a crash is the last save (core/timeline.py load): keep it recent
             self._dirty_save()
         changed = self._expire(now)
+        seen = self._backups_state(now)
+        if seen != self._backups_seen:
+            self._backups_seen = seen
+            changed = True
         if changed:
             self._bump()
         return changed

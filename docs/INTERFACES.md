@@ -724,8 +724,8 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 Plugin documents of `/plugins` add `options` (editable, URLs without credentials), `secret_refs`, `secrets_missing` (declared secrets neither stored nor
 referenced: "needs entry"; empty once any one of the type's secrets is stored or referenced, since the others are then
 optional or alternatives, e.g. Kubernetes `token` vs `kubeconfig_data`), `locked_reason`; `/plugin-types` adds `has_test`. Alert policy (`core/state.py`): `FlashPolicy.modes/calm/flash_decay`,
-`ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `sources`
-(`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
+`ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `backups`
+(`core/backups.BackupPolicy`, YAML `problems.backups`), `sources` (`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
 `AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.
 
 ### 12.2 The shared modal (`web/static/modal.js`, issue #5)
@@ -1310,7 +1310,7 @@ header row (span, ticks, `now`), one row per source (label, bar of cells = worst
 
 `render/backupswidget.py` draws the core box `backups` (`render/layout.py` `_draw_backups_box`). Convention for sources
 (no plugin API change): an item with labels `backup` (job name) and `backup_last_ok` (epoch seconds, empty = never). The
-widget computes age and severity itself from `warn_age`/`crit_age` (per job through `jobs`). Source ids come from
+store (`core/backups.py`, `Store._effective`) turns such an item into a warn/crit problem by the `problems.backups` limits (#528; label `backup_judged` = the source judged the age, its severity stays). The widget uses the same limits unless the box sets `warn_age`/`crit_age` (per job through `jobs`). Source ids come from
 `sources` (`settings/refs.py`, `core/dashboards.holding_pages`). Tests: `tests/render/test_backups_widget.py`, goldens
 `tests/golden/backups_*.txt`.
 
