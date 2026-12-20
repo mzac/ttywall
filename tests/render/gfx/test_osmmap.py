@@ -362,7 +362,10 @@ def test_cache_holds_no_absolute_position(overpass, tmp_path):
     wait(a)
     raw = next(tmp_path.glob("*.bin")).read_bytes()
     head = om.zlib.decompress(raw[len(om.MAGIC) + 4:len(om.MAGIC) + 4 + int.from_bytes(raw[len(om.MAGIC):len(om.MAGIC) + 4], "little")])
-    assert b"51.4" not in head and b"-0.4" not in head
+    meta = om.json.loads(head)
+    meta.pop("built", None)  # a timestamp: its digits can contain "51.4" by chance (CI saw built 1797809051.468)
+    text = om.json.dumps(meta).encode()
+    assert b"51.4" not in text and b"-0.4" not in text
 
 
 def test_densest_static_rebuild_time():
