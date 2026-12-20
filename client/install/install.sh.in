@@ -13,7 +13,7 @@
 #   sh ttywall-client-install.sh --uninstall [--purge]                                   remove, restore every original
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
-#   --blank-method M  --video MODE  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
+#   --blank-method M  --video MODE  --rotate N  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
 #   --keep-console-keys  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
@@ -41,7 +41,7 @@ ttywall-client-install $VERSION
   uninstall          --uninstall [--purge]      remove everything recorded, restore the originals
 
   enrollment         --key-file F|-  (a key made in the web interface)   --no-pair   --pair-timeout S
-  device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --allow-plaintext
+  device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --rotate 0|1|2|3  --allow-plaintext
   skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
                      --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
                      --no-login-console   (no login prompt on tty2 for recovery)
@@ -182,7 +182,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1
+  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE=
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -195,6 +195,7 @@ parse_args() {
       --tty) need_arg "$@"; TTY=$2; shift 2 ;;
       --blank-method) need_arg "$@"; BLANK=$2; shift 2 ;;
       --video) need_arg "$@"; VIDEO=$2; shift 2 ;;
+      --rotate) need_arg "$@"; ROTATE=$2; shift 2 ;;
       --root) need_arg "$@"; ROOT=${2%/}; shift 2 ;;
       --upgrade) MODE=upgrade; shift ;;
       --pair) MODE=pair; shift ;;
@@ -242,6 +243,7 @@ validate_args() {
   case "$TTY" in /dev/tty*) ;; *) die 2 "--tty wants /dev/ttyN (a virtual console)" ;; esac
   case "$VIDEO" in ''|[0-9]*x[0-9]*) ;; *) die 2 "--video wants WIDTHxHEIGHT, for example 1920x1080" ;; esac
   case "$VIDEO" in *[!0-9x]*) die 2 "--video wants WIDTHxHEIGHT, for example 1920x1080" ;; esac
+  case "$ROTATE" in '') ;; 0|1|2|3) ;; 90) ROTATE=1 ;; 180) ROTATE=2 ;; 270) ROTATE=3 ;; *) die 2 "--rotate is 0, 1, 2 or 3 (quarter turns clockwise; 90, 180 and 270 work too)" ;; esac
   case "$FONTFACE$FONTSIZE" in *[!A-Za-z0-9x._-]*|'') die 2 "--font wants FACE:SIZE, for example Terminus:8x16" ;; esac
   case "$NAME" in *[!A-Za-z0-9_.-]*) die 2 "--name is letters, digits, '.', '_' or '-'" ;; esac
   v=$(printf '%s' "$SERVER$PIN" | tr -d '[]')  # IPv6 literals: https://[2001:db8::1]:8443
@@ -349,6 +351,7 @@ step_files() {
   [ -n "$(kv_get "$WORK/conf.new" blank_method)" ] && [ "$BLANK" = auto ] || setk blank_method "$BLANK"
   [ -n "$(kv_get "$WORK/conf.new" dim_after)" ] || setk dim_after 1800
   [ "$PLAIN" = 0 ] || setk allow_plaintext yes
+  [ -z "$ROTATE" ] || setk rotate "$ROTATE"   # the unit writes it to fbcon before the client starts (#147)
   cp "$WORK/conf.new" "$WORK/conf.final"
   put "$CONF" 0644 < "$WORK/conf.final"
   render_unit | put "$UNIT" 0644
@@ -400,6 +403,9 @@ step_font() {
   return 0
 }
 
+# The console rotation wanted: --rotate, else what client.conf already says ("" = leave the console alone).
+rotate_wanted() { if [ -n "$ROTATE" ]; then printf '%s' "$ROTATE"; else kv_get "$CONF" rotate; fi; }
+
 # The kernel command line of a Raspberry Pi: one line in cmdline.txt (4.2, 4.3).
 step_boot_pi() {
   cl=$(pi_cmdline) cfg=$(pi_config)
@@ -413,6 +419,11 @@ step_boot_pi() {
   done
   line=$(printf '%s' "$line" | sed -e 's/ consoleblank=[^ ]*/ consoleblank=0/' -e 's/^consoleblank=[^ ]*/consoleblank=0/')
   line=$(printf ' %s ' "$line" | sed -e 's/ console=tty1 / console=tty3 /' -e 's/^ //' -e 's/ $//')
+  rot=$(rotate_wanted)
+  if [ -n "$rot" ]; then   # text from the first boot message on (the unit sets the same at service start)
+    line=$(printf ' %s ' "$line" | sed -e 's/ fbcon=rotate:[0-9] / /g' -e 's/^ //' -e 's/ $//')
+    [ "$rot" = 0 ] || line="$line fbcon=rotate:$rot"
+  fi
   if [ -n "$VIDEO" ]; then
     case " $line " in *" video="*) ;; *) line="$line video=HDMI-A-1:${VIDEO}M@60D" ;; esac
   fi
@@ -430,7 +441,9 @@ step_boot_grub() {
   if [ ! -f "$ROOT/etc/default/grub" ]; then note "no /etc/default/grub: kernel arguments not changed (set quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0 yourself)"; return 0; fi
   {
     printf '%s: quiet console, no blanking, no cursor (removed by --uninstall)\n' "$MARK"
-    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 logo.nologo systemd.show_status=0"\n'
+    rot=$(rotate_wanted)
+    rotarg=; case "$rot" in 1|2|3) rotarg=" fbcon=rotate:$rot" ;; esac
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 logo.nologo systemd.show_status=0%s"\n' "$rotarg"
     printf 'GRUB_TIMEOUT=0\n'
     [ -z "$VIDEO" ] || printf 'GRUB_GFXPAYLOAD_LINUX=%s\n' "$VIDEO"
   } > "$WORK/grub.new"

@@ -293,3 +293,37 @@ def test_an_existing_ctrl_alt_del_unit_is_left_alone_with_a_warning(script, tmp_
 
 def test_usage_lists_the_option(script, tmp_path):
     assert "--keep-console-keys" in sh(script, make_root(tmp_path), "--help").stdout
+
+
+def test_rotate_pi_cmdline_and_conf_and_uninstall(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON, "--rotate", "90")
+    assert "rotate = 1" in (r / "etc/ttywall/client.conf").read_text()
+    assert "fbcon=rotate:1" in (r / "boot/firmware/cmdline.txt").read_text().split()
+    assert "--apply-rotate" in (r / "etc/systemd/system/ttywall-display.service").read_text()
+    sh(script, r, *COMMON, "--rotate", "3")                       # changed later: replaced, not added twice
+    words = (r / "boot/firmware/cmdline.txt").read_text().split()
+    assert [w for w in words if w.startswith("fbcon=")] == ["fbcon=rotate:3"]
+    sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes")   # no --rotate: what the configuration says stays
+    assert "fbcon=rotate:3" in (r / "boot/firmware/cmdline.txt").read_text()
+    sh(script, r, *COMMON, "--rotate", "0")
+    assert "fbcon=" not in (r / "boot/firmware/cmdline.txt").read_text()
+    sh(script, r, *COMMON, "--rotate", "2")
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before                                  # the original command line is back byte for byte
+
+
+def test_rotate_grub_and_validation(script, tmp_path):
+    r = make_root(tmp_path, pi=False)
+    sh(script, r, *COMMON, "--rotate", "2")
+    assert "fbcon=rotate:2" in (r / "etc/default/grub.d/ttywall.cfg").read_text()
+    bad = sh(script, r, *COMMON, "--rotate", "7", check=False)
+    assert bad.returncode == 2 and "--rotate" in bad.stderr
+
+
+def test_no_rotate_leaves_cmdline_and_conf_alone(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    assert "fbcon" not in (r / "boot/firmware/cmdline.txt").read_text()
+    assert "rotate" not in (r / "etc/ttywall/client.conf").read_text()

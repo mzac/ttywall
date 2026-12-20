@@ -188,7 +188,7 @@ def _gfx_doc(hello: dict, v) -> dict[str, Any]:
     from ttywall.render import gfx as gfxmod
 
     out: dict[str, Any] = {"capable": cap is not None, "size": [cap["w"], cap["h"]] if cap else None,
-                           "format": cap.get("fmt") if cap else None, "error": hello.get("gfx_error") or None,
+                           "format": cap.get("fmt") if cap else None, "rotate": int(cap.get("rotate", 0)) if cap else 0, "error": hello.get("gfx_error") or None,
                            "server_can": gfxmod.available(), "active": False, "stats": None}
     pump = getattr(v, "gfx_pump", None) if v is not None else None
     if pump is not None:

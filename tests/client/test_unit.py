@@ -375,3 +375,41 @@ def test_ioctl_blank_pokes_before_blanking(monkeypatch):
     calls.clear()
     assert t.set_screen(True) == "ioctl"
     assert calls == [bytes([4])]
+
+
+def test_rotate_setting_and_apply(tt, tmp_path):
+    f = tmp_path / "c.conf"
+    f.write_text("server = https://192.0.2.10:8443\nrotate = 90\n")
+    s, _ = tt.load_settings(["--config", str(f)])
+    assert s.rotate == 1
+    f.write_text("server = https://192.0.2.10:8443\n")
+    assert tt.load_settings(["--config", str(f)])[0].rotate is None
+    f.write_text("server = https://192.0.2.10:8443\nrotate = 5\n")
+    with pytest.raises(SystemExit):
+        tt.load_settings(["--config", str(f)])
+    # --apply-rotate needs no server and writes rotate_all; without a rotate key it writes nothing
+    sysfs = tmp_path / "rotate_all"
+    f.write_text("rotate = 3\n")
+    s, a = tt.load_settings(["--config", str(f), "--apply-rotate"])
+    assert a.apply_rotate and tt.apply_rotate(s, str(sysfs)) == 0 and sysfs.read_text() == "3"
+    sysfs.unlink()
+    f.write_text("tty = /dev/tty1\n")
+    s, _ = tt.load_settings(["--config", str(f), "--apply-rotate"])
+    tt.apply_rotate(s, str(sysfs))
+    assert not sysfs.exists()
+    s.rotate = 2
+    assert tt.apply_rotate(s, str(tmp_path / "no" / "such")) == 0    # never fatal
+
+
+def test_console_rotation_reads_sysfs(tt, tmp_path):
+    p = tmp_path / "rotate"
+    assert tt.console_rotation(str(p)) == 0
+    p.write_text("1\n")
+    assert tt.console_rotation(str(p)) == 1
+    p.write_text("junk")
+    assert tt.console_rotation(str(p)) == 0
+
+
+def test_unit_applies_rotation_as_root():
+    unit = (CLIENT / "ttywall-display.service").read_text()
+    assert "ExecStartPre=-+/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf --apply-rotate" in unit
