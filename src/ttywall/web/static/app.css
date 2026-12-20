@@ -319,6 +319,7 @@ table.cards details.menu > summary { padding:.1rem .5rem; margin:.1rem; }
 .badge.bad { color:var(--red); border-color:var(--red); }
 .badge.off { color:var(--dim); }
 .badge.warn { color:var(--amber); border-color:var(--amber); }
+.badge.builtin { white-space:nowrap; }
 /* #220: what uses a page, as chips that wrap (phones too) */
 .used-by { display:inline-flex; flex-wrap:wrap; gap:.25rem; vertical-align:middle; }
 a.badge.used { color:inherit; text-decoration:none; overflow-wrap:anywhere; }
