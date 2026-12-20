@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 12)
+API_VERSION: tuple[int, int] = (1, 13)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -347,6 +347,20 @@ SecretLookup = Callable[[Mapping[str, Any], str], "str | None"]
 (a stored value cannot be decrypted) or ``ConfigError`` (unreadable file/env)."""
 
 
+@dataclass(frozen=True)
+class SourceHealth:
+    """What ``Context.source_state`` returns (plugin API 1.13): ``state`` is ``"fresh"``, ``"stale"``, ``"failed"`` or
+    ``"auth_failed"``; ``age`` the seconds since that source last updated successfully (``None`` = it never has;
+    a source that is still starting is ``"stale"`` with ``age`` ``None``)."""
+
+    state: str
+    age: float | None = None
+
+    @property
+    def fresh(self) -> bool:
+        return self.state == "fresh"
+
+
 class Context:
     """What the scheduler hands to ``Plugin.run``."""
 
@@ -364,8 +378,10 @@ class Context:
         state_load: Callable[[], Any] | None = None,
         state_save: Callable[[Any], None] | None = None,
         fact_lookup: Callable[[str, str], Any] | None = None,
+        source_lookup: Callable[[str], "SourceHealth | None"] | None = None,
     ) -> None:
         self.id = id
+        self._source_lookup = source_lookup
         self._fact_lookup = fact_lookup
         # read-only view: a plugin must not change its own options
         self.config: Mapping[str, Any] = config if isinstance(config, MappingProxyType) else MappingProxyType(dict(config))
@@ -433,6 +449,15 @@ class Context:
             return default
         v = self._fact_lookup(source_id, key)
         return default if v is None else v
+
+    def source_state(self, source_id: str) -> SourceHealth | None:
+        """The health of another source instance (plugin API 1.13), read-only: ``ctx.source_state("ha1")`` is a
+        ``SourceHealth(state, age)``, or ``None`` when no such source exists or the state cannot be read. Use it
+        next to ``ctx.fact``: the store keeps a source's last facts after it failed, so a plugin that derives
+        values from them must check that the source is ``fresh`` before publishing them as current."""
+        if self._source_lookup is None:
+            return None
+        return self._source_lookup(source_id)
 
     def publish(self, snapshot: Snapshot) -> None:
         """Replace (or with ``partial=True`` merge into) this instance's items."""

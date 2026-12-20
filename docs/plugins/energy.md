@@ -86,9 +86,10 @@ and this plugin never sees it. There are no secrets in this plugin.
 
 The severities can be changed with `severity`; a level of `0` disables that battery check.
 
-The values are the ones the Home Assistant source published last. This source cannot see that source's state: while
-the Home Assistant source is failed or stale, its own grey problem says so, and the energy values stay at their last
-reading.
+The values are the ones the Home Assistant source published last. While that source is stale, failed or
+signed out (plugin API 1.13, `ctx.source_state`), the old values are not shown as current: this source publishes
+one grey (unknown) item saying which source is down and how long ago it last updated, and no values, until the
+Home Assistant source is fresh again.
 
 ## Widgets
 

@@ -121,6 +121,12 @@ class Scheduler:
 
     # ---- lifecycle ---------------------------------------------------------------
 
+    def _source_health(self, source_id: str):
+        from ttywall.plugins.base import SourceHealth
+
+        h = self.store.source_health(source_id)
+        return None if h is None else SourceHealth(h[0], h[1])
+
     def start(self, plugins: Sequence[PluginConfig]) -> None:
         for cfg in plugins:
             self._start_one(cfg)
@@ -367,6 +373,7 @@ class Scheduler:
             state_load=lambda: self.store.get_plugin_state(sid),
             state_save=lambda data: self.store.set_plugin_state(sid, data),
             fact_lookup=self.store.fact,
+            source_lookup=self._source_health,
         )
         inst = self._instances.get(sid)
         if inst is not None:
