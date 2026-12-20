@@ -121,7 +121,7 @@ Built and tested:
   [PromQL](docs/plugins/promql.md), [HTTP JSON](docs/plugins/http_json.md),
   [AdGuard Home](docs/plugins/adguard.md), [Pi-hole](docs/plugins/pihole.md), [NUT (UPS)](docs/plugins/nut.md),
   [Uptime Kuma](docs/plugins/kuma.md), [Gatus](docs/plugins/gatus.md), [Healthchecks](docs/plugins/healthchecks.md),
-  [Cloudflare](docs/plugins/cloudflare.md) (zones, tunnels, DNS records),
+  [Cloudflare](docs/plugins/cloudflare.md) (zones, edge certificates, tunnels, DNS records),
   [Syncthing](docs/plugins/syncthing.md), [Netdata](docs/plugins/netdata.md), [Glances](docs/plugins/glances.md), [Speedtest Tracker](docs/plugins/speedtest.md),
   [DNS probes](docs/plugins/dns.md), [Ping](docs/plugins/ping.md), [NTP](docs/plugins/ntp.md), [MQTT topics](docs/plugins/mqtt_topic.md), [Status pages](docs/plugins/statuspage.md) (Atlassian Statuspage of the SaaS you depend on), [GitHub](docs/plugins/github.md) (issues, pull requests, Actions), [Domain expiry](docs/plugins/domains.md), [End of life](docs/plugins/endoflife.md), [Updates](docs/plugins/updates.md) (What's Up Docker, GitHub releases), [display health](docs/plugins/displays.md), [ttywall health](docs/plugins/self.md) (collector table), [Clock](docs/plugins/clock.md), [Timers and countdowns](docs/plugins/timer.md) (Home Assistant can start them),
   [Camera pictures](docs/plugins/camera.md) (snapshot URL or RTSP) and [UniFi Protect](docs/plugins/protect.md) for camera pages on graphics displays,

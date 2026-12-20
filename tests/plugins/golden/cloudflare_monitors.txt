@@ -3,7 +3,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -21,7 +21,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -39,7 +39,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -57,7 +57,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -107,7 +107,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -157,7 +157,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
@@ -207,7 +207,7 @@ STATE  NAME              DETAIL
 DOWN   tunnel node1      0 connections
 PEND   zone example.com  pending
 UP     tunnel node2
-UP     zone example.net
+UP     zone example.net  Pro Website
 
 
 
