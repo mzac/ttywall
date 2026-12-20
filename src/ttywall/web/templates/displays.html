@@ -31,7 +31,7 @@
 {% if u.changes %}<ul class="changes">{% for c in u.changes %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
 {% if u.status == 'features_missing' %}<p class="sub">The client is current: an upgrade does not change this.</p>{% elif upgrade_cmd %}<p class="sub">On the display. The key, settings and pin stay; the checksum line verifies the download (the pin on About identifies this server).</p><pre class="cmd">{% for line in upgrade_cmd.split("\n") %}<span class="cl">{{ line }}</span>{% endfor %}</pre>{% else %}<p class="sub">The TLS listener is off: download <code>/client/install.sh</code> through your proxy and run it with <code>--upgrade</code>.</p>{% endif %}</details>{% endif %}{% endif %}</td>
 <td data-label="Showing">{% set kind = "dashboard" if d.effective and d.effective.dashboard else ("page" if d.page else "") %}<span class="what{% if not kind %} dim{% endif %}">{{ (d.effective.dashboard if kind == "dashboard" else d.page) if kind else "-" }}</span>
-<span class="sub">{{ [kind, d.effective.theme if d.effective else "", (d.size[0] ~ "x" ~ d.size[1]) if d.size else ""]|select|join(" &middot; ")|safe }}</span>
+<span class="sub">{{ [kind, d.effective.theme if d.effective else "", (d.size[0] ~ "x" ~ d.size[1]) if d.size else "", ("portrait" if d.console_rotate in (1, 3) else "upside down") ~ " (turned " ~ d.console_rotate * 90 ~ "&deg;)" if d.console_rotate else ""]|select|join(" &middot; ")|safe }}</span>
 {% for rv in d.radar_views or [] %}<span class="sub radar-view" title="remembered radar view of page {{ rv.page }} on this display">radar view {{ rv.page }}: {{ [("range " ~ rv.range) if rv.range else "", ("offset " ~ rv.offset) if rv.offset else "", ("sweep " ~ rv.sweep) if rv.sweep else ""]|select|join(", ") }}</span>{% endfor %}
 {% if d.too_small_pages %}<span class="warn-text sub" title="too small for: {% for t in d.too_small_pages %}{{ t.page }} ({{ t.needs[0] }}x{{ t.needs[1] }}) {% endfor %}">too small for some pages</span>{% endif %}</td>
 <td data-label="Health" class="health">{% if h or d.temp_c is not none %}
@@ -280,6 +280,10 @@
 <label title="every source, in the order they were added"><input type="checkbox" id="pe-strip-all"> All sources</label></p>
 <p class="actions" id="pe-strip-srcs" role="group" aria-label="sources on the strip, shown in the order ticked"></p>
 <ol class="pe-strip-order" id="pe-strip-order" aria-label="order and labels of the sources on the strip"></ol></fieldset>
+<fieldset class="pe-note" id="pe-opts" hidden><legend>Options</legend>
+<p class="actions"><label title="edit the box options as JSON instead of the form"><input type="checkbox" id="pe-opts-json"> Edit as JSON</label></p>
+<div class="pe-optsform" id="pe-opts-form"></div>
+<textarea id="pe-opts-text" rows="5" cols="40" hidden spellcheck="false" aria-label="box options as JSON text"></textarea></fieldset>
 <div class="pe-pad" role="group" aria-label="move the selected box">
 <span class="dim">Move</span>
 <button type="button" id="pe-up" aria-label="move up">&#8593;</button><button type="button" id="pe-left" aria-label="move left">&#8592;</button><button type="button" id="pe-down" aria-label="move down">&#8595;</button><button type="button" id="pe-right" aria-label="move right">&#8594;</button>

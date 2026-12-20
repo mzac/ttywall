@@ -9,6 +9,7 @@ Type=notify
 User=ttywall
 Group=ttywall
 SupplementaryGroups=video tty
+ExecStartPre=-+/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf --apply-rotate
 ExecStart=/usr/local/bin/ttywall-tty --config /etc/ttywall/client.conf
 StandardInput=tty
 StandardOutput=tty

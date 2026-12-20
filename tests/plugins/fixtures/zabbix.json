@@ -1,0 +1,16 @@
+{
+  "version": "7.0.0-synthetic",
+  "groups": [{"groupid": "2", "name": "Servers/Linux"}, {"groupid": "3", "name": "Network"}, {"groupid": "4", "name": "Lab"}],
+  "hosts": [
+    {"hostid": "10001", "name": "node1", "status": "0", "maintenance_status": "0", "groups": ["2"], "interfaces": [{"type": "1", "available": "1"}]},
+    {"hostid": "10002", "name": "sw1", "status": "0", "maintenance_status": "0", "groups": ["3"], "interfaces": [{"type": "2", "available": "1"}]},
+    {"hostid": "10003", "name": "ups-rack", "status": "0", "maintenance_status": "0", "groups": ["3"], "interfaces": [{"type": "1", "available": "0"}]},
+    {"hostid": "10004", "name": "lab1", "status": "0", "maintenance_status": "0", "groups": ["4"], "interfaces": [{"type": "1", "available": "1"}]}
+  ],
+  "triggers": [
+    {"triggerid": "5001", "hosts": [{"hostid": "10001", "name": "node1"}]},
+    {"triggerid": "5002", "hosts": [{"hostid": "10002", "name": "sw1"}]},
+    {"triggerid": "5003", "hosts": [{"hostid": "10004", "name": "lab1"}]}
+  ],
+  "problems": []
+}
