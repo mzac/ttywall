@@ -804,6 +804,11 @@ def _render_page(
         box = area.box("single", "BAD PAGE", "", W.C_RED)
         _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
         return grid
+    if isinstance(raw.get("game"), Mapping):  # #604: a game page (render/gamewidget.py)
+        from ttywall.render.gamewidget import draw_game
+
+        draw_game(area, header_info.game, raw["game"], cols, rows)
+        return grid
     cams = (raw.get("graphics") or {}).get("cameras") if (raw.get("graphics") or {}).get("scene") == "cameras" else None
     if not page.boxes and cams and header_info.camera_tiles:
         _draw_camera_tiles(area, cams, raw.get("graphics") or {}, page_name)

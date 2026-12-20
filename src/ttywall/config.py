@@ -458,6 +458,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "fill": {"type": "boolean"},
                         },
                     },
+                    "game": {"type": "object"},  # #604: a game page, e.g. {name: snake}; checked by core/games.normalise
                     "min_size": {  # below this size the page is skipped in rotation (17.1)
                         "type": "object",
                         "additionalProperties": False,
@@ -895,6 +896,15 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             if w < 1 or h < 1 or x + w > gc or y + h > gr:
                 raise ConfigError(f"pages.{name}.boxes.{i}.at: outside the {gc}x{gr} grid or empty",
                                   path=("pages", name, "boxes", i, "at"))
+
+    from ttywall.core import games as _games
+
+    for name, page in pages.items():
+        if "game" in page:
+            try:
+                _games.normalise(page["game"], f"pages.{name}.game")
+            except ValueError as e:
+                raise ConfigError(str(e), path=("pages", name, "game")) from None
 
     from ttywall.core.camentry import parse_camera_page
 

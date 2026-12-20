@@ -80,6 +80,28 @@ _TABLE: dict[str, dict[str, str]] = {
     CONFIRM: {"enter": "yes"},  # any other key is "no" (handled by the caller)
 }
 
+# a game page (#604): the keys it takes. Only while a game runs or is paused do the arrows and WASD steer (so the page
+# keys still work on the "press Space" screen); Space/Enter start, restart or pause, p pauses, Esc stops, and on the
+# start screen leaves. The client is asked for these names only while a game page is on screen (``Keyboard._names``).
+GAME_KEYS = frozenset({"up", "down", "left", "right", "w", "a", "s", "d", "space", "enter", "p", "esc"})
+_GAME_STEER = {"up": "game_up", "w": "game_up", "down": "game_down", "s": "game_down",
+               "left": "game_left", "a": "game_left", "right": "game_right", "d": "game_right"}
+
+
+def game_action(key: str, state: str) -> str | None:
+    """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
+    key then does what it does on any page."""
+    if state in ("running", "paused"):
+        if key in _GAME_STEER:
+            return _GAME_STEER[key]
+        return {"space": "game_start", "enter": "game_start", "p": "game_pause", "esc": "game_stop"}.get(key)
+    if key in ("space", "enter"):
+        return "game_start"
+    if key == "esc":
+        return "game_stop" if state == "over" else "game_leave"
+    return None
+
+
 # where a custom key can act (no overlay open), and the keys every overlay shares: both stay reserved
 _CUSTOM_CONTEXTS = frozenset({PAGE, GFX, GFX_LIST, GFX_OUT, CAM})
 _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
@@ -177,6 +199,7 @@ ACTION_LABELS = {
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
     "msg_dismiss": "dismiss message", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
+    **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_start", "game_pause", "game_stop", "game_leave")},
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
     f"f{i}" for i in (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))

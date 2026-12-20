@@ -1,0 +1,56 @@
+# Games on a display
+
+A page can be a game (issue #604, part 1: **snake**). There is no switch: a game exists only if you add a game page, and
+nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any display, the
+text mirror and `/view`), so it needs the display's **keyboard** (`navigate` or `operate`, not `off`).
+
+## Add the page
+
+In the YAML file, or in the page editor's JSON:
+
+```yaml
+pages:
+  snake:
+    title: Snake
+    game:
+      name: snake      # the only game so far
+      speed: 5         # 1-10 (default 5: about 8 steps a second, faster with every segment, at most 12)
+      walls: true      # false: the snake comes out on the other side
+dashboards:
+  main:
+    pages: [overview, snake]
+```
+
+Over the API the same document is `PUT /api/v1/pages/snake`. Wrong values (an unknown game, a speed outside 1-10) are
+refused with the option named.
+
+## Playing
+
+| Key | Start screen / game over | While it runs or is paused |
+|---|---|---|
+| Space, Enter | start, play again | pause / go on |
+| arrows, `w` `a` `s` `d` | (the page keys: left/right change page) | steer (a turn straight back is ignored) |
+| `p` | previous page, as on any page | pause / go on |
+| Esc | start screen: previous page; game over: back to the start screen | stop the game (stays on the page) |
+
+Digits, `Tab`, `<` `>`, `G` (go to) and `?` keep working on a game page. `a` and `d` (acknowledge, dashboard chooser) are
+steering keys on a game page while a game runs.
+
+The field is a framed box between header and footer: `@@` is the head, `oo` the body, `**` the food, two columns per game
+cell so the cells are roughly square (ASCII only: the stock Pi console font shows it as is). The frame title shows the
+score and the best score of this display (kept in the runtime state, per display). The field is at most 60x30 cells in the
+middle of a bigger screen; below 40x8 the page says it needs a bigger screen.
+
+## Rules of the house
+
+- The server steps the game from a timer only while the game page is on the display and a game is running; a viewer on
+  another page, or without a game, costs nothing.
+- Rotation does not move away from a page while a game is running or paused by you.
+- A new critical problem or a message **pauses** the game and the usual alert behaviour wins (flash, banner, hold on
+  problem). Space goes on when you are ready.
+- Two minutes without a key end the game; the best score stays.
+- On a graphics display (mode `graphics`) the page shows the same text version.
+
+## Left for later
+
+Pong, pacman and other games, a pixel version for graphics displays, a high-score board across displays.
