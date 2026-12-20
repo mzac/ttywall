@@ -13,7 +13,7 @@ from ttywall.render.term import LINUX, XTERM
 
 
 def test_five_built_in_themes_and_the_default():
-    assert list(T.BUILTIN) == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind"]
+    assert list(T.BUILTIN) == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind", "console"]
     assert T.DEFAULT.is_default_palette and T.resolve(None).id == "dark16"
     for t in T.BUILTIN.values():
         assert len(t.palette) == 16 and all(len(c) == 6 for c in t.palette) and t.builtin

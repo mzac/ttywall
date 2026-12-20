@@ -211,7 +211,7 @@ async def test_themes_builtin_custom_preview_and_validation(wenv):
     await seed(e)
     st, d = await call(e, "get", "themes")
     ids = [t["id"] for t in d["themes"]]
-    assert ids[:6] == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind"]
+    assert ids[:7] == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind", "console"]
     assert all(t["builtin"] and t["locked"] for t in d["themes"])
     assert "crit" in d["roles"] and d["lines"] == ["default", "single", "ascii"]
     # the built-in ones cannot be replaced or deleted

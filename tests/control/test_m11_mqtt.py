@@ -37,7 +37,7 @@ def test_dashboard_theme_and_schedules_entities(world):
     assert e["ttywall_desk-1_dashboard"]["options"] == ["day", "ops"]
     assert e["ttywall_desk-1_dashboard"]["command_topic"] == "ttywall/display/desk-1/dashboard/set"
     assert e["ttywall_desk-1_theme"]["options"] == ["dark16", "light16", "high-contrast", "amber", "green",
-                                                    "colour-blind", "mine"]
+                                                    "colour-blind", "console", "mine"]
     assert e["ttywall_wall_schedules"]["payload_on"] == "ON"
     assert e["ttywall_desk-1_rotate"]["command_topic"].endswith("/rotate/set")  # already there since M4
     # the page select lists every page a command or schedule could switch to

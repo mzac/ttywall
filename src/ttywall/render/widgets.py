@@ -14,6 +14,7 @@ tiny canvases):
 from __future__ import annotations
 
 import enum
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Iterable, Sequence
@@ -486,17 +487,29 @@ def _strip(canvas: Canvas, flash_phase: int | None) -> tuple[int, int, bool]:
     return C_GREY, C_BLACK, False
 
 
+SPINNER = "|/-\\"  # ASCII on purpose: the stock console font has no shade blocks (17.7)
+
+
+def _header_clock_texts(info: HeaderInfo) -> tuple[str, str]:
+    """(long, short) header clock text: date + time, and time only; seconds, date and spinner follow the header options."""
+    date, clock = format_clock(info.now, info.timezone, info.time_format)
+    if not info.header_seconds:
+        clock = re.sub(r"(\d+:\d\d):\d\d", r"\1", clock)
+    spin = " " + SPINNER[int(info.now) % len(SPINNER)] if info.header_spinner else ""
+    return (f"{date}   {clock}{spin}" if info.header_date else f"{clock}{spin}"), f"{clock}{spin}"
+
+
 def draw_header(
     canvas: Canvas, store: Store, info: HeaderInfo, flash_phase: int | None = None
 ) -> None:
-    """One-row header: name+page left, date/clock centre, counters right."""
+    """One-row header: name+page left, date/clock where ``info.header_clock`` puts it (centre by default), counters right."""
     w = canvas.w
     fg, bg, bold = _strip(canvas, flash_phase)
     canvas.fill(0, 0, w, 1, " ", fg, bg, bold)
     c = store.counts()
     left = f" TTYWALL  page {info.page_index + 1}/{info.page_count} {info.page_name.upper()}"
-    date, clock = format_clock(info.now, info.timezone, info.time_format)
-    mid = f"{date}   {clock}"
+    mid, clock = _header_clock_texts(info)
+    pos = info.header_clock
     right_full = f"CRIT {c['crit']}   WARN {c['warn']}   UNKNOWN {c['unknown']}   ACKED {c['acked']}   OK {_ok_count(store)} "
     right_mid = f"CRIT {c['crit']}  WARN {c['warn']}  UNK {c['unknown']}  ACK {c['acked']} "
     right_min = f"C{c['crit']} W{c['warn']} U{c['unknown']} A{c['acked']} "
@@ -505,17 +518,36 @@ def draw_header(
     # squeezed between page name and counters.
     right, mid_text, mid_x = right_min, "", 0
     for cand in (right_full, right_mid, right_min):
+        if pos == "off":
+            right = cand
+            if w - len(cand) >= len(left) + 2:
+                break
+            continue
         rx0 = w - len(cand)
+        if pos == "right":
+            rx0 = w - len(cand) - 2  # the clock sits at the right edge, the counters before it
         for txt in (mid, clock):
-            x0 = (w - len(txt)) // 2
-            if x0 < len(left) + 2 or x0 + len(txt) + 2 > rx0:
-                x0 = len(left) + 2 + max(0, (rx0 - len(left) - 4 - len(txt)) // 2)
-            if x0 >= len(left) + 2 and x0 + len(txt) + 2 <= rx0:
+            if pos == "left":
+                x0 = len(left) + 2
+            elif pos == "right":
+                x0 = w - len(txt) - 1
+                rx0 = x0 - len(cand) - 1
+                if rx0 < len(left) + 1:
+                    continue
+                right, mid_text, mid_x = cand, txt, x0
+                break
+            else:
+                x0 = (w - len(txt)) // 2
+                if x0 < len(left) + 2 or x0 + len(txt) + 2 > rx0:
+                    x0 = len(left) + 2 + max(0, (rx0 - len(left) - 4 - len(txt)) // 2)
+            if pos != "right" and x0 >= len(left) + 2 and x0 + len(txt) + 2 <= rx0:
                 right, mid_text, mid_x = cand, txt, x0
                 break
         if mid_text:
             break
     rx = w - len(right)
+    if pos == "right" and mid_text:
+        rx = mid_x - 1 - len(right)
     canvas.text_ellipsis(0, 0, left, max(0, rx - 1), fg, bg, True)
     if mid_text:
         canvas.text(mid_x, 0, mid_text, fg, bg, bold)

@@ -194,3 +194,32 @@ def test_header_clock_12h():
     assert W.format_clock(t + 16 * 3600 - 1, "UTC", "12h")[1] == "11:59:59 PM"
     assert W.format_clock(t + 16 * 3600, "UTC", "12h")[1] == "12:00:00 AM"
     assert W.format_hhmm(t + 13 * 3600, "UTC", "12h") == "9:00 PM" and W.format_hhmm(t, "UTC") == "08:00"
+
+
+def test_header_clock_options():
+    from ttywall.render import widgets as W
+    from ttywall.render.cells import Canvas
+    from ttywall.render.info import HeaderInfo
+    from ttywall.core.state import Store
+    c = build_config({})
+    assert (c.header_clock, c.header_date, c.header_seconds, c.header_spinner) == ("center", True, True, False)
+    with pytest.raises(Exception):
+        build_config({"general": {"header_clock": "top"}})
+    t = 1_800_000_000.0
+
+    def row(**kw):
+        from ttywall.render.cells import Grid
+        g = Grid(120, 1)
+        cv = Canvas(g)
+        W.draw_header(cv, Store(), HeaderInfo("d", "ops", 0, 1, t, **kw))
+        return g.row_text(0)
+    centre = row()
+    assert "08:00:00" in centre and "2027-01-15" in centre
+    left = row(header_clock="left")
+    assert 0 < left.index("2027") < centre.index("2027")
+    right = row(header_clock="right")
+    assert right.rstrip().endswith("08:00:00") and right.index("CRIT") < right.index("2027")
+    assert "08:00" not in row(header_clock="off") and "2027" not in row(header_clock="off")
+    assert "08:00:00" not in row(header_seconds=False) and "08:00" in row(header_seconds=False)
+    assert "2027" not in row(header_date=False)
+    assert row(header_spinner=True).count("|") >= 1
