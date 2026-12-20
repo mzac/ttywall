@@ -406,3 +406,94 @@ async def test_silent_broker_goes_stale_unless_sys_refused(monkeypatch, deny):
         await h.plugin.close()
         await h.sessions.close()
         await b.stop()
+
+
+# ---- other brokers' $SYS layouts ---------------------------------------------------------------------------------
+
+EMQX = {"$SYS/brokers/emqx@node1.example.net/version": b"5.8.0",
+        "$SYS/brokers/emqx@node1.example.net/uptime": b"1 days, 2 hours, 3 minutes, 4 seconds",
+        "$SYS/brokers/emqx@node1.example.net/stats/connections.count": b"12",
+        "$SYS/brokers/emqx@node2.example.net/stats/connections.count": b"3",
+        "$SYS/brokers/emqx@node2.example.net/uptime": b"0 days, 0 hours, 5 minutes, 0 seconds"}
+NANOMQ = {"$SYS/brokers/version": b"0.23.0", "$SYS/brokers/uptime": b"4000",
+          "$SYS/brokers/connections/count": b"5"}
+
+
+def test_read_sys_emqx_cluster():
+    out = S.read_sys(EMQX)
+    assert out["clients"] == 15 and out["uptime"] == 300.0 and out["version"] == "5.8.0" and "rate" not in out
+    assert S._complete(EMQX)                       # a counter-based rate is not waited for
+    assert not S._complete({k: v for k, v in EMQX.items() if not k.endswith("/version")})
+
+
+def test_read_sys_nanomq_and_partial():
+    assert S.read_sys(NANOMQ) == {"clients": 5, "uptime": 4000.0, "version": "0.23.0"}
+    assert S._complete(NANOMQ)
+    assert S.read_sys({"$SYS/brokers/x/uptime": b"1 days, 0 hours, 0 minutes, 1 seconds"}) == {"uptime": 86401.0}
+
+
+def test_counter_rates():
+    h = {"$SYS/brokers/n1/metrics/messages.received": [(0.0, 100.0), (10.0, 200.0)],
+         "$SYS/brokers/n1/metrics/messages.sent": [(0.0, 0.0), (2.0, 50.0)],      # too short a span
+         "$SYS/brokers/n1/metrics/messages.other": [(0.0, 1.0), (10.0, 99.0)]}
+    r = S._counter_rates(h)
+    assert r == {"$SYS/brokers/n1/metrics/messages.received": 10.0, "$SYS/brokers/n1/metrics/messages.other": 9.8}
+    assert S.read_sys(EMQX, r)["rate"] == 10.0                                     # only the known counters count
+
+
+async def test_poll_emqx_layout_and_derived_rate():
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    b = FakeMqtt()
+    b.retained.update(EMQX)
+    await b.start()
+    S.set_provider(data)
+    h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port})
+    topic = "$SYS/brokers/emqx@node1.example.net/metrics/messages.received"
+    try:
+        s = await h.plugin.poll(h.ctx)
+        assert s.facts["broker"] == "up" and s.facts["broker_clients"] == 15 and s.facts["broker_version"] == "5.8.0"
+        await b.publish(topic, b"100")
+        await asyncio.sleep(0.1)
+        st = h.plugin._watch_state
+        st.hist[topic][0] = (st.hist[topic][0][0] - 10, 0.0)                         # as if 10 s ago
+        await b.publish(topic, b"200")
+        await asyncio.sleep(0.1)
+        s = await h.plugin.poll(h.ctx)
+        assert 5 < s.facts["broker_rate"] < 40
+        assert b.violations == []
+    finally:
+        S.set_provider(None)
+        await h.plugin.close()
+        await h.sessions.close()
+        await b.stop()
+
+
+async def test_sys_stale_option(monkeypatch):
+    from tests.plugins.fakes.mqtt import FakeMqtt
+    from tests.plugins.harness import Harness
+    monkeypatch.setattr(S, "SYS_STALE", 0.1)
+    b = FakeMqtt()
+    b.retained.update(SYS)
+    await b.start()
+    S.set_provider(data)
+    try:
+        for stale, want in ((0.2, Severity.WARN), (0, Severity.OK), (3600, Severity.OK)):
+            h = Harness(S.SelfPlugin(now=lambda: NOW), {"sys_topics": True, "host": b.host, "port": b.port, "sys_stale": stale})
+            try:
+                await h.plugin.poll(h.ctx)
+                await asyncio.sleep(0.4)
+                it = {i.key: i for i in (await h.plugin.poll(h.ctx)).items}["broker"]
+                assert it.severity is want, stale
+            finally:
+                await h.plugin.close()
+                await h.sessions.close()
+    finally:
+        S.set_provider(None)
+        await b.stop()
+
+
+def test_sys_stale_schema():
+    validate_options(S.SelfPlugin, {"id": "s", "type": "self", "sys_topics": True, "sys_stale": 300})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(S.SelfPlugin, {"id": "s", "type": "self", "sys_stale": -1})
