@@ -330,3 +330,45 @@ def test_with_scene_async_waits_only_for_a_render_in_progress():
         assert seen == [1] and len(p._pending) == 2
     p.with_scene(lambda sc: None)                     # a blocking read sees what was fed before
     assert seen == [1, 2, 3] and p._pending == []
+
+
+# ---- console rotation (#147) -----------------------------------------------------------------------------
+
+def test_rotate_picture_maps_pixels_clockwise():
+    from ttywall.transport.gfxpump import rotate_picture
+
+    im = Image.new("L", (4, 2), 0)          # logical 4 wide, 2 high; one marked pixel at x=3, y=0 (top right)
+    im.putpixel((3, 0), 9)
+    r1, r2, r3 = (rotate_picture(im, n) for n in (1, 2, 3))
+    assert r1.size == (2, 4) and r1.getpixel((1, 3)) == 9      # 90 clockwise: the top right goes to the bottom right
+    assert r2.size == (4, 2) and r2.getpixel((0, 1)) == 9      # 180: bottom left
+    assert r3.size == (2, 4) and r3.getpixel((0, 0)) == 9      # 270 clockwise: the top left
+    assert rotate_picture(im, 0) is im and rotate_picture(im, 4) is im
+
+
+def test_clean_gfx_rotate_and_no_layer_when_rotated():
+    base = {"w": 64, "h": 48, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z", "rgb565z"], "cell": [8, 16], "layer": 1}
+    assert "rotate" not in _clean_gfx(dict(base))
+    assert _clean_gfx(dict(base))["layer"] is True
+    g = _clean_gfx({**base, "rotate": 1})
+    assert g["rotate"] == 1 and "layer" not in g
+    assert "rotate" not in _clean_gfx({**base, "rotate": 7}) and "rotate" not in _clean_gfx({**base, "rotate": True})
+
+
+@pytest.mark.parametrize("rot", [1, 2, 3])
+async def test_rotated_console_scene_is_upright_and_the_picture_is_the_framebuffers(rot):
+    sess = Session(w=64, h=48)
+    sess.gfx["rotate"] = rot
+    wall = iter(x / 10 for x in range(100, 400))
+    p = GfxPump(sess, lambda w, h, fmt: Scene(w, h, fmt), wall=lambda: next(wall))
+    expect = (48, 64) if rot % 2 else (64, 48)
+    assert p.scene.size == expect                       # the scene draws the upright picture
+    await p.tick()
+    g = json.loads(sess.frames[0][1])
+    assert (g["w"], g["h"]) == (64, 48)                 # G on describes the framebuffer
+    _, flags, _, rects = rects_of(sess.frames[1][1])
+    assert rects == [(0, 0, 64, 48)]
+    p.ack(1, 1)
+    assert await p.tick() is True                       # the differ works on the rotated picture
+    _, flags, _, rects = rects_of(sess.frames[-1][1])
+    assert flags == 1 and rects and all(x + w <= 64 and y + h <= 48 for x, y, w, h in rects)

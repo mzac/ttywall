@@ -330,6 +330,8 @@ class DisplaySession:
         self.hello.update(clientver.clean_hello(hello))   # sha256 + build id of the client (#154)
         if hello.get("glyphs") in ("blocks", "basic"):
             self.hello["glyphs"] = hello["glyphs"]
+        if hello.get("rotate") in (1, 2, 3) and not isinstance(hello.get("rotate"), bool):
+            self.hello["rotate"] = hello["rotate"]      # console rotation, quarter turns clockwise (#147)
         if isinstance(hello.get("font"), str) and FONT_NAME.match(hello["font"]):
             self.hello["font"] = hello["font"]
         fonts = hello.get("fonts")
@@ -347,6 +349,8 @@ class DisplaySession:
             self.hello["gfx"] = {k: self.gfx[k] for k in ("w", "h", "bpp", "fmt")}
             self.hello["gfx"]["tc"] = len(self.gfx["enc"]) > 1
             self.hello["gfx"]["layer"] = bool(self.gfx.get("layer"))
+            if self.gfx.get("rotate"):
+                self.hello["gfx"]["rotate"] = self.gfx["rotate"]
         if self.caps:
             self.hello["caps"] = list(self.caps)
         ctx = self.ctx
@@ -558,8 +562,12 @@ def _clean_gfx(g: Any) -> dict[str, Any] | None:
 
     names = [e for e in enc if isinstance(e, str) and TRUECOLOUR_NAMES.get(e) == fmt]   # true colour: only the client's own pixel format counts
     out = {"w": w, "h": h, "bpp": bpp, "fmt": fmt, "scale": scales or [1], "fps": fps, "enc": ["idx8z", *names]}
+    rot = g.get("rotate", 0)     # fbcon rotation of the console (#147): the picture is rotated on the server
+    rot = rot if isinstance(rot, int) and not isinstance(rot, bool) and rot in (1, 2, 3) else 0
+    if rot:
+        out["rotate"] = rot
     cell = _clean_cell(g.get("cell"))
-    if names and cell is not None and g.get("layer") is not None and bool(g.get("layer")):   # pixel boxes (#149)
+    if not rot and names and cell is not None and g.get("layer") is not None and bool(g.get("layer")):   # pixel boxes (#149)
         out["layer"], out["cell"] = True, cell
     return out
 

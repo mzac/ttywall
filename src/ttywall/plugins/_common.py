@@ -8,6 +8,7 @@ third-party plugin copies what it needs (``examples/plugin-template/`` does).
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -547,3 +548,14 @@ async def read_capped(response: Any, limit: int, what: str = "the answer") -> by
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 ProblemsWidget.size_hints = SizeHints((32, 8), (100, 24), None, "both")
+
+
+def parse_location(text: str) -> tuple[float, float]:
+    """``"lat,lon"`` in decimal degrees. The message never quotes the value."""
+    try:
+        a, b = (float(x) for x in text.strip().split(","))
+    except ValueError:
+        raise ValueError("the location secret must be 'lat,lon' in decimal degrees") from None
+    if not (-90 <= a <= 90 and -180 <= b <= 180) or not (math.isfinite(a) and math.isfinite(b)):
+        raise ValueError("the location secret is outside -90..90, -180..180")
+    return a, b
