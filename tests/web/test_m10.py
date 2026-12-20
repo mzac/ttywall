@@ -845,3 +845,19 @@ def test_plugin_types_mark_external_and_unknown_category(tmp_path):
     assert by["myext"]["external"] is True and by["myext"]["category"] == "generic"
     assert by["myext"]["category_label"] == "Generic" and by["myext"]["summary"] == ""
     assert by["nut"]["external"] is False
+
+
+async def test_derived_source_test_reads_the_running_sources(wenv):
+    """Test of an unsaved `energy` source reads the facts and health of the running Home Assistant source (#571)."""
+    from ttywall.core.state import SourceState
+
+    e = wenv
+    e.store.register_source("ha5", interval=30.0)
+    e.store.publish("ha5", Snapshot(items=[], facts={"entity/sensor.example_pv/value": 2100,
+                                                     "entity/sensor.example_pv/unit": "W"}))
+    body = {"type": "energy", "config": {"source": "ha5", "pv": "sensor.example_pv"}}
+    st, t = await put(e, "plugins/en1/test", body, "post")
+    assert st == 200 and t["ok"] is True and "pv_w" in t["message"], t
+    e.store.set_source_status("ha5", SourceState.FAILED, last_error="synthetic")
+    st, t = await put(e, "plugins/en1/test", body, "post")
+    assert t["ok"] is False and "ha5" in t["message"] and "failed" in t["message"], t

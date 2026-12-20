@@ -361,3 +361,22 @@ async def test_plugin_reads_facts_of_other_sources(clock):
     await settle()
     await sched.stop()
     assert FactReader.seen == [42, "dflt", None]
+
+
+class HealthReader(Plugin):
+    name = "healthreader"
+    seen: list = []
+
+    async def run(self, ctx):
+        HealthReader.seen = [ctx.source_state("g1"), ctx.source_state("ghost")]
+
+
+async def test_plugin_reads_health_of_other_sources(clock):
+    store, sched = make(clock, FactMaker, HealthReader, sleep=FakeSleep())
+    sched.start([cfg("g1", "factmaker")])
+    await settle()
+    sched.start([cfg("r1", "healthreader")])
+    await settle()
+    await sched.stop()
+    h, ghost = HealthReader.seen
+    assert h.state in ("fresh", "stale") and h.age is not None and h.age >= 0 and ghost is None

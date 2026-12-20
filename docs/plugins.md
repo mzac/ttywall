@@ -148,11 +148,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 12)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 13)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 12)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 13)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -168,6 +168,7 @@ internal and changes without notice.
 | `Severity` | class | Ordered severity. |
 | `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |
 | `Snapshot` | class | What a plugin publishes. |
+| `SourceHealth` | class | What `Context.source_state` returns (plugin API 1.13): `state` is `"fresh"`, `"stale"`, `"failed"` or `"auth_failed"`; `age` the seconds since that source last updated successfully (`None` = it never has; a source that is still starting is `"stale"` with `age` `None`). |
 | `SourceView` | class | Read-only view of one source, handed to widgets. |
 | `TermProfile` | class | The terminal profile a widget draws for: `name` (`linux` or `xterm`), `colors`, `glyphs` (spark, shades, ellipsis, bullet, box characters with ASCII fallbacks). |
 | `big_number` | function | `big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 1, bg: int = 0, style: str = auto) -> tuple[int, int]`: Draw `text` as big digits with its top-left cell at (x, y), returning its (width, height) in cells. |
@@ -206,6 +207,7 @@ class Context:
     def save_state(self, data: 'Any') -> 'None'
     def secret(self, name: 'str', *, required: 'bool' = False) -> 'str | None'
     def set_status(self, state: 'SourceState | str', error: 'str | None' = None) -> 'None'
+    def source_state(self, source_id: 'str') -> 'SourceHealth | None'
     def value(self, name: 'str', default: 'str | None' = None) -> 'str | None'
 ```
 <!-- END GENERATED:signatures -->
@@ -737,6 +739,14 @@ token budget at save time and the exact one when polling).
 `ctx.fact(source_id, key, default=None)` returns the last published value of a fact of another source instance,
 read-only (facts only: never its options, secrets or items). Sources start side by side, so a fact can be missing
 at first: return a grey row and ask again soon (`endoflife` does, for `product:fact:<source id>.<fact key>`).
+
+### Reading another source's health (API 1.13)
+
+`ctx.source_state(source_id)` returns a read-only `SourceHealth(state, age)` (`state` is `fresh`, `stale`, `failed` or
+`auth_failed`; `age` the seconds since that source last updated, `None` if it never has; `.fresh` is a shortcut), or
+`None` for an unknown source. The store keeps the last facts of a source that went down, so a plugin that derives
+values from `ctx.fact` should publish them as current only while the source is `fresh` (`energy` publishes one grey
+item instead). A source that is still starting is `stale` with `age` `None`: wait, as for a missing fact.
 
 ### Keeping state across restarts (API 1.7)
 

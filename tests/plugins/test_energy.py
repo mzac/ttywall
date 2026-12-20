@@ -201,3 +201,25 @@ async def test_secret_leak_marker_not_in_logs_or_snapshots(caplog):
     f.update(ent("sensor.example_pv", 3200, "W", name=marker))
     snap = await poll(f)
     assert marker not in caplog.text and marker not in repr(snap.items) and marker not in repr(snap.facts)
+
+
+async def test_values_are_not_current_while_the_source_is_down(no_grace):
+    from ttywall.plugin_api import SourceHealth
+
+    async def run(health):
+        h = Harness(EnergyPlugin(), CFG, facts=facts(), health=health)
+        try:
+            return await h.plugin.poll(h.ctx)
+        finally:
+            await h.sessions.close()
+
+    ok = await run({SRC: SourceHealth("fresh", 5.0)})
+    assert ok.facts["pv_w"] == 3200
+    for h in (SourceHealth("stale", 400.0), SourceHealth("failed", 90.0), SourceHealth("auth_failed", 7300.0)):
+        snap = await run({SRC: h})
+        assert snap.facts == {"has_data": 0} and "pv_w" not in snap.facts
+        assert snap.items[0].severity is Severity.UNKNOWN and SRC in snap.items[0].detail
+    assert "last update 6 min ago" in (await run({SRC: SourceHealth("stale", 400.0)})).items[0].detail
+    # still starting (never updated): the values are not judged; unknown source: cannot tell
+    assert (await run({SRC: SourceHealth("stale", None)})).facts["pv_w"] == 3200
+    assert (await run({})).facts["pv_w"] == 3200

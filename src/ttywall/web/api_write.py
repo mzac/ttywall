@@ -460,6 +460,17 @@ class _BadOptions(Exception):
         self.field = field
 
 
+def _reads(ctx: Any) -> dict[str, Any]:
+    """What a Test/choices context may read of the running server: other sources' facts and health (read-only), so a
+    derived source (``energy``) tests against what the server has now."""
+    from ttywall.plugins.base import source_health_lookup
+
+    store = getattr(ctx, "store", None)
+    if store is None:
+        return {}
+    return {"fact_lookup": store.fact, "source_lookup": source_health_lookup(store)}
+
+
 async def _probe_setup(request: web.Request, body: dict[str, Any]):
     """The plugin class, document and secret lookup of a stored source or of the form's unsaved one
     (``type``, ``config``, typed ``secrets``), for the calls that talk to the source without saving anything
@@ -534,7 +545,8 @@ async def plugin_test(request: web.Request) -> web.Response:
     plugin = cls()
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
-                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup)
+                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,
+                **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
     try:
         try:
@@ -601,7 +613,8 @@ async def plugin_choices(request: web.Request) -> web.Response:
     plugin = cls()
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
-                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup)
+                interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,
+                **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
     try:
         try:

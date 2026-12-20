@@ -1229,6 +1229,12 @@ widget (step 2, section 17.1).
   box. `pixel_state` runs on the event loop (no I/O); a token that changes means "draw again"; None means "text now".
   `render_pixels` runs in the gfx worker thread and must return exactly `w` x `h`. Without a display that can show
   pixels `render` is used, so it must always work (never an error).
+- **Plugin API 1.13, source health (#571)**: `Context.source_state(source_id) -> SourceHealth | None` (`SourceHealth(state, age)`,
+  frozen, `.fresh`; exported by `ttywall.plugin_api`). Wired by the scheduler and by the web Test/choices contexts
+  (`plugins.base.source_health_lookup(store)` over `Store.source_health`; those contexts also get `fact_lookup`, so a derived
+  source's Test reads the running sources):
+  `state` is the `SourceState` value, `age` seconds since `last_ok` (None = never updated). No harness wiring = `None`
+  (a plugin must treat that as "cannot tell"). Read-only, no options, secrets or error text.
 - **Plugin API 1.12, animation (#562)**: optional `PixelBox.pixel_motion(view, env, now) -> float`, the frames per second the
   box wants now (0 or absent = still). `LayerScene` (render/gfx/layer.py) calls it in the gfx worker thread on every pump tick
   and redraws only the boxes that want motion, each at most `min(value, pump fps)` times a second (`now` is wall time); the

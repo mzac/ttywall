@@ -386,6 +386,13 @@ class Store:
         """One fact of a source without copying them all (cheap enough to call every second)."""
         return self._facts.get(source_id, {}).get(key, default)
 
+    def source_health(self, source_id: str) -> tuple[str, float | None] | None:
+        """(state value, seconds since the last successful update or None) of a source; None = unknown source."""
+        st = self._status.get(source_id)
+        if st is None:
+            return None
+        return st.state.value, (None if st.last_ok is None else max(0.0, self.clock() - st.last_ok))
+
     def widget_factories(self, source_id: str) -> Mapping[str, Callable[..., Any]]:
         return self._widgets.get(source_id, {})
 

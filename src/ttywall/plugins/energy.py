@@ -153,6 +153,14 @@ class EnergyPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
+        h = ctx.source_state(cfg["source"])
+        if h is not None and not h.fresh and h.age is not None:
+            # the store keeps the last facts of a failed source: they must not pass as current (plugin API 1.13)
+            self._started = self._started or time.monotonic()
+            return Snapshot(items=[Item("data", "Energy", Severity.UNKNOWN,
+                                        f"source {cfg['source']!r} is {h.state.replace('_', ' ')} "
+                                        f"(last update {fmt_age(h.age)} ago): values not current")],
+                            facts={"has_data": 0})
         r = self.read_all(ctx)
         facts: dict[str, Any] = {}
         items: list[Item] = []
@@ -234,6 +242,11 @@ class EnergyPlugin(Plugin):
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
+
+def fmt_age(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec}s" if sec < 120 else f"{sec // 60} min" if sec < 7200 else f"{sec // 3600} h"
+
 
 def fmt_w(w: float | None) -> str:
     """Power in at most 6 characters: ``850W``, ``3.2kW``, ``12kW``."""
