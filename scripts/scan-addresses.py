@@ -36,7 +36,7 @@ DOMAIN_OK_SUFFIX = (
     "mozilla.org", "w3.org", "ietf.org", "rfc-editor.org", "wikipedia.org", "creativecommons.org", "mit-license.org",
     "npmjs.com", "playwright.dev", "sqlite.org", "mosquitto.org", "eclipse.org", "openstreetmap.org", "unsplash.com",
     "pixabay.com", "pexels.com", "wikimedia.org", "gnu.org", "apache.org", "opensource.org", "shields.io",
-    "tailscale.com", "talos.dev", "icinga.com", "librenms.org", "ui.com", "ubnt.com", "ntp.org", "pool.ntp.org",
+    "tailscale.com", "talos.dev", "cert-manager.io", "icinga.com", "librenms.org", "ui.com", "ubnt.com", "ntp.org", "pool.ntp.org",
     "debian.org", "ubuntu.com", "alpinelinux.org", "kernel.org", "freedesktop.org", "systemd.io", "openssl.org",
     "cloudflare.com", "letsencrypt.org", "traefik.io", "nginx.org", "caddyserver.com", "anthropic.com", "claude.com",
     "claude.ai", "dejavu-fonts.org", "gitlab.com", "readthedocs.io", "stackoverflow.com", "mqtt.org", "json.org",
