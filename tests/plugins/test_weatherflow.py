@@ -262,14 +262,16 @@ async def test_sensor_failure_and_low_battery_items():
     p, h, hub = mk()
     h.start()
     try:
-        await feed(h, hub, fk.obs_st(T0, battery=2.3), fk.device_status(T0, status=0x10 | 0x40 | 0x2 | 0x8000, voltage=2.3))
+        await feed(h, hub, fk.obs_st(T0, battery=2.3, temp=None), fk.device_status(T0, status=0x10 | 0x40 | 0x2 | 0x8000, voltage=2.3))
         await h.until(lambda: h.item("battery") is not None and h.item("sensor/temperature failed") is not None)
         assert h.item("battery").severity is Severity.WARN and h.item("battery").detail == "2.30 V"
-        assert h.item("sensor/wind failed") is not None and h.item("sensor/power booster depleted") is not None
+        assert h.item("sensor/wind failed") is None              # flagged, but the wind values are there
+        assert h.item("sensor/power booster depleted") is not None
         assert h.item("sensor/lightning noise") is None          # noise is a note, not a failure
-        assert "temperature failed" in h.last.facts["sensors"] and "lightning noise" in h.last.facts["sensors"]
+        assert "temperature failed" in h.last.facts["sensors"] and "wind" not in h.last.facts["sensors"]
+        assert h.last.facts["sensor_notes"] == "lightning noise"
         await feed(h, hub, fk.obs_st(T0 + 60, battery=2.6), fk.device_status(T0 + 60, status=0))
-        await h.until(lambda: h.item("battery") is None and h.item("sensor/wind failed") is None)
+        await h.until(lambda: h.item("battery") is None and h.item("sensor/temperature failed") is None)
     finally:
         await h.stop()
         hub.close()
@@ -563,3 +565,40 @@ def test_dry_rain_history_is_blank():
     out = render(HistoryWidget(), view_of(p.snapshot(T0), T0), 80, 8, LINUX)
     rain_row = next(line for line in out.splitlines() if line.startswith("rain"))
     assert rain_row[18:].strip() == ""
+
+
+async def test_healthy_station_with_undocumented_status_bits_has_no_problem():
+    p, h, hub = mk()
+    h.start()
+    try:
+        await feed(h, hub, fk.obs_st(T0), fk.device_status(T0, status=0xa29ff))
+        await h.until(lambda: h.item("station") is not None and "sensor_raw" in h.last.facts)
+        assert not [i for i in h.last.items if i.key.startswith("sensor/")]
+        assert h.last.facts["sensors"] == "ok" and h.last.facts["sensor_raw"] == "0xa2800"
+    finally:
+        await h.stop()
+        hub.close()
+
+
+def test_sensor_report_flag_needs_a_missing_value():
+    from ttywall.plugins import _tempest as tp
+    ok = tp.parse_packet(fk.obs_st(T0))
+    assert tp.sensor_report(0xa29ff, ok) == ([], ["lightning noise", "lightning disturber"], 0xa2800)
+    assert tp.sensor_report(0x20, tp.parse_packet(fk.obs_st(T0, rh=None)))[0] == ["humidity failed"]
+    assert tp.sensor_report(0x20, None)[0] == []
+
+
+async def test_sensor_failure_holds_across_air_and_sky_packets():
+    p, h, hub = mk()
+    h.start()
+    try:
+        air = json.dumps({"serial_number": fk.AR, "type": "obs_air", "hub_sn": fk.HB,
+                          "obs": [[int(T0), 998.0, None, 60.0, 2, 12, 3.4, 1]]}).encode()
+        await feed(h, hub, air, fk.device_status(T0, status=0x10))
+        await h.until(lambda: h.item("sensor/temperature failed") is not None)
+        await feed(h, hub, fk.obs_sky(T0 + 30), fk.device_status(T0 + 30, status=0x10))
+        await h.until(lambda: h.last.facts.get("uv") is not None)
+        assert h.item("sensor/temperature failed") is not None    # a SKY packet has no temperature: no evidence either way
+    finally:
+        await h.stop()
+        hub.close()

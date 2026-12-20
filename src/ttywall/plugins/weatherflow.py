@@ -139,6 +139,7 @@ class WeatherFlowPlugin(Plugin):
         self.dropped = 0
         self.other: set[str] = set()
         self.latest: dict[str, Any] = {}
+        self.last_obs: dict[str, Any] | None = None    # the latest value per key over obs_st/obs_air/obs_sky, as parsed
         self.obs_ts = 0.0
         self.obs_t = 0.0                 # the station's own time of the latest observation
         self.series: deque[tuple[float, float | None, float | None, float | None, float | None]] = deque(maxlen=2 * (HOURS_KEPT * 60 + 60))  # AIR + SKY: two observations a minute
@@ -220,6 +221,7 @@ class WeatherFlowPlugin(Plugin):
 
     def _obs(self, pkt: Mapping[str, Any], now: float) -> None:
         ts = pkt["ts"]
+        self.last_obs = {**(self.last_obs or {}), **pkt}   # AIR + SKY alternate: keep each one's keys, else flags flap
         keys = [k for k in pkt if k not in ("type", "serial", "hub", "ts", "rain", "strike_count", "strike_dist")]
         for k in keys:
             self.latest[k] = pkt[k]
@@ -342,11 +344,8 @@ class WeatherFlowPlugin(Plugin):
                 if d_ is not None and now - t_ <= WIND_WINDOW:
                     bins[int(((d_ % 360) + 22.5) // 45) % 8] += 1
             f["wind_dir_hist"] = bins
-        st = self.device.get("sensor_status") or 0
-        failed = [name for bit, name in tp.SENSOR_BITS.items() if st & bit]
-        if st & tp.POWER_BOOSTER_DEPLETED:
-            failed.append("power booster depleted")
-        f.update(sensors=", ".join(failed) if failed else "ok", rssi=self.device.get("rssi"), hub_rssi=self.hubinfo.get("rssi") if self.hubinfo.get("rssi") is not None else self.device.get("hub_rssi"),
+        failed, notes, raw = tp.sensor_report(self.device.get("sensor_status") or 0, self.last_obs)
+        f.update(sensor_notes=", ".join(notes), sensor_raw=f"0x{raw:x}" if raw else "", sensors=", ".join(failed) if failed else "ok", rssi=self.device.get("rssi"), hub_rssi=self.hubinfo.get("rssi") if self.hubinfo.get("rssi") is not None else self.device.get("hub_rssi"),
                  uptime=self.device.get("uptime"), hub_uptime=self.hubinfo.get("uptime"),
                  firmware=self.device.get("firmware") or "", hub_firmware=self.hubinfo.get("firmware") or "",
                  hub=self.hub or self.hubinfo.get("serial") or "", last_packet=self.last_packet or None)
@@ -381,14 +380,10 @@ class WeatherFlowPlugin(Plugin):
         v = facts.get("battery")
         if v is not None and v < low:
             out.append(Item("battery", f"{name} battery", sev["battery"], f"{v:.2f} V", labels={"kind": "battery"}))
-        status = self.device.get("sensor_status") or 0
-        for bit in tp.FAILED_BITS:
-            if status & bit:
-                out.append(Item(f"sensor/{tp.SENSOR_BITS[bit]}", f"{name} {tp.SENSOR_BITS[bit]}", sev["sensor"],
-                                "reported by the station", labels={"kind": "sensor"}))
-        if status & tp.POWER_BOOSTER_DEPLETED:
-            out.append(Item("sensor/power booster depleted", f"{name} power booster depleted", sev["sensor"],
-                            "reported by the station", labels={"kind": "sensor"}))
+        for what in tp.sensor_report(self.device.get("sensor_status") or 0, self.last_obs)[0]:
+            out.append(Item(f"sensor/{what}", f"{name} {what}", sev["sensor"],
+                            "reported by the station, no value in the last observation" if what != "power booster depleted"
+                            else "reported by the station", labels={"kind": "sensor"}))
         if self.last_strike and self.last_strike[1] is not None:
             ts, dist, _ = self.last_strike
             if dist < self.light_km and now - ts <= self.light_min * 60:   # the hub's clock may run ahead of ours
@@ -703,7 +698,9 @@ class StationWidget:
             [("station ", C_DIM, False), (str(f.get("station") or "-"), C_WHITE, False), ("  hub ", C_DIM, False), (str(f.get("hub") or "-"), C_WHITE, False)],
             [("battery ", C_DIM, False), (_n(bat, 2, " V"), C_RED if low else C_GREEN, False)],
             [("signal ", C_DIM, False), (_n(f.get("rssi"), 0, " dBm"), C_WHITE, False), ("  hub ", C_DIM, False), (_n(f.get("hub_rssi"), 0, " dBm"), C_WHITE, False)],
-            [("sensors ", C_DIM, False), (str(sensors), C_GREEN if sensors == "ok" else C_YELLOW, sensors != "ok")],
+            [("sensors ", C_DIM, False), (str(sensors), C_GREEN if sensors == "ok" else C_YELLOW, sensors != "ok")]
+            + ([(" " + ", ".join(x for x in (f.get("sensor_notes"), f.get("sensor_raw") and "raw " + f["sensor_raw"]) if x), C_DIM, False)]
+               if f.get("sensor_notes") or f.get("sensor_raw") else []),
             [("uptime ", C_DIM, False), (_uptime(f.get("uptime")), C_WHITE, False), ("  hub ", C_DIM, False), (_uptime(f.get("hub_uptime")), C_WHITE, False)],
             [("firmware ", C_DIM, False), (str(f.get("firmware") or "-"), C_WHITE, False), ("  hub ", C_DIM, False), (str(f.get("hub_firmware") or "-"), C_WHITE, False)],
             [("last packet ", C_DIM, False), (fmt_age(view.now - age) if isinstance(age, (int, float)) else "-", C_WHITE, False),

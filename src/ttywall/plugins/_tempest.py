@@ -21,6 +21,25 @@ SENSOR_BITS = {0x1: "lightning failed", 0x2: "lightning noise", 0x4: "lightning 
                0x100: "light/UV failed"}
 FAILED_BITS = (0x1, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100)    # a failed sensor; noise and disturber are only notes
 POWER_BOOSTER_DEPLETED = 0x8000
+DOCUMENTED_BITS = 0x1FF | POWER_BOOSTER_DEPLETED
+# a failed-sensor flag counts only when the latest observation carries no usable value for that sensor
+SENSOR_VALUES = {0x1: ("strike_count",), 0x8: ("pressure",), 0x10: ("temp",), 0x20: ("humidity",),
+                 0x40: ("wind_lull", "wind_avg", "wind_gust"), 0x80: ("rain",), 0x100: ("illuminance", "uv", "solar")}
+
+
+def sensor_report(status: int, obs: Any) -> tuple[list[str], list[str], int]:
+    """``(failed, notes, raw)``: failed = flagged sensors whose value is null in ``obs`` (the latest observation, or
+    None); notes = lightning noise/disturber flags; raw = the undocumented bits (never a problem)."""
+    failed = []
+    if obs:
+        for bit in FAILED_BITS:
+            keys = [k for k in SENSOR_VALUES[bit] if k in obs]
+            if status & bit and keys and any(obs[k] is None for k in keys):
+                failed.append(SENSOR_BITS[bit])
+    if status & POWER_BOOSTER_DEPLETED:
+        failed.append("power booster depleted")
+    notes = [SENSOR_BITS[b] for b in (0x2, 0x4) if status & b]
+    return failed, notes, status & ~DOCUMENTED_BITS
 
 
 def _num(v: Any, lo: float, hi: float) -> float | None:
