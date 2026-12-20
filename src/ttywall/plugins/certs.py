@@ -378,8 +378,9 @@ class CertsPlugin(Plugin):
             raise ValueError("not running in a cluster: paste a kubeconfig or set 'api_server' (+ token)")
         if ":" in host:
             host = f"[{host}]"
+        # the ServiceAccount CA first: here ``ca_file`` is mostly the CA of the probed services (chain check)
         return K.Endpoint(f"https://{host}:{port}", lambda: Path(f"{sa}/token").read_text().strip(),
-                          cfg.get("ca_file") or (f"{sa}/ca.crt" if Path(sa, "ca.crt").exists() else None))
+                          f"{sa}/ca.crt" if Path(sa, "ca.crt").exists() else cfg.get("ca_file"))
 
     def _cleanup(self) -> None:
         for d in self._tmp:
@@ -457,9 +458,7 @@ class CertsPlugin(Plugin):
             sev = Severity.WARN if not ready_ok else Severity.OK
             item = Item(key, full, sev, problem or "no certificate issued yet", labels=labels)
             return item, [full, "cert-manager", None, None, "warn" if sev is Severity.WARN else "ok", problem]
-        item, row = self._judge(key, full, "cert-manager", exp, now, warn_d, crit_d, problem, labels["issuer"])
-        item = Item(key, full, item.severity, item.detail.replace("chain: ", ""), labels=labels)
-        return item, row
+        return self._judge(key, full, "cert-manager", exp, now, warn_d, crit_d, problem, labels["issuer"], prefix="")
 
     @staticmethod
     def _targets(ctx: Context) -> list[Target]:
@@ -565,7 +564,7 @@ class CertsPlugin(Plugin):
 
     @staticmethod
     def _judge(key: str, name: str, kind: str, exp: float, now: float, warn_d: int, crit_d: int, problem: str,
-               issuer: str) -> tuple[Item, list[Any]]:
+               issuer: str, prefix: str = "chain: ") -> tuple[Item, list[Any]]:
         days = int((exp - now) // 86400)
         when = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d")
         if exp <= now:
@@ -576,7 +575,7 @@ class CertsPlugin(Plugin):
             parts = [f"expires {when} ({days}d)"]
         if problem:
             sev = max(sev, Severity.WARN)
-            parts.append(f"chain: {problem}")
+            parts.append(f"{prefix}{problem}")
         state = {Severity.OK: "ok", Severity.WARN: "warn", Severity.CRIT: "crit"}[sev]
         item = Item(key, name, sev, ", ".join(parts), labels={"kind": kind, "issuer": issuer})
         return item, [name, kind, exp, days, state, problem]

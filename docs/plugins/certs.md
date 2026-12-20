@@ -95,6 +95,9 @@ and shown in the same `list` widget (kind `cert-manager`; the last column shows 
 | Not issued yet (no `notAfter`) and not ready | warn |
 | The API cannot be read (no permission, cert-manager not installed, no connection) | unknown item `certmanager` when probes or known expiries are also set; otherwise the source is `failed` |
 
+In a cluster the API server is verified with the ServiceAccount's `ca.crt`; with `api_server` the runtime option
+`ca_file` (also the CA of the probe chain check) verifies it, with a kubeconfig its own CA does.
+
 Cluster permission (read-only, no Secrets): Helm `rbac.extraResources: [{apiGroups: [cert-manager.io], resources:
 [certificates]}]`, kustomize `rbac-certmanager.yaml`; see [docs/kubernetes.md](../kubernetes.md).
 
