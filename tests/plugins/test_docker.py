@@ -90,6 +90,20 @@ async def test_on_failure_clean_exit_and_dead_and_paused(dk):
     assert sev["container/held"] == Severity.WARN
 
 
+async def test_container_removed_before_inspect(dk):
+    """A short-lived container listed but gone by its inspect (404) must not fail the poll."""
+    real = dk.handle
+
+    async def handle(request):
+        if request.path == f"/containers/{'a7' * 32}/json":
+            from aiohttp import web
+            return web.json_response({"message": "no such container"}, status=404)
+        return await real(request)
+    dk.handle = handle
+    it = by_key(await poll(dk))
+    assert it["container/migrate"].severity == Severity.OK and it["container/worker"].severity == Severity.CRIT
+
+
 async def test_no_containers(dk):
     dk.containers = []
     snap = await poll(dk)
@@ -173,7 +187,7 @@ async def test_widgets_survive_tiny_empty_and_stale_views(dk):
     for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300),
                  view_of(snap, state=SourceState.STALE, age=300), view_of(snap)):
         for w in DockerPlugin.widgets.values():
-            for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+            for size in ((40, 8), (1, 1), (0, 0), (160, 45), (240, 67)):
                 render(w({}), view, *size, LINUX)
         render(DockerPlugin.widgets["containers"]({"max": 2, "problems_only": True}), view, 80, 24, LINUX)
 

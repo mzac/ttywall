@@ -83,12 +83,14 @@ class DockerPlugin(Plugin):
         self._now = now
 
     # -- requests --
-    async def _get(self, ctx: Context, path: str, what: str) -> Any:
+    async def _get(self, ctx: Context, path: str, what: str, missing_ok: bool = False) -> Any:
         opts = {k: ctx.config[k] for k in ("client_cert", "client_key") if ctx.config.get(k)}
         url = str(ctx.config["url"]).rstrip("/") + path
         async with ctx.http(**opts).get(url, headers={"Accept": "application/json"}) as r:
             status = r.status
             raw = await read_capped(r, MAX_BODY, f"the Docker {what}") if status == 200 else b""
+        if status == 404 and missing_ok:
+            return None
         if status in (401, 403):
             raise AuthError(f"the Docker endpoint refused the {what} (HTTP {status}): the socket proxy needs "
                             "CONTAINERS=1 and INFO=1")
@@ -108,7 +110,8 @@ class DockerPlugin(Plugin):
             if not cid or not all(ch in "0123456789abcdefABCDEF" for ch in cid):
                 return
             async with sem:
-                doc = await self._get(ctx, f"/containers/{cid}/json", "container details")
+                # a container removed between the list and its inspect answers 404: skip it, not the whole poll
+                doc = await self._get(ctx, f"/containers/{cid}/json", "container details", missing_ok=True)
             if isinstance(doc, dict):
                 out[cid] = doc
 

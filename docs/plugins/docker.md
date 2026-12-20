@@ -20,7 +20,6 @@ services:
     environment:
       CONTAINERS: 1   # /containers/json and /containers/<id>/json
       INFO: 1         # /info
-      IMAGES: 1       # optional; the image count comes from /info
       POST: 0         # the default: no write request is ever forwarded
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -87,4 +86,4 @@ options `max`, `problems_only`), `problems`.
 ## Request rate
 
 Every `interval` (30 s by default): `/info`, one container list, and one inspect per container (at most 200, four at a
-time). The events stream (`/events`) is not used.
+time; a container removed between the list and its inspect is skipped). The events stream (`/events`) is not used.
