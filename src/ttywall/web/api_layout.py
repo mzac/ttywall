@@ -16,7 +16,7 @@ from typing import Any
 
 from aiohttp import web
 
-from ttywall.config import ConfigError
+from ttywall.config import ConfigError, plugins_with_builtin
 from ttywall.core import pagelayout as PL
 from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
 from ttywall.render import fontpreview as FP
@@ -345,7 +345,7 @@ def widget_hints(ctx) -> dict[str, PL.Spec]:
     (``pagelayout._SIZES`` is the fallback for the rest and for the built-in ``problems`` box)."""
     out: dict[str, PL.Spec] = {}
     reg = ctx.plugin_registry
-    for p in ctx.config_getter().plugins:
+    for p in plugins_with_builtin(ctx.config_getter()):  # #445: the built-in self source too
         try:
             cls = reg.get(p.type) if reg is not None else None
         except KeyError:
@@ -375,7 +375,7 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     reg = ctx.plugin_registry
-    for p in ctx.config_getter().plugins:
+    for p in plugins_with_builtin(ctx.config_getter()):  # #445: the built-in self source too
         cls = None
         try:
             cls = reg.get(p.type) if reg is not None else None

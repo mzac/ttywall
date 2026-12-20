@@ -111,3 +111,27 @@ async def test_scheduler_collector_rows():
         assert "raw" not in rows[0]
     finally:
         await sched.stop()
+
+
+def test_mqtt_alert_off_keeps_item_ok():
+    sev = {i.key: i.severity for i in S.build_snapshot(data(), {"mqtt_alert": False}, NOW, "self").items}
+    assert sev["mqtt"] == Severity.OK
+    sev = {i.key: i.severity for i in snap().items}
+    assert sev["mqtt"] == Severity.WARN
+
+
+def test_builtin_self_instance():
+    from ttywall.config import build_config, plugins_with_builtin
+
+    def ids(doc):
+        return {(p.id, p.type): p.raw for p in plugins_with_builtin(build_config(doc))}
+
+    cfg = build_config({})
+    assert cfg.plugins == [] and cfg.raw == {}  # exports and the settings never contain it
+    assert ids({})[("self", "self")]["mqtt_alert"] is False
+    assert ("self", "self") not in ids({"general": {"self_source": False}})
+    mine = ids({"plugins": [{"id": "health", "type": "self"}]})
+    assert ("health", "self") in mine and ("self", "self") not in mine
+    assert list(ids({"plugins": [{"id": "self", "type": "clock"}]})) == [("self", "clock")]
+    # a page may use it without a configured instance
+    build_config({"pages": {"p": {"boxes": [{"widget": "self.collectors", "at": [0, 0, 12, 6]}]}}})

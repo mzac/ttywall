@@ -57,6 +57,10 @@ class SelfPlugin(Plugin):
             "slow_after": {"type": "number", "minimum": 0, "default": 0, "title": "Slow poll",
                            "description": "Warning on a source whose last poll took longer than this many seconds "
                                           "(0 = off)", "x-ttywall": {"unit": "s", "advanced": True}},
+            "mqtt_alert": {"type": "boolean", "default": True, "title": "MQTT warning",
+                           "description": "Raise a warning while MQTT is configured but not connected (off: the item "
+                                          "stays ok and shows the state; the built-in instance has it off)",
+                           "x-ttywall": {"advanced": True}},
         },
     }
 
@@ -96,7 +100,7 @@ def build_snapshot(data: Mapping[str, Any], cfg: Mapping[str, Any], now: float, 
     mq = data.get("mqtt") or {}
     configured, connected = bool(mq.get("configured")), bool(mq.get("connected"))
     if configured:
-        items.append(Item("mqtt", "MQTT", Severity.OK if connected else Severity.WARN,
+        items.append(Item("mqtt", "MQTT", Severity.OK if connected or not cfg.get("mqtt_alert", True) else Severity.WARN,
                           "connected" if connected else "not connected" + (f": {clean_error(mq['last_error'])}" if mq.get("last_error") else ""),
                           labels={"kind": "mqtt"}))
     others = [e for e in table if e["id"] != own_id]
