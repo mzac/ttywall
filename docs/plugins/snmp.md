@@ -89,7 +89,7 @@ Common to every plugin: `interval`, `timeout`.
 | `host_resources` | hrProcessorLoad, hrStorageTable | `cpu`, `storage/<index>`: fixed disks and RAM (RAM is shown but never judged: operating systems count caches as used) |
 | `ups` | upsBattery*, upsOutputSource, upsOutputPercentLoad, upsAlarmsPresent | `ups/power`, `ups/battery`, `ups/load`, `ups/alarms` |
 | `printer` | prtMarkerSupplies, prtInput, prtAlert | `supply/<n>` (toner, waste receptacles), `tray/<n>`, `alert/<n>` (jams, critical and warning alerts) |
-| `entity_sensor` | entPhySensor temperatures (type celsius, any scale), entPhysicalName | `sensor/<n>` |
+| `entity_sensor` | entPhySensor temperatures (type celsius, any scale and precision), entPhysicalName | `sensor/<n>` |
 
 Interfaces: `interfaces` limits the list (patterns on name, description or alias: `Gi1/0/*`, `uplink*`; empty: all except
 loopbacks), `ignore` removes some (`Vlan*`). **`watch`** lists the interfaces that must be up: an administratively enabled one that
@@ -111,7 +111,8 @@ free=1.3.6.1.4.1.99999.1.5.0 warn_below=20 crit_below=5 unit=%
 
 `scale` multiplies the value; `warn`/`crit` are upper limits, `warn_below`/`crit_below` lower limits; `rate=yes` turns a
 counter into a per-second rate (32-bit wraps are handled, a reset gives no value for one poll); `map` turns integer
-values into `value:label:severity` (label optional). Text values are shown as they are. An object the device does not have is
+values into `value:label:severity` (label optional). A text value that is a number (`"23.5"`, as many vendor MIBs send
+it) counts as that number; other text values are shown as they are. An object the device does not have is
 `unknown`. Names must be unique.
 
 ## What counts as a problem

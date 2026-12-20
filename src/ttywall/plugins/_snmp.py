@@ -488,6 +488,7 @@ class SnmpClient:
         if dec_int(hdr[3][1]) != 3 or parts[2][0] != 0x04:
             raise SnmpError("unsupported security model")
         engine, boots, etime, user, authp, privp = parse_sec_params(parts[2][1])
+        verified = False
         if flags & 1 and self.auth is not None and engine == self._engine and self._akey:
             n = AUTH_PROTOCOLS[self.auth[0]][1]
             if len(authp) != n:
@@ -495,6 +496,7 @@ class SnmpClient:
             blank = data.replace(authp, b"\0" * n, 1)
             if not hmac.compare_digest(auth_digest(self.auth[0], self._akey, blank), authp):
                 raise SnmpAuthError("the answer's digest is wrong (wrong authentication key?)")
+            verified = True
         scoped = parts[3]
         if flags & 2:
             if scoped[0] != 0x04 or not self.priv or not self._pkey:
@@ -508,6 +510,8 @@ class SnmpClient:
         sp = seq_items(sbody) if stag == 0x30 else []
         if len(sp) != 3 or sp[2][0] not in (RESPONSE, REPORT):
             raise SnmpError("malformed scoped PDU")
+        if sp[2][0] == RESPONSE and self.auth is not None and not verified:   # only a report may come unauthenticated
+            raise SnmpAuthError("the agent answered without authentication")
         rid, err, idx, vbs = parse_pdu(*sp[2])
         return sp[2][0], err, idx, vbs, (engine, boots, etime)
 
@@ -521,10 +525,15 @@ class SnmpClient:
             if self.priv:
                 privp = os.urandom(8)
                 sp = enc_str(aes_crypt(self._pkey, boots, etime, privp, sp, True))
-            zeros = b"\0" * AUTH_PROTOCOLS[self.auth[0]][1] if self.auth else b""  # type: ignore[index]
-            msg = build_v3(mid, flags, sec_params(self._engine, boots, etime, self.user, zeros, privp), sp)
-            if self.auth:
-                msg = msg.replace(zeros, auth_digest(self.auth[0], self._akey, msg), 1) if zeros else msg
+            assert self.auth is not None
+            n = AUTH_PROTOCOLS[self.auth[0]][1]
+            msg = build_v3(mid, flags, sec_params(self._engine, boots, etime, self.user, b"\0" * n, privp), sp)
+            # the authentication parameters sit right before the privacy parameters, which end where the scoped PDU
+            # starts: fill them in by position (a search for the zero placeholder could hit the engine id first)
+            at = len(msg) - len(sp) - len(enc_str(privp)) - n
+            if msg[at - 2:at] != bytes([0x04, n]):
+                raise AssertionError("authentication parameters not where expected")
+            msg = msg[:at] + auth_digest(self.auth[0], self._akey, msg) + msg[at + n:]
         else:   # discovery: no user, no security
             msg = build_v3(mid, 4, sec_params(b"", 0, 0, b"", b"", b""), scoped_pdu(b"", b"", pdu))
 

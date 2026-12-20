@@ -140,3 +140,28 @@ def test_client_argument_checks():
                {"version": "3", "user": "u", "auth": ("sha", "k"), "priv": ("des", "k")}):
         with pytest.raises(ValueError):
             S.SnmpClient("h", **kw)
+
+
+async def test_v3_digest_goes_in_its_field_and_unauthenticated_answers_are_refused():
+    engine = b"\x80" + b"\0" * 16                   # an engine id full of zeros: the digest must not land in it
+    cl = S.SnmpClient("192.0.2.1", version="3", user="monitor", auth=("sha", "auth-pass-1"))
+    cl._set_engine(engine, 1, 100)
+    sent = []
+
+    async def fake_exchange(packet, accept):
+        sent.append(packet)
+        return S.GET, 0, 0, [], (engine, 1, 100)
+
+    cl._exchange = fake_exchange
+    await cl._v3_send(S.build_pdu(S.GET, 1, [SYS + (5, 0)]))
+    msg = sent[0]
+    assert engine in msg
+    params = S.parse_sec_params(S.seq_items(S.read_tlv(msg)[1])[2][1])
+    assert params[0] == engine and len(params[4]) == 12 and params[4] != b"\0" * 12
+    blank = msg.replace(params[4], b"\0" * 12)
+    assert S.auth_digest("sha", cl._akey, blank) == params[4]
+    # an answer without authentication is refused (only reports may come unauthenticated)
+    pdu = S.tlv(S.RESPONSE, S.enc_int(1) + S.enc_int(0) + S.enc_int(0) + S.tlv(0x30, b""))
+    reply = S.build_v3(7, 0, S.sec_params(engine, 1, 100, b"monitor", b"", b""), S.scoped_pdu(engine, b"", pdu))
+    with pytest.raises(S.SnmpAuthError):
+        cl._decode_v3(reply, 7)

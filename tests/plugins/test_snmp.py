@@ -61,7 +61,7 @@ def mib() -> dict:
             # ENTITY-SENSOR
             ("1.3.6.1.2.1.47.1.1.1.1.7", {10: b"CPU board", 11: b"Fan 1", 12: b"PSU"}),
             ("1.3.6.1.2.1.99.1.1.1.1", {10: 8, 11: 10, 12: 8}), ("1.3.6.1.2.1.99.1.1.1.2", {10: 9, 11: 9, 12: 8}),
-            ("1.3.6.1.2.1.99.1.1.1.3", {10: 0, 11: 0, 12: 1}), ("1.3.6.1.2.1.99.1.1.1.4", {10: 48, 11: 5400, 12: 61500}),
+            ("1.3.6.1.2.1.99.1.1.1.3", {10: 1, 11: 0, 12: 0}), ("1.3.6.1.2.1.99.1.1.1.4", {10: 480, 11: 5400, 12: 61500}),
             ("1.3.6.1.2.1.99.1.1.1.5", {10: 1, 11: 1, 12: 1}),
             # Printer-MIB
             ("1.3.6.1.2.1.43.11.1.1.4", {1: 3, 2: 3, 3: 4}), ("1.3.6.1.2.1.43.11.1.1.6", {1: b"Black Toner", 2: b"Cyan Toner", 3: b"Waste Toner"}),
@@ -118,6 +118,7 @@ def test_schema_and_check_config():
     assert SnmpPlugin.check_config({**ok, "oids": ["a=1.3.6.1", "a=1.3.6.2"]})[1] == "duplicate-name"
     assert SnmpPlugin.check_config({"host": "h", "profiles": ["nope"]})[1] == "unknown-profile"
     assert SnmpPlugin.check_config({"host": "h", "profiles": []})[1] == "nothing-to-read"
+    assert SnmpPlugin.check_config({"host": "h"}) is None                  # no profiles given: the default (if_mib) applies
     assert not any(k in SnmpPlugin.config_schema["properties"] for k in ("community", "user", "auth_key", "priv_key"))
     assert set(SnmpPlugin.secrets) == {"community", "user", "auth_key", "priv_key"}
 
@@ -243,7 +244,7 @@ async def test_entity_sensor_scaling(agents):
     h = mk(a, profiles=["entity_sensor"], temp_warn=40, temp_crit=70)
     s = await h.plugin.poll(h.ctx)
     it = by_key(s)
-    assert it["sensor/10"].detail == "48.0 C" and it["sensor/10"].severity is Severity.WARN
+    assert it["sensor/10"].detail == "48.0 C" and it["sensor/10"].severity is Severity.WARN   # 480, one decimal place
     assert it["sensor/12"].detail == "61.5 C"          # milli-degrees: 61500 x 10^-3
     assert "sensor/11" not in it and s.facts["temperature"] == pytest.approx(61.5)
 
@@ -266,6 +267,20 @@ async def test_custom_oids(agents):
     a.mib[O("1.3.6.1.4.1.99999.1.1")] = 900
     it = by_key(await h.plugin.poll(h.ctx))
     assert it["oid/pkts"].detail == "50 /s" and it["oid/temp"].severity is Severity.CRIT
+
+
+async def test_custom_oid_number_as_text_and_default_profiles(agents):
+    a = await agents()
+    a.mib[O("1.3.6.1.4.1.99999.1.5")] = b" 23.5 "                       # UCD-style: a number sent as an OCTET STRING
+    a.mib[O("1.3.6.1.4.1.99999.1.6")] = b"nan"
+    cfg = {"host": "127.0.0.1", "port": a.port, "timeout": 0.3,
+           "oids": ["load=1.3.6.1.4.1.99999.1.5 warn=20", "odd=1.3.6.1.4.1.99999.1.6 warn=1"]}
+    h = Harness(SnmpPlugin(now=lambda: NOW), cfg, {"community": PW}, interval=60.0)
+    s = await h.plugin.poll(h.ctx)
+    it = by_key(s)
+    assert it["oid/load"].severity is Severity.WARN and s.facts["oid_load"] == 23.5
+    assert it["oid/odd"].severity is Severity.UNKNOWN                    # not a finite number
+    assert "if/1" in it                                                  # profiles not given: if_mib by default
 
 
 async def test_v3_auth_priv_and_wrong_credentials(agents):

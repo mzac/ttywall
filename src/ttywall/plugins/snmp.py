@@ -8,6 +8,7 @@ v3 user and keys are secrets (``ctx.secret``).
 from __future__ import annotations
 
 import fnmatch
+import math
 import re
 import shlex
 import time
@@ -25,6 +26,7 @@ SEVERITY_DEFAULTS = {"interface_down": "crit", "interface_errors": "warn", "on_b
                      "printer_jam": "crit"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 PROFILES = ["if_mib", "host_resources", "ups", "printer", "entity_sensor"]
+DEFAULT_PROFILES = ["if_mib"]
 MIN_INTERVAL = 10.0
 MAX_OIDS = 60
 HISTORY = 60
@@ -179,7 +181,7 @@ class SnmpPlugin(Plugin):
             "context": {"type": "string", "default": "", "title": "v3 context name",
                         "description": "Only for agents that use contexts (VLAN-aware bridges); usually empty",
                         "x-ttywall": {"order": 6, "group": "SNMPv3", "advanced": True}},
-            "profiles": {"type": "array", "items": {"type": "string"}, "default": ["if_mib"], "title": "Profiles",
+            "profiles": {"type": "array", "items": {"type": "string"}, "default": DEFAULT_PROFILES, "title": "Profiles",
                          "description": "One per line, from: if_mib (interfaces), host_resources (CPU, disks), ups (UPS-MIB), "
                                         "printer (toner, paper, jams), entity_sensor (temperatures)",
                          "x-ttywall": {"order": 7}},
@@ -252,9 +254,10 @@ class SnmpPlugin(Plugin):
             names.add(c["name"])
         if options.get("version") == "3" and options.get("security_level", "authPriv") not in ("authPriv", "authNoPriv"):
             return (["security_level"], "unknown-level")
-        if any(p not in PROFILES for p in options.get("profiles") or []):
+        profiles = options.get("profiles", DEFAULT_PROFILES)
+        if any(p not in PROFILES for p in profiles or []):
             return (["profiles"], "unknown-profile")
-        if not (options.get("profiles") or options.get("oids")):
+        if not (profiles or options.get("oids")):
             return (["profiles"], "nothing-to-read")
         return None
 
@@ -320,7 +323,7 @@ class SnmpPlugin(Plugin):
         cfg = ctx.config
         now = self._now()
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
-        profiles = [p for p in (cfg.get("profiles") or []) if p in PROFILES]
+        profiles = [p for p in (cfg.get("profiles", DEFAULT_PROFILES) or []) if p in PROFILES]
         items: list[Item] = []
         rows: list[dict[str, Any]] = []
         facts: dict[str, Any] = {"kind": "snmp"}
@@ -404,8 +407,9 @@ class SnmpPlugin(Plugin):
         pick = pick[:200]
         hc_in = by_index(await cl.walk(IF_HC_IN), IF_HC_IN)
         hc_out = by_index(await cl.walk(IF_HC_OUT), IF_HC_OUT)
-        lo_in = by_index(await cl.walk(IF_IN), IF_IN) if not hc_in else {}
-        lo_out = by_index(await cl.walk(IF_OUT), IF_OUT) if not hc_out else {}
+        # 32-bit counters only when some shown interface has no 64-bit one (old agents, some virtual interfaces)
+        lo_in = by_index(await cl.walk(IF_IN), IF_IN) if any(i not in hc_in for i in pick) else {}
+        lo_out = by_index(await cl.walk(IF_OUT), IF_OUT) if any(i not in hc_out for i in pick) else {}
         errs = {k: by_index(await cl.walk(b), b) for k, b in (("ie", IF_IN_ERR), ("oe", IF_OUT_ERR), ("id", IF_IN_DISC), ("od", IF_OUT_DISC))}
         limit = float(cfg.get("errors_per_min", 10))
         up_n = down_n = 0
@@ -606,7 +610,10 @@ class SnmpPlugin(Plugin):
             if t["status"].get(idx, 1) != 1 or not isinstance(raw, int) or not isinstance(scale, int):
                 items.append(Item(f"sensor/{idx_text(idx)}", nm, Severity.WARN, "sensor not operational", labels={"kind": "temperature"}))
                 continue
-            val = raw * 10.0 ** (3 * (scale - 9))   # precision only says how many digits are meaningful
+            prec = t["precision"].get(idx, 0)
+            prec = prec if isinstance(prec, int) and -8 <= prec <= 9 else 0
+            # RFC 3433: the value is fixed-point with ``precision`` decimal places, in units of 10^(3*(scale-9))
+            val = raw / 10.0 ** prec * 10.0 ** (3 * (scale - 9))
             s = threshold_severity(val, warn, crit)
             hottest = val if hottest is None else max(hottest, val)
             items.append(Item(f"sensor/{idx_text(idx)}", nm, s, f"{val:.1f} C", labels={"kind": "temperature"}))
@@ -627,6 +634,14 @@ class SnmpPlugin(Plugin):
             unit = c.get("unit", "")
             scale = c.get("scale", 1.0)
             val: float | None = None
+            if isinstance(raw, bytes):     # many vendor MIBs send numbers as text ("23.5"): use them as numbers
+                try:
+                    f = float(raw.decode("ascii").strip())
+                except (UnicodeDecodeError, ValueError):
+                    pass
+                else:
+                    if math.isfinite(f):
+                        raw = int(f) if f.is_integer() else f
             if c.get("rate") == "yes":
                 val = self._rate(f"{key}|rate", now, raw, scale)
             elif isinstance(raw, (int, float)):
@@ -635,7 +650,7 @@ class SnmpPlugin(Plugin):
             if isinstance(raw, int) and raw in c["map"] and not c.get("rate") == "yes":
                 label, level = c["map"][raw]
                 shown = label
-            elif isinstance(raw, int) or c.get("rate") == "yes":
+            elif isinstance(raw, (int, float)) or c.get("rate") == "yes":
                 shown = "-" if val is None else fmt_num(val, unit)
                 if val is not None:
                     level = max(threshold_severity(val, c.get("warn"), c.get("crit")),
