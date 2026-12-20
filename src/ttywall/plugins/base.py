@@ -88,6 +88,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
     "talos": "ttywall.plugins.talos:TalosPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
+    "truenas": "ttywall.plugins.truenas:TruenasPlugin",
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
     "updates": "ttywall.plugins.updates:UpdatesPlugin",
     "weather": "ttywall.plugins.weather:WeatherPlugin",
