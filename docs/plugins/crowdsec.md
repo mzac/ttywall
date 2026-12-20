@@ -16,12 +16,13 @@ On the machine that runs the LAPI:
 How it talks to the LAPI: `GET /v1/decisions` with `X-Api-Key`; `GET /v1/alerts?since=...&limit=...` with the
 machine's token. The token comes from `POST /v1/watchers/login`, the only request that is not a `GET` (it is the
 machine signing in, it changes nothing in CrowdSec); the token is kept and the login repeated once when the LAPI
-answers 401. Decisions marked `simulated` are not counted.
+answers 401. Decisions marked `simulated` are not counted. The LAPI notes when a bouncer last pulled decisions, so `cscli bouncers list` shows
+ttywall's last poll; that is the only trace the reads leave.
 
 ## Source addresses
 
-Addresses of attackers are untrusted text and personal data. `ip_display` is `masked` by default (`192.0.2.x`,
-`2001:db8:1:x`), `full`, or `hidden`. The masking happens in the plugin before the data is stored, so a masked
+Addresses of attackers are untrusted text and personal data. `ip_display` is `masked` by default (IPv4: the last octet
+hidden, `192.0.2.x`; IPv6: only the first 48 bits shown, `2001:db8:1:x`), `full`, or `hidden`. The masking happens in the plugin before the data is stored, so a masked
 address does not appear in `/api/v1/state`, the text mirror, MQTT or a display. Control characters and over-long
 values from CrowdSec are dropped.
 
@@ -35,7 +36,7 @@ values from CrowdSec are dropped.
 | `ip_display` | `masked` / `full` / `hidden` | `"masked"` | **Source addresses.** masked: last IPv4 octet hidden; full: shown as is; hidden: not shown |
 | `alert_window` | integer | `3600` | **Alert window.** How far back alerts count and are listed (s) |
 | `alert_warn` | integer | `0` | **Warn above alerts.** Warning when more alerts than this arrived within the window. 0: never |
-| `alert_limit` | integer | `50` | **Alerts read.** Most alerts read per poll (the count shows 100+ style when reached) *Advanced.* |
+| `alert_limit` | integer | `50` | **Alerts read.** Most alerts read per poll (more when Warn above alerts is higher); the count shows a + when reached *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -51,7 +52,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Condition | Severity |
 |---|---|
-| More than `alert_warn` alerts within `alert_window` (only with a machine; 0 = never) | warn |
+| More than `alert_warn` alerts within `alert_window` (only with a machine; 0 = never; at least `alert_warn` + 1 alerts are read then) | warn |
 | The LAPI is not reachable or answers garbage | the source is `failed`: an unknown problem, last data stays with its age |
 | Wrong bouncer key or machine password | `auth failed`, not retried quickly |
 

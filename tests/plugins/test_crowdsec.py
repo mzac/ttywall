@@ -57,6 +57,10 @@ def test_ip_masking():
     assert show_ip("192.0.2.10", "masked") == "192.0.2.x"
     assert show_ip("203.0.113.0/24", "masked") == "203.0.113.x/24"
     assert show_ip("2001:db8:1:2::9", "masked") == "2001:db8:1:x"
+    for v, out in (("fe80::1", "fe80:0:0:x"), ("2001:db8::7", "2001:db8:0:x"), ("::ffff:192.0.2.5", "192.0.2.x"),
+                   ("2001:db8::/32", "2001:db8:0:x/32"), ("from 2001:db8::5 and 192.0.2.4", "from 2001:db8:0:x and 192.0.2.x"),
+                   ("12:30:00", "12:30:00")):
+        assert show_ip(v, "masked") == out
     assert show_ip("192.0.2.10", "full") == "192.0.2.10"
     assert show_ip("192.0.2.10", "hidden") == ""
     assert show_ip("a\x1b[31mb\n", "full") == "a[31mb"
@@ -89,6 +93,14 @@ async def test_alerts_masked_by_default_and_rate(cs):
     assert full.facts["recent_alerts"][0]["ip"] == "192.0.2.10"
     hid = await poll(cs, **MACHINE, ip_display="hidden")
     assert all(r["ip"] == "" for r in hid.facts["recent_alerts"])
+
+
+async def test_warn_above_limit_reads_enough_alerts(cs):
+    base = cs.alerts[0]
+    cs.alerts = [dict(base, id=i) for i in range(5)]
+    snap = await poll(cs, **MACHINE, alert_limit=2, alert_warn=4)
+    assert any("limit=5" in p for _, p in cs.requests)
+    assert by_key(snap)["alert_rate"].severity is Severity.WARN and snap.facts["alerts_capped"] is True
 
 
 async def test_token_is_renewed_once(cs):

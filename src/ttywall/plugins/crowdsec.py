@@ -9,6 +9,7 @@ masked address never reaches the state, the API or a display.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -24,7 +25,7 @@ MAX_BODY = 32 * 1024 * 1024
 MAX_SCENARIOS = 10
 IP_MODES = ["masked", "full", "hidden"]
 _IPV4 = re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b")
-_IPV6 = re.compile(r"\b((?:[0-9A-Fa-f]{1,4}:){2}[0-9A-Fa-f]{0,4})(?::[0-9A-Fa-f:]*)+")
+_IPV6 = re.compile(r"[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*")
 
 
 def clean(v: Any, limit: int = 64) -> str:
@@ -33,16 +34,36 @@ def clean(v: Any, limit: int = 64) -> str:
     return s[:limit]
 
 
+def _mask_addr(a: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    if isinstance(a, ipaddress.IPv4Address):
+        return ".".join(str(a).split(".")[:3]) + ".x"
+    return ":".join(h.lstrip("0") or "0" for h in a.exploded.split(":")[:3]) + ":x"
+
+
+def _mask_token(m: re.Match[str]) -> str:
+    try:
+        return _mask_addr(ipaddress.ip_address(m.group(0)))
+    except ValueError:
+        return m.group(0)
+
+
 def show_ip(value: Any, mode: str) -> str:
-    """An address (or range, or any decision value) for display: ``masked`` hides the last IPv4 octet / the tail of an
-    IPv6 address, ``hidden`` shows nothing, ``full`` shows it."""
+    """An address (or range, or any decision value) for display: ``masked`` hides the last IPv4 octet / everything of
+    an IPv6 address after its first 48 bits, ``hidden`` shows nothing, ``full`` shows it."""
     s = clean(value)
     if mode == "full":
         return s
     if mode == "hidden":
         return ""
-    s = _IPV4.sub(lambda m: m.group(1) + ".x", s)
-    return _IPV6.sub(lambda m: m.group(1) + ":x", s)
+    addr, _, prefix = s.partition("/")
+    try:
+        return _mask_addr(ipaddress.ip_address(addr)) + (f"/{prefix}" if _ else "")
+    except ValueError:
+        pass
+    s = _IPV6.sub(_mask_token, s)
+    return _IPV4.sub(lambda m: m.group(1) + ".x", s)
 
 
 class CrowdsecPlugin(Plugin):
@@ -73,11 +94,12 @@ class CrowdsecPlugin(Plugin):
             "alert_window": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 3600,
                              "title": "Alert window", "description": "How far back alerts count and are listed",
                              "x-ttywall": {"order": 4, "unit": "s"}},
-            "alert_warn": {"type": "integer", "minimum": 0, "default": 0, "title": "Warn above alerts",
+            "alert_warn": {"type": "integer", "minimum": 0, "maximum": 1000, "default": 0, "title": "Warn above alerts",
                            "description": "Warning when more alerts than this arrived within the window. 0: never",
                            "x-ttywall": {"order": 5}},
             "alert_limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50, "title": "Alerts read",
-                            "description": "Most alerts read per poll (the count shows 100+ style when reached)",
+                            "description": "Most alerts read per poll (more when Warn above alerts is higher); the count shows "
+                                           "a + when reached",
                             "x-ttywall": {"order": 6, "advanced": True}},
         },
     }
@@ -87,6 +109,11 @@ class CrowdsecPlugin(Plugin):
         self._token: str | None = None
 
     # -- requests --
+    @staticmethod
+    def _limit(ctx: Context) -> int:
+        """Alerts read per poll: ``alert_limit``, or one more than ``alert_warn`` so the warning can trigger."""
+        return max(int(ctx.config.get("alert_limit", 50)), int(ctx.config.get("alert_warn", 0)) + 1)
+
     @staticmethod
     def _base(ctx: Context) -> str:
         return str(ctx.config["url"]).rstrip("/")
@@ -134,7 +161,7 @@ class CrowdsecPlugin(Plugin):
 
     async def _alerts(self, ctx: Context) -> list[Mapping[str, Any]]:
         window = int(ctx.config.get("alert_window", 3600))
-        limit = int(ctx.config.get("alert_limit", 50))
+        limit = self._limit(ctx)
         path = f"/v1/alerts?since={window}s&limit={limit}"
         for attempt in (0, 1):
             if self._token is None:
@@ -177,7 +204,7 @@ class CrowdsecPlugin(Plugin):
         items = [Item("decisions", "active decisions", Severity.OK, f"{len(live)} active", labels={"kind": "crowdsec"})]
         if alerts is not None:
             window = int(ctx.config.get("alert_window", 3600))
-            limit = int(ctx.config.get("alert_limit", 50))
+            limit = self._limit(ctx)
             rows = []
             for a in alerts:
                 src = a.get("source") if isinstance(a.get("source"), dict) else {}
