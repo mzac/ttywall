@@ -429,6 +429,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("template")},
                                  {"widget": "strip", "source": None, "title": "Status strip (one cell per source)",
                                   **PL.size_chars("strip")},
+                                 {"widget": "timeline", "source": None, "title": "Timeline (incidents per source, uptime)",
+                                  **PL.size_chars("timeline")},
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     reg = ctx.plugin_registry

@@ -365,6 +365,21 @@ def _draw_template_box(store: Store, canvas: Canvas, box: Box, phase: int, index
         _draw_notice(inner, ["template: render error"], W.C_RED)
 
 
+def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+                       scroll: Mapping[int, int]) -> None:
+    """The core ``timeline`` widget (#133, render/timelinewidget.py): incident bars per source; a quiet border."""
+    from ttywall.render import timelinewidget as TLW
+
+    inner = canvas.box("single", box.title or "Timeline", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    _mark(marks, canvas, inner, box, index, box.title or "timeline", "", scroll)
+    try:
+        TLW.draw_timeline(inner, store, box.options)
+    except Exception:
+        log.exception("timeline widget failed")
+        inner.fill()
+        _draw_notice(inner, ["timeline: render error"], W.C_RED)
+
+
 def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
                     scroll: Mapping[int, int]) -> None:
     """The core ``strip`` widget (#159, render/stripwidget.py): one coloured cell per source, no border."""
@@ -473,6 +488,10 @@ def _draw_box(
 
     if box.widget == "strip":
         _draw_strip_box(store, canvas, box, index, marks, scroll)
+        return
+
+    if box.widget == "timeline":
+        _draw_timeline_box(store, canvas, box, index, marks, scroll)
         return
 
     plugin_id, _, wname = box.widget.partition(".")
