@@ -88,6 +88,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
+| `energy` | [Energy (solar, battery, grid)](plugins/energy.md) | Solar, battery and grid power flow from the energy sensors of a Home Assistant source. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
 | `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station from its hub's local UDP broadcasts. |
