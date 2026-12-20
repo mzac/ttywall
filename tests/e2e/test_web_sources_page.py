@@ -44,6 +44,7 @@ def _server(tmp_path_factory, extra):
     plugins[3]["enabled"] = False
     plugins += extra
     imp.write_text(yaml.safe_dump({
+        "general": {"self_source": False},  # #461: no built-in self row among the sorted test sources
         "plugins": plugins,
         "pages": {"home": {"title": "Home", "grid": {"cols": 12, "rows": 12},
                            "boxes": [{"widget": "zulu.clock", "title": "Time", "at": [0, 0, 6, 6]}]},

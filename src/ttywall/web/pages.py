@@ -19,7 +19,7 @@ from aiohttp import web
 from ttywall import __version__
 from ttywall.config import fallback_timezone
 from ttywall.core.keyboard import key_rules
-from ttywall.web.api_config import page_docs, plugin_type_docs, source_docs, system_doc
+from ttywall.web.api_config import builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc
 from ttywall.render import themes as T
 from ttywall.web.api_displays import _server_urls, display_docs
 from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
@@ -181,7 +181,7 @@ def _lock(d: dict) -> str:
 async def sources_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     return render(request, "sources.html", title="Sources", page="sources", sources=source_docs(ctx),
-                  timezone_groups=timezone_groups(),
+                  builtin=builtin_source_doc(ctx), timezone_groups=timezone_groups(),
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 
