@@ -478,7 +478,9 @@ def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> Non
         limit = 20
     sev = max((("info", "warn", "crit").index(m.severity) for m in msgs), default=-1)
     fg = (W.C_DIM, W.C_CYAN, W.C_AMBER, W.C_RED)[sev + 1]
-    inner = _frame(canvas, box, _CALM, box.title or "MESSAGES", str(len(msgs)) if msgs else "none", fg)
+    # the severity colour of the messages wins over the box's accent; with no message the accent applies (#92)
+    inner = _frame(canvas, box, _CALM, box.title or "MESSAGES", str(len(msgs)) if msgs else "none",
+                   fg if msgs else None)
     try:
         M.draw_widget(inner, msgs, getattr(info, "timezone", "UTC"), getattr(info, "time_format", "24h"), limit)
     except Exception:

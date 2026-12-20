@@ -100,12 +100,12 @@ def draw_frame(canvas: Canvas, app: Appearance | None, bs: "W.BorderStyle", titl
     fg = calm_fg if (calm and calm_fg is not None) else bs.fg
     if app is None:
         return canvas.box(bs.style, title, label, fg, bs.bg, bs.bold, title_bold=True, accent=bs.accent)
-    if calm and app.accent is not None:
-        fg = app.accent
+    if calm and app.accent is not None and calm_fg is None:
+        fg = app.accent  # a widget's own colour (the messages box's severity) wins over the accent
     tcol = app.title_color if (calm and app.title_color is not None) else None
     shown = title if app.title != "hidden" else ""
     # the state tag is never hidden once something is wrong (colour is not the only signal, 17.6)
-    tag = label if (app.state_tag or not (calm or bs.state is W.BoxState.ACKED)) else ""
+    tag = label if (app.state_tag or not calm) else ""
     if app.border == "none":
         inner = _bar(canvas, bs, fg, tcol, shown, tag, app.title)
     else:

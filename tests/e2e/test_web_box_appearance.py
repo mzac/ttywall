@@ -13,6 +13,15 @@ from tests.e2e.test_web_page_editor import DESKTOP, PHONE, open_editor
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+
+def shot_el(pg, name):
+    d = os.environ.get("TTYWALL_E2E_SCREENS")
+    if d:
+        os.makedirs(d, exist_ok=True)
+        pg.screenshot(path=os.path.join(d, name + ".png"))  # the viewport, scrolled to the form
+
+
 OPT = "#page-boxes input[aria-label='box options as JSON']"
 
 
@@ -30,6 +39,8 @@ def test_appearance_form(base, size, name):  # noqa: F811
             # the preview is the stock console (no rounded corners there): ascii shows the style took effect
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('+- PROBLEMS')")
             shot(pg, "box-appearance-" + name)
+            pg.locator("#pe-app").scroll_into_view_if_needed()
+            shot_el(pg, "box-appearance-form-" + name)
             pg.click("#pe-undo")
             assert pg.locator("#f-app-padding").input_value() == ""          # the form follows undo
             pg.select_option("#f-app-padding", "")

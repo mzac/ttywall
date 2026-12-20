@@ -125,3 +125,16 @@ def test_golden_full_page():
     s = store_for(boxes, sev=Severity.WARN, grid=(2, 2))
     g = render_page(s, "p", 120, 30, XTERM, 0, info(now=s.clock(), page_name="p", page_count=1))
     check_golden("appearance_page_120x30", g)
+
+
+def test_acked_keeps_its_tag_and_widget_colour_wins():
+    from ttywall.render.appearance import draw_frame
+    from ttywall.render.cells import Canvas, Grid
+
+    app = parse_appearance({"state_tag": False, "accent": "green"})
+    g = Grid(30, 4)
+    draw_frame(Canvas(g, glyphs=XTERM.glyphs), app, W.border_style(W.BoxState.ACKED, 0), "T", "1 acked")
+    assert "1 acked" in g.text_lines()[0]  # an acknowledged box is not calm: its tag stays
+    g = Grid(30, 4)
+    draw_frame(Canvas(g, glyphs=XTERM.glyphs), app, W.border_style(W.BoxState.CALM, 0), "MESSAGES", "1", W.C_RED)
+    assert g.fg[0] == W.C_RED  # the messages box's severity colour is not replaced by the accent
