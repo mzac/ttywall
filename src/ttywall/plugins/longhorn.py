@@ -32,6 +32,7 @@ MAX_BODY = 16 * 1024 * 1024
 PAGE = 500
 MAX_PAGES = 20
 MAX_LISTED = 300
+BACKUP_EVERY = 300.0  # backups change slowly and their lists grow with retention: read them at most every 5 min
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 SEVERITY_DEFAULTS = {"volume_faulted": "crit", "volume_degraded": "warn", "node_down": "crit",
                      "disk_unschedulable": "warn", "disk_full": "warn", "disk_critical": "crit",
@@ -143,6 +144,7 @@ class LonghornPlugin(Plugin):
         self._since_saved: dict[str, Any] = {}
         self._loaded = False
         self._tmp: list[str] = []
+        self._backup_cache: tuple[float, list[dict[str, Any]] | None, list[dict[str, Any]] | None] | None = None
 
     # ---- connection and requests ---------------------------------------------------------------------------
 
@@ -232,8 +234,16 @@ class LonghornPlugin(Plugin):
             engines = await self._list(ctx, ep, "engines", optional=True)
             backups = bvols = None
             if ctx.config.get("backups", True):
-                backups = await self._list(ctx, ep, "backups", optional=True)
-                bvols = await self._list(ctx, ep, "backupvolumes", optional=True)
+                now = self._now()
+                cached = self._backup_cache
+                if cached and 0 <= now - cached[0] < BACKUP_EVERY:
+                    backups, bvols = cached[1], cached[2]
+                else:
+                    backups = await self._list(ctx, ep, "backups", optional=True)
+                    bvols = await self._list(ctx, ep, "backupvolumes", optional=True)
+                    self._backup_cache = (now, backups, bvols)
+            else:
+                self._backup_cache = None
         finally:
             self._cleanup()
         return self.evaluate(ctx, vols, nodes, engines, backups, bvols)
@@ -263,7 +273,7 @@ class LonghornPlugin(Plugin):
                     if isinstance(v, dict) and isinstance(v.get("progress"), (int, float))
                     and not isinstance(v.get("progress"), bool) and v.get("state") != "complete"]
             if vals:
-                progress[vn] = max(0.0, min(100.0, min(vals)))
+                progress[vn] = max(0.0, min(100.0, min(vals), progress.get(vn, 100.0)))
 
         seen: set[str] = set()
         rows: list[dict[str, Any]] = []
@@ -317,7 +327,7 @@ class LonghornPlugin(Plugin):
         rows.sort(key=lambda r: ({"crit": 0, "warn": 1, "info": 2}.get(r["level"], 3), r["name"]))
         facts.update(volumes=rows[:MAX_LISTED], volume_count=len(rows), volumes_healthy=counts["healthy"],
                      volumes_degraded=counts["degraded"], volumes_faulted=counts["faulted"],
-                     volumes_detached=counts["detached"], volumes_rebuilding=len(progress))
+                     volumes_detached=counts["detached"], volumes_rebuilding=sum(1 for n in progress if n in known))
 
         node_rows: list[dict[str, Any]] = []
         for n in nodes:
@@ -382,9 +392,11 @@ class LonghornPlugin(Plugin):
         last_ok: dict[str, float] = {}
         newest: dict[str, tuple[float, str, str]] = {}  # volume -> (time, state, error)
         for bv in bvols:
-            vn = str((bv.get("metadata") or {}).get("name") or "")
+            md = bv.get("metadata") or {}
+            # Longhorn 1.8+ names backup volumes per backup target and carries the volume in spec.volumeName
+            vn = str((bv.get("spec") or {}).get("volumeName") or md.get("name") or "")
             at = parse_ts((bv.get("status") or {}).get("lastBackupAt"))
-            if vn and at:
+            if vn and at and at > last_ok.get(vn, 0.0):
                 last_ok[vn] = at
         for b in backups:
             md, st = b.get("metadata") or {}, b.get("status") or {}

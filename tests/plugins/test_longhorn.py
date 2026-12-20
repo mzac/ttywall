@@ -123,6 +123,27 @@ async def test_backups_late_and_failed(lh):
     assert not any("pvc-aaa" in i.key for i in (await poll(lh, ignore_volumes=["pvc-aaa"])).items)
 
 
+async def test_backups_read_every_five_minutes_and_per_target(lh):
+    t = [NOW]
+    plugin = LonghornPlugin(now=lambda: t[0])
+    await poll(lh, plugin)
+    n = sum(1 for _, path in lh.requests if "/backups?" in path)
+    lh.data["backups"].append(backup("backup-3", "pvc-bbb", "Error", NOW, "s3 timeout"))
+    t[0] = NOW + 60
+    assert "backup-failed/pvc-bbb" not in by_key(await poll(lh, plugin))  # cached
+    assert sum(1 for _, path in lh.requests if "/backups?" in path) == n
+    t[0] = NOW + 301
+    assert "backup-failed/pvc-bbb" in by_key(await poll(lh, plugin))
+    # Longhorn 1.8+: one backup volume per backup target, named apart from the volume
+    lh.data["backups"] = []
+    lh.data["backupvolumes"] = [
+        {"metadata": {"name": "pvc-aaa-x1"}, "spec": {"volumeName": "pvc-aaa"}, "status": {"lastBackupAt": ""}},
+        {"metadata": {"name": "pvc-aaa-x2"}, "spec": {"volumeName": "pvc-aaa"},
+         "status": {"lastBackupAt": "2027-01-15T07:00:00Z"}}]
+    k = by_key(await poll(lh))
+    assert k["backup/pvc-aaa"].labels["backup_last_ok"] == "1799996400"
+
+
 async def test_paging(lh):
     lh.page = 1
     assert (await poll(lh)).facts["volume_count"] == 3

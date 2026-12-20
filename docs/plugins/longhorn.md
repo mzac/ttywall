@@ -74,7 +74,8 @@ patterns (`*`, `?`) matched against the volume name and the `namespace/claim` na
 
 ## Backups and the backups box
 
-Every volume that has a backup volume gets one `ok` item with the labels `backup` and `backup_last_ok`, so the core
+Every volume that has a backup volume (with several backup targets, Longhorn 1.8 and later, the newest of them
+counts) gets one `ok` item with the labels `backup` and `backup_last_ok`, so the core
 `backups` box lists it and the core judges its age with the limits of `problems.backups` (docs/plugins.md). A volume
 that never had a backup in Longhorn is not a backup job and is not listed. Only volumes that still exist are listed
 (backups of deleted volumes would age forever). Turn the reading off with `backups: false`.
@@ -90,5 +91,6 @@ that never had a backup in Longhorn is not a backup job and is not listed. Only 
 
 ## Request rate
 
-Per poll one list request each for volumes, nodes, engines, backups and backupvolumes (500 objects per page, at
-most 20 pages), every 30 seconds by default. A cluster with many thousands of backups should raise `interval`.
+Per poll one list request each for volumes, nodes and engines (500 objects per page, at most 20 pages), every 30
+seconds by default. The backups and backupvolumes lists grow with the backup retention, so they are read at most
+every 5 minutes; a failed or new backup shows up within that time.
