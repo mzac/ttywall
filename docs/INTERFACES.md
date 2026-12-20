@@ -1523,3 +1523,10 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   (`<prefix>/display/<id>/screensaver/set|state`); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
   `off|not_connected|failed|problem|waiting`).
+
+## 26. Box appearance (#92)
+
+`render/appearance.py`: `APPEARANCE_SCHEMA`, `parse_appearance` (tolerant, used when drawing), `check_appearance`
+(`(option, message)` pairs, used by `core/pageoptions.option_errors` on every write; the error path starts at `appearance`),
+`draw_frame` (called by `layout._frame` for every widget box; `W.BorderStyle.state` tells it the alert state). The page editor
+reads the schema from the layout data (`appearance_schema`). See docs/architecture.md 17.7.

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import enum
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 from zoneinfo import ZoneInfo
 
@@ -104,6 +104,7 @@ class BorderStyle:
     # corners + title colours (fg, bg, bold); None = same as the border.
     # Flashing alternates only the accent (bandwidth budget, section 2.4).
     accent: tuple[int, int, bool] | None = None
+    state: BoxState = field(default=BoxState.CALM, compare=False)  # what the border shows (per-box appearance, #92)
 
 
 def flash_colors(phase: int) -> tuple[int, int, bool]:
@@ -132,13 +133,13 @@ def box_state(problems: Sequence[Problem], store: Store) -> BoxState:
 def border_style(state: BoxState, phase: int) -> BorderStyle:
     if state is BoxState.CRIT_FLASH:
         # steady bright red double border; corners and titles flash
-        return BorderStyle("double", C_RED, C_BLACK, True, flash_colors(phase))
+        return BorderStyle("double", C_RED, C_BLACK, True, flash_colors(phase), state)
     if state is BoxState.WARN:
-        return BorderStyle("single", C_AMBER, C_BLACK, False)
+        return BorderStyle("single", C_AMBER, C_BLACK, False, None, state)
     if state is BoxState.ACKED:
-        return BorderStyle("single", V_ACKED, C_BLACK, False)
+        return BorderStyle("single", V_ACKED, C_BLACK, False, None, state)
     if state is BoxState.STALE:
-        return BorderStyle("dotted", C_DIM, C_BLACK, False)
+        return BorderStyle("dotted", C_DIM, C_BLACK, False, None, state)
     return BorderStyle("single", C_DIM, C_BLACK, False)
 
 

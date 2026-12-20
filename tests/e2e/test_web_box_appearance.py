@@ -1,0 +1,50 @@
+"""The box appearance form in the page editor (#92). At 1280x800 and 390x844."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+from tests.e2e.test_web_graph_form import base  # noqa: F401  (the fixture)
+from tests.e2e.test_web_m10 import CHROMIUM, shot
+from tests.e2e.test_web_page_editor import DESKTOP, PHONE, open_editor
+
+pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
+sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+
+def shot_el(pg, name):
+    d = os.environ.get("TTYWALL_E2E_SCREENS")
+    if d:
+        os.makedirs(d, exist_ok=True)
+        pg.screenshot(path=os.path.join(d, name + ".png"))  # the viewport, scrolled to the form
+
+
+OPT = "#page-boxes input[aria-label='box options as JSON']"
+
+
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_appearance_form(base, size, name):  # noqa: F811
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, size, "look-" + name)
+            pg.select_option("#pe-pick", "0")
+            assert pg.locator("#pe-app").is_visible()
+            pg.select_option("#f-app-border", "ascii")
+            pg.select_option("#f-app-accent", "cyan")
+            pg.select_option("#f-app-padding", "1")
+            # the preview is the stock console (no rounded corners there): ascii shows the style took effect
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('+- PROBLEMS')")
+            shot(pg, "box-appearance-" + name)
+            pg.locator("#pe-app").scroll_into_view_if_needed()
+            shot_el(pg, "box-appearance-form-" + name)
+            pg.click("#pe-undo")
+            assert pg.locator("#f-app-padding").input_value() == ""          # the form follows undo
+            pg.select_option("#f-app-padding", "")
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()
