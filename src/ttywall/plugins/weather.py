@@ -3,6 +3,9 @@
 Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll, and with ``alerts: nws`` one
 ``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
 personal data is required). Nothing else is ever requested.
+
+The place is private: it is the write-only secret ``location`` (``lat,lon``), sent only to those two services and
+never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
-                                     ProblemsWidget, notice, spark)
+                                     ProblemsWidget, draw_big, notice, parse_location, spark)
 
 DEFAULT_URL = "https://api.open-meteo.com"
 DEFAULT_NWS_URL = "https://api.weather.gov"
@@ -116,14 +119,10 @@ class WeatherPlugin(Plugin):
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["latitude", "longitude"],
         "properties": {
-            "latitude": {"type": "number", "minimum": -90, "maximum": 90, "title": "Latitude",
-                         "description": "Decimal degrees north, e.g. 48.8584 (Eiffel Tower)", "x-ttywall": {"order": 1}},
-            "longitude": {"type": "number", "minimum": -180, "maximum": 180, "title": "Longitude",
-                          "description": "Decimal degrees east, e.g. 2.2945", "x-ttywall": {"order": 2}},
             "name": {"type": "string", "maxLength": 40, "title": "Place name",
-                     "description": "Shown on the current widget. Empty: the coordinates", "x-ttywall": {"order": 3}},
+                     "description": "Shown on the current widget. Empty: Weather (never the coordinates)",
+                     "x-ttywall": {"order": 3}},
             "units": {"enum": ["metric", "imperial"], "default": "metric", "title": "Units",
                       "description": "metric: C, km/h, mm. imperial: F, mph, inch", "x-ttywall": {"order": 4}},
             "wind_unit": {"enum": ["kmh", "ms", "mph", "kn"], "title": "Wind speed unit",
@@ -151,6 +150,9 @@ class WeatherPlugin(Plugin):
         },
     }
 
+    secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945 (required; write-only, "
+                           "sent only to Open-Meteo and, with alerts: nws, to NWS)"}
+
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
 
@@ -162,7 +164,11 @@ class WeatherPlugin(Plugin):
                     try:
                         body = await r.json(content_type=None)
                         if isinstance(body, dict) and isinstance(body.get("reason"), str):
-                            reason = ": " + body["reason"][:100]
+                            reason = body["reason"][:100]
+                            for v in params.values():  # never echo the place (or any value we sent) into an error
+                                if len(v) > 3 and v in reason:
+                                    reason = reason.replace(v, "...")
+                            reason = ": " + reason
                     except ValueError:
                         pass
                 raise ConnectionError(f"{what} answered HTTP {r.status}{reason}")
@@ -176,7 +182,10 @@ class WeatherPlugin(Plugin):
         units = cfg.get("units") or "metric"
         wind = cfg.get("wind_unit") or DEFAULT_WIND[units]
         hours, days = int(cfg.get("hours") or 24), int(cfg.get("days") or 7)
-        lat, lon = float(cfg["latitude"]), float(cfg["longitude"])
+        loc = ctx.secret("location")
+        if not loc:
+            raise ValueError("the location secret is not set (lat,lon in decimal degrees)")
+        lat, lon = parse_location(loc)
         params = {
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
@@ -191,11 +200,11 @@ class WeatherPlugin(Plugin):
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         body = await self._get(ctx, "Open-Meteo", f"{base}/v1/forecast", params, "application/json")
         try:
-            facts = self._facts(body, units, wind, hours, days, cfg.get("name"), lat, lon)
+            facts = self._facts(body, units, wind, hours, days, cfg.get("name"))
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Open-Meteo ({type(e).__name__})") from None
         items = [Item("current", str(facts["place"]), Severity.OK,
-                      f"{facts['temperature']:g}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
+                      f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
         if cfg.get("alerts") == "nws":
             alert_items, alerts_error = await self._nws(ctx, lat, lon)
             items += alert_items
@@ -203,11 +212,10 @@ class WeatherPlugin(Plugin):
             if alerts_error:
                 facts["alerts_error"] = alerts_error
                 items.append(Item("alerts", "alerts", Severity.UNKNOWN, alerts_error, labels={"kind": "alerts"}))
-        facts["strip"] = f"{facts['temperature']:g}{facts['temp_unit']} {facts['condition']}"
+        facts["strip"] = f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}"
         return Snapshot(items=tuple(items), facts=facts)
 
-    def _facts(self, body: Any, units: str, wind: str, hours: int, days: int, name: Any, lat: float,
-               lon: float) -> dict[str, Any]:
+    def _facts(self, body: Any, units: str, wind: str, hours: int, days: int, name: Any) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise ValueError("object expected")
         cur = body["current"]
@@ -224,7 +232,7 @@ class WeatherPlugin(Plugin):
         for d in daily:
             date.fromisoformat(d["time"][:10])  # a bad date is a malformed answer
         today = daily[0] if daily else {}
-        place = str(name).strip() if name and str(name).strip() else f"{lat:.2f},{lon:.2f}"
+        place = str(name).strip() if name and str(name).strip() else "Weather"
         return {
             "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
             "humidity": _round(_num(cur.get("relative_humidity_2m"), "humidity", optional=True), 0),
@@ -278,7 +286,7 @@ class WeatherPlugin(Plugin):
         snap = await self.poll(ctx)
         f = snap.facts
         extra = f", {f['alerts']} alerts" if "alerts" in f else ""
-        return f"connected; {f['place']}: {f['temperature']:g}{f['temp_unit']} {f['condition']}{extra}"
+        return f"connected; {f['place']}: {_fmt(f['temperature'])}{f['temp_unit']} {f['condition']}{extra}"
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
@@ -323,12 +331,34 @@ class CurrentWidget:
         stale = view.status.state.value != "fresh" and view.age is not None
         if stale:
             lines.append([(f"data {int(view.age // 60)}m old", C_GREY, False)])
-        for y, parts in enumerate(lines[: canvas.h]):
-            x = 0
-            for text_, fg, bold in parts:
-                if x >= canvas.w:
-                    break
-                x += canvas.text_ellipsis(x, y, text_, canvas.w - x, fg, bold=bold)
+        y0 = 0
+        if canvas.h >= len(lines) + 3 and canvas.w >= 24 and f.get("temperature") is not None:
+            # Room to spare: the temperature in big digits (#90), unit and condition beside it.
+            avail = min(canvas.h - len(lines) - 1, max(3, canvas.h // 3))
+            label_w = max(len(tu), len(text)) + 2
+            drawn = draw_big(canvas, 0, 1, _fmt(f["temperature"]), C_WHITE, canvas.w - min(label_w, canvas.w // 3),
+                             avail, max_scale=6)
+            if drawn:
+                bw, bh = drawn
+                _line(canvas, 0, [lines[0]])
+                if bw + 2 < canvas.w:
+                    canvas.text_ellipsis(bw + 2, 1, tu, canvas.w - bw - 2, C_WHITE, bold=True)
+                    if bh > 1:
+                        canvas.text_ellipsis(bw + 2, 2, text, canvas.w - bw - 2, colour)
+                    else:
+                        canvas.text_ellipsis(bw + 2 + len(tu) + 1, 1, text, canvas.w - bw - 3 - len(tu), colour)
+                y0, lines = 1 + bh + (1 if canvas.h - 1 - bh > len(lines) - 2 else 0), lines[2:]
+        _line(canvas, y0, lines)
+
+
+def _line(canvas: Canvas, y0: int, lines: list[list[tuple[str, int, bool]]]) -> None:
+    """Lines of (text, colour, bold) parts from row ``y0``, as far as the box goes."""
+    for y, parts in enumerate(lines[: max(0, canvas.h - y0)], y0):
+        x = 0
+        for text_, fg, bold in parts:
+            if x >= canvas.w:
+                break
+            x += canvas.text_ellipsis(x, y, text_, canvas.w - x, fg, bold=bold)
 
 
 def _strip(canvas: Canvas, cols: list[dict[str, Any]], cw: int, tu: str, spark_key: str = "temp") -> None:

@@ -9,17 +9,31 @@ is far below them, and its "current" values update at that rate anyway. Use `url
 
 ## The account to create: none
 
-Only the coordinates of the place (`latitude`, `longitude`, decimal degrees; the examples use 0,0). Nothing is
-sent but those coordinates, the units and the time zone. There are no secrets.
+Only the place, as the **secret** `location` (`lat,lon` in decimal degrees, e.g. `48.8584,2.2945`). It is required.
+
+```yaml
+sources:
+  - id: weather
+    type: weather
+    name: Home
+    location_env: TTYWALL_WEATHER_LOCATION   # or location_file: /run/secrets/weather-location
+```
+
+## Privacy: the location
+
+Where you live is private, so the place is a write-only secret like a password: encrypted in the settings store,
+never shown back in the web interface, and not in exports or unencrypted backups. ttywall sends it, rounded to four
+decimals, only to Open-Meteo and (with `alerts: nws`) to NWS, which need it to answer. It is not put in facts, items,
+the screen, logs or error texts: without `name` the place shows as "Weather", never as coordinates. An invalid value
+fails the source with a message that does not quote it. Nothing else is sent but the units, the time zone and the
+number of hours and days.
 
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `latitude` * | number |  | **Latitude.** Decimal degrees north, e.g. 48.8584 (Eiffel Tower) |
-| `longitude` * | number |  | **Longitude.** Decimal degrees east, e.g. 2.2945 |
-| `name` | string |  | **Place name.** Shown on the current widget. Empty: the coordinates |
+| `name` | string |  | **Place name.** Shown on the current widget. Empty: Weather (never the coordinates) |
 | `units` | `metric` / `imperial` | `"metric"` | **Units.** metric: C, km/h, mm. imperial: F, mph, inch |
 | `wind_unit` | `kmh` / `ms` / `mph` / `kn` |  | **Wind speed unit.** Empty: km/h (metric) or mph (imperial) |
 | `timezone` | string | `"auto"` | **Time zone.** IANA name such as Europe/Paris, or auto (the place's own zone) |
@@ -35,6 +49,12 @@ sent but those coordinates, the units and the time zone. There are no secrets.
 | `nws_url` | string (uri) | `"https://api.weather.gov"` | **NWS URL.** *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `location` | The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945 (required; write-only, sent only to Open-Meteo and, with alerts: nws, to NWS) | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem
@@ -54,12 +74,13 @@ For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` wi
 (hPa), `condition` (text), `weather_code` (WMO), `is_day`, `high`, `low`, `rain_chance` (today, %), `temp_unit`,
 `wind_unit`, `rain_unit`, `place`, `observed` (local time of the reading), `alerts` (count, with `alerts: nws`),
 and `hourly` / `daily` (lists for the widgets). The `strip` text is such as `21C Partly cloudy`.
+There are no `latitude`/`longitude` facts: the place stays private.
 
 ## Widgets
 
 | Widget | Shows |
 |---|---|
-| `current` | Place, temperature and condition, feels-like, humidity, wind with compass direction and gust, rain now and chance today, today's high/low, the number of alerts. From 30x6 |
+| `current` | Place, temperature (in big digits when the box is at least 10 rows high) and condition, feels-like, humidity, wind with compass direction and gust, rain now and chance today, today's high/low, the number of alerts. From 30x6 |
 | `hourly` | The next hours as columns: hour, temperature, condition tag, rain chance and a temperature sparkline. Option `step` (hours per column, default 3) |
 | `daily` | The next days as columns: weekday and date, high, low, condition tag, rain chance and a sparkline of the highs |
 | `problems` | The alerts (and a failed alert check) of this source |

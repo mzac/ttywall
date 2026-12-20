@@ -49,6 +49,7 @@ class FakeWeather(FakeBase):
         self.alerts: list[dict[str, Any]] = []
         self.raw: str | None = None
         self.status_override: int | None = None
+        self.reason = "Latitude must be in range of -90 to 90."
         self.nws_status: int | None = None
         self.nws_raw: str | None = None
         self.user_agents: list[str] = []
@@ -58,7 +59,7 @@ class FakeWeather(FakeBase):
         q = request.query
         if request.path == "/v1/forecast":
             if self.status_override:
-                return web.json_response({"error": True, "reason": "Latitude must be in range of -90 to 90."},
+                return web.json_response({"error": True, "reason": self.reason},
                                          status=self.status_override)
             if self.raw is not None:
                 return web.Response(text=self.raw, content_type="application/json")
