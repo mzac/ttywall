@@ -71,9 +71,12 @@ right of the METAR line (gust at or over the limits, lightning within 10 km, rai
   every ten seconds, for the age of the observation); the frames in between are the same picture, so a quiet page sends
   nothing. Measured on a desktop CPU: the static picture takes 0.2 to 0.3 s at 1920x1080 and 0.1 s at 1280x720, a frame in
   between about 10 ms. A Raspberry Pi 4 was not measured (nothing here runs on real hardware yet).
-- The **windsock** sways (6 frames per second, a small overlay of the wind card). It follows the display's `motion` setting and
+- The **windsock** is seen from the side: it points left or right with the wind (the compass gives the exact direction), lifts
+  from hanging to straight out at 15 kt and is shorter when limp, so it never reaches the text under it. It bobs gently up and
+  down, more when gusty (6 frames per second, a small overlay of the wind card). It follows the display's `motion` setting and
   the link's motion scale (`docs/display-device.md`, metric `ttywall_gfx_motion`): with `motion: off`, or when the link is slow,
   the sock stands still.
 - The picture keeps its 16:9 proportions at any size: it is centred with dark bars (1280x720, 3840x2160, 1280x1024, ...).
+  While the key bar shows (display keyboard hints), the picture fits in the space above it instead of being covered.
   Below 480x270 pixels it says `display too small`.
 - Units are metric only for now (`km/h`, `hPa`, `mm`, `deg C`).
