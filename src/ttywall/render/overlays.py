@@ -231,13 +231,24 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
 
 
 def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
-               rows_key: Sequence[tuple[str, str]]) -> list[Any]:
+               rows_key: Sequence[tuple[str, str]], page_rows: Sequence[tuple[str, str, bool, bool]] = (),
+               page_note: str = "", goto_key: str = "G") -> list[Any]:
+    """``page_rows``: one ``(title, keys, current, too_small)`` per page of the dashboard, in order (#575)."""
     lines: list[Any] = []
     for k, what in rows_key:
         if not what:  # a section heading (the custom keys, #155)
             lines += ["", (k, W.C_DIM, True)]
         else:
             lines.append((f"{k:<22}{what}", W.C_TEXT, False))
+    if page_rows:
+        w = len(str(len(page_rows)))
+        lines += ["", (f"Pages (1-9 jump, {goto_key} for the list)", W.C_DIM, True)]
+        for i, (title, keys, cur, small) in enumerate(page_rows, 1):
+            lines.append((f"{'>' if cur else ' '} {i:>{w}}  {keys:<3} {sanitize(title)}"
+                          + ("  (shown)" if cur else "") + ("  (too small)" if small else ""),
+                          W.C_AMBER if small else W.C_TEXT, cur))
+        if page_note:
+            lines.append((page_note, W.C_DIM, False))
     lines.append("")
     if mode != "operate":
         lines.append(("Not enabled on this display: acknowledge, mute, screen off (an administrator can allow "

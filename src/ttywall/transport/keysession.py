@@ -872,6 +872,23 @@ class Keyboard:
         if ov is not None and ov.kind == K.GOTO and ov.typed and now - ov.typed_at >= GOTO_TYPE_GAP:
             self._goto_page(v, ks, now, ov.index)
 
+    def page_rows(self, v, cfg: KeyboardConfig) -> list[tuple[str, str, bool, bool]]:
+        """The Pages section of the help (#575): title, the custom keys that open the page, shown, too small."""
+        keys: dict[str, list[str]] = {}
+        for k, b in self.bindings(v, cfg).items():
+            if b.kind == "page":
+                keys.setdefault(b.arg, []).append(K.key_text(k))
+        conf = self.reg.config
+        return [(str((conf.pages.get(n) or {}).get("title") or n), ",".join(keys.get(n, ())), n == v.page,
+                 not dash.page_fits(conf, n, v.cols, v.rows)) for n in self.reg.pages_for(v.display_id)]
+
+    def page_note(self, v, ks, now: float) -> str:
+        if ks.held(now):
+            return "Rotation waits: a page chosen by key is held."
+        if now < v.pause_until:
+            return "Rotation paused by a command."
+        return ""
+
     def goto_lines(self, v, ov: Overlay) -> list[str]:
         """One line per page: the cursor, the number, the name, and ``(shown)`` on the page on screen. Never colour
         alone: the cursor line starts with ``>`` and is drawn in reverse."""
@@ -1313,7 +1330,9 @@ class Keyboard:
             title = "HELP"
             lines = O.help_lines(ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                  display=v.label or v.display_id, dashboard=d.id if d else "", page=page_no,
-                                 pages=pages, client=v.client, rows_key=K.key_help(
+                                 pages=pages, client=v.client, page_rows=self.page_rows(v, ks.cfg),
+                                 page_note=self.page_note(v, ks, now), goto_key=K.key_text(self.goto_key(v, ks.cfg) or K.GOTO_DEFAULT),
+                                 rows_key=K.key_help(
                                      ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                      custom=K.custom_help(self.bindings(v, ks.cfg)), goto_key=self.goto_key(v, ks.cfg)))
         elif ov.kind == K.PROBLEM:

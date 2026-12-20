@@ -1125,6 +1125,13 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   like the other pictures (it had no help box before; `tests/render/gfx/test_goto_picture.py` measures the box on all three scenes); the help
   overlay (`?`) always lists `G`. The client already knows `G` (uppercase letters are in the key set), nothing changes there.
 - Tests: `tests/transport/test_keys_goto.py`, goldens `tests/golden/keys/goto_*`.
+- Pages in the help (issue #575): the text help overlay ends its key list with a **Pages** section, one row per page of the
+  dashboard in force (`ViewerRegistry.pages_for`), in order: `>` and `(shown)` on the page on screen, its number (1-9 jump
+  by digit, `G` for the rest), the custom key(s) that go to it (`KeySession.page_rows`, from `bindings`), its title (`title`
+  of the page, else its name) and `(too small)` (amber) for a page the display's size cannot show (`dash.page_fits`). A
+  note line says when rotation waits on a key-chosen page or a command paused it. `render.overlays.help_lines(page_rows=,
+  page_note=, goto_key=)`; the section scrolls with the overlay. Not in the picture help channel. Tests:
+  `tests/transport/test_keys_pages.py`, goldens `tests/golden/keys/help_pages_*`.
 
 ### 16.z Camera pages: pick, full screen, command (issue #150 follow-up)
 
