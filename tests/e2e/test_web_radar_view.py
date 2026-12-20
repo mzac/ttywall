@@ -78,11 +78,12 @@ def test_displays_page_shows_and_resets_the_radar_view(server, size):
             assert "radar view radar:" in text and "range 50 NM" in text and "offset 14 NM NE" in text and "sweep off" in text, text
             shot(pg, f"radar-view-shown-{tag}")
             row.locator("details.menu summary").click()
-            with pg.expect_response(lambda r: r.url.endswith("/command") and r.request.method == "POST") as resp:
-                row.locator('button[data-act="reset-radar"]').click()
+            # the page reloads itself after the command: wait for that reload, a goto of our own would abort it
+            with pg.expect_navigation():
+                with pg.expect_response(lambda r: r.url.endswith("/command") and r.request.method == "POST") as resp:
+                    row.locator('button[data-act="reset-radar"]').click()
             assert resp.value.status == 200 and "reset_radar_view" in resp.value.request.post_data
             pg.wait_for_load_state("load")
-            pg.goto(base + "displays")
             assert pg.locator("#displays .radar-view").count() == 0
             shot(pg, f"radar-view-reset-{tag}")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

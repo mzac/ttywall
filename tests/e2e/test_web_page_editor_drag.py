@@ -297,6 +297,12 @@ def test_touch_a_swipe_on_an_unselected_box_does_not_drag_and_handles_are_finger
 STAGE = "(() => { const r = document.querySelector('#pe-stage').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()"
 
 
+def same_box(a, b):
+    """Within a pixel: layout rounding moves the stage by a fraction of a pixel between frames (CI saw 0.03 px); the
+    #242 bug changed it by whole rows of the box tools."""
+    return all(abs(p - q) < 1.0 for p, q in zip(a, b))
+
+
 def test_selecting_and_dragging_never_resizes_the_preview(desk):
     """#242: picking a box used to re-wrap the box tools (the Collapse choice appeared), which shrank the preview under
     the pointer, so the lifted box and the placeholder were out of step with the text and the overlay jumped."""
@@ -306,13 +312,13 @@ def test_selecting_and_dragging_never_resizes_the_preview(desk):
     pg.mouse.move(x, y); pg.mouse.down()  # the press selects the box and starts the drag
     for k in range(1, 9):
         pg.mouse.move(x + 14 * k, y + 6 * k)
-        assert pg.evaluate(STAGE) == before, k
+        assert same_box(pg.evaluate(STAGE), before), k
     pg.mouse.up()
     settle(pg)
-    assert pg.evaluate(STAGE) == before
+    assert same_box(pg.evaluate(STAGE), before)
     pg.locator("#pe-overlay .pe-b").nth(4).click()
     settle(pg)
-    assert pg.evaluate(STAGE) == before
+    assert same_box(pg.evaluate(STAGE), before)
     # every overlay box stays inside the preview
     ok = pg.evaluate("""() => { const s = document.querySelector('#pe-stage').getBoundingClientRect(), g = [+document.querySelector('#page-cols').value, +document.querySelector('#page-rows').value];
       return Array.from(document.querySelectorAll('#pe-overlay .pe-b')).every(b => { const r = b.getBoundingClientRect();
