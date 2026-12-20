@@ -80,6 +80,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "promql": "ttywall.plugins.promql:PromqlPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
     "proxmox": "ttywall.plugins.proxmox:ProxmoxPlugin",
+    "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
