@@ -80,7 +80,9 @@ namespaces). A 403 on any resource makes the source `auth_failed` with "check th
 | `maintenance_annotation` | string | `"ttywall/maintenance"` | **Maintenance annotation.** Nodes and workloads with this annotation (not 'false') are not problems |
 | `pending_after` | integer | `300` | **Pending after.** Seconds a pod may stay Pending (s) |
 | `unavailable_after` | integer | `300` | **Unavailable after.** Seconds a workload may have unavailable replicas (s) |
+| `backup_crit_age` | string | `"50h"` | **Backup late (critical).** Same, critical (at least twice the schedule's longest gap + 2h); a CronJob that never succeeded counts from its creation |
 | `backup_cronjobs` | list of text |  | **Backup CronJobs.** Patterns of 'namespace/name' (* and ? allowed) for CronJobs that run backups: each is offered to the core backups widget with its last successful run |
+| `backup_warn_age` | string | `"26h"` | **Backup late (warn).** A backup CronJob without a successful run for this long is a warning (seconds, or 30m / 26h / 2d; at least its schedule's longest gap + 2h); 0 = never a problem |
 | `not_ready_after` | integer | `300` | **Not ready after.** Seconds a running pod may be not Ready (or Terminating) before it is a problem (s) |
 | `oom_window` | integer | `900` | **OOMKilled window.** (s) |
 | `pod_exclude_namespaces` | list of text |  | **Pod problems: ignore these namespaces.** |
@@ -144,6 +146,7 @@ warning or critical shows as `info` ("maintenance: NotReady"). Annotate the node
 | Deployment, StatefulSet, DaemonSet | Fewer ready than wanted for longer than `unavailable_after` (default 300 s); none ready = crit | warn / crit (`workload`, `workload_down`) |
 | Job | Failed, unless a later Job of the same CronJob succeeded | warn (`job_failed`) |
 | CronJob | No success within twice the longest gap between two scheduled runs, plus a minute (a weekday job: 2 x 3 days; a `CRON_TZ=` prefix is fine; suspended CronJobs and schedules it cannot read are skipped) | warn (`cronjob`) |
+| Backup CronJob (matched by `backup_cronjobs`) | No success for `backup_warn_age` / `backup_crit_age` (default 26h / 50h, at least the schedule's longest gap + 2h / twice it + 2h; a CronJob that never succeeded counts from its creation; replaces the CronJob row above for these jobs; item `backup/<ns>/<name>`, also read by the core `backups` widget) | warn / crit |
 | PersistentVolumeClaim | `Lost` | crit (`pvc_lost`) |
 | PodDisruptionBudget | Healthy pods below the required number | warn (`pdb`) |
 | Pod | `Failed` (for example `Evicted`), not a Job's pod | warn (`pod_failed`) |
