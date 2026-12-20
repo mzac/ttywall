@@ -214,3 +214,37 @@ def test_clock_off_line(server, size):  # noqa: F811
                 stop.set()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_console_rotation_shown(server, size):  # noqa: F811
+    """#147: a display whose console is turned shows it beside its size."""
+    from tests.e2e.test_web_m10 import shot
+
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            name = f"tall{size['width']}"
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(t for t in pg.inner_text("#new-key").split() if t.startswith("ttw_"))
+            stop = threading.Event()
+            fake_display(server["https"], key, stop, {"cols": 135, "rows": 120, "rotate": 1})
+            try:
+                row = None
+                for _ in range(60):
+                    pg.goto(base + "displays")
+                    row = pg.locator("tr", has_text=name)
+                    if "turned" in row.inner_text():
+                        break
+                    pg.wait_for_timeout(100)
+                assert "135x120 · portrait (turned 90°)" in row.inner_text()
+                shot(pg, f"console-rotate-{size['width']}")
+                assert pg.evaluate(NOSCROLL)
+            finally:
+                stop.set()
+        finally:
+            br.close()

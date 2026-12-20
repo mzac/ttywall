@@ -154,6 +154,37 @@ built.
 | `graphics` | `auto` | `auto` or `off`. With `auto` the client offers the framebuffer (`/dev/fb0`, 16/24/32 bpp, the service user in group `video`) so a display can show graphics pages when the server is set up to; text stays the default and the fallback. `off` never touches the framebuffer. Wire: docs/wire.md section 5 |
 | `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
 | `framebuffer` | `/dev/fb0` | Framebuffer device |
+| `rotate` | unset | Turn the console: `0`-`3` (quarter turns clockwise) or `0`/`90`/`180`/`270`. Unset leaves the console alone. See "Mounting the screen rotated" |
+
+## Mounting the screen rotated
+
+For a screen mounted in portrait, upside down or turned the other way, turn the console (installer `--rotate N`, or
+`rotate = N` in `client.conf`):
+
+| `rotate` | Console turned | Console size at 1080p |
+|---|---|---|
+| `0` | not turned | 240x67 |
+| `1` | 90 degrees clockwise | 135x120 |
+| `2` | 180 degrees | 240x67 |
+| `3` | 270 degrees clockwise | 135x120 |
+
+- The unit runs `ttywall-tty --apply-rotate` as root before the client starts (`ExecStartPre=-+...`; the service
+  user cannot write sysfs) and it writes the value to `/sys/class/graphics/fbcon/rotate_all`. Nothing is written
+  while `rotate` is unset, and a console without fbcon rotation just stays as it is.
+- With `--rotate` the installer also adds `fbcon=rotate:N` to the kernel command line (Raspberry Pi `cmdline.txt`,
+  the GRUB drop-in), so the first boot messages are turned too. `--rotate 0` removes it again. Uninstall restores
+  the original command line. `--no-boot-config` leaves the command line alone (the unit still sets the rotation).
+- The columns and rows change (portrait: fewer columns, more rows); the client reports its new size, so every page is
+  laid out again. Pages with a percentage grid adapt by themselves; check the page editor's preview at its portrait
+  sizes 135x120 and 67x60.
+- The client reports the rotation the kernel says is in force (`rotate` in the hello, and `gfx.rotate`); the Displays
+  page shows it beside the console size ("135x120 · portrait (turned 90°)").
+- Graphics pages: the framebuffer itself is not turned by fbcon. The server draws the upright picture at the turned
+  size (1080x1920 for a 1080p panel in portrait) and rotates it before encoding, so the differ and the encoders
+  work on the picture the framebuffer holds. Pictures inside text pages (pixel boxes) are not offered on a rotated
+  console; the page shows its text.
+- Alternative where it works: rotate at the display driver (Raspberry Pi KMS `video=HDMI-A-1:1080x1920M@60,rotate=90`
+  or `panel_orientation`, a compositor setting). That turns text and graphics alike and needs no `rotate` here.
 
 ## Graphics mode (optional)
 
