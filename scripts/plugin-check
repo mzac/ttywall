@@ -45,7 +45,28 @@ FORM_X_KEYS = {"order": "field order in the form", "group": "form section the fi
                "string_fields": "arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar)",
                "fact_refs": "list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>)"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
-BUILTIN_ONLY_IMPORTS = {"ttywall.plugins._common", "ttywall.plugins._dnsblock", "ttywall.plugins._uptime", "ttywall.plugins._adsb", "ttywall.plugins._adsb_scope", "ttywall.plugins._aircraftdb", "ttywall.plugins._fr24", "ttywall.plugins._sbs", "ttywall.plugins._icmp", "ttywall.plugins._sntp", "ttywall.plugins._tempest", "ttywall.plugins._mqtt", "ttywall.plugins._camera", "ttywall.plugins._tickets", "ttywall.plugins._snapshot", "ttywall.plugins._ffmpeg", "ttywall.plugins._ical", "ttywall.plugins.promql", "yaml"}  # built-ins may use these (yaml: a core dependency)
+# built-ins may use these (yaml: a core dependency); one per line, sorted, so plugin PRs do not conflict
+BUILTIN_ONLY_IMPORTS = {
+    "ttywall.plugins._adsb",
+    "ttywall.plugins._adsb_scope",
+    "ttywall.plugins._aircraftdb",
+    "ttywall.plugins._camera",
+    "ttywall.plugins._common",
+    "ttywall.plugins._dnsblock",
+    "ttywall.plugins._ffmpeg",
+    "ttywall.plugins._fr24",
+    "ttywall.plugins._ical",
+    "ttywall.plugins._icmp",
+    "ttywall.plugins._mqtt",
+    "ttywall.plugins._sbs",
+    "ttywall.plugins._snapshot",
+    "ttywall.plugins._sntp",
+    "ttywall.plugins._tempest",
+    "ttywall.plugins._tickets",
+    "ttywall.plugins._uptime",
+    "ttywall.plugins.promql",
+    "yaml",
+}
 THIRD_PARTY_ALLOWED = {"aiohttp"}
 FORBIDDEN_MODULES = {"requests", "httpx", "urllib3", "threading", "subprocess", "socket", "urllib.request",
                      "http.client", "multiprocessing"}

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from ttywall.plugins.base import BUILTIN_PLUGINS
+
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "scripts" / "plugin-check"
 
@@ -30,7 +32,12 @@ def test_generated_docs_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("name", ["homeassistant", "kubernetes", "icinga", "checkmk", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json", "adguard", "pihole", "nut", "kuma", "gatus", "healthchecks", "cloudflare", "syncthing", "netdata", "glances", "mikrotik", "speedtest", "dns", "adsb", "ping", "ntp", "bgp", "statuspage", "domains", "mqtt_topic", "endoflife", "calendar", "hazards", "advisories", "updates", "github", "zabbix", "pagerduty", "weather", "weatherflow", "jira", "logql", "crowdsec", "printer3d", "gitlab", "http_snapshot", "exec"])
+# Built-ins that do not follow the checklist (no golden frames of their own). Everything else is picked up from the
+# registry, so a new plugin needs no edit here.
+NOT_CHECKLIST_PLUGINS = {"clock", "displays", "selftest", "timer"}
+
+
+@pytest.mark.parametrize("name", sorted(set(BUILTIN_PLUGINS) - NOT_CHECKLIST_PLUGINS))  # from the registry: a new plugin is covered without editing this list
 def test_builtin_plugins_pass_the_checklist(name):
     r = run(name, "--no-tests")  # their tests are the rest of this directory
     assert r.returncode == 0, r.stdout + r.stderr
@@ -101,3 +108,26 @@ def test_timezone_format_is_checked_and_offered_as_a_list():
     with _pytest.raises(jsonschema.ValidationError) as e:
         validate_options(ClockPlugin, {"timezone": "Mars/Olympus_Mons"})
     assert e.value.validator == "format"
+
+
+def test_shared_plugin_lists_are_sorted_one_per_line():
+    """The lists every plugin PR touches stay one entry per line and sorted (#538), so parallel PRs do not conflict."""
+    import re
+    import tomllib
+
+    base = (ROOT / "src" / "ttywall" / "plugins" / "base.py").read_text()
+    table = base.split("BUILTIN_PLUGINS: dict[str, str] = {\n", 1)[1].split("\n}\n", 1)[0].splitlines()
+    keys = [re.match(r'    "([^"]+)": "[^"]+",$', line).group(1) for line in table]
+    assert keys == sorted(keys) == list(BUILTIN_PLUGINS)
+
+    text = (ROOT / "pyproject.toml").read_text()
+    eps = text.split('[project.entry-points."ttywall.plugins"]\n', 1)[1].split("\n\n", 1)[0].splitlines()
+    names = [line.split(" = ", 1)[0] for line in eps if line.strip()]
+    assert names == sorted(names)
+    for name, target in tomllib.loads(text)["project"]["entry-points"]["ttywall.plugins"].items():
+        assert BUILTIN_PLUGINS.get(name) == target, name
+
+    check = CHECK.read_text()
+    block = check.split("BUILTIN_ONLY_IMPORTS = {\n", 1)[1].split("\n}\n", 1)[0].splitlines()
+    mods = [re.match(r'    "([^"]+)",$', line).group(1) for line in block]
+    assert mods == sorted(mods)

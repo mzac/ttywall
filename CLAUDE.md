@@ -47,9 +47,9 @@ real cluster is still open everywhere):
   fps and bandwidth caps), client `Fb`/`Vt`/`Graphics` in `client/ttywall-tty`, display setting `mode`/`fps`/`bandwidth`
   + MQTT select + web command, page option `graphics`, metrics `ttywall_gfx_*`. The text mirror shows the page's text version
   (`Viewer.mirror_grid`). Not yet run on real hardware.
-- S1 + S2 source plugins: `homeassistant`, `kubernetes`, `icinga`, `unifi`, `librenms`, `tailscale`, `talos`
-  (docs/plugins/<name>.md; `talos` runs `talosctl` with a fixed read allow-list), `examples/plugin-template/`,
-  `docs/plugins.md`, `AGENTS.md`, `scripts/plugin-check`; a plugin's `config_schema` holds only its own options (the
+- Source plugins: the list is the generated index in `docs/plugins.md` (one page per plugin in
+  `docs/plugins/<name>.md`; do not add a bullet here per plugin; `talos` runs `talosctl` with a fixed read
+  allow-list), `examples/plugin-template/`, `AGENTS.md`, `scripts/plugin-check`; a plugin's `config_schema` holds only its own options (the
   runtime owns `plugins.base.RUNTIME_OPTIONS` and secret `_file`/`_env` references) and is checked on every settings
   write and at start (`validate_options`).
 

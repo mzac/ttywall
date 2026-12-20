@@ -29,7 +29,7 @@ Temporary files, keys and logs go under `.dev/` (git-ignored), never `/tmp`. Gol
 | Path | What |
 |---|---|
 | `src/ttywall/plugin_api.py` | The public plugin contract (the only module a plugin imports) |
-| `src/ttywall/plugins/` | Built-in source plugins (`clock`, `selftest`, `homeassistant`, `kubernetes`, `icinga`, `checkmk`, `unifi`, `librenms`, `adguard`, `pihole`, `nut`, `kuma`, `gatus`, `healthchecks`, `cloudflare`, `syncthing`, `netdata`, `glances`, `mikrotik`, `speedtest`, `printer3d`, `dns`, `tailscale`, `talos`, `alerts`, `promql`, `http_json`, `http_snapshot`, `exec`, `adsb`, `ping`, `ntp`, `bgp`, `statuspage`, `domains`, `mqtt_topic`, `endoflife`, `calendar`, `hazards`, `advisories`, `timer`, `github`, `zabbix`, `weather`, `weatherflow`, `jira`, `logql`, `crowdsec`), `base.py` (Plugin, Context, registry) |
+| `src/ttywall/plugins/` | Built-in source plugins (the list is the index in `docs/plugins.md`, generated from the registry), `base.py` (Plugin, Context, registry) |
 | `src/ttywall/core/` | State store, problem model, scheduler, HTTP sessions for plugins |
 | `src/ttywall/render/` | Cell grid, differ, layout, widgets helpers (internal) |
 | `src/ttywall/settings/` | Settings store (SQLite), secrets, `ttywall config` CLI |
@@ -91,5 +91,6 @@ by a check where one is possible.
 - `scripts/plugin-check <name>` has no FAIL (items marked REVIEW are for a human), and the full suite passes.
 - No secret or real address appears in code, tests, fixtures, docs, logs or commit messages.
 - Public docs describe what you built; `docs/INTERFACES.md` and `CLAUDE.md` "Commands"/"Current state" stay true.
+- A new plugin is listed only in `BUILTIN_PLUGINS`, `pyproject.toml` entry points and `scripts/plugin-check` (one sorted entry per line) and gets its `docs/plugins/<name>.md`; README/AGENTS/CLAUDE need no edit (`docs/plugins.md`, end).
 - A changelog fragment `changelog.d/<issue>.<type>.md` describes it (`changelog.d/README.md`); `CHANGELOG.md` itself is not edited.
 - You did not touch what was not yours: other modules' files, `ARCHITECTURE.private.md`, `.gitignore`.
