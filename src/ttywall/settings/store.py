@@ -31,9 +31,9 @@ DB_FILE = "ttywall.db"
 # bootstrap top-level key -> storage. Sections are one JSON row each.
 SECTIONS = ("general", "problems", "mqtt", "rules")
 # kind -> table. 'plugins' is a list in the file, the others are mappings id -> doc.
-OBJECT_KINDS = ("plugins", "pages", "display_configs", "dashboards", "themes", "schedules")
+OBJECT_KINDS = ("plugins", "pages", "display_configs", "dashboards", "themes", "schedules", "webhooks")
 FILE_KEY = {"plugins": "plugins", "pages": "pages", "display_configs": "displays", "dashboards": "dashboards",
-            "themes": "themes", "schedules": "schedules"}
+            "themes": "themes", "schedules": "schedules", "webhooks": "webhooks"}
 
 
 class _DryRun(Exception):
@@ -650,7 +650,7 @@ class SettingsStore:
             objects["plugins"].append((p["id"], doc))
         objects["pages"] = [(k, _norm(v)) for k, v in data.get("pages", {}).items()]
         objects["display_configs"] = [(k, _norm(v)) for k, v in data.get("displays", {}).items()]
-        for kind in ("dashboards", "themes", "schedules"):
+        for kind in ("dashboards", "themes", "schedules", "webhooks"):
             objects[kind] = [(k, _norm(v)) for k, v in data.get(kind, {}).items()]
         return {k: _norm(v) for k, v in sections.items()}, objects
 
@@ -820,7 +820,7 @@ class SettingsStore:
             plugins.append(doc)
         if plugins:
             out["plugins"] = plugins
-        for kind in ("pages", "display_configs", "dashboards", "themes", "schedules"):
+        for kind in ("pages", "display_configs", "dashboards", "themes", "schedules", "webhooks"):
             objs = self.list_objects(kind)
             if objs:
                 out[FILE_KEY[kind]] = {o.id: o.doc for o in objs}

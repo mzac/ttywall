@@ -135,6 +135,14 @@ SUMMARIES: dict[str, str] = {
     "GET /timers": "Timers and their state",
     "POST /timers/quick": "Start a quick timer",
     "POST /timers/{source}/{id}/{action}": "Operate a timer (start, pause, reset, ...)",
+    "POST /hooks/{id}/{secret}": "Inbound webhook delivery (the secret in the URL is the credential)",
+    "GET /webhooks": "Webhooks, their deliveries and the presets",
+    "PUT /webhooks/{id}": "Create or replace a webhook (a new one returns its URL secret once)",
+    "DELETE /webhooks/{id}": "Delete a webhook",
+    "POST /webhooks/{id}/regenerate": "New URL secret for a webhook (returned once)",
+    "PUT /webhooks/{id}/signing-secret": "Set (or generate) the signing secret of a webhook",
+    "DELETE /webhooks/{id}/signing-secret": "Remove the signing secret of a webhook",
+    "POST /webhooks/{id}/test": "Run a sample body through a webhook's rules (dry run unless run is true)",
 }
 
 # Request body fields where cheap: name -> short description. Only names, never example values.
@@ -145,6 +153,10 @@ BODIES: dict[str, dict[str, str]] = {
     "POST /mute": {"minutes": "integer"},
     "POST /messages": {"text": "string", "title": "string", "severity": "info|warn|crit", "ttl": "seconds",
                        "until": "timestamp", "target": "all | {display} | {dashboard}", "flash": "boolean", "bell": "boolean"},
+    "PUT /webhooks/{id}": {"title": "string", "enabled": "boolean", "allow_ips": "array of addresses or networks",
+                           "rate": "integer", "rules": "array of {name, when, displays, cooldown, for, do}"},
+    "POST /webhooks/{id}/test": {"body": "JSON object", "run": "boolean"},
+    "PUT /webhooks/{id}/signing-secret": {"value": "string", "generate": "boolean"},
     "POST /tokens": {"name": "string", "scope": "read|control|admin", "expires_days": "integer"},
     "POST /users": {"name": "string", "password": "string", "role": "admin|viewer"},
     "POST /config/import": {"yaml": "string", "replace": "boolean", "dry_run": "boolean"},

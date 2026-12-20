@@ -41,6 +41,7 @@ class WebContext:
     reapply: Callable[[str], Any] | None = None
     mqtt_status: Callable[[], dict[str, Any]] | None = None  # connection state of the MQTT bridge, or None
 
+    webhooks: Any = None  # core.webhooks.WebhookHub (made on first use, #151)
     schedule_engine: Any = None  # core.schedules.ScheduleEngine (the Schedules page asks it "why")
 
     # M12: backups. ``restart()`` makes the server stop (the platform starts it again) after a restore was staged

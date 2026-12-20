@@ -121,6 +121,10 @@ MIGRATIONS: list[Sequence[str] | None] = [None]
 MIGRATIONS[0] = _migration_1()
 # #192: a keyboard mode per SSH viewer key; existing and new keys are view-only ('off') until an admin sets one
 MIGRATIONS.append(("ALTER TABLE viewer_keys ADD COLUMN keyboard TEXT NOT NULL DEFAULT 'off'",))
+# #151: inbound webhooks (objects like the others)
+MIGRATIONS.append(("CREATE TABLE webhooks (id TEXT PRIMARY KEY, json TEXT NOT NULL, origin TEXT NOT NULL "
+                   "CHECK (origin IN ('file','ui')), enabled INTEGER NOT NULL DEFAULT 1, "
+                   "position INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL)",))
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

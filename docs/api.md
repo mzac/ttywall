@@ -136,6 +136,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/fonts/{name}/preview.png` | read | Console font preview picture |
 
+## hooks
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| POST | `/hooks/{id}/{secret}` | none | Inbound webhook delivery (the secret in the URL is the credential) |
+
+`POST /hooks/{id}/{secret}` returns 200: `ok`, `matched`
+
 ## messages
 
 | Method | Path | Role | Summary |
@@ -425,6 +433,40 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PATCH /viewer-keys/{id}` returns 200: `ok`, `keyboard`
 
 `DELETE /viewer-keys/{id}` returns 200: `ok`
+
+## webhooks
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/webhooks` | admin | Webhooks, their deliveries and the presets |
+| PUT | `/webhooks/{id}` | admin | Create or replace a webhook (a new one returns its URL secret once) |
+| DELETE | `/webhooks/{id}` | admin | Delete a webhook |
+| POST | `/webhooks/{id}/regenerate` | admin | New URL secret for a webhook (returned once) |
+| PUT | `/webhooks/{id}/signing-secret` | admin | Set (or generate) the signing secret of a webhook |
+| DELETE | `/webhooks/{id}/signing-secret` | admin | Remove the signing secret of a webhook |
+| POST | `/webhooks/{id}/test` | admin | Run a sample body through a webhook's rules (dry run unless run is true) |
+
+`GET /webhooks` returns 200: `webhooks`, `presets`, `limits`
+
+`PUT /webhooks/{id}` body: `title` (string), `enabled` (boolean), `allow_ips` (array of addresses or networks), `rate` (integer), `rules` (array of {name, when, displays, cooldown, for, do})
+
+`PUT /webhooks/{id}` returns 200: `id`, `doc`, `origin`, `locked`, `has_secret`, `signing`, `url`, `deliveries`, `secret`
+
+`PUT /webhooks/{id}` returns 201: `id`, `doc`, `origin`, `locked`, `has_secret`, `signing`, `url`, `deliveries`, `secret`
+
+`DELETE /webhooks/{id}` returns 200: `deleted`
+
+`POST /webhooks/{id}/regenerate` returns 200: `id`, `secret`, `url`
+
+`PUT /webhooks/{id}/signing-secret` body: `value` (string), `generate` (boolean)
+
+`PUT /webhooks/{id}/signing-secret` returns 200: `id`, `signing`, `signing_secret`
+
+`DELETE /webhooks/{id}/signing-secret` returns 200: `id`, `signing`
+
+`POST /webhooks/{id}/test` body: `body` (JSON object), `run` (boolean)
+
+`POST /webhooks/{id}/test` returns 200: `run`, `matched`
 
 ## widgets
 

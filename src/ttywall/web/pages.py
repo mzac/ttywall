@@ -34,7 +34,7 @@ STATIC = Path(__file__).parent / "static"
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
        ("sources", "Sources", "admin"),
        ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
-       ("timers", "Timers", "read"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
+       ("timers", "Timers", "read"), ("webhooks", "Webhooks", "admin"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
 
@@ -287,6 +287,21 @@ async def schedules_page(request: web.Request) -> web.Response:
     return render(request, "schedules.html", title="Schedules", page="schedules", data=data)
 
 
+@require("admin")
+async def webhooks_page(request: web.Request) -> web.Response:
+    """Inbound webhooks (#151): the hooks, their rules and last deliveries, a test form."""
+    from ttywall.core import webhooks as W
+    from ttywall.web.api_webhooks import _public_doc, get_hub
+
+    ctx = request.app[CTX]
+    cfg, hub = ctx.config_getter(), get_hub(request)
+    data = {"webhooks": [_public_doc(ctx, hub, r) for r in ctx.settings.list_objects("webhooks")], "presets": W.PRESETS,
+            "readonly": ctx.readonly, "pages": sorted(cfg.pages), "displays": sorted(cfg.displays, key=str.lower),
+            "limits": {"body_bytes": W.MAX_BODY, "rate_default": W.DEFAULT_RATE, "signature_header": W.SIGNATURE_HEADER},
+            "ingress": ctx.auth.is_ingress(request)}
+    return render(request, "webhooks.html", title="Webhooks", page="webhooks", data=data)
+
+
 @require("read")
 async def timers_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -457,6 +472,7 @@ def add_routes(app: web.Application) -> None:
     g("/themes", themes_page)
     g("/schedules", schedules_page)
     g("/timers", timers_page)
+    g("/webhooks", webhooks_page)
     g("/alerts", alerts_page)
     g("/settings", settings_page)
     g("/users", users_page)

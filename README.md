@@ -133,6 +133,7 @@ Built and tested:
   schedules on/off, next page, identify.
 - **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind sign-in
   (`/api/v1/state`; every route is listed in [docs/api.md](docs/api.md)).
+- **Inbound webhooks:** secret URLs that let Protect, Frigate, Alertmanager, Grafana, Uptime Kuma or a script change what the displays show, with match rules on the JSON body, `for:` to return afterwards, optional HMAC signature and address allow-list ([docs/webhooks.md](docs/webhooks.md)).
 - **Optional graphics pages** (a display setting, text stays the default): the ADS-B radar can be drawn as pixels (rotating beam,
   phosphor afterglow, blips, data blocks) on displays with a framebuffer; the server renders and streams changed rectangles
   (about 450 kB/s at 15 fps, capped per display), the client stays one stdlib-only file, and every other viewer shows the
@@ -295,7 +296,7 @@ Steps and a ready-to-paste prompt: [docs/ai-agents.md](docs/ai-agents.md).
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Pages with an AI agent](docs/ai-agents.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Pages with an AI agent](docs/ai-agents.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Inbound webhooks](docs/webhooks.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
 ## Contributing
 
