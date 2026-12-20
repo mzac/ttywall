@@ -77,13 +77,14 @@ docs/architecture.md 17.5.
 | `identify: true` | The full-screen id for five seconds. |
 | `camera: name` | A camera full screen on a graphics display for `for` (default 2 minutes), as the `camera` command (docs/plugins/camera.md). |
 | `message: {text, title, severity, flash, key}` | Post a message (docs/messages.md) for the rule's displays (all when the rule names none), lasting `for`. With a `key` (text, `{path}` placeholders allowed) a repeated firing replaces its message and a `clear` with the same key removes it. |
-| `problem: {title, key, severity, detail}` or `problem: "title"` | Raise a problem item (info, `warn` by default, or `crit`) in the built-in source `webhooks`: it shows in the problem lists, counts in alerts and the MQTT summary like any source's problems, and ends after `for` (a day when there is no `for`) or by a `clear`. The key defaults to the rule name; the same key updates the item instead of adding one. |
+| `problem: {title, key, severity, detail}` or `problem: "title"` | Raise a problem item (info, `warn` by default, or `crit`) in the built-in source `webhooks`: it shows in the problem lists, counts in alerts and the MQTT summary like any source's problems, and ends after `for` (a day when there is no `for`) or by a `clear`. The key defaults to the rule name; the same key updates the item instead of adding one. User `rules` (ignore, cap, rename) do not apply to it. When a configured source has the id `webhooks`, the action is refused (the test result says so). |
 | `clear: key` (or a list of up to 10) | End the message and the problem that this webhook keyed with `key` (placeholders allowed). Nothing happens when there is none. Keys belong to the webhook: two webhooks never clear each other's. |
 
 All commands go through the same controller as MQTT and the web interface; the origin is `webhook <id>` in the audit log
 (`webhook_fire`: the rule name and the number of actions, never the body) and in the provenance shown on the Schedules page.
 
-Text from the body reaches a display only through `{path}` placeholders of `message.text` and `message.title`: the first
+Text from the body reaches a display only through `{path}` placeholders of `message.text`, `message.title`,
+`problem.title` and `problem.detail` (keys take placeholders too, but are not shown): the first
 value at that path, one number, string or boolean, printable characters only, at most 80 characters (`?` when the path is
 not there). Page, dashboard and camera names are never taken from the body.
 

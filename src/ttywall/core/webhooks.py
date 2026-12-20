@@ -465,7 +465,7 @@ class WebhookHub:
         self._last_fire: dict[tuple[str, int], float] = {}
         self._pending: dict[tuple[str, str], _Pending] = {}
         self.deliveries: dict[str, deque[Delivery]] = {}
-        # keyed messages and problems (#525): "hook:key" -> {"message": id, "problem": {...}}; ended by `clear` or the ttl
+        # keyed messages and problems (#525): "hook:key" -> {"messages": [ids], "problem": {...}}; ended by `clear` or the ttl
         self._keys: dict[str, dict[str, Any]] = {}
         self.restore()
 
@@ -501,12 +501,17 @@ class WebhookHub:
                 if not isinstance(v, dict):
                     continue
                 pr = v.get("problem")
-                if isinstance(pr, dict) and float(pr.get("until", 0) or 0) <= now:
+                try:
+                    if isinstance(pr, dict) and float(pr.get("until", 0) or 0) <= now:
+                        v = {kk: vv for kk, vv in v.items() if kk != "problem"}
+                except (TypeError, ValueError):
                     v = {kk: vv for kk, vv in v.items() if kk != "problem"}
-                msgs = getattr(self.store, "messages", None)
-                mid = v.get("message")
-                if mid and not (msgs is not None and mid in getattr(msgs, "_items", {})):
-                    v = {kk: vv for kk, vv in v.items() if kk != "message"}
+                live = getattr(getattr(self.store, "messages", None), "_items", {})
+                v = {kk: vv for kk, vv in v.items() if kk != "messages"}
+                mids = [str(m) for m in (keys[k].get("messages") or ()) if isinstance(keys[k].get("messages"), list)
+                        and str(m) in live]
+                if mids:
+                    v["messages"] = mids
                 if v:
                     self._keys[str(k)] = v
         if self._keys:
@@ -520,8 +525,17 @@ class WebhookHub:
         except RuntimeError:
             pass  # no loop (tests): tick() is called by hand
 
+    def _source_taken(self) -> bool:
+        """A configured source with the id ``webhooks`` owns that id: the hub then raises no problems there."""
+        try:
+            return any(getattr(p, "id", None) == SOURCE_ID for p in (getattr(self.config(), "plugins", None) or ()))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _publish_problems(self) -> None:
         """Make the source ``webhooks`` hold exactly the live problems of the keys."""
+        if self._source_taken():
+            return
         from ttywall.core.severity import Severity
         from ttywall.core.state import Item, Snapshot
 
@@ -542,12 +556,15 @@ class WebhookHub:
         v = self._keys.pop(k, None)
         if not v:
             return False
-        if v.get("message"):
-            try:
-                self.controller.delete_message(v["message"], by="webhook", audit=False)
-            except Exception:  # noqa: BLE001
-                log.warning("webhooks: cannot delete a message")
+        self._delete_messages(v.get("messages") or ())
         return True
+
+    def _delete_messages(self, mids: Any) -> None:
+        for mid in mids:
+            try:
+                self.controller.delete_message(mid, by="webhook", audit=False)
+            except Exception:  # noqa: BLE001 - it may have ended by itself
+                log.warning("webhooks: cannot delete a message")
 
     # -- the public entry (secret URL) ----------------------------------------------------------------
 
@@ -723,15 +740,15 @@ class WebhookHub:
                 fields["flash"] = bool(m["flash"])
             text = fill(m["text"], body)
             mkey = f"{hook.id}:{fill(m['key'], body)}"[:120] if m.get("key") else None
-            if mkey is not None and mkey in self._keys and self._keys[mkey].get("message"):
+            if mkey is not None and mkey in self._keys and self._keys[mkey].get("messages"):
                 self._end_key_message(mkey)  # a repeated firing replaces its message
             for target in ([None] if not rule.displays else targets):
                 try:
                     posted = c.post_message(text, by=by, origin="webhook", config=cfg, audit=False,
                                             target="all" if target is None else f"display:{target}", **fields)
                     notes.append("message" + ("" if target is None else f" for {target}"))
-                    if mkey is not None and target is None and len(self._keys) < MAX_KEYS:
-                        self._keys.setdefault(mkey, {})["message"] = posted.id
+                    if mkey is not None and (mkey in self._keys or len(self._keys) < MAX_KEYS):
+                        self._keys.setdefault(mkey, {}).setdefault("messages", []).append(posted.id)
                 except MessageRefused as e:
                     notes.append(f"message refused: {e.code}")
         if "problem" in do:
@@ -742,17 +759,14 @@ class WebhookHub:
 
     def _end_key_message(self, k: str) -> None:
         v = self._keys.get(k, {})
-        mid = v.pop("message", None)
-        if mid:
-            try:
-                self.controller.delete_message(mid, by="webhook", audit=False)
-            except Exception:  # noqa: BLE001
-                log.warning("webhooks: cannot delete a message")
+        self._delete_messages(v.pop("messages", None) or ())
         if not v:
             self._keys.pop(k, None)
 
     def _raise_problem(self, hook: Webhook, rule: Rule, body: Any, now: float) -> str:
         pr = rule.do["problem"]
+        if self._source_taken():
+            return f"problem refused: a configured source is named {SOURCE_ID}"
         title = fill(pr["title"], body)
         key = f"{hook.id}:{fill(pr['key'], body) if pr.get('key') else (rule.name or title)}"[:120]
         if key not in self._keys and len(self._keys) >= MAX_KEYS:
@@ -813,8 +827,8 @@ class WebhookHub:
         msgs = getattr(board, "_items", None)
         if msgs is not None:  # a message that ran out by itself leaves no key behind
             for k, v in list(self._keys.items()):
-                if v.get("message") and v["message"] not in msgs:
-                    v.pop("message")
+                if v.get("messages") and not any(m in msgs for m in v["messages"]):
+                    v.pop("messages")
                     if not v:
                         del self._keys[k]
                         ended.append(k)

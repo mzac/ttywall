@@ -443,3 +443,24 @@ def test_presets_parse_and_the_alertmanager_one_clears():
             W.parse_rule(name, r, lambda v: 3600.0 if v else 0.0)
     am = W.PRESETS["alertmanager"]["rules"]
     assert any("clear" in r["do"] for r in am)
+
+
+def test_keyed_message_for_named_displays_is_cleared_on_each():
+    d = _alert_doc()
+    d["rules"][0]["displays"] = ["wall", "other"]
+    d["rules"][0]["do"].pop("problem")
+    e = Env(d)
+    e.post(AM_FIRING)
+    e.post(AM_FIRING)  # the repeat replaces both
+    assert len(e.store.messages.to_doc()) == 2
+    e.post(AM_RESOLVED)
+    assert e.store.messages.to_doc() == [] and e.hub._keys == {}
+
+
+def test_problem_refused_when_a_configured_source_owns_the_id():
+    e = Env(_alert_doc())
+    e.cfg = build_config({"displays": {"wall": {}}, "pages": {"main": {"grid": {"cols": 12, "rows": 12}, "boxes": []}},
+                          "plugins": [{"id": W.SOURCE_ID, "type": "clock"}],
+                          "webhooks": {"protect": _alert_doc()}})
+    e.post(AM_FIRING)
+    assert W.SOURCE_ID not in e.store.source_ids()
