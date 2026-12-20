@@ -35,6 +35,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `healthchecks` | [Healthchecks](plugins/healthchecks.md) | Cron and job check-ins from Healthchecks. |
 | `icinga` | [Icinga 2](plugins/icinga.md) | Host and service problems from Icinga 2. |
 | `kuma` | [Uptime Kuma](plugins/kuma.md) | Monitors from an Uptime Kuma status page. |
+| `logql` | [Loki (LogQL)](plugins/logql.md) | Counts, log lines and ruler alerts from Grafana Loki. |
 | `promql` | [PromQL queries](plugins/promql.md) | Values from Prometheus queries. |
 
 **Network**

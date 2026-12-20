@@ -30,7 +30,7 @@ def test_generated_docs_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("name", ["homeassistant", "kubernetes", "icinga", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json", "adguard", "pihole", "nut", "kuma", "gatus", "healthchecks", "syncthing", "netdata", "glances", "speedtest", "dns", "adsb", "ping", "ntp", "statuspage", "domains", "mqtt_topic", "endoflife", "updates", "github"])
+@pytest.mark.parametrize("name", ["homeassistant", "kubernetes", "icinga", "unifi", "librenms", "tailscale", "talos", "alerts", "promql", "http_json", "adguard", "pihole", "nut", "kuma", "gatus", "healthchecks", "syncthing", "netdata", "glances", "speedtest", "dns", "adsb", "ping", "ntp", "statuspage", "domains", "mqtt_topic", "endoflife", "updates", "github", "logql"])
 def test_builtin_plugins_pass_the_checklist(name):
     r = run(name, "--no-tests")  # their tests are the rest of this directory
     assert r.returncode == 0, r.stdout + r.stderr

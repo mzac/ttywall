@@ -43,6 +43,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "homeassistant": "ttywall.plugins.homeassistant:HomeAssistantPlugin",
     "alerts": "ttywall.plugins.alerts:AlertsPlugin",
     "promql": "ttywall.plugins.promql:PromqlPlugin",
+    "logql": "ttywall.plugins.logql:LogqlPlugin",
     "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
     "adguard": "ttywall.plugins.adguard:AdGuardPlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
