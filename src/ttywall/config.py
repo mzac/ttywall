@@ -197,9 +197,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
                 # sign-in from an authenticating reverse proxy's headers (14.4); off by default, believed only from
                 # peers inside TTYWALL_TRUSTED_PROXIES
-                "proxy_auth": {
+                "proxy_signin": {
                     "type": "object",
                     "additionalProperties": False,
+                    # turned on without a user header it would do nothing: refuse that instead
+                    "if": {"properties": {"enabled": {"const": True}}, "required": ["enabled"]},
+                    "then": {"required": ["user_header"]},
                     "properties": {
                         "enabled": {"type": "boolean"},
                         "user_header": {"type": "string", "pattern": r"^[A-Za-z0-9-]{1,64}$"},

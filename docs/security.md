@@ -119,7 +119,7 @@ from the web interface.
 ## Sign-in from a reverse proxy (trusted header)
 
 For set-ups where an authenticating proxy (oauth2-proxy, Authelia, Authentik, ...) already sits in front of ttywall.
-Off by default. Turn it on in Settings > General > "Sign-in from a reverse proxy" (`general.proxy_auth`) by naming the
+Off by default. Turn it on in Settings > General > "Sign-in from a reverse proxy" (`general.proxy_signin`) by naming the
 header that carries the user name, the header that carries the groups, and which groups mean administrator or viewer.
 
 - The headers are believed only when the connection comes from an address in `TTYWALL_TRUSTED_PROXIES` (a server

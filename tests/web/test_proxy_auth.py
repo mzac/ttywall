@@ -16,7 +16,7 @@ def hdr(user="carol", groups="ttywall-viewers", **kw):
 
 async def make(conf=CONF, trusted=("127.0.0.1",)):
     e = await build_env(trusted=trusted)
-    e.auth.proxy_auth_getter = lambda: conf
+    e.auth.proxy_signin_getter = lambda: conf
     return e
 
 
@@ -66,7 +66,7 @@ async def test_off_by_default_and_when_disabled():
     e = await build_env(trusted=("127.0.0.1",))
     try:
         assert (await e.client.get("/api/v1/auth/me", headers=hdr(groups="ttywall-admins"))).status == 401
-        e.auth.proxy_auth_getter = lambda: {**CONF, "enabled": False}
+        e.auth.proxy_signin_getter = lambda: {**CONF, "enabled": False}
         assert (await e.client.get("/api/v1/auth/me", headers=hdr(groups="ttywall-admins"))).status == 401
     finally:
         await close(e)
@@ -112,10 +112,48 @@ async def test_disabled_user_refused_and_custom_separator():
 
 async def test_settings_schema_accepts_and_rejects():
     from ttywall.config import ConfigError, build_config
-    ok = build_config({"general": {"proxy_auth": CONF}})
-    assert ok.raw["general"]["proxy_auth"]["user_header"] == "X-Auth-User"
+    ok = build_config({"general": {"proxy_signin": CONF}})
+    assert ok.raw["general"]["proxy_signin"]["user_header"] == "X-Auth-User"
     try:
-        build_config({"general": {"proxy_auth": {"user_header": "bad header\r\n"}}})
+        build_config({"general": {"proxy_signin": {"user_header": "bad header\r\n"}}})
     except ConfigError:
         return
     raise AssertionError("header name not validated")
+
+
+def test_enabled_needs_a_user_header():
+    import pytest
+
+    from ttywall.config import ConfigError, build_config
+    with pytest.raises(ConfigError):
+        build_config({"general": {"proxy_signin": {"enabled": True, "admin_groups": ["a"]}}})
+    build_config({"general": {"proxy_signin": {"enabled": False}}})
+
+
+async def test_page_header_has_no_sign_out_or_password_for_a_proxy_user():
+    e = await make()
+    try:
+        r = await e.client.get("/", headers=hdr(groups="ttywall-admins"))
+        body = await r.text()
+        assert r.status == 200 and "signed in by the proxy" in body
+        assert 'id="logout"' not in body and 'href="password"' not in body
+    finally:
+        await close(e)
+
+
+async def test_refusal_audit_memory_is_bounded():
+    e = await make()
+    try:
+        t = [0.0]
+        e.auth.clock = lambda: t[0]
+        e.auth._proxy_denied = {f"u{i}": 0.0 for i in range(1000)}
+        t[0] = 1000.0
+        assert (await e.client.get("/api/v1/auth/me", headers=hdr(user="newcomer", groups="none"))).status == 401
+        assert "newcomer" in e.auth._proxy_denied and len(e.auth._proxy_denied) == 1
+    finally:
+        await close(e)
+
+
+def test_settings_are_shown_not_hidden_as_a_secret():
+    from ttywall.web.context import redact
+    assert redact({"proxy_signin": CONF}) == {"proxy_signin": CONF}

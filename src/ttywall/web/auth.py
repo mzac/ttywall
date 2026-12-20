@@ -180,8 +180,8 @@ class AuthService:
         self._hash_sem: asyncio.Semaphore | None = None
         self.ha = ha
         self._ingress_key = secrets.token_bytes(32)  # CSRF tokens of ingress requests (no cookie, no session row)
-        # settings.general.proxy_auth (14.4), set by the app; None = off
-        self.proxy_auth_getter: Callable[[], Any] | None = None
+        # settings.general.proxy_signin (14.4), set by the app; None = off
+        self.proxy_signin_getter: Callable[[], Any] | None = None
         self._proxy_denied: dict[str, float] = {}  # user -> last audit time of a refusal
         try:
             self.trusted = [ipaddress.ip_network(p, strict=False) for p in trusted_proxies]
@@ -357,7 +357,7 @@ class AuthService:
 
     def _proxy_conf(self) -> dict | None:
         try:
-            c = self.proxy_auth_getter() if self.proxy_auth_getter else None
+            c = self.proxy_signin_getter() if self.proxy_signin_getter else None
         except Exception:  # noqa: BLE001 - a broken getter must not open or break sign-in
             return None
         if not isinstance(c, dict) or c.get("enabled") is not True or not c.get("user_header"):
@@ -395,6 +395,8 @@ class AuthService:
             want = "viewer"
         if want is None:
             now = self.clock()
+            if len(self._proxy_denied) >= 1000:  # forget old refusals so new names are audited again
+                self._proxy_denied = {k: t for k, t in self._proxy_denied.items() if now - t <= 600}
             if now - self._proxy_denied.get(name, -1e9) > 600 and len(self._proxy_denied) < 1000:
                 self._proxy_denied[name] = now
                 self.settings.audit("system", "proxy_login_refused", f"{name[:128]}: no mapped group",

@@ -91,9 +91,12 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     ctx = request.app[CTX]
     p = request.get(PRINCIPAL)
     nav = [(h, label) for h, label, lvl in NAV if p is not None and p.allows(lvl)] if p else []
+    # a session principal without a session row is signed in by Home Assistant ingress or the trusted proxy (14.4)
+    ingress = ctx.auth.is_ingress(request) and p is not None and p.session_hash is None
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending,
-        readonly=ctx.readonly, help=help_for(kw.get("page", ""), {h for h, _ in nav}) if p else None, ingress=ctx.auth.is_ingress(request) and p is not None and p.session_hash is None, **kw)
+        readonly=ctx.readonly, help=help_for(kw.get("page", ""), {h for h, _ in nav}) if p else None, ingress=ingress,
+        proxy_user=p is not None and p.kind == "session" and p.session_hash is None and not ingress, **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 
 

@@ -846,8 +846,8 @@ Revisit if a write is ever seen to take long on slow storage.
   HMAC of the user id under a per-process key). `bootstrap()` creates no `admin`/`admin` in app mode unless
   `TTYWALL_ADMIN_PASSWORD[_FILE]` is set. `cross_site_reason()` skips the `Origin` comparison for ingress requests;
   responses to ingress requests omit `frame-ancestors` and `X-Frame-Options`.
-- Trusted proxy header sign-in (14.4, #63): `settings.general.proxy_auth` `{enabled (default false), user_header, groups_header,
-  groups_separator (default ","), admin_groups[], viewer_groups[]}`, read by `AuthService.proxy_auth_getter`.
+- Trusted proxy header sign-in (14.4, #63): `settings.general.proxy_signin` `{enabled (default false), user_header, groups_header,
+  groups_separator (default ","), admin_groups[], viewer_groups[]}`, read by `AuthService.proxy_signin_getter`.
   `principal()` tries ingress, then `proxy_principal()`, then the cookie, then the bearer token. The headers are believed
   only when the TCP peer is inside `TTYWALL_TRUSTED_PROXIES` (`proxy_nets`; the Home Assistant ingress peer does not
   count) and the user header occurs exactly once. Role = admin if a group matches `admin_groups`, else viewer if one
