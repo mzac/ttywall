@@ -80,7 +80,7 @@ COMPONENTS: dict[str, Schema] = {
                    mode=STR, schedules=BOOL, rekey_pending=BOOL, rotate=NUM, messages=STR, bell=STR,
                    bell_quiet=nullable(_QUIET), lock_vt=BOOL,
                    fps=NUM, bandwidth=NUM, effective=_Y,
-                   keyboard=_Y, graphics=_Y, fonts=_Y, console_lock=_Y, health=_Y,
+                   keyboard=_Y, graphics=_Y, fonts=_Y, console_lock=_Y, console_rotate=INT, health=_Y,
                    client_status=nullable(_Y), too_small_pages=arr(_Y), radar_views=arr(_Y)),
     "DisplayRow": obj("id name enabled", id=STR, name=STR, key_id=nullable(STR), enabled=BOOL, created=nullable(TS),
                       last_seen=nullable(TS), last_address=nullable(STR), client=nullable(STR), hostname=nullable(STR),
