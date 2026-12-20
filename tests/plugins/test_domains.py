@@ -335,3 +335,19 @@ async def test_redirect_is_followed(rdap):
     rdap.redirects["example.org"] = "/moved/domain/example.org"
     k = by_key(await poll(plugin(), rdap, domains=["example.org"]))
     assert k["domain/example.org"].severity is Severity.OK
+
+
+def test_unreadable_expiry_does_not_hide_a_good_one_and_retry_after_forms():
+    from ttywall.plugins.domains import _retry_after
+    body = {"objectClassName": "domain", "events": [{"eventAction": "expiration", "eventDate": "2027-03-14T23:00:00Z"},
+                                                    {"eventAction": "expiration", "eventDate": "soon"}]}
+    assert parse_record(body)["expires"] == datetime(2027, 3, 14, 23, tzinfo=timezone.utc).timestamp()
+    assert _retry_after("120") == "120 s"
+    assert _retry_after("Wed, 21 Oct 2026 07:28:00 GMT") == "Wed, 21 Oct 2026 07:28:00 GMT"
+    assert _retry_after("\x1b[2J" + "9" * 80) == "[2J" + "9" * 37
+
+
+async def test_not_found_with_broken_error_body(rdap):
+    rdap.status_override["example.net"] = 404   # empty, non-JSON body
+    d = by_key(await poll(plugin(), rdap))["domain/example.net"]
+    assert d.severity is Severity.CRIT and d.detail == "not found at the registry"

@@ -73,6 +73,12 @@ def _error_text(body: Any) -> str:
     return _clean(desc or body.get("title") or "", 90)
 
 
+def _retry_after(value: Any) -> str:
+    """``Retry-After`` is seconds or an HTTP date (RFC 9110 10.2.3); shown as sent, bounded."""
+    v = _clean(value, 40)
+    return f"{v} s" if v.isdigit() else v
+
+
 def _registrar(body: Mapping[str, Any]) -> str:
     for ent in body.get("entities") or []:
         if not isinstance(ent, dict) or "registrar" not in (ent.get("roles") or []):
@@ -97,7 +103,9 @@ def parse_record(body: Any) -> dict[str, Any]:
     expires = None
     for ev in body.get("events") or []:
         if isinstance(ev, dict) and str(ev.get("eventAction", "")).strip().lower() == "expiration":
-            expires = _when(ev.get("eventDate")) or expires
+            when = _when(ev.get("eventDate"))
+            if when is not None:  # an unreadable date does not hide a good one
+                expires = when
     status = sorted({re.sub(r"[^a-z]", "", str(s).lower()) for s in body.get("status") or [] if isinstance(s, str)})
     ns = sorted({_clean(n.get("ldhName"), 80).lower().rstrip(".") for n in body.get("nameservers") or []
                  if isinstance(n, dict) and n.get("ldhName")})
@@ -160,12 +168,12 @@ class DomainsPlugin(Plugin):
                 if not_found_detail:  # the registry may say why (usage restrictions, reserved name)
                     try:
                         why = _error_text(json.loads(await read_capped(r, MAX_BODY, what)))
-                    except (ValueError, ConnectionError, OSError):
+                    except NET_ERRORS:  # no or a broken error body: the plain message
                         why = ""
                     raise DomainLookupError("not found at the registry" + (f": {why}" if why else ""))
                 return None
             if r.status == 429:
-                after = _clean(r.headers.get("Retry-After", ""), 20)
+                after = _retry_after(r.headers.get("Retry-After", ""))
                 raise ConnectionError(f"{what} rate limited the request (HTTP 429" + (f", retry after {after}" if after else "") + ")")
             if r.status in (401, 403):
                 raise ConnectionError(f"{what} refused the request (HTTP {r.status})")

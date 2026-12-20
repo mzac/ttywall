@@ -28,15 +28,17 @@ is `failed`, not "all fine".
 
 ## Checked against real registries
 
-On 2026-12-20 the lookups were run against the live IANA bootstrap file and the public RDAP servers, using only the
-registries' own and reserved names: `example.com`, `example.net`, `iana.org`, `nic.fr`, `nic.uk`, `nic.nl`, `nic.cz`,
-`nic.pl`, `nic.no`, `nic.ca`; `nic.ch`, `denic.de`, `nic.io`, `nic.it`, `nic.at`, `nic.se`, `nic.jp`, `nic.us`,
-`nic.eu` and `nic.dk` have no RDAP server in the bootstrap file. What differs between registries, and what the source does:
+On 2026-12-20 the lookups were run against the live IANA bootstrap file and the public RDAP servers of `.com`,
+`.net`, `.org`, `.fr`, `.uk`, `.nl`, `.cz`, `.pl`, `.no` and `.ca`, asking only for the registries' own and reserved
+names. `.ch`, `.de`, `.io`, `.it`, `.at`, `.se`, `.jp`, `.us`, `.eu` and `.dk` had no RDAP server in the bootstrap file
+(the domain is `unknown`, "no RDAP server for this top-level domain"). What differs between registries, and what the
+source does:
 
-- Expiry: Verisign, PIR-style gTLD servers, `nic.fr`, `nic.cz` and `nic.pl` publish an `expiration` event. Nominet
-  (`.uk`), SIDN (`.nl`) and Norid (`.no`) do not: the domain is `unknown` ("the registry publishes no expiry date").
+- Expiry: the `.com`, `.net`, `.org`, `.fr`, `.cz` and `.pl` registries publish an `expiration` event; the `.uk`, `.nl`
+  and `.no` registries do not, and such a domain is `unknown` ("the registry publishes no expiry date"). The event
+  name is read in any letter case.
 - Dates come as `Z`, as `+00:00`, with milliseconds or with nanoseconds; all are read.
-- Status words come as `client transfer prohibited`, `serverDeleteProhibited` or `locked` (SIDN); they are
+- Status words come as `client transfer prohibited`, `serverDeleteProhibited` or `locked` (`.nl`); they are
   normalised, and a registry may send none.
 - A registry may send an empty or no nameserver list; the nameserver check then compares empty sets.
 - Name restrictions: a 404 can carry an RFC 9083 error object (for example `.ca` for a restricted name); its
