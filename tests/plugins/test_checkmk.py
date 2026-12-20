@@ -210,3 +210,10 @@ async def test_widgets_survive_tiny_empty_and_stale_views(cm):
         for w in CheckmkPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_services_of_a_down_host_shown_when_option_off(cm):
+    cm.set(CORE, None, 1)
+    cm.set(CORE, "HTTP", 2)
+    keys = {i.key for i in (await poll(cm, hide_down_host_services=False)).items}
+    assert f"host/{CORE}" in keys and f"service/{CORE}!HTTP" in keys

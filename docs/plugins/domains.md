@@ -55,7 +55,7 @@ source does:
 | `domains` * | list of text |  | **Domains.** Registered domain names to watch, e.g. example.com (not sub-domains) |
 | `warn_days` | integer | `30` | **Warn within.** Expiry within this many days is a warning (days) |
 | `crit_days` | integer | `7` | **Critical within.** Expiry within this many days (or already expired) is critical (days) |
-| `warn_on_hold` | boolean | `true` | **Warn on hold status.** clientHold or serverHold at the registry (the domain does not resolve) |
+| `warn_on_hold` | boolean | `true` | **Warn on hold status.** clientHold or serverHold at the registry (the domain does not resolve), or redemptionPeriod, pendingDelete, pendingRestore (expired, about to be deleted) |
 | `warn_on_ns_change` | boolean | `true` | **Warn when nameservers change.** Compared with the previous lookup since ttywall started |
 | `ns_change_days` | integer | `7` | **Keep the change visible.** How long a nameserver change stays a warning (days) *Advanced.* |
 | `bootstrap_url` | string (uri) | `"https://data.iana.org/rdap/dns.json"` | **RDAP bootstrap file.** IANA's list of the RDAP server of each top-level domain *Advanced.* |

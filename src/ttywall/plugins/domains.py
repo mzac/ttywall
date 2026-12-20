@@ -136,7 +136,7 @@ class DomainsPlugin(Plugin):
                           "description": "Expiry within this many days (or already expired) is critical",
                           "x-ttywall": {"order": 3, "unit": "days"}},
             "warn_on_hold": {"type": "boolean", "default": True, "title": "Warn on hold status",
-                             "description": "clientHold or serverHold at the registry (the domain does not resolve)",
+                             "description": "clientHold or serverHold at the registry (the domain does not resolve), or redemptionPeriod, pendingDelete, pendingRestore (expired, about to be deleted)",
                              "x-ttywall": {"order": 4}},
             "warn_on_ns_change": {"type": "boolean", "default": True, "title": "Warn when nameservers change",
                                   "description": "Compared with the previous lookup since ttywall started",
