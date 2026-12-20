@@ -901,8 +901,9 @@ class ViewerRegistry:
         critical problem stays unacknowledged, at most BELL_REPEAT_MAX times. The server decides, the client only
         rings; an ack, a resolve or a mute ends it by itself. A display that attaches does not ring for what is
         already open."""
-        mode = dash.effective_bell(self.config, self.store.display_state(v.display_id), v.display_id)
-        quiet = dash.bell_quiet_now(self.config, v.display_id, now)  # #256: quiet hours force off, or down to once
+        ds = self.store.display_state(v.display_id)
+        mode = dash.effective_bell(self.config, ds, v.display_id)
+        quiet = dash.bell_quiet_now(self.config, v.display_id, now, ds)  # #256: quiet hours force off, or down to once
         if quiet is not None and (mode == "repeat" or quiet == "off"):
             mode = quiet
         if mode == "off" or not v.send_control or "bell" not in v.caps:

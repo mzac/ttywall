@@ -172,11 +172,31 @@ def effective_bell(config: Any, state: Mapping[str, Any], display_id: str) -> st
     return b if b in ("off", "once", "repeat") else "off"
 
 
-def bell_quiet_now(config: Any, display_id: str, now: float) -> str | None:
+def effective_bell_quiet(config: Any, state: Mapping[str, Any] | None, display_id: str) -> tuple[int, int, str] | None:
+    """#442: the quiet hours (from, to minutes, mode) of a display: each of from, to and mode can be overridden
+    (MQTT) over ``displays.<id>.bell_quiet``. Without both a start and an end there are none."""
+    from ttywall.core.schedules import parse_hhmm
+
+    d = config.displays.get(display_id)
+    base = getattr(d, "bell_quiet", None) if d else None
+    a, b, mode = base if base else (None, None, "off")
+    st = state or {}
+    try:
+        if st.get("bell_quiet_from"):
+            a = parse_hhmm(st["bell_quiet_from"])
+        if st.get("bell_quiet_to"):
+            b = parse_hhmm(st["bell_quiet_to"])
+    except ValueError:
+        pass
+    if st.get("bell_quiet_mode") in ("off", "once"):
+        mode = st["bell_quiet_mode"]
+    return None if a is None or b is None else (a, b, mode)
+
+
+def bell_quiet_now(config: Any, display_id: str, now: float, state: Mapping[str, Any] | None = None) -> str | None:
     """#256: the bell mode forced by the display's quiet hours right now (``off`` or ``once``), or None outside them.
     The window is in the server's time zone; an end at or before the start runs into the next day."""
-    d = config.displays.get(display_id)
-    q = getattr(d, "bell_quiet", None) if d else None
+    q = effective_bell_quiet(config, state, display_id)
     if not q:
         return None
     from datetime import datetime

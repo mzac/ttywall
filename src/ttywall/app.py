@@ -288,6 +288,9 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     controller = StoreController(store, registry)
     controller.timers = timer_engine
     timer_engine.add_listener(registry.on_timer_event)  # a finished timer with bell: true rings (#256)
+    from ttywall.plugins import homeassistant as ha_plugin
+
+    ha_plugin.TIMER_BELL_HOOK = registry.on_timer_event  # a Home Assistant timer that ran out, with timer_bell (#442)
     registry.controller = controller  # keyboard commands (17.8) go through the same controller
     if settings is not None:
         registry.audit = lambda actor, action, target: settings.audit(actor, action, target)

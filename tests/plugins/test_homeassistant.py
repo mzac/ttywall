@@ -675,3 +675,33 @@ def test_strip_entities_globs_sorted_and_capped():
     p._reg.entities = {e: {} for e in ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]}
     assert p._strip_ids(ctx) == ["sensor.other", "sensor.ups_0", "sensor.ups_a", "sensor.ups_b"]
     assert p._strip_text(ctx) == "9% 1% 2%"
+
+
+def _timer_bell_plugin(on: bool, rung: list):
+    import ttywall.plugins.homeassistant as mod
+
+    p = HomeAssistantPlugin(now=lambda: 1000.0)
+    p._timer_bell, p._source_id = on, "ha"
+    mod.TIMER_BELL_HOOK = rung.append
+    return p, mod
+
+
+def test_timer_bell_rings_when_a_timer_runs_out_not_when_cancelled():
+    """#442: timer_bell: active -> idle at the end rings; before the end (cancel) and without the option it does not."""
+    rung: list = []
+    p, mod = _timer_bell_plugin(True, rung)
+    try:
+        end = "1970-01-01T00:16:40+00:00"  # epoch 1000
+        p._on_entities({"a": {"timer.tea": {"s": "active", "a": {"friendly_name": "Tea", "finishes_at": end}}}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "idle"}, "-": {"a": ["finishes_at"]}}}})
+        assert len(rung) == 1 and rung[0].bell and rung[0].label == "Tea" and rung[0].id == "timer.tea"
+        early = "1970-01-01T00:20:00+00:00"  # 1200: a cancel at 1000 is before the end
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "active", "a": {"finishes_at": early}}}}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "idle"}}}})
+        assert len(rung) == 1
+        p._timer_bell = False
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "active", "a": {"finishes_at": end}}}}})
+        p._on_entities({"c": {"timer.tea": {"+": {"s": "idle"}}}})
+        assert len(rung) == 1
+    finally:
+        mod.TIMER_BELL_HOOK = None

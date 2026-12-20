@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -55,6 +56,10 @@ _DURATION_UNITS = {"s": 1, "min": 60, "h": 3600, "d": 86400}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
 CAMERA_NAME_REFRESH = 600.0  # seconds between re-reads of a registry-less camera's friendly name
 STATE_BODY_LIMIT = 256 * 1024  # one entity state read for a camera caption
+log = logging.getLogger("ttywall.plugin.homeassistant")
+# Set by the application: called with a ``core.timers.Event`` (bell=True) when a timer.* entity runs out (#442).
+TIMER_BELL_HOOK: Callable[[Any], None] | None = None
+TIMER_END_SLACK = 5.0  # an active -> idle change this close to (or after) the end is "finished"; earlier is a cancel
 BASE_ATTRS = ("friendly_name", "unit_of_measurement", "device_class")
 DOMAIN_ATTRS = {
     "climate": ("current_temperature", "temperature", "current_humidity", "hvac_action"),
@@ -314,6 +319,10 @@ class HomeAssistantPlugin(Plugin):
             "updates": {"type": "boolean", "default": True, "title": "Show pending updates",
                         "description": "update.* entities that are on become info items",
                         "x-ttywall": {"order": 8, "group": "Display"}},
+            "timer_bell": {"type": "boolean", "default": False, "title": "Ring the bell when a timer finishes",
+                           "description": "timer.* entities shown through the timer widgets (from: this source) ring the console bell of "
+                                          "displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply)",
+                           "x-ttywall": {"order": 10, "group": "Display"}},
             "presence": {"type": "boolean", "default": False, "title": "Collect presence",
                          "description": "person.* states for the presence widget (visitors can see the monitor)",
                          "x-ttywall": {"order": 9, "group": "Display"}},
@@ -363,6 +372,8 @@ class HomeAssistantPlugin(Plugin):
         self._reg_due: float | None = None
         self._ha_version = ""
         self._thresholds: list[Threshold] = []
+        self._timer_bell = False
+        self._source_id = ""
         self._extra_attrs: tuple[str, ...] = ()
         self._since: dict[str, tuple[Severity, float]] = {}
         self._since_saved: dict[str, Any] = {}
@@ -565,6 +576,8 @@ class HomeAssistantPlugin(Plugin):
     async def run(self, ctx: Context) -> None:
         self._reset()
         self._since = read_since(ctx)  # severity start times of threshold items survive a restart
+        self._source_id = ctx.id
+        self._timer_bell = bool(self._opt(ctx, "timer_bell", False))
         self._thresholds = [parse_threshold(t) for t in self._opt(ctx, "thresholds", [])]
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
@@ -704,11 +717,28 @@ class HomeAssistantPlugin(Plugin):
             self._apply(eid, st, d, now)
         for eid, d in (ev.get("c") or {}).items():
             st = self._states.setdefault(eid, _State())
+            was, was_end = st.state, _iso_epoch(st.attrs.get("finishes_at"))
             self._apply(eid, st, d.get("+") or {}, now)
+            if (self._timer_bell and _domain(eid) == "timer" and was == "active" and st.state == "idle"
+                    and was_end is not None and now >= was_end - TIMER_END_SLACK):
+                self._ring(eid, st, now)
             for k in ((d.get("-") or {}).get("a") or []):
                 st.attrs.pop(k, None)
         for eid in ev.get("r") or []:
             self._states.pop(eid, None)
+
+    def _ring(self, eid: str, st: _State, now: float) -> None:
+        """A Home Assistant timer ran out (active -> idle at or after its end; a cancel before the end does not count):
+        ask the displays to ring the console bell (``timer_bell``). Nothing is sent to Home Assistant."""
+        hook = TIMER_BELL_HOOK
+        if hook is None:
+            return
+        try:
+            from ttywall.core.timers import Event
+
+            hook(Event(f"{self._source_id}/{eid}", self._source_id, eid, self._name(eid, st), "timer", now, False, True))
+        except Exception:  # noqa: BLE001 a bell must never break the state stream
+            log.exception("timer bell hook failed")
 
     def _apply(self, eid: str, st: _State, d: Mapping[str, Any], now: float) -> None:
         if "s" in d:
