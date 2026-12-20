@@ -119,6 +119,7 @@ async def test_api_mode_backfill_forecast_and_live(cloud):
         f = h.last.facts
         assert f["mode"] == "api" and f["place"] == "Test Station 1" and f["backfilled"] >= 170
         assert len(f["temp_history"]) >= 18 and f["temp_history"][0] == 20.0          # history came from the backfill
+        assert 270 in f["wind_dir_history"]                                            # and the direction trace (#565)
         assert f["condition"] == "Partly Cloudy" and f["condition_code"] == "partly_cloudy" and f["forecast_credit"] == "Tempest"
         assert len(f["hourly"]) == 48 and len(f["daily"]) == 10 and f["daily"][0]["code"] == "clear"
         assert f["wind_now"] == 21.6 and f["lightning_dist"] == 4.0 and h.item("lightning") is not None   # live: events work
@@ -199,6 +200,8 @@ async def test_gap_is_backfilled_in_order(cloud):
         await h.until(lambda: p.backfilled == 29, 8)
         ts = [r[0] for r in p.series]
         assert ts == sorted(ts) and len(ts) == 31                      # 2 live rows + 29 filled in between
+        dts = [r[0] for r in p.dir_series]
+        assert dts == sorted(dts) and {T0 + 60, T0 + 29 * 60} <= set(dts)    # the gap's wind directions too (#565)
         assert p.rain["mm"] == pytest.approx(0.2 + 2.9)                # the gap's rain joined today's total
         assert h.last.facts["temperature"] == 30.0                      # the latest value stays the live one
         q = cloud.query_log("/observations/device/" + str(fc.DEVICE_ID))

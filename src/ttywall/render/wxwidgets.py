@@ -1,5 +1,6 @@
 """The pixel weather widgets (#564, docs/design/weather-graphics.md, docs/weather-widgets.md): ``wind_compass``,
-``thermometer``, ``wind_sock``, ``barometer``, ``humidity``, ``rain_gauge``, ``uv_meter`` and ``anemometer``.
+``thermometer``, ``wind_sock``, ``barometer``, ``humidity``, ``rain_gauge``, ``uv_meter`` and ``anemometer``; set 2 (#565): ``wind_rose``, ``wind_trace``, ``lightning``, ``sun_arc``
+and ``forecast_strip`` (pictures in ``render/gfx/wxextra.py``).
 
 Each is a core widget (box ``source`` = any weather source) that reads the weather data contract through
 ``plugins/_weather.get`` and is a ``PixelBox``: on a graphics display whose client shows pixel boxes it is a picture
@@ -27,6 +28,7 @@ from ttywall.render import weatherwidgets as WW
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas
 from ttywall.render.gfx import wx as G
+from ttywall.render.gfx import wxextra as GX
 from ttywall.render.term import TermProfile
 
 KINDS = WX_KINDS
@@ -92,7 +94,8 @@ class WxBox:
 
     def values(self, view: SourceView | None) -> dict[str, Any]:
         """What the widget shows, hashable (None = no value): the text version and the picture both read this."""
-        live = WW.is_live(view, float(self.o.get("stale") or WW.STALE_OBS))
+        stale = WW.STALE_FORECAST if self.kind == "forecast_strip" else WW.STALE_OBS
+        live = WW.is_live(view, float(self.o.get("stale") or stale))
         f = view.facts if (view is not None and live) else {}
 
         def g(name: str) -> float | None:
@@ -113,7 +116,156 @@ class WxBox:
         elif k == "uv_meter":
             uv = g("uv")                                   # a negative index (a sensor offset) reads as 0
             d["uv"], d["solar"] = _round(None if uv is None else max(0.0, uv)), _round(g("solar"), 0)
+        elif k == "wind_rose":
+            self._rose(d, f, g)
+        elif k == "wind_trace":
+            self._trace(d, f, g)
+        elif k == "lightning":
+            self._lightning(d, f, g, view)
+        elif k == "sun_arc":
+            self._sun(d, f, view)
+        elif k == "forecast_strip":
+            self._forecast(d, f, view)
         return d
+
+    # ---- set 2 (#565) ---------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _counts(v: Any, n: int) -> tuple[int, ...] | None:
+        if not isinstance(v, (list, tuple)) or len(v) != n:
+            return None
+        return tuple(int(max(0.0, x)) if (x := WW.num(c)) is not None else 0 for c in v)
+
+    def _rose(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        petals: tuple = ()
+        banded = False
+        raw = f.get("wind_dir_bands")
+        if isinstance(raw, (list, tuple)) and len(raw) == 16:
+            rows = [self._counts(r, 4) for r in raw]
+            if all(rows):
+                petals, banded = tuple(rows), True
+        if not petals:
+            c16 = self._counts(f.get("wind_dir_hist16"), 16)
+            if c16:
+                petals = tuple((c, 0, 0, 0) for c in c16)
+            else:
+                c8 = self._counts(f.get("wind_dir_hist"), 8)
+                if c8:
+                    petals = tuple((c, 0, 0, 0) for c in c8)
+        n = sum(sum(p) for p in petals)
+        d.update(petals=petals if n else (), n=n, banded=banded, window="last 10 minutes" if n else "")
+        bearing = g("wind_dir")
+        d["dir"] = None if bearing is None else round(bearing % 360, 0)
+        if n:
+            tot = [sum(p) for p in petals]
+            i = tot.index(max(tot))
+            d["dom"] = WW.compass_name(i * 360.0 / len(tot))
+            d["share"] = round(100.0 * tot[i] / n)
+
+    def _trace(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        unit = str(f.get("wind_unit") or "")[:16]
+        factor = WW.TO_MS.get(unit.lower())
+        dirs = wx.get(f, "wind_dir_history")
+        spd = wx.get(f, "wind_history")
+        dl = tuple(None if (x := WW.num(v)) is None else round(x % 360) for v in dirs[-120:]) if isinstance(dirs, list) else ()
+        sl = tuple(_round(WW.num(v)) for v in spd[-120:]) if isinstance(spd, list) else ()
+        hrs = WW.num(f.get("history_hours"))
+        d.update(dirs=dl, speeds=sl, unit=unit, hours=hrs if hrs and hrs > 0 else None,
+                 bft_edges=tuple(round(e / factor, 3) for e in WW._BFT_MS) if factor else (),
+                 dir=_round(g("wind_dir"), 0), speed=_round(g("wind")))
+        if d["dir"] is not None:
+            d["point"] = WW.compass_name(d["dir"])
+
+    def _lightning(self, d: dict, f: Mapping[str, Any], g: Any, view: SourceView | None) -> None:
+        from ttywall.render.gfx.weatherdata import TO_KM
+
+        unit = str(f.get("dist_unit") or "km")[:6]
+        to_km = TO_KM.get(unit.lower(), 1.0)
+        n1, n3, last = g("lightning_count"), _f(f.get("lightning_3h")), g("lightning_dist")
+        ts, age = g("lightning_time"), _f(f.get("lightning_age"))
+        ago = max(0.0, (view.now - ts) / 60) if ts is not None and view is not None else age
+        edges = (3.0, 6.0, 12.0, 25.0) if unit.lower() in ("mi", "mile", "miles") else (5.0, 10.0, 20.0, 40.0)
+        raw = f.get("lightning_band_edges")
+        if (isinstance(raw, list) and 2 <= len(raw) <= 6 and all((x := WW.num(e)) is not None and x > 0 for e in raw)
+                and list(raw) == sorted(raw) and len(set(raw)) == len(raw)):
+            edges = tuple(float(x) for x in raw)            # ascending, distinct and positive, else the default rings
+        bands = None
+        braw = f.get("lightning_bands")
+        if isinstance(braw, list) and len(braw) == len(edges) + 1 and all(WW.num(x) is not None for x in braw):
+            bands = tuple(max(0, int(x)) for x in braw)
+        elif isinstance(f.get("strikes"), list):
+            acc = [0] * (len(edges) + 1)
+            for st in f["strikes"]:
+                if isinstance(st, (list, tuple)) and len(st) == 2 and WW.num(st[1]) is not None:
+                    acc[sum(1 for e in edges if st[1] >= e)] += 1
+            bands = tuple(acc)
+        zone = None if last is None else sum(1 for e in edges if last >= e)
+        km = None if last is None else last * to_km
+        sev = 0 if not (n3 or n1) or km is None else 3 if km < 10 else 2 if km < 20 else 1
+        d.update(n=_round(n1, 0), n3=_round(n3, 0), last=_round(last, 1), ago=None if ago is None else round(ago),
+                 unit=unit, edges=edges, bands=bands, zone=zone, sev=sev)
+
+    def _sun(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
+        from datetime import datetime, timedelta
+
+        from ttywall.render.gfx.weatherdata import moon_phase, zone
+
+        d.update(rise=None, set=None, now=None, change=None)
+        if view is None:
+            return
+        tz, t = view.tz, view.now
+        z = zone(tz)
+        dt = datetime.fromtimestamp(t, z)
+        mid = datetime(dt.year, dt.month, dt.day, tzinfo=z).timestamp()
+        today = dt.date()
+        rise = WW.parse_time(f.get("sunrise_ts"), today, tz) or WW.parse_time(f.get("sunrise"), today, tz)
+        sset = WW.parse_time(f.get("sunset_ts"), today, tz) or WW.parse_time(f.get("sunset"), today, tz)
+        lat, lon = _f(self.o.get("latitude")), _f(self.o.get("longitude"))
+        place = lat is not None and lon is not None
+        if (rise is None or sset is None) and place:
+            try:
+                rise, sset = WW.sun_times(lat, lon, today, tz)
+            except Exception:  # noqa: BLE001
+                rise = sset = None
+        if rise is not None and sset is not None:
+            d.update(rise=round((rise - mid) / 60), set=round((sset - mid) / 60), now=int((t - mid) // 60))
+            chg = _f(f.get("day_length_change"))
+            if chg is None and place:
+                try:
+                    yr, ys = WW.sun_times(lat, lon, today - timedelta(days=1), tz)
+                    if yr is not None and ys is not None:
+                        chg = (sset - rise) / 60 - (ys - yr) / 60
+                except Exception:  # noqa: BLE001
+                    chg = None
+            d["change"] = _round(chg, 0)
+        lit, waxing, name = moon_phase(t)
+        d.update(moon=round(lit, 2), waxing=waxing, moon_name=name)
+
+    def _forecast(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
+        from ttywall.render.gfx.weatherdata import ICONS, WEEKDAYS
+
+        hourly = self.o.get("mode") == "hourly"
+        raw = f.get("hourly" if hourly else "daily")
+        items = [x for x in raw if isinstance(x, Mapping)] if isinstance(raw, list) else []
+        if hourly:
+            items = items[:: max(1, int(WW.num(self.o.get("step")) or 3))]
+        unit = str(f.get("temp_unit") or "").replace("°", "").strip()[:4]
+        cols = []
+        for it in items[:14]:
+            when = WW._zoned(str(it.get("time" if hourly else "date") or ""), view.tz if view is not None else "UTC")
+            label = when[11:16] if hourly else ""
+            if not hourly:
+                try:
+                    label = WEEKDAYS[WW.date.fromisoformat(when[:10]).weekday()]
+                except ValueError:
+                    label = ""
+            code = it.get("code")
+            if isinstance(code, int) and not isinstance(code, bool):
+                code = wx.condition_from_wmo(code)
+            cols.append((label, ICONS.get(str(code)), _round(WW.num(it.get("high")), 0), _round(WW.num(it.get("low")), 0),
+                         _round(WW.num(it.get("pop")), 0), _round(WW.num(it.get("temp")), 0)))
+        cnt = WW.num(self.o.get("count"))
+        d.update(cols=tuple(cols), unit=unit, fahr=unit.upper().startswith("F"), count=int(cnt) if cnt else None)
 
     def _wind(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
         unit = str(f.get("wind_unit") or "")[:16]
@@ -229,6 +381,16 @@ class WxBox:
         d = self.values(view)
         pal = G.Pal(env.fg, env.bg, env.accent)
         k = self.kind
+        if k == "wind_rose":
+            return GX.wind_rose(w, h, d, pal)
+        if k == "wind_trace":
+            return GX.wind_trace(w, h, d, pal)
+        if k == "lightning":
+            return GX.lightning(w, h, d, pal)
+        if k == "sun_arc":
+            return GX.sun_arc(w, h, d, pal)
+        if k == "forecast_strip":
+            return GX.forecast_strip(w, h, d, pal)
         if k == "wind_compass":
             return G.compass(w, h, d, pal)
         if k == "thermometer":
@@ -266,8 +428,20 @@ class WxBox:
         if self.kind == "wind_compass":
             WW.draw_wind_view(canvas, view, self.o)
             return
+        if self.kind == "forecast_strip":
+            WW.draw_forecast_view(canvas, view, self.o, view.now if view is not None else 0.0)
+            return
+        if self.kind == "sun_arc":
+            d = self.values(view)
+            facts = view.facts if view is not None else {}
+            o = {"sunrise": "sunrise_ts" if facts.get("sunrise_ts") is not None else "sunrise",
+                 "sunset": "sunset_ts" if facts.get("sunset_ts") is not None else "sunset", **self.o}
+            WW.draw_suntimes_view(canvas, view, o, view.now if view is not None else 0.0)
+            if canvas.h >= 5 and d.get("moon") is not None and d["live"]:
+                canvas.text(0, 3, f"moon {d['moon_name']} {d['moon'] * 100:.0f}%", W.C_DIM, max_w=canvas.w)
+            return
         d = self.values(view)
-        {"thermometer": _t_thermo, "wind_sock": _t_sock, "barometer": _t_baro, "humidity": _t_humid,
+        {"wind_rose": _t_rose, "wind_trace": _t_trace, "lightning": _t_lightning, "thermometer": _t_thermo, "wind_sock": _t_sock, "barometer": _t_baro, "humidity": _t_humid,
          "rain_gauge": _t_rain, "uv_meter": _t_uv, "anemometer": _t_anemo}[self.kind](canvas, d, caps)
 
 
@@ -469,3 +643,84 @@ def _t_anemo(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
         if bw >= 6:
             _bar(canvas, 0, 1, bw, (b + 1) / 13 if live else None, col)
         canvas.text(bw + 1 if bw >= 6 else 0, 1, f"{_s(d['speed'], 1 if (d['speed'] or 0) < 10 else 0)} {d['unit']}".rstrip(), W.C_WHITE if live else W.C_DIM, max_w=max(0, w - bw - 1))
+
+
+# ---- set 2 text versions (#565) ----------------------------------------------------------------------------------
+
+
+def _spark(caps: TermProfile, v: float, top: float) -> str:
+    sp = caps.glyphs.spark
+    if v <= 0 or top <= 0:
+        return sp[0]
+    return sp[min(len(sp) - 1, int(v / top * (len(sp) - 1) + 0.5))]
+
+
+def _t_rose(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    petals = d["petals"]
+    if not petals:
+        canvas.text(0, 0, f"wind rose {NO}", W.C_DIM, max_w=w)
+        return
+    canvas.text(0, 0, f"{d['dom']} {d['share']}% of {d['n']} samples", W.C_WHITE if d["live"] else W.C_DIM, bold=True, max_w=w)
+    if canvas.h > 1:
+        m = len(petals)
+        cw = max(1, min(4, w // m))
+        tot = [sum(p) for p in petals]
+        top = max(tot)
+        for i, t in enumerate(tot):
+            canvas.text(i * cw, 1, _spark(caps, t, top) * max(1, cw - (1 if cw > 1 else 0)), W.C_CYAN, max_w=max(0, w - i * cw))
+        if canvas.h > 2:
+            for lab, i in (("N", 0), ("E", m // 4), ("S", m // 2), ("W", 3 * m // 4)):
+                canvas.text(i * cw, 2, lab, W.C_GREY, max_w=max(0, w - i * cw))
+    if canvas.h > 3:
+        canvas.text(0, 3, d["window"], W.C_DIM, max_w=w)
+
+
+def _t_trace(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    dirs, speeds = d["dirs"], d["speeds"]
+    if not any(v is not None for v in dirs):
+        canvas.text(0, 0, f"wind direction {NO}", W.C_DIM, max_w=w)
+        return
+    head = f"{d.get('point', NO)} {d['dir']:.0f}°  {_s(d['speed'], 0)} {d['unit']}" if d["dir"] is not None else "direction history"
+    canvas.text(0, 0, head, W.C_WHITE if d["live"] else W.C_DIM, bold=True, max_w=w)
+    if canvas.h > 1:
+        sel = dirs[-w:]                                           # newest last, one cell each
+        for x, v in enumerate(sel):
+            if v is not None:
+                canvas.text(x, 1, "NESW"[int((v + 45) // 90) % 4], W.C_GREY)
+    if canvas.h > 2 and speeds:
+        vals = [v for v in speeds if v is not None]
+        top = max(vals) if vals else 0
+        canvas.text(0, 2, "".join(_spark(caps, v or 0, top) for v in speeds[-w:]), W.C_CYAN, max_w=w)
+    if canvas.h > 3:
+        canvas.text(0, 3, f"-{d['hours']:g} h ... now" if d.get("hours") else "... now", W.C_DIM, max_w=w)
+
+
+def _t_lightning(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    n, last, unit = d["n"], d["last"], d["unit"]
+    col = (W.C_DIM, W.C_AMBER, W.C_AMBER, W.C_RED)[d["sev"]] if d["live"] else W.C_DIM
+    bolt = "*"
+    if n is None and last is None and not d["bands"]:
+        canvas.text(0, 0, f"{bolt} lightning {NO}", W.C_DIM, max_w=w)
+        return
+    line = f"{bolt} {_s(n, 0)} strikes/1 h"
+    if last is not None:
+        line += f", last {last:g} {unit}"
+        if d["ago"] is not None:
+            line += f" {d['ago']} min ago" if d["ago"] < 90 else f" {d['ago'] // 60} h ago"
+    elif d["n3"] == 0:
+        line += ", none in 3 h"
+    canvas.text(0, 0, line, col, bold=True, max_w=w)
+    bands = d["bands"]
+    if canvas.h > 1 and bands:
+        top = max(bands)
+        cw = max(1, min(6, (w - 8) // len(bands)))
+        for i, c in enumerate(bands):
+            canvas.text(i * cw, 1, _spark(caps, c, top) * cw, W.C_AMBER if c else W.C_DIM, max_w=max(0, w - i * cw))
+        if canvas.h > 2:
+            for i, e in enumerate(d["edges"]):
+                x = (i + 1) * cw - len(f"{e:g}")
+                canvas.text(max(0, x), 2, f"{e:g}", W.C_DIM, max_w=max(0, w - max(0, x)))
+            canvas.text(len(bands) * cw + 1, 1, unit, W.C_DIM, max_w=max(0, w - len(bands) * cw - 1))

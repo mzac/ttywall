@@ -20,7 +20,17 @@ FACTS = {"wind": 14.2, "wind_gust": 19.1, "wind_lull": 9.0, "wind_dir": 225.0, "
          "wind_dir_hist": [0, 0, 0, 0, 0, 3, 5, 1], "pressure": 1013.2, "pressure_unit": "hPa", "pressure_trend": -4.1,
          "rain_today": 12.4, "rain_rate": 9.8, "rain_unit": "mm", "rain_history": [0, 0, 0.2, 1, 3, 5, 2, 0, 0, 0.5] * 2,
          "temperature": 21.4, "feels_like": 23.0, "temp_high": 27.0, "temp_low": 14.0, "dew_point": 12.0, "temp_unit": "C",
-         "humidity": 58, "uv": 7.2, "solar": 812}
+         "humidity": 58, "uv": 7.2, "solar": 812,
+         # set 2 (#565)
+         "wind_dir_hist16": [0, 0, 1, 2, 6, 14, 22, 15, 8, 3, 1, 0, 0, 0, 0, 0],
+         "wind_dir_bands": [[0, 0, 0, 0]] * 3 + [[1, 1, 0, 0], [3, 3, 0, 0], [6, 6, 2, 0], [8, 10, 3, 1], [5, 7, 3, 0],
+                                                   [3, 4, 1, 0], [1, 2, 0, 0], [1, 0, 0, 0]] + [[0, 0, 0, 0]] * 5,
+         "wind_dir_history": [200 + (i * 7) % 40 for i in range(30)], "wind_history": [8 + (i * 5) % 12 for i in range(30)],
+         "history_hours": 6, "lightning_count": 14, "lightning_3h": 31, "lightning_dist": 8, "lightning_age": 3,
+         "lightning_bands": [1, 6, 14, 8, 2], "lightning_band_edges": [5, 10, 20, 40], "dist_unit": "km",
+         "sunrise_ts": int(T0) - 6 * 3600, "sunset_ts": int(T0) + 7 * 3600, "day_length_change": 2,
+         "daily": [{"date": f"2026-12-{21 + i}", "high": 24 - i, "low": 13 - i, "pop": [10, 40, 80, 60, 20][i],
+                    "code": [0, 2, 61, 95, 3][i]} for i in range(5)]}
 OPT = {"source": "wx"}
 ENV = PixelEnv(source="wx", fg=(234, 237, 243), bg=(10, 13, 19), accent=(0, 200, 200))
 
@@ -59,7 +69,9 @@ def test_tiny_boxes_and_empty_source(kind, w, h):
 
 # the number and the word survive in a 40x8 box
 KEEP = {"wind_compass": ("14", "SW"), "thermometer": ("21.4",), "wind_sock": ("14 km/h", "SW"), "barometer": ("1013.2", "falling"),
-        "humidity": ("58", "dew"), "rain_gauge": ("12.4", "HEAVY"), "uv_meter": ("UV 7", "HIGH"), "anemometer": ("Bft 3", "Gentle")}
+        "humidity": ("58", "dew"), "rain_gauge": ("12.4", "HEAVY"), "uv_meter": ("UV 7", "HIGH"), "anemometer": ("Bft 3", "Gentle"),
+        "wind_rose": ("SE", "samples"), "wind_trace": ("SW", "now"), "lightning": ("14 strikes", "last 8 km"),
+        "sun_arc": ("rise", "set"), "forecast_strip": ("Mon", "24/13")}
 
 
 @pytest.mark.parametrize("kind", WX_KINDS)
@@ -218,3 +230,77 @@ def test_odd_values_never_break_text_or_picture(kind, over):
     b = WX.WxBox(kind, OPT)
     hash(b.pixel_state(s.view("wx"), ENV, T0))
     assert b.render_pixels(s.view("wx"), ENV, 200, 150, T0).size == (200, 150)
+
+
+# ---- set 2 (#565) -----------------------------------------------------------------------------------------------
+
+
+def test_rose_uses_bands_then_the_plain_counts():
+    box = WX.WxBox("wind_rose", OPT)
+    d = box.values(mk().view("wx"))
+    assert d["banded"] and len(d["petals"]) == 16 and d["n"] == sum(sum(p) for p in d["petals"]) and d["dom"] == "SE"
+    d = box.values(mk(wind_dir_bands=None).view("wx"))
+    assert not d["banded"] and len(d["petals"]) == 16
+    d = box.values(mk(wind_dir_bands=None, wind_dir_hist16=None).view("wx"))
+    assert len(d["petals"]) == 8                                            # the eight sector counts of wind_dir_hist
+    d = box.values(mk(wind_dir_bands=None, wind_dir_hist16=None, wind_dir_hist=None).view("wx"))
+    assert d["petals"] == () and "---" in text("wind_rose", mk(wind_dir_bands=None, wind_dir_hist16=None, wind_dir_hist=None), 40, 6)[1]
+
+
+def test_trace_needs_direction_history_and_aligns_speeds():
+    box = WX.WxBox("wind_trace", OPT)
+    d = box.values(mk(wind_history=[5.0] * 10).view("wx"))
+    assert len(d["dirs"]) == 30 and len(d["speeds"]) == 10
+    assert box.render_pixels(mk(wind_history=[5.0] * 10).view("wx"), ENV, 400, 200, 0).size == (400, 200)
+    assert "---" in text("wind_trace", mk(wind_dir_history=None), 40, 6)[1]
+
+
+def test_lightning_bands_zone_and_units():
+    box = WX.WxBox("lightning", OPT)
+    d = box.values(mk().view("wx"))
+    assert d["zone"] == 1 and d["bands"] == (1, 6, 14, 8, 2) and d["sev"] == 3 and d["ago"] == 3
+    d = box.values(mk(lightning_bands=None, lightning_band_edges=None, strikes=[[1, 3.0], [2, 7.0], [9, 50.0]]).view("wx"))
+    assert d["bands"] == (1, 1, 0, 0, 1)                                     # counted from the strike list
+    d = box.values(mk(dist_unit="mi", lightning_dist=4, lightning_bands=None, lightning_band_edges=None, strikes=None).view("wx"))
+    assert d["edges"] == (3.0, 6.0, 12.0, 25.0) and d["zone"] == 1 and d["bands"] is None
+    d = box.values(mk(lightning_band_edges=[40, 5, 20, 10], lightning_bands=[-3, 1, 2, 3, 4]).view("wx"))
+    assert d["edges"] == (5.0, 10.0, 20.0, 40.0) and d["bands"] == (0, 1, 2, 3, 4)   # unsorted edges: the default rings
+    quiet = mk(lightning_count=0, lightning_3h=0, lightning_dist=None, lightning_age=None, lightning_bands=[0] * 5)
+    assert "none in 3 h" in text("lightning", quiet, 40, 3)[1]
+    assert box.render_pixels(quiet.view("wx"), ENV, 300, 320, 0).size == (300, 320)
+
+
+def test_sun_arc_times_from_facts_or_the_place():
+    box = WX.WxBox("sun_arc", OPT)
+    d = box.values(mk().view("wx"))
+    assert d["set"] - d["rise"] == 13 * 60 and d["change"] == 2 and d["moon"] is not None
+    d = WX.WxBox("sun_arc", {**OPT, "latitude": 52.0, "longitude": 4.0}).values(mk(sunrise_ts=None, sunset_ts=None, day_length_change=None).view("wx"))
+    assert d["rise"] is not None and d["set"] > d["rise"] and d["change"] is not None
+    d = box.values(mk(sunrise_ts=None, sunset_ts=None).view("wx"))
+    assert d["rise"] is None and d["moon"] is not None
+    assert box.render_pixels(mk(sunrise_ts=None, sunset_ts=None).view("wx"), ENV, 400, 225, 0).size == (400, 225)
+
+
+def test_sun_token_is_stable_within_a_minute():
+    box = WX.WxBox("sun_arc", OPT)
+    assert box.pixel_state(mk().view("wx"), ENV, 0.0) == box.pixel_state(mk().view("wx"), ENV, 20.0)
+
+
+def test_forecast_strip_columns_and_icons():
+    box = WX.WxBox("forecast_strip", OPT)
+    d = box.values(mk().view("wx"))
+    assert [c[0] for c in d["cols"]] == ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    assert [c[1] for c in d["cols"]] == ["sun", "partly", "rain", "thunder", "cloudy"]
+    from ttywall.render.gfx import wxextra as GX
+
+    assert GX.forecast_columns(900, 330, 5) == 5 and GX.forecast_columns(300, 330, 5) == 2
+    assert box.render_pixels(mk().view("wx"), ENV, 300, 330, 0).size == (300, 330)
+    assert WX.WxBox("forecast_strip", {**OPT, "count": 3}).values(mk().view("wx"))["count"] == 3
+
+
+def test_wind_dir_history_buckets():
+    from ttywall.plugins.weatherflow import bucket_dirs
+
+    out = bucket_dirs([(1, 350), (2, 10), (11, 90)], 0, 20, 4)
+    assert out == [0, None, 90, None] or out[0] in (0, 360 % 360) and out[2] == 90 and out[1] is None
+    assert bucket_dirs([], 0, 20, 3) == [None] * 3 and bucket_dirs([], 5, 5, 3) == []
