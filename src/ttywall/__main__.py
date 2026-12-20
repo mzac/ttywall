@@ -4,6 +4,10 @@ from ttywall import app
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
+    if argv and argv[0] == "relay":
+        from ttywall.relay import main as relay_main
+
+        raise SystemExit(relay_main(argv[1:]))  # no data directory, no entrypoint: it drops root itself
     if not argv or argv[0] not in ("config", "users", "secrets", "backup", "tokens"):
         from ttywall import entrypoint
 

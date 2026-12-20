@@ -31,7 +31,8 @@ The `weatherflow` source listens for the weather hub's UDP broadcast, which neve
 Supervisor's own network, and the manifest does not ask for `host_network` (that would change the app for everyone and
 cannot be switched by the user). The app offers the optional port **50222/udp** (off by default; Settings > Apps >
 ttywall > Configuration > Network) for a relay: forward the broadcasts from a host on the weather station's network to
-that port, for example `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:<home assistant host>:50222`. Without it the
+that port, for example `ttywall relay udp --listen 0.0.0.0:50222 --to <home assistant host>:50222` (the ttywall image runs it on any
+Docker host on that network, docs/docker.md) or `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:<home assistant host>:50222`. Without it the
 source reports "no packets received". See `docs/plugins/weatherflow.md`.
 
 ## Options
