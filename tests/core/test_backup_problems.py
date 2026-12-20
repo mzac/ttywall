@@ -83,3 +83,27 @@ def test_policy_limits_per_job_and_disable():
     off, _ = mk(build_config({"problems": {"backups": {"enabled": False}}}).problems)
     off.publish("k8s", Snapshot(items=(bk("a", "apps/db", 99),)))
     assert probs(off) == {}
+
+
+def test_judged_source_with_newer_backup_covers_the_job():
+    s, _ = mk()
+    s.publish("k8s", Snapshot(items=(bk("a", "apps/db-dump", 2, backup_judged="1"),)))
+    s.publish("nas", Snapshot(items=(bk("z", "apps/db-dump", 70),)))
+    assert probs(s) == {}
+    s.publish("k8s", Snapshot(items=(bk("a", "apps/db-dump", 80, backup_judged="1"),)))
+    assert list(probs(s)) == ["nas|z"]
+
+
+def test_time_alone_makes_a_job_late_and_wakes_watchers():
+    s, clock = mk()
+    s.publish("k8s", Snapshot(items=(bk("a", "j", 25),)))
+    s.tick()
+    v = s.version
+    s.tick()
+    assert s.version == v  # nothing changed
+    clock.t += 2 * 3600  # 27 h: warn, with no new snapshot
+    assert s.tick() and s.version > v
+    assert probs(s)["k8s|a"].severity is Severity.WARN
+    v = s.version
+    s.tick()
+    assert s.version == v

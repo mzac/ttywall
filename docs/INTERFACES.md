@@ -724,8 +724,8 @@ invalid input is 422 `invalid` (messages never quote a value); a secret is write
 Plugin documents of `/plugins` add `options` (editable, URLs without credentials), `secret_refs`, `secrets_missing` (declared secrets neither stored nor
 referenced: "needs entry"; empty once any one of the type's secrets is stored or referenced, since the others are then
 optional or alternatives, e.g. Kubernetes `token` vs `kubeconfig_data`), `locked_reason`; `/plugin-types` adds `has_test`. Alert policy (`core/state.py`): `FlashPolicy.modes/calm/flash_decay`,
-`ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `sources`
-(`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
+`ProblemsPolicy.mute_cap` (YAML `mute_max`), `mute_break` (YAML `mute_breakthrough`), `screen_signal`, `flash_rate`, `flashing`, `backups`
+(`core/backups.BackupPolicy`, YAML `problems.backups`), `sources` (`SourceAlertPolicy`), `displays` (`DisplayAlertPolicy`); the per-display values reach the renderer through `HeaderInfo.no_flash/screen_signal`.
 `AuthService.host_allowed_for_default_login` (DNS rebinding guard) and the 2 s cached `setup_pending` property live in `web/auth.py`.
 
 ### 12.2 The shared modal (`web/static/modal.js`, issue #5)

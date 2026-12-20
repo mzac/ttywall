@@ -538,7 +538,8 @@ The box's `warn_age`/`crit_age`/`jobs` default to `problems.backups` and, when s
 crit problem (problems list, flashing, header counters, MQTT, ack and mute like any other; it ends when a newer backup
 arrives, an ack ends when it worsens). Limits: `problems: {backups: {warn_age: 26h, crit_age: 50h, jobs: [{match:
 "apps/*", warn_age: 8d, crit_age: 10d}], enabled: true}}` (`enabled: false` turns the rule off). A job reported by several
-sources is one problem, measured from its newest backup. An item whose source judged the age itself sets the label
+sources is one problem, measured from its newest backup (when that newest backup comes from a source that judged the age
+itself, that source's item decides). A job also turns late with time alone, without a new snapshot. An item whose source judged the age itself sets the label
 `backup_judged` and keeps its own severity (`kubernetes`, with schedule-aware limits). Built in: `kubernetes` (option `backup_cronjobs`,
 patterns of `namespace/name`; the source itself raises a warn/crit item, a problem, when a job is late, limits
 `backup_warn_age`/`backup_crit_age`, default 26h/50h, at least the schedule's longest gap + 2h, so late backups reach the problems list, flashing and MQTT; the
