@@ -116,7 +116,7 @@ async def test_problems_appear_and_clear(cf):
     cf.tunnels[1]["status"] = "degraded"
     k = by_key(await poll(cf))
     assert k["zone example.com"].severity is Severity.WARN
-    assert k["zone example.net"].severity is Severity.INFO
+    assert k["zone example.net"].severity is Severity.WARN and k["zone example.net"].detail == "paused"
     assert k["tunnel node1"].severity is Severity.CRIT and "0 connections" in k["tunnel node1"].detail
     assert k["tunnel node2"].severity is Severity.WARN
     k = by_key(await poll(cf, severity={"down": "warn"}))
@@ -172,6 +172,93 @@ async def test_wrong_token_malformed_unreachable_and_secret(cf, caplog):
     await cf.stop()
     with pytest.raises(aiohttp.ClientError):
         await poll(cf)
+
+
+def _hours(n=24, start=1_800_000_000 - 23 * 3600):
+    import datetime as d
+    return [d.datetime.fromtimestamp(start + i * 3600, d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for i in range(n)]
+
+
+async def test_ssl_mode_and_dns_count(cf):
+    k = by_key(await poll(cf, tunnels=False, ssl_mode=True, dns_count=True))
+    assert k["zone example.com"].detail == "Free Website, SSL full, 1 record"
+    assert k["zone example.net"].detail == "Pro Website, SSL strict, 0 records"
+    assert all(i.severity is Severity.OK for i in k.values())
+    snap = await poll(cf, tunnels=False, ssl_mode=True, dns_count=True)
+    assert snap.facts["zones"][0] == {"name": "example.com", "status": "active", "plan": "Free Website",
+                                      "ssl": "full", "records": 1}
+    assert cf.violations == [] and {m for m, _ in cf.requests} == {"GET"}
+    # off by default: no extra requests
+    cf.requests.clear()
+    await poll(cf, tunnels=False)
+    assert not any("settings/ssl" in q or "per_page=1&" in q + "&" for _, q in cf.requests)
+    cf.forbid = {"settings/ssl"}
+    with pytest.raises(AuthError, match="Zone Settings Read"):
+        await poll(cf, tunnels=False, ssl_mode=True)
+    cf.forbid = set()
+    cf.zones[1]["status"] = "moved"
+    assert by_key(await poll(cf, tunnels=False, ssl_mode=True))["zone example.net"].detail == "moved"
+    cf.zones[1]["status"] = "active"
+    cf.ssl["z1"] = "\x1b[2Jodd"
+    cf.forbid = set()
+    k = by_key(await poll(cf, tunnels=False, ssl_mode=True))
+    assert "\x1b" not in k["zone example.com"].detail
+
+
+async def test_traffic(cf):
+    hours = _hours()
+    cf.analytics["z1"] = [(t, 100 * (i + 1), 1000 * (i + 1), 1 if i == 5 else 0) for i, t in enumerate(hours)]
+    cf.analytics["z2"] = [(hours[-1], 7, 70, 0), ("2020-01-01T00:00:00Z", 999, 999, 999)]
+    snap = await poll(cf, tunnels=False, traffic=True)
+    rows = {r["zone"]: r for r in snap.facts["traffic"]}
+    assert rows["example.com"]["requests"] == [100 * (i + 1) for i in range(24)]
+    assert sum(rows["example.com"]["threats"]) == 1
+    assert rows["example.net"]["requests"] == [0] * 23 + [7]
+    assert cf.violations == [] and [m for m, _ in cf.requests].count("POST") == 2
+    v = cf.queries[0]["variables"]
+    assert v["since"] == hours[0] and v["zone"] == "z1"
+    # cached between polls for traffic_interval; a paused zone is not queried
+    plugin = CloudflarePlugin(now=lambda: NOW)
+    h = Harness(plugin, {"url": cf.url, "tunnels": False, "traffic": True}, SEC)
+    try:
+        cf.queries.clear()
+        await plugin.poll(h.ctx)
+        await plugin.poll(h.ctx)
+        assert len(cf.queries) == 2
+        plugin._now = lambda: NOW + 301
+        cf.zones[1]["paused"] = True
+        snap = await plugin.poll(h.ctx)
+        assert len(cf.queries) == 3 and [r["zone"] for r in snap.facts["traffic"]] == ["example.com"]
+    finally:
+        await h.sessions.close()
+    # a plan that cannot query: shown per zone; a missing permission: auth failed
+    cf.zones[1]["paused"] = False
+    cf.graphql_errors = [{"message": "zone does not have access to the requested range", "extensions": {}}]
+    rows = (await poll(cf, tunnels=False, traffic=True)).facts["traffic"]
+    assert rows[0]["error"].startswith("zone does not have access")
+    cf.graphql_errors = [{"message": "not authorized for that account", "extensions": {"code": "authz"}}]
+    with pytest.raises(AuthError, match="Analytics Read"):
+        await poll(cf, tunnels=False, traffic=True)
+    cf.graphql_errors = None
+    cf.forbid = {"graphql"}
+    with pytest.raises(AuthError, match="Analytics Read"):
+        await poll(cf, tunnels=False, traffic=True)
+
+
+async def test_traffic_widget(cf):
+    from ttywall.render.term import LINUX
+
+    hours = _hours()
+    cf.analytics["z1"] = [(t, 1000 + 50 * i, 2_000_000 * (i + 1), 3 if i > 20 else 0) for i, t in enumerate(hours)]
+    cf.analytics["z2"] = [(t, 10 * (i % 5), 4000, 0) for i, t in enumerate(hours)]
+    view = view_of(await poll(cf, tunnels=False, traffic=True), now=NOW)
+    check_golden("cloudflare_traffic", CloudflarePlugin.widgets["traffic"]({}), view)
+    for size in ((40, 8), (160, 45), (240, 67), (12, 3), (1, 1), (0, 0)):
+        render(CloudflarePlugin.widgets["traffic"]({"max": 1}), view, *size, LINUX)
+    cf.graphql_errors = [{"message": "plan limit", "extensions": {}}]
+    view = view_of(await poll(cf, tunnels=False, traffic=True), now=NOW)
+    render(CloudflarePlugin.widgets["traffic"]({}), view, 40, 8, LINUX)
 
 
 async def test_test_action(cf):
