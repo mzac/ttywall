@@ -80,13 +80,15 @@ not flash) unless `acked_when` is `never`. GitHub has no SLA: use `oldest=` and 
 
 ## Actions runs
 
-`actions` lines: `owner/repo [branch] [workflow file]` (without a branch, the repository's default branch is used: one cached `GET /repos/{owner}/{repo}` per repository, `main` if it cannot be read). The latest completed run per
+`actions` lines: `owner/repo [branch] [workflow file]` (without a branch, the repository's default branch is used: one `GET /repos/{owner}/{repo}` per repository, looked up again hourly so a renamed default branch is followed, `main` if it cannot be read). The latest completed run per
 workflow on that branch (from the newest 100 runs): `failure`, `timed_out` and `startup_failure` are `ci_failed` (warn),
 `cancelled` is `ci_cancelled` (info), a run still in progress does not hide the last result. Items
 `run/<owner>/<repo>/<file>@<branch>`; facts `runs_failed` (failed runs, whatever severity they map to) and
 `runs_total`. A repository that cannot be read (404, or 403 when the token lacks Actions: read for it) gives an unknown
 item for that line only. A line naming a workflow file with no completed run among the newest 100 on the branch gives
-an info item with the result `none`.
+an info item with the result `none`. Without a workflow file the line also lists every active workflow of the repository from `GET /repos/{owner}/{repo}/actions/workflows` (info, `no completed run`, when it has no run on that branch); if that list cannot be read, only the workflows with runs are shown.
+
+The search budget (20 requests a minute with a token, 8 without) is checked when the source is saved against the 20, and when it polls against the real one.
 
 ## What counts as a problem
 

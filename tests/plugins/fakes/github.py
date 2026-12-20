@@ -44,11 +44,13 @@ class FakeGitHub(FakeBase):
         self.raw: str | None = None
         self.search_remaining = 29
         self.default_branch: dict[str, str] = {}  # repo -> default branch (absent: "main")
+        self.extra_workflows: dict[str, list[tuple[str, str]]] = {}  # repo -> (file, state) with no run
+        self.no_workflows_list: set[str] = set()  # repos whose workflows list answers 403
         self.forbidden: set[str] = set()  # repos whose Actions the token may not read
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path in ("/search/issues", "/user", "/rate_limit")
-                                    or (path.startswith("/repos/") and (path.endswith("/actions/runs") or path.count("/") == 3)))
+                                    or (path.startswith("/repos/") and (path.endswith(("/actions/runs", "/actions/workflows")) or path.count("/") == 3)))
 
     def _hdr(self) -> dict[str, str]:
         h = {"x-ratelimit-resource": "core", "x-ratelimit-remaining": "4999", "x-ratelimit-reset": "1900000000"}
@@ -94,6 +96,15 @@ class FakeGitHub(FakeBase):
             return web.json_response({"full_name": repo, "default_branch": self.default_branch.get(repo, "main")},
                                      headers=h)
         repo = "/".join(parts[2:4])
+        if parts[-1] == "workflows":
+            if repo not in self.runs:
+                return web.json_response({"message": "Not Found"}, status=404, headers=h)
+            if repo in self.no_workflows_list:
+                return web.json_response({"message": "forbidden"}, status=403, headers=h)
+            files = {r["path"].rsplit("/", 1)[-1]: "active" for r in self.runs[repo]}
+            files.update({f: st for f, st in self.extra_workflows.get(repo, [])})
+            wfs = [{"name": f.split(".")[0], "path": f".github/workflows/{f}", "state": st} for f, st in files.items()]
+            return web.json_response({"total_count": len(wfs), "workflows": wfs}, headers=h)
         if repo in self.forbidden:
             return web.json_response({"message": "Resource not accessible by personal access token"}, status=403,
                                      headers=h)

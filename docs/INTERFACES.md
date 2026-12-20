@@ -498,6 +498,7 @@ The contracts M7 (web), M8 (display API) and S1 (source plugins) build on. Chang
 #   Series, Snapshot.series, SourceView.series, PixelEnv.colours / role (1.8: bounded time series next to items and facts, section 23)
 #   Plugin.requires_when (1.9: program -> {field, pattern}, section 11.1a)
 #   Plugin.frames / Plugin.check_config (1.4: camera pictures, extra option check; see section 17)
+#   Plugin.check_config(options, *, interval) (1.11: the poll interval in seconds, passed only to a check_config that declares `interval` or **kwargs)
 class Plugin:
     api: int | None = None      # SET IT: api = 1. Undeclared = assumed 1 (warning), never "whatever is current",
                                 # so a future major bump refuses old plugins instead of running them under a new contract.
@@ -1185,7 +1186,8 @@ widget (step 2, section 17.1).
 
 - **Plugin API 1.4** (`plugins/base.py`): `Plugin.frames(ctx, camera, *, interval)` (optional async generator of
   encoded JPEG/PNG/PPM bytes; `has_frames()`), `Plugin.check_config(options) -> (path, rule) | None` (an extra
-  option check run by `validate_options` after the schema; its result is reported by path and rule only).
+  option check run by `validate_options` after the schema; its result is reported by path and rule only). Since 1.11 `validate_options` also passes `interval=` (the `interval`
+  option or `default_interval`, seconds) to a `check_config` that declares it (`inspect.signature`); older ones are called as before.
 - **`core/scheduler.py`**: `Scheduler.frame_source(sid) -> FrameSource(plugin, ctx, redact())` for a running instance
   with `frames`.
 - **`core/cameras.py`**: `CameraHub(provider, metrics, ...)`: `want(source, camera, interval) -> CameraState` (starts the

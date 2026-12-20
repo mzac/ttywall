@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 10)
+API_VERSION: tuple[int, int] = (1, 11)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -155,6 +155,27 @@ def _validate(instance: Any, schema: Any, formats: Any = None) -> None:
         raise error
 
 
+def _run_check_config(cls: type["Plugin"], opts: Mapping[str, Any], raw: Mapping[str, Any]) -> Any:
+    """``cls.check_config(opts)``; since plugin API 1.11 a plugin whose ``check_config`` takes an ``interval``
+    keyword (or ``**kwargs``) also gets the instance's poll interval in seconds (``interval`` or the plugin's
+    ``default_interval``). Older plugins are called as before."""
+    import inspect
+
+    try:
+        params = inspect.signature(cls.check_config).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "interval" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        from ttywall.config import parse_duration
+
+        try:
+            interval = parse_duration(raw["interval"]) if "interval" in raw else float(cls.default_interval)
+        except Exception:  # noqa: BLE001  the runtime schema reports a bad interval
+            interval = float(cls.default_interval)
+        return cls.check_config(opts, interval=float(interval))
+    return cls.check_config(opts)
+
+
 def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
     """Validate an instance's configuration: the runtime options, then ``cls.config_schema``
     on what is left (:func:`plugin_options`). Raises ``jsonschema.ValidationError``; its
@@ -164,7 +185,7 @@ def validate_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> None:
     _validate(dict(raw), _RUNTIME_SCHEMA)
     opts = plugin_options(cls, raw)
     _validate(opts, cls.config_schema, _FORMATS)
-    bad = cls.check_config(opts)
+    bad = _run_check_config(cls, opts, raw)
     if bad is not None:
         path, rule = bad
         raise jsonschema.ValidationError(rule, validator=rule, path=list(path))
@@ -463,10 +484,13 @@ class Plugin:
         raise NotImplementedError(f"plugin {self.name!r} has no camera pictures")
 
     @classmethod
-    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
         """Optional extra check of the instance's options after ``config_schema`` (plugin API 1.4). Return None when
         fine, else ``(path, rule)``: where the problem is and a short rule name (``"credentials-in-url"``). Never
-        quote a value: the result is shown in the web interface and logs."""
+        quote a value: the result is shown in the web interface and logs. Plugin API 1.11: a plugin that declares
+        an ``interval`` keyword (or ``**kwargs``) is also told the instance's poll interval in seconds (the
+        ``interval`` option, else ``default_interval``), so a request budget can be checked at save time; a
+        ``check_config(cls, options)`` without it keeps working. Secrets are not available here."""
         return None
 
     @classmethod
