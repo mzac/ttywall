@@ -764,10 +764,11 @@ class _QuietStore:
 
 
 def render_page(store: Store, page_name: str, cols: int, rows: int, profile: TermProfile, phase: int,
-                header_info: HeaderInfo, scroll: Mapping[int, int] | None = None, pixels: Any = None) -> Grid:
+                header_info: HeaderInfo, scroll: Mapping[int, int] | None = None, pixels: Any = None,
+                bodies: dict | None = None) -> Grid:
     """The page as a grid of console slots. A theme's profile keeps the role slots for ``themes.recolour``; any
     other resolves them to today's colours."""
-    grid = _render_page(store, page_name, cols, rows, profile, phase, header_info, scroll, pixels)
+    grid = _render_page(store, page_name, cols, rows, profile, phase, header_info, scroll, pixels, bodies)
     if not profile.virtual:
         resolve_virtual(grid)
     return grid
@@ -783,8 +784,10 @@ def _render_page(
     header_info: HeaderInfo,
     scroll: Mapping[int, int] | None = None,
     pixels: Any = None,
+    bodies: dict | None = None,
 ) -> Grid:
-    """``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
+    """``bodies``: one render pass's cache of page bodies, shared by displays that differ only in header, footer and
+    banner (#543); the store does not change inside a pass. ``scroll`` (17.8): first row to draw per box index, for a display whose keyboard scrolled a box. The boxes
     drawn are listed in ``grid.marks``. ``pixels`` (a ``PixelEnv``, #149): the display can draw pixel boxes; their
     interiors are left blank and listed in ``grid.pixel_marks``. Without it every widget draws its text."""
     grid = Grid(cols, rows)
@@ -811,41 +814,80 @@ def _render_page(
     if header_info.identify:
         draw_big_text(area, header_info.display_id)
         return grid
+    if bodies is not None and pixels is None and not scroll and header_info.game is None:
+        key = (page_name, area.x, area.y, area.w, area.h, profile.name, phase, header_info.no_flash, header_info.timezone,
+               header_info.time_format, header_info.camera_tiles, int(header_info.now))
+        hit = bodies.get(key)
+        if hit is not None:
+            _paste(grid, hit[0], area)
+            grid.marks.extend(hit[1])
+            grid.pixel_marks.extend(hit[2])
+            return grid
+        n0, p0 = len(grid.marks), len(grid.pixel_marks)
+        _draw_body(store, grid, area, page_name, profile, phase, header_info, scroll, pixels, cols, rows)
+        bodies[key] = (_snap(grid, area), grid.marks[n0:], grid.pixel_marks[p0:])
+        return grid
+    _draw_body(store, grid, area, page_name, profile, phase, header_info, scroll, pixels, cols, rows)
+    return grid
+
+
+def _snap(grid: Grid, area: Canvas) -> tuple:
+    """The cells of ``area`` as rows of slices (for ``_paste``)."""
+    c = grid.cols
+    rows = []
+    for y in range(area.y, area.y + area.h):
+        a = y * c + area.x
+        b = a + area.w
+        rows.append((grid.cp[a:b], bytes(grid.fg[a:b]), bytes(grid.bg[a:b]), bytes(grid.attrs[a:b])))
+    return tuple(rows)
+
+
+def _paste(grid: Grid, snap: tuple, area: Canvas) -> None:
+    c = grid.cols
+    for k, (cp, fg, bg, at) in enumerate(snap):
+        a = (area.y + k) * c + area.x
+        b = a + area.w
+        grid.cp[a:b], grid.fg[a:b], grid.bg[a:b], grid.attrs[a:b] = cp, fg, bg, at
+
+
+def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: TermProfile, phase: int,
+               header_info: HeaderInfo, scroll: Mapping[int, int] | None, pixels: Any, cols: int, rows: int) -> None:
+    """The page below the header (and banner) into ``area``."""
     raw = store.pages.get(page_name)
     if raw is None:
         box = area.box("single", "UNKNOWN PAGE", "", W.C_AMBER)
         _draw_notice(box, [f"page '{page_name}' is not configured"])
-        return grid
+        return
     try:
         page = parse_page(page_name, raw, profile.look)
     except Exception:
         log.exception("bad page %s", page_name)
         box = area.box("single", "BAD PAGE", "", W.C_RED)
         _draw_notice(box, [f"page '{page_name}' is invalid"], W.C_RED)
-        return grid
+        return
     if isinstance(raw.get("game"), Mapping):  # #604: a game page (render/gamewidget.py)
         from ttywall.render.gamewidget import draw_game
 
         draw_game(area, header_info.game, raw["game"], cols, rows)
-        return grid
+        return
     cams = (raw.get("graphics") or {}).get("cameras") if (raw.get("graphics") or {}).get("scene") == "cameras" else None
     if not page.boxes and cams and header_info.camera_tiles:
         _draw_camera_tiles(area, cams, raw.get("graphics") or {}, page_name)
-        return grid
+        return
     if not page.boxes and cams:
         _draw_camera_text(store, area, cams, header_info.timezone, page_name)
-        return grid
+        return
     gfx = raw.get("graphics") or {}
     if not page.boxes and gfx.get("scene") == "clock":      # #164: the studio clock's text version (render/studiotext.py)
         from ttywall.render.studiotext import draw_clock_text
 
         draw_clock_text(store, area, gfx, header_info.timezone, header_info.time_format, page_name)
-        return grid
+        return
     if not page.boxes and gfx.get("scene") == "weather":     # #599: the weather scene's text version (render/weathertext.py)
         from ttywall.render.weathertext import draw_weather_text
 
         draw_weather_text(store, area, gfx, header_info.timezone, page_name)
-        return grid
+        return
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
         msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]
@@ -853,7 +895,7 @@ def _render_page(
         for i, ln in enumerate(msg):
             if top + i < area.h:
                 area.text_ellipsis(max(0, (area.w - len(ln)) // 2), top + i, ln, area.w, W.C_GREY)
-        return grid
+        return
     from ttywall.plugins.base import PixelEnv
 
     env = pixels if pixels is not None else PixelEnv(cameras=getattr(store, "cameras", None),
@@ -887,4 +929,4 @@ def _render_page(
                 fill_box(area.sub(x, y, w, h))
         except Exception:
             log.exception("box %s failed", b.widget)
-    return grid
+    return
