@@ -910,7 +910,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `PUT /displays/{id}/assignment` also takes `dashboard`, `font`, `theme`, `schedules`. #272: `lock_vt` (setting), `effective.lock_vt`
   (with an MQTT override) and `console_lock` (`supported`: the client lists `vtlock`; `owned`; `locked`: in force at the last `S`, null
   when not reported; `local`: client.conf decides); saving `lock_vt` drops the MQTT override, and the web form sends it only when
-  the box was changed. A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
+  the box was changed. #147: `console_rotate` (0-3, the fbcon rotation the client reported in its hello; not `rotate`, the page rotation interval). A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
 - **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
@@ -1285,6 +1285,26 @@ functions: docs/plugins.md. Tests: `tests/render/test_template_widget.py`, `test
 `MIN_BOX_H`). `OPTIONS_SCHEMA` is checked by `core/pageoptions.py`; `sources` are references like those of a `value` box
 (`settings/refs.py` `box_sources`, `core/dashboards.holding_pages`). A source may publish the fact `strip` (short text) as
 its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, goldens `tests/golden/strip_*.txt`.
+
+### 16.z3 Core `timeline` widget and incident history (issue #133)
+
+`core/timeline.py` keeps `Store.timeline`: per source a list of segments `[start, end|None, level]` for the time the
+source was not ok (level `WARN`, `CRIT`, `STALE` = stale/failed source or an unknown item; acked and muted problems still
+count). Written on transitions only (`Store._observe` from `publish`, `set_source_status` and `tick`), bounded
+(100 sources, 100 segments each, 31 days; dropping the oldest segments moves the start of that source's history past
+them, so the time is not counted as up), only ids, times (whole seconds) and levels (no titles, details or secrets). Saved
+as the `timeline` key of the runtime state (`Store.save`/`_load`; a bad entry is dropped; while an incident is open
+`Store.tick` saves at least every 2 minutes; an incident open at the last save is closed there when ttywall was away for
+more than 5 minutes). `Timeline.uptime(sid, window, now, strict)` is the percent
+of the window (since first seen at most) not down (crit and stale; `strict` adds warn; time ttywall did not run counts as
+up). `Store.view(sid).facts` gets `uptime_24h`, `uptime_7d`, `uptime_30d` (a fact of the plugin with that name wins), so
+`value`/`template` boxes can show them.
+`render/timelinewidget.py` draws the box `timeline` (`render/layout.py` `_draw_timeline_box`, quiet border):
+header row (span, ticks, `now`), one row per source (label, bar of cells = worst level per slice, uptime of the window),
+`+N more` when rows do not fit. Characters come from the glyph profile's shades so it reads without colour (crit
+`█`/`#` red, stale `░`/`.` grey, warn `▒`/`:` amber, ok a dim line). `OPTIONS_SCHEMA`: `sources`, `hours` (1-168),
+`strict`, `hide_ok`, `uptime`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`. Tests:
+`tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
 
 ## 18. Client update tracking (issue #154, part 1)
 

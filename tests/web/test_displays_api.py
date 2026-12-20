@@ -294,3 +294,23 @@ async def test_bell_quiet_override_is_shown_and_can_be_dropped(denv):
         assert d["effective"]["bell_quiet"] is None and d["effective"]["bell_quiet_override"] == []
     finally:
         await ws.close()
+
+
+async def test_console_rotation_reaches_the_api_and_the_page(denv):
+    """#147: the fbcon rotation of the hello is shown beside the display's size; a bad value counts as not turned."""
+    gfx = {"w": 1920, "h": 1080, "bpp": 32, "fmt": "xrgb8888", "enc": ["idx8z", "xrgb8888z"], "scale": [1], "fps": 20,
+           "rotate": 1}
+    ws1 = await _connect(denv, "tall", {"cols": 135, "rows": 120, "rotate": 1, "caps": ["blank", "gfx"], "gfx": gfx})
+    ws2 = await _connect(denv, "flat", {"rotate": "<b>9</b>"})
+    try:
+        docs = {d["name"]: d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"]}
+        assert docs["tall"]["console_rotate"] == 1 and docs["tall"]["graphics"]["rotate"] == 1
+        assert docs["flat"]["console_rotate"] == 0 and docs["flat"]["graphics"]["rotate"] == 0
+        page = await (await denv.client.get("/displays", headers=HTTPS)).text()
+        tall = page.split('data-id="tall"', 1)[1].split("</tr>", 1)[0]
+        assert "135x120" in tall and "portrait (turned 90&deg;)" in tall
+        flat = page.split('data-id="flat"', 1)[1].split("</tr>", 1)[0]
+        assert "turned" not in flat and "<b>9" not in page
+    finally:
+        for w in (ws1, ws2):
+            await w.close()

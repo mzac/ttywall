@@ -550,3 +550,8 @@ form [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 .rows-tools { white-space:nowrap; }
 @media (max-width:600px) { .rows-table thead { display:none; } .rows-table, .rows-table tbody { display:block; } .rows-table tr { display:flex; flex-wrap:wrap; gap:.25rem; border-bottom:1px solid var(--line); padding:.4rem 0; } .rows-table td { padding:0; flex:1 1 100%; } .rows-table td input, .rows-table td select { min-width:0; } .rows-table td.rows-tools { flex:1 1 100%; }
   .rows-table td[data-label]::before { content:attr(data-label); display:block; font-size:.8rem; } }
+.pe-optsform { display:flex; flex-wrap:wrap; gap:.3rem 1rem; align-items:flex-start; }
+.pe-optsform > label, .pe-optsform > .field-rows { display:block; min-width:10rem; max-width:24rem; flex:1 1 12rem; }
+.pe-optsform .field-help { display:block; }
+#pe-opts-text { width:100%; box-sizing:border-box; font-family:monospace; }
+#pe-opts-text[hidden], .pe-optsform[hidden] { display:none; }
