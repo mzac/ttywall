@@ -446,7 +446,15 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                      ("trend", "Pressure or rain trend"),
                                      ("suntimes", "Sunrise, sunset and daylight"),
                                      ("forecast", "Forecast strip"),
-                                     ("history", "History graph (rows over 24 h)"))),
+                                     ("history", "History graph (rows over 24 h)"),
+                                     ("wind_compass", "Wind compass (pixels: speed ring, arrow, spread)"),
+                                     ("thermometer", "Thermometer (temperature, feels like, high/low)"),
+                                     ("wind_sock", "Windsock (speed, direction, gusts)"),
+                                     ("barometer", "Barometer dial (pressure, 3 h trend)"),
+                                     ("humidity", "Humidity dial (comfort band, dew point)"),
+                                     ("rain_gauge", "Rain gauge (today, rate, hourly)"),
+                                     ("uv_meter", "UV meter (index and risk)"),
+                                     ("anemometer", "Anemometer (spinning cups, Beaufort)"))),
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     for entry in out:  # the core widgets' option schemas (#72); a source widget's own comes from its class below

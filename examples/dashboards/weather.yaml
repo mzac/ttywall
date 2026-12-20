@@ -4,7 +4,11 @@
 # disabled says so, the others stay as they are. Enter the place of wx (a secret) in Sources before enabling it.
 # The wind and forecast boxes are the core widgets that read the weather data contract (docs/weather-contract.md):
 # set their `source` to any weather source (weatherflow, weather, a Home Assistant weather entity).
-# The pixel Weather pages come with the graphics weather scenes; these pages are text and work on every display.
+# The pages example-weather-now/-hours/-days are text and work on every display. The page example-weather-wall is the
+# weather wall for a 1920x1080 graphics display (192x54 cells): the pixel weather widgets (compass, windsock, anemometer,
+# thermometer, UV, barometer, humidity, rain gauge) read the weather data contract from the source named in `source`
+# (wf here, any weather source works), the forecast strip reads wx (Open-Meteo). On text displays, the mirror and /view
+# every box draws its text version; on a graphics display the pictures move unless the display has `motion: off`.
 pages:
   example-weather-now:
     grid: {cols: 24, rows: 12}
@@ -32,6 +36,23 @@ pages:
       - {widget: hz.space, at: [14, 4, 10, 5], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
+  example-weather-wall:
+    grid: {cols: 192, rows: 54}
+    boxes:
+      - {widget: wind_compass, at: [0, 0, 64, 30], title: Wind, options: {source: wf}}
+      - {widget: wind_sock, at: [64, 0, 48, 15], title: Windsock, options: {source: wf}}
+      - {widget: anemometer, at: [64, 15, 48, 15], title: Anemometer, options: {source: wf}}
+      - {widget: thermometer, at: [112, 0, 44, 30], title: Temperature, options: {source: wf}}
+      - {widget: uv_meter, at: [156, 0, 36, 15], title: UV, options: {source: wf}}
+      - {widget: wf.station, at: [156, 15, 36, 15], title: Station}
+      - {widget: barometer, at: [0, 30, 40, 24], title: Pressure, options: {source: wf}}
+      - {widget: humidity, at: [40, 30, 36, 24], title: Humidity, options: {source: wf}}
+      - {widget: rain_gauge, at: [76, 30, 36, 24], title: Rain, options: {source: wf}}
+      - {widget: forecast, at: [112, 30, 80, 8], title: Next days, options: {source: wx, mode: daily}}
+      - {widget: wf.history, at: [112, 38, 80, 16], title: Last hours}
+
 dashboards:
+  example-weather-wall:
+    pages: [example-weather-wall]
   example-weather:
     pages: [example-weather-now, example-weather-hours, example-weather-days]

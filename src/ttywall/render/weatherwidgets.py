@@ -29,6 +29,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import SourceState, SourceView, Store
 from ttywall.plugins import _weather as wx
 from ttywall.render import widgets as W
@@ -48,7 +49,8 @@ HOURS_MAX = 168
 MAX_ROWS = 6
 HPA_PER_INHG = 33.8639
 
-CORE_WIDGETS = ("wind", "trend", "suntimes", "forecast", "history")
+# the pixel weather widgets (#564, render/wxwidgets.py): a text version each, a picture on graphics displays
+CORE_WIDGETS = ("wind", "trend", "suntimes", "forecast", "history", *WX_KINDS)
 
 _STR = {"type": "string", "maxLength": 200}
 _THRESHOLDS = {
@@ -113,8 +115,33 @@ FORECAST_SCHEMA: dict[str, Any] = {
                    "count": {"type": "integer", "minimum": 1, "maximum": 14, "description": "columns (default: as many as fit)"},
                    "step": {"type": "integer", "minimum": 1, "maximum": 24, "default": 3, "description": "hourly: hours between columns"}},
 }
-SCHEMAS = {"wind": WIND_SCHEMA, "trend": TREND_SCHEMA, "suntimes": SUN_SCHEMA, "forecast": FORECAST_SCHEMA, "history": HISTORY_SCHEMA}
-TITLES = {"wind": "WIND", "trend": "TREND", "suntimes": "SUN", "forecast": "FORECAST", "history": "HISTORY"}
+_PIXELS = {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+           "description": "auto: a picture on graphics displays that support it; off: always text"}
+
+
+def _wx_schema(**extra: Any) -> dict[str, Any]:
+    return {"type": "object", "additionalProperties": False, "properties": {**_COMMON, "pixels": _PIXELS, **extra}}
+
+
+_SCALE_MIN = {"type": "number", "title": "Scale start", "description": "fixed scale start (default: the usual range, shifted when a value leaves it)"}
+_SCALE_MAX = {"type": "number", "title": "Scale end"}
+WX_SCHEMAS: dict[str, dict[str, Any]] = {
+    "wind_compass": _wx_schema(max={"type": "number", "exclusiveMinimum": 0, "title": "Speed ring end",
+                                    "description": "in the source's wind unit (default 40 kt)"}),
+    "thermometer": _wx_schema(min=_SCALE_MIN, max=_SCALE_MAX),
+    "wind_sock": _wx_schema(),
+    "barometer": _wx_schema(min=_SCALE_MIN, max=_SCALE_MAX),
+    "humidity": _wx_schema(),
+    "rain_gauge": _wx_schema(max={"type": "number", "exclusiveMinimum": 0, "title": "Tube scale",
+                                  "description": "today's rain at the top of the tube (default: 5, 10, 25 ... by the amount)"}),
+    "uv_meter": _wx_schema(),
+    "anemometer": _wx_schema(),
+}
+SCHEMAS = {"wind": WIND_SCHEMA, "trend": TREND_SCHEMA, "suntimes": SUN_SCHEMA, "forecast": FORECAST_SCHEMA, "history": HISTORY_SCHEMA,
+           **WX_SCHEMAS}
+TITLES = {"wind": "WIND", "trend": "TREND", "suntimes": "SUN", "forecast": "FORECAST", "history": "HISTORY",
+          "wind_compass": "WIND", "thermometer": "TEMPERATURE", "wind_sock": "WINDSOCK", "barometer": "PRESSURE",
+          "humidity": "HUMIDITY", "rain_gauge": "RAIN", "uv_meter": "UV", "anemometer": "ANEMOMETER"}
 
 
 def shown_sources(widget: str, options: Mapping[str, Any] | None) -> set[str]:
@@ -216,7 +243,11 @@ def _line(canvas: Canvas, y: int, parts: Sequence[Part], x: int = 0) -> None:
 
 
 def draw_wind(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
-    view = get_view(store, str(o.get("source") or ""))
+    draw_wind_view(canvas, get_view(store, str(o.get("source") or "")), o)
+
+
+def draw_wind_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any]) -> None:
+    """The text wind compass of one source's ``view`` (also the text version of the pixel ``wind_compass``)."""
     live = is_live(view, float(o.get("stale") or STALE_OBS))
     f = view.facts if view is not None else {}
     unit = sanitize(str(o.get("unit") or f.get("wind_unit") or ""))[:16]

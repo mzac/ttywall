@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
+from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
 from ttywall.render.appearance import Appearance, draw_frame, fill_box, merge_defaults, parse_appearance
@@ -172,7 +173,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "template", "messages", "backups", "wind", "trend", "suntimes", "forecast", "history"):
+    if box.widget in ("value", "note", "template", "messages", "backups", "wind", "trend", "suntimes", "forecast", "history", *WX_KINDS):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():
@@ -434,6 +435,46 @@ def _draw_weather_box(store: Store, canvas: Canvas, box: Box, phase: int, index:
         _draw_notice(inner, [f"{box.widget}: render error"], W.C_RED)
 
 
+def _draw_wx_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
+                 scroll: Mapping[int, int], now: float, env: Any, pixels: bool, profile: TermProfile,
+                 pixel_marks: list[PixelMark] | None) -> None:
+    """The pixel weather widgets (#564, render/wxwidgets.py): text everywhere, a picture on a display that shows pixel
+    boxes (the interior is then left blank and listed in ``pixel_marks``)."""
+    from ttywall.render import weatherwidgets as WW
+    from ttywall.render import wxwidgets as WX
+
+    names = sorted(WW.shown_sources(box.widget, box.options))
+    probs = [p for p in store.problems() if p.source_id in names]
+    bs = W.border_style(W.box_state(probs, store), phase)
+    label, _fg = ("", W.C_DIM)
+    if len(names) == 1 and names[0] in store.source_ids():
+        label, _fg = W.state_label(probs, store.view(names[0]))
+    title = box.title or WW.TITLES[box.widget]
+    inner = _frame(canvas, box, bs, title, label)
+    _mark(marks, canvas, inner, box, index, title, names[0] if len(names) == 1 else "", scroll)
+    try:
+        widget = WX.WxBox(box.widget, box.options)
+        view = WW.get_view(store, widget.source)
+        if view is None:
+            _draw_notice(inner, ["no source" if not widget.source else f'source "{widget.source}" does not exist'], W.C_GREY)
+            return
+        if pixels and env is not None and inner.w >= MIN_PIXEL_W and inner.h >= MIN_PIXEL_H:
+            from dataclasses import replace
+
+            benv = replace(env, source=widget.source)
+            token = widget.pixel_state(view, benv, now)
+            if token is not None:
+                inner.fill()
+                if pixel_marks is not None:
+                    pixel_marks.append(PixelMark(index, widget, view, benv, token, inner.x, inner.y, inner.w, inner.h))
+                return
+        widget.render(view, inner, profile)
+    except Exception:
+        log.exception("%s widget failed", box.widget)
+        inner.fill()
+        _draw_notice(inner, [f"{box.widget}: render error"], W.C_RED)
+
+
 def _draw_backups_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
                       scroll: Mapping[int, int], now: float) -> None:
     """The core ``backups`` widget (#49, render/backupswidget.py): the newest good backup per job; the border follows
@@ -555,6 +596,10 @@ def _draw_box(
 
     if box.widget == "messages":
         _draw_messages_box(store, canvas, box, info)
+        return
+
+    if box.widget in WX_KINDS:
+        _draw_wx_box(store, canvas, box, phase, index, marks, scroll, now, env, pixels, profile, pixel_marks)
         return
 
     if box.widget in ("wind", "trend", "suntimes", "forecast", "history"):
