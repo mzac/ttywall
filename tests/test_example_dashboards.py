@@ -45,6 +45,16 @@ def test_all_examples_exist():
     assert {p.stem for p in FILES} >= {"overview", "kubernetes", "network", "quiet", "power", "backups", "home", "syncthing", "weather"}
 
 
+def test_every_page_grid_is_one_the_page_editor_can_save():
+    """The web page editor refuses a grid over pagelayout.MAX_GRID: an example page must still be editable after
+    import (example-weather-wall once had 192x54)."""
+    from ttywall.core.pagelayout import grid_of
+
+    for f in FILES:
+        for pid, page in (yaml.safe_load(f.read_text()).get("pages") or {}).items():
+            grid_of(page)       # raises LayoutError
+
+
 def test_dashboard_files_declare_no_sources():
     # importing a page file must never replace the options of a source the user already has
     for f in FILES:

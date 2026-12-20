@@ -38,19 +38,19 @@ pages:
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
   example-weather-wall:
-    grid: {cols: 192, rows: 54}
+    grid: {cols: 48, rows: 27}
     boxes:
-      - {widget: wind_compass, at: [0, 0, 64, 30], title: Wind, options: {source: wf}}
-      - {widget: wind_sock, at: [64, 0, 48, 15], title: Windsock, options: {source: wf}}
-      - {widget: anemometer, at: [64, 15, 48, 15], title: Anemometer, options: {source: wf}}
-      - {widget: thermometer, at: [112, 0, 44, 30], title: Temperature, options: {source: wf}}
-      - {widget: uv_meter, at: [156, 0, 36, 15], title: UV, options: {source: wf}}
-      - {widget: wf.station, at: [156, 15, 36, 15], title: Station}
-      - {widget: barometer, at: [0, 30, 40, 24], title: Pressure, options: {source: wf}}
-      - {widget: humidity, at: [40, 30, 36, 24], title: Humidity, options: {source: wf}}
-      - {widget: rain_gauge, at: [76, 30, 36, 24], title: Rain, options: {source: wf}}
-      - {widget: forecast, at: [112, 30, 80, 8], title: Next days, options: {source: wx, mode: daily}}
-      - {widget: wf.history, at: [112, 38, 80, 16], title: Last hours}
+      - {widget: wind_compass, at: [0, 0, 16, 15], title: Wind, options: {source: wf}}
+      - {widget: wind_sock, at: [16, 0, 12, 7], title: Windsock, options: {source: wf}}
+      - {widget: anemometer, at: [16, 7, 12, 8], title: Anemometer, options: {source: wf}}
+      - {widget: thermometer, at: [28, 0, 11, 15], title: Temperature, options: {source: wf}}
+      - {widget: uv_meter, at: [39, 0, 9, 7], title: UV, options: {source: wf}}
+      - {widget: wf.station, at: [39, 7, 9, 8], title: Station}
+      - {widget: barometer, at: [0, 15, 10, 12], title: Pressure, options: {source: wf}}
+      - {widget: humidity, at: [10, 15, 9, 12], title: Humidity, options: {source: wf}}
+      - {widget: rain_gauge, at: [19, 15, 9, 12], title: Rain, options: {source: wf}}
+      - {widget: forecast, at: [28, 15, 20, 4], title: Next days, options: {source: wx, mode: daily}}
+      - {widget: wf.history, at: [28, 19, 20, 8], title: Last hours}
 
   # "Weather (pro)" (#568): the panels a forecaster reads, from the station source wf. They are pixel boxes on graphics
   # displays and the same views as text everywhere else. Set history_hours: 24 and a wind_limit on wf (sources.yaml).
