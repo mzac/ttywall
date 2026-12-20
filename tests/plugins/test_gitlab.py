@@ -189,6 +189,13 @@ async def test_unknown_project_names_it_and_others_keep_working(gl):
     assert "HTTP 403" in k["queue/b"].detail
 
 
+async def test_refused_filter_value_fails_only_that_queue(gl):
+    snap = await poll(plugin(), gl, queues=["a | kind=pr | project=example-group/app&wip=maybe", QUEUES[0]])
+    k = by_key(snap)
+    assert k["queue/a"].severity is Severity.UNKNOWN and "HTTP 400" in k["queue/a"].detail
+    assert "queue/incidents" in k and snap.facts["queues_failed"] == 1
+
+
 # ---- pipelines --------------------------------------------------------------------------------------------------
 
 async def test_pipelines_latest_finished(gl):
@@ -340,9 +347,20 @@ async def test_test_button(gl):
             await p.test(h.ctx)
     finally:
         await h.sessions.close()
+    gl.token = None  # a public instance: Test still reads every queue
     h = Harness(p, {"url": gl.url, "queues": QUEUES}, {})
     try:
+        n = len(gl.requests)
         assert "public data only" in await p.test(h.ctx)
+        assert len(gl.requests) > n
+    finally:
+        await h.sessions.close()
+    gl.hidden.add("example-group/secret")
+    h = Harness(p, {"url": gl.url, "queues": QUEUES + ["s | | project=example-group/secret"],
+                    "pipelines": ["example-group/gone"]}, {})
+    try:
+        with pytest.raises(ValueError, match="s: example-group/secret: not found.*example-group/gone"):
+            await p.test(h.ctx)
     finally:
         await h.sessions.close()
 

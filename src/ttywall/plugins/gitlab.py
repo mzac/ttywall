@@ -248,7 +248,7 @@ class GitLabPlugin(Plugin):
                         raise RateLimited(self._not_before)
                 if r.status == 401:
                     raise AuthError("GitLab rejected the token (HTTP 401)")
-                if r.status in (403, 404):
+                if r.status in (400, 403, 404):  # a refused query or an unreadable project: the caller decides
                     return r.status, None, ""
                 if r.status != 200:
                     raise ConnectionError(f"GitLab answered HTTP {r.status}")
@@ -261,6 +261,12 @@ class GitLabPlugin(Plugin):
         raise ConnectionError("GitLab redirected too often")
 
     # ---- queues ---------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _refused(path: str, status: int) -> str:
+        if status == 400:
+            return f"{path}: GitLab refused the query (HTTP 400, check the filter values)"
+        return f"{path}: not found or not permitted (HTTP {status})"
 
     def _priority(self, raw: Mapping[str, Any], labels: list[str], pmap: Mapping[str, str]) -> str:
         found = [x for x in (T.priority_of(labels, pmap),
@@ -295,7 +301,7 @@ class GitLabPlugin(Plugin):
             params["wip"] = "no"  # drafts are left out unless the query asks for them
         status, body, total_h = await self._get(ctx, f"{prefix}/{what}", params)
         if status != 200:
-            return T.QueueResult(q, error=f"{path}: not found or not permitted (HTTP {status})")
+            return T.QueueResult(q, error=self._refused(path, status))
         if not isinstance(body, list):
             raise ValueError("unexpected answer from GitLab (list)")
         show = T.effective_show(q, o)
@@ -338,8 +344,8 @@ class GitLabPlugin(Plugin):
         key = f"run/{project}/pipeline@{ref}"
         labels = {"kind": "run", "repo": project, "workflow": "pipeline", "branch": ref}
         if status != 200:
-            return [Item(f"{key}/error", f"{project} {ref}", Severity.UNKNOWN,
-                         f"{project}: not found or not permitted (HTTP {status})", labels={**labels, "result": "?"})]
+            return [Item(f"{key}/error", f"{project} {ref}", Severity.UNKNOWN, self._refused(project, status),
+                         labels={**labels, "result": "?"})]
         if not isinstance(body, list):
             raise ValueError("unexpected answer from GitLab (pipelines)")
         if not body:
@@ -424,18 +430,37 @@ class GitLabPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        if not ctx.secret("token"):
-            return "connected; no token: public data only"
-        status, body, _ = await self._get(ctx, "/personal_access_tokens/self")
-        if status in (403, 404):  # older versions, or a token type that cannot describe itself
-            return "connected; token not checked (GitLab does not describe it)"
-        if not isinstance(body, dict):
-            raise ValueError("unexpected answer from GitLab (token)")
-        scopes = body.get("scopes") if isinstance(body.get("scopes"), list) else []
-        extra = [s for s in scopes if s not in ("read_api", "read_user", "read_repository")]
-        parts = ["token accepted"]
-        if extra:
-            parts.append(f"WARNING: scope {', '.join(map(str, extra))[:60]} allows more than reading")
-        if body.get("expires_at"):
-            parts.append(f"expires {str(body['expires_at'])[:10]}")
+        parts = []
+        if ctx.secret("token"):
+            status, body, _ = await self._get(ctx, "/personal_access_tokens/self")
+            if status != 200:  # older versions, or a token type that cannot describe itself
+                parts.append("token not checked (GitLab does not describe it)")
+            elif not isinstance(body, dict):
+                raise ValueError("unexpected answer from GitLab (token)")
+            else:
+                scopes = body.get("scopes") if isinstance(body.get("scopes"), list) else []
+                extra = [s for s in scopes if s not in ("read_api", "read_user", "read_repository")]
+                parts.append("token accepted")
+                if extra:
+                    parts.append(f"WARNING: scope {', '.join(map(str, extra))[:60]} allows more than reading")
+                if body.get("expires_at"):
+                    parts.append(f"expires {str(body['expires_at'])[:10]}")
+        else:
+            parts.append("no token: public data only")
+        # every queue and pipelines project once, one row each: a project the token cannot read is named here
+        bad: list[str] = []
+        for q in self._parse_queues(ctx.config.get("queues")):
+            scope, path, filters = parse_scope(q.query)
+            params = {"state": "opened", "per_page": "1", **filters}
+            what = "merge_requests" if q.kind == "pr" else "issues"
+            status, _, _ = await self._get(ctx, f"/{scope}s/{quote(path, safe='')}/{what}", params)
+            if status != 200:
+                bad.append(f"{q.name}: {self._refused(path, status)}")
+        for line in parse_pipelines(ctx.config.get("pipelines")):
+            status, _, _ = await self._get(ctx, f"/projects/{quote(line['project'], safe='')}/pipelines",
+                                           {"per_page": "1"})
+            if status != 200:
+                bad.append(self._refused(line["project"], status))
+        if bad:
+            raise ValueError("; ".join(bad)[:300])
         return "connected; " + ", ".join(parts)

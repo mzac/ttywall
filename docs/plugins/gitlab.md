@@ -107,7 +107,7 @@ gives an info item with the result `none`.
 | Queue open count at `warn=` / `crit=`, or oldest ticket past `oldest=` | warn / crit |
 | Last pipeline failed / cancelled | warn (`ci_failed`) / info (`ci_cancelled`) |
 | Token expires within 14 days | warn (`token_expiry`) |
-| A project or group GitLab does not show to this token (404, 403) | that queue or pipeline line is unknown, the others keep working |
+| A project or group GitLab does not show to this token (404, 403), or a filter value GitLab refuses (400) | that queue or pipeline line is unknown, the others keep working |
 | Token rejected (401) | `auth failed`, not retried quickly |
 | Rate limit (429, `Retry-After`, or `RateLimit-Remaining: 0`) | not an error: the last picture stays (fact `rate_limited`) for 3 intervals, then the source fails |
 
@@ -128,4 +128,4 @@ shows the project in REPO and `pipeline` in WORKFLOW). All render from 40x8.
 Per poll (default every 60 seconds): one `GET` list request per queue (plus one `issues_statistics` when `X-Total` is
 missing) and one `GET /projects/{id}/pipelines` per `pipelines` line. Limits depend on the plan and, on self-managed
 instances, on the administrator; there is no fixed budget in the plugin. `429` with `Retry-After`, and `RateLimit-Reset`
-when no requests are left, are honoured. Test uses `GET /personal_access_tokens/self`.
+when no requests are left, are honoured. Test uses `GET /personal_access_tokens/self` (scopes, expiry), then reads one row of every queue and pipelines line and names any project or query GitLab does not answer.

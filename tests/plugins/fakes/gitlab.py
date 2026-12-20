@@ -82,6 +82,8 @@ class FakeGitLab(FakeBase):
                 return web.json_response({"message": "403 Forbidden"}, status=403)
         what = parts[0] if parts else ""
         q = request.query
+        if q.get("wip") not in (None, "yes", "no"):
+            return web.json_response({"error": "wip does not have a valid value"}, status=400)
         if scope_kind == "projects" and not parts:
             if scope_path not in self.pipelines:
                 return web.json_response({"message": "404 Project Not Found"}, status=404)
