@@ -221,12 +221,14 @@ source can also use WeatherFlow's cloud API (issue #608):
   feeds them through the normal path as *historic* rows: the history graphs, the meteogram, today's high and low, hour
   rows, the 3-hour pressure trend and today's rain and lightning count are complete after a restart. Historic rows
   raise no event, no lightning item and no rain item, and never make a problem. Rain yesterday is taken from the rows
-  of yesterday when the state has none.
+  of yesterday when the state has none. The cloud rounds its rows to the minute: a cloud row within 30 seconds of an
+  observation already taken (from UDP) is the same one and is skipped, so its rain counts once.
 - **Forecast.** Every 30 minutes `better_forecast` fills the contract fields `hourly` (48 hours), `daily` (10 days),
   `condition` and `condition_code` (icons mapped to the contract's codes), converted to the source's units, and the fact
   `forecast_credit: Tempest`. The weather scene's forecast cards fill from this source, used as the page's `forecast:`
   source or as its own source, with a small "Tempest" note when the page sets no `forecast_label`. No location secret
-  is needed. Not filled: the amount of rain of a forecast day.
+  is needed. A forecast that could not be renewed for 6 hours is dropped instead of shown. Not filled: the amount of
+  rain of a forecast day.
 - **WebSocket (`api` mode).** `listen_start` and `listen_rapid_start` for the station's Tempest device: observations
   about every minute, the 3-second wind, strikes and rain-start events, with a few seconds of cloud latency. It
   reconnects with back-off (5 s up to 5 min) and backfills a gap. Without internet or when the cloud is down the data

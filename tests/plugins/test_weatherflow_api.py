@@ -207,6 +207,35 @@ async def test_gap_is_backfilled_in_order(cloud):
         await h.stop()
 
 
+async def test_a_cloud_row_rounded_to_the_minute_does_not_repeat_a_udp_row(cloud):
+    """The cloud's rows carry whole minutes, the hub's its own second: the same observation counts once."""
+    clock = Clock(T0)
+    cloud.history = []
+    p, h = mk(cloud, clock, mode="both")
+    hub = fk.FakeHub(p_port(h))
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("hourly"), 8)
+        hub.send(fk.obs_st(T0 + 50, temp=10.0, rain=0.5))
+        await h.until(lambda: p.obs_t == T0 + 50, 3)
+        cloud.history = [fc.row(int(T0 + 60), rain=0.5), fc.row(int(T0 + 120), rain=0.1)]   # the first is the UDP row
+        clock.advance(20 * 60)
+        hub.send(fk.obs_st(T0 + 1250, temp=12.0))
+        await h.until(lambda: p.backfilled == 1, 8)
+        assert p.rain["mm"] == pytest.approx(0.6)
+    finally:
+        await h.stop()
+
+
+def test_an_old_forecast_is_dropped():
+    clock = Clock(T0)
+    p = WeatherFlowPlugin(now=clock)
+    p.mode, p.forecast, p.forecast_ts = "both", ta.forecast_facts(fc.forecast(), float), T0
+    assert p.facts(T0)["hourly"] and p.facts(T0 + 5 * 3600)["daily"]
+    f = p.facts(T0 + 7 * 3600)
+    assert "hourly" not in f and "daily" not in f and "forecast_credit" not in f
+
+
 async def test_state_restart_backfills_from_last_row(cloud):
     clock = Clock(T0)
     cloud.history = hist(T0 - 3600, T0 - 60)
