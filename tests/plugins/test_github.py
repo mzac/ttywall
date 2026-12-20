@@ -214,10 +214,55 @@ async def test_actions_default_branch_is_looked_up_once(gh):
         await p.poll(h.ctx)
     finally:
         await h.sessions.close()
-    assert sorted(by_key(a)) == ["run/example-org/app/ci.yml@trunk", "run/example-org/app/old.yml@main"]
+    k = by_key(a)  # every workflow is listed on every line's branch; "none" where it has no run there
+    assert k["run/example-org/app/ci.yml@trunk"].labels["result"] == "failure"
+    assert k["run/example-org/app/old.yml@main"].labels["result"] == "failure"
+    assert k["run/example-org/app/old.yml@trunk"].labels["result"] == "none"
+    assert k["run/example-org/app/ci.yml@main"].labels["result"] == "none"
     assert [path for _, path in gh.requests].count("/repos/example-org/app") == 1  # cached across polls
     miss = await poll(plugin(), gh, actions=["example-org/missing"])  # unreadable: falls back to main, one error item
     assert miss.items[0].labels["branch"] == "main" and miss.items[0].severity is Severity.UNKNOWN
+
+
+async def test_actions_lists_every_workflow(gh):
+    gh.extra_workflows["example-org/app"] = [("release.yml", "active"), ("old.yml", "disabled_manually")]
+    k = by_key(await poll(plugin(), gh, actions=["example-org/app"]))
+    assert k["run/example-org/app/release.yml@main"].labels["result"] == "none"
+    assert k["run/example-org/app/release.yml@main"].severity is Severity.INFO
+    assert "run/example-org/app/old.yml@main" not in k and "run/example-org/app/ci.yml@main" in k
+    only = by_key(await poll(plugin(), gh, actions=["example-org/app main ci.yml"]))
+    assert list(only) == ["run/example-org/app/ci.yml@main"]
+    gh.no_workflows_list.add("example-org/app")  # the list is refused: the runs alone are used
+    k = by_key(await poll(plugin(), gh, actions=["example-org/app"]))
+    assert "run/example-org/app/release.yml@main" not in k and "run/example-org/app/ci.yml@main" in k
+
+
+async def test_default_branch_is_refreshed_hourly(gh):
+    gh.default_branch["example-org/app"] = "trunk"
+    p = plugin()
+    clock = [1_000_000.0]
+    p.now = lambda: clock[0]
+    h = Harness(p, {"url": gh.url, "actions": ["example-org/app"]}, {"token": TOKEN})
+    try:
+        assert "run/example-org/app/ci.yml@trunk" in by_key(await p.poll(h.ctx))
+        gh.default_branch["example-org/app"] = "main"
+        clock[0] += 600
+        assert "run/example-org/app/ci.yml@trunk" in by_key(await p.poll(h.ctx))
+        clock[0] += 3600
+        assert "run/example-org/app/ci.yml@main" in by_key(await p.poll(h.ctx))
+    finally:
+        await h.sessions.close()
+
+
+def test_search_budget_at_save_time():
+    from ttywall.plugins.base import validate_options as v
+    qs = [f"q{n} | | is:issue" for n in range(11)]
+    v(GitHubPlugin, {"id": "g", "type": "github", "queues": qs, "interval": "60s"})
+    with pytest.raises(jsonschema.ValidationError) as e:
+        v(GitHubPlugin, {"id": "g", "type": "github", "queues": qs, "interval": "30s"})
+    assert list(e.value.path) == ["queues"] and e.value.validator == "search-budget"
+    v(GitHubPlugin, {"id": "g", "type": "github", "queues": qs[:2], "interval": "10s"})
+    v(GitHubPlugin, {"id": "g", "type": "github", "queues": qs})  # the default interval (60 s) is used
 
 
 async def test_history_fact_and_more_fact(gh):

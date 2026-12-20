@@ -125,11 +125,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 10)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 11)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 10)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 11)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -155,7 +155,7 @@ internal and changes without notice.
 <!-- BEGIN GENERATED:signatures -->
 ```python
 class Plugin:
-    def check_config(options: 'Mapping[str, Any]') -> 'tuple[list[str | int], str] | None'
+    def check_config(options: 'Mapping[str, Any]', *, interval: 'float | None' = None) -> 'tuple[list[str | int], str] | None'
     def check_secret(name: 'str', text: 'str', config: 'Mapping[str, Any]') -> 'None'
     async def choices(self, ctx: Context, field: 'str') -> 'list[dict[str, Any]]'
     async def collect(self, ctx: Context) -> 'AsyncIterator[Snapshot]'
@@ -656,6 +656,15 @@ If only some options need the program, say which with `requires_when = {"ffmpeg"
 (API 1.9): `field` is an option name, `pattern` a regular expression searched (case-insensitively) in the value the
 form holds for it. The picker then says "needs ffmpeg for some options" and the form shows its note only while the
 field matches (`camera`: an `rtsp://` URL in `cameras`; `protect`: `stream` other than `off`).
+
+### Checking options at save time (API 1.4, interval since 1.11)
+
+`check_config(cls, options)` is an optional classmethod run after the schema on every settings write and at start;
+return `None` or `(path, rule)` (never quote a value). Since API 1.11 declare `check_config(cls, options, *, interval=None)`
+(or take `**kwargs`) and it is also given the instance's poll interval in seconds (the `interval` option, else the
+plugin's `default_interval`), e.g. to check a request budget when the source is saved instead of at the first poll.
+A plugin without the keyword is called as before. Secrets are not available there (`github` checks the larger,
+token budget at save time and the exact one when polling).
 
 ### Reading another source's facts (API 1.10)
 

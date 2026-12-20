@@ -17,7 +17,7 @@ PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "C
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 10)
+    assert api.API_VERSION == (1, 11)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -134,3 +134,23 @@ def test_builtins_declare_api_1():
     reg = load_registry()
     assert {"clock", "selftest"} <= set(reg.names())
     assert all(reg.get(n).api == 1 for n in reg.names())
+
+
+def test_check_config_gets_the_interval_only_when_it_asks():
+    from ttywall.plugins.base import Plugin, _run_check_config
+
+    class Old(Plugin):
+        @classmethod
+        def check_config(cls, options):
+            return None
+
+    class New(Plugin):
+        default_interval = 45.0
+
+        @classmethod
+        def check_config(cls, options, *, interval=None):
+            return (["interval"], f"{interval:g}")
+
+    assert _run_check_config(Old, {}, {}) is None
+    assert _run_check_config(New, {}, {}) == (["interval"], "45")
+    assert _run_check_config(New, {}, {"interval": "2m"}) == (["interval"], "120")

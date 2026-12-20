@@ -19,6 +19,7 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 100  # the search API's per_page limit
 SEARCH_BUDGET = 20  # search requests per minute the base accepts (GitHub: 30 per token, 10 without one)
 SEARCH_BUDGET_ANON = 8
+DEFAULT_BRANCH_TTL = 3600.0  # seconds a looked-up default branch is trusted
 GRACE_POLLS = 3
 EXPIRY_WARN = 14 * 86400
 EXPIRY_HEADER = "github-authentication-token-expiration"
@@ -27,6 +28,7 @@ EXPIRY_HEADER = "github-authentication-token-expiration"
 ALLOWED = (
     re.compile(r"^/search/issues$"),
     re.compile(r"^/repos/[\w.-]+/[\w.-]+/actions/runs$"),
+    re.compile(r"^/repos/[\w.-]+/[\w.-]+/actions/workflows$"),
     re.compile(r"^/repos/[\w.-]+/[\w.-]+$"),  # the default branch of a repository
     re.compile(r"^/rate_limit$"),
     re.compile(r"^/user$"),
@@ -155,12 +157,12 @@ class GitHubPlugin(Plugin):
         self._expiry: str = ""
         self._remaining: dict[str, int] = {}
         self._history: dict[str, list[int]] = {}
-        self._default_branch: dict[str, str] = {}
+        self._default_branch: dict[str, tuple[str, float]] = {}  # repo -> (branch, looked up at)
 
     # ---- configuration --------------------------------------------------------------------------------------
 
     @classmethod
-    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
         for field, parse in (("queues", lambda v: T.parse_queues(v, max_rows=MAX_ROWS)), ("actions", parse_actions),
                              ("priority_map", lambda v: T.parse_priority_map(v, {}))):
             try:
@@ -175,6 +177,13 @@ class GitHubPlugin(Plugin):
                 T.parse_duration(ua)
             except ValueError as e:
                 return ["unassigned_after"], str(e)
+        if interval is not None:  # the token is not known here: the larger budget; poll() checks the real one
+            try:
+                n = len(T.parse_queues(options.get("queues"), max_rows=MAX_ROWS))
+            except ValueError:
+                n = 0
+            if n * 60.0 / max(1.0, interval) > SEARCH_BUDGET:
+                return ["queues"], "search-budget"
         return None
 
     def _options(self, ctx: Context) -> T.Options:
@@ -288,15 +297,35 @@ class GitHubPlugin(Plugin):
     # ---- Actions --------------------------------------------------------------------------------------------
 
     async def _default_branch_of(self, ctx: Context, repo: str) -> str:
-        """The repository's default branch (one cached GET /repos/{owner}/{repo}); ``main`` when it cannot be read."""
-        if repo in self._default_branch:
-            return self._default_branch[repo]
+        """The repository's default branch (one GET /repos/{owner}/{repo}, cached and looked up again after
+        ``DEFAULT_BRANCH_TTL``, so a renamed default branch is followed); ``main`` when it cannot be read."""
+        hit = self._default_branch.get(repo)
+        if hit is not None and self.now() - hit[1] < DEFAULT_BRANCH_TTL:
+            return hit[0]
         status, body = await self._get(ctx, f"/repos/{quote(repo, safe='/')}", soft403=True)
         name = body.get("default_branch") if status == 200 and isinstance(body, dict) else None
         if isinstance(name, str) and BRANCH_RE.match(name):
-            self._default_branch[repo] = name
+            self._default_branch[repo] = (name, self.now())
             return name
+        if hit is not None:
+            return hit[0]  # a failed refresh keeps the last known branch
         return "main"  # not cached: tried again on the next poll
+
+    async def _workflow_files(self, ctx: Context, repo: str) -> list[str]:
+        """File names of the repository's active workflows (``GET /repos/{owner}/{repo}/actions/workflows``);
+        empty when the list cannot be read (the runs alone are used then)."""
+        status, body = await self._get(ctx, f"/repos/{quote(repo, safe='/')}/actions/workflows",
+                                       {"per_page": "100"}, cache=True, soft403=True)
+        if status != 200 or not isinstance(body, dict) or not isinstance(body.get("workflows"), list):
+            return []
+        files = []
+        for w in body["workflows"]:
+            if not isinstance(w, dict) or w.get("state", "active") != "active":
+                continue
+            file = str(w.get("path") or "").rsplit("/", 1)[-1]
+            if FILE_RE.match(file) and file not in files:
+                files.append(file)
+        return files
 
     async def _runs(self, ctx: Context, line: Mapping[str, str], o: T.Options) -> list[Item]:
         repo, wf = line["repo"], line["workflow"]
@@ -333,9 +362,16 @@ class GitHubPlugin(Plugin):
                                           "result": result}))
         except (KeyError, TypeError, AttributeError):
             raise ValueError("unexpected answer from GitHub (runs)") from None
-        if wf and not items:  # a named workflow with no completed run among the newest 100 on the branch
+        none_labels = {"kind": "run", "repo": repo, "branch": branch, "result": "none"}
+        if not wf:  # every workflow of the repository, also one with no completed run among the newest 100
+            for file in await self._workflow_files(ctx, repo):
+                if file not in seen:
+                    seen.add(file)
+                    items.append(Item(f"run/{repo}/{file}@{branch}", f"{repo} {file}", Severity.INFO,
+                                      "no completed run", labels={**none_labels, "workflow": file}))
+        elif wf not in seen:  # a named workflow with no completed run among the newest 100 on the branch
             items.append(Item(f"run/{repo}/{wf}@{branch}", f"{repo} {wf}", Severity.INFO, "no completed run",
-                              labels={"kind": "run", "repo": repo, "workflow": wf, "branch": branch, "result": "none"}))
+                              labels={**none_labels, "workflow": wf}))
         return items
 
     # ---- the poll -------------------------------------------------------------------------------------------
