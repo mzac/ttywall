@@ -29,7 +29,7 @@ from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
-from ttywall.core.dashboards import effective_bell, effective_bell_quiet, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
+from ttywall.core.dashboards import effective_bell, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 
@@ -576,10 +576,13 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             out.append((n.d_entity_state(d, "theme"), theme, True))
         out.append((n.d_entity_state(d, "mode"), effective_mode(config, ds, d), True))
         out.append((n.d_entity_state(d, "bell"), effective_bell(config, ds, d), True))
-        q = effective_bell_quiet(config, ds, d)
-        out.append((n.d_entity_state(d, "bell_quiet_from"), fmt_hhmm(q[0]) if q else "", True))
-        out.append((n.d_entity_state(d, "bell_quiet_to"), fmt_hhmm(q[1]) if q else "", True))
-        out.append((n.d_entity_state(d, "bell_quiet_mode"), q[2] if q else "off", True))
+        # each part on its own (override, else the setting), so a "from" set before any "to" shows what was set (#442)
+        base = getattr(config.displays.get(d), "bell_quiet", None)
+        for qi, part in ((0, "from"), (1, "to")):
+            raw = ds.get(f"bell_quiet_{part}")
+            out.append((n.d_entity_state(d, f"bell_quiet_{part}"), str(raw) if raw else fmt_hhmm(base[qi]) if base else "", True))
+        q_mode = ds.get("bell_quiet_mode")
+        out.append((n.d_entity_state(d, "bell_quiet_mode"), q_mode if q_mode in ("off", "once") else base[2] if base else "off", True))
         out.append((n.d_entity_state(d, "lock_vt"), _onoff(effective_vt_lock(config, ds, d)), True))
         out.append((n.d_entity_state(d, "schedules"), _onoff(schedules_enabled(config, ds, d)), True))
         shown = registry.camera_of(d) if registry is not None and hasattr(registry, "camera_of") else None

@@ -177,7 +177,11 @@ def test_bell_quiet_entities_override_the_setting(world):
     m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/bell_quiet_from/state"] == ""
     real = MqttBridge(cfg, store, reg, StoreController(store, None))
-    for part, val in (("from", "22:00"), ("to", "07:00"), ("mode", "once")):
+    assert real.handle_message(t % "from", b"22:00")
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/bell_quiet_from/state"] == "22:00"   # shown before "to" is set too
+    assert m["ttywall/display/desk-1/bell_quiet_to/state"] == ""
+    for part, val in (("to", "07:00"), ("mode", "once")):
         assert real.handle_message(t % part, val.encode())
     m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/bell_quiet_from/state"] == "22:00"

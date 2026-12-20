@@ -423,4 +423,5 @@ bell is not `off` (never in the quiet window with `mode: off`, never while muted
 `from:` ring too when the `homeassistant` source has `timer_bell: true` (a timer that runs out, not one that is cancelled).
 Quiet hours can be changed from Home Assistant: per display the MQTT `text` entities "Bell quiet from" and "Bell quiet to"
 (`HH:MM`; empty goes back to the configured value; the same time in both switches the quiet hours off) and the select "Bell in
-quiet hours" (`off` | `once`) override the setting, like the select "Bell on critical" does.
+quiet hours" (`off` | `once`) override the setting, like the select "Bell on critical" does; saving the quiet hours in the
+web interface drops these overrides.

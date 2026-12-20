@@ -883,6 +883,7 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["bell"] = body["bell"]
         else:
             raise ApiError(422, "invalid", "bell is off, once or repeat", field="bell")
+    clear_quiet = False
     if "bell_quiet" in body:
         bq = body["bell_quiet"]
         if bq in (None, "", {}) or (isinstance(bq, dict) and not bq.get("from") and not bq.get("to")):
@@ -901,6 +902,7 @@ async def display_assign(request: web.Request) -> web.Response:
             if bq.get("mode", "off") not in ("off", "once"):
                 raise ApiError(422, "invalid", "bell_quiet.mode is off or once", field="bell_quiet.mode")
             doc["bell_quiet"] = bq
+        clear_quiet = True  # #442: the quiet hours just saved count, not older MQTT overrides of them
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]
@@ -935,6 +937,8 @@ async def display_assign(request: web.Request) -> web.Response:
         raise _fail(e, _assign_field(e, did)) from None
     if clear_lock:
         ctx.store.clear_display_state(did, "lock_vt")
+    if clear_quiet:
+        ctx.store.clear_display_state(did, "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode")
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),

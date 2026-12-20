@@ -539,7 +539,11 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
                 {"from": "22:00", "to": "07:00", "x": 1}, "22:00"):
         r = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": bad})
         assert r[0] in (400, 422) and r[1]["error"].get("field", "").startswith("bell_quiet"), (bad, r)
+    e.store.set_display_state(row.id, bell_quiet_from="23:00", bell_quiet_mode="off")   # MQTT overrides (#442)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"theme": ""})   # without bell_quiet: kept
+    assert e.store.display_state(row.id)["bell_quiet_from"] == "23:00"
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": {"from": "", "to": "", "mode": "off"}})
+    assert not {"bell_quiet_from", "bell_quiet_mode"} & set(e.store.display_state(row.id))   # the saved setting counts
     assert st == 200 and "bell_quiet" not in d and e.ctx.config_getter().displays[row.id].bell_quiet is None
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"lock_vt": True})   # #272
     assert st == 200 and d["lock_vt"] is True and e.ctx.config_getter().displays[row.id].lock_vt is True
