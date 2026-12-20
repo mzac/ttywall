@@ -136,4 +136,4 @@ refused calls that do not name a valid webhook count under `hook="-"`).
 ## Not built yet
 
 A form editor for the rules (the form takes the rules as JSON), dashboards of a rule followed when they are renamed
-(dashboards cannot be renamed yet), moving Webhooks under Settings.
+(dashboards cannot be renamed yet).

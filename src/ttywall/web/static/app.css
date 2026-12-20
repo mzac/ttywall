@@ -96,6 +96,7 @@ input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-all
 #vk-table td.vk-fp { overflow-wrap:anywhere; }
 #vk-table td.vk-mode select { min-width:7.5rem; }
 #restore-result { white-space:pre-wrap; overflow-wrap:anywhere; }
+#secret-url { overflow-wrap:anywhere; }
 /* M11: themes, previews */
 .swatch { display:inline-block; width:.8rem; height:1.1rem; border:1px solid var(--line); vertical-align:middle; }
 .palette { display:grid; grid-template-columns:repeat(auto-fill, minmax(11rem, 1fr)); gap:.3rem .8rem; }
