@@ -41,6 +41,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "bgp": "ttywall.plugins.bgp:BgpPlugin",
     "calendar": "ttywall.plugins.calendar_ics:CalendarPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
+    "ceph": "ttywall.plugins.ceph:CephPlugin",
     "certs": "ttywall.plugins.certs:CertsPlugin",
     "checkmk": "ttywall.plugins.checkmk:CheckmkPlugin",
     "clock": "ttywall.plugins.clock:ClockPlugin",
@@ -101,6 +102,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "weather": "ttywall.plugins.weather:WeatherPlugin",
     "weatherflow": "ttywall.plugins.weatherflow:WeatherFlowPlugin",
     "zabbix": "ttywall.plugins.zabbix:ZabbixPlugin",
+    "zfs": "ttywall.plugins.zfs:ZfsPlugin",
 }
 
 log = logging.getLogger(__name__)
