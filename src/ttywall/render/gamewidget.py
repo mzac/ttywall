@@ -12,10 +12,13 @@ CELL_W = 2
 MAX_FIELD = (60, 30)  # game cells; a bigger screen gets the field in the middle
 
 
-def field_size(cols: int, rows: int) -> tuple[int, int] | None:
+def field_size(cols: int, rows: int, game: str = "snake") -> tuple[int, int] | None:
     """The field (game cells) for a screen of ``cols`` x ``rows``: the area between header and footer, minus the frame.
     None when it is too small to play."""
-    from ttywall.core.games.snake import MIN_SIZE
+    if game == "paddle":
+        from ttywall.core.games.paddle import MIN_SIZE
+    else:
+        from ttywall.core.games.snake import MIN_SIZE
 
     w, h = (cols - 2) // CELL_W, rows - 2 - 2
     if w < MIN_SIZE[0] or h < MIN_SIZE[1]:
@@ -29,10 +32,15 @@ def _centre(c: Canvas, y: int, s: str, fg: int, bold: bool = False) -> None:
 
 
 def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows: int) -> None:
-    """``frame``: a ``SnakeFrame`` or None (keyboard off, or a preview). ``area``: between the header and the footer."""
-    size = field_size(cols, rows)
+    """``frame``: a ``SnakeFrame``/``PaddleFrame`` or None (keyboard off, or a preview). ``area``: between the header and
+    the footer."""
+    paddle = opts.get("name") == "paddle"
+    size = field_size(cols, rows, "paddle" if paddle else "snake")
     if size is None:
-        area.text_ellipsis(0, 0, "Snake needs a bigger screen", area.w, W.C_AMBER)
+        area.text_ellipsis(0, 0, ("Paddle ball" if paddle else "Snake") + " needs a bigger screen", area.w, W.C_AMBER)
+        return
+    if paddle:
+        _draw_paddle(area, frame, opts, size)
         return
     fw, fh = size
     bw, bh = fw * CELL_W + 2, fh + 2
@@ -74,3 +82,56 @@ def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows
                 pad = len(txt) + 2
                 inner.fill(max(0, (inner.w - pad) // 2), top + j, min(pad, inner.w), 1, " ")
             _centre(inner, top + j, txt, fg, bold)
+
+
+def _overlay(inner: Canvas, lines: list[tuple[str, int, bool]]) -> None:
+    top = max(0, inner.h // 2 - len(lines) // 2)
+    for j, (txt, fg, bold) in enumerate(lines):
+        if txt:
+            pad = len(txt) + 2
+            inner.fill(max(0, (inner.w - pad) // 2), top + j, min(pad, inner.w), 1, " ")
+        _centre(inner, top + j, txt, fg, bold)
+
+
+def _draw_paddle(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[int, int]) -> None:
+    """Paddle ball: ``##`` paddles, ``OO`` ball, a dotted net (ASCII only, a game cell is two columns)."""
+    fw, fh = size
+    bw, bh = fw * CELL_W + 2, fh + 2
+    ox, oy = max(0, (area.w - bw) // 2), max(0, (area.h - bh) // 2)
+    two = opts.get("players", 1) == 2
+    points = int(opts.get("points", 7))
+    a, b = ("P1", "P2") if two else ("you", "cpu")
+    sc = frame.score if frame is not None else (0, 0)
+    sub = f"{a} {sc[0]} : {sc[1]} {b}  first to {points}"
+    if frame is not None:
+        sub += f"  best rally {frame.high}"
+    inner = area.sub(ox, oy, bw, bh).box("single", "PADDLE", sub, W.C_GREEN, 0, False, title_bold=True)
+    if frame is None:
+        _centre(inner, inner.h // 2 - 1, "Played with the display's keyboard", W.C_AMBER)
+        _centre(inner, inner.h // 2, "(keyboard mode navigate or operate)", W.C_DIM)
+        return
+    for y in range(0, fh, 2):
+        inner.text((fw // 2) * CELL_W, y, ":", W.C_DIM)
+    for y in range(frame.plen):
+        inner.text(0, frame.left + y, "##", W.C_LIGHTGREEN, bold=True)
+        inner.text((fw - 1) * CELL_W, frame.right + y, "##", W.C_LIGHTBLUE, bold=True)
+    bx, by = frame.ball
+    inner.text(bx * CELL_W, by, "OO", W.C_WHITE, bold=True)
+    lines: list[tuple[str, int, bool]] = []
+    if frame.state == "ready":
+        keys = "W/S or Up/Down move, p pauses, Esc leaves" if not two else "P1 W/S, P2 Up/Down, p pauses, Esc leaves"
+        short = "W/S Up/Down, p pause, Esc back" if not two else "P1 W/S  P2 Up/Down  Esc back"
+        lines = [("PADDLE BALL", W.C_WHITE, True), ("", 0, False), ("Press Space to start", W.C_LIGHTGREEN, True),
+                 (next((t for t in (keys, short, "W/S, Esc back") if len(t) <= inner.w), ""), W.C_DIM, False)]
+    elif frame.state == "paused":
+        why = {"problem": "a problem needs attention", "message": "a message is showing"}.get(frame.why, "")
+        lines = [("PAUSED", W.C_AMBER, True), (why or "Space or p to go on", W.C_DIM, False)]
+        if why:
+            lines.append(("Space or p to go on", W.C_DIM, False))
+    elif frame.state == "over":
+        who = ("P1 WINS" if frame.winner == 1 else "P2 WINS") if two else ("YOU WIN" if frame.winner == 1 else "CPU WINS")
+        lines = [(who, W.C_LIGHTGREEN if (two or frame.winner == 1) else W.C_RED, True),
+                 (f"{sc[0]} : {sc[1]}" + ("  NEW BEST RALLY" if frame.new_high else ""), W.C_WHITE, False),
+                 ("Space to play again, Esc to stop", W.C_DIM, False)]
+    if lines:
+        _overlay(inner, lines)

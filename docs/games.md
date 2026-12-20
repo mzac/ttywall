@@ -1,6 +1,6 @@
 # Games on a display
 
-A page can be a game (issue #604, part 1: **snake**). There is no switch: a game exists only if you add a game page, and
+A page can be a game (issue #604: **snake** and **paddle ball**). There is no switch: a game exists only if you add a game page, and
 nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any display, the
 text mirror and `/view`), so it needs the display's **keyboard** (`navigate` or `operate`, not `off`).
 
@@ -13,7 +13,7 @@ pages:
   snake:
     title: Snake
     game:
-      name: snake      # the only game so far
+      name: snake      # snake | paddle
       speed: 5         # 1-10 (default 5: about 8 steps a second, faster with every segment, at most 12)
       walls: true      # false: the snake comes out on the other side
 dashboards:
@@ -23,6 +23,20 @@ dashboards:
 
 Over the API the same document is `PUT /api/v1/pages/snake`. Wrong values (an unknown game, a speed outside 1-10) are
 refused with the option named.
+
+Paddle ball is a page of its own:
+
+```yaml
+pages:
+  paddle:
+    title: Paddle
+    game:
+      name: paddle
+      players: 1       # 1: against the computer, 2: two players on one keyboard
+      skill: 5         # 1-10, how well the computer plays (players: 1)
+      points: 7        # first to this many wins (1-21)
+      speed: 5         # 1-10, the ball also gets faster in a long rally
+```
 
 ## Playing
 
@@ -41,6 +55,16 @@ cell so the cells are roughly square (ASCII only: the stock Pi console font show
 score and the best score of this display (kept in the runtime state, per display). The field is at most 60x30 cells in the
 middle of a bigger screen; below 40x8 the page says it needs a bigger screen.
 
+## Paddle ball
+
+Same keys for Space, `p` and Esc as above. The left paddle is moved with `w` / `s`, the right one with Up / Down; against
+the computer (`players: 1`, the computer has the right paddle) either pair moves your paddle. A key press moves a paddle
+two cells; there is no key-release on a terminal, so hold the key for the key repeat. The paddle is `##`, the ball `OO`,
+the net `:` (ASCII only). A ball that gets past a paddle gives the other side a point, rests a moment in the middle and is
+served toward the side that missed. Where the ball hits the paddle decides its angle. The score and the best rally (returns
+in a row, the best score kept per display) are in the frame title. The field needs at least 26x8 cells of screen
+(about 54x12 columns and rows); below that the page says it needs a bigger screen.
+
 ## Rules of the house
 
 - The server steps the game from a timer only while the game page is on the display and a game is running; a viewer on
@@ -50,9 +74,9 @@ middle of a bigger screen; below 40x8 the page says it needs a bigger screen.
   (flash, banner, hold on problem). Space goes on when you are ready; a critical problem you went on over does not pause
   the game again (a standing one does not keep you from playing), and Esc or `x` puts a banner away first.
 - The footer shows the game's keys on a game page (with `hints: always`, or while you use the keyboard).
-- Two minutes without a key end the game; the best score stays.
+- Two minutes without a key end the game; the best score stays (snake: points, paddle ball: longest rally).
 - On a graphics display (mode `graphics`) the page shows the same text version.
 
 ## Left for later
 
-Pong, pacman and other games, a pixel version for graphics displays, a high-score board across displays.
+Pacman and other games, a computer paddle on the left, a pixel version for graphics displays, a high-score board across displays.

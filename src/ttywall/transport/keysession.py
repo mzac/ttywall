@@ -19,6 +19,7 @@ from ttywall.config import KeyboardConfig
 from ttywall.core import dashboards as dash
 from ttywall.core import games
 from ttywall.core import keyboard as K
+from ttywall.core.games.paddle import Paddle
 from ttywall.core.games.snake import OVER, PAUSED, READY, RUNNING, Snake
 from ttywall.core.problemgroups import GROUP_PREFIX, ProblemGroup, find_group, group_problems
 from ttywall.core.severity import Severity
@@ -447,7 +448,7 @@ class Keyboard:
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
         if ctx == K.PAGE and not gfx and (gst := self.game_state(v)) is not None:
-            act = K.game_action(name, gst)
+            act = K.game_action(name, gst, self.game_opts(v)["name"])
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
                 self._do_game(v, ks, now, act)
                 return
@@ -662,14 +663,19 @@ class Keyboard:
         """The game of ``v`` (created on first use, in the ready state); None when this is no game page, the keyboard is
         off or the screen is too small."""
         ks, opts = v.keys, self.game_opts(v)
-        size = field_size(v.cols, v.rows) if opts is not None else None
+        size = field_size(v.cols, v.rows, opts["name"]) if opts is not None else None
         if ks is None or opts is None or size is None:
             return None
         g = ks.game
         if g is not None and (g.page != v.page or g.size != size):
             g = ks.game = None
         if g is None:
-            eng = Snake(size[0], size[1], seed=int(now * 1000) & 0xFFFFFF, speed=opts["speed"], walls=opts["walls"])
+            seed = int(now * 1000) & 0xFFFFFF
+            if opts["name"] == "paddle":
+                eng = Paddle(size[0], size[1], seed=seed, speed=opts["speed"], players=opts["players"],
+                             skill=opts["skill"], points=opts["points"])
+            else:
+                eng = Snake(size[0], size[1], seed=seed, speed=opts["speed"], walls=opts["walls"])
             eng.high = self.reg.store.game_high(v.display_id, opts["name"])
             g = ks.game = GameSession(v.page, size, eng, last_key=now, crits=self._crits())
         return g
@@ -701,7 +707,7 @@ class Keyboard:
             return
         g.last_key = now
         eng = g.engine
-        if action in ("game_up", "game_down", "game_left", "game_right"):
+        if action.startswith("game_") and action[5:] in ("up", "down", "left", "right", "p1_up", "p1_down", "p2_up", "p2_down"):
             eng.key(action[5:])
         elif action in ("game_start", "game_pause"):
             if action == "game_start" and eng.state in (READY, OVER):
@@ -747,7 +753,7 @@ class Keyboard:
         if now >= g.next_tick:  # far behind (a stalled loop): do not run to catch up
             g.next_tick = now + eng.interval()
         if eng.state == OVER:
-            self.reg.store.set_game_high(v.display_id, "snake", eng.score)
+            self.reg.store.set_game_high(v.display_id, eng.name, eng.record)
 
     def game_due(self, now: float) -> float | None:
         """Seconds until the next game step of any viewer (None: no game is running)."""
@@ -1384,7 +1390,8 @@ class Keyboard:
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and not graphics and ks.overlay is None and (gst := self.game_state(v)) is not None:
-            hints = tuple(K.game_hints(gst))  # a game page (#604): the game's keys
+            go = self.game_opts(v)
+            hints = tuple(K.game_hints(gst, go["name"], go.get("players", 1)))  # a game page (#604): the game's keys
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
