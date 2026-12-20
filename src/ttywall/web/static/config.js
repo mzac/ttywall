@@ -485,6 +485,7 @@
     var byType = {}; types.forEach(function (t) { byType[t.type] = t; });
     var form = $('source-form'), box = $('source-form-box');
     var current = null;  // {mode: 'add'|'edit', type, id, src}
+    var editAtLoad = /^#(?:.*&)?edit=([^&]+)/.exec(location.hash || '');   // #edit=<id> (the Status page's source dialog): read before the sort rewrites the hash
 
     // the fact picker: one fact of a configured source, plus the name the entry needs; the line is added to the field
     function openFactPicker(btn) {
@@ -830,6 +831,10 @@
         rm.disabled = true;
         api('DELETE', 'plugins/' + eid + '?remove_boxes=1').then(function () { M.close(m); reload(); }, function (e) { rm.disabled = false; M.close(m); err(e); });
       });
+    }
+    if (editAtLoad) {
+      var wantId = decodeURIComponent(editAtLoad[1]);
+      api('GET', 'plugins/' + encodeURIComponent(wantId)).then(function (d) { open('edit', d.type, d); }, function () { /* a built-in or removed source: no editor */ });
     }
     document.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button.src');

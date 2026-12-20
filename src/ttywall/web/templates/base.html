@@ -10,6 +10,7 @@
 <script src="static/theme.js?v={{ asset }}"></script>
 <script src="static/modal.js?v={{ asset }}" defer></script>
 <script src="static/app.js?v={{ asset }}" defer></script>
+<script src="static/sourcedata.js?v={{ asset }}" defer></script>
 <script src="static/pagelayout.js?v={{ asset }}" defer></script>
 <script src="static/camerapage.js?v={{ asset }}" defer></script>
 <script src="static/clockpage.js?v={{ asset }}" defer></script>
@@ -22,7 +23,7 @@
 <script src="static/help.js?v={{ asset }}" defer></script>
 <script src="static/webhooks.js?v={{ asset }}" defer></script>
 </head>
-<body data-page="{{ page }}"{% if page == "view" %} class="view"{% endif %}>
+<body data-page="{{ page }}"{% if user %} data-role="{{ user.role }}"{% endif %}{% if page == "view" %} class="view"{% endif %}>
 <header>
   <a class="brand" href="./"><img src="static/logo.svg" alt="" width="28" height="28"><span>ttywall</span></a>
   {% if user %}

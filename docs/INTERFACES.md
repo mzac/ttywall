@@ -1534,3 +1534,12 @@ reads the schema from the layout data (`appearance_schema`, and `defaults_schema
 `TermProfile.look`, set by `themes.apply_profile` from `Theme.appearance` (a theme document key `appearance`, checked by
 `check_appearance(..., DEFAULT_PROPS)`). `fill_box` paints cells with background 0 with the role slot `V_FILL` (24, theme role
 `fill`, 0-7). Page key `appearance` is in `CONFIG_SCHEMA` (a test keeps it equal to `DEFAULT_PROPS`). See docs/architecture.md 17.7.
+
+## 27. Source data on the Status page (#550)
+
+`GET /api/v1/plugins/{id}/data` (role read, 404 for a source the store does not know): state, `last_ok`, `age`, `last_error` (URL
+credentials masked), `interval`, `items` (key, severity, title, detail, since, acked; at most 500, `items_total`), `facts` (key, value as
+text up to 300 characters, lists and mappings as JSON text; at most 500, `facts_total`), `series` (name, unit, count, latest, at most 60
+points thinned for a sparkline) and `pages` (ids of the pages that use the source). All text has control characters made visible. Options and
+secrets are never part of it. `web/static/sourcedata.js` shows it in a dialog from a Status page source row (refreshed every 5 s while open);
+the edit link `sources#edit=<id>` (admins only) opens that source's editor on the Sources page.

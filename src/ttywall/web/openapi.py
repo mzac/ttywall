@@ -128,6 +128,7 @@ SUMMARIES: dict[str, str] = {
     "POST /pair/poll": "Display client: poll for the pairing result",
     "GET /display/ws": "Display client: WebSocket stream (binary frames, docs/wire.md)",
     "GET /facts": "Facts the sources publish now (keys, short values), for the fact picker",
+    "GET /plugins/{id}/data": "What one source publishes now: state, items, facts, series (read-only)",
     "GET /cameras": "Cameras: names, kind and status only",
     "GET /messages": "Active messages and limits",
     "POST /messages": "Post a message",

@@ -249,12 +249,15 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PATCH | `/plugins/{id}` | admin | Change fields of a source instance |
 | DELETE | `/plugins/{id}` | admin | Delete a source instance |
 | POST | `/plugins/{id}/choices` | admin | Read-only lookup for a form field |
+| GET | `/plugins/{id}/data` | read | What one source publishes now: state, items, facts, series (read-only) |
 | GET | `/plugins/{id}/references` | admin | Where a source is used (pages, rules) |
 | PUT | `/plugins/{id}/secrets/{name}` | admin | Set a write-only secret of a source |
 | DELETE | `/plugins/{id}/secrets/{name}` | admin | Delete a secret of a source |
 | POST | `/plugins/{id}/test` | admin | Run the source's test once with the stored configuration |
 
 `GET /plugins` returns 200: `plugins`
+
+`GET /plugins/{id}/data` returns 200: `id`, `type`, `state`, `last_ok`, `age`, `last_error`, `interval`, `since`, `now`, `muted_until`, `items_total`, `facts_total`, `items`, `facts`, `series`, `pages`
 
 ## problems
 
