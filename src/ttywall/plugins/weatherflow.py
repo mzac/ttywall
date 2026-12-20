@@ -168,7 +168,8 @@ class WeatherFlowPlugin(Plugin):
                           "description": "Metres above sea level; gives the sea-level pressure and its trend. Empty: "
                                          "the station pressure", "x-ttywall": {"order": 7, "unit": "m"}},
             "timezone": {"type": "string", "format": "timezone", "title": "Time zone",
-                         "description": "Where the day's rain total restarts at midnight. Empty: the server's zone",
+                         "description": "Where the day's rain total restarts at midnight and the zone of the times shown. "
+                                        "Empty: the cloud station's zone (modes api and both), else the server's zone",
                          "x-ttywall": {"order": 8}},
             "latitude": {"type": "number", "minimum": -90, "maximum": 90, "title": "Latitude",
                          "description": "Degrees, north positive. With the longitude: sunrise, sunset, day length and the "
@@ -223,6 +224,8 @@ class WeatherFlowPlugin(Plugin):
 
     def _reset(self) -> None:
         self.units, self.wind_key, self.elevation, self.tzname = "metric", "kmh", None, ""
+        self.tz_opt = ""                 # the timezone option
+        self.tz_station = ""             # the cloud station's zone (api/both), used when the option is empty
         self.wind_unit, self.wind_k, self.stale_s, self.hours, self.name_ = "km/h", 3.6, 300.0, 6, ""
         self.sev = dict(SEVERITY_DEFAULTS)
         self.port, self.low_v, self.light_km, self.light_min = 50222, 2.4, 10.0, 30
@@ -282,6 +285,15 @@ class WeatherFlowPlugin(Plugin):
     def _day(self, ts: float) -> str:
         tz: tzinfo | None = zone(self.tzname) if self.tzname else None
         return datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")
+
+    def _switch_zone(self, name: str, now: float) -> None:
+        """Use the zone ``name`` from now on. The running day keeps its totals: when the saved day is today in the old
+        zone it is relabelled as today in the new one, not rolled over to yesterday."""
+        old_today = self._day(now)
+        self.tzname = name
+        if self.rain["day"] == old_today:
+            self.rain["day"] = self._day(now)
+        self.dirty = True
 
     def _tz(self) -> tzinfo | None:
         return zone(self.tzname) if self.tzname else None
@@ -588,7 +600,8 @@ class WeatherFlowPlugin(Plugin):
         self.wind_key = cfg.get("wind_unit") or DEFAULT_WIND[self.units]
         self.wind_unit, self.wind_k = WIND_UNITS[self.wind_key]
         self.elevation = cfg.get("elevation")
-        self.tzname = cfg.get("timezone") or ""
+        self.tz_opt = cfg.get("timezone") or ""
+        self.tzname = self.tz_opt or self.tz_station
         self.stale_s = float(cfg.get("stale_minutes", 5)) * 60
         self.hours = int(cfg.get("history_hours", 6))
         self.name_ = str(cfg.get("name") or "")
@@ -1025,6 +1038,11 @@ class WeatherFlowPlugin(Plugin):
         self.station = tapi.pick_station(body, self.station_opt, (*self.accept_serials, *hub))
         pos = self.station.pop("pos", None)      # the position stays out of everything but the sun facts
         self.station_pos = pos if isinstance(pos, tuple) else None
+        tzs = self.station.pop("tz", "") or ""
+        if tzs and tzs != self.tz_station:
+            self.tz_station = tzs
+            if not self.tz_opt:
+                self._switch_zone(tzs, self.now())
         if self.station_ev is not None:
             self.station_ev.set()
 

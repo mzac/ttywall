@@ -474,3 +474,43 @@ def test_refill_keeps_lightning_in_the_memory_series_only():
     p._refill({"ts": T0 - 600, "temp": 20.0, "pressure": 1000.0, "rain": 0.0, "strike_count": 3}, [])
     assert p.lightning_hour(T0) == 3                                   # the last hour's lightning after a restart
     assert p.acc == before                                             # the totals counted it before the restart
+
+
+def test_pick_station_takes_a_known_time_zone_only():
+    assert ta.pick_station(fc.stations(tz="America/New_York"), "", ())["tz"] == "America/New_York"
+    for bad in ("Not/AZone", "", "x" * 100):
+        assert ta.pick_station(fc.stations(tz=bad), "", ())["tz"] == ""
+
+
+async def test_station_zone_is_used_when_the_option_is_empty(cloud):
+    cloud.tz = "America/New_York"
+    cloud.history = hist(T0 - 3600, T0 - 60)
+    p, h = mk(cloud, mode="api", timezone="")
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("backfilled"), 8)
+        assert p.tzname == "America/New_York"
+    finally:
+        await h.stop()
+
+
+async def test_the_timezone_option_wins_over_the_station_zone(cloud):
+    cloud.tz = "America/New_York"
+    cloud.history = hist(T0 - 3600, T0 - 60)
+    p, h = mk(cloud, mode="api", timezone="Europe/Berlin")
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("backfilled"), 8)
+        assert p.tzname == "Europe/Berlin"
+    finally:
+        await h.stop()
+
+
+def test_switching_zone_keeps_the_running_day():
+    p = WeatherFlowPlugin(now=Clock(T0))
+    p.tzname = ""
+    today = p._day(T0)
+    p.rain = {"day": today, "mm": 3.5, "ts": T0 - 60}
+    p._switch_zone("Pacific/Kiritimati", T0)                          # UTC+14: often another date
+    assert p.rain == {"day": p._day(T0), "mm": 3.5, "ts": T0 - 60}
+    assert p._roll_rain(T0) is False and p.rain["mm"] == 3.5          # not rolled over to yesterday
