@@ -11,6 +11,9 @@ paths: ``<source>.<fact>`` or ``<source>.<item key>.<field>`` (a name may contai
 sign, ``a - b``), ``<source>.status|age|worst|items|problems``, ``problems.count|crit|warn|unknown|acked``. Keys with
 other characters: ``fact('src', 'key')`` and ``item('src', 'key', 'detail')``.
 
+Blocks: ``{% if cond %}...{% elif cond %}...{% else %}...{% endif %}`` (same expressions, nesting up to 8 deep; a
+tag alone on its line leaves no empty line). ``check`` reports unbalanced or misplaced blocks.
+
 A value that is not there (a source, fact or item that does not exist, or no data yet) is *missing*: it shows as
 ``--`` and calculations with it stay missing (``default(x, 'n/a')``, ``missing(x)``). A value of a stale or failed
 source is marked stale (shown dim). A mistake in a placeholder shows inline as ``[error: ...]``; the rest of the
@@ -351,28 +354,134 @@ def parse_expression(src: str) -> Any:
 
 # ---- the template text -----------------------------------------------------------------------------------------
 
-def split_template(text: str) -> list[tuple[bool, str]]:
-    """``[(is_expression, text)]``: literal text and the source of each ``{{ ... }}``.
+MAX_BLOCK_DEPTH = 8  # nesting of {% if %} blocks
+_TAG = re.compile(r"(if|elif|else|endif)\b(.*)", re.S)
+_BLANK = " \t"
 
-    A linear scan with ``str.find`` (a lazy ``\\{\\{(.*?)\\}\\}`` regex is quadratic on text with many
-    ``{{`` and no ``}}``, and template text comes from users). Same result as that regex: each ``{{``
-    pairs with the nearest ``}}`` after it; with no ``}}`` left, the rest is literal text."""
-    out: list[tuple[bool, str]] = []
+
+def split_template(text: str) -> list[tuple[bool, str]]:
+    """``[(is_expression, text)]``: literal text and the source of each ``{{ ... }}`` (blocks are left out)."""
+    return [(k == "expr", t) for k, t in _lex(text) if k in ("text", "expr")]
+
+
+def _next(text: str, opener: str, closer: str, pos: int) -> tuple[int, int]:
+    """``(start, end)`` of the next ``opener ... closer`` at or after ``pos`` (end just past the closer), or
+    ``(-1, -1)``. With no closer after the first opener there is none after any later opener either."""
+    a = text.find(opener, pos)
+    if a < 0:
+        return -1, -1
+    b = text.find(closer, a + 2)
+    return (a, b + 2) if b >= 0 else (-1, -1)
+
+
+def _lex(text: str) -> list[tuple[str, str]]:
+    """``[(kind, text)]`` with kind ``text``, ``expr`` (a ``{{ }}``) or ``tag`` (the inside of a ``{% %}``). A tag alone
+    on its line takes the whole line (the line break too) with it, so blocks do not leave empty lines.
+
+    A linear scan with ``str.find`` (a lazy ``\\{\\{(.*?)\\}\\}`` regex is quadratic on text with many openers and no
+    closer, and template text comes from users): each opener pairs with the nearest closer after it, the earlier
+    opener wins, and an opener with no closer after it is literal text."""
+    spans: list[tuple[str, int, int, str]] = []  # (kind, start, end, inside) with start/end widened for a lone tag
     pos = 0
-    while True:
-        start = text.find("{{", pos)
-        if start < 0:
-            break
-        end = text.find("}}", start + 2)
-        if end < 0:
-            break
-        if start > pos:
-            out.append((False, text[pos:start]))
-        out.append((True, text[start + 2:end].strip()))
-        pos = end + 2
-    if pos < len(text):
-        out.append((False, text[pos:]))
+    n = len(text)
+    ex = _next(text, "{{", "}}", 0)
+    tg = _next(text, "{%", "%}", 0)
+    while ex[0] >= 0 or tg[0] >= 0:
+        if ex[0] >= 0 and (tg[0] < 0 or ex[0] <= tg[0]):
+            a, b = ex
+            spans.append(("expr", a, b, text[a + 2:b - 2].strip()))
+        else:
+            a, b = tg
+            inside = text[a + 2:b - 2].strip()
+            ls = a  # widen to a whole line when only blanks are around the tag on its line
+            while ls > pos and text[ls - 1] in _BLANK:
+                ls -= 1
+            le = b
+            while le < n and text[le] in _BLANK:
+                le += 1
+            if (ls == 0 or text[ls - 1] == "\n") and (le == n or text[le] == "\n"):
+                a, b = ls, min(n, le + 1)
+            spans.append(("tag", a, b, inside))
+        pos = b
+        if ex[0] >= 0 and ex[0] < pos:
+            ex = _next(text, "{{", "}}", pos)
+        if tg[0] >= 0 and tg[0] < pos:
+            tg = _next(text, "{%", "%}", pos)
+    out: list[tuple[str, str]] = []
+    pos = 0
+    for kind, a, b, inside in spans:
+        if a > pos:
+            out.append(("text", text[pos:a]))
+        out.append((kind, inside))
+        pos = b
+    if pos < n:
+        out.append(("text", text[pos:]))
     return out
+
+
+@dataclass
+class _If:
+    branches: list[tuple[str | None, list[Any]]]  # (condition source or None for else, body)
+
+
+def _tree(text: str) -> tuple[list[Any], list[str]]:
+    """The template as a tree: nodes are ``("text", s)``, ``("expr", src)`` or an ``_If``. Also the block errors
+    (unbalanced or misplaced ``{% %}``); the tree is best effort when there are some."""
+    errs: list[str] = []
+    root: list[Any] = []
+    stack: list[_If] = []  # open blocks
+    cur = root
+    for kind, t in _lex(text):
+        if kind != "tag":
+            cur.append((kind, t))
+            continue
+        m = _TAG.fullmatch(t)
+        if not m:
+            errs.append(f"{{% {t[:40]} %}}: unknown block (use if, elif, else, endif)")
+            continue
+        word, rest = m.group(1), m.group(2).strip()
+        if word in ("if", "elif"):
+            if not rest:
+                errs.append(f"{{% {word} %}} needs a condition")
+        elif rest:
+            errs.append(f"{{% {word} %}} takes no condition")
+        if word == "if":
+            if len(stack) >= MAX_BLOCK_DEPTH:
+                errs.append(f"{{% if %}} blocks nested deeper than {MAX_BLOCK_DEPTH}")
+                continue
+            node = _If([(rest, [])])
+            cur.append(node)
+            stack.append(node)
+            cur = node.branches[0][1]
+            continue
+        if not stack:
+            errs.append(f"{{% {word} %}} without a {{% if %}}")
+            continue
+        node = stack[-1]
+        if word in ("elif", "else"):
+            if node.branches[-1][0] is None:
+                errs.append(f"{{% {word} %}} after {{% else %}}")
+            body: list[Any] = []
+            node.branches.append((rest if word == "elif" else None, body))
+            cur = body
+        else:  # endif
+            stack.pop()
+            cur = stack[-1].branches[-1][1] if stack else root
+    if stack:
+        errs.append(f"{{% if %}} without {{% endif %}} ({len(stack)} open)")
+    return root, errs[:10]
+
+
+def _exprs(nodes: list[Any]) -> Iterable[tuple[str, str]]:
+    """``(label, source)`` of every expression in the tree, conditions included."""
+    for n in nodes:
+        if isinstance(n, _If):
+            for i, (cond, body) in enumerate(n.branches):
+                if cond:
+                    yield ("elif" if i else "if", cond)
+                yield from _exprs(body)
+        elif n[0] == "expr":
+            yield ("expr", n[1])
 
 
 def _walk(node: Any) -> Iterable[Any]:
@@ -393,18 +502,23 @@ def _walk(node: Any) -> Iterable[Any]:
 
 
 def check(text: str) -> list[str]:
-    """The syntax errors of a template (``[]`` when every placeholder parses), for a save-time or preview check."""
+    """The syntax errors of a template (``[]`` when every placeholder and block parses), for a save-time or preview
+    check."""
     errs: list[str] = []
-    parts = [p for p in split_template(text) if p[0]]
+    tree, block_errs = _tree(text)
+    parts = list(_exprs(tree))
     if len(parts) > MAX_PLACEHOLDERS:
         errs.append(f"more than {MAX_PLACEHOLDERS} placeholders")
     if text.count("{{") != text.count("}}"):
         errs.append("a '{{' has no matching '}}'")
-    for _, src in parts[:MAX_PLACEHOLDERS]:
+    if text.count("{%") != text.count("%}"):
+        errs.append("a '{%' has no matching '%}'")
+    errs.extend(block_errs)
+    for label, src in parts[:MAX_PLACEHOLDERS]:
         try:
             parse_expression(src)
         except TemplateError as e:
-            errs.append(f"{{{{ {src[:40]} }}}}: {e}")
+            errs.append(f"{{% {label} {src[:40]} %}}: {e}" if label != "expr" else f"{{{{ {src[:40]} }}}}: {e}")
     return errs
 
 
@@ -412,9 +526,7 @@ def referenced_sources(text: str) -> set[str]:
     """Names a template reads as sources (first part of a path, or the first argument of ``fact``/``item``); not
     checked against the configured sources (the caller does)."""
     out: set[str] = set()
-    for is_expr, src in split_template(text)[:MAX_PLACEHOLDERS * 2]:
-        if not is_expr:
-            continue
+    for _, src in list(_exprs(_tree(text)[0]))[:MAX_PLACEHOLDERS * 2]:
         try:
             tree = parse_expression(src)
         except TemplateError:
@@ -814,24 +926,52 @@ class _Eval:
         return self._item_field(it, field_name)
 
 
+class _Budget:
+    def __init__(self) -> None:
+        self.n_expr = 0
+        self.total = 0
+        self.stop = False
+
+
 def render(text: str, store: Any, now: float = 0.0) -> Rendered:
     """Fill the placeholders of ``text`` from ``store``. Never raises: a mistake becomes an ``[error: ...]`` piece
-    (red) and a missing value ``--`` (amber, bold); a value of a stale or failed source is dim."""
+    (red) and a missing value ``--`` (amber, bold); a value of a stale or failed source is dim. ``{% if %}`` blocks
+    show the first branch whose condition is true (a condition with a mistake counts as false and is reported)."""
     out = Rendered()
-    n_expr = 0
-    total = 0
-    for is_expr, piece in split_template(text):
-        if not is_expr:
-            out.segs.append(Seg(piece))
-            total += len(piece)
+    tree, block_errs = _tree(text)
+    if block_errs:  # unbalanced blocks: show the mistake and keep the best-effort text
+        out.errors.extend(block_errs)
+    _render_nodes(tree, store, now, out, _Budget())
+    return out
+
+
+def _render_nodes(nodes: list[Any], store: Any, now: float, out: Rendered, bud: _Budget) -> None:
+    for node in nodes:
+        if bud.stop:
+            return
+        if isinstance(node, _If):
+            for cond, body in node.branches:
+                if cond is None:
+                    chosen = True
+                else:
+                    chosen = _condition(cond, store, now, out, bud)
+                if chosen:
+                    _render_nodes(body, store, now, out, bud)
+                    break
             continue
-        n_expr += 1
-        if n_expr > MAX_PLACEHOLDERS:
-            if n_expr == MAX_PLACEHOLDERS + 1:
+        kind, piece = node
+        if kind == "text":
+            out.segs.append(Seg(piece))
+            bud.total += len(piece)
+            continue
+        bud.n_expr += 1
+        if bud.n_expr > MAX_PLACEHOLDERS:
+            if bud.n_expr == MAX_PLACEHOLDERS + 1:
                 out.errors.append(f"more than {MAX_PLACEHOLDERS} placeholders")
                 out.segs.append(Seg("[error: too many placeholders]", "red"))
             continue
         ev = _Eval(store, now)
+        label = f"{{{{ {piece[:40]} }}}}"
         try:
             val = ev.run(parse_expression(piece))
             plain = _plain(val)
@@ -842,18 +982,42 @@ def render(text: str, store: Any, now: float = 0.0) -> Rendered:
                 seg = Seg(fmt(val)[:MAX_OUTPUT], (st.colour if st else None) or ("dim" if ev.stale else None),
                           bool(st and st.bold))
         except TemplateError as e:
-            out.errors.append(f"{{{{ {piece[:40]} }}}}: {e}")
+            out.errors.append(f"{label}: {e}")
             seg = Seg(f"[error: {str(e)[:60]}]", "red")
         except (ArithmeticError, ValueError):  # a number too large for a float or for text (values come from sources)
-            out.errors.append(f"{{{{ {piece[:40]} }}}}: number out of range")
+            out.errors.append(f"{label}: number out of range")
             seg = Seg("[error: number out of range]", "red")
         except RecursionError:  # pragma: no cover - the parser limits the depth
-            out.errors.append(f"{{{{ {piece[:40]} }}}}: too complex")
+            out.errors.append(f"{label}: too complex")
             seg = Seg("[error: too complex]", "red")
         out.sources |= ev.sources
         out.segs.append(seg)
-        total += len(seg.text)
-        if total > MAX_OUTPUT:
+        bud.total += len(seg.text)
+        if bud.total > MAX_OUTPUT:
             out.errors.append(f"the result is longer than {MAX_OUTPUT} characters and was cut")
-            break
-    return out
+            bud.stop = True
+            return
+
+
+def _condition(src: str, store: Any, now: float, out: Rendered, bud: _Budget) -> bool:
+    """Evaluate the condition of an ``if``/``elif``; a mistake is reported and counts as false (a missing value too)."""
+    bud.n_expr += 1
+    if bud.n_expr > MAX_PLACEHOLDERS:
+        if bud.n_expr == MAX_PLACEHOLDERS + 1:
+            out.errors.append(f"more than {MAX_PLACEHOLDERS} placeholders")
+        return False
+    ev = _Eval(store, now)
+    try:
+        val = ev.run(parse_expression(src))
+        res = _Eval.truth(val)
+    except TemplateError as e:
+        out.errors.append(f"{{% if {src[:40]} %}}: {e}")
+        res = False
+    except (ArithmeticError, ValueError):
+        out.errors.append(f"{{% if {src[:40]} %}}: number out of range")
+        res = False
+    except RecursionError:  # pragma: no cover
+        out.errors.append(f"{{% if {src[:40]} %}}: too complex")
+        res = False
+    out.sources |= ev.sources
+    return res

@@ -193,6 +193,54 @@ def test_page_syntax_errors():
     assert TW.page_syntax_errors({"boxes": "x"}) == []
 
 
+@pytest.mark.parametrize("text,out", [
+    ("{% if nut.load > 80 %}hi{% else %}lo{% endif %}", "lo"),
+    ("{% if nut.load > 40 %}hi{% else %}lo{% endif %}", "hi"),
+    ("{% if nut.load > 80 %}a{% elif nut.load > 40 %}b{% else %}c{% endif %}", "b"),
+    ("{% if false %}a{% elif false %}b{% endif %}x", "x"),
+    ("{% if nut.nope %}a{% else %}gone{% endif %}", "gone"),
+    ("{% if true %}{% if false %}a{% else %}in{% endif %}{% endif %}", "in"),
+    ("{% if true %}{{ nut.load | round }}{% endif %}", "43"),
+    ("a\n{% if true %}\nyes\n{% else %}\nno\n{% endif %}\nb", "a\nyes\nb"),
+    ("  {% if false %}\nyes\n  {% endif %}\nb", "b"),
+    ("{{ nut.load | round }} {% if true %}\nb", "43 \nb"),  # not alone on its line: the line break stays
+    ("x {% if false %}a{% endif %} y", "x  y"),
+])
+def test_if_blocks(text, out):
+    assert ev(text) == out
+
+
+def test_if_condition_error_is_false_and_reported():
+    r = T.render("{% if nosuch.x > 1 %}a{% else %}b{% endif %}", mk_store())
+    assert r.text == "b" and r.errors
+
+
+@pytest.mark.parametrize("text", [
+    "{% if true %}x", "{% endif %}", "{% else %}", "{% elif true %}", "{% if true %}{% else %}{% else %}{% endif %}",
+    "{% if true %}{% else %}{% elif true %}{% endif %}", "{% if %}x{% endif %}", "{% foo %}", "{% if true %}x{% endif %",
+    "{% if true +* %}x{% endif %}", "{% endif x %}", "{% if true %}" * 9 + "{% endif %}" * 9,
+])
+def test_if_blocks_misuse_is_refused(text):
+    assert T.check(text)
+
+
+def test_if_blocks_check_ok_and_sources():
+    t = "{% if nut.load > 1 %}{{ sys.temp }}{% elif fact('x', 'y') %}z{% else %}w{% endif %}"
+    assert T.check(t) == []
+    assert T.referenced_sources(t) == {"nut", "sys", "x"}
+
+
+def test_lexer_is_linear():
+    import time
+    for text in ("{{" * 50000, "{%" * 50000, "{% x" * 30000, " " * 100000 + "{% if true %}" + " " * 100000 + "x",
+                 "\n {% endif %} " * 20000):
+        t0 = time.monotonic()
+        T.check(text)
+        T.render(text, mk_store())
+        assert time.monotonic() - t0 < 2, text[:20]
+    assert len(T.check("{% endif %}" * 1000)) <= 11
+
+
 def test_split_template_matches_the_old_regex_and_is_linear():
     import random
     import re

@@ -1263,7 +1263,9 @@ single border). `OPTIONS_SCHEMA` (`text` required, `align`, `valign`, `colour`, 
 ### 16.z1 Core `template` widget (issue #200)
 
 `core/template.py` is the expression language (hand-written parser, evaluator on the state store only; `render(text,
-store, now)` never raises and returns `Seg`s plus error strings; `check(text)` syntax errors; `referenced_sources`).
+store, now)` never raises and returns `Seg`s plus error strings; `check(text)` syntax errors, unbalanced `{% if %}`
+blocks included (issue #430); `referenced_sources`, conditions included). The text is split by a linear `str.find` scan
+(no backtracking regex on user text).
 `render/templatewidget.py` draws it (`render/layout.py` `_draw_template_box`, quiet border); `OPTIONS_SCHEMA` (`text`
 required, `align`, `valign`, `colour`, `bold`) is checked by `core/pageoptions.py`. Sources read are found statically
 (`settings/refs.py` `box_sources`, `core/dashboards.py` hold pages). `POST /api/v1/pages/template-preview`. Syntax and
