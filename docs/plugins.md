@@ -287,6 +287,8 @@ user would look for (nodes, hosts).
 User rules (ignore, cap, raise, rename, `for:`) are applied by ttywall after the plugin. Do not implement
 "for 5 minutes" yourself unless the source gives a timestamp that makes it exact (Kubernetes pending age does).
 
+Weather sources follow the weather data contract: one set of fact names and units that every weather source fills and the weather widgets read, declared with `provides = ("weather",)` and `weather_fields` ([weather-contract.md](weather-contract.md)).
+
 ## 5. Context
 
 | | |

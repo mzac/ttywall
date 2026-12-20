@@ -64,6 +64,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._tempest",
     "ttywall.plugins._tickets",
     "ttywall.plugins._uptime",
+    "ttywall.plugins._weather",
     "ttywall.plugins.promql",
     "yaml",
 }
@@ -439,6 +440,14 @@ def check(name: str, a: argparse.Namespace) -> None:
         problems.append("summary must be one line of at most 100 characters (plugin API 1.5)")
     if not isinstance(getattr(cls, "keywords", ()), tuple):
         problems.append("keywords must be a tuple of strings")
+    if "weather" in (getattr(cls, "provides", ()) or ()):   # the weather data contract (docs/weather-contract.md)
+        from ttywall.plugins._weather import FIELDS
+
+        bad = sorted(set(getattr(cls, "weather_fields", ()) or ()) - set(FIELDS))
+        if not getattr(cls, "weather_fields", None):
+            problems.append("provides weather: set weather_fields (the contract fields it fills)")
+        if bad:
+            problems.append(f"weather_fields has unknown names: {', '.join(bad)}")
     schema = cls.config_schema
     try:
         import jsonschema

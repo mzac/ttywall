@@ -2,7 +2,7 @@
 
 Status: research and proposal, nothing built. Scope: the `weatherflow` source (widgets `now`, `wind`, `history`,
 `station` in `src/ttywall/plugins/weatherflow.py`), and any later weather source (Home Assistant `weather.*`,
-`mqtt_topic`) that publishes the same fact names. The owner finds the current page "very blocky" and asked for
+`mqtt_topic`) that publishes the same fact names (the contract: docs/weather-contract.md, issue #587). The owner finds the current page "very blocky" and asked for
 professional weather graphics: a windsock showing wind speed, a spinning anemometer or fan, wind direction, rainfall,
 wind speed and so on.
 

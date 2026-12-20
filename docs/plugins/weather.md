@@ -94,3 +94,7 @@ width of the box.
 One `GET /v1/forecast` per poll (default every 15 minutes), plus one `GET /alerts/active?point=...` with
 `alerts: nws`. The NWS requests carry the User-Agent `ttywall (+https://github.com/mzac/ttywall)`, which NWS asks
 for; no personal data is sent. MeteoAlarm (Europe) alerts are not built.
+
+## Weather data contract
+
+This source fills the shared weather facts described in [weather-contract.md](../weather-contract.md) (the fields it fills are its `weather_fields`), so the core `wind`, `trend` and `forecast` widgets and the weather pages work with it.

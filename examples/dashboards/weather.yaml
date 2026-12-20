@@ -2,6 +2,8 @@
 # wf (weatherflow: your own station on the local network) and hz (hazards: earthquakes and space weather), see
 # docs/plugins/weather.md, weatherflow.md and hazards.md. Each source is optional: a box whose source is missing or
 # disabled says so, the others stay as they are. Enter the place of wx (a secret) in Sources before enabling it.
+# The wind and forecast boxes are the core widgets that read the weather data contract (docs/weather-contract.md):
+# set their `source` to any weather source (weatherflow, weather, a Home Assistant weather entity).
 # The pixel Weather pages come with the graphics weather scenes; these pages are text and work on every display.
 pages:
   example-weather-now:
@@ -9,7 +11,7 @@ pages:
     boxes:
       - {widget: wx.current, at: [0, 0, 12, 6], title: Now}
       - {widget: wf.now, at: [12, 0, 12, 6], title: Station}
-      - {widget: wf.wind, at: [0, 6, 8, 3], title: Wind}
+      - {widget: wind, at: [0, 6, 8, 3], title: Wind, options: {source: wf}}
       - {widget: wf.history, at: [8, 6, 8, 3], title: Last hours}
       - {widget: hz.space, at: [16, 6, 8, 3], title: Space weather}
       - {widget: problems, at: [0, 9, 24, 3], title: Problems}
@@ -17,15 +19,15 @@ pages:
   example-weather-hours:
     grid: {cols: 24, rows: 12}
     boxes:
-      - {widget: wx.hourly, at: [0, 0, 24, 4], title: Next hours, options: {step: 1}}
+      - {widget: forecast, at: [0, 0, 24, 4], title: Next hours, options: {source: wx, mode: hourly, step: 1}}
       - {widget: wf.history, at: [0, 4, 16, 4], title: "Station, last hours"}
-      - {widget: wf.wind, at: [16, 4, 8, 4], title: Wind}
+      - {widget: wind, at: [16, 4, 8, 4], title: Wind, options: {source: wf}}
       - {widget: wx.problems, at: [0, 8, 24, 4], title: Weather alerts}
 
   example-weather-days:
     grid: {cols: 24, rows: 12}
     boxes:
-      - {widget: wx.daily, at: [0, 0, 24, 4], title: Next days}
+      - {widget: forecast, at: [0, 0, 24, 4], title: Next days, options: {source: wx, mode: daily}}
       - {widget: hz.quakes, at: [0, 4, 14, 5], title: Earthquakes}
       - {widget: hz.space, at: [14, 4, 10, 5], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}

@@ -1,0 +1,51 @@
+# Weather data contract
+
+Every weather source publishes the same fact names, so a weather page works with any of them (`weatherflow`,
+`weather`, a Home Assistant `weather.*` entity, later others). The core weather widgets (`wind`, `trend`, `forecast`,
+`suntimes`, `history`) and the weather pages read these names; the code is `src/ttywall/plugins/_weather.py`.
+
+Rules:
+
+- A source declares `provides = ("weather",)` and `weather_fields` (a set of the fields below that it fills).
+  `scripts/plugin-check <name>` rejects unknown field names. The page editor can use `weather_fields` to grey out
+  widgets a source cannot feed.
+- Every field is optional. A widget shows what exists and `---` for the rest; it never guesses.
+- Values are in the source's own units with the unit in a companion fact: `temp_unit`, `wind_unit`, `pressure_unit`,
+  `rain_unit`, `dist_unit`. Converting for display happens in the widgets (a page or display option), never in a source.
+- Names used before the contract stay published (aliases, below). `ttywall.plugins._weather.get(facts, name)` reads
+  the contract name and falls back to the older ones, so a source that only has the old names still works.
+- `condition_code` is one of: `clear`, `partly_cloudy`, `cloudy`, `fog`, `drizzle`, `rain`, `heavy_rain`, `snow`,
+  `sleet`, `hail`, `thunderstorm`, `windy`, `unknown` (from WMO codes by `condition_from_wmo`, from Home Assistant
+  states by `condition_from_ha`). `condition` is the text for display.
+
+| Field | Unit fact | Meaning |
+|---|---|---|
+| `temperature`, `feels_like`, `dew_point` | `temp_unit` | air, apparent and dew point temperature |
+| `humidity` | | percent |
+| `pressure`, `pressure_station` | `pressure_unit` | sea-level and station pressure |
+| `pressure_trend` | `pressure_unit` | change over 3 hours |
+| `pressure_tendency` | | WMO tendency code 0-8 |
+| `wind`, `wind_gust`, `wind_lull` | `wind_unit` | mean, peak and minimum over `wind_period` |
+| `wind_dir` | | degrees, the direction the wind comes from |
+| `wind_period` | | averaging period of `wind` in seconds (the source's own: 60 for a Tempest report) |
+| `rain_rate`, `rain_today`, `rain_yesterday`, `rain_month`, `rain_year` | `rain_unit` | rain per hour now, and totals |
+| `uv`, `solar` (W/m2), `illuminance` (lux) | | |
+| `lightning_count` (last hour), `lightning_dist`, `lightning_time` (epoch) | `dist_unit` | |
+| `visibility` | `dist_unit` | |
+| `cloud_cover` | | percent |
+| `condition`, `condition_code` | | text and the fixed set above |
+| `observed_ts` | | epoch seconds of the observation |
+| `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
+| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
+| `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
+
+Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
+`lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.
+
+Which source fills what (first wave): `weatherflow` the observation, statistics and history fields; `weather`
+(Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
+`hourly` and `daily`; `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
+gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
+units the entity reports. Not done yet: optional sensor-entity mapping for Home Assistant, fallback per field
+between sources on one page, the WMO tendency code for sources other than the Tempest, the other adapters (Ecowitt,
+Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).

@@ -236,3 +236,22 @@ def test_suntimes_from_the_position_while_the_source_is_stale():
     s.tick()
     _, out = draw("suntimes", s, {"source": "wx", "latitude": 51.5, "longitude": -0.12}, 40, 4)
     assert "rise " in out and "computed" in out
+
+
+def test_forecast_times_with_a_zone_move_to_the_display_zone():
+    """Home Assistant forecasts are UTC ISO times (#587): the labels are in the displays' zone; contract codes show."""
+    s = mk_store(hourly=[{"time": "2027-01-15T23:00:00+00:00", "temp": 3.0, "code": "rain"},
+                         {"time": "2027-01-15T14:00", "temp": 4.0, "code": 0}],
+                 daily=[{"date": "2027-01-15T23:00:00+00:00", "high": 5.0, "low": 1.0, "code": "partly_cloudy"}])
+    s.timezone = "Asia/Tokyo"
+    _, out = draw("forecast", s, {"source": "wx", "mode": "hourly", "step": 1}, 40, 7)
+    assert "08:00" in out and "14:00" in out and "Rain" in out and "23:00" not in out
+    _, out = draw("forecast", s, {"source": "wx"}, 40, 7)
+    assert "Sat 16" in out and "Part cloudy" in out
+
+
+def test_wind_labels_the_contract_averaging_period():
+    _, out = draw("wind", mk_store(wind_period=60), {"source": "wx"}, 60, 11)
+    assert "avg 1 min 14.2 km/h" in out
+    _, out = draw("wind", mk_store(wind_period=600), {"source": "wx", "average": "mean"}, 60, 11)
+    assert "mean 14.2" in out

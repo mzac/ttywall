@@ -31,6 +31,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
+import ttywall.plugins._weather as wx
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
@@ -277,6 +278,10 @@ class HomeAssistantPlugin(Plugin):
     category = "home"
     summary = "Entities and problems from Home Assistant."
     keywords = ('hass', 'sensors', 'smart home', 'automation')
+    provides = ("weather",)   # from the weather_entity, see docs/weather-contract.md
+    weather_fields = frozenset({
+        "temperature", "feels_like", "dew_point", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "uv",
+        "visibility", "cloud_cover", "condition", "condition_code", "temp_high", "temp_low", "hourly", "daily"})
     default_interval = 30.0
     REG_DEBOUNCE = 2.0  # seconds: a burst of registry edits is read once
     secrets = {"token": "Long-lived access token of a dedicated user"}
@@ -943,6 +948,7 @@ class HomeAssistantPlugin(Plugin):
             for a in self._extra_attrs:
                 if a in st.attrs and isinstance(st.attrs[a], (str, int, float, bool)):
                     facts[p + "attr/" + a] = str(st.attrs[a])[:60]
+        facts.update(self._weather_contract(self._opt(ctx, "weather_entity", "")))
         strip = self._strip_text(ctx)
         if strip:
             facts["strip"] = strip  # for the core strip widget
@@ -968,6 +974,47 @@ class HomeAssistantPlugin(Plugin):
                 if st.attrs.get("unit_of_measurement"):
                     facts[f"energy/{k}_unit"] = str(st.attrs["unit_of_measurement"])[:8]
         return facts
+
+    def _weather_contract(self, eid: str) -> dict[str, Any]:
+        """The weather data contract (docs/weather-contract.md) from the ``weather_entity``: its attributes and the
+        forecasts fetched for it, in the entity's own units. Only what the entity has."""
+        st = self._states.get(eid) if eid else None
+        if st is None or st.state in DOWN:
+            return {}
+        a = st.attrs
+        out: dict[str, Any] = {}
+        for k, attr in (("temperature", "temperature"), ("feels_like", "apparent_temperature"), ("dew_point", "dew_point"),
+                        ("humidity", "humidity"), ("pressure", "pressure"), ("wind", "wind_speed"),
+                        ("wind_gust", "wind_gust_speed"), ("wind_dir", "wind_bearing"), ("visibility", "visibility"),
+                        ("cloud_cover", "cloud_coverage"), ("uv", "uv_index")):
+            v = _num(a.get(attr))
+            if v is not None:
+                out[k] = float(v)
+        out["temp_unit"] = {"°C": "C", "°F": "F"}.get(str(a.get("temperature_unit", "")), str(a.get("temperature_unit", ""))[:4])
+        out["pressure_unit"] = str(a.get("pressure_unit", ""))[:6]
+        out["wind_unit"] = {"m/s": "m/s", "km/h": "km/h", "mph": "mph", "kn": "kn"}.get(
+            str(a.get("wind_speed_unit", "")), str(a.get("wind_speed_unit", ""))[:6])
+        out["dist_unit"] = str(a.get("visibility_unit", ""))[:4]
+        out["rain_unit"] = str(a.get("precipitation_unit", ""))[:4]
+        out["condition"] = _COND.get(st.state, st.state)[:24]
+        out["condition_code"] = wx.condition_from_ha(st.state)
+        daily, hourly = [], []
+        for kind, dest in (("daily", daily), ("hourly", hourly)):
+            for r in (self._forecasts.get(eid, {}).get(kind) or [])[:8]:
+                row: dict[str, Any] = {("date" if kind == "daily" else "time"): str(r.get("datetime", ""))[:35],
+                                       "code": wx.condition_from_ha(r.get("condition"))}
+                for k, attr in (("high" if kind == "daily" else "temp", "temperature"), ("low", "templow"),
+                                ("pop", "precipitation_probability"), ("rain", "precipitation")):
+                    v = _num(r.get(attr))
+                    if v is not None and not (kind == "hourly" and k == "low"):
+                        row[k] = float(v)
+                dest.append(row)
+        if daily:
+            out["daily"] = daily
+            out["temp_high"], out["temp_low"] = daily[0].get("high"), daily[0].get("low")
+        if hourly:
+            out["hourly"] = hourly
+        return wx.alias({k: v for k, v in out.items() if v is not None and v != ""})   # no empty unit facts
 
     def _timer_rows(self, selected: frozenset[str]) -> list[dict[str, Any]]:
         """Home Assistant's own timers as countdown rows for the ``timer`` widgets (``from: <this source>``): ``timer.*``

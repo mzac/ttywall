@@ -15,6 +15,7 @@ import time
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping
 
+import ttywall.plugins._weather as wx
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
                                      ProblemsWidget, draw_big, notice, parse_location, spark)
@@ -115,6 +116,10 @@ class WeatherPlugin(Plugin):
     category = "generic"
     summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS."
     keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws")
+    provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
+    weather_fields = frozenset({
+        "temperature", "feels_like", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "rain_today",
+        "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily"})
     default_interval = 900.0
     config_schema = {
         "type": "object",
@@ -189,7 +194,7 @@ class WeatherPlugin(Plugin):
         params = {
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
-                       "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+                       "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover",
             "hourly": "temperature_2m,precipitation_probability,weather_code",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
                      "precipitation_probability_max",
@@ -233,7 +238,7 @@ class WeatherPlugin(Plugin):
             date.fromisoformat(d["time"][:10])  # a bad date is a malformed answer
         today = daily[0] if daily else {}
         place = str(name).strip() if name and str(name).strip() else "Weather"
-        return {
+        facts: dict[str, Any] = {
             "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
             "humidity": _round(_num(cur.get("relative_humidity_2m"), "humidity", optional=True), 0),
             "wind": _round(_num(cur.get("wind_speed_10m"), "wind", optional=True)),
@@ -252,6 +257,16 @@ class WeatherPlugin(Plugin):
                        "rain": _round(d["precipitation_sum"]), "pop": d["precipitation_probability_max"],
                        "code": d["weather_code"]} for d in daily],
         }
+        facts.update(pressure_unit="hPa", condition_code=wx.condition_from_wmo(code),
+                     cloud_cover=_round(_num(cur.get("cloud_cover"), "cloud cover", optional=True), 0),
+                     rain_today=_round(today.get("precipitation_sum")))
+        offset = body.get("utc_offset_seconds")
+        try:
+            local = datetime.fromisoformat(cur["time"])
+            facts["observed_ts"] = int(local.replace(tzinfo=timezone.utc).timestamp() - (offset if isinstance(offset, (int, float)) else 0))
+        except ValueError:
+            pass
+        return wx.alias(facts)
 
     async def _nws(self, ctx: Context, lat: float, lon: float) -> tuple[list[Item], str]:
         """Active NWS alerts as items. A failure is reported as text (the weather itself is still good)."""

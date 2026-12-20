@@ -194,3 +194,7 @@ minute, status every 10 to 15 minutes); the source publishes at most once a seco
 
 None: there is nothing to log in to. The only requirement is network reachability of the hub's broadcast (above); the
 hub needs no configuration (UDP broadcast is on by default).
+
+## Weather data contract
+
+This source fills the shared weather facts described in [weather-contract.md](../weather-contract.md) (the fields it fills are its `weather_fields`), so the core `wind`, `trend` and `forecast` widgets and the weather pages work with it.

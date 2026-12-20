@@ -30,6 +30,7 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ttywall.core.state import SourceState, SourceView, Store
+from ttywall.plugins import _weather as wx
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.raster import PixelCanvas
@@ -221,13 +222,18 @@ def draw_wind(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) ->
     unit = sanitize(str(o.get("unit") or f.get("wind_unit") or ""))[:16]
 
     def fact(key: str, default: str) -> float | None:
-        return num(f.get(str(o.get(key) or default))) if live else None
+        if not live:
+            return None
+        return num(f.get(str(o[key]))) if o.get(key) else num(wx.get(f, default))   # the contract name, else older ones
 
     speed, gust, lull, bearing = fact("speed", "wind"), fact("gust", "wind_gust"), fact("lull", "wind_lull"), fact("dir", "wind_dir")
     k = TO_MS.get(unit.lower())
     ms = speed * k if speed is not None and k else None
     calm = ms is not None and ms < CALM_MS
     stat = sanitize(str(o.get("average") or "avg"))[:12]
+    period = num(f.get("wind_period")) if live and not o.get("average") else None   # the contract's averaging period
+    if period:
+        stat = f"avg {period / 60:g} min" if period >= 60 else f"avg {period:g} s"
     colour = W.C_WHITE
     if speed is not None:
         if o.get("thresholds"):
@@ -612,6 +618,23 @@ def draw_suntimes(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
 COL_W = 9
 
 
+def _zoned(text: str, tz: str) -> str:
+    """A forecast time as local ISO text: a time with a zone (``...T14:00:00+00:00``, Home Assistant) is moved to the
+    displays' zone; a local time without one (Open-Meteo) or a plain date is kept as it is."""
+    if len(text) <= 10:
+        return text
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if dt.tzinfo is None:
+        return text
+    try:
+        return dt.astimezone(ZoneInfo(tz)).isoformat()
+    except Exception:  # noqa: BLE001 - an unknown zone name: UTC
+        return dt.astimezone(timezone.utc).isoformat()
+
+
 def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
     from ttywall.plugins.weather import WEEKDAYS, describe
 
@@ -632,18 +655,20 @@ def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
     body = W.C_WHITE if live else W.C_DIM
     foot = 1 if h >= 6 else 0
     for i, it in enumerate(items[:n]):
+        when = _zoned(str(it.get("time" if hourly else "date") or ""), view.tz)
         if hourly:
-            label = sanitize(str(it.get("time") or ""))[11:16] or "--:--"
+            label = sanitize(when)[11:16] or "--:--"
         else:
             try:
-                d = date.fromisoformat(str(it.get("date"))[:10])
+                d = date.fromisoformat(when[:10])
                 label = f"{WEEKDAYS[d.weekday()]} {d.day:02d}"
             except ValueError:
                 label = NO_VALUE
         hi, lo, tp = num(it.get("high")), num(it.get("low")), num(it.get("temp"))
         pop, rain = num(it.get("pop")), num(it.get("rain"))
         code = it.get("code")
-        cond = describe(code if isinstance(code, int) and not isinstance(code, bool) else None)[0]
+        cond = (wx.CONDITION_LABELS[code] if isinstance(code, str) and code in wx.CONDITION_LABELS   # contract code
+                else describe(code if isinstance(code, int) and not isinstance(code, bool) else None)[0])
         temp = (f"{fmt_num(hi, 0)}/{fmt_num(lo, 0)}{tu}" if hi is not None and lo is not None
                 else f"{fmt_num(tp, 0)}{tu}" if tp is not None else "")
         cells: list[Part] = [(label, body, True), (cond if live else NO_VALUE, body, False),

@@ -23,7 +23,8 @@ from tests.render.test_layout import T0, check_golden, info
 DIR = Path(__file__).resolve().parents[1] / "examples" / "dashboards"
 SOURCES = yaml.safe_load((DIR / "sources.yaml").read_text())["plugins"]
 TYPES = {p["id"]: p["type"] for p in SOURCES}
-CORE_WIDGETS = {"problems", "value", "note", "strip", "qr", "messages"}
+CORE_WIDGETS = {"problems", "value", "note", "strip", "qr", "messages",
+                "wind", "trend", "suntimes", "forecast", "history"}   # the last five read the weather data contract
 FILES = sorted(p for p in DIR.glob("*.yaml") if p.name != "sources.yaml")
 PAGES = {name: page for f in FILES for name, page in yaml.safe_load(f.read_text())["pages"].items()}
 
@@ -156,7 +157,7 @@ async def test_weather_pages_with_data():
         s.publish(sid, snap)
     s.tick()
     expect = {"example-weather-now": ("Null Island", "Garden", "gust 32.8", "Kp", "Synthetic Warning 1"),
-              "example-weather-hours": ("14:00", "PCLD", "pressure 1016", "Synthetic Warning 1"),
+              "example-weather-hours": ("14:00", "Overcast", "pressure 1016", "Synthetic Warning 1"),
               "example-weather-days": ("Thu 17", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1")}
     for name, words in expect.items():
         for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
