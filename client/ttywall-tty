@@ -54,6 +54,7 @@ KEYS_PER_SECOND = 20.0  # the most K frames a second (wire.md 4.3)
 ESC_WAIT = 0.05  # a lone Esc is told from the start of a sequence after this long
 BACKOFF = (1, 2, 5, 10)
 STATUS_INTERVAL = 30.0
+NODE_EXPORTER_EVERY = 25.0  # seconds between reads of a local node_exporter (health_source, #16)
 NET_REPORT_EVERY = 300.0  # seconds between the network checks reported in S while connected (#310)
 CONNECT_TIMEOUT = 10.0
 CLEAR = b"\x1b[2J\x1b[H"
@@ -1093,6 +1094,24 @@ def parse_node_exporter(text: str, prev_cpu: tuple[float, float] | None = None
     if temps:
         flat["temp_c"] = round(max(temps), 1)
     return flat, extra, cpu
+
+
+def fetch_node_exporter(url: str, prev_cpu: tuple[float, float] | None
+                        ) -> tuple[dict[str, Any], dict[str, Any], tuple[float, float] | None]:
+    """Read the local node_exporter page (blocking, for a worker thread) and parse it; raises when it does not answer.
+    No redirects and no proxy from the environment: the page is read where it is configured, nowhere else."""
+    import urllib.request
+
+    url = check_node_exporter_url(url)
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    with opener.open(url, timeout=1.5) as r:
+        text = r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+    return parse_node_exporter(text, prev_cpu)
 
 
 def read_health(prev_cpu: tuple[int, int] | None, proc: str = "/proc",
@@ -2680,22 +2699,32 @@ class Client:
         return st
 
     def _node_exporter_health(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        """Values from the local node_exporter (``health_source = node_exporter``); None when it does not answer
-        (the /proc values stay)."""
-        import urllib.request
-
-        try:
-            url = check_node_exporter_url(self.s.node_exporter_url)
-            class _NoRedirect(urllib.request.HTTPRedirectHandler):
-                def redirect_request(self, *a, **k):  # the page is read where it is configured, nowhere else
-                    return None
-
-            with urllib.request.build_opener(_NoRedirect).open(url, timeout=1.5) as r:
-                text = r.read(4 * 1024 * 1024).decode("utf-8", "replace")
-        except Exception:  # noqa: BLE001 - an optional source must never break the status frame
-            return None
-        flat, extra, self._ne_cpu = parse_node_exporter(text, getattr(self, "_ne_cpu", None))
-        return flat, extra
+        """Values from the local node_exporter (``health_source = node_exporter``): read in a thread at most every
+        NODE_EXPORTER_EVERY seconds, never on the event loop; the last answer is reported meanwhile. None when it has
+        not answered (lately): the /proc values stay."""
+        fut = getattr(self, "_ne_fut", None)
+        if fut is not None and fut.done():
+            try:
+                flat, extra, self._ne_cpu = fut.result()
+                self._ne_last = (flat, extra)
+                self._ne_at = self._clock()
+            except Exception:  # noqa: BLE001 - an optional source must never break the status frame
+                self._ne_last = None
+            fut = self._ne_fut = None
+        now = self._clock()
+        if fut is None and now >= getattr(self, "_ne_next", 0.0):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                self._ne_next = now + NODE_EXPORTER_EVERY
+                self._ne_fut = loop.run_in_executor(None, fetch_node_exporter, self.s.node_exporter_url,
+                                                    getattr(self, "_ne_cpu", None))
+        last = getattr(self, "_ne_last", None)
+        if last is not None and now - getattr(self, "_ne_at", now) > 3 * NODE_EXPORTER_EVERY:
+            self._ne_last = last = None  # stuck: fall back to /proc
+        return last
 
     def _poll_net_report(self) -> dict[str, Any]:
         """The checks of the DISCONNECTED screen (clock, gateway, DNS, link) for the S frame: run in a thread at most

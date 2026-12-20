@@ -505,7 +505,7 @@ class ViewerRegistry:
                 val = val * 1048576 if isinstance(val, (int, float)) and not isinstance(val, bool) else None
             elif k == "disk_ratio":
                 u, t = extra.get("disk_used_mb"), extra.get("disk_total_mb")
-                val = u / t if isinstance(u, (int, float)) and isinstance(t, (int, float)) and t > 0 else None
+                val = min(u / t, 1.0) if isinstance(u, (int, float)) and isinstance(t, (int, float)) and t > 0 else None
             else:
                 val = status.get(k)
             if isinstance(val, (int, float)) and not isinstance(val, bool):

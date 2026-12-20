@@ -481,3 +481,37 @@ def test_node_exporter_values_and_loopback_only(tt):
     for bad in ("http://192.0.2.5:9100/metrics", "file:///etc/passwd", "http://localhost.example.com/"):
         with pytest.raises(ValueError):
             tt.check_node_exporter_url(bad)
+
+
+def test_node_exporter_fetch_reads_loopback_and_refuses_redirects(tt, monkeypatch):
+    import http.server
+    import threading
+
+    body = (NODE_EXPORTER % (100, 10, 100, 10)).encode()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path == "/moved":
+                self.send_response(302)
+                self.send_header("Location", "http://192.0.2.5/metrics")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("http_proxy", "http://192.0.2.9:3128")  # never used for the loopback page
+    try:
+        port = srv.server_address[1]
+        flat, extra, cpu = tt.fetch_node_exporter(f"http://127.0.0.1:{port}/metrics", None)
+        assert flat["load1"] == 0.5 and cpu is not None
+        with pytest.raises(Exception):
+            tt.fetch_node_exporter(f"http://127.0.0.1:{port}/moved", None)
+    finally:
+        srv.shutdown()

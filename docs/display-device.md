@@ -150,7 +150,7 @@ built.
 | `blank_method` | `auto` | `auto`, `ioctl`, `setterm`, `fb`, `backlight`, `black` |
 | `dim_after` | `1800` | Seconds disconnected before the small moving notice |
 | `allow_plaintext` | `no` | Allow `http://` (the server must also allow it) |
-| `health_source` | `proc` | `proc` reads `/proc` and `/sys`; `node_exporter` reads a local node_exporter's metrics page (`node_exporter_url`, default `http://127.0.0.1:9100/metrics`, loopback only, no redirects) for the same fixed set of values and keeps the `/proc` ones when it does not answer. Text fields (OS, model, Wi-Fi, ...) always come from files |
+| `health_source` | `proc` | `proc` reads `/proc` and `/sys`; `node_exporter` reads a local node_exporter's metrics page (`node_exporter_url`, default `http://127.0.0.1:9100/metrics`, loopback only, no redirects, no proxy; read in the background every 25 s) for the same fixed set of values and keeps the `/proc` ones when it does not answer. Text fields (OS, model, Wi-Fi, ...) always come from files |
 | `report_health` | `yes` | Send the device's health (hottest thermal zone, under-voltage, CPU, load, memory, swap, disk, uptime, network interface, Wi-Fi signal, model, OS, kernel, client version; read from `/proc`, `/sys` and `statvfs`) in status frames, for the built-in `displays` source (docs/plugins/displays.md) |
 | `graphics` | `auto` | `auto` or `off`. With `auto` the client offers the framebuffer (`/dev/fb0`, 16/24/32 bpp, the service user in group `video`) so a display can show graphics pages when the server is set up to; text stays the default and the fallback. `off` never touches the framebuffer. Wire: docs/wire.md section 5 |
 | `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
