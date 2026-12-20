@@ -13,6 +13,7 @@ from ttywall.core.state import Snapshot, SourceState
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.pbs import PbsPlugin
+from ttywall.render.term import LINUX
 
 NOW = 1_800_000_000.0
 SEC = {"token_secret": TOKEN_SECRET}
@@ -94,6 +95,34 @@ async def test_backup_age_appears_clears_and_ignore(pbs):
     assert by_key(await poll(pbs, backup_warn_hours=0, backup_crit_hours=0))["backup/main/host/node1"].severity is Severity.OK
 
 
+async def test_namespaces_and_servers_without_them(pbs):
+    pbs.ns_groups = {("main", "lab"): [{"backup-type": "vm", "backup-id": "300", "last-backup": NOW - 30 * H}],
+                     ("main", "lab/deep"): [{"backup-type": "ct", "backup-id": "301", "last-backup": NOW - H}]}
+    k = by_key(await poll(pbs))
+    assert k["backup/main/lab/vm/300"].severity is Severity.WARN
+    assert k["backup/main/lab/vm/300"].labels["backup"] == "main/lab/vm/300"
+    assert k["backup/main/lab/deep/ct/301"].severity is Severity.OK
+    assert "backup/main/vm/100" in k  # the root namespace stays
+    assert "backup/main/lab/vm/300" not in by_key(await poll(pbs, ignore_groups=["main/lab/*"]))
+    pbs.ns_groups = None  # an older server: the namespace list answers 404, only the root is read
+    k = by_key(await poll(pbs))
+    assert "backup/main/vm/100" in k and not any("/lab/" in x for x in k)
+    assert pbs.violations == []
+
+
+async def test_unavailable_datastore_is_a_problem_not_a_failure(pbs):
+    pbs.usage[1] = {"store": "offsite", "error": "datastore is in maintenance mode: offline"}
+    pbs.hidden.add("offsite")  # its groups would fail: they are not read
+    snap = await poll(pbs)
+    k = by_key(snap)
+    assert k["datastore/offsite"].severity is Severity.CRIT and "maintenance" in k["datastore/offsite"].detail
+    assert "backup/main/vm/100" in k and snap.facts["datastores_unavailable"] == 1
+    assert by_key(await poll(pbs, severity={"datastore_unavailable": "warn"}))["datastore/offsite"].severity \
+        is Severity.WARN
+    for wn in ("summary", "datastores"):
+        render(PbsPlugin.widgets[wn]({}), view_of(snap, now=NOW), 40, 8, LINUX)
+
+
 async def test_task_failures_clear_when_the_job_runs_well(pbs):
     pbs.tasks.append({"upid": "u5", "worker_type": "verificationjob", "worker_id": "main:daily",
                       "starttime": NOW - 1 * H, "endtime": NOW - H + 5, "status": "verification failed - 2 errors"})
@@ -173,8 +202,6 @@ async def test_widget_golden_frames(pbs):
 
 
 async def test_widgets_survive_tiny_empty_and_stale_views(pbs):
-    from ttywall.render.term import LINUX
-
     snap = await poll(pbs)
     for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300),
                  view_of(snap, state=SourceState.STALE, age=300), view_of(snap)):

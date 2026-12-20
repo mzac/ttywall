@@ -23,8 +23,11 @@ NAME = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}"
 ALLOWED = (
     re.compile(r"^/status/datastore-usage$"),
     re.compile(rf"^/admin/datastore/{NAME}/groups$"),
+    re.compile(rf"^/admin/datastore/{NAME}/namespace$"),
     re.compile(r"^/nodes/localhost/tasks$"),
 )
+NAMESPACE = re.compile(rf"^{NAME}(/{NAME}){{0,7}}$")
+MAX_NAMESPACES = 100
 TOKEN_ID = re.compile(r"^[^\s@!:]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$")
 # worker types that are jobs of the server itself; "verification" ones are the verify type
 VERIFY_TYPES = {"verificationjob", "verify", "verify_group", "verify_snapshot"}
@@ -33,7 +36,7 @@ TYPE_WORD = {"garbage_collection": "garbage collection", "verificationjob": "ver
              "verify_group": "verify", "verify_snapshot": "verify", "prunejob": "prune", "prune": "prune",
              "syncjob": "sync", "backup": "backup"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-SEVERITY_DEFAULTS = {"datastore_full": "warn", "datastore_critical": "crit", "backup_late": "warn",
+SEVERITY_DEFAULTS = {"datastore_unavailable": "crit", "datastore_full": "warn", "datastore_critical": "crit", "backup_late": "warn",
                      "backup_very_late": "crit", "verify_failed": "crit", "task_failed": "warn"}
 
 
@@ -58,7 +61,7 @@ class PbsPlugin(Plugin):
     summary = "Datastore usage, backup age per group and failed jobs from Proxmox Backup Server."
     keywords = ("backup", "proxmox", "datastore", "verify", "garbage collection", "prune")
     default_interval = 600.0
-    secrets = {"token_secret": "Secret of the API token (token with the Audit role on /datastore)"}
+    secrets = {"token_secret": "Secret of the API token (token with the Audit role on /)"}
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["url", "token_id"],
         "properties": {
@@ -72,7 +75,8 @@ class PbsPlugin(Plugin):
                            "x-ttywall": {"order": 3}},
             "ignore_groups": {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 100,
                               "title": "Ignore backup groups",
-                              "description": "Patterns of store/type/id (for example main/vm/9* or */host/test-*): "
+                              "description": "Patterns of store/type/id or store/namespace/type/id (for example "
+                                             "main/vm/9*, */host/test-* or main/lab/*): "
                                              "not shown and never late", "x-ttywall": {"order": 4}},
             "warn_usage": {"type": "number", "minimum": 0, "maximum": 100, "default": 85,
                            "title": "Datastore warning at (%)", "x-ttywall": {"order": 5}},
@@ -92,6 +96,8 @@ class PbsPlugin(Plugin):
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": t} for k, d, t in (
+                             ("datastore_unavailable", "crit", "datastore unavailable (offline, not mounted, "
+                                                               "maintenance)"),
                              ("datastore_full", "warn", "datastore above the warning level"),
                              ("datastore_critical", "crit", "datastore above the critical level"),
                              ("backup_late", "warn", "backup late"),
@@ -114,7 +120,9 @@ class PbsPlugin(Plugin):
 
     # ---- requests -----------------------------------------------------------------------------------------
 
-    async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None) -> Any:
+    async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None,
+                   missing_ok: bool = False) -> Any:
+        """The ``data`` list of a GET; ``None`` for HTTP 400/404/501 when ``missing_ok`` (an older server)."""
         if not any(p.match(path) for p in ALLOWED):  # read-only: nothing else is ever requested
             raise RuntimeError("request outside the read-only allow-list")
         token_id = str(ctx.config.get("token_id") or "")
@@ -127,6 +135,8 @@ class PbsPlugin(Plugin):
                                   allow_redirects=False) as r:
             if r.status in (401, 403):
                 raise AuthError(f"Proxmox Backup Server rejected the API token (HTTP {r.status})")
+            if missing_ok and r.status in (400, 404, 501):
+                return None
             if r.status != 200:
                 raise ConnectionError(f"Proxmox Backup Server answered HTTP {r.status}")
             raw = await read_capped(r, MAX_BODY, "the Proxmox Backup Server answer")
@@ -157,7 +167,14 @@ class PbsPlugin(Plugin):
             name = str(d.get("store") or "")
             if not re.fullmatch(NAME, name) or (wanted and name not in wanted):
                 continue
-            total, used = d.get("total"), d.get("used")
+            total, used, err = d.get("total"), d.get("used"), d.get("error")
+            if err or (total is None and used is None):  # offline, removable and not mounted, maintenance
+                why = " ".join(str(err or "no usage reported").split())[:120]
+                items.append(Item(f"datastore/{name}", name, Severity.parse(sev["datastore_unavailable"]),
+                                  f"unavailable: {why}", labels={"kind": "datastore", "datastore": name}))
+                stores.append({"name": name, "used": 0, "total": 0, "pct": 0.0, "level": "unavailable",
+                               "error": why})
+                continue
             if not isinstance(total, (int, float)) or not isinstance(used, (int, float)) or isinstance(total, bool):
                 raise ValueError("unexpected datastore entry from Proxmox Backup Server")
             pct = 100.0 * used / total if total > 0 else 0.0
@@ -168,19 +185,26 @@ class PbsPlugin(Plugin):
             detail = f"{pct:.0f}% used, {fmt_bytes(total - used)} free" + (f", full about {full}" if full else "")
             items.append(Item(f"datastore/{name}", name, level, detail,
                               labels={"kind": "datastore", "datastore": name}))
-            stores.append({"name": name, "used": int(used), "total": int(total), "pct": round(pct, 1)})
-        stores.sort(key=lambda s: -s["pct"])
+            stores.append({"name": name, "used": int(used), "total": int(total), "pct": round(pct, 1),
+                           "level": level.name.lower()})
+        stores.sort(key=lambda s: (s["level"] != "unavailable", -s["pct"]))
         facts["datastores"] = stores[:MAX_LISTED]
         facts["datastore_count"] = len(stores)
-        facts["fullest_pct"] = stores[0]["pct"] if stores else 0.0
+        facts["fullest_pct"] = max((s["pct"] for s in stores), default=0.0)
+        facts["datastores_unavailable"] = sum(1 for s in stores if s["level"] == "unavailable")
 
         backups: list[dict[str, Any]] = []
-        for st in sorted(s["name"] for s in stores):
-            for g in await self._get(ctx, f"/admin/datastore/{quote(st, safe='')}/groups"):
+        for st in sorted(s["name"] for s in stores if s["level"] != "unavailable"):
+            groups = []
+            for ns in await self._namespaces(ctx, st):
+                for g in await self._get(ctx, f"/admin/datastore/{quote(st, safe='')}/groups",
+                                         {"ns": ns} if ns else None):
+                    groups.append((ns, g))
+            for ns, g in groups:
                 typ, gid, last = str(g.get("backup-type") or ""), str(g.get("backup-id") or ""), g.get("last-backup")
                 if not typ or not gid:
                     continue
-                path = f"{st}/{typ}/{gid}"
+                path = f"{st}/{ns}/{typ}/{gid}" if ns else f"{st}/{typ}/{gid}"
                 if any(fnmatch.fnmatchcase(path, p) for p in ignore) or len(backups) >= MAX_GROUPS:
                     continue
                 ok = isinstance(last, (int, float)) and not isinstance(last, bool) and last > 0
@@ -230,6 +254,12 @@ class PbsPlugin(Plugin):
         facts["failed_task_count"] = len(failed)
         return Snapshot(items=tuple(items), facts=facts)
 
+    async def _namespaces(self, ctx: Context, store: str) -> list[str]:
+        """The root namespace ("") and every namespace below it; only the root on a server without namespaces."""
+        found = await self._get(ctx, f"/admin/datastore/{quote(store, safe='')}/namespace", missing_ok=True) or []
+        out = {""} | {str(n.get("ns") or "") for n in found if NAMESPACE.match(str(n.get("ns") or ""))}
+        return sorted(out)[:MAX_NAMESPACES]
+
     async def test(self, ctx: Context) -> str:
         n = len(await self._get(ctx, "/status/datastore-usage"))
         return f"connected; {n} datastore{'s' if n != 1 else ''}"
@@ -251,7 +281,9 @@ class SummaryWidget:
             notice(canvas, view, "no data")
             return
         late, failed = f.get("backups_late", 0), f.get("failed_task_count", 0)
-        tiles = [Tile("fullest", f"{f.get('fullest_pct', 0):.0f}%", C_WHITE, f"{f['datastore_count']} datastores"),
+        down = f.get("datastores_unavailable", 0)
+        tiles = [Tile("fullest", f"{f.get('fullest_pct', 0):.0f}%", C_RED if down else C_WHITE,
+                      f"{down} unavailable" if down else f"{f['datastore_count']} datastores"),
                  Tile("backups", fmt_num(f.get("backup_count", 0)), C_GREEN if not late else C_YELLOW,
                       f"{late} late" if late else "all in time"),
                  Tile("failed jobs", fmt_num(failed), C_RED if failed else C_GREEN,
@@ -276,10 +308,13 @@ class DatastoresWidget:
             notice(canvas, view, "no datastores")
             return
         name_w = min(20, max(len(s["name"]) for s in stores))
-        for y, s in enumerate(stores[: canvas.h]):
+        texts = ["unavailable" if s.get("level") == "unavailable" else f"{float(s['pct']):3.0f}% of {fmt_bytes(s['total'])}"
+                 for s in stores]
+        val_w = max(len(t) for t in texts)
+        for y, (s, text) in enumerate(zip(stores[: canvas.h], texts)):
             pct = float(s["pct"])
-            fg = C_RED if pct >= 95 else C_YELLOW if pct >= 85 else C_GREEN
-            meter_row(canvas, y, s["name"], pct / 100, f"{pct:.0f}% of {fmt_bytes(s['total'])}", fg, name_w)
+            fg = {"crit": C_RED, "warn": C_YELLOW, "unavailable": C_RED}.get(str(s.get("level")), C_GREEN)
+            meter_row(canvas, y, s["name"], pct / 100, text, fg, name_w, val_w)
 
 
 class BackupsWidget:
@@ -299,7 +334,7 @@ class BackupsWidget:
             return
         if self.only_problems:
             rows_in = [b for b in rows_in if b["level"] != "ok"]
-        rows_in = sorted(rows_in, key=lambda b: (_RANK.get(b["level"], 9), -(b["age"] or 1e12)))
+        rows_in = sorted(rows_in, key=lambda b: (_RANK.get(b["level"], 9), -(1e12 if b["age"] is None else b["age"])))
         if not rows_in:
             notice(canvas, view, "all backups in time" if view.facts.get("backup_count") else "no backup groups")
             return

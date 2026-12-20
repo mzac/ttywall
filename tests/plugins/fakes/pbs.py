@@ -39,10 +39,13 @@ class FakePbs(FakeBase):
         self.raw: str | None = None
         self.status_override: int | None = None
         self.hidden: set[str] = set()
+        # groups in namespaces below the root: (store, namespace) -> groups; None = a server without namespaces
+        self.ns_groups: dict[tuple[str, str], list[dict[str, Any]]] | None = {}
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path in ("/api2/json/status/datastore-usage", "/api2/json/nodes/localhost/tasks")
-                                    or re.fullmatch(r"/api2/json/admin/datastore/[\w.-]+/groups", path) is not None)
+                                    or re.fullmatch(r"/api2/json/admin/datastore/[\w.-]+/(groups|namespace)", path)
+                                    is not None)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("Authorization") != f"PBSAPIToken={TOKEN_ID}:{TOKEN_SECRET}":
@@ -58,7 +61,16 @@ class FakePbs(FakeBase):
             since = float(request.query.get("since", 0))
             rows = sorted((t for t in self.tasks if t["starttime"] >= since), key=lambda t: -t["starttime"])
             return web.json_response({"data": rows[: int(request.query.get("limit", 50))], "total": len(rows)})
+        m = re.fullmatch(r"/admin/datastore/([\w.-]+)/namespace", path)
+        if m and self.ns_groups is not None and m.group(1) not in self.hidden:
+            below = sorted({ns for st, ns in self.ns_groups if st == m.group(1)})
+            return web.json_response({"data": [{"ns": ""}] + [{"ns": ns} for ns in below]})
+        if m:
+            return web.json_response({"errors": "no such method"}, status=404)
         m = re.fullmatch(r"/admin/datastore/([\w.-]+)/groups", path)
         if m and m.group(1) not in self.hidden:
+            ns = request.query.get("ns", "")
+            if ns:
+                return web.json_response({"data": (self.ns_groups or {}).get((m.group(1), ns), [])})
             return web.json_response({"data": self.groups.get(m.group(1), [])})
         return web.json_response({"data": None}, status=404)
