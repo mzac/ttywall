@@ -3,6 +3,11 @@
 
     scripts/scrub-fixture.py recorded.json > tests/plugins/fixtures/name.json
     scripts/scrub-fixture.py --check tests/plugins/fixtures/*.json     # CI: nothing unscrubbed is left
+    scripts/scrub-fixture.py recorded.txt > tests/plugins/fixtures/name.txt   # non-JSON: XML, HTML, logs, line protocols
+
+A file whose name does not end in .json (or that is not valid JSON) is handled as text, line by line, with the same
+patterns; `key: value` / `key=value` / `key="value"` pairs with a secret-looking key are refused too. Binary files
+(not UTF-8) are refused.
 
 Known patterns are replaced with stable synthetic values (the same input gives the same output within one run):
 IPv4 -> 192.0.2.x / 198.51.100.x, IPv6 -> 2001:db8::x, host names -> hostN.example.net, e-mail addresses ->
@@ -117,6 +122,47 @@ def problems(data) -> list[str]:
     return found
 
 
+TEXT_PAIR = re.compile(r"""(?i)["']?([\w.-]*(?:pass(?:word)?|secret|token|api[_-]?key|authorization|cookie|credential|psk|private)[\w.-]*)["']?\s*[:=]\s*["']?([^\s"',;<>&]+)""")
+XML_PAIR = re.compile(r"""(?i)<([\w.-]*(?:pass(?:word)?|secret|token|api[_-]?key|credential|psk|private)[\w.-]*)[^>]*>([^<]+)<""")
+
+
+def text_problems(text: str) -> list[str]:
+    """Like problems() for a non-JSON recording; findings name the line, never the value."""
+    found: list[str] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        kinds = [kind for kind, rx in SECRETISH if rx.search(line)]
+        kinds += [kind for _n, kind, _m in scan_addresses.scan(line)]
+        kinds += ["email" for m in EMAIL.finditer(line)
+                  if not m.group(0).lower().endswith(("@example.com", "@example.net", "@example.org"))]
+        for rx in (TEXT_PAIR, XML_PAIR):
+            for m in rx.finditer(line):
+                if m.group(2) not in SAFE_VALUES and len(m.group(2)) > 3:
+                    kinds.append("value of a secret-looking key")
+        found.extend(f"{kind} at line {n}" for kind in dict.fromkeys(kinds))
+    return found
+
+
+def scrub_text(text: str) -> str:
+    sc = Scrubber()
+    out = "\n".join(sc.string(line) for line in text.split("\n"))
+    left = text_problems(out)
+    if left:
+        raise Unscrubbed("; ".join(sorted(set(left))[:10]))
+    return out
+
+
+def _load_any(path: str):
+    """('json', data) or ('text', str); raises OSError/ValueError (also for binary) so callers fail closed."""
+    raw = Path(path).read_bytes()
+    text = raw.decode("utf-8")
+    if path.endswith(".json"):
+        return "json", json.loads(text)
+    try:
+        return "json", json.loads(text)
+    except ValueError:
+        return "text", text
+
+
 def scrub(data):
     result = Scrubber().value(data)
     left = problems(result)
@@ -130,7 +176,8 @@ def main(argv: list[str]) -> int:
         bad = 0
         for name in argv[1:]:
             try:
-                left = problems(json.loads(Path(name).read_text(encoding="utf-8")))
+                kind, data = _load_any(name)
+                left = problems(data) if kind == "json" else text_problems(data)
             except (OSError, ValueError) as e:
                 left = [f"unreadable: {e}"]  # fail closed
             for item in sorted(set(left)):
@@ -141,12 +188,16 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        out = scrub(json.loads(Path(argv[0]).read_text(encoding="utf-8")))
+        kind, data = _load_any(argv[0])
+        out = scrub(data) if kind == "json" else scrub_text(data)
     except (Unscrubbed, ValueError, OSError) as e:
         print(f"scrub-fixture: refused: {e}", file=sys.stderr)
         return 1
-    json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
-    print()
+    if kind == "json":
+        json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    else:
+        sys.stdout.write(out)
     return 0
 
 

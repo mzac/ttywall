@@ -151,6 +151,50 @@ def test_committed_fixtures_are_scrubbed():
         assert not left, f"{f.relative_to(ROOT)}: {left}"
 
 
+def test_committed_non_json_recordings_are_scrubbed():
+    # every recording that is not JSON (XML, HTML, logs, line protocols...) under a fixtures/ directory
+    files = [f for f in (ROOT / "tests").rglob("fixtures/**/*")
+             if f.is_file() and f.suffix not in (".json", ".py", ".pyc") and "__pycache__" not in f.parts]
+    for f in files:
+        try:
+            left = scrub_fixture.text_problems(f.read_bytes().decode("utf-8"))
+        except UnicodeDecodeError:
+            left = ["binary file: not allowed as a fixture (fails closed)"]
+        assert not left, f"{f.relative_to(ROOT)}: {left}"
+
+
+@pytest.mark.parametrize("text", [
+    "password: hunter2hunter2\n",
+    "GET / HTTP/1.1\nAuthorization: Bearer abcdef0123456789abcdef\n",
+    "<api_key>abcdefabcdef</api_key>",
+    "token=\"abcdefabcdef12345678\"",
+])
+def test_text_scrubber_flags_and_refuses(text):
+    assert scrub_fixture.text_problems(text)
+    with pytest.raises(scrub_fixture.Unscrubbed):
+        scrub_fixture.scrub_text(text)
+
+
+def test_text_scrubber_replaces_known_patterns():
+    out = scrub_fixture.scrub_text("up 8.8.8.8 bob@corp.realdomain.com\nok 8.8.8.8\n")
+    assert out == "up 192.0.2.1 user1@example.com\nok 192.0.2.1\n"
+    assert scrub_fixture.text_problems(out) == []
+
+
+def test_scrubber_cli_handles_text_and_refuses_binary(tmp_path):
+    t = tmp_path / "in.txt"
+    t.write_text("host 8.8.8.8\n")
+    cli = [sys.executable, str(ROOT / "scripts/scrub-fixture.py")]
+    r = subprocess.run(cli + [str(t)], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == "host 192.0.2.1\n"
+    b = tmp_path / "in.bin"
+    b.write_bytes(b"\xff\xfe\x00")
+    r = subprocess.run(cli + [str(b)], capture_output=True, text=True)
+    assert r.returncode == 1 and r.stdout == ""
+    r = subprocess.run(cli + ["--check", str(b)], capture_output=True, text=True)
+    assert r.returncode == 1
+
+
 def test_scrubber_replaces_known_patterns_stably():
     data = {"a": "node 8.8.8.8 at corp.realdomain.com", "b": ["8.8.8.8", "bob@corp.realdomain.com", "AA:BB:CC:DD:EE:FF"]}
     out = scrub_fixture.scrub(data)

@@ -29,7 +29,7 @@ Read [docs/architecture.md](docs/architecture.md) (the design and its decisions)
 - **No real infrastructure in the repository**: no real domains, host names, IP addresses, tailnet names, SSIDs,
   coordinates or screenshots of a real network. Use `example.com`, `*.example.net`, `192.0.2.0/24`,
   `198.51.100.0/24`, `203.0.113.0/24`, names like `node1` or `ups-rack`. Recorded API answers must be scrubbed
-  (`scripts/scrub-fixture.py` does it and refuses what it does not know). `tests/test_docs_checks.py` scans every tracked
+  (`scripts/scrub-fixture.py` does it, for JSON and for text recordings such as XML or logs, and refuses what it does not know; binary files are not accepted). `tests/test_docs_checks.py` scans every tracked
   file for other addresses and domains (`scripts/scan-addresses.py`; a public software host goes into its allow-list) and
   keeps `llms.txt` current (`scripts/plugin-check --write-docs` or `scripts/gen-llms-txt.py` after changing the docs).
 - **Sources are read-only.** A plugin reads; it never acknowledges, changes or controls anything in the system it
