@@ -97,6 +97,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+| `gitlab` | [GitLab](plugins/gitlab.md) | Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed). |
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 
