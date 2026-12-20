@@ -24,7 +24,8 @@ MAX_QUEUES = 20
 HISTORY_POINTS = 48  # samples kept per queue for the sparkline fact (one per poll, memory only)
 
 SEVERITY_DEFAULTS = {"p1": "crit", "p2": "warn", "p3": "info", "p4": "info", "p5": "info", "none": "info",
-                     "unassigned_long": "warn"}
+                     "unassigned_long": "warn",
+                     "sla_breached": "crit", "sla_risk": "warn"}
 
 QUEUE_OPTIONS: dict[str, Any] = {"title": str, "max": int, "warn": int, "crit": int, "oldest": str,
                                  "kind": ("ticket", "pr"), "show": SHOW_MODES, "count_only": ("yes", "no")}
@@ -42,6 +43,7 @@ class Ticket:
     opened: float = 0.0
     title: str = ""
     assignee: str = ""
+    sla: str = ""  # "" | "risk" | "breached" (a source with service levels, e.g. Jira Service Management)
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,10 @@ def ticket_severity(t: Ticket, now: float, o: Options) -> Severity:
     s = sev(o, t.priority or "none")
     if (o.unassigned_after is not None and not t.assigned and t.opened and now - t.opened > o.unassigned_after):
         s = max(s, sev(o, "unassigned_long"))
+    if t.sla == "breached":
+        s = max(s, sev(o, "sla_breached"))
+    elif t.sla == "risk":
+        s = max(s, sev(o, "sla_risk"))
     return s
 
 
@@ -190,16 +196,19 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
         if key in taken:
             continue
         taken.add(key)
-        detail = " - ".join(x for x in (_tag(t), t.group, "assigned" if t.assigned else "unassigned") if x)
+        detail = " - ".join(x for x in (_tag(t), t.group, "assigned" if t.assigned else "unassigned",
+                                        {"risk": "SLA at risk", "breached": "SLA breached"}.get(t.sla, "")) if x)
         labels = {"kind": t.kind, "queue": name, "priority": t.priority or "none", "id": t.id, "group": t.group,
                   "state": "assigned" if t.assigned else "open", "assigned": "yes" if t.assigned else "no"}
+        if t.sla:
+            labels["sla"] = t.sla
         if show == "titles" and t.title:
             labels["title"] = clean(t.title)
         if o.show_assignee and t.assignee:
             labels["assignee"] = clean(t.assignee, 40)
         label_title = f"{t.id} {clean(t.title)}" if show == "titles" and t.title else t.id
         items.append(Item(key, label_title, s, detail[:80], since=t.opened or None,
-                          upstream_ack=t.assigned and o.acked_when == "assigned",
+                          upstream_ack=t.assigned and o.acked_when == "assigned" and not t.sla,  # a service level at stake still flashes
                           labels=labels))
     qs = Severity.OK
     if q.crit is not None and res.total >= q.crit:
