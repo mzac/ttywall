@@ -46,6 +46,7 @@ ROLE_SLOTS: dict[str, tuple[int, ...]] = {
     "bar": (21,),  # the filled part of a bar (when the widget does not colour it by state)
     "bar_empty": (22,),  # the empty part of a bar
     "spark": (23,),  # sparklines (when the widget does not colour them by state)
+    "fill": (24,),  # background inside a box whose appearance has fill: true (#535); palette entry 0-7, default = background
     # pixel roles (#319): true colours of the graph picture; no console slot, so only pixel boxes use them. A theme that
     # leaves one out keeps PIXEL_ROLE_DEFAULTS; one that sets it gives the palette entry (0-15) as the colour.
     "graph_down": (), "graph_up": (), "graph_latency": (), "graph_loss": (),
@@ -79,6 +80,7 @@ class Theme:
     roles: tuple[tuple[str, int], ...] = ()
     lines: str = "default"
     builtin: bool = False
+    appearance: tuple[tuple[str, Any], ...] = ()  # default box look: border, title, fill (#535)
     digest: str = field(default="", compare=False)
 
     def remap(self) -> tuple[int, ...]:
@@ -142,13 +144,15 @@ class Theme:
             d["roles"] = dict(self.roles)
         if self.lines != "default":
             d["lines"] = self.lines
+        if self.appearance:
+            d["appearance"] = dict(self.appearance)
         return d
 
 
 def _make(tid: str, title: str, palette: tuple[str, ...], roles: tuple[tuple[str, int], ...] = (),
-          lines: str = "default", builtin: bool = False) -> Theme:
-    raw = repr((palette, roles, lines)).encode()
-    return Theme(tid, title, palette, roles, lines, builtin, hashlib.sha1(raw).hexdigest()[:10])
+          lines: str = "default", builtin: bool = False, appearance: tuple[tuple[str, Any], ...] = ()) -> Theme:
+    raw = repr((palette, roles, lines, appearance) if appearance else (palette, roles, lines)).encode()
+    return Theme(tid, title, palette, roles, lines, builtin, appearance, hashlib.sha1(raw).hexdigest()[:10])
 
 
 def _mono(base: tuple[int, int, int]) -> tuple[str, ...]:
@@ -196,10 +200,28 @@ def validate_theme_doc(doc: Any) -> None:
     theme_from_doc("x", doc)
 
 
+# the foreground colours drawn inside a box: the fill role must differ from each (#535); accent (magenta) is not text
+_FILL_FG: tuple[tuple[str, tuple[int, ...]], ...] = (
+    ("text", (7,)), ("dim", (8,)), ("title", (15,)), ("crit", (1, 9)), ("ok", (2, 10)), ("warn", (3, 11)),
+    ("info", (4, 6, 12, 14)), ("acked", (16,)), ("bar", (21,)), ("bar_empty", (22,)), ("spark", (23,)),
+)
+
+
+def _theme_appearance(raw: Any) -> tuple[tuple[str, Any], ...]:
+    from ttywall.render.appearance import DEFAULT_PROPS, check_appearance
+
+    if raw is None:
+        return ()
+    bad = check_appearance(raw, "appearance", DEFAULT_PROPS)
+    if bad:
+        raise ThemeError(bad[0][1])
+    return tuple(sorted(raw.items()))
+
+
 def theme_from_doc(tid: str, doc: Any) -> Theme:
     if not isinstance(doc, Mapping):
         raise ThemeError("a theme is an object")
-    extra = set(doc) - {"title", "palette", "roles", "lines"}
+    extra = set(doc) - {"title", "palette", "roles", "lines", "appearance"}
     if extra:
         raise ThemeError("unknown theme field " + ", ".join(repr(str(k)[:30]) for k in sorted(extra, key=str)[:3]))
     palette = normalise_palette(doc.get("palette"))
@@ -213,13 +235,22 @@ def theme_from_doc(tid: str, doc: Any) -> Theme:
         if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx <= 15:
             raise ThemeError(f"role {role!r} must be a palette entry from 0 to 15")
         roles.append((role, idx))
+    app = _theme_appearance(doc.get("appearance"))
+    fill = dict(roles).get("fill")
+    if fill is not None:
+        if fill > 7:
+            raise ThemeError("role 'fill' must be a palette entry from 0 to 7 (the console has 8 background colours)")
+        rm = Theme(tid, "", palette, tuple(roles)).remap()
+        clash = [name for name, slots in _FILL_FG if any(rm[s] == fill for s in slots)]
+        if clash:
+            raise ThemeError(f"role 'fill' must differ from the colours of {', '.join(clash)} (that text would vanish on it)")
     lines = doc.get("lines", "default")
     if lines not in LINE_STYLES:
         raise ThemeError("lines is one of: " + ", ".join(LINE_STYLES))
     title = doc.get("title", tid)
     if not isinstance(title, str):
         raise ThemeError("title must be text")
-    return _make(tid, title[:80] or tid, palette, tuple(sorted(roles)), lines)
+    return _make(tid, title[:80] or tid, palette, tuple(sorted(roles)), lines, appearance=app)
 
 
 def resolve(name: str | None, customs: Mapping[str, Any] | None = None) -> Theme:
@@ -249,7 +280,7 @@ def apply_profile(profile: TermProfile, theme: Theme) -> TermProfile:
         g = dataclasses.replace(g, double=g.single)
     is_linux = profile.name.startswith("linux")
     palette = theme.palette if (is_linux or not theme.is_default_palette) else None
-    return dataclasses.replace(profile, palette=palette, glyphs=g, virtual=True)
+    return dataclasses.replace(profile, palette=palette, glyphs=g, virtual=True, look=theme.appearance)
 
 
 def recolour(grid: Grid, remap: tuple[int, ...]) -> Grid:
@@ -266,6 +297,6 @@ IDENTITY = tuple(range(16)) + VIRTUAL_DEFAULTS  # what a render without a theme 
 
 def resolve_virtual(grid: Grid) -> None:
     """Replace the role slots by their default colours in place (a render nobody recolours)."""
-    table = bytes(range(16)) + bytes(VIRTUAL_DEFAULTS) + bytes(range(24, 256))
+    table = bytes(range(16)) + bytes(VIRTUAL_DEFAULTS) + bytes(range(16 + len(VIRTUAL_DEFAULTS), 256))
     grid.fg = bytearray(grid.fg.translate(table))
     grid.bg = bytearray(grid.bg.translate(table))

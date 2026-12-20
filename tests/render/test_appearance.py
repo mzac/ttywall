@@ -138,3 +138,106 @@ def test_acked_keeps_its_tag_and_widget_colour_wins():
     g = Grid(30, 4)
     draw_frame(Canvas(g, glyphs=XTERM.glyphs), app, W.border_style(W.BoxState.CALM, 0), "MESSAGES", "1", W.C_RED)
     assert g.fg[0] == W.C_RED  # the messages box's severity colour is not replaced by the accent
+
+
+# ---- page and theme defaults, fill role (#535) ----
+
+
+def _page_store(boxes, page_app=None, sev=Severity.OK):
+    s = store_for(boxes, sev=sev, grid=(2, 1))
+    if page_app is not None:
+        s.pages["p"]["appearance"] = page_app
+    return s
+
+
+def _theme_profile(doc):
+    from ttywall.render import themes as T
+
+    return T.apply_profile(XTERM, T.theme_from_doc("t", {"palette": ["000000"] * 16, **doc}))
+
+
+def _draw(s, profile=XTERM):
+    return render_page(s, "p", 80, 8, profile, 0, info(now=s.clock(), page_name="p", page_count=1))
+
+
+BOXES = [{"widget": "k8s.nodes", "at": [0, 0, 1, 1], "title": "A"},
+         {"widget": "k8s.nodes", "at": [1, 0, 1, 1], "title": "B", "appearance": {"border": "double", "title": "left"}}]
+
+
+def test_defaults_box_over_page_over_theme():
+    prof = _theme_profile({"appearance": {"border": "heavy", "title": "center"}})
+    top = _draw(_page_store(BOXES), prof).text_lines()[1]
+    assert top.startswith("┏") and "┓" in top  # theme default on box A
+    assert "╗" in top  # box B's own double border wins
+    top = _draw(_page_store(BOXES, {"border": "rounded"}), prof).text_lines()[1]
+    assert top.startswith("╭") and "╗" in top  # page over theme, box over page
+    assert _draw(_page_store(BOXES, {"border": "rounded"})).text_lines()[1].startswith("╭")
+    # the centred title from the theme: A is not at the left edge
+    assert _draw(_page_store(BOXES), prof).text_lines()[1][2] != "A"
+    check_golden("appearance_defaults_80x8", _draw(_page_store(BOXES, {"border": "rounded"}), prof))
+
+
+def test_no_defaults_is_unchanged():
+    assert _draw(_page_store(BOXES)).text_lines() == _draw(_page_store(BOXES, {})).text_lines()
+
+
+def test_default_state_still_wins():
+    g = _draw(_page_store(BOXES, {"border": "heavy"}, sev=Severity.WARN), _theme_profile({}))
+    assert g.fg[80 + 0] == W.C_AMBER
+
+
+FILL_DOC = {"roles": {"fill": 4, "info": 12}, "palette": ["000000", "aa0000", "00aa00", "aaaa00", "0000aa", "aa00aa", "00aaaa", "cccccc",
+                                                "555555", "ff5555", "55ff55", "ffff55", "5555ff", "ff55ff", "55ffff", "ffffff"]}
+
+
+def test_fill_role():
+    from ttywall.render import themes as T
+    from ttywall.render.term import V_FILL
+
+    prof = T.apply_profile(XTERM, T.theme_from_doc("t", FILL_DOC))
+    rm = T.theme_from_doc("t", FILL_DOC).remap()
+    boxes = [{"widget": "k8s.nodes", "at": [0, 0, 1, 1], "title": "A", "appearance": {"fill": True}},
+             {"widget": "k8s.nodes", "at": [1, 0, 1, 1], "title": "B"}]
+    g = T.recolour(_draw(_page_store(boxes), prof), rm)
+    assert g.bg[3 * 80 + 5] == 4 and g.bg[3 * 80 + 45] == 0  # A is filled, B is not
+    # a plain render (no theme) shows the background: the role defaults to it
+    plain = _draw(_page_store(boxes))
+    assert set(plain.bg) <= {0}
+
+
+def test_fill_keeps_state_background():
+    from ttywall.render import themes as T
+
+    prof = T.apply_profile(XTERM, T.theme_from_doc("t", FILL_DOC))
+    boxes = [{"widget": "k8s.nodes", "at": [0, 0, 1, 1], "appearance": {"fill": True, "border": "none"}}]
+    g = T.recolour(_draw(_page_store(boxes, sev=Severity.WARN), prof), T.theme_from_doc("t", FILL_DOC).remap())
+    assert g.bg[80 + 3] == W.C_AMBER and g.bg[3 * 80 + 5] == 4  # the title bar keeps the state, the rest is filled
+
+
+def test_fill_role_checks():
+    from ttywall.render import themes as T
+
+    pal = FILL_DOC["palette"]
+    for roles in ({"fill": 9}, {"fill": 7}, {"fill": 0, "text": 0}, {"fill": 4}, {"fill": 6, "info": 12, "spark": 6}):
+        with pytest.raises(T.ThemeError):
+            T.theme_from_doc("t", {"palette": pal, "roles": roles})
+    with pytest.raises(T.ThemeError):
+        T.theme_from_doc("t", {"palette": pal, "appearance": {"accent": "cyan"}})
+    with pytest.raises(T.ThemeError):
+        T.theme_from_doc("t", {"palette": pal, "appearance": {"border": "wavy"}})
+    assert T.theme_from_doc("t", {"palette": pal, "appearance": {"border": "rounded"}}).doc()["appearance"] == {"border": "rounded"}
+
+
+def test_page_default_schema_matches_config():
+    from ttywall.config import CONFIG_SCHEMA
+    from ttywall.render.appearance import DEFAULT_PROPS
+
+    props = CONFIG_SCHEMA["properties"]["pages"]["additionalProperties"]["properties"]["appearance"]["properties"]
+    assert {k: v.get("enum") for k, v in props.items()} == {k: v.get("enum") for k, v in DEFAULT_PROPS.items()}
+
+
+def test_page_default_is_checked_on_write():
+    from ttywall.config import ConfigError, build_config
+
+    with pytest.raises(ConfigError):
+        build_config({"pages": {"p": {"appearance": {"border": "wavy"}, "boxes": []}}})

@@ -2014,6 +2014,20 @@
       Object.keys(sc.properties).forEach(function (k) { form.appendChild(field('app-' + k, sc.properties[k], (b.app || {})[k], false)); });
       [].forEach.call(form.querySelectorAll('input,select,textarea,button'), function (n) { n.disabled = pageLocked; });
     }
+    // #535: the default look of all boxes of the page (a box's own appearance wins)
+    var pdef = {};
+    function buildPdef() {
+      var sc = layout.defaults_schema, form = $('pe-pdef-form'); if (!sc || !form) return;
+      form.textContent = '';
+      Object.keys(sc.properties).forEach(function (k) { form.appendChild(field('pdef-' + k, sc.properties[k], pdef[k], false)); });
+      [].forEach.call(form.querySelectorAll('input,select,textarea,button'), function (n) { n.disabled = pageLocked; });
+    }
+    function pdefWrite() {
+      if (pageLocked) return; var vals;
+      try { vals = collect($('pe-pdef-form')); } catch (e) { say(e.message); return; }
+      pushUndo(); pdef = {}; Object.keys(vals).forEach(function (k) { pdef[k.replace(/^pdef-/, '')] = vals[k]; }); schedulePreview();
+    }
+    if ($('pe-pdef-form')) $('pe-pdef-form').addEventListener('change', pdefWrite);
     function appWrite() {
       if (psel < 0 || pageLocked) return; var b = pbox[psel], vals;
       try { vals = collect($('pe-app-form')); } catch (e) { say(e.message); return; }
@@ -2079,12 +2093,14 @@
       stripWrite(o);
     });
     function atText(a) { return 'column ' + (a[0] + 1) + ', row ' + (a[1] + 1) + ', ' + a[2] + ' by ' + a[3] + ' cells'; }
-    function snapshot(ats) { return JSON.stringify(pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt, app: b.app }; })); }
+    // the boxes and the page's default look (#535)
+    function snapshot(ats) { return JSON.stringify({ b: pbox.map(function (b, k) { return { widget: b.widget, at: ats ? ats[k] : b.at, title: b.title, opt: b.opt, app: b.app }; }), d: pdef }); }
     function undoButtons() { $('pe-undo').disabled = !pundo.length || pageLocked; $('pe-redo').disabled = !predo.length || pageLocked; }
     function pushUndo(ats) { pundo.push(snapshot(ats)); if (pundo.length > 50) pundo.shift(); predo = []; undoButtons(); }
     function restore(snap, word) {
       moveSeq++;  // an answer to an earlier move must not undo this
-      pbox = JSON.parse(snap); if (psel >= pbox.length) psel = pbox.length - 1;
+      var sn = JSON.parse(snap); pbox = sn.b; if (psel >= pbox.length) psel = pbox.length - 1;
+      if (JSON.stringify(sn.d) !== JSON.stringify(pdef)) { pdef = sn.d; buildPdef(); }
       renderBoxes(); schedulePreview(); say(word); undoButtons();
     }
     function undo() { if (pageLocked || !pundo.length) return; predo.push(snapshot()); restore(pundo.pop(), 'undone'); }
@@ -2414,6 +2430,7 @@
       if ($('page-title-in').value.trim()) doc.title = $('page-title-in').value.trim();
       var mc = Number($('page-mincols').value) || 0, mr = Number($('page-minrows').value) || 0;
       if (mc || mr) doc.min_size = { cols: mc || 1, rows: mr || 1 };
+      if (Object.keys(pdef).length) doc.appearance = pdef;
       if (pkind === 'cameras') doc.graphics = camForm().collect();  // the camera form (camerapage.js) keeps keys it does not know
       else if (pkind === 'clock') doc.graphics = clockForm().collect();  // the clock form (clockpage.js) keeps zones, lamps, countdown
       else if (otherScene()) doc.graphics = pgfx;  // other graphics options (radar, D26) are edited in the YAML/API, kept as they are
@@ -2484,6 +2501,7 @@
       $('page-id').value = o ? o.id : ''; $('page-id').disabled = !!o || pageLocked;
       $('page-title-in').value = d.title || ''; $('page-cols').value = (d.grid || {}).cols || 12; $('page-rows').value = (d.grid || {}).rows || 12;
       $('page-mincols').value = (d.min_size || {}).cols || ''; $('page-minrows').value = (d.min_size || {}).rows || '';
+      pdef = d.appearance && typeof d.appearance === 'object' ? JSON.parse(JSON.stringify(d.appearance)) : {}; buildPdef();
       pbox = (d.boxes || []).map(function (b) {
         var at = (b.at || [0, 0, 1, 1]).slice(); while (at.length < 4) at.push(0);
         return { widget: b.widget, at: at.map(Number), title: b.title || '', opt: b.options && Object.keys(b.options).length ? pretty(b.options) : '', app: b.appearance && typeof b.appearance === 'object' ? b.appearance : {} };
@@ -2670,7 +2688,7 @@
       ROLE_NAMES.forEach(function (r) {
         var sel = el('select', { 'data-role': r, 'aria-label': 'palette entry for role ' + r });
         sel.appendChild(el('option', { value: '', text: '(own)' }));
-        for (var i = 0; i < 16; i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + SLOT_NAMES[i] }));
+        for (var i = 0; i < (r === 'fill' ? 8 : 16); i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + SLOT_NAMES[i] }));
         sel.value = roles && roles[r] != null ? String(roles[r]) : '';
         sel.addEventListener('change', scheduleThemePreview);
         box.appendChild(el('label', {}, [r, sel]));
@@ -2683,6 +2701,9 @@
       $('theme-roles').querySelectorAll('select').forEach(function (s) { if (s.value !== '') roles[s.dataset.role] = Number(s.value); });
       if (Object.keys(roles).length) doc.roles = roles;
       if ($('theme-lines').value !== 'default') doc.lines = $('theme-lines').value;
+      var dv = collect($('theme-def-form')), ap = {};
+      Object.keys(dv).forEach(function (k) { ap[k.replace(/^tdef-/, '')] = dv[k]; });
+      if (Object.keys(ap).length) doc.appearance = ap;
       return doc;
     }
     function scheduleThemePreview() { if (themeTimer) clearTimeout(themeTimer); themeTimer = setTimeout(themePreview, 300); }
@@ -2693,6 +2714,11 @@
         $('prev-info').textContent = visible(d.cols + 'x' + d.rows); drawRuns($('preview'), d.lines, d.palette);
       }, function (e) { $('prev-info').textContent = visible(e.message); });
     }
+    function setThemeDefaults(ap) {  // #535: default border / title / fill of the boxes
+      var form = $('theme-def-form'), sc = layout.defaults_schema; form.textContent = '';
+      Object.keys(sc.properties).forEach(function (k) { form.appendChild(field('tdef-' + k, sc.properties[k], (ap || {})[k], false)); });
+    }
+    $('theme-def-form').addEventListener('change', scheduleThemePreview);
     function editTheme(o, viewOnly) {
       var own = o && !o.builtin && !o.locked;
       themeLocked = ro || (viewOnly && false);
@@ -2702,7 +2728,7 @@
       $('theme-title-in').value = own ? (doc.title || '') : '';
       fillSelect($('theme-base'), layout.themes.map(function (t) { return { value: t.id, label: t.id }; }), o ? o.id : 'dark16');
       fillSelect($('theme-lines'), layout.lines, doc.lines || 'default');
-      setPalette(doc.palette); setRoles(doc.roles || {});
+      setPalette(doc.palette); setRoles(doc.roles || {}); setThemeDefaults(doc.appearance);
       fillSelect($('prev-page'), [{ value: '', label: '(first page)' }].concat(layout.page_names.map(function (n) { return { value: n, label: n }; })), '');
       fillSelect($('prev-size'), sizeOptions(layout.displays), '160x45');
       $('theme-form').dataset.locked = themeLocked ? 'yes' : 'no'; lockAll($('theme-form'));
@@ -2710,7 +2736,7 @@
     }
     $('theme-base').addEventListener('change', function () {
       var t = layout.themes.filter(function (x) { return x.id === $('theme-base').value; })[0];
-      if (t) { setPalette(t.doc.palette); setRoles(t.doc.roles || {}); fillSelect($('theme-lines'), layout.lines, t.doc.lines || 'default'); themePreview(); }
+      if (t) { setPalette(t.doc.palette); setRoles(t.doc.roles || {}); setThemeDefaults(t.doc.appearance); fillSelect($('theme-lines'), layout.lines, t.doc.lines || 'default'); themePreview(); }
     });
     ['theme-lines', 'prev-page', 'prev-size'].forEach(function (id) { $(id).addEventListener('change', scheduleThemePreview); });
     $('prev-go').addEventListener('click', themePreview);

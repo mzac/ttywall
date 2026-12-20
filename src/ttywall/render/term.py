@@ -122,8 +122,8 @@ DARK16_PALETTE: tuple[str, ...] = (
 # Theme role slots (17.3): widgets draw these for "acknowledged", the two flash phases, bars and sparklines.
 # They sit above the 16 console slots; ``render_page`` resolves them to VIRTUAL_DEFAULTS (today's look) unless the
 # profile is a theme's (``virtual``), in which case ``themes.recolour`` maps them through the theme's roles.
-V_ACKED, V_FLASH_A, V_FLASH_A_BG, V_FLASH_B, V_FLASH_B_BG, V_BAR, V_BAR_EMPTY, V_SPARK = range(16, 24)
-VIRTUAL_DEFAULTS = (9, 15, 1, 9, 0, 2, 8, 6)
+V_ACKED, V_FLASH_A, V_FLASH_A_BG, V_FLASH_B, V_FLASH_B_BG, V_BAR, V_BAR_EMPTY, V_SPARK, V_FILL = range(16, 25)
+VIRTUAL_DEFAULTS = (9, 15, 1, 9, 0, 2, 8, 6, 0)
 
 
 @dataclass(frozen=True)
@@ -132,6 +132,7 @@ class TermProfile:
     colors: int = 16
     glyphs: GlyphSet = UNICODE_GLYPHS
     palette: Sequence[str] | None = None  # 16 rrggbb strings, or None
+    look: tuple = ()  # the theme's default box appearance (border, title, fill; #535), see themes.Theme.appearance
     virtual: bool = False  # keep the theme role slots (V_*) in the grid: the caller recolours it (render/themes.py)
 
     def with_glyphs(self, glyphs: GlyphSet, name: str | None = None) -> "TermProfile":

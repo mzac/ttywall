@@ -432,6 +432,15 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
                 "properties": {
                     "title": {"type": "string"},
+                    # #535: default border / title / fill of the boxes of this page (render/appearance.py DEFAULT_PROPS)
+                    "appearance": {
+                        "type": "object", "additionalProperties": False,
+                        "properties": {
+                            "border": {"enum": ["single", "double", "heavy", "rounded", "ascii", "dashed", "none"]},
+                            "title": {"enum": ["left", "center", "hidden"]},
+                            "fill": {"type": "boolean"},
+                        },
+                    },
                     "min_size": {  # below this size the page is skipped in rotation (17.1)
                         "type": "object",
                         "additionalProperties": False,
