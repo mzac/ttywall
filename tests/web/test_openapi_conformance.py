@@ -170,6 +170,7 @@ async def test_layout_and_display_responses_match_the_handlers(wenv):  # noqa: F
     await hit("GET", "/dashboards")
     await hit("GET", "/schedules")
     await hit("GET", "/themes")
+    await hit("GET", "/widgets")
     await hit("POST", "/pages/{id}/rename", "/pages/old/rename", json={"to": "older"})
     await hit("POST", "/pages/delete", json={"ids": ["older"]})
     await hit("DELETE", "/schedules/{id}", "/schedules/night")

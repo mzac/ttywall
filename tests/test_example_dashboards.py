@@ -121,7 +121,7 @@ def _store(clock) -> Store:
     return s
 
 
-@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8)])
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8), (135, 120), (67, 60)])   # the last two: a console turned to portrait (#147)
 @pytest.mark.parametrize("name", sorted(PAGES))
 def test_renders(name, cols, rows):
     s = _store(FakeClock(T0))
@@ -129,5 +129,5 @@ def test_renders(name, cols, rows):
     text = "\n".join(g.text_lines())
     for bad in ("render error", "widget error", "does not exist", "no widget"):
         assert bad not in text, f"{name} {cols}x{rows}: {bad}"
-    if cols >= 160:
+    if cols >= 160 or (name == "example-overview" and rows >= 60):
         check_golden(f"example_{name.removeprefix('example-')}_{cols}x{rows}", g)

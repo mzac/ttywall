@@ -44,10 +44,22 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.stripwidget import OPTIONS_SCHEMA as STRIP
 
         return STRIP
+    if widget == "timeline":  # the core incident timeline (#133)
+        from ttywall.render.timelinewidget import OPTIONS_SCHEMA as TIMELINE
+
+        return TIMELINE
     if widget == "qr":  # the core QR code widget (#132)
         from ttywall.render.qrwidget import OPTIONS_SCHEMA as QR_SCHEMA
 
         return QR_SCHEMA
+    if widget == "problems":  # the built-in problems box (#72)
+        from ttywall.render.layout import PROBLEMS_OPTIONS_SCHEMA
+
+        return PROBLEMS_OPTIONS_SCHEMA
+    if widget == "messages":
+        from ttywall.render.layout import MESSAGES_OPTIONS_SCHEMA
+
+        return MESSAGES_OPTIONS_SCHEMA
     inst, _, wname = widget.partition(".")
     ptype = types.get(inst)
     if not ptype or not wname:
@@ -59,6 +71,11 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
     factory = (getattr(cls, "widgets", None) or {}).get(wname)
     schema = getattr(factory, "options_schema", None)
     return schema if isinstance(schema, Mapping) else None
+
+
+def core_schema(widget: str) -> Mapping[str, Any] | None:
+    """The options schema of a core widget (``problems``, ``value``, ``note``...), None for a source widget."""
+    return _schema_of({}, widget, ()) if "." not in widget else None
 
 
 def _allowed(sub: Mapping[str, Any]) -> str:
