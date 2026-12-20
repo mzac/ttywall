@@ -44,6 +44,8 @@ Both `existingSecret` values are **required**: the chart refuses to render witho
 
 The `ttywall-reader` ClusterRole is read-only (get/list/watch), has no Secrets and no wildcards; CI renders the chart and fails otherwise. It includes `get`/`list` on `metrics.k8s.io` nodes and pods (CPU and memory of the usage widgets; harmless without metrics-server). `rbac.kubeletStats: true` (default `false`) adds `get` on `nodes/proxy` for node disk, network and uptime: that permission reaches the whole kubelet API, exec included, so it is opt-in (kustomize: add `rbac-kubelet-stats.yaml`); see [the kubernetes plugin page](plugins/kubernetes.md#what-each-widget-needs).
 
+The [longhorn plugin](plugins/longhorn.md) needs read access to the `longhorn.io` resources: add `rbac.extraResources: [{apiGroups: [longhorn.io], resources: [volumes, nodes, engines, backups, backupvolumes]}]` (kustomize: add `rbac-longhorn.yaml`). Still get/list/watch only, no Secrets.
+
 ## Plain manifests (kustomize)
 
 ```sh

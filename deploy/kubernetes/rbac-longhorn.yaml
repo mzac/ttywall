@@ -1,0 +1,23 @@
+# OPT-IN, not in the default kustomization: read access to the Longhorn custom resources for the longhorn plugin.
+# list only (the plugin polls; it never watches, never writes, never reads Secrets). Add it to kustomization.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ttywall-longhorn-reader
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [volumes, nodes, engines, backups, backupvolumes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ttywall-longhorn-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ttywall-longhorn-reader
+subjects:
+  - kind: ServiceAccount
+    name: ttywall
+    namespace: ttywall

@@ -64,6 +64,8 @@ rbac:
   create: true
   # Extra read-only resources for enabled plugins, e.g. CRDs:
   #   - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
+  # For the longhorn plugin:
+  #   - {apiGroups: ["longhorn.io"], resources: ["volumes", "nodes", "engines", "backups", "backupvolumes"]}
   # Only get/list/watch is ever granted; secrets and wildcards are rejected by the schema.
   extraResources: []
   # Opt-in: `get` on nodes/proxy for the kubernetes plugin's node disk, network and uptime (kubelet summary).

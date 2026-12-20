@@ -101,6 +101,18 @@ def test_clusterrole_ci_values():
     assert any("talos.dev" in r["apiGroups"] for r in rules)
 
 
+def test_longhorn_extra_resources_pass_the_schema_and_the_checker():
+    v = load("values.yaml")
+    entry = {"apiGroups": ["longhorn.io"], "resources": ["volumes", "nodes", "engines", "backups", "backupvolumes"]}
+    v["rbac"]["extraResources"] = [entry]
+    jsonschema.validate(v, schema())
+    check_rules([{**entry, "verbs": ["get", "list", "watch"]}])
+    docs = fallback_clusterrole([entry])
+    rules = clusterrole_rules(docs)
+    check_rules(rules)
+    assert any("longhorn.io" in r["apiGroups"] for r in rules)
+
+
 @pytest.mark.parametrize("bad", [
     {"verbs": ["get", "create"], "resources": ["pods"], "apiGroups": [""]},
     {"verbs": ["get"], "resources": ["secrets"], "apiGroups": [""]},

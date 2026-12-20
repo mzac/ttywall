@@ -67,6 +67,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "kuma": "ttywall.plugins.kuma:KumaPlugin",
     "librenms": "ttywall.plugins.librenms:LibreNMSPlugin",
     "logql": "ttywall.plugins.logql:LogqlPlugin",
+    "longhorn": "ttywall.plugins.longhorn:LonghornPlugin",
     "mikrotik": "ttywall.plugins.mikrotik:MikrotikPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
