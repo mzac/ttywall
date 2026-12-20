@@ -50,6 +50,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "docker": "ttywall.plugins.docker:DockerPlugin",
     "domains": "ttywall.plugins.domains:DomainsPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
+    "energy": "ttywall.plugins.energy:EnergyPlugin",
     "exec": "ttywall.plugins.exec:ExecPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
     "github": "ttywall.plugins.github:GitHubPlugin",
