@@ -210,6 +210,8 @@ def test_no_coordinates_anywhere():
     for f in root.glob("*.py"):
         if f.name in ("geo.py", "map.py", "osmmap.py"):      # #153: the map modules take the receiver position as input, nothing else here
             continue
+        if f.name in ("weather.py", "weatherdata.py", "wxdash.py"):   # #599: the weather scene's optional page options for the
+            continue                                                   # sunrise (like the suntimes widget), never a source's place
         assert not re.search(r"\b(lat|lon|lng|latitude|longitude)\b", f.read_text(), re.I), f
     sc = scene()
     assert not [a for a in vars(sc) if re.search(r"lat|lon", a)]
