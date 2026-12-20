@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
-from ttywall.plugins._mqtt import MqttAuthError, MqttError, Subscriber
+from ttywall.plugins._mqtt import MqttAuthError, MqttError, Subscriber, topic_matches
 
 # Set by the application: returns ``{"sources": [{id, type, state, last_ok, last_error, interval, duration}],
 # "viewers": int, "mqtt": {configured, connected, last_error}, "started": epoch, "version": str}``.
@@ -52,11 +52,17 @@ _STATE_SEV = {"fresh": Severity.OK, "stale": Severity.WARN, "failed": Severity.C
 _STATE_WORD = {"fresh": "ok", "stale": "stale", "failed": "failed", "auth_failed": "auth"}
 
 
-SYS_VERSION = "$SYS/broker/version"
-SYS_UPTIME = "$SYS/broker/uptime"
-SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active")
-SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")
-SYS_FILTERS = [SYS_VERSION, SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE]   # a fixed list: never a wildcard
+# Where each broker publishes its state. Mosquitto: ``$SYS/broker/...``. EMQX: ``$SYS/brokers/<node>/...`` (``+`` matches the
+# node; a cluster has one set per node; stats and metrics names have their dots turned into ``/``, emqx_sys.erl). NanoMQ
+# and HiveMQ publish no periodic $SYS values (NanoMQ only client connect/disconnect events). The filters are a fixed
+# list, never ``#``.
+SYS_VERSION = ("$SYS/broker/version", "$SYS/brokers/+/version")
+SYS_UPTIME = ("$SYS/broker/uptime", "$SYS/brokers/+/uptime")
+SYS_CLIENTS = ("$SYS/broker/clients/connected", "$SYS/broker/clients/active", "$SYS/brokers/+/stats/connections/count")
+SYS_RATE = ("$SYS/broker/load/messages/received/1min", "$SYS/broker/load/messages/sent/1min")   # messages per minute
+SYS_COUNTERS = ("$SYS/brokers/+/metrics/messages/received", "$SYS/brokers/+/metrics/messages/sent")   # totals: rate is derived
+EMQX_UPTIME = "$SYS/brokers/+/uptime"     # EMQX 5: milliseconds as a bare number; EMQX 4: "1 days, 2 hours, ..."
+SYS_FILTERS = [*SYS_VERSION, *SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE, *SYS_COUNTERS]
 SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
 SYS_STALE = 90.0          # seconds without any $SYS message (the broker sends them every ``sys_interval``, 10 s by default)
 SYS_BACKOFF_MAX = 60.0    # reconnect back-off ceiling
@@ -69,28 +75,63 @@ def _num(payload: bytes) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def read_sys(msgs: Mapping[str, bytes]) -> dict[str, Any]:
-    """``{clients, uptime, rate, version}`` (keys absent when the broker did not say) from the $SYS payloads."""
+def _uptime(topic: str, payload: bytes) -> float | None:
+    """Seconds from Mosquitto's "93784 seconds", EMQX 5's milliseconds or EMQX 4's "1 days, 2 hours, 3 minutes, 4 seconds"."""
+    text = payload[:120].decode("utf-8", "replace").lower()
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*(day|hour|minute|second)", text)
+    if len(parts) > 1:
+        return sum(float(n) * {"day": 86400, "hour": 3600, "minute": 60, "second": 1}[u] for n, u in parts)
+    n = _num(payload)
+    if n is not None and topic_matches(EMQX_UPTIME, topic) and re.fullmatch(r"\s*\d+\s*", text):
+        return n / 1000
+    return n
+
+
+def _found(msgs: Mapping[str, bytes], patterns: tuple[str, ...]) -> list[tuple[str, bytes]]:
+    """``(topic, payload)`` of the first pattern that has any (one per node for a ``+`` pattern)."""
+    for pat in patterns:
+        hit = [(t, v) for t, v in sorted(msgs.items()) if topic_matches(pat, t)]
+        if hit:
+            return hit
+    return []
+
+
+def read_sys(msgs: Mapping[str, bytes], rates: Mapping[str, float] | None = None) -> dict[str, Any]:
+    """``{clients, uptime, rate, version}`` (keys absent when the broker did not say) from the $SYS payloads.
+
+    ``rates`` holds messages per second derived from counter topics (EMQX), by topic."""
     out: dict[str, Any] = {}
-    for t in SYS_CLIENTS:
-        if t in msgs and (n := _num(msgs[t])) is not None:
-            out["clients"] = int(n)
-            break
-    if SYS_UPTIME in msgs and (n := _num(msgs[SYS_UPTIME])) is not None:
-        out["uptime"] = n
-    rates = [n / 60 for t in SYS_RATE if t in msgs and (n := _num(msgs[t])) is not None]
-    if rates:
-        out["rate"] = round(sum(rates), 2)
-    if SYS_VERSION in msgs:
-        v = " ".join(msgs[SYS_VERSION][:200].decode("utf-8", "replace").split())
+    clients = [n for _, v in _found(msgs, SYS_CLIENTS) if (n := _num(v)) is not None]
+    if clients:
+        out["clients"] = int(sum(clients))
+    ups = [n for t, v in _found(msgs, SYS_UPTIME) if (n := _uptime(t, v)) is not None]
+    if ups:
+        out["uptime"] = min(ups)       # a cluster: the youngest node
+    per_min = [n / 60 for t in SYS_RATE if t in msgs and (n := _num(msgs[t])) is not None]
+    per_s = [r for t, r in (rates or {}).items() if any(topic_matches(p, t) for p in SYS_COUNTERS)]
+    if per_min or per_s:
+        out["rate"] = round(sum(per_min) if per_min else sum(per_s), 2)
+    ver = _found(msgs, SYS_VERSION)
+    if ver:
+        v = " ".join(ver[0][1][:200].decode("utf-8", "replace").split())
         out["version"] = "".join(c for c in v if c.isprintable())[:60]
     return out
 
 
 def _complete(msgs: Mapping[str, bytes]) -> bool:
-    """Every value the item shows has arrived."""
-    return SYS_UPTIME in msgs and SYS_VERSION in msgs and any(t in msgs for t in SYS_CLIENTS) \
-        and any(t in msgs for t in SYS_RATE)
+    """Every value the item shows has arrived (a counter-based rate needs two samples, so it is not waited for)."""
+    mosq = any(t.startswith("$SYS/broker/") for t in msgs)
+    return bool(_found(msgs, SYS_UPTIME) and _found(msgs, SYS_VERSION) and _found(msgs, SYS_CLIENTS)
+                and (not mosq or any(t in msgs for t in SYS_RATE)))
+
+
+def _counter_rates(hist: Mapping[str, list[tuple[float, float]]]) -> dict[str, float]:
+    """Messages per second from the oldest to the newest sample of each counter (at least 5 s apart)."""
+    out = {}
+    for t, h in hist.items():
+        if len(h) >= 2 and h[-1][0] - h[0][0] >= 5 and h[-1][1] >= h[0][1]:
+            out[t] = (h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])
+    return out
 
 
 class _Watch:
@@ -98,6 +139,7 @@ class _Watch:
 
     def __init__(self) -> None:
         self.connected = False
+        self.hist: dict[str, list[tuple[float, float]]] = {}   # counter topic -> (monotonic, value) samples
         self.refused = False
         self.host = ""
         self.error = ""
@@ -130,8 +172,13 @@ class SelfPlugin(Plugin):
             "sys_topics": {"type": "boolean", "default": False, "title": "Broker $SYS topics",
                            "description": "Read the MQTT broker's own state (clients, uptime, messages per second, "
                                           "version) from its $SYS topics; read-only. Off by default: the broker's access "
-                                          "rules must let this user read $SYS/broker/#. A broker that cannot be reached is a warning",
+                                          "rules must let this user read $SYS/broker/# (EMQX: $SYS/brokers/#). A broker that cannot be reached is a warning",
                            "x-ttywall": {"order": 10}},
+            "sys_stale": {"type": "number", "minimum": 0, "default": 90, "title": "$SYS stale after",
+                          "description": "Only with $SYS topics: warn when no $SYS message arrived for this many seconds "
+                                         "(0 = never: for a broker without periodic $SYS values, such as NanoMQ or HiveMQ). "
+                                         "Raise it for a broker that sends them rarely",
+                          "x-ttywall": {"unit": "s", "advanced": True}},
             "host": {"type": "string", "maxLength": 253, "title": "Broker",
                      "description": "Only with $SYS topics: another broker's host name. Empty: the broker ttywall uses "
                                     "(Settings > MQTT), with its port, TLS and login", "x-ttywall": {"advanced": True}},
@@ -189,10 +236,11 @@ class SelfPlugin(Plugin):
         assert st is not None
         res["host"], res["refused"] = st.host, st.refused
         age = time.monotonic() - st.last_rx if st.last_rx else None
-        if st.connected and not st.refused and age is not None and age > SYS_STALE:
+        limit = float(ctx.config.get("sys_stale", SYS_STALE))
+        if st.connected and not st.refused and age is not None and limit > 0 and age > limit:
             res["error"] = f"no $SYS update for {int(age)} s"
         elif st.connected:
-            res["reachable"], res["sys"] = True, read_sys(st.msgs)
+            res["reachable"], res["sys"] = True, read_sys(st.msgs, _counter_rates(st.hist))
         else:
             res["error"] = st.error or "connecting"
         return res
@@ -216,6 +264,14 @@ class SelfPlugin(Plugin):
                     m = await sub.next(1.0)
                     if m is not None and m[1]:
                         st.msgs[m[0]] = m[1]
+                        if any(topic_matches(p, m[0]) for p in SYS_COUNTERS) and (n := _num(m[1])) is not None:
+                            h = st.hist.setdefault(m[0], [])
+                            if h and n < h[-1][1]:
+                                h.clear()                 # a counter that went back: the broker restarted
+                            h.append((time.monotonic(), n))
+                            del h[:-40]
+                            while len(h) > 2 and h[-1][0] - h[1][0] >= 60:
+                                del h[0]                   # about a minute of samples
                         st.last_rx = time.monotonic()
                         if not st.settled.is_set() and _complete(st.msgs):
                             st.settled.set()      # the first poll waits for a full set (or SYS_WINDOW), not just the SUBACK
