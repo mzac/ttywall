@@ -82,6 +82,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "pagerduty": "ttywall.plugins.pagerduty:PagerDutyPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
+    "printer3d": "ttywall.plugins.printer3d:Printer3dPlugin",
 }
 
 log = logging.getLogger(__name__)
