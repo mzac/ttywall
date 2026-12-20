@@ -9,6 +9,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ttywall.config import plugins_with_builtin
 from ttywall.web.auth import require
 from ttywall.web.context import CTX, visible
 
@@ -20,7 +21,7 @@ def fact_list(ctx) -> list[dict[str, Any]]:
     cfg, store = ctx.config_getter(), ctx.store
     known = set(store.source_ids())
     out: list[dict[str, Any]] = []
-    for p in sorted(cfg.plugins, key=lambda x: x.id.lower()):
+    for p in sorted(plugins_with_builtin(cfg), key=lambda x: x.id.lower()):  # #445: the built-in self source too
         if p.id not in known:
             continue
         facts = store.view(p.id).facts

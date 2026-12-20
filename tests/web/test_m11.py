@@ -433,6 +433,7 @@ async def test_widgets_list(wenv):
     st, d = await call(e, "get", "widgets")
     names = [w["widget"] for w in d["widgets"]]
     assert names[0] == "problems" and any(n.startswith("clk.") for n in names)
+    assert "self.collectors" in names  # #445: the built-in self source is offered without adding it
 
 
 async def test_view_api_is_open_to_viewers_and_rotates_like_a_dashboard(wenv):

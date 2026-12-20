@@ -743,11 +743,16 @@ BUILTIN_SELF = {"id": "self", "type": "self", "mqtt_alert": False}
 
 
 def builtin_self_wanted(general: Mapping[str, Any] | None, plugins: Any) -> bool:
-    """#445: one implicit ``self`` source (ttywall's own health) so the collector table exists everywhere. Not left out
-    only when the user has a ``self`` instance, owns the id ``self``, or turned it off (``general.self_source: false``)."""
+    """#445: one implicit ``self`` source (ttywall's own health) so the collector table exists everywhere. ``plugins``
+    holds ``PluginConfig``s or source documents (mappings). Left out when the user has a ``self`` instance, owns the id
+    ``self``, or turned it off (``general.self_source: false``)."""
     if (general or {}).get("self_source", True) is False:
         return False
-    return not any(p.type == "self" or p.id == "self" for p in plugins)
+
+    def ident(p: Any) -> tuple[Any, Any]:
+        return (p.get("id"), p.get("type")) if isinstance(p, Mapping) else (p.id, p.type)
+
+    return not any("self" in ident(p) for p in plugins)
 
 
 def plugins_with_builtin(config: "Config") -> list[PluginConfig]:

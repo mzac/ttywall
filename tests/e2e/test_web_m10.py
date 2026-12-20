@@ -372,6 +372,24 @@ def _run(br, base: str, server) -> None:
     pg.click("#g-metrics-clear"); pg.click(".modal button:has-text('Remove')")
     pg.wait_for_selector("#g-metrics_token-state:has-text('No token')")
 
+    # ---- settings: the built-in self source (#445) is on by default and can be turned off ---------------------------
+    widgets = lambda: [w["widget"] for w in pg.evaluate("fetch('/api/v1/widgets').then(r => r.json())")["widgets"]]
+    assert pg.is_checked("#g-selfsource") and "self.collectors" in widgets()
+    shot(pg, "general-self-source")
+    pg.uncheck("#g-selfsource")
+    with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url):
+        pg.click("#general-form button[type=submit]")
+    for _ in range(100):  # the server applies the change within a moment
+        if "self.collectors" not in widgets():
+            break
+        time.sleep(0.1)
+    assert "self.collectors" not in widgets()
+    pg.goto(base + "settings#general"); pg.click("#settings-tabs a[data-tab=general]")
+    assert not pg.is_checked("#g-selfsource")
+    pg.check("#g-selfsource")
+    with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url):
+        pg.click("#general-form button[type=submit]")
+
     # ---- every page at desktop and phone size: no sideways scrolling of the page, nothing broken ----------------
     for size, (wd, ht) in {"desktop": (1280, 800), "phone": (390, 844)}.items():
         pg.set_viewport_size({"width": wd, "height": ht})
