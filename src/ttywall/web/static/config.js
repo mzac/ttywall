@@ -1564,7 +1564,7 @@
     function usedHref(r) {
       var id = encodeURIComponent(r.id);
       if (r.kind === 'schedule') return 'schedules#schedule=' + id;
-      if (r.kind === 'webhook') return 'webhooks';
+      if (r.kind === 'webhook') return 'settings#webhooks';
       if (r.kind === 'display') return '#display=' + id + '&section=content';
       if (r.kind === 'key' && / on display /.test(r.detail)) return '#display=' + id + '&section=keyboard';
       return '#dashboards&edit=' + id;   // a dashboard, or a custom key on one

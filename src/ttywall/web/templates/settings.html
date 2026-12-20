@@ -12,6 +12,7 @@
 <a href="#import-export" role="tab" id="tabl-import-export" aria-controls="tab-import-export" data-tab="import-export">Import and export</a>
 <a href="#mqtt" role="tab" id="tabl-mqtt" aria-controls="tab-mqtt" data-tab="mqtt">MQTT</a>
 <a href="#users" role="tab" id="tabl-users" aria-controls="tab-users" data-tab="users">Users</a>
+<a href="#webhooks" role="tab" id="tabl-webhooks" aria-controls="tab-webhooks" data-tab="webhooks">Webhooks</a>
 <a href="#tokens" role="tab" id="tabl-tokens" aria-controls="tab-tokens" data-tab="tokens">API tokens</a>
 <a href="#viewer-keys" role="tab" id="tabl-viewer-keys" aria-controls="tab-viewer-keys" data-tab="viewer-keys">SSH viewer keys</a>
 </nav>
@@ -120,6 +121,8 @@
   <p><button type="button" id="token-add">Create a token</button></p>
   <table id="tokens-table"><thead><tr><th data-sort="id">Name</th><th data-sort="prefix">Prefix</th><th data-sort="scope">Scope</th><th data-sort="created">Created</th><th data-sort="used">Last used</th><th data-sort="expires">Expires</th><th></th></tr></thead><tbody></tbody></table>
 </section>
+
+{% include "_webhooks_section.html" %}
 
 <section id="tab-viewer-keys" data-tabpanel="viewer-keys" role="tabpanel" aria-labelledby="tabl-viewer-keys" hidden>
 <h2>SSH viewer keys</h2>

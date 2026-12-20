@@ -36,7 +36,7 @@ STATIC = Path(__file__).parent / "static"
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
        ("sources", "Sources", "admin"),
        ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
-       ("timers", "Timers", "read"), ("webhooks", "Webhooks", "admin"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
+       ("timers", "Timers", "read"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
 
@@ -290,19 +290,23 @@ async def schedules_page(request: web.Request) -> web.Response:
     return render(request, "schedules.html", title="Schedules", page="schedules", data=data)
 
 
-@require("admin")
-async def webhooks_page(request: web.Request) -> web.Response:
-    """Inbound webhooks (#151): the hooks, their rules and last deliveries, a test form."""
+def _webhooks_data(request: web.Request) -> dict:
+    """Inbound webhooks (#151): the hooks, their rules and last deliveries, a test form (a Settings section, #549)."""
     from ttywall.core import webhooks as W
     from ttywall.web.api_webhooks import _public_doc, get_hub
 
     ctx = request.app[CTX]
     cfg, hub = ctx.config_getter(), get_hub(request)
-    data = {"webhooks": [_public_doc(ctx, hub, r) for r in ctx.settings.list_objects("webhooks")], "presets": W.PRESETS,
+    return {"webhooks": [_public_doc(ctx, hub, r) for r in ctx.settings.list_objects("webhooks")], "presets": W.PRESETS,
             "readonly": ctx.readonly, "pages": sorted(cfg.pages), "displays": sorted(cfg.displays, key=str.lower),
             "limits": {"body_bytes": W.MAX_BODY, "rate_default": W.DEFAULT_RATE, "signature_header": W.SIGNATURE_HEADER},
             "ingress": ctx.auth.is_ingress(request)}
-    return render(request, "webhooks.html", title="Webhooks", page="webhooks", data=data)
+
+
+@require("admin")
+async def webhooks_page(request: web.Request) -> web.Response:
+    """The old top-level page: now a section of Settings (relative, so it works behind Home Assistant ingress)."""
+    raise web.HTTPFound("settings#webhooks")
 
 
 @require("read")
@@ -365,7 +369,7 @@ async def settings_page(request: web.Request) -> web.Response:
     general, g_locked = _section(st, "general", {})
     mqtt, m_locked = _section(st, "mqtt", {})
     state = mqtt_state_text(ctx.mqtt_status() if ctx.mqtt_status else None)
-    return render(request, "settings.html", title="Settings", page="settings", general=redact(general),
+    return render(request, "settings.html", title="Settings", page="settings", data=_webhooks_data(request), general=redact(general),
                   general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
                   timezone_groups=timezone_groups(), default_timezone=fallback_timezone(ctx.config_getter().raw),
                   current_timezone=ctx.config_getter().timezone,
