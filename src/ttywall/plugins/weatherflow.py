@@ -497,6 +497,8 @@ class WeatherFlowPlugin(Plugin):
         temp = pkt.get("temp")
         slp = tp.sea_level(pkt.get("pressure"), temp, self.elevation)
         extra.append((ts, temp, slp, pkt.get("wind_avg"), rain))
+        if pkt.get("wind_avg") and pkt.get("wind_dir") is not None:
+            self.dir_series.append((ts, float(pkt["wind_dir"]) % 360))
         self._extremes(ts, temp, slp)
         self._hour(ts, temp, slp, pkt)
 
@@ -505,6 +507,9 @@ class WeatherFlowPlugin(Plugin):
             merged = sorted([*self.series, *extra], key=lambda r: r[0])
             self.series.clear()
             self.series.extend(merged[-(self.series.maxlen or len(merged)):])
+            dirs = sorted(self.dir_series)
+            self.dir_series.clear()
+            self.dir_series.extend(dirs[-(self.dir_series.maxlen or len(dirs)):])
 
     def _extremes(self, ts: float, temp: float | None, slp: float | None) -> None:
         if self._day(ts) != self.rain["day"]:
