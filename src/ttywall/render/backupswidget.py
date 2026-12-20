@@ -76,6 +76,7 @@ class Job:
     last_ok: float | None
     source: str
     live: bool  # the source that reported the newest backup is fresh
+    key: str = ""  # "<source>|<item key>" of that item: the keyboard's row key (a problem key when it is one)
     sev: Severity = Severity.OK
     age: float | None = None
 
@@ -114,7 +115,7 @@ def collect(store: Store, options: Mapping[str, Any], now: float) -> list[Job]:
             cur = merged.get(name)
             if cur is None or (ts is not None and (cur.last_ok is None or ts > cur.last_ok)) \
                     or (ts == cur.last_ok and live and not cur.live):
-                merged[name] = Job(name, ts, sid, live)
+                merged[name] = Job(name, ts, sid, live, f"{sid}|{it.key}")
     out = []
     for job in merged.values():
         label, warn, crit = _limits(options, job.name)
@@ -167,9 +168,15 @@ def draw_backups(canvas: Canvas, jobs: list[Job], options: Mapping[str, Any]) ->
         canvas.text_ellipsis(0, 0, "all backups fresh" if options.get("hide_ok") else "no backup jobs reported",
                              w, W.C_GREEN if options.get("hide_ok") else W.C_DIM)
         return
-    rows = h if len(jobs) <= h else max(1, h - 1)
+    # keyboard (17.8): every row is announced, and the list starts at canvas.scroll when the box was scrolled
+    off = min(max(0, canvas.scroll), len(jobs) - 1)
+    avail = jobs[off:]
+    reserve = 1 if h >= 2 and (off > 0 or len(avail) > h) else 0
+    shown = avail[: max(1, h - reserve)]
+    if canvas.marker is not None:
+        canvas.marker.keys, canvas.marker.first, canvas.marker.explicit = [j.key for j in jobs], off, True
     show_src = w >= 52
-    for y, j in enumerate(jobs[:rows]):
+    for y, j in enumerate(shown):
         fg = W.C_RED if j.sev is Severity.CRIT else W.C_AMBER if j.sev is Severity.WARN else W.C_LIGHTGREEN
         dim = not j.live
         age = "never" if j.age is None else fmt_backup_age(j.age)
@@ -178,8 +185,14 @@ def draw_backups(canvas: Canvas, jobs: list[Job], options: Mapping[str, Any]) ->
         canvas.text_ellipsis(max(0, x), y, tail, w, W.C_DIM if dim else fg, bold=j.sev is Severity.CRIT and not dim)
         room = max(0, x - 1)
         if show_src and room > 24:
-            canvas.text_ellipsis(x - 1 - min(12, len(j.source)), y, sanitize(j.source)[:12], 12, W.C_DIM)
-            room -= min(12, len(j.source)) + 1
+            src = sanitize(j.source)[:12]
+            canvas.text_ellipsis(x - 1 - len(src), y, src, 12, W.C_DIM)
+            room -= len(src) + 1
         canvas.text_ellipsis(0, y, j.name, room, W.C_DIM if dim else W.C_GREY)
-    if len(jobs) > rows:
-        canvas.text_ellipsis(0, h - 1, f"+{len(jobs) - rows} more", w, W.C_DIM)
+        canvas.row(y, j.key)
+    if reserve and len(shown) < h:
+        more = len(avail) - len(shown)
+        note = f"+{more} more" if more else ""
+        if off > 0:
+            note = (note + "  " if note else "") + f"{off} above"
+        canvas.text_ellipsis(0, len(shown), note, w, W.C_DIM)

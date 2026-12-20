@@ -92,3 +92,19 @@ def test_golden(cols, rows):
 
 def test_age_in_hours_below_100h():
     assert [B.fmt_backup_age(x) for x in (30, 600, 30 * 3600, 99 * 3600, 100 * 3600)] == ["30s", "10m", "30h", "99h", "4d"]
+
+
+def test_keyboard_rows_and_scroll():
+    from ttywall.render.cells import BoxMark
+
+    s = mk_store()
+    jobs = B.collect(s, {}, T0)
+    g = Grid(38, 3)
+    c = Canvas(g, glyphs=LINUX_BLOCKS.glyphs)
+    c.marker = BoxMark(0, "backups", "BACKUPS", "", 0, 0, 38, 3)
+    c.scroll = 2
+    B.draw_backups(c, jobs, {})
+    assert c.marker.keys == [j.key for j in jobs] and c.marker.first == 2
+    assert [r[3] for r in c.marker.rows] == [jobs[2].key, jobs[3].key]
+    assert jobs[0].key == "k8s|b/apps/old"
+    assert "+1 more  2 above" in g.text_lines()[2]
