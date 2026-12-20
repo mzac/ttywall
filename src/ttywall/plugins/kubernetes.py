@@ -599,12 +599,16 @@ class KubernetesPlugin(Plugin):
                                 "description": "Patterns of 'namespace/name' (* and ? allowed) for CronJobs that run backups: "
                                                "each is offered to the core backups widget with its last successful run",
                                 "x-ttywall": {"order": 9, "group": "Scope"}},
-            "backup_warn_age": {"type": "string", "default": "26h", "title": "Backup late (warn)",
+            "backup_warn_age": {"type": "string", "default": "26h", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$",
+                                "title": "Backup late (warn)",
                                 "description": "A backup CronJob without a successful run for this long is a warning "
-                                               "(seconds, or 30m / 26h / 2d); 0 = never a problem",
+                                               "(seconds, or 30m / 26h / 2d; at least its schedule's longest gap + 2h); "
+                                               "0 = never a problem",
                                 "x-ttywall": {"order": 9, "group": "Scope"}},
-            "backup_crit_age": {"type": "string", "default": "50h", "title": "Backup late (critical)",
-                                "description": "Same, critical; a CronJob that never succeeded counts from its creation",
+            "backup_crit_age": {"type": "string", "default": "50h", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$",
+                                "title": "Backup late (critical)",
+                                "description": "Same, critical (at least twice the schedule's longest gap + 2h); a CronJob "
+                                               "that never succeeded counts from its creation",
                                 "x-ttywall": {"order": 9, "group": "Scope"}},
             "pod_namespaces": {"type": "array", "items": {"type": "string"}, "title": "Pod problems: only these namespaces",
                                "description": "Pod problems and the unhealthy-pods widget only look here (empty = all in scope)",
@@ -1196,8 +1200,14 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
             continue  # a later run of the same CronJob succeeded
         add(f"job/{ns}/{name}", f"{ns}/{name}", S("job_failed"), f"Job failed: {failed.get('reason', '')}", j,
             ts(failed.get("lastTransitionTime")), {"kind": "Job", "namespace": ns})
+    # CronJobs that run backups get a backup item below instead of the generic "no success" one (one problem per job)
+    patterns = [str(x).lower() for x in cfg.get("backup_cronjobs") or () if str(x).strip()]
+
+    def is_backup(ns: str, name: str) -> bool:
+        return any(fnmatch.fnmatchcase(f"{ns}/{name}".lower(), pat) for pat in patterns)
+
     for (ns, name), c in sorted(caches.get("cronjobs", {}).items()):
-        if skip(c) or (c.get("spec") or {}).get("suspend"):
+        if skip(c) or (c.get("spec") or {}).get("suspend") or is_backup(ns, name):
             continue
         period = cron_period(str((c.get("spec") or {}).get("schedule", "")))
         if not period:
@@ -1209,27 +1219,25 @@ def evaluate(caches: Mapping[str, Mapping[Any, Mapping[str, Any]]], now: float, 
                 {"kind": "CronJob", "namespace": ns})
 
     # CronJobs that run backups, for the core backups widget (render/backupswidget.py)
-    patterns = [str(x).lower() for x in cfg.get("backup_cronjobs") or () if str(x).strip()]
     if patterns:
-        from ttywall.config import ConfigError, parse_duration
-
         def _age(key: str, default: float) -> float:
-            try:
-                return parse_duration(cfg.get(key, default))
-            except ConfigError:
-                return default
+            m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", str(cfg.get(key, default)))
+            return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else default
 
         # the same limits as the backups widget's defaults; the widget measures the age itself and ignores this
-        # severity, so a late backup is one problem (here) and one box state (there), never counted twice
+        # severity, so a late backup is one problem (here) and one box state (there), never counted twice. A job
+        # that runs less often than daily gets at least its schedule's longest gap (+2h) before it is late
         bk_warn, bk_crit = _age("backup_warn_age", 26 * 3600.0), _age("backup_crit_age", 50 * 3600.0)
         for (ns, name), c in sorted(caches.get("cronjobs", {}).items()):
-            if skip(c) or not any(fnmatch.fnmatchcase(f"{ns}/{name}".lower(), pat) for pat in patterns):
+            if skip(c) or not is_backup(ns, name):
                 continue
+            period = cron_period(str((c.get("spec") or {}).get("schedule", ""))) or 0.0
+            warn = max(bk_warn, period + 7200) if bk_warn else 0.0
+            crit = max(bk_crit, 2 * period + 7200) if bk_crit else 0.0
             last = ts((c.get("status") or {}).get("lastSuccessfulTime"))
             base = last or ts(meta(c).get("creationTimestamp")) or now
             age = max(0.0, now - base)
-            sev = Severity.CRIT if bk_crit and age >= bk_crit else Severity.WARN if bk_warn and age >= bk_warn \
-                else Severity.OK
+            sev = Severity.CRIT if crit and age >= crit else Severity.WARN if warn and age >= warn else Severity.OK
             add(f"backup/{ns}/{name}", f"{ns}/{name}", sev,
                 (f"backup late: last success {fmt_age(age)} ago" if last else f"backup late: no success in {fmt_age(age)}")
                 if sev is not Severity.OK else

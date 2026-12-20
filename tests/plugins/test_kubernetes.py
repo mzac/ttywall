@@ -1287,3 +1287,26 @@ def test_late_backup_cronjob_is_a_problem():
                                                       "backup_crit_age": "10d"}, {}, "m")[0]}
     assert items["backup/apps/b-backup"].severity is Severity.OK
     assert items["backup/apps/c-backup"].severity is Severity.CRIT
+
+
+def test_late_backup_cronjob_follows_its_schedule_and_is_one_problem():
+    from ttywall.plugins.kubernetes import KubernetesPlugin, evaluate
+
+    cj = lambda n, sched, last: {"metadata": {"name": n, "namespace": "apps", "creationTimestamp": "2098-01-01T00:00:00Z"},
+                                 "spec": {"schedule": sched}, "status": {"lastSuccessfulTime": last}}
+    caches = {"cronjobs": {("apps", "weekly-backup"): cj("weekly-backup", "0 3 * * 0", "2098-12-26T03:00:00Z"),
+                           ("apps", "daily-backup"): cj("daily-backup", "0 3 * * *", "2098-12-26T03:00:00Z"),
+                           ("apps", "report"): cj("report", "0 3 * * *", "2098-12-26T03:00:00Z")}}
+    now = ts_of("2099-01-01T12:00:00Z")  # 6.4 days after the last success of each
+    items = {i.key: i for i in evaluate(caches, now, {"backup_cronjobs": ["apps/*-backup"]}, {}, "m")[0]}
+    assert items["backup/apps/weekly-backup"].severity is Severity.OK  # within one week + 2h
+    assert items["backup/apps/daily-backup"].severity is Severity.CRIT
+    # a backup CronJob is one problem (its backup item), not also the generic "no success" CronJob problem
+    assert "cronjob/apps/daily-backup" not in items and "cronjob/apps/weekly-backup" not in items
+    assert items["cronjob/apps/report"].severity is Severity.WARN
+    schema = KubernetesPlugin.config_schema["properties"]
+    import re
+    for key in ("backup_warn_age", "backup_crit_age"):
+        pat = re.compile(schema[key]["pattern"])
+        assert all(pat.match(v) for v in ("0", "26h", "90m", "2d", "3600"))
+        assert not any(pat.match(v) for v in ("", "soon", "-1h"))

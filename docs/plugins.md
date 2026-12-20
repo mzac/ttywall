@@ -535,7 +535,7 @@ the same name from several sources are one job with the newest time. Options (`r
 follows the stale or failed state of the sources; the widget raises no problems of its own (the box is the display), and
 a page holds on a crit when a backups box reads a source that has one. Built in: `kubernetes` (option `backup_cronjobs`,
 patterns of `namespace/name`; the source itself raises a warn/crit item, a problem, when a job is late, limits
-`backup_warn_age`/`backup_crit_age`, default 26h/50h, so late backups reach the problems list, flashing and MQTT; the
+`backup_warn_age`/`backup_crit_age`, default 26h/50h, at least the schedule's longest gap + 2h, so late backups reach the problems list, flashing and MQTT; the
 widget ignores that severity and keeps its own limits, so nothing is counted twice). Stale sources show their jobs dimmed. Works from 30x4 characters.
 
 **`strip`** (core, no source prefix, issue #159) is one line (two when narrow) with one coloured cell per source, such as
