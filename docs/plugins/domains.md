@@ -26,6 +26,25 @@ If a registry fails for one domain (rate limit, outage), the earlier answer of t
 days, marked "earlier answer"; after that the domain is `unknown`. When no domain can be looked up at all the source
 is `failed`, not "all fine".
 
+## Checked against real registries
+
+On 2026-12-20 the lookups were run against the live IANA bootstrap file and the public RDAP servers, using only the
+registries' own and reserved names: `example.com`, `example.net`, `iana.org`, `nic.fr`, `nic.uk`, `nic.nl`, `nic.cz`,
+`nic.pl`, `nic.no`, `nic.ca`; `nic.ch`, `denic.de`, `nic.io`, `nic.it`, `nic.at`, `nic.se`, `nic.jp`, `nic.us`,
+`nic.eu` and `nic.dk` have no RDAP server in the bootstrap file. What differs between registries, and what the source does:
+
+- Expiry: Verisign, PIR-style gTLD servers, `nic.fr`, `nic.cz` and `nic.pl` publish an `expiration` event. Nominet
+  (`.uk`), SIDN (`.nl`) and Norid (`.no`) do not: the domain is `unknown` ("the registry publishes no expiry date").
+- Dates come as `Z`, as `+00:00`, with milliseconds or with nanoseconds; all are read.
+- Status words come as `client transfer prohibited`, `serverDeleteProhibited` or `locked` (SIDN); they are
+  normalised, and a registry may send none.
+- A registry may send an empty or no nameserver list; the nameserver check then compares empty sets.
+- Name restrictions: a 404 can carry an RFC 9083 error object (for example `.ca` for a restricted name); its
+  description is shown after "not found at the registry".
+- HTTP 429 is shown with the `Retry-After` value when sent; the earlier answer stays on screen for up to three days.
+  A 429 could not be provoked against the live servers (one request each), it is covered by the fake server only.
+- Redirects are followed.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->

@@ -63,6 +63,16 @@ def _when(text: Any) -> float | None:
     return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def _error_text(body: Any) -> str:
+    """The reason in an RDAP error object (RFC 9083 section 6: ``description`` is a list of lines)."""
+    if not isinstance(body, dict):
+        return ""
+    desc = body.get("description")
+    if isinstance(desc, list):
+        desc = " ".join(str(x) for x in desc)
+    return _clean(desc or body.get("title") or "", 90)
+
+
 def _registrar(body: Mapping[str, Any]) -> str:
     for ent in body.get("entities") or []:
         if not isinstance(ent, dict) or "registrar" not in (ent.get("roles") or []):
@@ -86,8 +96,8 @@ def parse_record(body: Any) -> dict[str, Any]:
         raise ValueError("unexpected RDAP answer")
     expires = None
     for ev in body.get("events") or []:
-        if isinstance(ev, dict) and ev.get("eventAction") == "expiration":
-            expires = _when(ev.get("eventDate"))
+        if isinstance(ev, dict) and str(ev.get("eventAction", "")).strip().lower() == "expiration":
+            expires = _when(ev.get("eventDate")) or expires
     status = sorted({re.sub(r"[^a-z]", "", str(s).lower()) for s in body.get("status") or [] if isinstance(s, str)})
     ns = sorted({_clean(n.get("ldhName"), 80).lower().rstrip(".") for n in body.get("nameservers") or []
                  if isinstance(n, dict) and n.get("ldhName")})
@@ -143,13 +153,20 @@ class DomainsPlugin(Plugin):
 
     # ---- RDAP ----------------------------------------------------------------------------------------------
 
-    async def _get_json(self, ctx: Context, url: str, what: str) -> Any:
+    async def _get_json(self, ctx: Context, url: str, what: str, not_found_detail: bool = False) -> Any:
         headers = {"Accept": "application/rdap+json, application/json", "User-Agent": USER_AGENT}
         async with ctx.http().get(url, headers=headers) as r:
             if r.status == 404:
+                if not_found_detail:  # the registry may say why (usage restrictions, reserved name)
+                    try:
+                        why = _error_text(json.loads(await read_capped(r, MAX_BODY, what)))
+                    except (ValueError, ConnectionError, OSError):
+                        why = ""
+                    raise DomainLookupError("not found at the registry" + (f": {why}" if why else ""))
                 return None
             if r.status == 429:
-                raise ConnectionError(f"{what} rate limited the request (HTTP 429)")
+                after = _clean(r.headers.get("Retry-After", ""), 20)
+                raise ConnectionError(f"{what} rate limited the request (HTTP 429" + (f", retry after {after}" if after else "") + ")")
             if r.status in (401, 403):
                 raise ConnectionError(f"{what} refused the request (HTTP {r.status})")
             if r.status != 200:
@@ -209,7 +226,8 @@ class DomainsPlugin(Plugin):
             if wait > 0:
                 await asyncio.sleep(wait + random.uniform(0, self.pause / 4))
             try:
-                body = await self._get_json(ctx, f"{base.rstrip('/')}/domain/{quote(domain, safe='')}", f"the RDAP server for {domain}")
+                body = await self._get_json(ctx, f"{base.rstrip('/')}/domain/{quote(domain, safe='')}", f"the RDAP server for {domain}",
+                                            not_found_detail=True)
             finally:
                 self._last_hit[host] = time.monotonic()
         if body is None:
@@ -317,7 +335,7 @@ class DomainsPlugin(Plugin):
         exp = rec["expires"]
         if exp is None:
             sev = Severity.UNKNOWN
-            parts.append("no expiry date published")
+            parts.append("the registry publishes no expiry date")
         else:
             days = int((exp - now) // 86400)
             when = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d")
