@@ -1,4 +1,5 @@
-"""Fake Cloudflare API v4 (zones, accounts, tunnels, DNS records, certificate packs; synthetic data, GET only)."""
+"""Fake Cloudflare API v4 (zones, accounts, tunnels, DNS records, certificate packs, SSL setting and the GraphQL
+analytics query; synthetic data, GET only plus POST of a read query to /client/v4/graphql)."""
 
 from __future__ import annotations
 
@@ -32,6 +33,14 @@ class FakeCloudflare(FakeBase):
         self.raw: str | None = None
         self.status_override: int | None = None
         self.page_size = 50
+        self.ssl: dict[str, str] = {"z1": "full", "z2": "strict"}
+        # hourly analytics per zone: {zone id: [(ISO hour, requests, bytes, threats), ...]}
+        self.analytics: dict[str, list[tuple[str, int, int, int]]] = {}
+        self.graphql_errors: list[dict[str, Any]] | None = None
+        self.queries: list[dict[str, Any]] = []
+
+    def allowed(self, method: str, path: str) -> bool:
+        return method == "GET" or (method == "POST" and path == "/client/v4/graphql")
 
     def _page(self, request: web.Request, rows: list[Any]) -> web.Response:
         per = min(int(request.query.get("per_page", 20)), self.page_size)
@@ -58,6 +67,19 @@ class FakeCloudflare(FakeBase):
             if request.query.get("is_deleted") != "false":
                 return web.Response(status=400)
             return self._page(request, self.tunnels)
+        if p == "/client/v4/graphql":
+            return await self._graphql(request)
+        if p.startswith("/client/v4/zones/") and p.endswith("/settings/ssl"):
+            zid = p.split("/")[4]
+            if zid not in self.ssl:
+                return web.Response(status=404)
+            return web.json_response({"success": True, "errors": [],
+                                      "result": {"id": "ssl", "value": self.ssl[zid], "editable": True}})
+        if p.startswith("/client/v4/zones/") and p.endswith("/dns_records") and "name" not in request.query:
+            rows = self.records.get(p.split("/")[4], [])
+            body = {"success": True, "errors": [], "result": rows[:1],
+                    "result_info": {"page": 1, "per_page": 1, "count": min(1, len(rows)), "total_count": len(rows)}}
+            return web.json_response(body)
         if p.startswith("/client/v4/zones/") and p.endswith("/dns_records"):
             zid = p.split("/")[4]
             rows = [r for r in self.records.get(zid, []) if r["name"] == request.query.get("name")
@@ -66,3 +88,18 @@ class FakeCloudflare(FakeBase):
         if p.startswith("/client/v4/zones/") and p.endswith("/ssl/certificate_packs"):
             return self._page(request, self.packs.get(p.split("/")[4], []))
         return web.Response(status=404)
+
+    async def _graphql(self, request: web.Request) -> web.Response:
+        from ttywall.plugins.cloudflare import TRAFFIC_QUERY
+
+        body = await request.json()
+        self.queries.append(body)
+        if body.get("query") != TRAFFIC_QUERY or "mutation" in body.get("query", ""):
+            self.violations.append(("POST", "graphql: unexpected query"))
+            return web.Response(status=400)
+        if self.graphql_errors is not None:
+            return web.json_response({"data": None, "errors": self.graphql_errors})
+        zid = body["variables"]["zone"]
+        groups = [{"dimensions": {"datetime": t}, "sum": {"requests": r, "bytes": b, "threats": x}}
+                  for t, r, b, x in self.analytics.get(zid, [])]
+        return web.json_response({"data": {"viewer": {"zones": [{"httpRequests1hGroups": groups}]}}, "errors": None})
