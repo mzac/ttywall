@@ -44,6 +44,7 @@ class Ticket:
     title: str = ""
     assignee: str = ""
     sla: str = ""  # "" | "risk" | "breached" (a source with service levels, e.g. Jira Service Management)
+    in_progress: bool = False  # somebody works on it (a source with such a state, or a label mapped to it)
 
 
 @dataclass(frozen=True)
@@ -197,9 +198,11 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
             continue
         taken.add(key)
         detail = " - ".join(x for x in (_tag(t), t.group, "assigned" if t.assigned else "unassigned",
+                                        "in progress" if t.in_progress else "",
                                         {"risk": "SLA at risk", "breached": "SLA breached"}.get(t.sla, "")) if x)
+        state = "in_progress" if t.in_progress else "assigned" if t.assigned else "open"
         labels = {"kind": t.kind, "queue": name, "priority": t.priority or "none", "id": t.id, "group": t.group,
-                  "state": "assigned" if t.assigned else "open", "assigned": "yes" if t.assigned else "no"}
+                  "state": state, "assigned": "yes" if t.assigned else "no"}
         if t.sla:
             labels["sla"] = t.sla
         if show == "titles" and t.title:
@@ -208,7 +211,7 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
             labels["assignee"] = clean(t.assignee, 40)
         label_title = f"{t.id} {clean(t.title)}" if show == "titles" and t.title else t.id
         items.append(Item(key, label_title, s, detail[:80], since=t.opened or None,
-                          upstream_ack=t.assigned and o.acked_when == "assigned" and not t.sla,  # a service level at stake still flashes
+                          upstream_ack=(t.assigned or t.in_progress) and o.acked_when == "assigned" and not t.sla,  # a service level at stake still flashes
                           labels=labels))
     qs = Severity.OK
     if q.crit is not None and res.total >= q.crit:
@@ -341,7 +344,7 @@ class TicketsWidget:
             rows.append((Cell(tid.split("/", 1)[1] if strip else tid, SEV_FG.get(i.severity, C_GREY), i.severity >= Severity.WARN),
                          Cell("-" if pri == "none" else pri.upper(), SEV_FG.get(i.severity, C_GREY)),
                          fmt_age(view.now - i.since) if i.since else "-", Cell(lb.get("title", ""), C_WHITE),
-                         lb.get("queue", ""), lb.get("state", ""), lb.get("assignee", "")))
+                         lb.get("queue", ""), lb.get("state", "").replace("_", " "), lb.get("assignee", "")))
         if not more or canvas.h < 3:
             draw_table(canvas, TICKET_COLUMNS, rows)
             return
