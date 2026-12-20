@@ -281,3 +281,51 @@ def test_text_version_lines():
     rows = [t for t, _ in lines_of(full(), "Northfield")]
     assert rows[0] == "Northfield" and "21.4 °C" in rows[2] and "14 km/h" in rows[3] and "1016.4 hPa" in rows[4]
     assert "---" in "".join(t for t, _ in lines_of({}, "x"))
+
+
+def _settle(s, t):
+    s.render(t)
+    for _ in range(200):
+        if not s._busy():
+            break
+        time.sleep(0.05)
+    return s.render(t + 0.01)
+
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+def test_the_key_bar_does_not_cover_the_picture(style):
+    """With key hints showing, the picture fits above the bar (the owner saw the bottom row cut off)."""
+    s = scene(1920, 1080, style=style)
+    _settle(s, T)
+    assert s.off[1] + s.pic[1] == 1080 - (1080 - s.pic[1]) // 2 * 2 or s.pic[1] <= 1080
+    s.set_hints((("1", "page", 0),), "", "")
+    _settle(s, T + 1)
+    bar = s._bar_height()
+    assert s._bar == bar and s.off[1] + s.pic[1] <= 1080 - bar
+    s.set_hints((), "", "")
+    _settle(s, T + 2)
+    assert s._bar == 0 and s.pic[1] == 1080
+
+
+@pytest.mark.parametrize("style", ["dashboard", "pro"])
+@pytest.mark.parametrize("kmh,deg", [(0.5, 55), (3, 55), (5, 235), (14, 250), (40, 90), (25, 0), (25, 180)])
+def test_the_windsock_stays_above_its_ground_line(style, kmh, deg):
+    """A limp sock is shorter than the pole, so it never reaches the text under the sock (any direction, any phase)."""
+    from ttywall.render.gfx import wxcanvas as K
+
+    s = scene(1920, 1080, style=style)
+    f = full()
+    f.update(wind=kmh, wind_2min=kmh, wind_dir=deg, wind_2min_dir=deg, wind_gust=kmh * 1.6, wind_lull=kmh * 0.4)
+    s.set_data(f)
+    _settle(s, T)
+    px, gy, ty = s._sock_spec()
+    s.set_motion(True)
+    for i in range(12):
+        step = i + 1
+        img, (ox, oy) = s._sock_overlay(step)
+        a = img.getchannel("A")
+        bbox = a.point(lambda v: 255 if v > 40 else 0).getbbox()
+        assert bbox is not None
+        lowest = oy + bbox[3]
+        ground = s.off[1] + gy * s.pic[1] / K.REF_H
+        assert lowest <= ground + 14 * s.scale + 2, (style, kmh, deg, step)   # the ground ellipse's half height

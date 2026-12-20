@@ -69,11 +69,9 @@ class WeatherScene:
         self.max_fps = 15.0
         self.motion_draws = 0
         # picture state
-        s = min(self.size[0] / K.REF_W, self.size[1] / K.REF_H)
-        self.scale = s
-        self.pic = (max(1, round(K.REF_W * s)), max(1, round(K.REF_H * s)))
-        self.off = ((self.size[0] - self.pic[0]) // 2, (self.size[1] - self.pic[1]) // 2)
         self.too_small = self.size[0] < MIN_W or self.size[1] < MIN_H
+        self._bar = -1
+        self._set_geometry(0)
         self._base: Image.Image | None = None
         self._base_key: Any = None
         self._base_data: dict | None = None
@@ -84,6 +82,24 @@ class WeatherScene:
         self._out: Image.Image | None = None
         self._out_key: Any = None
         self.builds = 0
+
+    def _bar_height(self) -> int:
+        """Height of the key bar strip (as drawn by ``ClockScene._draw_hints``) plus the alert border under it."""
+        h = self.size[1]
+        fs = max(13, min(26, round(h / 40)))
+        return round(fs * 1.75) + 6 + (max(2, h // 160) if self.alerts else 0)
+
+    def _set_geometry(self, bar: int) -> None:
+        """Fit the picture into the display above a key bar of ``bar`` pixels (0: the whole display), centred."""
+        if bar == self._bar:
+            return
+        self._bar = bar
+        w, h = self.size[0], max(16, self.size[1] - bar)
+        s = min(w / K.REF_W, h / K.REF_H)
+        self.scale = s
+        self.pic = (max(1, round(K.REF_W * s)), max(1, round(K.REF_H * s)))
+        self.off = ((w - self.pic[0]) // 2, (h - self.pic[1]) // 2)
+        self._sock = None
 
     # ---- inputs (called under the pump lock) -------------------------------------------------------------------------
     def palette(self) -> bytes:
@@ -128,22 +144,24 @@ class WeatherScene:
         o = dict(self.opts)
         return self.mod.make_data(self._facts, self._fc_facts, t, o)
 
-    def _draw_base(self, d: dict, k: Any) -> Image.Image:
-        """The whole static picture at the display's size (letterboxed)."""
-        ss = 3 if self.scale <= 1.01 else 2
-        c = K.C(scale=self.scale * ss / K.SS)         # canvas at ss x supersampling
+    def _draw_base(self, d: dict, k: Any, geom: tuple | None = None) -> Image.Image:
+        """The whole static picture at the display's size (letterboxed above the key bar, if any)."""
+        scale, pic_size, off = geom or (self.scale, self.pic, self.off)
+        ss = 3 if scale <= 1.01 else 2
+        c = K.C(scale=scale * ss / K.SS)         # canvas at ss x supersampling
         self.mod.draw_static(c, d, log)
-        pic = c.done(*self.pic)
+        pic = c.done(*pic_size)
         out = Image.new("RGB", self.size, K.BG)
-        out.paste(pic, self.off)
+        out.paste(pic, off)
         return out
 
     def _start_build(self, t: float, key: Any) -> None:
         d = self._data(t)
+        geom = (self.scale, self.pic, self.off)      # taken now: the bar may come or go while the thread draws
 
         def work() -> None:
             try:
-                img = self._draw_base(d, key)
+                img = self._draw_base(d, key, geom)
                 with self._build_lock:
                     self._ready = (key, img, d)
             except Exception:   # noqa: BLE001 a bug in a card must not stop the pump: keep the last picture
@@ -201,7 +219,8 @@ class WeatherScene:
     def render(self, t: float) -> Image.Image:
         if self.too_small:
             return self._notice()
-        key = (self._version, self._bucket(t))
+        self._set_geometry(self._bar_height() if any(self._hints) else 0)
+        key = (self._version, self._bucket(t), self._bar)
         with self._build_lock:
             ready, self._ready = self._ready, None
         if ready is not None:
@@ -223,7 +242,8 @@ class WeatherScene:
         step = self._sock_step(t)
         if step:
             self.motion_draws += 1
-        ov = self._sock_overlay(step)
+        same = self._base_key is not None and self._base_key[-1] == self._bar   # the sock fits the picture under it
+        ov = self._sock_overlay(step) if same else None
         border = self._border(t)
         bkey = (self._banner[:5], int(t) % 2 if self._banner and self._banner[3] else 0) if self._banner else None
         okey = (id(base), step, border, bkey, self._help, self._hints)

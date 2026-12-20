@@ -327,41 +327,44 @@ def pill(c, x, y, text, size, fg, bg, anchor="l", pad=12, h=None, bold=True):
 
 
 def windsock(c, px, ground_y, top_y, kmh, from_deg, gust, lull, phase=0.0):
-    """The windsock; ``phase`` (radians) moves the flutter of the tail: a still frame is phase 0."""
+    """The windsock seen from the side: it points left or right with the downwind east/west component (the compass
+    next to it gives the exact direction), lifts from hanging to straight out at 15 kt and is shorter when limp, so it
+    never reaches below the ground line. ``phase`` (radians) moves it: the whole sock bobs a few degrees up and down and
+    the tail waves (more when gusty); a still frame is phase 0."""
     kt = kmh / 1.852
     e = min(1.0, kt / 15.0)
-    theta = math.radians(90 * e ** 0.7)          # from hanging (0) to straight out (90)
-    hd = math.radians((from_deg + 180) % 360)    # the sock points downwind
-    hx, hz = math.sin(hd), math.cos(hd)          # hz > 0: away from the viewer (north is "into" the picture)
-    k = 0.38                                     # oblique view: depth shows as height
-    # ground ellipse with points of the compass
-    c.ellipse(px, ground_y, 72, 17, fill=mix(CARD, BG, 0.5), outline=(46, 54, 70), width=1.5)
-    for lab, gx, gy in (("N", 0, -17), ("S", 0, 17), ("E", 72, 0), ("W", -72, 0)):
-        c.text(px + gx * 1.2, ground_y + gy * 1.45, lab, 12, DIM, anchor="mm", bold=True)
-    L = 210.0
-    # shadow on the ground (length = horizontal reach)
-    sh = min(L * math.sin(theta) * 0.75, 150)
-    c.line([(px, ground_y), (px + hx * sh * 0.9, ground_y - hz * sh * k * 0.9)], (12, 15, 21), width=10)
+    theta = math.radians(8 + 82 * e ** 0.7)      # angle from hanging (0) to straight out (90)
+    s = 1.0 if math.sin(math.radians((from_deg + 180) % 360)) >= -1e-9 else -1.0   # +1: points right (downwind east)
+    L_out = 170.0
+    # the tail (with its radius and the bob) stays above the ground line: a limp sock is shorter, as fabric crumples
+    room = max(30.0, (ground_y - 6) - (top_y + 4) - 22)
+    L = min(L_out, room / max(math.cos(max(0.0, theta - math.radians(10))), 1e-3))
+    # a sock pointing left stands further right, so its tail stays clear of the compass at the left of the card
+    pole = px + (0.45 * L_out if s < 0 else 0.0)
+    gusty = 0.0 if gust is None or lull is None or kmh <= 0 else min(1.0, max(0.0, (gust - lull) / max(kmh, 1.0)))
+    bob = math.radians((2.0 + 4.0 * gusty) * math.sin(phase)) if phase else 0.0
+    # ground and shadow
+    c.ellipse(pole, ground_y, 60, 12, fill=mix(CARD, BG, 0.5), outline=(46, 54, 70), width=1.5)
+    sh = min(L * math.sin(theta) * 0.8, 140)
+    c.line([(pole, ground_y), (pole + s * sh, ground_y)], (12, 15, 21), width=8)
     # pole
-    c.line([(px, ground_y), (px, top_y - 8)], (150, 158, 174), width=5)
-    c.circle(px, top_y - 12, 6, fill=(196, 202, 214))
-    # centreline of 5 segments; segments past floor(kt/3) go limp
-    lit = min(5, int(kt / 3 + 1e-9))
-    nodes = [(px + 6 * (1 if hx >= 0 else -1), top_y + 4)]
+    c.line([(pole, ground_y), (pole, top_y - 8)], (150, 158, 174), width=5)
+    c.circle(pole, top_y - 12, 6, fill=(196, 202, 214))
+    lit = min(5, int(kt / 3 + 1e-9))                                # stripes the wind fills
+    nodes = [(pole + 6 * s, top_y + 4)]
     dirs = []
-    th = theta
     for i in range(5):
-        t_i = th if i < lit else max(0.0, th - math.radians(14 * (i - lit + 1)))
-        t_i += math.radians(2.5 * math.sin(i * 1.7 + kmh + phase)) * (1 if i >= 3 else 0)   # tail flutter
-        dx = hx * math.sin(t_i)
-        dy = -hz * k * math.sin(t_i) + math.cos(t_i)
-        seg = L / 5 * (1.0 if i < lit or e >= 1 else 0.92)
+        t_i = theta if i < lit else max(math.radians(4), theta - math.radians(12 * (i - lit + 1)))
+        t_i += bob
+        if phase and i >= 2:
+            t_i += math.radians((1.5 + 3.0 * gusty) * math.sin(phase * 1.7 + i * 0.9))   # tail wave
+        t_i = max(0.0, min(math.radians(98), t_i))
+        dx, dy = s * math.sin(t_i), math.cos(t_i)
         x0, y0 = nodes[-1]
-        nodes.append((x0 + dx * seg, y0 + dy * seg))
+        nodes.append((x0 + dx * L / 5, y0 + dy * L / 5))
         dirs.append((dx, dy))
-    radii = [24 - 11 * i / 5 for i in range(6)]
-    # normals at nodes (averaged tangents)
-    norms = []
+    radii = [22 - 10 * i / 5 for i in range(6)]
+    norms = []                                      # the side facing up is lit; same side all along: no twist
     for i in range(6):
         if i == 0:
             tx, ty = dirs[0]
@@ -369,17 +372,11 @@ def windsock(c, px, ground_y, top_y, kmh, from_deg, gust, lull, phase=0.0):
             tx, ty = dirs[4]
         else:
             tx, ty = dirs[i - 1][0] + dirs[i][0], dirs[i - 1][1] + dirs[i][1]
-        n = math.hypot(tx, ty) or 1
-        nx, ny = -ty / n, tx / n
-        if ny > 0 or (abs(ny) < 1e-6 and nx < 0):
-            nx, ny = -nx, -ny                     # the normal points up: that side is lit
-        norms.append((nx, ny))
+        n = math.hypot(tx, ty) or 1.0
+        norms.append((s * ty / n, -s * tx / n))
     orange, white = (255, 106, 0), (240, 242, 246)
-    away = hz > 0.05
-    mouth_r = radii[0]
     ang = math.degrees(math.atan2(dirs[0][1], dirs[0][0]))
-    if not away:
-        _ring(c, nodes[0], mouth_r, ang, (70, 30, 6), (172, 178, 190))
+    _ring(c, nodes[0], radii[0], ang, (70, 30, 6), (172, 178, 190))
     for i in range(5):
         base = orange if i % 2 == 0 else white
         if i >= lit and e < 1:
@@ -393,14 +390,10 @@ def windsock(c, px, ground_y, top_y, kmh, from_deg, gust, lull, phase=0.0):
             pts = [(ax + n0x * r0 * u0, ay + n0y * r0 * u0), (bx + n1x * r1 * u0, by + n1y * r1 * u0),
                    (bx + n1x * r1 * u1, by + n1y * r1 * u1), (ax + n0x * r0 * u1, ay + n0y * r0 * u1)]
             c.poly(pts, tone)
-    # tail opening
     tx_, ty_ = nodes[5]
     ang_t = math.degrees(math.atan2(dirs[4][1], dirs[4][0]))
-    _ring(c, (tx_, ty_), radii[5], ang_t, (120, 48, 8) if 4 % 2 == 0 else (150, 150, 156), None, squash=0.32)
-    if away:
-        _ring(c, nodes[0], mouth_r, ang, (70, 30, 6), (172, 178, 190))
-    # swivel arm
-    c.line([(px, top_y - 2), nodes[0]], (150, 158, 174), width=3)
+    _ring(c, (tx_, ty_), radii[5], ang_t, (120, 48, 8), None, squash=0.32)
+    c.line([(pole, top_y - 2), nodes[0]], (150, 158, 174), width=3)     # swivel arm
 
 
 def _ring(c, centre, r, axis_deg, inner, rim, squash=0.38):
