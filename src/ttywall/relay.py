@@ -29,6 +29,7 @@ RESOLVE_EVERY = 60.0  # seconds between lookups of a target given as a name
 
 SENDER_MAGIC = b"TTYRLY\x01"  # header of a datagram forwarded with ``sender=1``: magic, family (4|6), port, address
 IP_MULTICAST_ALL = 49  # Linux: deliver only groups this socket joined (not every group joined on the host)
+IPV6_MULTICAST_ALL = 29  # the same for IPv6
 PRESETS = {  # name -> (groups, port)
     "mdns": (("224.0.0.251", "ff02::fb"), 5353),
     "ssdp": (("239.255.255.250",), 1900),
@@ -101,6 +102,8 @@ def parse_forward(text: str, default_iface: str | None = None, default_max: int 
         if k == "iface":
             rule.iface = v or None
         elif k == "sender":
+            if v.lower() not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+                raise ValueError(f"sender must be 1 or 0: {v!r}")
             rule.sender = v.lower() in ("1", "true", "yes", "on")
         elif k == "max-size":
             try:
@@ -125,16 +128,33 @@ def _is_lan_destination(host: str) -> bool:
 
 
 def _ifindex(iface: str) -> int:
+    """Index of an interface given by name, number or (Linux) one of its IPv4 addresses. OSError if unknown."""
     if iface.isdigit():
         return int(iface)
     try:
+        want = ipaddress.IPv4Address(iface).packed
+    except ValueError:
+        want = None
+    if want is not None:  # an address: find the interface that has it (SIOCGIFADDR, the primary address)
+        import fcntl
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            for idx, name in socket.if_nameindex():
+                try:
+                    got = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))[20:24]
+                except OSError:
+                    continue
+                if got == want:
+                    return idx
+        raise OSError(f"no network interface has the address {iface}")
+    try:
         return socket.if_nametoindex(iface)
     except OSError:
-        raise ValueError(f"unknown network interface {iface!r}") from None
+        raise OSError(f"unknown network interface {iface!r}") from None
 
 
 def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.socket:
-    """A receive-only socket joined to ``group`` on ``iface`` (a name, or an IPv4 address for an IPv4 group).
+    """A receive-only socket joined to ``group`` on ``iface`` (a name, or one of its IPv4 addresses).
     Nothing is ever sent from it; the kernel is asked to deliver only the groups this socket joined."""
     ip = ipaddress.ip_address(group)
     v6 = ip.version == 6
@@ -145,6 +165,10 @@ def multicast_socket(group: str, port: int, iface: str | None = None) -> socket.
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         if v6:
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            try:
+                s.setsockopt(socket.IPPROTO_IPV6, IPV6_MULTICAST_ALL, 0)
+            except OSError:
+                pass
             idx = _ifindex(iface) if iface else 0
             s.bind(("::", port))
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, ip.packed + struct.pack("@I", idx))
@@ -195,6 +219,7 @@ class Relay(asyncio.DatagramProtocol):
         self._rx: asyncio.DatagramTransport | None = None
         self._tx: asyncio.DatagramTransport | None = None
         self._tx_port: int | None = None
+        self.own_ports: set[int] = set()  # send ports of every relay in this process (serve_rules): no loops
 
     def attach(self, rx: asyncio.DatagramTransport | None, tx: asyncio.DatagramTransport,
                tx_port: int | None = None) -> None:
@@ -204,8 +229,10 @@ class Relay(asyncio.DatagramProtocol):
         if not data or len(data) > self.max_size or self._tx is None:
             self.dropped += 1
             return
-        if addr[1] == self._tx_port or self._tx.get_write_buffer_size() > MAX_QUEUED:
-            self.dropped += 1  # our own packet came back (--to points at --listen), or the target is not keeping up
+        if addr[1] == self._tx_port or addr[1] in self.own_ports or self._tx.get_write_buffer_size() > MAX_QUEUED:
+            # our own packet came back (--to points at --listen, or at another rule's source), or the target is
+            # not keeping up
+            self.dropped += 1
             return
         try:
             self._tx.sendto(wrap_sender(addr, data) if self.sender else data, self.target)
@@ -234,12 +261,15 @@ async def _resolve(loop: asyncio.AbstractEventLoop, target: tuple[str, int],
 async def serve(listen: tuple[str, int], target: tuple[str, int], stop: asyncio.Event | None = None,
                 ready: "asyncio.Future | None" = None, stats_every: float = STATS_EVERY,
                 max_size: int = MAX_SIZE, resolve_every: float = RESOLVE_EVERY, groups: Sequence[str] = (),
-                iface: str | None = None, sender: bool = False, label: str = "UDP") -> Relay:
+                iface: str | None = None, sender: bool = False, label: str = "UDP",
+                own_ports: set[int] | None = None) -> Relay:
     """Run until ``stop`` is set. ``ready`` (tests) receives the bound listen address (of the first socket).
     With ``groups`` the relay joins each multicast group on ``iface`` at the port of ``listen`` and only receives."""
     loop = asyncio.get_running_loop()
     stop = stop or asyncio.Event()
     relay = Relay(target, max_size, sender)
+    if own_ports is not None:
+        relay.own_ports = own_ports
     rxs: list[asyncio.DatagramTransport] = []
 
     def close_all() -> None:
@@ -279,6 +309,7 @@ async def serve(listen: tuple[str, int], target: tuple[str, int], stop: asyncio.
         close_all()
         raise
     relay.attach(rx, tx, tx.get_extra_info("sockname")[1])
+    relay.own_ports.add(relay._tx_port)
     bound = rx.get_extra_info("sockname")
     what = f"{label} {', '.join(groups)} port {listen[1]}" if groups else f"{label} {bound[0]}:{bound[1]}"
     log.info("relaying %s to %s:%s (%s), at most %d bytes%s", what, target[0], target[1], addr[0], max_size,
@@ -318,8 +349,10 @@ async def serve(listen: tuple[str, int], target: tuple[str, int], stop: asyncio.
 async def serve_rules(rules: Sequence[Rule], stop: asyncio.Event | None = None, **kw) -> list[Relay]:
     """Run every rule in one process until ``stop``; if one cannot start, all stop and the error is raised."""
     stop = stop or asyncio.Event()
+    own: set[int] = set()  # a datagram from any rule's send port is dropped: two rules cannot ping-pong
     tasks = [asyncio.ensure_future(serve(r.listen, r.target, stop, max_size=r.max_size, groups=r.groups,
-                                         iface=r.iface, sender=r.sender, label=r.label or "UDP", **kw))
+                                         iface=r.iface, sender=r.sender, label=r.label or "UDP", own_ports=own,
+                                         **kw))
              for r in rules]
     pending = set(tasks)
     try:

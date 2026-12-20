@@ -235,3 +235,34 @@ def test_cli_forward_env_and_errors(monkeypatch):
     assert relay.main(["forward", "-f", "bogus"]) == 2
     monkeypatch.setenv("TTYWALL_RELAY_FORWARDS", "mdns>127.0.0.1:1;;nonsense")
     assert relay.main(["forward"]) == 2
+
+
+def test_ifindex_by_name_address_and_unknown():
+    lo = socket.if_nametoindex("lo")
+    assert relay._ifindex("lo") == lo
+    assert relay._ifindex("127.0.0.1") == lo  # an address names its interface (IPv6 groups need the index)
+    with pytest.raises(OSError):
+        relay._ifindex("no-such-if0")
+    with pytest.raises(OSError):
+        relay._ifindex("192.0.2.254")
+    with pytest.raises(ValueError):
+        relay.parse_forward("mdns>127.0.0.1:1,sender=maybe")
+
+
+async def test_two_rules_pointing_at_each_other_do_not_loop():
+    a, b = _sock(), _sock()  # reserve two free ports, then free them for the relay
+    pa, pb = a.getsockname()[1], b.getsockname()[1]
+    a.close()
+    b.close()
+    stop = asyncio.Event()
+    rules = [relay.Rule(target=("127.0.0.1", pb), listen=("127.0.0.1", pa)),
+             relay.Rule(target=("127.0.0.1", pa), listen=("127.0.0.1", pb))]
+    task = asyncio.create_task(relay.serve_rules(rules, stop))
+    await asyncio.sleep(0.3)
+    src = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    src.sendto(b"x", ("127.0.0.1", pa))
+    await asyncio.sleep(0.3)
+    stop.set()
+    first, second = await asyncio.wait_for(task, 5)
+    src.close()
+    assert first.forwarded == 1 and second.forwarded == 0 and second.dropped == 1
