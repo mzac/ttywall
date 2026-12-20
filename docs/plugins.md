@@ -479,6 +479,11 @@ pages:
   (`a - b`). Other keys: `fact('src', 'key')`, `item('src', 'key', 'detail')`.
 - **Operators**: `+ - * / %`, `== != < <= > >=`, `and or not`, `a if cond else b` (the conditional), `|` filters (`x | round(1)`
   is `round(x, 1)`; the filter applies to the whole expression before it, so write `(a / 60) | round`).
+- **Blocks**: `{% if cond %} ... {% elif cond %} ... {% else %} ... {% endif %}` show the first branch whose condition is
+  true; conditions are the same expressions (a missing value or a mistake counts as false, a mistake is also reported),
+  blocks nest up to 8 deep, and a tag alone on its line takes its line break with it. Unbalanced or misplaced blocks
+  (`endif` without `if`, `elif` after `else`, a missing `endif`) are syntax errors: the preview lists them and a page
+  save or import is refused. Example: `{% if nut.load > 80 %}HIGH {{ nut.load }} %{% else %}ok{% endif %}`.
 - **Functions**: `round(x, n)`, `num(x, n)` (fixed decimals), `int`, `abs`, `min`, `max`, `pct(x, n)`, `duration(seconds)`
   (`1d 2h`, `2h 05m`, `5m 03s`), `bytes(n, digits)` (`3.5 GiB`), `upper`, `lower`, `title`, `trim`, `str`, `len`,
   `default(x, 'n/a')`, `missing(x)`, `count(problems, sev='crit,warn', source='nut', acked=false)` (also `<source>.items`),
