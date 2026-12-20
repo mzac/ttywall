@@ -98,3 +98,42 @@ def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F
             ctx.close()
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_pending_password_survives_a_rename_and_draws_in_the_preview(base, size, name):  # noqa: F811
+    """#462: guest -> guest-wifi after the password was typed, before the first save."""
+    pw = "e2e-rename-pass-5432"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = open_editor(br, base, size, "guest-" + name)
+            pg.locator("#pe-overlay .pe-b").first.focus()
+            pg.keyboard.press("Alt+Shift+ArrowLeft")
+            pg.select_option("#pe-newwidget", "qr")
+            pg.click("#box-add")
+            pg.wait_for_function("() => document.querySelectorAll('#pe-overlay .pe-b').length == 2")
+            pg.select_option("#pe-pick", value="1")
+            pg.evaluate("document.querySelector('#pe-adv').open = true")
+            pg.locator("#page-boxes input[aria-label='box options as JSON']").last.fill(
+                '{"type": "wifi", "ssid": "example-guest", "scale": "auto"}')
+            pg.wait_for_selector("#pe-qr:not([hidden])")
+            pg.fill("#pe-qr-pw", pw)
+            pg.click("#pe-qr-set")
+            pg.wait_for_function("() => document.querySelector('#pe-qr-state').textContent.startsWith('stored')")
+            pg.wait_for_function("() => !document.querySelector('#preview').textContent.includes('entered again')")
+            pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('\\u2588')"
+                                 " || document.querySelector('#preview').textContent.includes('\\u2580')"
+                                 " || document.querySelector('#preview').textContent.includes('qr: needs')")
+            assert pw not in pg.inner_text("#page-form")
+            pg.fill("#page-id", "guest-wifi-" + name)
+            pg.click("#page-apply")  # straight from the Name field: the save waits for the move
+            pg.wait_for_function("() => document.querySelector('#page-apply') && !document.querySelector('#page-apply').disabled")
+            pg.wait_for_function("() => /saved/.test(document.body.innerText)")
+            body = pg.evaluate("() => fetch('api/v1/pages').then(r => r.text())")
+            assert "password_secret" in body and pw not in body
+            assert "enter the password again" not in pg.inner_text("body")
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()

@@ -182,6 +182,21 @@ async def page_secret_delete(request: web.Request) -> web.Response:
     return web.json_response({"stored": False})
 
 
+@require("admin")
+async def page_secrets_move(request: web.Request) -> web.Response:
+    """``{"to": "<new id>"}``: the editor's page, not saved yet, got another name: its pending passwords follow."""
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    old = request.match_info["id"]
+    to = (await read_json(request)).get("to")
+    if not isinstance(to, str) or not OBJ_ID.match(to) or not OBJ_ID.match(old):
+        raise ApiError(422, "invalid", "to: a page id")
+    if ctx.settings.get_object("pages", to) is not None or to in ctx.config_getter().pages:
+        raise ApiError(409, "exists", "a page with that name exists")
+    n = _pending(request).move(_pending_owner(request), old, to)
+    return web.json_response({"moved": n})
+
+
 def _adopt_pending(ctx, request: web.Request, pid: str, doc: Any) -> None:
     """The first save of a page: the passwords typed before it move under the page (encrypted in the settings store)."""
     pend = _pending(request)
@@ -535,7 +550,16 @@ async def preview(request: web.Request) -> web.Response:
     body = await read_json(request)
     cols, rows = _size(body, ctx)
     page = _page_arg(ctx, body, request)
-    out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
+    pid = body.get("page_id")
+    pend = _pending(request).values(_pending_owner(request), pid) if isinstance(pid, str) \
+        and ctx.settings.get_object("pages", pid) is None else {}  # a page not saved yet draws its qr with the typed password
+    from ttywall.render import qrwidget
+
+    tok = qrwidget.preview_pending(pend)
+    try:
+        out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
+    finally:
+        qrwidget.reset_preview_pending(tok)
     out["layout_problems"] = PL.problems(page)  # a preview still draws an overlapping page; saving refuses it
     out["area"] = [0, 1, cols, max(0, rows - 2)]  # the cells the page's grid is spread over (x, y, w, h)
     return web.json_response(out)
@@ -804,6 +828,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_post(prefix + "/pages/delete", pages_delete)
     r.add_put(prefix + "/pages/{id}/secrets/{name}", page_secret_put)
     r.add_delete(prefix + "/pages/{id}/secrets/{name}", page_secret_delete)
+    r.add_post(prefix + "/pages/{id}/pending-secrets/move", page_secrets_move)
     r.add_post(prefix + "/pages/{id}/rename", page_rename)
     r.add_delete(prefix + "/pages/{id}", _delete("pages"))
     r.add_put(prefix + "/dashboards/{id}", _put("dashboards"))

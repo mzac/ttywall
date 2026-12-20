@@ -88,7 +88,8 @@ async def test_pending_password_moves_under_the_page_on_first_save(env):
     st, d = await call(env, "put", f"pages/guest/secrets/{NAME}", {"value": PW})
     assert st == 200 and d == {"stored": True, "pending": True} and PW not in str(d)
     assert env.settings.get_object("pages", "guest") is None and env.settings.secret_names("pages", "guest") == []
-    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": "guest"})
+    big = {**BOX, "at": [0, 0, 12, 12]}
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [big]}, "page_id": "guest"})
     assert st == 200 and PW not in str(d)
     st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": "other"})
     assert st == 422
@@ -148,3 +149,28 @@ async def test_pending_goes_with_the_session_on_logout(env):
     r = await env.client.post("/api/v1/auth/logout", headers=env.hdr())
     assert r.status == 200
     assert not pend._items
+
+
+async def test_pending_password_follows_a_rename_before_the_first_save(env):
+    """#462: guest -> guest-wifi before the first save."""
+    st, _ = await call(env, "put", f"pages/guest/secrets/{NAME}", {"value": PW})
+    assert st == 200
+    st, d = await call(env, "post", "pages/guest/pending-secrets/move", {"to": "guest-wifi"})
+    assert st == 200 and d == {"moved": 1} and PW not in str(d)
+    st, _ = await call(env, "put", "pages/guest-wifi", {"boxes": [BOX]})
+    assert st == 201 and env.settings.get_secret("pages", "guest-wifi", NAME) == PW
+    assert (await call(env, "post", "pages/guest/pending-secrets/move", {"to": "x y"}))[0] == 422
+    st, _ = await call(env, "post", "pages/other/pending-secrets/move", {"to": "guest-wifi"})
+    assert st == 409  # a stored page is not a target
+
+
+async def test_preview_draws_the_pending_password_and_never_returns_it(env):
+    await call(env, "put", f"pages/guest/secrets/{NAME}", {"value": PW})
+    big = {**BOX, "at": [0, 0, 12, 12]}
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [big]}, "page_id": "guest"})
+    assert st == 200 and PW not in str(d) and "entered again" not in str(d)
+    text = "".join(str(r) for r in d["lines"])
+    assert "qr:" not in text and ("\u2580" in text or "\u2588" in text)
+    # another page id of the same session sees nothing of it
+    st, _ = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": "elsewhere"})
+    assert st == 422

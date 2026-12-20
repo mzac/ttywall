@@ -232,6 +232,7 @@ PENDING: frozenset[str] = frozenset({
     "POST /themes/preview",
     "POST /timers/quick",
     "POST /timers/{source}/{id}/{action}",
+    "POST /pages/{id}/pending-secrets/move",
     "POST /users",
     "PUT /pages/{id}/secrets/{name}",
     "PUT /plugins/{id}",
