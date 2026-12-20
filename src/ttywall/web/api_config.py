@@ -140,6 +140,7 @@ def builtin_source_doc(ctx) -> dict[str, Any] | None:
     v = ctx.store.view("self") if "self" in ctx.store.source_ids() else None
     return {"id": "self", "type": "self", "state": v.status.state.value if v else None,
             "last_error": v.status.last_error if v else None, "age": v.age if v else None,
+            "last_ok": v.status.last_ok if v else None,
             "items": len(v.items) if v else None, "config": dict(BUILTIN_SELF),
             # a disabled stored source with the id ``self``: the built-in one runs, but the id is taken
             "id_taken": any(r.id == "self" for r in rows)}
@@ -152,9 +153,25 @@ async def plugin_types(request: web.Request) -> web.Response:
     return web.json_response({"types": plugin_type_docs(ctx), "refused": refused})
 
 
+def builtin_api_doc(ctx) -> dict[str, Any] | None:
+    """#474: the built-in ``self`` source in the shape of a ``GET /plugins`` row (origin ``builtin``, locked, no
+    secrets); None when it does not run. Not stored, so exports and backups do not carry it."""
+    b = builtin_source_doc(ctx)
+    if b is None:
+        return None
+    return {"id": "self", "type": "self", "enabled": True, "origin": "builtin", "locked": True,
+            "locked_reason": "built-in source (turn it off in Settings > General, or store a self source)",
+            "config": b["config"], "options": {k: v for k, v in b["config"].items() if k not in ("id", "type")}, "secret_refs": {}, "secrets_missing": [],
+            "secrets": [], "state": b["state"], "last_ok": b["last_ok"], "last_error": b["last_error"], "age": b["age"],
+            "items": b["items"], "builtin": True, "id_taken": b["id_taken"]}
+
+
 @require("admin")
 async def plugins(request: web.Request) -> web.Response:
-    return web.json_response({"plugins": source_docs(request.app[CTX])})
+    ctx = request.app[CTX]
+    rows = source_docs(ctx)
+    b = builtin_api_doc(ctx)
+    return web.json_response({"plugins": ([b] if b else []) + rows})
 
 
 @require("admin")

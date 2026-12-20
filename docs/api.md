@@ -246,6 +246,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/plugins/{id}/secrets/{name}` | admin | Delete a secret of a source |
 | POST | `/plugins/{id}/test` | admin | Run the source's test once with the stored configuration |
 
+`GET /plugins` returns 200: `plugins`
+
 ## problems
 
 | Method | Path | Role | Summary |

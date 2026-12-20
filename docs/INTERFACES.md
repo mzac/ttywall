@@ -1401,6 +1401,13 @@ its cell; no plugin API change. Tests: `tests/render/test_strip_widget.py`, gold
 - Tests: `tests/timer/`, `tests/plugins/test_timer.py` (+ goldens `timer_*`), `tests/control/test_timer_mqtt.py`,
   `tests/web/test_timers_api.py`, `tests/transport/test_timer_keys.py`, `tests/e2e/test_web_timers.py`.
 
+### 21.1 Built-in `self` source in `GET /api/v1/plugins` (#474)
+
+While the built-in `self` source runs (`builtin_self_wanted`), `GET /api/v1/plugins` lists it first, as a row of the
+usual shape with `origin: "builtin"`, `locked: true`, `builtin: true`, no secrets, and `id_taken` (a disabled stored
+`self` holds the id). It is not stored: exports, backups and `GET /plugins/self` (which answers the stored source, or
+404) do not include it. Built by `web/api_config.py` `builtin_api_doc`; schema `SourceRow` in `web/openapi_schemas.py`.
+
 ## 22. OpenAPI description (#79)
 
 `web/openapi.py` builds an OpenAPI 3.0 document from the aiohttp route table (method, path, path parameters, the

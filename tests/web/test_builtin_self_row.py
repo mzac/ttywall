@@ -31,3 +31,20 @@ async def test_builtin_row_shown_readonly_off_and_replaced(env):
     assert (await put(env, "plugins/self", {"enabled": False}, "patch"))[0] == 200
     page = await (await env.client.get("/sources")).text()
     assert _row(page) and 'data-act="builtin-edit"' not in page
+
+
+async def test_builtin_self_in_plugins_api(env):
+    d = await (await env.client.get("/api/v1/plugins")).json()
+    row = d["plugins"][0]
+    assert row["id"] == "self" and row["origin"] == "builtin" and row["locked"] is True and row["builtin"] is True
+    assert row["secrets"] == [] and row["secrets_missing"] == [] and row["enabled"] is True
+    assert (await env.client.get("/api/v1/plugins/self")).status == 404
+    ex = await (await env.client.get("/api/v1/export")).text()
+    assert "type: self" not in ex and '"self"' not in ex
+    assert (await put(env, "settings/general", {"settings": {"self_source": False}}))[0] == 200
+    d = await (await env.client.get("/api/v1/plugins")).json()
+    assert not [r for r in d["plugins"] if r["id"] == "self"]
+    assert (await put(env, "settings/general", {"settings": {}}))[0] == 200
+    assert (await put(env, "plugins", {"id": "self", "type": "self", "config": {"mqtt_alert": False}}, "post"))[0] in (200, 201)
+    rows = [r for r in (await (await env.client.get("/api/v1/plugins")).json())["plugins"] if r["id"] == "self"]
+    assert len(rows) == 1 and rows[0]["origin"] == "ui" and not rows[0].get("builtin")
