@@ -64,7 +64,8 @@ async def test_a_page_cannot_name_another_pages_password(env):
 async def test_name_page_and_value_are_checked_and_rename_keeps_the_value(env):
     pid = await page_with_box(env)
     assert (await call(env, "put", f"pages/{pid}/secrets/not-a-name", {"value": PW}))[0] == 404
-    assert (await call(env, "put", f"pages/nope/secrets/{NAME}", {"value": PW}))[0] == 404
+    assert (await call(env, "put", f"pages/nope/secrets/{NAME}", {"value": PW}))[0] == 200  # pending (#415)
+    assert env.settings.secret_names("pages", "nope") == []
     assert (await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": ""}))[0] == 422
     await call(env, "put", f"pages/{pid}/secrets/{NAME}", {"value": PW})
     await call(env, "put", f"pages/{pid}", {"boxes": [BOX]})
@@ -79,3 +80,61 @@ async def test_viewer_cannot_write_it(env):
     pid = await page_with_box(env)
     r = await env.client.put(f"/api/v1/pages/{pid}/secrets/{NAME}", json={"value": PW})
     assert r.status in (401, 403)
+
+
+# --- a page that is not saved yet (#415) ---
+
+async def test_pending_password_moves_under_the_page_on_first_save(env):
+    st, d = await call(env, "put", f"pages/guest/secrets/{NAME}", {"value": PW})
+    assert st == 200 and d == {"stored": True, "pending": True} and PW not in str(d)
+    assert env.settings.get_object("pages", "guest") is None and env.settings.secret_names("pages", "guest") == []
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": "guest"})
+    assert st == 200 and PW not in str(d)
+    st, d = await call(env, "post", "pages/preview", {"page": {"boxes": [BOX]}, "page_id": "other"})
+    assert st == 422
+    st, d = await call(env, "put", "pages/other", {"boxes": [BOX]})  # tied to the page id
+    assert st == 422 and "enter the password again" in d["error"]["message"]
+    st, d = await call(env, "put", "pages/guest", {"boxes": [BOX]})
+    assert st == 201 and PW not in str(d)
+    assert env.settings.get_secret("pages", "guest", NAME) == PW
+    blob = "\n".join([await (await env.client.get("/api/v1/" + p)).text()
+                      for p in ("pages", "pages/guest", "config/history", "audit", "config/export")]
+                     + [str(tuple(r)) for r in env.settings.db.query("SELECT * FROM audit")]
+                     + [h["snapshot"] for h in env.settings.db.query("SELECT snapshot FROM history")])
+    assert PW not in blob
+    st, _ = await call(env, "put", "pages/guest", {"boxes": [BOX]})  # nothing pending any more
+    assert st == 200
+
+
+async def test_pending_password_never_saved_expires_or_is_deleted(env):
+    from ttywall.web.pending import PENDING
+    await call(env, "put", f"pages/draft/secrets/{NAME}", {"value": PW})
+    pend = env.client.app[PENDING]
+    owner = next(k[0] for k in pend._items)
+    assert pend.names(owner, "draft") == [NAME]
+    st, _ = await call(env, "delete", f"pages/draft/secrets/{NAME}")
+    assert st == 200 and pend.names(owner, "draft") == []
+    await call(env, "put", f"pages/draft/secrets/{NAME}", {"value": PW})
+    # a save without a box naming it drops the pending value and stores nothing
+    st, _ = await call(env, "put", "pages/draft", {"boxes": [{"widget": "note", "at": [0, 0, 4, 2], "options": {"text": "x"}}]})
+    assert st == 201 and env.settings.secret_names("pages", "draft") == [] and pend.names(owner, "draft") == []
+    # expiry
+    await call(env, "put", f"pages/later/secrets/{NAME}", {"value": PW})
+    for k, (v, _) in list(pend._items.items()):
+        pend._items[k] = (v, 0.0)
+    assert pend.names(owner, "later") == [] and not pend._items
+
+
+async def test_pending_is_per_session_and_bounded(env):
+    from ttywall.web.pending import MAX_PER_OWNER, PendingSecrets
+    p = PendingSecrets()
+    assert p.put("a", "pg", NAME, PW) and p.names("b", "pg") == []
+    for i in range(MAX_PER_OWNER):
+        p.put("c", "pg", f"qr_aaaa{i:04d}", "x")
+    assert not p.put("c", "pg", "qr_zzzzzzzz", "x")
+    assert p.take("a", "pg", set()) == {} and p.names("a", "pg") == []
+
+
+async def test_pending_name_checks_and_existing_bootstrap_page(env):
+    assert (await call(env, "put", f"pages/draft/secrets/not-a-name", {"value": PW}))[0] == 404
+    assert (await call(env, "put", f"pages/bad%20id!/secrets/{NAME}", {"value": PW}))[0] in (404, 405)

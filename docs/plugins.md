@@ -545,8 +545,9 @@ text cells (up to version 40) fit and scan better. Text displays, the web mirror
 
 `scale` and `pixels` are fields of the page editor ("QR code": Scale default, auto, 1-8; Graphics displays pixels or text).
 
-The Wi-Fi password is entered in the page editor (select the `qr` box, "Wi-Fi password", Store password; the page must have
-been saved once). It is stored encrypted with the page, never shown, exported or put in history (backups carry it encrypted only);
+The Wi-Fi password is entered in the page editor (select the `qr` box, "Wi-Fi password", Store password; on a new page it can be
+typed before the first save: the server keeps it in memory for your session for up to an hour, moves it under the page on
+the first save and drops it if the page is never saved). It is stored encrypted with the page, never shown, exported or put in history (backups carry it encrypted only);
 removing the box or deleting the page removes it, renaming the page keeps it. A YAML export carries only the name:
 on another server the password has to be entered again. A `password_file`/`password_env` reference is set in the
 configuration file (the same rule as every `_file`/`_env` reference): the web interface keeps one that is stored but

@@ -29,6 +29,7 @@ from ttywall.settings.store import LockedError
 from ttywall.web.api_write import _audit, _changed, _fail, grid_runs, guard_locked, guard_readonly
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
+from ttywall.web.pending import PENDING, PendingSecrets
 
 OBJ_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 PREVIEW_MIN, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS = (20, 6), 500, 200
@@ -105,8 +106,23 @@ def _known_pages(ctx) -> dict[str, Any]:
     return known
 
 
-def _owned(ctx):
-    return lambda page: [n for n, _ in ctx.settings.secret_names("pages", page)]
+def _pending(request: web.Request) -> PendingSecrets:
+    return request.app[PENDING]
+
+
+def _pending_owner(request: web.Request) -> str:
+    pr = request[PRINCIPAL]
+    return pr.session_hash or f"{pr.kind}:{pr.name}"
+
+
+def _owned(ctx, request: web.Request | None = None):
+    """The password names a page may reference: stored under it, or (the editor's own session) pending for its first save."""
+    def names(page: str) -> list[str]:
+        out = [n for n, _ in ctx.settings.secret_names("pages", page)]
+        if request is not None:
+            out += _pending(request).names(_pending_owner(request), page)
+        return out
+    return names
 
 
 SECRET_NAME = re.compile(QR_SECRET_NAME)
@@ -119,21 +135,27 @@ def _qr_secret_target(request: web.Request):
     pid, name = request.match_info["id"], request.match_info["name"]
     cur = ctx.settings.get_object("pages", pid)
     if cur is None:
-        raise ApiError(404, "not_found", "no such page (save the page first)")
-    guard_locked(f"page {pid!r}", cur.origin)
+        if not OBJ_ID.match(pid) or pid in ctx.config_getter().pages:
+            raise ApiError(404, "not_found", "no such page")
+    else:
+        guard_locked(f"page {pid!r}", cur.origin)
     if not SECRET_NAME.match(name):
         raise ApiError(404, "not_found", "not a page secret name")
-    return ctx, pid, name
+    return ctx, pid, name, cur is not None
 
 
 @require("admin")
 async def page_secret_put(request: web.Request) -> web.Response:
     """``{"value": "..."}``: store the write-only Wi-Fi password of a ``qr`` box of a stored page under ``name`` (the
     box names it with ``password_secret``). The value is never returned."""
-    ctx, pid, name = _qr_secret_target(request)
+    ctx, pid, name, stored = _qr_secret_target(request)
     value = (await read_json(request)).get("value")
     if not isinstance(value, str) or not value or len(value) > MAX_PAGE_SECRET:
         raise ApiError(422, "invalid", f"value must be non-empty text of at most {MAX_PAGE_SECRET} characters")
+    if not stored:  # a page not saved yet: kept in memory for this session until the first save
+        if not _pending(request).put(_pending_owner(request), pid, name, value):
+            raise ApiError(429, "too_many", "too many unsaved passwords: save the page or wait")
+        return web.json_response({"stored": True, "pending": True})
     try:
         ctx.settings.set_secret("pages", pid, name, value, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
@@ -146,7 +168,10 @@ async def page_secret_put(request: web.Request) -> web.Response:
 
 @require("admin")
 async def page_secret_delete(request: web.Request) -> web.Response:
-    ctx, pid, name = _qr_secret_target(request)
+    ctx, pid, name, stored = _qr_secret_target(request)
+    if not stored:
+        _pending(request).drop(_pending_owner(request), pid, name)
+        return web.json_response({"stored": False})
     try:
         ctx.settings.delete_secret("pages", pid, name, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
@@ -155,6 +180,22 @@ async def page_secret_delete(request: web.Request) -> web.Response:
     ctx.store._bump()
     await _changed(ctx)
     return web.json_response({"stored": False})
+
+
+def _adopt_pending(ctx, request: web.Request, pid: str, doc: Any) -> None:
+    """The first save of a page: the passwords typed before it move under the page (encrypted in the settings store)."""
+    pend = _pending(request)
+    owner = _pending_owner(request)
+    if not pend.names(owner, pid):
+        return
+    want: set[str] = set()
+    for b in (doc.get("boxes") if isinstance(doc, dict) else None) or []:
+        o = b.get("options") if isinstance(b, dict) else None
+        if isinstance(o, dict) and isinstance(o.get("password_secret"), str):
+            want.add(o["password_secret"])
+    for name, value in pend.take(owner, pid, want).items():
+        ctx.settings.set_secret("pages", pid, name, value, actor=request[PRINCIPAL].actor)
+    ctx.store._bump()
 
 
 def _box_field(msg: str) -> str | None:
@@ -187,7 +228,7 @@ def _put(kind: str):
                 raise ApiError(422, "invalid", "; ".join(m for _, m in tbad)[:400], field=f"boxes.{tbad[0][0]}.options.text")
             from ttywall.render.qrwidget import web_ref_errors  # password_file/_env are for the bootstrap file
 
-            bad = web_ref_errors({oid: doc}, _known_pages(ctx), _owned(ctx))
+            bad = web_ref_errors({oid: doc}, _known_pages(ctx), _owned(ctx, request))
             if bad:
                 raise ApiError(422, "invalid", "; ".join(bad)[:400], field=_box_field(bad[0]))
         if kind == "themes" and isinstance(doc, dict):
@@ -200,6 +241,7 @@ def _put(kind: str):
         except (ConfigError, LockedError, KeyError) as e:
             raise _fail(e, prefix=(kind, oid)) from None
         if kind == "pages":
+            _adopt_pending(ctx, request, oid, doc)
             ctx.settings.prune_page_secrets(oid, doc, actor=request[PRINCIPAL].actor)  # a removed box takes its password
         _audit(ctx, request, f"{label}_{'edit' if cur else 'add'}", oid)
         await _changed(ctx)
@@ -456,7 +498,7 @@ def _theme_arg(ctx, body: dict[str, Any]) -> T.Theme:
     return T.resolve(name, ctx.config_getter().themes)
 
 
-def _page_arg(ctx, body: dict[str, Any]) -> dict[str, Any]:
+def _page_arg(ctx, body: dict[str, Any], request: web.Request | None = None) -> dict[str, Any]:
     doc = body.get("page")
     if isinstance(doc, str):  # a stored page by name
         row = ctx.settings.get_object("pages", doc)
@@ -471,7 +513,7 @@ def _page_arg(ctx, body: dict[str, Any]) -> dict[str, Any]:
     from ttywall.render.qrwidget import web_ref_errors
 
     pid = body.get("page_id")  # the stored page the editor is working on: its stored passwords show in the preview
-    bad = web_ref_errors({pid if isinstance(pid, str) else "preview": doc}, _known_pages(ctx), _owned(ctx))  # a preview reads the file: same rule as saving
+    bad = web_ref_errors({pid if isinstance(pid, str) else "preview": doc}, _known_pages(ctx), _owned(ctx, request))  # a preview reads the file: same rule as saving
     if bad:
         raise ApiError(422, "invalid", "; ".join(bad)[:400])
     try:
@@ -492,7 +534,7 @@ async def preview(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     body = await read_json(request)
     cols, rows = _size(body, ctx)
-    page = _page_arg(ctx, body)
+    page = _page_arg(ctx, body, request)
     out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
     out["layout_problems"] = PL.problems(page)  # a preview still draws an overlapping page; saving refuses it
     out["area"] = [0, 1, cols, max(0, rows - 2)]  # the cells the page's grid is spread over (x, y, w, h)
@@ -622,7 +664,7 @@ async def theme_preview(request: web.Request) -> web.Response:
         pages = ctx.config_getter().pages
         body = {**body, "page": next(iter(pages), None) or {"grid": {"cols": 1, "rows": 1},
                                                              "boxes": [{"widget": "problems", "at": [0, 0, 1, 1]}]}}
-    page = _page_arg(ctx, body)
+    page = _page_arg(ctx, body, request)
     return web.json_response(render_preview(ctx, page, cols, rows, _theme_arg(ctx, body)))
 
 
