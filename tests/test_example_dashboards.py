@@ -40,7 +40,7 @@ def _open(tmp_path):
 
 
 def test_all_examples_exist():
-    assert {p.stem for p in FILES} >= {"overview", "kubernetes", "network", "quiet", "power", "backups", "home", "syncthing"}
+    assert {p.stem for p in FILES} >= {"overview", "kubernetes", "network", "quiet", "power", "backups", "home", "syncthing", "weather"}
 
 
 def test_dashboard_files_declare_no_sources():
