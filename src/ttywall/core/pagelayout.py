@@ -29,6 +29,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "note": ((12, 3), (40, 8)),  # core static text widget
     "template": ((12, 3), (40, 8)),  # core template widget
     "strip": ((16, 1), (160, 2)),  # core status strip
+    "timeline": ((24, 4), (80, 12)),  # core incident timeline
     "qr": ((31, 17), (44, 22)),  # core QR code widget (half blocks: a version 3 code with its quiet zone is 37x19)
     "messages": ((24, 5), (60, 10)),  # core message board widget
 }
