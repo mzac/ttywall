@@ -102,6 +102,14 @@ def game_action(key: str, state: str) -> str | None:
     return None
 
 
+def game_hints(state: str) -> list[Hint]:
+    """Footer keys on a game page (#604): the game's keys, not the rotation pause."""
+    if state in ("running", "paused"):
+        return [("arrows/WASD", "steer", 1), ("Space", "resume" if state == "paused" else "pause", 2),
+                ("Esc", "stop", 3), ("?", "help", 0)]
+    return [("Space", "play", 1), ("< >", "page", 3), ("Esc", "stop" if state == "over" else "back", 4), ("?", "help", 0)]
+
+
 # where a custom key can act (no overlay open), and the keys every overlay shares: both stay reserved
 _CUSTOM_CONTEXTS = frozenset({PAGE, GFX, GFX_LIST, GFX_OUT, CAM})
 _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})

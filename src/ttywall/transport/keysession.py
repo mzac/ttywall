@@ -21,6 +21,7 @@ from ttywall.core import games
 from ttywall.core import keyboard as K
 from ttywall.core.games.snake import OVER, PAUSED, READY, RUNNING, Snake
 from ttywall.core.problemgroups import GROUP_PREFIX, ProblemGroup, find_group, group_problems
+from ttywall.core.severity import Severity
 from ttywall.core.state import Problem
 from ttywall.render import overlays as O
 from ttywall.render.cells import BoxMark, Grid
@@ -137,6 +138,7 @@ class GameSession:
     last_key: float = 0.0
     next_tick: float = 0.0
     why: str = ""  # "problem" | "message" | "screen": the server paused it
+    crits: frozenset = frozenset()  # the unacknowledged crit problems the player has seen: only a new one pauses
 
 
 @dataclass
@@ -234,7 +236,8 @@ class Keyboard:
     def _names(self, v: "Viewer", cfg: KeyboardConfig) -> list[str]:
         names = K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=(*self.bindings(v, cfg), *((g,) if (g := self.goto_key(v, cfg)) else ())))
         if cfg.mode in (K.NAVIGATE, K.OPERATE) and self.game_opts(v) is not None:  # a game page needs WASD and friends (#604)
-            names = sorted({*names, *K.GAME_KEYS}, key=lambda k: (k not in K.SPECIAL, k))[:K.MAX_SEND]
+            keep = list(dict.fromkeys((*sorted(K.GAME_KEYS), *names)))[:K.MAX_SEND]  # the game's keys come first
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         return names
 
     def attach(self, v: "Viewer") -> None:
@@ -445,8 +448,6 @@ class Keyboard:
         ctx = ov.kind if ov else K.PAGE
         if ctx == K.PAGE and not gfx and (gst := self.game_state(v)) is not None:
             act = K.game_action(name, gst)
-            if act == "game_stop" and name == "esc" and gst == "ready":
-                act = None
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
                 self._do_game(v, ks, now, act)
                 return
@@ -670,8 +671,12 @@ class Keyboard:
         if g is None:
             eng = Snake(size[0], size[1], seed=int(now * 1000) & 0xFFFFFF, speed=opts["speed"], walls=opts["walls"])
             eng.high = self.reg.store.game_high(v.display_id, opts["name"])
-            g = ks.game = GameSession(v.page, size, eng, last_key=now)
+            g = ks.game = GameSession(v.page, size, eng, last_key=now, crits=self._crits())
         return g
+
+    def _crits(self) -> frozenset:
+        """The keys of the unacknowledged crit problems now."""
+        return frozenset(p.key for p in self.reg.store.problems() if p.severity == Severity.CRIT and not p.acked)
 
     def game_state(self, v: "Viewer") -> str | None:
         """"ready" | "running" | "paused" | "over" on a game page with a game to play, else None."""
@@ -698,24 +703,22 @@ class Keyboard:
         eng = g.engine
         if action in ("game_up", "game_down", "game_left", "game_right"):
             eng.key(action[5:])
-        elif action == "game_start":
-            if eng.state in (READY, OVER):
+        elif action in ("game_start", "game_pause"):
+            if action == "game_start" and eng.state in (READY, OVER):
                 eng.start()
-                g.why, g.next_tick = "", now + eng.interval()
             else:
                 eng.toggle_pause()
-                g.why, g.next_tick = "", now + eng.interval()
-        elif action == "game_pause":
-            eng.toggle_pause()
-            g.why, g.next_tick = "", now + eng.interval()
+            # the player has seen what is on screen now: only a crit problem that appears later pauses again
+            g.why, g.next_tick, g.crits = "", now + eng.interval(), self._crits()
         elif action == "game_stop":
             ks.game = None
         elif action == "game_leave":
             self._step_page(v, ks, now, -1)
 
-    def game_step(self, v: "Viewer", now: float, blocked: str) -> None:
+    def game_step(self, v: "Viewer", now: float, *, banner: bool = False) -> None:
         """Called every render pass: runs the steps that are due. Nothing is done (and nothing is scheduled) for a viewer
-        that shows no game; ``blocked`` ("problem" | "message" | "") pauses a running game."""
+        that shows no game. A message banner on screen, a new unacknowledged crit problem (one the player has not
+        resumed over) or a blanked screen pause a running game."""
         ks = v.keys
         g = ks.game if ks is not None else None
         if g is None:
@@ -724,7 +727,11 @@ class Keyboard:
             ks.game = None
             return
         eng = g.engine
-        why = blocked or ("" if v.screen_on else "screen")
+        crits = self._crits()
+        new_crit = bool(crits - g.crits)
+        if eng.state != PAUSED or not g.why:
+            g.crits &= crits  # a crit that went away and comes back pauses again (not while it waits for the player)
+        why = "message" if banner else "problem" if new_crit else "" if v.screen_on else "screen"
         if why and eng.state == RUNNING:
             eng.pause()
             g.why = why
@@ -1376,6 +1383,8 @@ class Keyboard:
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
+        elif show and not graphics and ks.overlay is None and (gst := self.game_state(v)) is not None:
+            hints = tuple(K.game_hints(gst))  # a game page (#604): the game's keys
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,

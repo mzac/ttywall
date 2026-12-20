@@ -1600,7 +1600,8 @@ boxes. Engine: `core/games/snake.py` (`Snake`: `start`, `key(dir)`, `tick`, `int
 next step, why a server pause) in `transport/keysession.py`, gone on a page change, a resize and after `GAME_IDLE` (120 s) without a
 key. Keys: `core.keyboard.game_action(key, state)`; the client is asked for `GAME_KEYS` only while a game page is on screen
 (`Keyboard._names`, so `w`/`a`/`s`/`d` leave the device only then). Steps: `Keyboard.game_step` from `ViewerRegistry.render_pass`
-(at most 4 steps per pass; the loop wakes at `game_due`); a message or an unacknowledged critical problem pauses a running game
-(`GameSession.why`); `_rotate_due` skips a viewer with `game_active`. The drawing is `render/gamewidget.py` (called from
+(at most 4 steps per pass; the loop wakes at `game_due`); a message banner on screen or a new unacknowledged critical problem
+(one not in `GameSession.crits`, the set the player last started or went on over) pauses a running game (`GameSession.why`); footer
+hints `core.keyboard.game_hints`; `_rotate_due` skips a viewer with `game_active`. The drawing is `render/gamewidget.py` (called from
 `render_page` with `HeaderInfo.game`); no wire change. Best score: `Store.game_high`/`set_game_high`, runtime state
 `displays.<id>.games.<name>`.

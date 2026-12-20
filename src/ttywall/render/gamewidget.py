@@ -29,7 +29,7 @@ def _centre(c: Canvas, y: int, s: str, fg: int, bold: bool = False) -> None:
 
 
 def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows: int) -> None:
-    """``frame``: a ``SnakeFrame`` or None (keyboard off). ``area``: between the header and the footer."""
+    """``frame``: a ``SnakeFrame`` or None (keyboard off, or a preview). ``area``: between the header and the footer."""
     size = field_size(cols, rows)
     if size is None:
         area.text_ellipsis(0, 0, "Snake needs a bigger screen", area.w, W.C_AMBER)
@@ -43,8 +43,8 @@ def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows
     inner = area.sub(ox, oy, bw, bh).box("single" if walls else "dashed", "SNAKE", f"score {score}  best {best}",
                                          W.C_GREEN, 0, False, title_bold=True)
     if frame is None:
-        _centre(inner, inner.h // 2 - 1, "The keyboard is off for this display", W.C_AMBER)
-        _centre(inner, inner.h // 2, "(Displays > keyboard: navigate or operate)", W.C_DIM)
+        _centre(inner, inner.h // 2 - 1, "Played with the display's keyboard", W.C_AMBER)
+        _centre(inner, inner.h // 2, "(keyboard mode navigate or operate)", W.C_DIM)
         return
     if frame.food is not None:
         fx, fy = frame.food

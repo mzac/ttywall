@@ -186,7 +186,7 @@ def test_game_mode_navigate_works_and_off_does_not(clock):
     assert r.v.keys.game.engine.state == RUNNING
     r2 = grig(clock, {"mode": "off"})
     goto_snake(r2)
-    assert r2.v.keys is None and "keyboard is off" in r2.screen_text()
+    assert r2.v.keys is None and "display's keyboard" in r2.screen_text()
 
 
 def test_left_right_still_change_page_before_the_game_starts_and_esc_leaves(clock):
@@ -246,9 +246,12 @@ def test_crit_problem_pauses_and_a_new_page_drops_the_game(clock):
     r.crit()
     assert eng.state == PAUSED and r.v.keys.game.why == "problem"
     assert "a problem needs attention" in r.screen_text()
-    r.key("space")                      # the user goes on; the problem is still there: paused again at the next pass
-    r.pass_()
-    assert eng.state == PAUSED
+    r.key("space")                      # the player goes on over the problem they have seen: it does not pause again
+    for _ in range(3):
+        r.pass_()
+    assert eng.state == RUNNING and r.v.keys.game.why == ""
+    r.crit("cpu")                       # a new one does
+    assert eng.state == PAUSED and r.v.keys.game.why == "problem"
     r.reg.command_page("d1", "p1")
     r.pass_()
     r.key("up")
@@ -314,3 +317,38 @@ def test_ascii_only_in_the_field(clock):
     r.pass_(0.5)
     txt = r.screen_text()
     assert "@@" in txt and "**" in txt
+
+
+def test_a_standing_crit_does_not_keep_a_game_from_starting(clock):
+    r = grig(clock)
+    r.crit()
+    goto_snake(r)
+    r.key("space")
+    for _ in range(3):
+        r.pass_()
+    assert r.v.keys.game.engine.state == RUNNING
+
+
+def test_a_message_banner_pauses_and_a_dismissed_one_does_not(clock):
+    r = grig(clock)
+    goto_snake(r)
+    r.key("space")
+    eng = r.v.keys.game.engine
+    r.store.messages.post("dinner is ready")
+    r.pass_()
+    assert eng.state == PAUSED and r.v.keys.game.why == "message"
+    r.key("esc")                        # Esc first puts the banner away
+    assert r.v.page == "snake" and not r.v.msg_banner
+    r.key("space")
+    for _ in range(3):
+        r.pass_()
+    assert eng.state == RUNNING          # the message is still active, but not on screen any more
+
+
+def test_footer_shows_the_game_keys(clock):
+    r = grig(clock, {"mode": "navigate", "hints": "always"})
+    goto_snake(r)
+    assert "Space play" in r.screen_text().splitlines()[-1]
+    r.key("space")
+    last = r.screen_text().splitlines()[-1]
+    assert "steer" in last and "Space pause" in last

@@ -880,8 +880,7 @@ class ViewerRegistry:
                 if self._screensaver(v, now, msgs, dstate, theme):
                     continue
                 if v.keys is not None and v.keys.game is not None:  # a game (#604): the steps that are due
-                    hot = any(p.severity == Severity.CRIT and not p.acked for p in self.store.problems())
-                    self.keyboard.game_step(v, now, "message" if msgs else "problem" if hot else "")
+                    self.keyboard.game_step(v, now, banner=bool(banner))  # a dismissed or widget-only message does not pause
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 info = HeaderInfo(

@@ -46,8 +46,10 @@ middle of a bigger screen; below 40x8 the page says it needs a bigger screen.
 - The server steps the game from a timer only while the game page is on the display and a game is running; a viewer on
   another page, or without a game, costs nothing.
 - Rotation does not move away from a page while a game is running or paused by you.
-- A new critical problem or a message **pauses** the game and the usual alert behaviour wins (flash, banner, hold on
-  problem). Space goes on when you are ready.
+- A **new** unacknowledged critical problem or a message banner **pauses** the game and the usual alert behaviour wins
+  (flash, banner, hold on problem). Space goes on when you are ready; a critical problem you went on over does not pause
+  the game again (a standing one does not keep you from playing), and Esc or `x` puts a banner away first.
+- The footer shows the game's keys on a game page (with `hints: always`, or while you use the keyboard).
 - Two minutes without a key end the game; the best score stays.
 - On a graphics display (mode `graphics`) the page shows the same text version.
 
