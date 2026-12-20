@@ -2,6 +2,7 @@
 snapshot, rtsps-stream, meta/info. Anything but GET on an allowed path is a violation."""
 from __future__ import annotations
 
+import asyncio
 import re
 
 from aiohttp import web
@@ -22,6 +23,9 @@ class FakeProtect(FakeBase):
                         {"id": "cam0002", "name": "Rear", "state": "DISCONNECTED", "modelKey": "camera"}]
         self.streams: dict[str, dict] = {}
         self.picture = jpeg(card(320, 180, "P"))
+        self.fail_next = 0          # answer this many snapshot requests with 500 "Unexpected error"
+        self.snap_delay = 0.0       # seconds a snapshot takes
+        self.in_flight = self.max_in_flight = 0
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and any(p.fullmatch(path) for p in ALLOWED)
@@ -42,6 +46,16 @@ class FakeProtect(FakeBase):
             if m.group(2) == "snapshot":
                 if cam["state"] != "CONNECTED":
                     return web.json_response({"error": "offline", "name": "SERVICE_UNAVAILABLE"}, status=503)
+                self.in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.in_flight)
+                try:
+                    if self.snap_delay:
+                        await asyncio.sleep(self.snap_delay)
+                    if self.fail_next > 0:
+                        self.fail_next -= 1
+                        return web.json_response({"error": "Unexpected error", "name": "UNKNOWN_ERROR"}, status=500)
+                finally:
+                    self.in_flight -= 1
                 return web.Response(body=self.picture, content_type="image/jpeg")
             return web.json_response(self.streams.get(cam["id"], {"high": None, "medium": None, "low": None, "package": None}))
         return web.Response(status=404)
