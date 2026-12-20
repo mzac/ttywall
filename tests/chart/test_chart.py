@@ -124,6 +124,16 @@ def test_longhorn_extra_resources_pass_the_schema_and_the_checker():
     assert any(r["apiGroups"] == ["longhorn.io"] for r in rules)
 
 
+def test_certmanager_extra_resources_pass_the_schema_and_the_checker():
+    v = load("values.yaml")
+    entry = {"apiGroups": ["cert-manager.io"], "resources": ["certificates"]}
+    v["rbac"]["extraResources"] = [entry]
+    jsonschema.validate(v, schema())
+    rules = clusterrole_rules(fallback_clusterrole([entry]))
+    check_rules(rules)
+    assert any(r["apiGroups"] == ["cert-manager.io"] for r in rules)
+
+
 @pytest.mark.parametrize("bad", [
     {"verbs": ["get", "create"], "resources": ["pods"], "apiGroups": [""]},
     {"verbs": ["get"], "resources": ["secrets"], "apiGroups": [""]},

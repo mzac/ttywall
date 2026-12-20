@@ -55,7 +55,7 @@ def test_schema_is_valid_and_strict():
                 {"id": "c", "type": "certs", "known": [{"name": "x"}]}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(CertsPlugin, bad)
-    assert not CertsPlugin.secrets
+    assert set(CertsPlugin.secrets) == {"token", "kubeconfig_data"}
 
 
 def test_targets_parse():

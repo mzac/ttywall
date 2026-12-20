@@ -1,0 +1,23 @@
+# OPT-IN, not in the default kustomization: read access to the cert-manager Certificates for the certs plugin (option certmanager).
+# get, list and watch only (the plugin polls with list; it never writes, never reads Secrets). Add it to kustomization.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ttywall-certmanager-reader
+rules:
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ttywall-certmanager-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ttywall-certmanager-reader
+subjects:
+  - kind: ServiceAccount
+    name: ttywall
+    namespace: ttywall

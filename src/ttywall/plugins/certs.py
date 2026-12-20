@@ -4,22 +4,30 @@ Read-only: a TLS handshake to each configured ``host:port`` (optionally after SM
 certificate the server presents. That certificate is parsed, never trusted: the first handshake does not verify
 anything and only yields the DER bytes (the expiry is read from them); a second handshake verifies the chain and the
 name against the system trust store (or ``ca_file``) and only decides whether to report a chain problem. Nothing is
-sent after the handshake. Plus a list of known expiries (a name and a date) for what ttywall cannot probe.
+sent after the handshake. Plus a list of known expiries (a name and a date) for what ttywall cannot probe, and
+optionally the cert-manager ``Certificate`` resources (``certificates.cert-manager.io/v1``) read from the
+Kubernetes API with ``GET`` list requests only (never Secrets, never a write).
 """
 
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import ipaddress
+import json
+import os
 import re
 import ssl
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
-from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
-from ttywall.plugins._common import C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table, notice
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table,
+                                     notice, read_capped)
+import ttywall.plugins.kubernetes as K
 
 MAX_PROBES = 100
 MAX_KNOWN = 100
@@ -27,6 +35,12 @@ PARALLEL = 5
 MAX_LINE = 1024
 SCHEMES = {"tls": (443, None), "https": (443, None), "smtps": (465, None), "imaps": (993, None),
            "smtp": (25, "smtp"), "submission": (587, "smtp"), "imap": (143, "imap")}
+CM_API = "/apis/cert-manager.io/v1"
+NAMESPACE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+MAX_BODY = 16 * 1024 * 1024
+CM_PAGE = 500
+CM_PAGES = 20
+RENEWAL_GRACE = 3600.0  # seconds past renewalTime before an unrenewed certificate is a renewal problem
 NET_ERRORS = (ConnectionError, ValueError, OSError, asyncio.TimeoutError, ssl.SSLError, EOFError)
 
 
@@ -257,6 +271,10 @@ class CertsPlugin(Plugin):
     summary = "Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself."
     keywords = ("certificate", "tls", "ssl", "expiry", "x509", "starttls", "smtp", "imap", "https")
     default_interval = 3600.0
+    secrets = {"token": "Bearer token (only with api_server; in a cluster the ServiceAccount token is used)",
+               "kubeconfig_data": "Pasted kubeconfig (YAML; replaces the in-cluster default)"}
+    secrets_multiline = ("kubeconfig_data",)
+    context_secret = "kubeconfig_data"
     config_schema = {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -282,8 +300,38 @@ class CertsPlugin(Plugin):
                             "description": "Verify the chain and the name against the system trust store (or the "
                                            "CA file) with a second handshake: self-signed, unknown issuer, wrong name",
                             "x-ttywall": {"order": 5}},
+            "certmanager": {"type": "boolean", "default": False, "title": "Read cert-manager Certificates",
+                            "description": "Also list the cert-manager Certificate resources from the Kubernetes API "
+                                           "(Ready condition, notAfter, renewalTime). Needs read access to "
+                                           "certificates.cert-manager.io (see docs/kubernetes.md)",
+                            "x-ttywall": {"order": 6, "group": "cert-manager"}},
+            "namespace": {"type": "string", "default": "", "maxLength": 63,
+                          "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$", "title": "Namespace",
+                          "description": "Only this namespace; empty: all namespaces",
+                          "x-ttywall": {"order": 7, "group": "cert-manager"}},
+            "ignore_certificates": {"type": "array", "maxItems": 100, "title": "Ignore Certificates",
+                                    "description": "Patterns (* and ?) of namespace/name: not published",
+                                    "items": {"type": "string", "maxLength": 200},
+                                    "x-ttywall": {"order": 8, "group": "cert-manager"}},
+            "kubeconfig": {"type": "string", "title": "Kubeconfig file",
+                           "description": "Path of a kubeconfig file on the server; or paste one above",
+                           "x-ttywall": {"order": 9, "group": "cert-manager"}},
+            "context": {"type": "string", "title": "Kubeconfig context",
+                        "description": "Of the pasted kubeconfig or the file; empty: its current-context",
+                        "x-ttywall": {"order": 10, "group": "cert-manager"}},
+            "api_server": {"type": "string", "format": "uri", "title": "API server URL",
+                           "description": "https://host:6443; needs the token secret. Empty: in-cluster",
+                           "x-ttywall": {"order": 11, "group": "cert-manager"}},
         },
     }
+
+    @staticmethod
+    def contexts(text: str) -> tuple[list[str], str | None]:
+        return K.kubeconfig_contexts(text)
+
+    @staticmethod
+    def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
+        K.KubernetesPlugin.check_secret(name, text, config)
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
@@ -304,12 +352,114 @@ class CertsPlugin(Plugin):
             if name in seen:
                 return ["known", i, "name"], "unique-name"
             seen.add(name)
-        if not options.get("probes") and not options.get("known"):
+        if not options.get("probes") and not options.get("known") and not options.get("certmanager"):
             return ["probes"], "nothing-to-watch"
         return None
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._tmp: list[str] = []
+
+    # the Kubernetes connection is the one of the longhorn/kubernetes plugins (ServiceAccount, kubeconfig or token)
+    def _endpoint(self, ctx: Context) -> K.Endpoint:
+        cfg = ctx.config
+        if cfg.get("kubeconfig"):
+            return K.load_kubeconfig(str(cfg["kubeconfig"]), cfg.get("context"), self._tmp)
+        pasted = ctx.secret("kubeconfig_data")
+        if pasted:
+            return K.parse_kubeconfig(pasted, cfg.get("context"), self._tmp, None)
+        if cfg.get("api_server"):
+            ctx.secret("token", required=True)
+            return K.Endpoint(str(cfg["api_server"]).rstrip("/"), lambda: ctx.secret("token", required=True) or "",
+                              cfg.get("ca_file"))
+        host, port = os.environ.get("KUBERNETES_SERVICE_HOST"), os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+        sa = K.SA_DIR
+        if not host or not Path(sa, "token").exists():
+            raise ValueError("not running in a cluster: paste a kubeconfig or set 'api_server' (+ token)")
+        if ":" in host:
+            host = f"[{host}]"
+        return K.Endpoint(f"https://{host}:{port}", lambda: Path(f"{sa}/token").read_text().strip(),
+                          cfg.get("ca_file") or (f"{sa}/ca.crt" if Path(sa, "ca.crt").exists() else None))
+
+    def _cleanup(self) -> None:
+        for d in self._tmp:
+            for f in Path(d).glob("*"):
+                f.unlink(missing_ok=True)
+            Path(d).rmdir()
+        self._tmp.clear()
+
+    async def _list_certificates(self, ctx: Context) -> list[dict[str, Any]]:
+        """All Certificate resources (one namespace or all), GET list requests only."""
+        ns = str(ctx.config.get("namespace") or "")
+        if ns and not NAMESPACE.match(ns):
+            raise ValueError("invalid namespace")
+        try:
+            ep = self._endpoint(ctx)
+            url = f"{ep.base}{CM_API}/" + (f"namespaces/{ns}/" if ns else "") + "certificates"
+            session = ctx.http(**ep.http_options())
+            out: list[dict[str, Any]] = []
+            token = ""
+            for _ in range(CM_PAGES):
+                params = {"limit": str(CM_PAGE), **({"continue": token} if token else {})}
+                async with session.get(url, params=params, headers={**ep.headers(), "Accept": "application/json"},
+                                       allow_redirects=False) as r:
+                    if r.status in (401, 403):
+                        raise AuthError(f"certificates: HTTP {r.status} (check the ClusterRole for cert-manager.io)")
+                    if r.status == 404:
+                        raise ValueError("certificates: not found: is cert-manager (cert-manager.io/v1) installed?")
+                    if r.status != 200:
+                        raise ConnectionError(f"API server answered HTTP {r.status} for certificates")
+                    raw = await read_capped(r, MAX_BODY, "the certificates list")
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    raise ValueError("the API server answered non-JSON for certificates") from None
+                items = body.get("items") if isinstance(body, dict) else None
+                if not isinstance(items, list):
+                    raise ValueError("unexpected certificates answer from the API server")
+                out += [o for o in items if isinstance(o, dict)]
+                token = str(((body.get("metadata") or {}).get("continue")) or "")
+                if not token:
+                    break
+            return out
+        finally:
+            self._cleanup()
+
+    def _judge_certificate(self, cr: Mapping[str, Any], now: float, warn_d: int, crit_d: int,
+                           ) -> tuple[Item, list[Any]] | None:
+        md, st = cr.get("metadata") or {}, cr.get("status") or {}
+        name, ns = _clean(md.get("name") or "", 80), _clean(md.get("namespace") or "", 63)
+        if not name:
+            return None
+        full = f"{ns}/{name}" if ns else name
+        ready = next((c for c in st.get("conditions") or [] if isinstance(c, dict) and c.get("type") == "Ready"), {})
+        ready_ok = str(ready.get("status")) == "True"
+        reason = _clean(ready.get("reason") or "", 40)
+        msg = _clean(ready.get("message") or "", 70)
+        try:
+            exp = parse_when(st["notAfter"]) if st.get("notAfter") else None
+        except ValueError:
+            exp = None
+        try:
+            renew = parse_when(st["renewalTime"]) if st.get("renewalTime") else None
+        except ValueError:
+            renew = None
+        key, labels = f"certmanager/{full}", {"kind": "cert-manager", "issuer": _clean(
+            ((cr.get("spec") or {}).get("issuerRef") or {}).get("name") or "", 60)}
+        problems: list[str] = []
+        if not ready_ok:
+            problems.append("not ready" + (f": {reason}" if reason else "") + (f" ({msg})" if msg and not reason else ""))
+        if exp is not None and renew is not None and now > renew + RENEWAL_GRACE and exp > now and ready_ok:
+            problems.append("renewal overdue")
+        problem = ", ".join(problems)
+        if exp is None:
+            # never issued yet (or no status): a warning only when cert-manager says it is not ready
+            sev = Severity.WARN if not ready_ok else Severity.OK
+            item = Item(key, full, sev, problem or "no certificate issued yet", labels=labels)
+            return item, [full, "cert-manager", None, None, "warn" if sev is Severity.WARN else "ok", problem]
+        item, row = self._judge(key, full, "cert-manager", exp, now, warn_d, crit_d, problem, labels["issuer"])
+        item = Item(key, full, item.severity, item.detail.replace("chain: ", ""), labels=labels)
+        return item, row
 
     @staticmethod
     def _targets(ctx: Context) -> list[Target]:
@@ -352,8 +502,9 @@ class CertsPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         targets, known = self._targets(ctx), self._known(ctx)
-        if not targets and not known:
-            raise ValueError("nothing to watch: add TLS services or known expiries")
+        cm = bool(ctx.config.get("certmanager"))
+        if not targets and not known and not cm:
+            raise ValueError("nothing to watch: add TLS services, known expiries or read cert-manager")
         now = self._now()
         warn_d, crit_d = int(ctx.config.get("warn_days", 14)), int(ctx.config.get("crit_days", 3))
         timeout = float(ctx.config.get("timeout") or 10)
@@ -381,7 +532,32 @@ class CertsPlugin(Plugin):
             item, row = self._judge(f"known/{name}", name, "known", when, now, warn_d, crit_d, "", "")
             items.append(item)
             rows.append(row)
-        if targets and not known and len(fails) == len(targets):
+        cm_failed = False
+        if cm:
+            try:
+                crs = await self._list_certificates(ctx)
+            except (AuthError, ConnectionError, ValueError, OSError, asyncio.TimeoutError) as e:
+                if not targets and not known:
+                    raise
+                cm_failed = True
+                fails.append(_clean(e, 80))
+                items.append(Item("certmanager", "cert-manager", Severity.UNKNOWN,
+                                  _clean(f"cannot read the Certificates: {e}", 110), labels={"kind": "cert-manager"}))
+            else:
+                ignore = [str(p) for p in ctx.config.get("ignore_certificates") or []]
+                seen: set[str] = set()
+                for cr in crs:
+                    judged = self._judge_certificate(cr, now, warn_d, crit_d)
+                    if judged is None or judged[0].key in seen:
+                        continue
+                    if any(fnmatch.fnmatchcase(judged[0].title, p) for p in ignore):
+                        continue
+                    seen.add(judged[0].key)
+                    items.append(judged[0])
+                    rows.append(judged[1])
+        if targets and not known and not cm and len(fails) == len(targets):
+            raise ConnectionError("no certificate could be read: " + fails[0])
+        if targets and not known and cm and cm_failed and len(fails) == len(targets) + 1:
             raise ConnectionError("no certificate could be read: " + fails[0])
         rows.sort(key=lambda r: (r[3] is None, r[3] if r[3] is not None else 0, r[0]))
         return Snapshot(items=tuple(items), facts={"certs": rows, "total": len(rows), "warn_days": warn_d,
@@ -413,7 +589,10 @@ class CertsPlugin(Plugin):
         for t in targets:
             await self._one(ctx, t, sem, timeout)   # raises with the reason for the first that fails
             ok += 1
-        return f"{ok} certificate(s) read, {len(known)} known expiry date(s)"
+        extra = ""
+        if ctx.config.get("certmanager"):
+            extra = f", {len(await self._list_certificates(ctx))} cert-manager Certificate(s)"
+        return f"{ok} certificate(s) read, {len(known)} known expiry date(s){extra}"
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------

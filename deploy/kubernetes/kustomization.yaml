@@ -20,6 +20,7 @@ resources:
 # - service-ssh.yaml      # optional: the SSH pty viewer (off by default; needs a host key Secret)
 # - rbac-argocd.yaml      # opt-in: read access to the Argo CD applications for the argocd plugin
 # - rbac-longhorn.yaml    # opt-in: read access to the longhorn.io resources for the longhorn plugin
+# - rbac-certmanager.yaml # opt-in: read access to the cert-manager Certificates for the certs plugin
 # - rbac-kubelet-stats.yaml  # opt-in: node disk/network/uptime (nodes/proxy get; read its warning first)
 labels:
   - pairs:

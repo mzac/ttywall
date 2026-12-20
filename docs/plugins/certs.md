@@ -7,7 +7,13 @@ token). Read-only, no account, no credentials.
 
 ## The account to create
 
-None. Probes are ordinary TLS connections to the ports you name; nothing secret is configured or sent.
+None for probes and known expiries: probes are ordinary TLS connections to the ports you name; nothing secret is
+configured or sent.
+
+For cert-manager (`certmanager: true`) the plugin needs read access to `certificates.cert-manager.io`. In a cluster it
+uses the ServiceAccount token; the Helm chart or kustomize role must allow it (see below). Outside a cluster, paste a
+kubeconfig, name a kubeconfig file or give `api_server` and the `token` secret (the same connection as the
+`longhorn` and `kubernetes` plugins).
 
 ## How it asks
 
@@ -46,8 +52,21 @@ what cannot be probed. They are judged by the same thresholds.
 | `warn_days` | integer | `14` | **Warn within.** Expiry within this many days is a warning (days) |
 | `crit_days` | integer | `3` | **Critical within.** Expiry within this many days (or already expired) is critical (days) |
 | `check_chain` | boolean | `true` | **Warn on chain problems.** Verify the chain and the name against the system trust store (or the CA file) with a second handshake: self-signed, unknown issuer, wrong name |
+| `certmanager` | boolean | `false` | **Read cert-manager Certificates.** Also list the cert-manager Certificate resources from the Kubernetes API (Ready condition, notAfter, renewalTime). Needs read access to certificates.cert-manager.io (see docs/kubernetes.md) |
+| `namespace` | string | `""` | **Namespace.** Only this namespace; empty: all namespaces |
+| `ignore_certificates` | list of text |  | **Ignore Certificates.** Patterns (* and ?) of namespace/name: not published |
+| `kubeconfig` | string |  | **Kubeconfig file.** Path of a kubeconfig file on the server; or paste one above |
+| `context` | string |  | **Kubeconfig context.** Of the pasted kubeconfig or the file; empty: its current-context |
+| `api_server` | string (uri) |  | **API server URL.** https://host:6443; needs the token secret. Empty: in-cluster |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `token` | Bearer token (only with api_server; in a cluster the ServiceAccount token is used) | `token_file: /path` or `token_env: VARIABLE` |
+| `kubeconfig_data` | Pasted kubeconfig (YAML; replaces the in-cluster default) | `kubeconfig_data_file: /path` or `kubeconfig_data_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem
@@ -60,10 +79,24 @@ what cannot be probed. They are judged by the same thresholds.
 | One service cannot be read (refused, timeout, no TLS, STARTTLS not offered) | unknown, for that service |
 | Every probe fails and there are no known expiries; an unreadable date in `known` | the source is `failed`; the last data stays on screen with its age |
 
-## Not built yet
+## cert-manager Certificates
 
-cert-manager `Certificates` through the `kubernetes` source (Ready condition and `notAfter`) is left open: it needs
-the custom-resource read in the `kubernetes` plugin and its read-only role extended.
+With `certmanager: true` the plugin lists the `Certificate` resources (`cert-manager.io/v1`, all namespaces or the one
+in `namespace`; `ignore_certificates` takes `namespace/name` patterns) with `GET` list requests only. It reads the
+resource's status, never the Secret that holds the key pair, and writes nothing. Each Certificate is one item
+`certmanager/<namespace>/<name>`, judged by the same `warn_days` / `crit_days` as the probes from `status.notAfter`,
+and shown in the same `list` widget (kind `cert-manager`; the last column shows the problem):
+
+| Condition | Severity |
+|---|---|
+| `notAfter` within `crit_days` or passed / within `warn_days` | crit / warn |
+| `Ready` is not `True` (reason shown) | warn (the worse of this and the expiry) |
+| Past `status.renewalTime` by more than an hour and still not renewed ("renewal overdue") | warn |
+| Not issued yet (no `notAfter`) and not ready | warn |
+| The API cannot be read (no permission, cert-manager not installed, no connection) | unknown item `certmanager` when probes or known expiries are also set; otherwise the source is `failed` |
+
+Cluster permission (read-only, no Secrets): Helm `rbac.extraResources: [{apiGroups: [cert-manager.io], resources:
+[certificates]}]`, kustomize `rbac-certmanager.yaml`; see [docs/kubernetes.md](../kubernetes.md).
 
 ## Widgets
 
@@ -74,4 +107,4 @@ the custom-resource read in the `kubernetes` plugin and its read-only role exten
 
 ## Request rate
 
-One or two connections per service per poll (default hourly), at most five at a time.
+One or two connections per service per poll (default hourly), at most five at a time. cert-manager: one list request (paged by 500) per poll.

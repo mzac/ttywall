@@ -68,6 +68,8 @@ rbac:
   #   - {apiGroups: ["argoproj.io"], resources: ["applications"]}
   # For the longhorn plugin:
   #   - {apiGroups: ["longhorn.io"], resources: ["volumes", "nodes", "engines", "backups", "backupvolumes"]}
+  # For the certs plugin (cert-manager Certificates):
+  #   - {apiGroups: ["cert-manager.io"], resources: ["certificates"]}
   # Only get/list/watch is ever granted; secrets and wildcards are rejected by the schema.
   extraResources: []
   # Opt-in: `get` on nodes/proxy for the kubernetes plugin's node disk, network and uptime (kubelet summary).
