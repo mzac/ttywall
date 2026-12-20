@@ -77,13 +77,14 @@ class FakeHaCalendar(FakeBase):
             {"summary": "broken", "start": "nonsense"},
         ]
         self.status = 200
+        self.prefix = ""  # "/core" behind the Supervisor proxy
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("Authorization") != f"Bearer {TOKEN}":
             return web.Response(status=401)
         if self.status != 200:
             return web.Response(status=self.status)
-        name = request.path.removeprefix("/api/calendars/")
+        name = request.path.removeprefix(self.prefix + "/api/calendars/")
         if name != "calendar.family" or "start" not in request.query or "end" not in request.query:
             return web.Response(status=404)
         return web.Response(text=json.dumps(self.events), content_type="application/json")

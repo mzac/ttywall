@@ -12,6 +12,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import replace
@@ -71,6 +72,11 @@ class CalendarPlugin(Plugin):
                      "x-ttywall": {"order": 0}},
             "ha_url": {"type": "string", "format": "uri", "title": "Home Assistant URL",
                        "description": "kind homeassistant: http(s)://host:8123", "x-ttywall": {"order": 10}},
+            "supervisor": {"type": "boolean", "default": False, "title": "Use the Supervisor's proxy",
+                           "description": "kind homeassistant, Home Assistant app only, and only when the app option "
+                                          "'homeassistant_via_supervisor' is on: read through the Supervisor with "
+                                          "no token of your own. ha_url is then ignored",
+                           "x-ttywall": {"order": 10.5, "advanced": True}},
             "entity": {"type": "string", "maxLength": 90, "title": "Calendar entity",
                        "description": "kind homeassistant: the entity id, e.g. calendar.family",
                        "x-ttywall": {"order": 11}},
@@ -124,7 +130,7 @@ class CalendarPlugin(Plugin):
         if interval is not None and interval < 60:
             raise ValueError("a calendar feed is polled at most once a minute: use 1m or more")
         if str(options.get("kind") or "ics") == "homeassistant":
-            if not options.get("ha_url"):
+            if not options.get("ha_url") and options.get("supervisor") is not True:
                 raise ValueError("kind homeassistant needs ha_url (http(s)://host:8123)")
             ents = [options.get("entity")] + [c.get("entity") for c in options.get("calendars") or []
                                               if isinstance(c, Mapping)]
@@ -177,10 +183,18 @@ class CalendarPlugin(Plugin):
         """``GET /api/calendars/<entity>?start&end`` (a read) with the long-lived token."""
         if not HA_ENTITY.fullmatch(entity):
             raise ValueError("not a calendar entity id (calendar.name)")
-        base = str(ctx.config.get("ha_url") or "").strip().rstrip("/")
-        if not re.match(r"^https?://[^/\s]+$", base, re.I):
-            raise ValueError("ha_url must be http(s)://host[:port]")
-        token = ctx.secret("token", required=True)
+        if ctx.config.get("supervisor") is True:
+            # the server sets TTYWALL_HA_SUPERVISOR_PROXY=1 only in Home Assistant app mode with the app option on
+            token = os.environ.get("SUPERVISOR_TOKEN") if os.environ.get("TTYWALL_HA_SUPERVISOR_PROXY") == "1" else None
+            if not token:
+                raise AuthError("the Supervisor proxy is not enabled: turn on the app option "
+                                "'homeassistant_via_supervisor' (Home Assistant app only)")
+            base = (os.environ.get("TTYWALL_HA_SUPERVISOR_URL") or "http://supervisor").rstrip("/") + "/core"
+        else:
+            base = str(ctx.config.get("ha_url") or "").strip().rstrip("/")
+            if not re.match(r"^https?://[^/\s]+$", base, re.I):
+                raise ValueError("ha_url must be http(s)://host[:port]")
+            token = ctx.secret("token", required=True)
         try:
             async with ctx.http().get(f"{base}/api/calendars/{entity}", allow_redirects=False,
                                       params={"start": start.isoformat(), "end": end.isoformat()},
@@ -221,11 +235,12 @@ class CalendarPlugin(Plugin):
         url = feed_url(ctx.secret(spec[0], required=True))
         try:  # a big feed costs CPU: parsed off the event loop (pure function, no shared state)
             if kind == "caldav":
-                objects = caldav_objects(await self._caldav(ctx, url, today0, horizon))
+                answer = await self._caldav(ctx, url, today0, horizon)
 
                 def many() -> tuple[list[Event], int, bool]:
+                    objects, cut = caldav_objects(answer)
                     evs: list[Event] = []
-                    sk, cut = 0, False
+                    sk = 0
                     for obj in objects:
                         try:
                             e, s, c = parse(obj, today0, horizon, tz)
@@ -235,6 +250,7 @@ class CalendarPlugin(Plugin):
                         evs += e
                         sk += s
                         cut = cut or c
+                    evs.sort(key=lambda x: (x.start, x.title))
                     return evs, sk, cut
                 return await loop.run_in_executor(None, many)
             return await loop.run_in_executor(None, parse, await self._fetch(ctx, url), today0, horizon, tz)
@@ -245,7 +261,8 @@ class CalendarPlugin(Plugin):
     def _mark(ctx: Context, kind: str, spec: tuple[str, str, int, bool, str]) -> str:
         """What the kept events are tied to: the secret address, or the Home Assistant address and entity."""
         if kind == "homeassistant":
-            return hashlib.sha256(f"{ctx.config.get('ha_url')}|{spec[4]}".encode()).hexdigest()
+            where = "supervisor" if ctx.config.get("supervisor") is True else ctx.config.get("ha_url")
+            return hashlib.sha256(f"{where}|{spec[4]}".encode()).hexdigest()
         extra = f"|{ctx.secret('username')}" if kind == "caldav" else ""
         return hashlib.sha256((str(ctx.secret(spec[0], required=True)) + extra).encode()).hexdigest()
 

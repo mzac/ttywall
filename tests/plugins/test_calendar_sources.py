@@ -144,3 +144,28 @@ def test_schema_and_check_config():
         with pytest.raises(ValueError):
             CalendarPlugin.check_config(bad)
     assert {"username", "password", "token"} <= set(CalendarPlugin.secrets)
+
+
+def test_caldav_object_cap_is_reported():
+    from ttywall.plugins._caldav import MAX_OBJECTS
+    one = "<d:response><c:calendar-data>BEGIN:VCALENDAR</c:calendar-data></d:response>"
+    xml = ('<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' + one * (MAX_OBJECTS + 1)
+           + "</d:multistatus>").encode()
+    objs, cut = caldav_objects(xml)
+    assert len(objs) == MAX_OBJECTS and cut
+    assert caldav_objects(xml.replace(one.encode(), b"", 1))[1] is False
+
+
+async def test_ha_supervisor_proxy(ha, monkeypatch):
+    cfg = {"kind": "homeassistant", "supervisor": True, "entity": "calendar.family"}
+    CalendarPlugin.check_config(cfg)  # no ha_url needed
+    monkeypatch.delenv("TTYWALL_HA_SUPERVISOR_PROXY", raising=False)
+    with pytest.raises(AuthError, match="homeassistant_via_supervisor"):
+        await run(cfg, {})
+    # app option on: the Supervisor token authenticates, the REST API is reached under <supervisor>/core
+    monkeypatch.setenv("TTYWALL_HA_SUPERVISOR_PROXY", "1")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", TOKEN)
+    monkeypatch.setenv("TTYWALL_HA_SUPERVISOR_URL", ha.url + "/x")
+    ha.prefix = "/x/core"
+    snap = await run(cfg, {})
+    assert "Piano" in [i.title for i in snap.items]

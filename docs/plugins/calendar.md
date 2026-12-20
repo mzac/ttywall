@@ -81,6 +81,7 @@ CPU per poll, so keep the interval long for those.
 | `stale_after` | integer | `3` | **Stale after.** A feed that cannot be read keeps showing its last good events; after this many failed polls in a row they are marked stale (dim, `~`) (polls) *Advanced.* |
 | `max_events` | integer | `40` | **Most events kept.** *Advanced.* |
 | `ha_url` | string (uri) |  | **Home Assistant URL.** kind homeassistant: http(s)://host:8123 |
+| `supervisor` | boolean | `false` | **Use the Supervisor's proxy.** kind homeassistant, Home Assistant app only, and only when the app option 'homeassistant_via_supervisor' is on: read through the Supervisor with no token of your own. ha_url is then ignored *Advanced.* |
 | `entity` | string |  | **Calendar entity.** kind homeassistant: the entity id, e.g. calendar.family |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
@@ -169,6 +170,10 @@ sources:
 `entity` the calendar entity id (`calendar.family`). Every further calendar is a `calendars` entry with its own
 `entity`, `name`, `color`, `busy_only`. The plugin sends `GET /api/calendars/<entity>?start=...&end=...` (a read;
 Home Assistant expands recurring events itself) and never calls a service. Redirects are not followed.
+
+In the Home Assistant app no token of your own is needed: with the app option `homeassistant_via_supervisor` on,
+set `supervisor: true` (and leave `ha_url` and `token` out); the request then goes to the Supervisor's proxy
+(`http://supervisor/core/api/calendars/...`) with the app's Supervisor token, as for the `homeassistant` source.
 
 ```yaml
 sources:

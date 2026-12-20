@@ -33,8 +33,9 @@ def report_body(start: datetime, end: datetime) -> bytes:
             '</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>').encode()
 
 
-def caldav_objects(xml: bytes) -> list[bytes]:
-    """The iCalendar texts inside a ``multistatus`` answer. A document type declaration (entity tricks) is refused."""
+def caldav_objects(xml: bytes) -> tuple[list[bytes], bool]:
+    """The iCalendar texts inside a ``multistatus`` answer (at most ``MAX_OBJECTS``) and whether some were cut off.
+    A document type declaration (entity tricks) is refused."""
     if b"<!DOCTYPE" in xml[:4096].upper() or b"<!ENTITY" in xml.upper():
         raise NotCalendar("the CalDAV answer is not plain XML")
     try:
@@ -47,7 +48,7 @@ def caldav_objects(xml: bytes) -> list[bytes]:
     for el in root.iter():
         if el.tag.endswith("}calendar-data") and el.text and el.text.strip():
             out.append(el.text.encode("utf-8", "replace"))
-    return out[:MAX_OBJECTS]
+    return out[:MAX_OBJECTS], len(out) > MAX_OBJECTS
 
 
 def _when(v: Any, tz: tzinfo) -> tuple[float, bool]:
