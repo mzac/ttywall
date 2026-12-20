@@ -87,7 +87,8 @@ not there). Page, dashboard and camera names are never taken from the body.
 
 ### Conditions
 
-`path operator value`; no code, no regular expressions.
+`path operator value`; no code, no regular expressions. Spaces around `==`, `!=`, `<`, `<=`, `>`, `>=` are optional;
+`in`, `not in`, `exists` and `not exists` need them.
 
 | Form | True when |
 |---|---|

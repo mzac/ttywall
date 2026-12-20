@@ -593,6 +593,14 @@ def _is_page(request: web.Request) -> bool:
     return not request.path.startswith("/api/")
 
 
+def _route_text(request: web.Request) -> str:
+    """The route pattern (``/api/v1/hooks/{id}/{secret}``) rather than the path, so a secret in a URL never reaches
+    the audit log; the path when no route matched."""
+    resource = getattr(getattr(request.match_info, "route", None), "resource", None)
+    canonical = getattr(resource, "canonical", None)
+    return canonical if isinstance(canonical, str) and canonical else request.path
+
+
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 UNGUARDED_PATHS = frozenset({"/livez", "/readyz", "/metrics"})  # 15.3: always open (the optional metrics token is checked by the /metrics handler)
@@ -639,10 +647,10 @@ def make_auth_middleware(auth: AuthService):
         if level is None:
             level = "admin"  # default deny for any route nobody marked (API and pages alike)
 
-        if request.method in UNSAFE_METHODS:
+        if request.method in UNSAFE_METHODS and not getattr(handler, "cross_site_ok", False):
             why = cross_site_reason(auth, request)
             if why:
-                auth.settings.audit("-", "blocked_cross_site", request.path[:100], auth.client_ip(request))
+                auth.settings.audit("-", "blocked_cross_site", _route_text(request)[:100], auth.client_ip(request))
                 raise ApiError(403, "cross_site", f"cross-site request refused ({why})")
 
         p = auth.principal(request)

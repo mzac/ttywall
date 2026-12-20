@@ -121,6 +121,10 @@ async def hook_delete(request: web.Request) -> web.Response:
         ctx.settings.delete_object(KIND, hid, actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
         raise _fail(e) from None
+    try:  # a new hook with this id must not inherit the old signing secret
+        ctx.settings.delete_secret(KIND, hid, W.SECRET_NAME, actor=request[PRINCIPAL].actor)
+    except KeyError:
+        pass
     hub.forget(hid)
     _audit(ctx, request, "webhook_delete", hid)
     await _changed(ctx)
@@ -210,7 +214,13 @@ async def hook_receive(request: web.Request) -> web.Response:
     try:
         if request.content_length is not None and request.content_length > W.MAX_BODY:
             raise W.Refused(413, "too_large", f"the body is over {W.MAX_BODY // 1024} KiB", "too_large")
-        raw = await request.content.read(W.MAX_BODY + 1)
+        raw = bytearray()  # one read() returns what is buffered, not the whole body: read until the end or the cap
+        while len(raw) <= W.MAX_BODY:
+            chunk = await request.content.read(W.MAX_BODY + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+        raw = bytes(raw)
         out = hub.receive(request.match_info["id"], request.match_info["secret"], raw, ip=ip,
                           signature=request.headers.get(W.SIGNATURE_HEADER))
     except W.Refused as r:
@@ -224,6 +234,9 @@ async def hook_receive(request: web.Request) -> web.Response:
 @require("admin")
 async def presets(request: web.Request) -> web.Response:
     return web.json_response({"presets": W.PRESETS})
+
+
+hook_receive.cross_site_ok = True  # the secret in the URL is the credential, not a cookie: senders may set Origin
 
 
 def add_routes(app: web.Application, prefix: str) -> None:

@@ -46,6 +46,10 @@ PROTECT = {"alarm": {"name": "Front door person", "triggers": [{"key": "person",
     ('["odd key"].a == 1', {"odd key": {"a": 1}}, True),
     ('a["b c"] == 1', {"a": {"b c": 1}}, True),
     ('a == "x"', {"a": {"b": 1}}, False),  # objects never equal a literal
+    ('status=="firing"', {"status": "firing"}, True),  # symbol operators need no spaces
+    ('v>=4', {"v": 4}, True),
+    ('v!=4', {"v": 5}, True),
+    ('a["x=y"]==1', {"a": {"x=y": 1}}, True),
 ])
 def test_condition_table(cond, body, want):
     assert W.parse_condition(cond).test(body) is want

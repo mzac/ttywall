@@ -57,7 +57,7 @@ class WebhookError(ValueError):
 # ---- the path and condition language ---------------------------------------------------------------------------------
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-_OP = re.compile(r"(==|!=|>=|<=|>|<|not\s+in|not\s+exists|in|exists)(?![A-Za-z0-9_])\s*(.*)$", re.S)
+_OP = re.compile(r"(==|!=|>=|<=|>|<|(?:not\s+in|not\s+exists|in|exists)(?![A-Za-z0-9_]))\s*(.*)$", re.S)
 _STAR = object()
 
 
@@ -202,8 +202,8 @@ def parse_condition(text: Any) -> Condition:
                 continue
         elif c == "]":
             depth -= 1
-        elif c.isspace() and depth == 0:
-            break
+        elif depth == 0 and (c.isspace() or c in "=!<>"):
+            break  # `status=="firing"` needs no spaces around a symbol operator
         i += 1
     path = parse_path(s[:i])
     m = _OP.match(s[i:].strip())

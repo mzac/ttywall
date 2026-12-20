@@ -172,3 +172,29 @@ async def test_admin_routes_need_a_login_but_the_delivery_does_not(wenv):
         assert (await c.get(e.origin + "/api/v1/webhooks")).status == 401
         assert (await c.put(e.origin + "/api/v1/webhooks/protect", json={"rules": []})).status == 401
         assert (await c.post(e.origin + d["url"], json=BODY)).status == 200
+
+
+async def test_large_chunked_body_is_read_whole_and_cross_site_sender_is_accepted(wenv):
+    """A body bigger than one network read arrives whole (not cut to the first chunk), with no Content-Length too; a
+    sender that sets Origin is not a browser form: the secret in the URL is the credential."""
+    e = wenv
+    d = await make(e)
+    big = {**BODY, "pad": "x" * 40000}
+
+    async def chunks():
+        raw = json.dumps(big).encode()
+        for i in range(0, len(raw), 4096):
+            yield raw[i:i + 4096]
+
+    r = await e.client.post(d["url"], data=chunks())
+    assert r.status == 200 and (await r.json())["matched"] == 1
+    r = await deliver(e, d["url"], headers={"Origin": "https://sender.example.net", "Sec-Fetch-Site": "cross-site"})
+    assert r.status == 200
+
+
+async def test_delete_drops_the_signing_secret(wenv):
+    e = wenv
+    await make(e)
+    assert (await call(e, "put", "webhooks/protect/signing-secret", {"value": "s3cret-value"}))[0] == 200
+    assert (await call(e, "delete", "webhooks/protect", None))[0] == 200
+    assert e.settings.secret_names("webhooks", "protect") == []
