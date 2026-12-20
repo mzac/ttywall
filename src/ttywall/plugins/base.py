@@ -53,6 +53,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "syncthing": "ttywall.plugins.syncthing:SyncthingPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
+    "mikrotik": "ttywall.plugins.mikrotik:MikrotikPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
     "dns": "ttywall.plugins.dns:DnsPlugin",
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
