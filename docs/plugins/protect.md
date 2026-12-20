@@ -61,7 +61,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 Camera pages use the camera's id (as listed in the facts) or its name. Pictures follow the same privacy rules as every
 camera input: in memory only, shown on displays only, never in the web interface (see [camera.md](camera.md)). With
 `stream` set and an address from the console, ffmpeg reads the RTSPS stream (picture every interval); otherwise snapshots
-are used. A camera can also be a box on a text page (widget `<source>.camera`,
+are used. Snapshots go to the console one at a time (a console answers some requests that arrive together with HTTP 500 "Unexpected error"), and a 500, 502 or 504 is retried once after half a second before the camera shows the error. A camera can also be a box on a text page (widget `<source>.camera`,
 [camera.md](camera.md#a-camera-box-on-a-text-page)).
 
 ## What counts as a problem

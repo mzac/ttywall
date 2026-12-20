@@ -189,3 +189,22 @@ async def test_concurrent_streams_each_keep_their_token_secret(pr, monkeypatch):
     await gb.aclose()
     assert h.plugin._stream_urls == []
     await h.sessions.close()
+
+
+async def test_a_500_is_retried_once_then_reported(pr, monkeypatch):
+    monkeypatch.setattr("ttywall.plugins.protect.RETRY_WAIT", 0.01)
+    pr.fail_next = 1
+    assert decode(await pic(mk(pr), "cam0001")).size == (320, 180)     # one 500 (console busy): the retry works
+    pr.fail_next = 2
+    with pytest.raises(ConnectionError, match="HTTP 500"):
+        await pic(mk(pr), "cam0001")
+
+
+async def test_snapshots_go_to_the_console_one_at_a_time(pr):
+    pr.snap_delay = 0.05
+    h = mk(pr)
+    try:
+        pics = await asyncio.gather(*(h.plugin._snapshot(h.ctx, "cam0001") for _ in range(4)))
+    finally:
+        await h.sessions.close()
+    assert len(pics) == 4 and pr.max_in_flight == 1

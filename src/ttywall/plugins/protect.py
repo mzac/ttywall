@@ -21,6 +21,10 @@ _ID = r"[A-Za-z0-9_-]{1,64}"
 ALLOWED = (re.compile(r"/v1/meta/info"), re.compile(r"/v1/cameras"), re.compile(rf"/v1/cameras/{_ID}/snapshot"),
            re.compile(rf"/v1/cameras/{_ID}/rtsps-stream"))
 OFFLINE = {"DISCONNECTED"}
+# A console answers some snapshot requests that arrive together with 500 "Unexpected error" (seen when a camera page
+# starts all its cameras at once); one request at a time per console, and one retry of a 5xx after a short pause.
+RETRY_STATUS = {500, 502, 504}
+RETRY_WAIT = 0.5
 BUSY = {"CONNECTING"}
 
 
@@ -62,6 +66,7 @@ class ProtectPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._stream_urls: list[str] = []
+        self._snap_lock = asyncio.Lock()     # one snapshot request at a time to this console
 
     # -- requests: GET only, four paths --
 
@@ -136,9 +141,15 @@ class ProtectPlugin(Plugin):
 
     async def _snapshot(self, ctx: Context, cid: str) -> bytes:
         hq = "true" if ctx.config.get("high_quality") is True else "false"
-        async with await self._get(ctx, f"/v1/cameras/{quote(cid, safe='')}/snapshot", {"highQuality": hq}) as r:
-            self._check(r.status)
-            return await read_limited(r)
+        path = f"/v1/cameras/{quote(cid, safe='')}/snapshot"
+        for attempt in range(2):
+            async with self._snap_lock:
+                async with await self._get(ctx, path, {"highQuality": hq}) as r:
+                    if not (attempt == 0 and r.status in RETRY_STATUS):
+                        self._check(r.status)
+                        return await read_limited(r)
+            await asyncio.sleep(RETRY_WAIT)     # outside the lock: the other cameras go on meanwhile
+        raise AssertionError("unreachable")
 
     async def _resolve(self, ctx: Context, camera: str) -> str:
         """The camera id for an id or a name (the console's camera list is read once when a camera starts)."""
