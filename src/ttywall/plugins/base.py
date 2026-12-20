@@ -40,6 +40,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "bgp": "ttywall.plugins.bgp:BgpPlugin",
     "calendar": "ttywall.plugins.calendar_ics:CalendarPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
+    "certs": "ttywall.plugins.certs:CertsPlugin",
     "checkmk": "ttywall.plugins.checkmk:CheckmkPlugin",
     "clock": "ttywall.plugins.clock:ClockPlugin",
     "cloudflare": "ttywall.plugins.cloudflare:CloudflarePlugin",
