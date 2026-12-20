@@ -1,7 +1,9 @@
 """updates plugin: what has a newer version (docs/plugins/updates.md).
 
 Read-only: ``GET <wud url>/api/containers`` of What's Up Docker, and ``GET /repos/<owner>/<repo>/releases/latest`` of
-the GitHub API (with ETag, token optional), ``GET /api/v4/projects/<id>/releases/permalink/latest`` (and the release it redirects to) of GitLab. It never pulls, updates or changes anything.
+the GitHub API (with ETag, token optional), ``GET /api/v4/projects/<id>/releases/permalink/latest`` (and the release it redirects to) of GitLab.
+Backend ``diun`` only listens: it subscribes (``_mqtt.Subscriber``, which cannot publish) to Diun's MQTT notifier topic and keeps
+the pending list in the plugin state. It never pulls, updates or changes anything.
 """
 
 from __future__ import annotations
@@ -9,19 +11,29 @@ from __future__ import annotations
 import base64
 import json
 import re
+import secrets as _secrets
+import ssl
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urljoin, urlsplit
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._mqtt import MqttAuthError, Subscriber, topic_matches, valid_filter
 from ttywall.plugins._common import C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, notice, parse_iso, read_capped
 
 SEVERITY_DEFAULTS = {"update": "info", "stale": "warn", "security": "warn"}
 SEVERITY_TITLES = {"update": "Update available", "stale": "Update older than warn_days or a major version",
                    "security": "Release notes mention a security fix (GitHub, GitLab)"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-BACKENDS = ("wud", "github", "gitlab")
+BACKENDS = ("wud", "github", "gitlab", "diun")
+DIUN_TOPIC = "docker/diun"     # the topic in Diun's own MQTT example (Diun has no default)
+DIUN_MAX_PENDING = 200          # entries kept; the oldest go first
+DIUN_STATE_BYTES = 60 * 1024    # under the 64 KiB a saved state may have (a larger one is not saved at all)
+DIUN_MAX_PAYLOAD = 64 * 1024
+DIUN_PUBLISH_EVERY = 1.0
+STATE_VERSION = 1
 MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 500
 MAX_REPOS = 30
@@ -74,15 +86,121 @@ def _clip(v: Any, n: int = 40) -> str:
     return str(v if v is not None else "").replace("\n", " ")[:n]
 
 
+def _clean(v: Any, n: int) -> str:
+    """Untrusted text from a notification: printable characters only."""
+    return "".join(ch for ch in str(v if v is not None else "") if ch.isprintable())[:n]
+
+
+def split_image(image: str) -> tuple[str, str]:
+    """``docker.io/library/nginx:1.27@sha256:..`` -> (``nginx``-style repository without the registry's default
+    prefixes, tag); no tag means ``latest``."""
+    ref = image.split("@", 1)[0]
+    head, _, last = ref.rpartition("/")
+    repo, sep, tag = last.partition(":")
+    repo = f"{head}/{repo}" if head else repo
+    for pre in ("docker.io/library/", "docker.io/", "index.docker.io/library/", "index.docker.io/"):
+        if repo.startswith(pre):
+            repo = repo[len(pre):]
+            break
+    return repo, (tag if sep and tag else "latest")
+
+
+def parse_diun(payload: bytes, now: float) -> dict[str, Any] | None:
+    """One Diun notification (the MQTT notifier's JSON: ``status`` new|update|unchanged, ``image``, ``digest``,
+    ``hostname``, ``platform``, ``created``) -> a plain dict, or None when it is not one (other topics under the
+    filter, malformed, no image)."""
+    if not payload or len(payload) > DIUN_MAX_PAYLOAD:
+        return None
+    try:
+        doc = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("image"), str) or not doc["image"].strip():
+        return None
+    repo, tag = split_image(_clean(doc["image"].strip(), 300))
+    if not repo:
+        return None
+    status = _clean(doc.get("status"), 20).lower() or "update"
+    host = _clean(doc.get("hostname"), 60)
+    digest = _clean(doc.get("digest"), 100)
+    return {"status": status, "host": host, "repo": repo[:120], "tag": tag[:60], "platform": _clean(doc.get("platform"), 30),
+            "digest": digest, "created": _clean(doc.get("created"), 40), "seen": now}
+
+
+class DiunPending:
+    """The images Diun reported and that nothing has cleared: ``new`` (a tag we had not seen: one pending entry per
+    repository, a newer tag replaces the older one) and ``update`` (the digest of a watched tag changed: one per
+    tag). ``unchanged`` clears; so does age (``max_age`` seconds, 0 = never)."""
+
+    def __init__(self, entries: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+        self.entries: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+        for k, e in (entries or {}).items():
+            if isinstance(e, Mapping) and isinstance(e.get("repo"), str):
+                self.entries[str(k)] = {"status": "update", "host": "", "tag": "latest", "platform": "", "digest": "",
+                                        "created": "", "seen": 0.0, **{a: b for a, b in e.items() if a != "seen" or isinstance(b, (int, float))}}
+
+    @staticmethod
+    def _keys(n: Mapping[str, Any]) -> tuple[str, str]:
+        base = f"{n['host']}/{n['repo']}" + (f"@{n['platform']}" if n["platform"] else "")
+        return f"{base}:{n['tag']}", base          # (per tag, per repository)
+
+    def add(self, n: Mapping[str, Any]) -> bool:
+        """Apply one parsed notification; True when the list changed."""
+        tagkey, repokey = self._keys(n)
+        if n["status"] in ("unchange", "unchanged"):     # Diun's status is "unchange" (watch.notifyOn)
+            gone = [k for k in (tagkey, repokey) if k in self.entries and (k == tagkey or self.entries[k]["tag"] == n["tag"])]
+            for k in gone:
+                del self.entries[k]
+            return bool(gone)
+        if n["status"] not in ("new", "update"):
+            return False
+        key = repokey if n["status"] == "new" else tagkey
+        old = self.entries.get(key)
+        entry = {k: n[k] for k in ("status", "host", "repo", "tag", "platform", "digest", "created", "seen")}
+        if old and old["digest"] == entry["digest"] and old["tag"] == entry["tag"] and old["status"] == entry["status"]:
+            return False                              # the same news again: keep when it was first seen
+        self.entries.pop(key, None)
+        self.entries[key] = entry
+        while len(self.entries) > DIUN_MAX_PENDING:
+            self.entries.popitem(last=False)
+        return True
+
+    def expire(self, now: float, max_age: float) -> bool:
+        if max_age <= 0:
+            return False
+        old = [k for k, e in self.entries.items() if now - float(e.get("seen") or 0) > max_age]
+        for k in old:
+            del self.entries[k]
+        return bool(old)
+
+    def dump(self) -> dict[str, Any]:
+        """The saved state; the oldest entries are dropped (from the list too) until it fits ``DIUN_STATE_BYTES``."""
+        while True:
+            doc = {"v": STATE_VERSION, "pending": dict(self.entries)}
+            size = len(json.dumps(doc, sort_keys=True))     # measured as the store measures it
+            if size <= DIUN_STATE_BYTES or not self.entries:
+                return doc
+            for _ in range(max(1, len(self.entries) * (size - DIUN_STATE_BYTES) // size + 1)):
+                if self.entries:
+                    self.entries.popitem(last=False)
+
+    @classmethod
+    def load(cls, data: Any) -> "DiunPending":
+        if isinstance(data, Mapping) and data.get("v") == STATE_VERSION and isinstance(data.get("pending"), Mapping):
+            return cls(data["pending"])
+        return cls()
+
+
 class UpdatesPlugin(Plugin):
     api = 1
     name = "updates"
     title = "Updates"
     category = "servers"
-    summary = "Containers and projects with a newer version (What's Up Docker, GitHub, GitLab releases)."
-    keywords = ("update", "upgrade", "docker", "container", "image", "wud", "release", "github", "gitlab", "version")
+    summary = "Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases)."
+    keywords = ("update", "upgrade", "docker", "container", "image", "wud", "release", "github", "gitlab", "version", "diun")
     default_interval = 3600.0
-    secrets = {"password": "Password for What's Up Docker basic auth (optional)",
+    inherits_server_mqtt = True      # backend diun without a host: the broker ttywall itself uses
+    secrets = {"password": "Password for What's Up Docker basic auth, or of the MQTT user (backend diun; optional)",
                "token": "GitHub or GitLab token (optional: raises the rate limit; GitHub needs no scope for public "
                         "repositories, GitLab needs read_api for private projects)"}
     config_schema = {
@@ -90,13 +208,13 @@ class UpdatesPlugin(Plugin):
         "additionalProperties": False,
         "properties": {
             "backend": {"enum": list(BACKENDS), "default": "wud", "title": "Backend",
-                        "description": "wud: What's Up Docker (needs the URL). github: releases of the repositories listed. gitlab: releases of the projects listed",
+                        "description": "wud: What's Up Docker (needs the URL). github: releases of the repositories listed. gitlab: releases of the projects listed. diun: images Diun reported over MQTT (read only: ttywall listens, never publishes)",
                         "x-ttywall": {"order": 1}},
             "url": {"type": "string", "format": "uri", "title": "What's Up Docker URL",
                     "description": "Backend wud: e.g. http://wud.example.net:3000",
                     "x-ttywall": {"order": 2}},
             "username": {"type": "string", "maxLength": 100, "title": "Username",
-                         "description": "Backend wud: only when its basic auth is on (the password is a secret)",
+                         "description": "Backend wud: only when its basic auth is on. Backend diun: only when the broker needs a login to read (the password is a secret)",
                          "x-ttywall": {"order": 3, "advanced": True}},
             "repositories": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_REPOS, "title": "Repositories",
                              "description": "Backend github, one per line: 'owner/repo:1.2.3' (your running version) "
@@ -123,6 +241,21 @@ class UpdatesPlugin(Plugin):
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": SEVERITY_TITLES[k]}
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 10, "advanced": True}},
+            "topic": {"type": "string", "maxLength": 200, "default": DIUN_TOPIC, "title": "Diun topic",
+                      "description": "Backend diun: the topic (or a filter with + and #) of Diun's MQTT notifier, its notif.mqtt.topic",
+                      "x-ttywall": {"order": 11}},
+            "host": {"type": "string", "maxLength": 253, "title": "Broker",
+                     "description": "Backend diun: host name of the MQTT broker, e.g. mqtt.example.net. Empty: the broker ttywall uses "
+                                    "(Settings > MQTT), with its port, TLS and login",
+                     "x-ttywall": {"order": 12}},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535, "title": "Port",
+                     "description": "Backend diun: default 1883, or 8883 with TLS", "x-ttywall": {"order": 13, "advanced": True}},
+            "tls": {"type": "boolean", "title": "TLS", "description": "Backend diun: connect with TLS (the common options ca_file and verify apply)",
+                    "x-ttywall": {"order": 14, "advanced": True}},
+            "max_age_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 90, "title": "Forget after",
+                             "description": "Backend diun: a pending image is dropped this long after Diun reported it when nothing "
+                                            "cleared it earlier (Diun only reports, it never says an image was updated); 0 keeps it",
+                             "x-ttywall": {"order": 15, "unit": "days"}},
         },
     }
 
@@ -130,9 +263,15 @@ class UpdatesPlugin(Plugin):
         self._now = now
         self._etags: dict[str, tuple[str, Any]] = {}  # url -> (etag, parsed body)
 
+    @staticmethod
+    def inherits_server_mqtt_when(raw: Mapping[str, Any]) -> bool:
+        return str(raw.get("backend") or "wud") == "diun"
+
     @classmethod
     def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
         backend = str(options.get("backend") or "wud")
+        if backend == "diun":
+            return None if valid_filter(str(options.get("topic") or DIUN_TOPIC)) else (["topic"], "bad-topic")
         if backend == "wud":
             if not str(options.get("url") or "").strip():
                 return ["url"], "backend wud needs the What's Up Docker URL"
@@ -317,12 +456,103 @@ class UpdatesPlugin(Plugin):
             raise errors[0]
         return out, len(entries)
 
+    # ---- diun (MQTT, listen only) ------------------------------------------------------------------------------
+
+    def _sub(self, ctx: Context) -> Subscriber:
+        host = str(ctx.config.get("host") or "")
+        if not host:
+            raise ValueError("no broker: set a host here or configure MQTT in the settings")
+        tls = bool(ctx.config.get("tls"))
+        port = int(ctx.config.get("port") or (8883 if tls else 1883))
+        sslctx = None
+        if tls:
+            sslctx = ssl.create_default_context(cafile=ctx.config.get("ca_file") or None)
+            if ctx.config.get("verify") is False:
+                sslctx.check_hostname = False
+                sslctx.verify_mode = ssl.CERT_NONE
+        user = ctx.value("username") or None
+        pw = (ctx.secret("password") or None) if user else None
+        return Subscriber(host, port, client_id=f"ttywall-src-{_secrets.token_hex(4)}", username=user, password=pw, tls=sslctx,
+                          timeout=float(ctx.config.get("timeout") or 10), qos=1)
+
+    async def _open(self, ctx: Context, flt: str) -> Subscriber:
+        sub = self._sub(ctx)
+        try:
+            await sub.connect()
+            if await sub.subscribe([flt]):
+                raise ConnectionError("the broker refused the subscription (check its access rules)")
+        except MqttAuthError as e:
+            await sub.close()
+            raise AuthError(str(e)) from None
+        except BaseException:
+            await sub.close()
+            raise
+        return sub
+
+    def _diun_snapshot(self, pending: DiunPending, now: float, ctx: Context) -> Snapshot:
+        sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
+        warn_days = int(ctx.config.get("warn_days") if ctx.config.get("warn_days") is not None else 30)
+        items: list[Item] = []
+        oldest = 0
+        for key, e in list(pending.entries.items())[-MAX_ROWS:]:
+            days = max(0, int((now - float(e["seen"])) // 86400)) if e["seen"] else None
+            if days is not None:
+                oldest = max(oldest, days)
+            latest = e["tag"] + (f"@{e['digest'].split(':')[-1][:8]}" if e["status"] == "update" and e["digest"] else "")
+            name = e["repo"] + (f" ({e['host']})" if e["host"] else "")
+            severity, why = Severity.parse(sev["update"]), []
+            if warn_days and days is not None and days >= warn_days:
+                severity, why = max(severity, Severity.parse(sev["stale"])), [f"reported {days} days ago"]
+            detail = ("new tag " if e["status"] == "new" else "new image for ") + e["tag"] + "".join(f"; {w}" for w in why)
+            items.append(Item(f"diun/{key}", name, severity, detail,
+                              labels={"kind": "update", "name": name, "current": "", "latest": latest, "update": "1",
+                                      "age": "" if days is None else str(days)}))
+        return Snapshot(items=tuple(items), facts={"updates": len(items), "checked": len(items), "oldest_days": oldest})
+
+    async def _run_diun(self, ctx: Context) -> None:
+        flt = str(ctx.config.get("topic") or DIUN_TOPIC)
+        if not valid_filter(flt):
+            raise ValueError("option topic is not a valid MQTT topic filter")
+        max_age = float(ctx.config.get("max_age_days") if ctx.config.get("max_age_days") is not None else 90) * 86400
+        pending = DiunPending.load(ctx.load_state())
+        pending.expire(self._now(), max_age)
+        ctx.publish(self._diun_snapshot(pending, self._now(), ctx))    # what was pending before a restart, at once
+        sub = await self._open(ctx, flt)
+        tick = max(1.0, min(ctx.interval / 2, 60.0))
+        try:
+            last, dirty, saved = time.monotonic(), False, False
+            while True:
+                msg = await sub.next(DIUN_PUBLISH_EVERY if dirty else tick)
+                if msg is not None and topic_matches(flt, msg[0]):
+                    n = parse_diun(msg[1], self._now())
+                    if n is not None and pending.add(n):
+                        dirty = saved = True
+                now = time.monotonic()
+                if now - last >= (DIUN_PUBLISH_EVERY if dirty else tick):
+                    if pending.expire(self._now(), max_age):
+                        dirty = saved = True
+                    if saved:
+                        ctx.save_state(pending.dump())
+                        saved = False
+                    ctx.publish(self._diun_snapshot(pending, self._now(), ctx))
+                    last, dirty = now, False
+        finally:
+            await sub.close()
+
+    async def run(self, ctx: Context) -> None:
+        if str(ctx.config.get("backend") or "wud") == "diun":
+            await self._run_diun(ctx)
+        else:
+            await super().run(ctx)
+
     # ---- poll --------------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
         backend = str(ctx.config.get("backend") or "wud")
         if backend not in BACKENDS:
             raise ValueError(f"unknown backend {backend!r}")
+        if backend == "diun":
+            raise NotImplementedError("backend diun listens (run), it is not polled")
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         warn_days = int(ctx.config.get("warn_days") if ctx.config.get("warn_days") is not None else 30)
         warn_major = bool(ctx.config.get("warn_major"))
@@ -358,6 +588,14 @@ class UpdatesPlugin(Plugin):
         return Snapshot(items=tuple(items), facts={"updates": n, "checked": checked, "oldest_days": oldest})
 
     async def test(self, ctx: Context) -> str:
+        if str(ctx.config.get("backend") or "wud") == "diun":
+            flt = str(ctx.config.get("topic") or DIUN_TOPIC)
+            if not valid_filter(flt):
+                raise ValueError("option topic is not a valid MQTT topic filter")
+            sub = await self._open(ctx, flt)
+            await sub.close()
+            n = len(DiunPending.load(ctx.load_state()).entries)
+            return f"connected to {sub.host}:{sub.port}, subscribed to {flt}; {n} pending update{'' if n == 1 else 's'} remembered"
         snap = await self.poll(ctx)
         return f"connected; {snap.facts['checked']} checked, {snap.facts['updates']} with an update"
 
@@ -384,7 +622,7 @@ class ListWidget:
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         if not view.items:
-            notice(canvas, view, "no data")
+            notice(canvas, view, "everything is up to date" if "checked" in view.facts else "no data")
             return
         ups = [i for i in view.items if i.labels.get("update") == "1"]
         # GitHub entries without a running version (latest release only) and rows that could not be fetched

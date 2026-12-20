@@ -73,7 +73,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
 | `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
 | `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
-| `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, GitHub, GitLab releases). |
+| `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
 
 **Home**
 

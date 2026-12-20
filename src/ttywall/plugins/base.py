@@ -102,7 +102,10 @@ def plugin_options(cls: type["Plugin"], raw: Mapping[str, Any]) -> dict[str, Any
 def inherits_server_mqtt(cls: type["Plugin"], raw: Mapping[str, Any]) -> bool:
     """True for a plugin that sets ``inherits_server_mqtt = True`` (``mqtt_topic``) when the instance names no ``host``:
     it then connects to the broker ttywall itself uses."""
-    return bool(getattr(cls, "inherits_server_mqtt", False)) and not raw.get("host")
+    if not getattr(cls, "inherits_server_mqtt", False) or raw.get("host"):
+        return False
+    when = getattr(cls, "inherits_server_mqtt_when", None)    # optional: only for some options (``updates``: backend diun)
+    return bool(when(raw)) if callable(when) else True
 
 
 def inherit_server_mqtt(cls: type["Plugin"], raw: Mapping[str, Any], lookup: Any,

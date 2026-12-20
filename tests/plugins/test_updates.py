@@ -42,7 +42,7 @@ def test_schema_and_options():
     jsonschema.Draft202012Validator.check_schema(UpdatesPlugin.config_schema)
     validate_options(UpdatesPlugin, {"id": "u", "type": "updates", "url": "http://wud.example.net:3000", "warn_days": 7})
     validate_options(UpdatesPlugin, {"id": "u", "type": "updates", "backend": "github", "repositories": ["example/app:1.0"]})
-    for bad in ({"id": "u", "type": "updates", "backend": "diun"}, {"id": "u", "type": "updates", "warn_days": -1},
+    for bad in ({"id": "u", "type": "updates", "backend": "svn"}, {"id": "u", "type": "updates", "warn_days": -1},
                 {"id": "u", "type": "updates", "token": "x"}, {"id": "u", "type": "updates", "severity": {"update": "boom"}}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(UpdatesPlugin, bad)
