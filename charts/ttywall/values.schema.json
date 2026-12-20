@@ -4,6 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "logFormat": {"type": "string", "enum": ["text", "json"]},
+    "hostNetwork": {"type": "boolean"},
     "image": {
       "type": "object",
       "additionalProperties": false,

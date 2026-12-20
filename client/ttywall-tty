@@ -487,6 +487,7 @@ class Settings:
     graphics_fps: float = GFX_DEFAULT_FPS  # the ceiling sent in the hello; the server may ask for less
     framebuffer: str = "/dev/fb0"
     keys: bool = True  # read the keyboard and send the keys the server asks for (17.8); --no-keys = passive
+    rotate: int | None = None  # fbcon rotation of the console, quarter turns clockwise; None: leave the console alone (#147)
     lock_vt: bool | None = None  # None: the server decides (display setting, default off); yes/no here wins (#272)
 
 
@@ -523,6 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--report-health", choices=["yes", "no"], help="send the device's health in status frames")
     ap.add_argument("--graphics", choices=["auto", "off"], help="draw graphics pages into the framebuffer (default auto)")
     ap.add_argument("--no-keys", action="store_true", help="ignore the keyboard (the default in a window is to use it)")
+    ap.add_argument("--apply-rotate", action="store_true", help="write rotate of the config to fbcon (run as root by the unit), exit")
     ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
     ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
     ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
@@ -561,6 +563,11 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
         s.allow_plaintext = _bool(conf["allow_plaintext"])
     if "keys" in conf:
         s.keys = _bool(conf["keys"])
+    if "rotate" in conf:
+        try:
+            s.rotate = parse_rotate(conf["rotate"])
+        except ValueError as e:
+            ap.error(str(e))
     if "lock_vt" in conf:
         s.lock_vt = _bool(conf["lock_vt"])
     if a.no_keys:
@@ -585,7 +592,7 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
             s.pin = normalize_pin(s.pin)
         except ValueError as e:
             ap.error(str(e))
-    if not s.server and not (a.forget_key or a.store_key):
+    if not s.server and not (a.forget_key or a.store_key or a.apply_rotate):
         ap.error("no server URL (set server= in the config file or pass --server)")
     try:
         if s.server:
@@ -1673,6 +1680,40 @@ KDFONTOP, KD_FONT_OP_GET = 0x4B72, 1        # pixel boxes (docs/wire.md 5.5): th
 FONT_MAX_W, FONT_MAX_H = 64, 128            # capacity passed to KD_FONT_OP_GET (the kernel refuses less than the font)
 FONT_OP = struct.Struct("IIIIIP")           # struct console_font_op: op, flags, width, height, charcount, data
 FBCON_ROTATE = "/sys/class/graphics/fbcon/rotate"
+FBCON_ROTATE_ALL = "/sys/class/graphics/fbcon/rotate_all"
+
+
+def parse_rotate(v: str) -> int:
+    """``rotate`` of client.conf: 0-3 (fbcon: quarter turns clockwise) or 0/90/180/270 degrees."""
+    t = v.strip()
+    n = {"0": 0, "1": 1, "2": 2, "3": 3, "90": 1, "180": 2, "270": 3}.get(t)
+    if n is None:
+        raise ValueError("rotate must be 0, 1, 2 or 3 (0, 90, 180 or 270 degrees)")
+    return n
+
+
+def console_rotation(path: str = FBCON_ROTATE) -> int:
+    """What the kernel says the console is rotated by now (0-3; 0 when it cannot be read)."""
+    try:
+        with open(path, encoding="ascii") as fh:
+            n = int(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+    return n if 0 <= n <= 3 else 0
+
+
+def apply_rotate(s: "Settings", path: str = FBCON_ROTATE_ALL) -> int:
+    """``--apply-rotate``: write ``rotate`` of client.conf to fbcon's ``rotate_all``. Meant for the unit's
+    ExecStartPre as root (the service user cannot write sysfs); nothing is written when ``rotate`` is not set. Never
+    fatal: a console without fbcon rotation just stays as it is."""
+    if s.rotate is None:
+        return EXIT_OK
+    try:
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write(str(s.rotate))
+    except OSError as e:
+        sys.stderr.write(f"ttywall-tty: cannot set the console rotation ({path}): {e.strerror or e}\n")
+    return EXIT_OK
 MAX_LAYER_BOXES = 16
 
 
@@ -2081,6 +2122,9 @@ class Graphics:
             enc += [n for n, (_e, fmt, _b) in TRUE_ENC.items() if fmt == self.fb.fmt()]
         h = {"w": self.fb.w, "h": self.fb.h, "bpp": self.fb.bpp, "fmt": self.fb.fmt(), "enc": enc,
              "scale": GFX_SCALES, "fps": self.fps}
+        rot = console_rotation(self.rotate_path)
+        if rot:
+            h["rotate"] = rot     # the picture is rotated on the server (#147); no pixel boxes then
         cell = self.layer_cell(cols, rows) if cols and rows else None
         if cell is not None:
             h["cell"], h["layer"] = list(cell), 1
@@ -2391,6 +2435,9 @@ class Client:
             if self.font:
                 h["font"] = self.font
             h["glyphs"] = "blocks" if self.blocks else "basic"
+            rot = console_rotation()
+            if rot:
+                h["rotate"] = rot     # fbcon rotate: cols x rows are those of the rotated console (#147)
             if self.gfx is not None:
                 h["caps"].append("gfx")
                 h["gfx"] = self.gfx.hello(self.cols, self.rows)
@@ -3396,6 +3443,8 @@ def store_key(s: Settings, source: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     s, a = load_settings(argv)
     try:
+        if a.apply_rotate:
+            return apply_rotate(s)
         if a.store_key:
             return store_key(s, a.store_key)
         if a.forget_key:

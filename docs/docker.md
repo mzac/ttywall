@@ -29,6 +29,15 @@ Open `http://127.0.0.1:8080`, sign in as `admin` with that password, and add sou
 - `TZ` (default UTC): the time zone used until one is chosen under Settings > General (an IANA name such as
   `Europe/Berlin`).
 
+## Sources that listen for broadcasts (weatherflow)
+
+The `weatherflow` source receives the hub's UDP broadcasts on port 50222. A broadcast does not cross into the default
+bridge network, and `ports: ["50222:50222/udp"]` does not help (the packets are sent to the broadcast address, not to
+the host). Run the container with `network_mode: host` (then `ports:` is ignored; the web interface listens on the
+host's 8080 and 8443), or attach it to a macvlan/ipvlan network on the LAN. Without either, the source says "no packets
+received on UDP 50222" and shows the hint. A relay on the host that forwards the packets to a unicast port of the
+container works as well (set the source's `port`). See `docs/plugins/weatherflow.md`.
+
 ## The entrypoint
 
 The image has no `USER` line. `python -m ttywall` checks its uid:

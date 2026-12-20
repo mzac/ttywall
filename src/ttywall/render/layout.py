@@ -96,6 +96,25 @@ def _mark(grid_marks: list[BoxMark], canvas: Canvas, inner: Canvas, box: Box, in
     grid_marks.append(m)
 
 
+# JSON Schemas of the options of the two layout-level core widgets (#72): the page editor builds their forms from them,
+# pageoptions checks them on a write. ``collapse`` is the layout's own option and is not listed here.
+PROBLEMS_OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "group": {"enum": ["auto", "off"], "title": "Group",
+                  "description": "auto: problems of one kind on several objects are shown as one line; off: one line each"},
+        "columns": {"enum": [1, 2], "title": "Columns", "description": "2 shows the problems in two columns"},
+    },
+}
+MESSAGES_OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "title": "Most messages shown",
+                  "description": "default 20"},
+    },
+}
+
+
 def problems_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """``group: auto|off`` and ``columns: 1|2`` of a problems box (anything else is the default)."""
     group = str(options.get("group", "auto")).lower()
@@ -365,6 +384,21 @@ def _draw_template_box(store: Store, canvas: Canvas, box: Box, phase: int, index
         _draw_notice(inner, ["template: render error"], W.C_RED)
 
 
+def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+                       scroll: Mapping[int, int]) -> None:
+    """The core ``timeline`` widget (#133, render/timelinewidget.py): incident bars per source; a quiet border."""
+    from ttywall.render import timelinewidget as TLW
+
+    inner = canvas.box("single", box.title or "Timeline", "", W.C_DIM, W.C_BLACK, False, title_bold=True)
+    _mark(marks, canvas, inner, box, index, box.title or "timeline", "", scroll)
+    try:
+        TLW.draw_timeline(inner, store, box.options)
+    except Exception:
+        log.exception("timeline widget failed")
+        inner.fill()
+        _draw_notice(inner, ["timeline: render error"], W.C_RED)
+
+
 def _draw_strip_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
                     scroll: Mapping[int, int]) -> None:
     """The core ``strip`` widget (#159, render/stripwidget.py): one coloured cell per source, no border."""
@@ -473,6 +507,10 @@ def _draw_box(
 
     if box.widget == "strip":
         _draw_strip_box(store, canvas, box, index, marks, scroll)
+        return
+
+    if box.widget == "timeline":
+        _draw_timeline_box(store, canvas, box, index, marks, scroll)
         return
 
     plugin_id, _, wname = box.widget.partition(".")

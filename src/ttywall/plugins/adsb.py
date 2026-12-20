@@ -28,7 +28,7 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    range_steps_km, remember_home)
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._aircraftdb import DEFAULT_URL as AIRCRAFT_DB_URL, AircraftDb, get_db
-from ttywall.plugins._common import read_capped
+from ttywall.plugins._common import parse_location, read_capped  # noqa: F401 (parse_location re-exported)
 from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
 from ttywall.plugins._sbs import SbsTable
 
@@ -63,17 +63,6 @@ def clean(v: Any, n: int) -> str:
     if not isinstance(v, str):
         return ""
     return "".join(c for c in v if "!" <= c <= "~")[:n]
-
-
-def parse_location(text: str) -> tuple[float, float]:
-    """``"lat,lon"`` in decimal degrees. The message never quotes the value."""
-    try:
-        a, b = (float(x) for x in text.strip().split(","))
-    except ValueError:
-        raise ValueError("the location secret must be 'lat,lon' in decimal degrees") from None
-    if not (-90 <= a <= 90 and -180 <= b <= 180) or not (math.isfinite(a) and math.isfinite(b)):
-        raise ValueError("the location secret is outside -90..90, -180..180")
-    return a, b
 
 
 class AdsbPlugin(Plugin):

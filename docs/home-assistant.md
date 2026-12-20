@@ -25,6 +25,15 @@ Home Assistant calls add-ons "apps". The app is an entry in the app repository [
 | Data | `/data` only (included in Home Assistant backups; the app is `backup: cold`, stopped while the copy is taken). The master key is generated in `/data/secret.key`, so a Home Assistant backup restores the stored secrets too |
 | Local files | `addon_config` is mapped read-only at `/config`: an optional bootstrap file `/config/ttywall.yaml` and local plugins in `/config/plugins` |
 
+## Sources that listen for broadcasts
+
+The `weatherflow` source listens for the weather hub's UDP broadcast, which never reaches an app: apps run in the
+Supervisor's own network, and the manifest does not ask for `host_network` (that would change the app for everyone and
+cannot be switched by the user). The app offers the optional port **50222/udp** (off by default; Settings > Apps >
+ttywall > Configuration > Network) for a relay: forward the broadcasts from a host on the weather station's network to
+that port, for example `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:<home assistant host>:50222`. Without it the
+source reports "no packets received". See `docs/plugins/weatherflow.md`.
+
 ## Options
 
 | Option | Default | |

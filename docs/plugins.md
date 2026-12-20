@@ -31,6 +31,8 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `alerts` | [Alerts (Prometheus / Alertmanager)](plugins/alerts.md) | Firing alerts from Prometheus or Alertmanager. |
+| `checkmk` | [Checkmk](plugins/checkmk.md) | Host and service problems from Checkmk. |
+| `cloudflare` | [Cloudflare](plugins/cloudflare.md) | Zones, edge certificates, tunnels and DNS records from Cloudflare. |
 | `gatus` | [Gatus](plugins/gatus.md) | Endpoint health from a Gatus status page. |
 | `healthchecks` | [Healthchecks](plugins/healthchecks.md) | Cron and job check-ins from Healthchecks. |
 | `icinga` | [Icinga 2](plugins/icinga.md) | Host and service problems from Icinga 2. |
@@ -41,12 +43,15 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
 | `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
+| `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
 | `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
 | `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
 | `unifi` | [UniFi Network](plugins/unifi.md) | Devices, clients and alerts of a UniFi Network controller. |
+| `zabbix` | [Zabbix](plugins/zabbix.md) | Active problems and host availability from Zabbix. |
 
 **DNS**
 
@@ -68,6 +73,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
 | `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |
 | `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
 | `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
@@ -81,12 +87,14 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
+| `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station from its hub's local UDP broadcasts. |
 
 **Ticketing**
 
 | Type | Source | What it shows |
 |---|---|---|
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+| `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 
 **Media**
 
@@ -108,6 +116,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `hazards` | [Hazards (earthquakes, space weather)](plugins/hazards.md) | Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales. |
 | `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+| `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS. |
 
 **Built-in**
 
@@ -523,6 +532,17 @@ The `strip` fact stays a convention (no plugin API change; decided in #209). Bui
 sources show the problem counts. A plugin author sets `facts["strip"]` in the snapshot: a short
 string, at most 40 characters are shown (comment in `examples/plugin-template/example.py`).
 
+**`timeline`** (core, no source prefix, issue #133) shows the last 24 hours of problems: a header row with the span, ticks
+and `now`, then one row per source with a bar (each cell is the worst state in that slice of time: red `█` crit, grey `░`
+stale, failed or unknown, amber `▒` warning, a dim line for ok; `#` `.` `:` on a console without those glyphs) and the
+**uptime** of the window at the right. Options (`render/timelinewidget.py`): `sources` (order and labels, as for `strip`;
+default every source with history), `hours` (1 to 168, default 24), `strict` (a warning counts as down; by default only crit
+and stale do), `hide_ok` (only sources with an incident in the window), `uptime` (false hides the percentage). The history is
+kept by ttywall itself (start and end of each incident per source, at most 100 per source and 31 days, saved with the runtime
+state, no problem text) and survives a restart; a source starts with no history, the bar is blank before it was first seen.
+Every source also gets the facts `uptime_24h`, `uptime_7d` and `uptime_30d` (percent) for `value` and `template` boxes, such
+as `{{ net.uptime_7d }}`. It needs 3 rows or more for the header and renders from 40x8.
+
 **`qr`** (core, no source, issue #132) draws a QR code: join a Wi-Fi network, open the browser view, save a contact.
 Options (`render/qrwidget.py` `OPTIONS_SCHEMA`, written as JSON in the page editor):
 
@@ -568,7 +588,7 @@ refuses to add or change it, in saves, imports and previews. Scanning on a real 
 | Colours | ANSI ints 0-15 (1 red, 2 green, 3 amber, 6 cyan, 7 grey, 8 dim, 15 white). Named theme roles are not in the API yet (see gaps); keep your colours in one small table at the top of the module. |
 | Glyphs | Take them from `caps.glyphs` (`spark`, `shades`, `ellipsis`, `bullet`, `box(style)`), never hard-code box or block characters: the `linux` profile and the ASCII fallback depend on it. |
 | Empty and stale | Handle "no data yet", a stale source (`view.status.state`, `view.age`) and a canvas of 0x0 without raising. |
-| Options | `__init__(options)` reads them; an optional class attribute `options_schema` (same dialect as section 9) lets the page editor offer them, **and** is checked on every write of a page (web, CLI, import): a wrong or unknown option is refused with the page, box, option and allowed values; pages stored earlier still load (a warning, the option is dropped, the widget uses its default). A box tag and border can describe just what the widget shows: give it `shown_items(view) -> set of item keys` (or None for the whole source). A table drawn with `draw_table` hides columns that are empty in every row. |
+| Options | `__init__(options)` reads them; an optional class attribute `options_schema` (same dialect as section 9) lets the page editor offer them as a form (the same generator as the source forms; `GET /api/v1/widgets` returns each widget's schema, and an "Edit as JSON" switch stays as the fallback; the core `problems` and `messages` boxes declare theirs too), **and** is checked on every write of a page (web, CLI, import): a wrong or unknown option is refused with the page, box, option and allowed values; pages stored earlier still load (a warning, the option is dropped, the widget uses its default). A box tag and border can describe just what the widget shows: give it `shown_items(view) -> set of item keys` (or None for the whole source). A table drawn with `draw_table` hides columns that are empty in every row. |
 | Untrusted text | `Canvas.text` strips control characters; still keep names and details short. |
 | Comparing instances | A widget object with a `group` attribute (a string) and a `render_group(views, canvas, caps)` method is handed the views of **every** source whose plugin offers a widget with the same `group`, sorted by source id, instead of its own view (`render` is then not called). The box border and state come from the problems of all of them; an optional `group_label(views) -> (text, colour)` replaces the title-right state. Set `self.group = None` in `__init__` (for example from a box option) to fall back to `render`. The `adguard`/`pihole` `redundancy` widget uses `group = "dns"`. |
 
