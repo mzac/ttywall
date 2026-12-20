@@ -49,6 +49,8 @@ at the same time: the socket is opened with `SO_REUSEADDR`, and every listener g
 | `wind_unit` | `kmh` / `ms` / `mph` / `kn` |  | **Wind speed unit.** Empty: km/h (metric) or mph (imperial) |
 | `elevation` | number |  | **Station elevation (m).** Metres above sea level; gives the sea-level pressure and its trend. Empty: the station pressure (m) |
 | `timezone` | string |  | **Time zone.** Where the day's rain total restarts at midnight. Empty: the server's zone |
+| `latitude` | number |  | **Latitude.** Degrees, north positive. With the longitude: sunrise, sunset, day length and the sun's height, computed here (never shown or sent anywhere). Empty: no sun facts (deg) |
+| `longitude` | number |  | **Longitude.** Degrees, east positive (deg) |
 | `stale_minutes` | integer | `5` | **Offline after.** Minutes without a packet before the station is offline and the data stale (min) |
 | `history_hours` | integer | `6` | **History shown.** Hours the history widget shows (kept in memory) (h) |
 | `lightning_km` | number | `10` | **Lightning distance.** A strike closer than this is a problem (km) (km) |
@@ -100,7 +102,26 @@ numbers; serial numbers are limited to printable text.
 - **Rain today**: the sum of the observations since local midnight (`timezone`, else the server's zone), a repeated
   observation is not counted twice, the total restarts at midnight even when no packet arrives, and it survives a
   restart of ttywall within the same day.
-- **Lightning in the last hour**: the count of the observations plus strike events newer than the last observation.
+- **Lightning in the last hour** (and 3 hours): the count of the observations plus strike events newer than the last observation.
+- **Wind statistics** from the rapid wind samples (every 3 s, 10 minutes kept): 2-minute and 10-minute mean, the
+  10-minute minimum and maximum, the circular range of the direction and the variable flag by the ICAO METAR rule (a swing
+  of 60 degrees or more in 10 minutes; calm, under 1 kt, is never variable, a steady light wind neither). The text is
+  `VRB` under 3 kt or with a swing of 180 degrees or more, else the extremes clockwise (`200V260`). The 2-minute
+  direction is left out when calm (under 1 kt).
+- **Pressure tendency**: the 3 hour change in the shipping forecast's words (steady under 0.1 hPa, slowly to 1.5, plain
+  to 3.5, quickly to 6, very rapidly above) and the WMO code 0-8 (code table 0200) from the pressure 3 h ago, 1.5 h
+  ago and now. The code needs history around both moments (15 minutes either side).
+- **Rain**: rate from the last observation (scaled to an hour; 0 when not raining), classed by the AMS bands (light to
+  2.5 mm/h, moderate to 7.6, heavy to 50, violent above); hourly sums, today, yesterday, this month, this year.
+- **High and low** of the temperature and the sea-level pressure since local midnight, with their times; temperature
+  change over the last hour and over 24 hours.
+- **Sun** with `latitude` and `longitude` (NOAA solar equations, computed here, the position is never put in a fact or
+  sent anywhere): sunrise, sunset, day length and its change from yesterday, daylight left and the sun's height.
+  **Peak sun hours** (`sun_hours`) integrate the solar radiation since midnight and need no position.
+- **Kept across restarts**: the daily, monthly and yearly totals, the highs and lows, the hourly observation table
+  (48 hours) and one temperature and pressure point every 10 minutes (26 hours) are saved in the plugin state, size
+  capped (at most 56 KB, the oldest hours go first). The 10-minute wind samples and the strike list start empty again.
+  Month and year totals count from the first day this source ran (or the state's), not from before.
 
 ## What counts as a problem
 
@@ -120,7 +141,7 @@ station has one `ok` item. Packets from the station give the keep-alive; while n
 
 Named like the Open-Meteo `weather` source where the meaning is the same, so a page can use either: `temperature`,
 `apparent`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `precipitation`, `place`, `strip`, and the unit
-facts. All are for the `value` widget (`{fact: temperature, source: wx}`).
+facts (today's `high` and `low` of that source are `temp_high` and `temp_low` here, with their times). All are for the `value` widget (`{fact: temperature, source: wx}`).
 
 | Fact | Meaning |
 |---|---|
@@ -134,6 +155,23 @@ facts. All are for the `value` widget (`{fact: temperature, source: wx}`).
 | `lightning_1h`, `lightning_dist`, `lightning_age` | strikes in the last hour, distance of the last one, minutes since |
 | `battery`, `rssi`, `hub_rssi`, `uptime`, `hub_uptime`, `firmware`, `hub_firmware`, `sensors`, `sensor_notes`, `sensor_raw`, `station`, `hub` | station health (`sensors`: failed sensors or `ok`; `sensor_notes`: lightning noise/disturber; `sensor_raw`: undocumented `sensor_status` bits in hex, empty when none) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | up to 60 steps over `history_hours` (rain is the sum per step) |
+| `wind_ms`, `wind_gust_ms`, `wind_lull_ms`, `wind_now_ms`, `beaufort` | the same speeds in m/s whatever `wind_unit` is, and the Beaufort number of the average (knot bands) |
+| `wind_2min`, `wind_2min_dir`, `wind_2min_dir_text` | 2-minute mean speed and direction (direction absent when calm) |
+| `wind_10min`, `wind_10min_max`, `wind_10min_min` | 10-minute mean, maximum and minimum of the rapid samples |
+| `wind_dir_min`, `wind_dir_max`, `wind_dir_swing`, `wind_variable`, `wind_variable_text` | circular range of the 10-minute direction, its width, the METAR variable flag, `VRB` or `200V260` |
+| `wind_dir_hist16`, `wind_dir_bands` | 16 compass sectors, samples in 10 minutes; and per sector four speed bands (Beaufort 0-2, 3-4, 5-6, 7+) |
+| `trend_word`, `pressure_trend_hpa`, `pressure_3h_ago`, `pressure_change_3h`, `tendency_code` | `steady`, `rising slowly`, `falling`, `rising quickly`, ... ; the 3 h change always in hPa; the pressure 3 h ago and the change (display unit); WMO code 0-8 (absent without enough history) |
+| `pressure_high`, `pressure_low` (+ `_time` `HH:MM`) | today's extremes of `pressure` |
+| `temp_high`, `temp_low` (+ `_time` `HH:MM`) | today's extremes of the temperature (local midnight) |
+| `temp_trend`, `temp_change_24h` | change over the last hour and against 24 hours ago (differences in the display unit) |
+| `rain_rate`, `rain_rate_band`, `rain_1h` | rain per hour in `rain_unit`, `none`/`light`/`moderate`/`heavy`/`violent`, rain in the last hour |
+| `rain_hourly_24h`, `rain_yesterday`, `rain_month`, `rain_year` | 24 hourly sums (oldest first, the last is the current hour); totals |
+| `lightning_3h`, `lightning_today`, `lightning_month`, `lightning_last`, `lightning_last_ts` | strikes in 3 h, today, this month; time of the last strike (`YYYY-MM-DD HH:MM`, epoch) |
+| `strikes`, `lightning_bands`, `lightning_band_edges` | strikes of the last 3 h as `[minutes ago, distance]`, newest first (at most 100); counts in the bands under 5, 5-10, 10-20, 20-40 km and beyond (edges in `dist_unit`) |
+| `sunrise`, `sunset`, `solar_noon` (`HH:MM`), `sunrise_ts`, `sunset_ts`, `day_length`, `day_length_change`, `daylight_left`, `sun_altitude`, `sun_up`, `polar` | with `latitude` and `longitude`: times in the source's time zone, minutes, degrees; `polar` is `day` or `night` when the sun does not set or rise |
+| `sun_hours` | peak sun hours so far today (kWh/m2) |
+| `month`, `hemisphere` | month number and `north`/`south` (latitude sign; only with `latitude` and `longitude`): the inputs, with `pressure`, `pressure_trend_hpa` and `wind_dir`, for a Zambretti or Sager forecast word |
+| `obs_history` | hourly rows of the last 24 hours, newest first (hours without an observation are left out; `partial` marks the hour in progress): `time`, `ts`, `temp`, `dew_point`, `humidity`, `pressure`, `wind`, `wind_gust`, `wind_dir`, `rain`, `uv`, `solar` |
 | `online`, `packets`, `dropped`, `other_stations`, `last_packet` | listener state |
 
 ## Widgets

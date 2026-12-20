@@ -187,6 +187,170 @@ def compass(deg: float | None, points: int = 16) -> str:
     return COMPASS[i * (16 // points)]
 
 
+# ---- wind statistics, pressure tendency, rain rate, sun (pure functions, local only) ------------------------------
+
+
+KN_PER_MS = 1.9438445
+BEAUFORT_KN = (1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64)     # lower edges of Beaufort 1..12 in knots
+
+
+def beaufort(ms: float | None) -> int | None:
+    if ms is None:
+        return None
+    kn = ms * KN_PER_MS
+    return sum(1 for e in BEAUFORT_KN if kn >= e)
+
+
+def band_of(ms: float) -> int:
+    """Speed band of the rose: 0 Beaufort 0-2, 1 Beaufort 3-4, 2 Beaufort 5-6, 3 Beaufort 7 and more."""
+    b = beaufort(ms) or 0
+    return 0 if b <= 2 else 1 if b <= 4 else 2 if b <= 6 else 3
+
+
+def mean_dir(samples: list[tuple[float, float]]) -> float | None:
+    """Vector mean direction of (speed, direction) samples, weighted by speed; None without wind."""
+    x = sum(s * math.sin(math.radians(d)) for s, d in samples)
+    y = sum(s * math.cos(math.radians(d)) for s, d in samples)
+    if not samples or math.hypot(x, y) < 1e-9:
+        return None
+    return math.degrees(math.atan2(x, y)) % 360
+
+
+def dir_range(dirs: list[float]) -> tuple[float, float, float] | None:
+    """The circular range of directions: (from, to, swing). The swing is 360 minus the largest gap between sorted
+    directions; from is where the arc starts clockwise."""
+    if not dirs:
+        return None
+    ds = sorted(d % 360 for d in dirs)
+    gaps = [((ds[i + 1] if i + 1 < len(ds) else ds[0] + 360) - ds[i], i) for i in range(len(ds))]
+    gap, i = max(gaps)
+    return ds[(i + 1) % len(ds)], ds[i], 360.0 - gap
+
+
+def wind_variable(mean_ms: float | None, swing: float | None) -> bool:
+    """ICAO (Annex 3) rule: the direction is variable when it swings 60 degrees or more over the 10 minutes; calm
+    (under 1 kt) is never variable. A steady light wind is not variable."""
+    if mean_ms is None or mean_ms * KN_PER_MS < 1:
+        return False
+    return (swing or 0) >= 60
+
+
+def variable_text(mean_ms: float, frm: float, to: float, swing: float) -> str:
+    """The METAR group of a variable wind: ``VRB`` under 3 kt or with a swing of 180 degrees or more, else
+    ``dddVddd`` (the extreme directions, clockwise)."""
+    if mean_ms * KN_PER_MS < 3 or swing >= 180:
+        return "VRB"
+    return f"{int(round(frm)) % 360:03d}V{int(round(to)) % 360:03d}"
+
+
+def tendency_word(change_3h: float | None) -> str:
+    """Shipping-forecast words for a 3 hour change in hPa: steady (under 0.1), rising/falling slowly (to 1.5),
+    rising/falling (to 3.5), quickly (to 6), very rapidly (more)."""
+    if change_3h is None:
+        return ""
+    a = abs(change_3h)
+    if a < 0.1:
+        return "steady"
+    word = "slowly" if a <= 1.55 else "" if a <= 3.55 else "quickly" if a <= 6.05 else "very rapidly"
+    return ("rising" if change_3h > 0 else "falling") + (" " + word if word else "")
+
+
+def tendency_code(p3: float | None, p_mid: float | None, p0: float | None, eps: float = 0.1) -> int | None:
+    """WMO code table 0200 (characteristic of pressure tendency, 0-8) from the pressure 3 h ago, 1.5 h ago and now
+    (hPa). The two halves of the 3 hours are compared; a change of ``eps`` hPa or less over a half is steady."""
+    if p3 is None or p_mid is None or p0 is None:
+        return None
+    a, b = p_mid - p3, p0 - p_mid
+    d = a + b
+    if abs(d) < eps:                                 # the same as 3 h ago
+        if a > eps and b < -eps:
+            return 0
+        if a < -eps and b > eps:
+            return 5
+        return 4
+    if d > 0:                                        # higher
+        if a > eps and b < -eps:
+            return 0
+        if a > eps and b >= -eps and b <= a / 2:
+            return 1
+        if (a <= eps and b > eps) or (a < -eps and b > eps) or (a > eps and b > 2 * a):
+            return 3
+        return 2
+    if a < -eps and b > eps:                         # lower
+        return 5
+    if a < -eps and b <= eps and b >= a / 2:
+        return 6
+    if (a > -eps and b < -eps) or (a > eps and b < -eps) or (a < -eps and b < 2 * a):
+        return 8
+    return 7
+
+
+RAIN_BANDS = ((0.0, "none"), (2.5, "light"), (7.6, "moderate"), (50.0, "heavy"))
+
+
+def rain_band(rate_mm_h: float | None) -> str:
+    """AMS classes: light up to 2.5 mm/h, moderate to 7.6, heavy to 50, violent above."""
+    if rate_mm_h is None:
+        return ""
+    if rate_mm_h <= 0:
+        return "none"
+    for edge, name in RAIN_BANDS[1:]:
+        if rate_mm_h <= edge:
+            return name
+    return "violent"
+
+
+def _sun_params(ts: float) -> tuple[float, float]:
+    """(declination in radians, equation of time in minutes) at ``ts`` (NOAA general solar position equations)."""
+    jd = ts / 86400.0 + 2440587.5
+    t = (jd - 2451545.0) / 36525.0
+    l0 = (280.46646 + t * (36000.76983 + t * 0.0003032)) % 360
+    m = math.radians(357.52911 + t * (35999.05029 - 0.0001537 * t))
+    e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+    c = (math.sin(m) * (1.914602 - t * (0.004817 + 0.000014 * t)) + math.sin(2 * m) * (0.019993 - 0.000101 * t)
+         + math.sin(3 * m) * 0.000289)
+    omega = math.radians(125.04 - 1934.136 * t)
+    app = math.radians(l0 + c - 0.00569 - 0.00478 * math.sin(omega))
+    eps0 = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60
+    eps = math.radians(eps0 + 0.00256 * math.cos(omega))
+    decl = math.asin(math.sin(eps) * math.sin(app))
+    y = math.tan(eps / 2) ** 2
+    l0r = math.radians(l0)
+    eq = 4 * math.degrees(y * math.sin(2 * l0r) - 2 * e * math.sin(m) + 4 * e * y * math.sin(m) * math.cos(2 * l0r)
+                          - 0.5 * y * y * math.sin(4 * l0r) - 1.25 * e * e * math.sin(2 * m))
+    return decl, eq
+
+
+def sun_altitude(ts: float, lat: float, lon: float) -> float:
+    """Height of the sun above the horizon in degrees (no refraction), east longitude positive."""
+    decl, eq = _sun_params(ts)
+    minutes = (ts % 86400) / 60.0
+    ha = math.radians(((minutes + eq + 4 * lon) % 1440) / 4 - 180)
+    la = math.radians(lat)
+    cz = math.sin(la) * math.sin(decl) + math.cos(la) * math.cos(decl) * math.cos(ha)
+    return 90 - math.degrees(math.acos(max(-1.0, min(1.0, cz))))
+
+
+def sun_times(ref_ts: float, lat: float, lon: float) -> dict[str, Any]:
+    """Sunrise, solar noon and sunset (UTC epoch seconds) of the day around ``ref_ts`` (its local noon). ``rise`` and
+    ``set`` are None in polar day or night; ``polar`` is then ``"day"`` or ``"night"``."""
+    decl, eq = _sun_params(ref_ts)
+    day0 = (ref_ts // 86400) * 86400
+    noon = day0 + (720 - 4 * lon - eq) * 60
+    while noon - ref_ts > 43200:
+        noon -= 86400
+    while ref_ts - noon > 43200:
+        noon += 86400
+    la = math.radians(lat)
+    cosha = math.cos(math.radians(90.833)) / (math.cos(la) * math.cos(decl)) - math.tan(la) * math.tan(decl)
+    if cosha >= 1:
+        return {"rise": None, "noon": noon, "set": None, "polar": "night"}
+    if cosha <= -1:
+        return {"rise": None, "noon": noon, "set": None, "polar": "day"}
+    ha = math.degrees(math.acos(cosha))
+    return {"rise": noon - ha * 240, "noon": noon, "set": noon + ha * 240, "polar": ""}
+
+
 # ---- the listener ------------------------------------------------------------------------------------------------
 
 

@@ -1,7 +1,8 @@
 """weatherflow plugin: a WeatherFlow Tempest (or AIR/SKY) station from the UDP broadcasts of its hub (docs/plugins/weatherflow.md).
 
 Read-only in the strictest way: it listens on a UDP port and never sends a packet. Only the latest values and short
-histories are kept in memory (plus the day's rain total in the runtime state, so a restart keeps it). A station that
+histories are kept in memory (plus the daily totals, high and low, hourly observations and a coarse pressure and
+temperature history in the runtime state, size-capped, so a restart keeps them; everything is computed here, locally). A station that
 sends nothing for ``stale_minutes`` becomes a problem and the source goes stale; with no packet ever received the
 message says the UDP broadcast probably does not reach the container (host networking).
 """
@@ -11,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import json
+import math
 from collections import deque
-from datetime import datetime, tzinfo
+from datetime import date, datetime, time as dtime, timedelta, tzinfo
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView, TermProfile
@@ -28,13 +31,27 @@ WIND_UNITS = {"ms": ("m/s", 1.0), "kmh": ("km/h", 3.6), "mph": ("mph", 2.2369363
 DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
 PRECIP = {0: "none", 1: "rain", 2: "hail", 3: "rain+hail"}
 HOURS_KEPT = 24
+HOUR_KEYS = ("h", "n", "t", "tn", "rh", "rhn", "w", "wn", "g", "d", "p", "rain", "uv", "s", "sn")
 TREND_SPAN = 3 * 3600.0         # the pressure trend is the change over 3 hours
 TREND_MIN_SPAN = 5400.0         # needs at least 90 minutes of history, scaled to 3 hours
 STEADY_HPA = 1.0                # less than this over 3 hours is "steady"
 RAIN_NOW_S = 15 * 60            # a rain-start event keeps the "raining" item this long
 WIND_WINDOW = 600.0             # seconds of rapid wind kept for the compass and the gust sparkline
 WIND_BUCKET = 30.0
+SAVE_EVERY = 60.0               # seconds between saves of the plugin state (rain changes are saved at once)
+COARSE_STEP = 600.0             # one temperature/pressure point every 10 minutes is kept in the state
+COARSE_KEPT = 160               # 26 hours of them: the 3 h tendency and the 24 h change survive a restart
+HOUR_ROWS = 48                  # hourly observation rows kept
+STATE_MAX = 56_000              # bytes of serialised state; the plugin API allows 64 KiB
+STRIKE_SPAN = 3 * 3600.0
+STRIKE_BANDS_KM = (5.0, 10.0, 20.0, 40.0)
 MAX_OTHER = 64                  # other stations' serial numbers remembered (only counted)
+
+
+def new_acc() -> dict[str, Any]:
+    return {"rain_yday": 0.0, "rain_month_base": 0.0, "rain_year_base": 0.0, "strikes_day": 0, "strikes_month": 0,
+            "strikes_ts": 0.0, "thi": None, "tlo": None, "phi": None, "plo": None, "sun_wh": 0.0, "solar_ts": 0.0,
+            "last_strike": None}
 
 
 def _r(v: float | None, d: int = 1) -> float | None:
@@ -98,26 +115,32 @@ class WeatherFlowPlugin(Plugin):
             "timezone": {"type": "string", "format": "timezone", "title": "Time zone",
                          "description": "Where the day's rain total restarts at midnight. Empty: the server's zone",
                          "x-ttywall": {"order": 8}},
+            "latitude": {"type": "number", "minimum": -90, "maximum": 90, "title": "Latitude",
+                         "description": "Degrees, north positive. With the longitude: sunrise, sunset, day length and the "
+                                        "sun's height, computed here (never shown or sent anywhere). Empty: no sun facts",
+                         "x-ttywall": {"order": 9, "unit": "deg"}},
+            "longitude": {"type": "number", "minimum": -180, "maximum": 180, "title": "Longitude",
+                          "description": "Degrees, east positive", "x-ttywall": {"order": 10, "unit": "deg"}},
             "stale_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 5, "title": "Offline after",
                               "description": "Minutes without a packet before the station is offline and the data stale",
-                              "x-ttywall": {"order": 9, "unit": "min"}},
+                              "x-ttywall": {"order": 11, "unit": "min"}},
             "history_hours": {"type": "integer", "minimum": 1, "maximum": HOURS_KEPT, "default": 6,
                               "title": "History shown", "description": "Hours the history widget shows (kept in memory)",
-                              "x-ttywall": {"order": 10, "unit": "h"}},
+                              "x-ttywall": {"order": 12, "unit": "h"}},
             "lightning_km": {"type": "number", "minimum": 1, "maximum": 100, "default": 10, "title": "Lightning distance",
                              "description": "A strike closer than this is a problem (km)",
-                             "x-ttywall": {"order": 11, "unit": "km"}},
+                             "x-ttywall": {"order": 13, "unit": "km"}},
             "lightning_minutes": {"type": "integer", "minimum": 1, "maximum": 720, "default": 30,
                                   "title": "Lightning stays", "description": "Minutes a close strike stays a problem",
-                                  "x-ttywall": {"order": 12, "unit": "min"}},
+                                  "x-ttywall": {"order": 14, "unit": "min"}},
             "low_battery_v": {"type": "number", "minimum": 0, "maximum": 10, "default": 2.4, "title": "Low battery",
                               "description": "Battery voltage below this is a problem (Tempest: 2.4 V)",
-                              "x-ttywall": {"order": 13, "unit": "V", "advanced": True}},
+                              "x-ttywall": {"order": 15, "unit": "V", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 14, "advanced": True}},
+                         "x-ttywall": {"order": 16, "advanced": True}},
         },
     }
 
@@ -145,6 +168,14 @@ class WeatherFlowPlugin(Plugin):
         self.series: deque[tuple[float, float | None, float | None, float | None, float | None]] = deque(maxlen=2 * (HOURS_KEPT * 60 + 60))  # AIR + SKY: two observations a minute
         self.rain: dict[str, Any] = {"day": "", "mm": 0.0, "ts": 0.0}
         self.rain_saved: dict[str, Any] = {}
+        self.lat: float | None = None
+        self.lon: float | None = None
+        self.acc: dict[str, Any] = new_acc()      # daily, monthly and yearly totals, high and low (metric)
+        self.hourly: dict[int, dict[str, Any]] = {}   # local hour start -> sums of that hour's observations
+        self.coarse: deque[tuple[float, float | None, float | None]] = deque(maxlen=COARSE_KEPT)
+        self.strikes: deque[tuple[float, float | None]] = deque(maxlen=500)
+        self.saved_state: dict[str, Any] = {}
+        self.last_save = 0.0
         self.precip_event = 0.0
         self.strike_events: deque[float] = deque(maxlen=2000)
         self.strike_obs: deque[tuple[float, float]] = deque(maxlen=300)
@@ -161,17 +192,96 @@ class WeatherFlowPlugin(Plugin):
         tz: tzinfo | None = zone(self.tzname) if self.tzname else None
         return datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")
 
-    def _roll_rain(self, now: float) -> bool:
-        day = self._day(now)
-        if self.rain["day"] != day:
-            self.rain = {"day": day, "mm": 0.0, "ts": self.rain.get("ts", 0.0)}
-            return True
-        return False
+    def _tz(self) -> tzinfo | None:
+        return zone(self.tzname) if self.tzname else None
 
-    def _save_rain(self, ctx: Context) -> None:
-        if self.rain != self.rain_saved:
-            self.rain_saved = dict(self.rain)
-            ctx.save_state({"rain": dict(self.rain)})
+    def _hhmm(self, ts: float | None) -> str:
+        return "" if ts is None else datetime.fromtimestamp(ts, self._tz()).strftime("%H:%M")
+
+    def _roll_rain(self, now: float) -> bool:
+        """A new local day: the day's rain becomes yesterday's, the month and year totals take it in, and the day's
+        high, low, strike count and sun energy start again."""
+        day = self._day(now)
+        if self.rain["day"] == day:
+            return False
+        prev, mm, acc = self.rain["day"], float(self.rain["mm"]), self.acc
+        if prev:
+            same_month, same_year = prev[:7] == day[:7], prev[:4] == day[:4]
+            yday = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+            acc["rain_yday"] = mm if prev == yday else 0.0
+            acc["rain_month_base"] = acc["rain_month_base"] + mm if same_month else 0.0
+            acc["rain_year_base"] = acc["rain_year_base"] + mm if same_year else 0.0
+            if not same_month:
+                acc["strikes_month"] = 0
+        else:
+            acc["rain_yday"] = 0.0
+            acc["rain_month_base"] = acc["rain_year_base"] = 0.0
+        acc.update(strikes_day=0, thi=None, tlo=None, phi=None, plo=None, sun_wh=0.0)
+        self.rain = {"day": day, "mm": 0.0, "ts": self.rain.get("ts", 0.0)}
+        return True
+
+    # ---- plugin state ----------------------------------------------------------------------------------------
+
+    def _payload(self) -> dict[str, Any]:
+        hours = [self.hourly[k] for k in sorted(self.hourly)][-HOUR_ROWS:]
+        out = {"v": 2, "rain": dict(self.rain), "acc": dict(self.acc), "hours": hours,
+               "coarse": [list(c) for c in self.coarse]}
+        while hours and len(json.dumps(out)) > STATE_MAX:      # the state is size-capped: the oldest hours go first
+            hours.pop(0)
+        return out
+
+    def _save_rain(self, ctx: Context, now: float | None = None, force: bool = False) -> None:
+        """Save the plugin state: at once when the rain total changed, otherwise at most once a minute."""
+        now = self.now() if now is None else now
+        payload = self._payload()
+        if payload == self.saved_state:
+            return
+        if not force and payload["rain"] == self.saved_state.get("rain") and now - self.last_save < SAVE_EVERY:
+            return
+        self.saved_state, self.last_save = payload, now
+        self.rain_saved = dict(self.rain)
+        ctx.save_state(payload)
+
+    def _restore(self, saved: Any, now: float) -> None:
+        """Take the saved state back; every field is checked, a bad value is skipped (a lost state starts empty)."""
+        if not isinstance(saved, dict):
+            return
+        num = (int, float)
+        r = saved.get("rain")
+        if isinstance(r, dict) and isinstance(r.get("day"), str) and isinstance(r.get("mm"), num):
+            rts = r.get("ts")
+            self.rain = {"day": r["day"], "mm": float(r["mm"]), "ts": float(rts) if isinstance(rts, num) else 0.0}
+        a = saved.get("acc")
+        if isinstance(a, dict):
+            for k, dv in new_acc().items():
+                v = a.get(k)
+                if k in ("thi", "tlo", "phi", "plo", "last_strike"):
+                    if isinstance(v, list) and len(v) == 2 and all(x is None or isinstance(x, num) for x in v):
+                        self.acc[k] = list(v)
+                elif isinstance(v, num) and not isinstance(v, bool):
+                    self.acc[k] = type(dv)(v)
+        hours = saved.get("hours")
+        for h in hours if isinstance(hours, list) else []:
+            if not (isinstance(h, dict) and isinstance(h.get("h"), num) and now - HOUR_ROWS * 3600 <= h["h"] <= now + 3600):
+                continue
+            row = {k: (h.get(k) if isinstance(h.get(k), num) and not isinstance(h.get(k), bool) else None) for k in HOUR_KEYS}
+            for k in ("n", "tn", "rhn", "wn", "sn"):          # counts: a bad one starts at 0 (its sum goes with it)
+                row[k] = int(row[k] or 0)
+            for k, n in (("t", "tn"), ("rh", "rhn"), ("w", "wn"), ("s", "sn")):
+                if not row[n] or row[k] is None:       # a sum without its count (or the other way) is dropped
+                    row[k], row[n] = None, 0
+            row["h"] = int(h["h"])
+            self.hourly[row["h"]] = row
+        coarse = saved.get("coarse")
+        for c in coarse if isinstance(coarse, list) else []:
+            if isinstance(c, list) and len(c) == 3 and isinstance(c[0], num) and c[0] <= now + 60 \
+                    and all(x is None or isinstance(x, num) for x in c[1:]):
+                self.coarse.append((float(c[0]), c[1], c[2]))
+                self.series.append((float(c[0]), c[1], c[2], None, None))
+        ls = self.acc.get("last_strike")
+        if ls and ls[0]:
+            self.last_strike = (float(ls[0]), ls[1], None)
+        self.saved_state = self._payload()
 
     # ---- packets ---------------------------------------------------------------------------------------------
 
@@ -207,8 +317,10 @@ class WeatherFlowPlugin(Plugin):
             self.rapid.append((pkt["ts"], pkt["speed"], pkt["dir"] if pkt["speed"] > 0 else None))
         elif kind == "evt_strike":
             self.strike_events.append(pkt["ts"])
+            self.strikes.append((pkt["ts"], pkt["distance"]))
             if self.last_strike is None or pkt["ts"] >= self.last_strike[0]:
                 self.last_strike = (pkt["ts"], pkt["distance"], pkt["energy"])
+                self.acc["last_strike"] = [pkt["ts"], pkt["distance"]]
         elif kind == "evt_precip":
             self.precip_event = max(self.precip_event, pkt["ts"])
         elif kind == "device_status":
@@ -221,6 +333,7 @@ class WeatherFlowPlugin(Plugin):
 
     def _obs(self, pkt: Mapping[str, Any], now: float) -> None:
         ts = pkt["ts"]
+        self._roll_rain(now)        # a new day first, so today's strikes, high and low count for today
         self.last_obs = {**(self.last_obs or {}), **pkt}   # AIR + SKY alternate: keep each one's keys, else flags flap
         keys = [k for k in pkt if k not in ("type", "serial", "hub", "ts", "rain", "strike_count", "strike_dist")]
         for k in keys:
@@ -238,11 +351,65 @@ class WeatherFlowPlugin(Plugin):
             if self._day(ts) == self.rain["day"]:     # an observation from yesterday does not count for today
                 self.rain["mm"] = round(self.rain["mm"] + pkt["rain"], 3)
             self.rain["ts"] = ts
+            self._bucket(ts)["rain"] = round((self._bucket(ts).get("rain") or 0.0) + pkt["rain"], 3)
         if pkt.get("strike_count"):
             self.strike_obs.append((ts, pkt["strike_count"]))
+            if ts > self.acc["strikes_ts"]:
+                self.acc["strikes_ts"] = ts
+                if self._day(ts) == self.rain["day"]:
+                    self.acc["strikes_day"] += int(pkt["strike_count"])
+                self.acc["strikes_month"] += int(pkt["strike_count"])
+        if pkt.get("solar") is not None and ts > self.acc["solar_ts"]:
+            self.acc["solar_ts"] = ts
+            if self._day(ts) == self.rain["day"] and self._day(now) == self.rain["day"]:
+                self.acc["sun_wh"] += pkt["solar"] * (self.latest.get("interval") or 1) / 60.0
         if newer:
-            slp = tp.sea_level(self.latest.get("pressure"), self.latest.get("temp"), self.elevation)
-            self.series.append((ts, self.latest.get("temp"), slp, self.latest.get("wind_avg"), pkt.get("rain")))
+            temp = self.latest.get("temp")
+            slp = tp.sea_level(self.latest.get("pressure"), temp, self.elevation)
+            self.series.append((ts, temp, slp, self.latest.get("wind_avg"), pkt.get("rain")))
+            if not self.coarse or ts - self.coarse[-1][0] >= COARSE_STEP:
+                self.coarse.append((ts, _r(temp, 2), _r(slp, 2)))
+            self._extremes(ts, temp, slp)
+            self._hour(ts, temp, slp)
+
+    def _extremes(self, ts: float, temp: float | None, slp: float | None) -> None:
+        if self._day(ts) != self.rain["day"]:
+            return
+        for key, v in (("t", temp), ("p", slp)):
+            if v is None:
+                continue
+            hi, lo = self.acc[key + "hi"], self.acc[key + "lo"]
+            if hi is None or v > hi[0]:
+                self.acc[key + "hi"] = [v, ts]
+            if lo is None or v < lo[0]:
+                self.acc[key + "lo"] = [v, ts]
+
+    def _bucket(self, ts: float) -> dict[str, Any]:
+        h = int(datetime.fromtimestamp(ts, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
+        b = self.hourly.get(h)
+        if b is None:
+            b = self.hourly[h] = {k: None for k in HOUR_KEYS} | {"h": h, "n": 0, "tn": 0, "rhn": 0, "wn": 0, "sn": 0}
+            while len(self.hourly) > HOUR_ROWS:
+                del self.hourly[min(self.hourly)]
+        return b
+
+    def _hour(self, ts: float, temp: float | None, slp: float | None) -> None:
+        """Add the observation to its hour: sums for the means, extremes, the last value of the rest."""
+        L, b = self.latest, self._bucket(ts)
+        b["n"] += 1
+        for key, n, v in (("t", "tn", temp), ("rh", "rhn", L.get("humidity")), ("w", "wn", L.get("wind_avg")),
+                          ("s", "sn", L.get("solar"))):
+            if v is not None:
+                b[key] = (b[key] or 0.0) + v
+                b[n] += 1
+        if L.get("wind_gust") is not None:
+            b["g"] = max(b["g"] or 0.0, L["wind_gust"])
+        if L.get("uv") is not None:
+            b["uv"] = max(b["uv"] or 0.0, L["uv"])
+        if slp is not None:
+            b["p"] = slp
+        if L.get("wind_avg") and L.get("wind_dir") is not None:
+            b["d"] = L["wind_dir"]
 
     # ---- facts and items -------------------------------------------------------------------------------------
 
@@ -262,6 +429,8 @@ class WeatherFlowPlugin(Plugin):
         self.low_v = float(cfg.get("low_battery_v", 2.4))
         self.light_km = float(cfg.get("lightning_km", 10))
         self.light_min = int(cfg.get("lightning_minutes", 30))
+        self.lat = float(cfg["latitude"]) if cfg.get("latitude") is not None and cfg.get("longitude") is not None else None
+        self.lon = float(cfg["longitude"]) if self.lat is not None else None
 
     def _t(self, c: float | None) -> float | None:
         return None if c is None else (c * 9 / 5 + 32 if self.units == "imperial" else c)
@@ -290,8 +459,21 @@ class WeatherFlowPlugin(Plugin):
         t0, p0 = old[0]
         return (p1 - p0) * TREND_SPAN / (t1 - t0)
 
-    def lightning_hour(self, now: float) -> int:
-        lo = now - 3600
+    def _at(self, idx: int, target: float, tol: float) -> float | None:
+        """The history value (1 temperature, 2 sea-level pressure) nearest to ``target`` within ``tol`` seconds."""
+        best: tuple[float, float] | None = None
+        for row in self.series:
+            v = row[idx]
+            if v is not None and abs(row[0] - target) <= tol and (best is None or abs(row[0] - target) < best[0]):
+                best = (abs(row[0] - target), v)
+        return None if best is None else best[1]
+
+    def _dt(self, c: float | None) -> float | None:
+        """A temperature difference in the display unit."""
+        return None if c is None else (c * 9 / 5 if self.units == "imperial" else c)
+
+    def lightning_hour(self, now: float, span: float = 3600.0) -> int:
+        lo = now - span
         n = sum(c for t, c in self.strike_obs if t >= lo)
         last_obs = self.obs_t
         n += sum(1 for t in self.strike_events if t >= lo and t > last_obs)
@@ -329,6 +511,7 @@ class WeatherFlowPlugin(Plugin):
         raining = (L.get("precip_type") or 0) > 0 and now - self.obs_ts < 2 * 60 * (L.get("interval") or 1) + 60
         f["raining"] = bool(raining or (self.precip_event and now - self.precip_event < RAIN_NOW_S))
         f["lightning_1h"] = self.lightning_hour(now)
+        f["lightning_3h"] = self.lightning_hour(now, STRIKE_SPAN)
         if self.last_strike:
             ts, dist, _ = self.last_strike
             f.update(lightning_dist=_r(self._dist(dist)), lightning_age=int(max(0, now - ts) // 60))
@@ -358,10 +541,180 @@ class WeatherFlowPlugin(Plugin):
         f["wind_history"] = [_r(self._w(v)) for v in bucketise([(p[0], p[3]) for p in pts if p[3] is not None], t0, t1, n)]
         f["rain_history"] = [_r(self._rain(v), 2) for v in bucketise([(p[0], p[4]) for p in pts if p[4] is not None], t0, t1, n, "sum")]
         f["history_hours"] = self.hours
+        f.update(self._derived(now, f))
         f["strip"] = " ".join(x for x in (f"{f['temperature']:g}{tu}" if f["temperature"] is not None else "",
                                           f"{f['humidity']:g}%" if f["humidity"] is not None else "",
                                           f"{f['wind']:g} {self.wind_unit}" if f["wind"] is not None else "") if x)
         return {k: v for k, v in f.items() if v is not None}
+
+    # ---- derived facts: wind statistics, high and low, tendency, rain, lightning, sun, hourly rows ----------------
+
+    def _wind_stats(self, now: float) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        w = self._w
+        s10 = [(t, v, d) for t, v, d in self.rapid if now - t <= WIND_WINDOW]
+        s2 = [x for x in s10 if now - x[0] <= 120]
+        for name, rows in (("2min", s2), ("10min", s10)):
+            if rows:
+                mean = sum(v for _, v, _ in rows) / len(rows)
+                out[f"wind_{name}"] = _r(w(mean))
+                dirs = tp.mean_dir([(v, d) for _, v, d in rows if d is not None])
+                if name == "2min":
+                    out["wind_2min_dir"] = _r(dirs, 0) if mean * tp.KN_PER_MS >= 1 and dirs is not None else None   # hidden when calm
+                    out["wind_2min_dir_text"] = tp.compass(out["wind_2min_dir"])
+        if s10:
+            out["wind_10min_max"] = _r(w(max(v for _, v, _ in s10)))
+            out["wind_10min_min"] = _r(w(min(v for _, v, _ in s10)))
+            mean10 = sum(v for _, v, _ in s10) / len(s10)
+            dirs10 = [d for _, v, d in s10 if d is not None]
+            rng = tp.dir_range(dirs10) if len(dirs10) >= 3 else None
+            if rng:
+                out.update(wind_dir_min=_r(rng[0], 0), wind_dir_max=_r(rng[1], 0), wind_dir_swing=_r(rng[2], 0))
+                var = tp.wind_variable(mean10, rng[2])
+                out["wind_variable"] = var
+                out["wind_variable_text"] = tp.variable_text(mean10, *rng) if var else ""
+            bins, bands = [0] * 16, [[0] * 4 for _ in range(16)]
+            for _, v, d in s10:
+                if d is not None:
+                    i = int(((d % 360) + 11.25) // 22.5) % 16
+                    bins[i] += 1
+                    bands[i][tp.band_of(v)] += 1
+            out.update(wind_dir_hist16=bins, wind_dir_bands=bands)
+        L = self.latest
+        out.update(wind_ms=_r(L.get("wind_avg"), 2), wind_gust_ms=_r(L.get("wind_gust"), 2),
+                   wind_lull_ms=_r(L.get("wind_lull"), 2), beaufort=tp.beaufort(L.get("wind_avg")))
+        if self.rapid:
+            out["wind_now_ms"] = _r(self.rapid[-1][1], 2)
+        return out
+
+    def _pressure_stats(self, now: float) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        pts = [(t, p) for t, _, p, _, _ in self.series if p is not None]
+        trend = self.pressure_trend()
+        if trend is not None:
+            out.update(pressure_trend_hpa=_r(trend, 2), trend_word=tp.tendency_word(trend))
+        if pts:
+            t1, p0 = pts[-1]
+            p3, pm = self._at(2, t1 - TREND_SPAN, 900), self._at(2, t1 - TREND_SPAN / 2, 900)
+            d = 2 if self.units == "imperial" else 1
+            if p3 is not None:
+                out["pressure_3h_ago"] = _r(self._p(p3), 2 if self.units == "imperial" else 1)
+                out["pressure_change_3h"] = _r(self._p(p0 - p3) if self.units != "imperial" else (p0 - p3) * 0.0295300, d + 1)
+            code = tp.tendency_code(p3, pm, p0)
+            if code is not None:
+                out["tendency_code"] = code
+        for key, name in (("phi", "pressure_high"), ("plo", "pressure_low")):
+            v = self.acc.get(key)
+            if v:
+                out[name] = _r(self._p(v[0]), 2 if self.units == "imperial" else 1)
+                out[name + "_time"] = self._hhmm(v[1])
+        return out
+
+    def _temp_stats(self, now: float) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, name in (("thi", "temp_high"), ("tlo", "temp_low")):
+            v = self.acc.get(key)
+            if v:
+                out[name] = _r(self._t(v[0]))
+                out[name + "_time"] = self._hhmm(v[1])
+        t = self.latest.get("temp")
+        pts = [(ts, v) for ts, v, *_ in self.series if v is not None]
+        if t is not None and pts:
+            t1 = pts[-1][0]
+            old = self._at(1, t1 - 24 * 3600, 1800)
+            if old is not None:
+                out["temp_change_24h"] = _r(self._dt(t - old))
+            hour = self._at(1, t1 - 3600, 600)
+            if hour is not None:
+                out["temp_trend"] = _r(self._dt(t - hour))      # change over the last hour
+        return out
+
+    def _rain_stats(self, now: float) -> dict[str, Any]:
+        L, acc, rd = self.latest, self.acc, self._rain
+        out: dict[str, Any] = {"rain_yesterday": _r(rd(acc["rain_yday"]), 2),
+                               "rain_month": _r(rd(acc["rain_month_base"] + self.rain["mm"]), 2),
+                               "rain_year": _r(rd(acc["rain_year_base"] + self.rain["mm"]), 2)}
+        if L.get("rain") is not None:
+            wet = (L["rain"] or 0) > 0 and now - self.obs_ts < 2 * 60 * (L.get("interval") or 1) + 60
+            rate = L["rain"] * 60.0 / (L.get("interval") or 1) if wet else 0.0
+            out["rain_rate"] = _r(rd(rate), 2)                  # per hour, in rain_unit
+            out["rain_rate_band"] = tp.rain_band(rate)
+        cur = int(datetime.fromtimestamp(now, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
+        out["rain_hourly_24h"] = [_r(rd(self.hourly.get(cur - 3600 * i, {}).get("rain") or 0.0), 2)
+                                  for i in range(23, -1, -1)]          # oldest first, the last is this hour
+        out["rain_1h"] = _r(rd(sum(r[4] for r in self.series if r[4] is not None and now - 3600 <= r[0] <= now)), 2)
+        return out
+
+    def _lightning_stats(self, now: float) -> dict[str, Any]:
+        d = self._dist
+        recent = [(t, dist) for t, dist in self.strikes if 0 <= now - t <= STRIKE_SPAN]
+        out: dict[str, Any] = {"lightning_today": self.acc["strikes_day"], "lightning_month": self.acc["strikes_month"],
+                               "strikes": [[int((now - t) // 60), _r(d(dist))] for t, dist in reversed(recent)][:100],
+                               "lightning_band_edges": [_r(d(e)) for e in STRIKE_BANDS_KM]}
+        bands = [0] * (len(STRIKE_BANDS_KM) + 1)
+        for _, dist in recent:
+            if dist is not None:
+                bands[sum(1 for e in STRIKE_BANDS_KM if dist >= e)] += 1
+        out["lightning_bands"] = bands
+        ls = self.last_strike
+        if ls:
+            out["lightning_last_ts"] = int(ls[0])
+            out["lightning_last"] = datetime.fromtimestamp(ls[0], self._tz()).strftime("%Y-%m-%d %H:%M")
+        return out
+
+    def _sun_stats(self, now: float) -> dict[str, Any]:
+        out: dict[str, Any] = {"sun_hours": _r(self.acc["sun_wh"] / 1000.0, 2)}
+        if self.lat is None or self.lon is None:
+            return out
+        tz = self._tz()
+        day = datetime.fromtimestamp(now, tz).date()
+        noon = datetime.combine(day, dtime(12), tzinfo=tz).timestamp()
+        today, yday = tp.sun_times(noon, self.lat, self.lon), tp.sun_times(noon - 86400, self.lat, self.lon)
+        out["sun_altitude"] = _r(tp.sun_altitude(now, self.lat, self.lon))
+        out["sun_up"] = out["sun_altitude"] > -0.833
+        out["solar_noon"] = self._hhmm(today["noon"])
+        out["hemisphere"] = "south" if self.lat < 0 else "north"
+        if today["rise"] is None:
+            out["day_length"] = 1440 if today["polar"] == "day" else 0
+            out["polar"] = today["polar"]
+            return out
+        length = (today["set"] - today["rise"]) / 60
+        out.update(sunrise=self._hhmm(today["rise"]), sunset=self._hhmm(today["set"]), sunrise_ts=int(today["rise"]),
+                   sunset_ts=int(today["set"]), day_length=int(round(length)),
+                   daylight_left=int(max(0, min(length, (today["set"] - now) / 60))) if now >= today["rise"] else int(round(length)))
+        if yday["rise"] is not None:
+            out["day_length_change"] = _r(length - (yday["set"] - yday["rise"]) / 60)
+        return out
+
+    def _hour_rows(self, now: float) -> list[dict[str, Any]]:
+        """Hourly observations, newest first (the first one is the hour in progress)."""
+        out: list[dict[str, Any]] = []
+        cur = int(datetime.fromtimestamp(now, self._tz()).replace(minute=0, second=0, microsecond=0).timestamp())
+        for h in sorted((h for h in self.hourly if cur - 23 * 3600 <= h <= cur), reverse=True):   # the last 24 hours
+            b = self.hourly[h]
+            t = b["t"] / b["tn"] if b.get("tn") else None
+            rh = b["rh"] / b["rhn"] if b.get("rhn") else None
+            out.append({k: v for k, v in {
+                "time": self._hhmm(h), "ts": h, "partial": h >= cur, "temp": _r(self._t(t)),
+                "dew_point": _r(self._t(tp.dew_point(t, rh))), "humidity": _r(rh, 0),
+                "pressure": _r(self._p(b.get("p")), 2 if self.units == "imperial" else 1),
+                "wind": _r(self._w(b["w"] / b["wn"])) if b.get("wn") else None,
+                "wind_gust": _r(self._w(b.get("g"))), "wind_dir": _r(b.get("d"), 0),
+                "rain": _r(self._rain(b.get("rain")), 2), "uv": _r(b.get("uv")),
+                "solar": _r(b["s"] / b["sn"], 0) if b.get("sn") else None}.items() if v is not None})
+        return out
+
+    def _derived(self, now: float, f: Mapping[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for part in (self._wind_stats, self._pressure_stats, self._temp_stats, self._rain_stats, self._lightning_stats,
+                     self._sun_stats):
+            out.update(part(now))
+        rows = self._hour_rows(now)
+        if rows:
+            out["obs_history"] = rows
+        month = datetime.fromtimestamp(now, self._tz()).month
+        out["month"] = month
+        return out
 
     def items(self, now: float, facts: Mapping[str, Any]) -> list[Item]:
         sev = {k: Severity.parse(v) for k, v in self.sev.items()}
@@ -406,12 +759,9 @@ class WeatherFlowPlugin(Plugin):
         cfg = ctx.config
         now = self.now()
         self.started = now
-        saved = ctx.load_state()
-        r = saved.get("rain") if isinstance(saved, dict) else None
-        if isinstance(r, dict) and r.get("day") == self._day(now) and isinstance(r.get("mm"), (int, float)):
-            self.rain = {"day": r["day"], "mm": float(r["mm"]), "ts": float(r.get("ts") or 0.0)}
-        else:
-            self._roll_rain(now)
+        self._restore(ctx.load_state(), now)
+        self._roll_rain(now)
+        self.saved_state = {}
         self.rain_saved = dict(self.rain)
         self.wake = asyncio.Event()
         listener = await tp.listen(str(cfg.get("bind", "0.0.0.0")), self.port, self.on_datagram)
@@ -437,13 +787,14 @@ class WeatherFlowPlugin(Plugin):
                     self.dirty = False
                     last_pub = now
                     was_offline = off
-                    self._save_rain(ctx)
+                    self._save_rain(ctx, now)
                     ctx.publish(self.snapshot(now))
                 if not off and now - last_alive >= ctx.interval / 2:
                     last_alive = now
                     ctx.set_status("fresh")
         finally:
             listener.close()
+            self._save_rain(ctx, force=True)
 
     async def test(self, ctx: Context) -> str:
         port = int(ctx.config.get("port", 50222))
