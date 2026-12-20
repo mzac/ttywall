@@ -234,7 +234,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
-| GET | `/plugins` | admin | Configured source instances |
+| GET | `/plugins` | admin | Configured source instances, plus the built-in self source while it runs (origin builtin) |
 | POST | `/plugins` | admin | Create a source instance |
 | GET | `/plugins/{id}` | admin | One source instance |
 | PUT | `/plugins/{id}` | admin | Replace a source instance |
@@ -245,6 +245,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PUT | `/plugins/{id}/secrets/{name}` | admin | Set a write-only secret of a source |
 | DELETE | `/plugins/{id}/secrets/{name}` | admin | Delete a secret of a source |
 | POST | `/plugins/{id}/test` | admin | Run the source's test once with the stored configuration |
+
+`GET /plugins` returns 200: `plugins`
 
 ## problems
 
