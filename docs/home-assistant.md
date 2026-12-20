@@ -35,6 +35,35 @@ that port, for example `ttywall relay udp --listen 0.0.0.0:50222 --to <home assi
 Docker host on that network, docs/docker.md) or `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:<home assistant host>:50222`. Without it the
 source reports "no packets received". See `docs/plugins/weatherflow.md`.
 
+## Physical buttons
+
+A display usually has no keyboard. Every display gets these MQTT entities (Home Assistant discovery), so any button
+Home Assistant knows can drive it: `button` **Next page**, **Previous page**, **Next dashboard**, **Previous dashboard**
+(the two dashboard buttons exist when at least one dashboard is defined; they wrap around, and start from the first or
+last dashboard when the display has none yet), `select` Page and Dashboard, `button` Identify, and the global
+**Acknowledge all**. Presses go through the same controller as the web interface, with origin `mqtt`.
+
+Example for one Zigbee button (the full file is `examples/ha-automations.yaml`): single press = next page, double
+press = next dashboard, long press = acknowledge all.
+
+```yaml
+- alias: Desk button, single press shows the next page
+  triggers:
+    - trigger: state
+      entity_id: event.desk_button_action     # your button's event entity
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.event_type == 'single' }}"
+  actions:
+    - action: button.press
+      target: {entity_id: button.ttywall_desk_1_next_page}
+# double -> button.ttywall_desk_1_next_dashboard, long -> button.ttywall_acknowledge_all
+```
+
+Entity ids follow the display id (`desk-1` becomes `desk_1`). Where a plain step is enough you can also use
+`select.select_next` / `select.select_option` on the Page and Dashboard selects. The event type names depend on the
+button's integration: check them in Developer tools > States.
+
 ## Options
 
 | Option | Default | |

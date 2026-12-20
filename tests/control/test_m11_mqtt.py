@@ -210,3 +210,33 @@ def test_screensaver_select(world):
     assert store.display_state("desk-1")["screensaver"] == "rain"
     m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/screensaver/state"] == "rain"
+
+
+def test_dashboard_buttons_discovery_and_parse(world):
+    cfg, *_ = world
+    e = by_uid(cfg)
+    for name, label in (("next_dashboard", "Next dashboard"), ("prev_dashboard", "Previous dashboard")):
+        ent = e[f"ttywall_desk-1_{name}"]
+        assert ent["name"] == label and ent["payload_press"] == "PRESS"
+        assert ent["command_topic"] == f"ttywall/display/desk-1/{name}/set"
+        assert len(ent["availability"]) == 2
+        c = parse_command(cfg, f"ttywall/display/desk-1/{name}/set", "PRESS")
+        assert (c.name, c.display) == (name, "desk-1")
+        assert parse_command(cfg, f"ttywall/display/desk-1/{name}/set", "ON") is None
+    cfg2 = build_config({"pages": {"a": {"boxes": []}}, "displays": {"d": {}}})
+    assert "ttywall_d_next_dashboard" not in by_uid(cfg2)
+
+
+def test_dashboard_buttons_cycle_through_the_controller(world):
+    cfg, store, reg = world
+    b = MqttBridge(cfg, store, reg)
+    # desk-1 is assigned "day"; wraps both ways; origin of the override is mqtt
+    assert b.handle_message("ttywall/display/desk-1/next_dashboard/set", b"PRESS")
+    assert store.display_state("desk-1")["dashboard"] == "ops"
+    b.handle_message("ttywall/display/desk-1/next_dashboard/set", b"PRESS")
+    assert store.display_state("desk-1")["dashboard"] == "day"
+    b.handle_message("ttywall/display/desk-1/prev_dashboard/set", b"PRESS")
+    assert store.display_state("desk-1")["dashboard"] == "ops"
+    # a display without an assignment starts from the first / last
+    b.handle_message("ttywall/display/wall/next_dashboard/set", b"PRESS")
+    assert store.display_state("wall")["dashboard"] == "day"
