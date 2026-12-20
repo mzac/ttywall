@@ -88,6 +88,39 @@ class SyncthingPlugin(Plugin):
         self._off_since: dict[str, float] = {}
         self._err_since: dict[str, float] = {}
         self._bytes: tuple[float, float, float] | None = None  # time, in, out
+        self._dev_bytes: dict[str, tuple[float, float, float]] = {}  # device -> time, in, out
+        self._loaded = False
+        self._saved: dict[str, dict[str, float]] = {}
+
+    @staticmethod
+    def _clean_times(raw: Any, now: float) -> dict[str, float]:
+        out: dict[str, float] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= now:
+                    out[k] = float(v)
+        return out
+
+    def _load(self, ctx: Context, now: float) -> None:
+        """Pick up the first-seen times a previous run saved (damaged values are ignored)."""
+        self._loaded = True
+        try:
+            raw = ctx.load_state()
+        except Exception:  # noqa: BLE001 - a state that cannot be read only restarts the clocks
+            raw = None
+        if isinstance(raw, dict):
+            self._need_since = self._clean_times(raw.get("need_since"), now)
+            self._off_since = self._clean_times(raw.get("off_since"), now)
+            self._err_since = self._clean_times(raw.get("err_since"), now)
+        self._saved = {"need_since": dict(self._need_since), "off_since": dict(self._off_since),
+                       "err_since": dict(self._err_since)}
+
+    def _save(self, ctx: Context) -> None:
+        cur = {"need_since": dict(self._need_since), "off_since": dict(self._off_since),
+               "err_since": dict(self._err_since)}
+        if cur != self._saved:
+            self._saved = cur
+            ctx.save_state(cur)
 
     async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None) -> Any:
         key = ctx.secret("api_key", required=True) or ""
@@ -129,6 +162,8 @@ class SyncthingPlugin(Plugin):
     def _build(self, ctx: Context, folders: list[Any], devices: list[Any], db_of: Mapping[str, Any],
                status: Mapping[str, Any], conns: Mapping[str, Any], stats: Mapping[str, Any]) -> Snapshot:
         now = self._now()
+        if not self._loaded:
+            self._load(ctx, now)
         grace = float(ctx.config.get("out_of_sync_minutes", 60)) * 60
         dev_grace = float(ctx.config.get("device_hours", 24)) * 3600
         ignore = {str(n).strip().lower() for n in (ctx.config.get("ignore") or []) if str(n).strip()}
@@ -211,7 +246,7 @@ class SyncthingPlugin(Plugin):
                 sev, detail = Severity.INFO, "paused"
             elif not connected:
                 away = now - ref if ref else 0.0
-                detail = f"last seen {fmt_age(away)} ago" if last else f"not seen since ttywall started {fmt_age(away)} ago"
+                detail = f"last seen {fmt_age(away)} ago" if last else f"never seen, away for {fmt_age(away)}"
                 if away >= dev_grace:
                     sev = Severity.WARN
                 else:
@@ -219,10 +254,23 @@ class SyncthingPlugin(Plugin):
             items.append(Item(f"device/{did}", f"Device {name}", sev, detail,
                               since=(ref if sev >= Severity.WARN else None),
                               labels={"kind": "device", "device": _short(did)}))
+            d_in, d_out = _num(c.get("inBytesTotal")), _num(c.get("outBytesTotal"))
+            prev = self._dev_bytes.get(did)
+            r_in = r_out = 0.0
+            if connected and prev and now > prev[0] and d_in >= prev[1] and d_out >= prev[2]:
+                r_in, r_out = (d_in - prev[1]) / (now - prev[0]), (d_out - prev[2]) / (now - prev[0])
+            if connected:
+                self._dev_bytes[did] = (now, d_in, d_out)
+            else:
+                self._dev_bytes.pop(did, None)
             drows.append({"id": _short(did), "name": name, "connected": connected, "paused": paused,
+                          "in_rate": r_in, "out_rate": r_out,
                           "last_seen": last, "address": _text(c.get("address"), 40) if connected else "", "severity": sev.name.lower()})
         for k in set(self._off_since) - seen_d:
             del self._off_since[k]
+        for k in set(self._dev_bytes) - seen_d:
+            del self._dev_bytes[k]
+        self._save(ctx)
 
         total = conns.get("total") if isinstance(conns.get("total"), dict) else {}
         t_in, t_out = _num(total.get("inBytesTotal")), _num(total.get("outBytesTotal"))
@@ -308,8 +356,12 @@ class DevicesWidget:
             else:
                 seen = "never"
             word = "paused" if r["paused"] else ("online" if r["connected"] else "away")
-            rows.append((Cell(r["name"], C_WHITE), Cell(word, fg, r["severity"] == "warn"), Cell(seen, C_GREY)))
-        used = draw_table(canvas, (Column("DEVICE", 6, 9, max_width=30), Column("STATE", 5, 8), Column("SEEN", 4, 3, "r")), rows)
+            rate = f"{fmt_bytes(r.get('in_rate', 0))} {fmt_bytes(r.get('out_rate', 0))}" \
+                if r["connected"] and (r.get("in_rate") or r.get("out_rate")) else "-"
+            rows.append((Cell(r["name"], C_WHITE), Cell(word, fg, r["severity"] == "warn"), Cell(seen, C_GREY),
+                         Cell(rate, C_DIM)))
+        used = draw_table(canvas, (Column("DEVICE", 6, 9, max_width=30), Column("STATE", 5, 8), Column("SEEN", 4, 3, "r"),
+                                   Column("IN OUT/s", 12, 1, "r")), rows)
         f = view.facts
         if used < canvas.h and (f.get("in_rate") or f.get("out_rate")):
             canvas.text_ellipsis(0, canvas.h - 1, f"in {fmt_bytes(f['in_rate'])}/s  out {fmt_bytes(f['out_rate'])}/s",

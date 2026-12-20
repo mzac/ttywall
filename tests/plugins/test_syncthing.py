@@ -294,3 +294,65 @@ async def test_widgets_survive_tiny_empty_and_stale_views(st, run):
         for w in SyncthingPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_clocks_survive_a_restart(st):
+    t = [NOW]
+    st.dbs["docs-1"] = db("syncing", 12, 3_000_000)
+    st.connections.clear()
+
+    def mk():
+        return Harness(SyncthingPlugin(now=lambda: t[0]), {"url": st.url, "out_of_sync_minutes": 30, "device_hours": 1},
+                       {"api_key": KEY})
+
+    h1 = mk()
+    try:
+        await h1.plugin.poll(h1.ctx)
+        saved = h1.ctx.load_state()
+    finally:
+        await h1.sessions.close()
+    assert saved["need_since"] == {"docs-1": NOW} and saved["off_since"]
+    t[0] += 4000  # restarted later: the new object resumes the old clocks
+    h2 = mk()
+    h2.ctx.save_state(saved)
+    try:
+        k = by_key(await h2.plugin.poll(h2.ctx))
+        assert k["folder/docs-1"].severity is Severity.WARN and k["folder/docs-1"].since == NOW
+        assert k[f"device/{PEER1}"].severity is Severity.WARN
+        st.dbs["docs-1"] = db()
+        await h2.plugin.poll(h2.ctx)
+        assert h2.ctx.load_state()["need_since"] == {}
+    finally:
+        await h2.sessions.close()
+
+
+async def test_damaged_saved_state_is_ignored(st):
+    h = Harness(SyncthingPlugin(now=lambda: NOW), {"url": st.url}, {"api_key": KEY})
+    h.ctx.save_state({"need_since": {"docs-1": "x", "a": NOW + 99, "b": True}, "off_since": [1]})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert all(i.severity is Severity.OK for i in snap.items)
+
+
+async def test_per_device_rates(st, run):
+    r = run()
+    assert (await r.poll()).facts["devices"][0]["in_rate"] == 0
+    st.connections[PEER1]["inBytesTotal"] = 7000
+    st.connections[PEER1]["outBytesTotal"] = 2500
+    r.clock.advance(60)
+    d = (await r.poll()).facts["devices"][0]
+    assert d["in_rate"] == 100 and d["out_rate"] == pytest.approx(2000 / 60)
+
+
+def test_devices_widget_shows_the_rate_per_device_at_40x8():
+    from ttywall.plugin_api import Snapshot
+    from ttywall.render.term import LINUX
+    rows = [{"id": "AAA", "name": "node1", "connected": True, "paused": False, "in_rate": 1_234_567.0,
+             "out_rate": 34_000.0, "last_seen": NOW, "address": "", "severity": "ok"},
+            {"id": "BBB", "name": "ups-rack", "connected": False, "paused": False, "in_rate": 0, "out_rate": 0,
+             "last_seen": NOW - 90000, "address": "", "severity": "warn"}]
+    view = view_of(Snapshot([], {"devices": rows}), now=NOW)
+    text = render(SyncthingPlugin.widgets["devices"]({}), view, 40, 8, LINUX)
+    assert "IN OUT/s" in text and "1.2 MB 34 kB" in text
