@@ -46,6 +46,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "crowdsec": "ttywall.plugins.crowdsec:CrowdsecPlugin",
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
     "dns": "ttywall.plugins.dns:DnsPlugin",
+    "docker": "ttywall.plugins.docker:DockerPlugin",
     "domains": "ttywall.plugins.domains:DomainsPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
     "exec": "ttywall.plugins.exec:ExecPlugin",
