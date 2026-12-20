@@ -37,6 +37,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "kubernetes": "ttywall.plugins.kubernetes:KubernetesPlugin",
     "talos": "ttywall.plugins.talos:TalosPlugin",
     "icinga": "ttywall.plugins.icinga:IcingaPlugin",
+    "checkmk": "ttywall.plugins.checkmk:CheckmkPlugin",
     "librenms": "ttywall.plugins.librenms:LibreNMSPlugin",
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
