@@ -27,3 +27,14 @@ async def test_preview_is_deterministic_and_takes_a_theme(wenv):  # noqa: F811
                                   {"style": "rain", "cols": 80, "rows": 5}, {"style": "rain", "display": "nobody"}])
 async def test_preview_refuses_bad_input(wenv, body):  # noqa: F811
     assert (await call(wenv, "post", "screensaver/preview", body))[0] in (404, 422)
+
+
+async def test_preview_of_a_display_uses_its_size_and_its_theme(wenv):  # noqa: F811
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-a", actor="t")
+    e.ctx.displays.record_seen(row.id, None, hello={"cols": 100, "rows": 30})
+    assert (await call(e, "post", f"displays/{row.id}/command", {"command": "theme", "theme": "amber"}))[0] == 200
+    st, d = await call(e, "post", "screensaver/preview", {"style": "starfield", "display": row.id})
+    assert st == 200 and (d["cols"], d["rows"], d["theme"]) == (100, 30, "amber")
+    st, d = await call(e, "post", "screensaver/preview", {"style": "starfield", "display": row.id, "theme": "dark16"})
+    assert st == 200 and d["theme"] == "dark16"

@@ -67,6 +67,9 @@ fieldset { border:1px solid var(--line); margin:.8rem 0; padding:.4rem .8rem; }
 legend { color:var(--cyan); }
 .checks label { display:inline-flex; align-items:center; gap:.4rem; margin:.2rem 1rem .2rem 0; }
 .checks input { display:inline-block; width:auto; margin:0; }
+#assign-ss { min-width:0; }  /* a wide preview scrolls inside, it does not widen the dialog */
+.ss-prev { display:flex; gap:.5rem; align-items:center; margin-top:.4rem; }
+.ss-prev select { width:auto; margin:0; }
 pre.mirror.ss-pic { font-size:6px; line-height:1.2; margin-top:.5rem; max-width:100%; }
 pre.mirror { background:#000; border:1px solid var(--line); padding:.4rem; overflow:auto; margin:0; line-height:1.15; font-size:11px; }
 /* the 16 colours of the text mirror (VGA palette, like the linux console) */

@@ -852,7 +852,14 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     cols, rows = _size(body, ctx)
     if cols < savers.Saver.min_size[0] or rows < savers.Saver.min_size[1] + 1:
         raise ApiError(422, "invalid", f"a screensaver needs at least {savers.Saver.min_size[0]}x{savers.Saver.min_size[1] + 1}")
-    theme = _theme_arg(ctx, body)
+    if body.get("theme") is None and body.get("theme_doc") is None and body.get("display") is not None:
+        from ttywall.core.dashboards import effective_theme_name  # no theme asked for: the display's own, as it shows
+
+        did = str(body["display"])
+        theme = T.resolve(effective_theme_name(ctx.config_getter(), ctx.store.display_state(did), did),
+                          ctx.config_getter().themes)
+    else:
+        theme = _theme_arg(ctx, body)
     profile = T.apply_profile(LINUX, theme)
     saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7)
     for _ in range(SAVER_PREVIEW_TICKS):
