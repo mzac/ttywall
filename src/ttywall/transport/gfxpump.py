@@ -42,6 +42,16 @@ def pool() -> ThreadPoolExecutor:
     return _pool
 
 
+def rotate_picture(img: Any, quarter_turns: int) -> Any:
+    """The upright picture as the framebuffer of a rotated console holds it: turned clockwise by ``quarter_turns``
+    (fbcon ``rotate`` 1 = 90, 2 = 180, 3 = 270). Palette and mode are kept, so the encoders and the differ work on
+    the rotated picture as on any other."""
+    from PIL import Image
+
+    op = {1: Image.Transpose.ROTATE_270, 2: Image.Transpose.ROTATE_180, 3: Image.Transpose.ROTATE_90}.get(quarter_turns % 4)
+    return img if op is None else img.transpose(op)
+
+
 def parse_ack(payload: bytes) -> tuple[int, int]:
     if len(payload) != ACK.size:
         raise wire.WireError("bad A frame")
@@ -63,7 +73,9 @@ class GfxPump:
             raise ValueError(f"the display cannot scale by {scale}")
         self.session, self._clock, self._wall = session, clock, wall
         self.scale = scale
-        self.size = (caps["w"] // scale, caps["h"] // scale)
+        self.size = (caps["w"] // scale, caps["h"] // scale)    # what the client draws (the framebuffer)
+        self.rotate = int(caps.get("rotate", 0)) % 4               # console rotation, quarter turns clockwise (#147)
+        self.scene_size = self.size[::-1] if self.rotate % 2 else self.size   # what the scene draws: the upright picture
         self.cap = max(0.0, float(max_kbs)) * 1000.0     # bytes per second the display may use (0 = no cap)
         self._tokens = self.cap
         self._refill_at = clock()
@@ -74,7 +86,7 @@ class GfxPump:
         self.cell = tuple(cell) if cell else None
         if self.layer is not None and (scale != 1 or self.cell is None or not caps.get("layer")):
             raise ValueError("the display cannot show a pixel layer")
-        self.scene = make_scene(self.size[0], self.size[1], caps["fmt"])
+        self.scene = make_scene(self.scene_size[0], self.scene_size[1], caps["fmt"])
         self.lock = threading.Lock()
         self._pending: list[Callable[[Any], Any]] = []  # feeds from the event loop, applied by the worker (with_scene_async)
         self._pending_lock = threading.Lock()
@@ -275,6 +287,8 @@ class GfxPump:
             if img is self._last_img and not key:
                 return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
             self._last_img = img
+            if self.rotate:
+                img = rotate_picture(img, self.rotate)
             pal = self.scene.palette() if key and not self.truecolour else b""
         # the lock is let go before diffing and zlib: only this worker touches the encoder, and the feeders of the
         # event loop only change the scene, so they wait for the render but not for the encoding

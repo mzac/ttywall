@@ -44,6 +44,10 @@ def _schema_of(types: Mapping[str, str], widget: str, plugin_dirs: Sequence[str]
         from ttywall.render.stripwidget import OPTIONS_SCHEMA as STRIP
 
         return STRIP
+    if widget == "timeline":  # the core incident timeline (#133)
+        from ttywall.render.timelinewidget import OPTIONS_SCHEMA as TIMELINE
+
+        return TIMELINE
     if widget == "qr":  # the core QR code widget (#132)
         from ttywall.render.qrwidget import OPTIONS_SCHEMA as QR_SCHEMA
 
