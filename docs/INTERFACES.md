@@ -1221,10 +1221,10 @@ widget (step 2, section 17.1).
 - **Plugin API 1.12, animation (#562)**: optional `PixelBox.pixel_motion(view, env, now) -> float`, the frames per second the
   box wants now (0 or absent = still). `LayerScene` (render/gfx/layer.py) calls it in the gfx worker thread on every pump tick
   and redraws only the boxes that want motion, each at most `min(value, pump fps)` times a second (`now` is wall time); the
-  tile differ then sends only the changed tiles. A box that was moving and now reports 0 is drawn once more (its still frame).
+  tile differ then sends only the changed tiles. A box that was moving and now reports 0 is drawn once more (its still frame). A `pixel_motion` or `render_pixels` that raises while moving is logged once and the box stays still until its token changes.
   Display option `motion` (`displays.<id>.motion`, default true; override by MQTT switch "Pixel motion" / `set_motion`;
   `effective.motion` in the API; `PUT /displays/{id}/assignment {"motion": false}`) turns it off for the display. The pump
-  (`transport/gfxpump.py`) steps `scene.motion_scale` 1 -> 0.5 -> 0 when it is overloaded (load over budget, slow acks, or
+  (`transport/gfxpump.py`) steps `scene.motion_scale` 1 -> 0.5 -> 0 when it is overloaded while some box asks for motion (`LayerScene.wants_motion`) (load over budget, slow acks, or
   bandwidth cap spent) BEFORE it lowers the picture rate, logs it, and brings it back one step after 60 s of calm; metric
   `ttywall_gfx_motion{display}` (1, 0.5, 0). Text displays, the mirror and `/view` never move.
 - **`render/cells.py`**: `PixelMark(index, widget, view, env, token, x, y, w, h)` (interior in cells) and

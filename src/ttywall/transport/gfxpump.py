@@ -318,12 +318,16 @@ class GfxPump:
         """Tell an animating scene how much to move (1, 0.5, 0); a scene that cannot animate is left alone."""
         if not hasattr(self.scene, "set_motion_scale"):
             return
-        self.motion = scale
+        self.motion_before, self.motion = getattr(self, "motion", 1.0), scale
         self.with_scene_async(lambda sc, _s=scale: (sc.set_motion_scale(_s), setattr(sc, "max_fps", self.fps)))
         if log_it:
-            log.warning("graphics link of display %s is overloaded or capped: pixel motion %s",
-                        getattr(getattr(self.session, "row", None), "id", "?"),
-                        {1.0: "back to full", 0.5: "slowed to half", 0.0: "stopped (still frames)"}.get(scale, scale))
+            did = getattr(getattr(self.session, "row", None), "id", "?")
+            if scale < self.motion_before:
+                log.warning("graphics link of display %s is overloaded or capped: pixel motion %s", did,
+                            "slowed to half" if scale > 0 else "stopped (still frames)")
+            else:
+                log.info("graphics link of display %s is calm again: pixel motion %s", did,
+                         "back to full" if scale >= 1 else "at half")
 
     def _adapt(self) -> None:
         now = self._clock()
@@ -334,7 +338,9 @@ class GfxPump:
         capped_now, self._capped_seen = self.capped > self._capped_seen, self.capped
         overloaded = self._load > BUDGET or self._rtt > 2 * period_ms
         floor = min(FPS_FLOOR, self.base_fps)
-        animating = hasattr(self.scene, "set_motion_scale") and bool(getattr(self.scene, "motion", False))
+        # only a scene in which some box asks for motion (and the display allows it): a layer of camera boxes alone
+        # goes straight to a lower rate, without a word about motion
+        animating = hasattr(self.scene, "set_motion_scale") and bool(getattr(self.scene, "wants_motion", False))
         if (overloaded or capped_now) and animating and self.motion > 0:
             # motion goes first: it is the first thing to give up, before data updates slow down
             self._calm_since = self._motion_calm_since = now

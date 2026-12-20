@@ -263,9 +263,9 @@ def test_motion_off_and_the_pumps_scale_stop_it_with_one_last_still_frame():
     assert sc.render(5.0) is still and w.calls == 3
     sc2 = _mover_scene(Mover(4.0))
     sc2.set_motion_scale(0.5)
-    assert sc2._want(sc2._items[0], 0.0) == 2.0                         # half the frame rate
+    assert sc2._want(0, sc2._items[0], 0.0) == 2.0                         # half the frame rate
     sc2.set_motion_scale(0.0)
-    assert sc2._want(sc2._items[0], 0.0) == 0.0
+    assert sc2._want(0, sc2._items[0], 0.0) == 0.0
 
 
 def test_a_broken_pixel_motion_means_no_motion():
@@ -276,7 +276,40 @@ def test_a_broken_pixel_motion_means_no_motion():
     w = Bad()
     sc = _mover_scene(w)
     a = sc.render(0.0)
-    assert sc.render(9.0) is a
+    assert sc.render(9.0) is a and not sc.wants_motion
+
+
+def test_a_broken_hook_or_picture_is_logged_once_per_state_not_per_frame(caplog):
+    class Bad(Mover):
+        n = 0
+
+        def pixel_motion(self, view, env, now):
+            Bad.n += 1
+            raise RuntimeError("x")
+
+    sc = _mover_scene(Bad())
+    with caplog.at_level("ERROR", logger="ttywall.gfx"):
+        for k in range(20):
+            sc.render(k * 0.5)
+    assert Bad.n == 1 and caplog.text.count("pixel_motion of Bad failed") == 1
+    sc.set([(sc._items[0][0], None, None, "tok2")])                    # a new state: it may try again
+    sc.render(11.0)
+    assert Bad.n == 2
+
+    class BadPicture(Mover):
+        def render_pixels(self, view, env, w, h, now):
+            if now > 0:
+                raise RuntimeError("y")
+            return super().render_pixels(view, env, w, h, now)
+
+    caplog.clear()
+    sc = _mover_scene(BadPicture(4.0))
+    with caplog.at_level("ERROR", logger="ttywall.gfx"):
+        sc.render(0.0)
+        for k in range(1, 20):
+            sc.render(k * 0.5)
+    assert caplog.text.count("pixel box BadPicture failed") == 1     # one red tile, then still until the state changes
+    assert not sc.animating
 
 
 def test_moving_frames_send_only_changed_tiles():

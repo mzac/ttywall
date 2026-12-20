@@ -378,6 +378,7 @@ class MovingScene(Scene):
     """A scene that animates (like ``LayerScene``): the pump steers it with ``set_motion_scale``."""
 
     motion = True
+    wants_motion = True
 
     def __init__(self, w, h, fmt):
         super().__init__(w, h, fmt)
@@ -424,7 +425,18 @@ def test_a_spent_bandwidth_cap_counts_as_overload_for_motion():
 def test_motion_off_in_the_scene_leaves_the_rate_logic_alone():
     t = [0.0]
     p = GfxPump(Session(fps=20), lambda w, h, f: MovingScene(w, h, f), fps=20, clock=lambda: t[0])
-    p.scene.motion = False
+    p.scene.motion = p.scene.wants_motion = False
     p._load, p._adapt_at = 0.9, -10.0
     p._adapt()
     assert p.scene.scale == 1.0 and p.fps == 10.0
+
+
+def test_a_layer_without_moving_boxes_lowers_the_rate_at_once(caplog):
+    """Camera boxes alone (motion on, no box asks for it): overload is not blamed on motion."""
+    t = [0.0]
+    p = GfxPump(Session(fps=20), lambda w, h, f: MovingScene(w, h, f), fps=20, clock=lambda: t[0])
+    p.scene.wants_motion = False
+    p._load, p._adapt_at = 0.9, -10.0
+    with caplog.at_level("WARNING", logger="ttywall.gfx"):
+        p._adapt()
+    assert p.scene.scale == 1.0 and p.fps == 10.0 and "pixel motion" not in caplog.text

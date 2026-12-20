@@ -22,6 +22,9 @@ def _error_tile(w: int, h: int, what: str) -> Image.Image:
     return img
 
 
+_OK = object()   # "not broken" (a token never equals it)
+
+
 class LayerScene:
     truecolour = True
     layer = True
@@ -38,6 +41,8 @@ class LayerScene:
         # animation (#562, PixelBox.pixel_motion): per box, the time of the next frame and whether the last picture was a moving one
         self._next_at: list[float] = [0.0] * len(self.boxes)
         self._moving: list[bool] = [False] * len(self.boxes)
+        self._wanted: list[bool] = [False] * len(self.boxes)          # the widget asks for motion (before option and scale)
+        self._broken: list[Any] = [_OK] * len(self.boxes)             # token at which the box's motion failed: still until it changes
         self.motion = True                    # the display's option (set_motion)
         self.motion_scale = 1.0               # the pump's: 1 full, 0.5 half the frame rate, 0 still (overloaded link)
         self.max_fps = 10.0                   # the pump's picture rate: a box never moves faster
@@ -51,12 +56,20 @@ class LayerScene:
 
     @property
     def animating(self) -> bool:
-        """True while some box moves now (the pump's load is then caused by motion)."""
+        """True while some box moves now."""
         return any(self._moving)
 
-    def _want(self, it: tuple | None, t: float) -> float:
-        """Frames per second box ``it`` wants now: 0 unless the display allows motion and the widget asks."""
-        if it is None or not self.motion or self.motion_scale <= 0:
+    @property
+    def wants_motion(self) -> bool:
+        """True while the display allows motion and some box asks for it, whatever the pump's scale is now: the pump's
+        load may then be caused by motion, and slowing or stopping it is worth it (and worth undoing later)."""
+        return self.motion and any(self._wanted)
+
+    def _want(self, i: int, it: tuple | None, t: float) -> float:
+        """Frames per second box ``i`` (item ``it``) moves at now: 0 unless the display allows motion and the widget
+        asks; scaled by the pump's ``motion_scale``."""
+        self._wanted[i] = False
+        if it is None or not self.motion or self._broken[i] == it[3]:
             return 0.0
         fn = getattr(it[0], "pixel_motion", None)
         if fn is None:
@@ -64,9 +77,13 @@ class LayerScene:
         try:
             v = float(fn(it[1], it[2], t))
         except Exception:  # noqa: BLE001 third-party code: no motion, not a dead pump
-            log.exception("pixel_motion of %s failed", type(it[0]).__name__)
+            log.exception("pixel_motion of %s failed; the box stays still until its state changes", type(it[0]).__name__)
+            self._broken[i] = it[3]
             return 0.0
-        return max(0.0, min(v, self.max_fps)) * self.motion_scale if v == v else 0.0
+        if not v > 0:                                          # 0, negative or NaN
+            return 0.0
+        self._wanted[i] = True
+        return min(v, self.max_fps) * self.motion_scale
 
     def set(self, items: Sequence[tuple | None]) -> None:
         """``items[i]`` = ``(widget, view, env, token)`` for ``boxes[i]`` (None: nothing to draw there). Called from the
@@ -85,7 +102,7 @@ class LayerScene:
         for i, (x, y, w, h) in enumerate(self.boxes):
             it = self._items[i]
             token = it[3] if it is not None else None
-            want = self._want(it, t)
+            want = self._want(i, it, t)
             moving = want > 0
             due = t >= self._next_at[i] or self._next_at[i] - t > 10.0     # (a clock that jumped back: due)
             if moving and token == self._drawn[i] and self._out is not None:
@@ -108,6 +125,8 @@ class LayerScene:
                 except Exception:  # noqa: BLE001 a widget is third-party code: its failure is a red tile, not a dead pump
                     log.exception("pixel box %s failed", type(widget).__name__)
                     img = _error_tile(w, h, "pixel box error")
+                    if moving:                              # no red tile (and log line) per frame: still until the state changes
+                        self._broken[i], moving = _tok, False
             self._canvas.paste(img, (x, y))
             self._drawn[i] = token
             self._moving[i] = moving
