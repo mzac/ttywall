@@ -45,6 +45,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
 | `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
+| `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
 | `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
