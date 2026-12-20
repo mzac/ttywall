@@ -1328,9 +1328,13 @@ up). `Store.view(sid).facts` gets `uptime_24h`, `uptime_7d`, `uptime_30d` (a fac
 `value`/`template` boxes can show them.
 `render/timelinewidget.py` draws the box `timeline` (`render/layout.py` `_draw_timeline_box`, quiet border):
 header row (span, ticks, `now`), one row per source (label, bar of cells = worst level per slice, uptime of the window),
-`+N more` when rows do not fit. Characters come from the glyph profile's shades so it reads without colour (crit
+`+N more` when rows do not fit. With `glyphs.half_blocks` each cell is two slices: one problem half and one ok half draw
+`▌`/`▐` in the problem's colour, two problem levels draw the worse. Characters come from the glyph profile's shades so it reads without colour (crit
 `█`/`#` red, stale `░`/`.` grey, warn `▒`/`:` amber, ok a dim line). `OPTIONS_SCHEMA`: `sources`, `hours` (1-168),
-`strict`, `hide_ok`, `uptime`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`. Tests:
+`strict`, `hide_ok`, `uptime`, `target`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`.
+The box `sla` (`draw_sla`, `_draw_sla_box`, `SLA_OPTIONS_SCHEMA`: `sources`, `window` 24h|7d|30d, `target`, `strict`,
+`size`) draws one `KpiTile` per source (`plugins/_common.draw_tile_grid`) with `Timeline.uptime` of the window, green
+at or above the target (default 99.9) and red below; one line per source when tiles do not fit. Tests:
 `tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
 
 ### 16.z4 Core `backups` widget (issue #49)

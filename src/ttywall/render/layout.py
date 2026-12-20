@@ -412,6 +412,21 @@ def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks
         _draw_notice(inner, ["timeline: render error"], W.C_RED)
 
 
+def _draw_sla_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
+                  scroll: Mapping[int, int]) -> None:
+    """The core ``sla`` widget (#133, render/timelinewidget.py): uptime tiles per source against a target."""
+    from ttywall.render import timelinewidget as TLW
+
+    inner = _frame(canvas, box, _CALM, box.title or "SLA")
+    _mark(marks, canvas, inner, box, index, box.title or "sla", "", scroll)
+    try:
+        TLW.draw_sla(inner, store, box.options)
+    except Exception:
+        log.exception("sla widget failed")
+        inner.fill()
+        _draw_notice(inner, ["sla: render error"], W.C_RED)
+
+
 def _draw_weather_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
                       scroll: Mapping[int, int], now: float) -> None:
     """The core weather widgets and the history graph (#162, render/weatherwidgets.py): the border follows the
@@ -616,6 +631,10 @@ def _draw_box(
 
     if box.widget == "timeline":
         _draw_timeline_box(store, canvas, box, index, marks, scroll)
+        return
+
+    if box.widget == "sla":
+        _draw_sla_box(store, canvas, box, index, marks, scroll)
         return
 
     plugin_id, _, wname = box.widget.partition(".")

@@ -203,3 +203,75 @@ def test_linux_profile_uses_stock_glyphs():
     s = mk_store()
     _, lines = draw(s, {}, 60, 5, LINUX)
     assert "\u2593" not in "".join(lines)
+
+
+def test_half_blocks_mark_where_an_incident_starts_inside_a_cell():
+    s = mk_store()
+    # 16 cells of 15 minutes for 4 h; a crit of 17.5 minutes from a cell boundary ends in the first half of a cell
+    clk = s.clock
+    s.publish("net", Snapshot(items=(Item("x", "x", Severity.CRIT, "d"),)))
+    s.tick()
+    clk.advance(1050)
+    s.publish("net", Snapshot(items=(Item("x", "x", Severity.OK, "d"),)))
+    s.tick()
+    clk.advance(2550)
+    opts = {"hours": 4, "uptime": False, "sources": ["net"]}
+    g, lines = draw(s, opts, 20, 1)
+    bar = lines[0][4:]
+    assert bar[12] == "\u2588" and bar[13] == "\u258c" and bar[14] == "\u2500", bar
+    assert g.fg[4 + 13] == W.C_RED
+    # no half blocks on the stock console font: whole cells only
+    _, lines = draw(s, opts, 20, 1, LINUX)
+    assert lines[0][4 + 13] == "\u2588" and "\u258c" not in lines[0]
+
+
+def test_target_colours_the_uptime():
+    s = mk_store()
+    g, lines = draw(s, {"target": 95}, 60, 5)
+    assert g.fg[60 + 59] == W.C_LIGHTGREEN  # 95.8 >= 95
+    g, lines = draw(s, {"target": 99.9}, 60, 5)
+    assert g.fg[60 + 59] == W.C_RED
+
+
+def draw_sla(store, options, w, h, profile=LINUX_BLOCKS):
+    g = Grid(w, h)
+    TW.draw_sla(Canvas(g, glyphs=profile.glyphs), store, options)
+    return g, g.text_lines()
+
+
+def test_sla_tiles_against_the_target():
+    s = mk_store()
+    g, lines = draw_sla(s, {"window": "24h", "target": 99, "size": "small"}, 60, 8)
+    text = "\n".join(lines)
+    assert "K8S 24h (SLA 99%)" in text and "95.8%" in text and "100%" in text
+    y = next(i for i, ln in enumerate(lines) if "95.8%" in ln)
+    x = lines[y].index("95.8%")
+    assert g.fg[y * 60 + x] == W.C_RED
+    _, lines = draw_sla(s, {"sources": ["net"]}, 40, 6)
+    assert "NET 30d (SLA 99.9%)" in lines[0]
+    _, lines = draw_sla(s, {}, 30, 2)  # too small for tiles: one line per source
+    assert lines[0].startswith("K8S") and lines[0].rstrip().endswith("95.8%") and "+2 more" in lines[1]
+    _, lines = draw_sla(s, {"sources": ["nope"]}, 30, 3)
+    assert "--" in "".join(lines)
+    assert "no history" in draw_sla(Store(clock=FakeClock(T0)), {}, 30, 3)[1][0]
+    for w, h in [(1, 1), (3, 1), (8, 2), (22, 3), (40, 8)]:
+        draw_sla(s, {}, w, h, XTERM_ASCII)
+
+
+def test_sla_options_are_checked():
+    def page(**o):
+        return {"p": {"boxes": [{"widget": "sla", "at": [0, 0, 12, 4], "options": o}]}}
+
+    assert check_pages(page(window="7d", target=99.5, strict=True, sources=["a"], size="big"), {}) == []
+    assert check_pages(page(window="1y"), {})
+    assert check_pages(page(target=101), {})
+
+
+@pytest.mark.parametrize("cols,rows", [(240, 67), (160, 45), (40, 8)])
+def test_sla_golden(cols, rows):
+    s = mk_store()
+    n = rows - 2
+    s.pages = {"sl": {"title": "SLA", "grid": {"cols": 12, "rows": n},
+                      "boxes": [{"widget": "sla", "at": [0, 0, 12, n], "options": {"window": "24h", "target": 99}}]}}
+    g = render_page(s, "sl", cols, rows, LINUX_BLOCKS, 0, info(page_name="sl", page_count=1, now=s.clock()))
+    check_golden(f"sla_{cols}x{rows}", g)
