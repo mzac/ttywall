@@ -247,13 +247,25 @@ The display holds nothing worth keeping, so the aim is only to wear the card lit
   mounts `/tmp` on tmpfs.
 - **By hand: security updates.** Use `unattended-upgrades` (security and the Raspberry Pi archive) with an automatic
   reboot at a quiet hour, or whatever already patches your machines.
-- **By hand, optional: read-only root.** `raspi-config` > Performance > Overlay File System puts the root on overlayfs
-  and the boot partition read-only, which makes the card immune to power cuts. The cost: every change, security updates
-  included, is lost at reboot unless the overlay is switched off first. That includes the display's key, so **pair, rotate
-  keys and run `--upgrade` with the overlay off**. It conflicts with unattended upgrades. The default recommendation is
-  no overlay (the low-write settings and a good card or a USB SSD last years); switch it on if a card is ever found
-  corrupted, and then patch monthly: overlay off, reboot, upgrade, overlay on, reboot. The device is disposable either way:
-  after a dead card, flash again, run the installer and pair again (about 10 minutes).
+- **Optional: read-only root** (`--readonly-root`, off by default). The root file system becomes an overlay in RAM
+  (and, on a Pi, the boot partition read-only), so a power cut cannot corrupt the card. The installer turns it on as its
+  last step, only when the display is already paired, and refuses with a message (exit 3, nothing changed) on a system
+  without a mechanism: Raspberry Pi OS uses `raspi-config nonint enable_overlayfs` and `enable_bootro`; other
+  Debian/Ubuntu systems need the `overlayroot` package (`apt install overlayroot`; the installer sets `overlayroot="tmpfs:recurse=0"`
+  in `/etc/overlayroot.local.conf`). It takes effect at the next reboot.
+  - **What survives.** The key, pin and font stored in `/var/lib/ttywall` before the overlay was switched on are in the
+    real root, so they survive every reboot. Anything written afterwards is lost at reboot: a key rotation done by the
+    server (the device then has a revoked key and must be paired again), the font memory, and every package update. So
+    **pair, rotate keys and upgrade with the overlay off.**
+  - **Maintenance.** `sh ttywall-client-install.sh --overlay off`, reboot, `--upgrade` (and `apt upgrade`), then
+    `--overlay on`, reboot. `--overlay status` shows whether it is active now and at the next boot; `--status` shows it
+    too. While the overlay is active, install, `--upgrade`, `--pair` and `--uninstall` refuse with that advice, since
+    the change would vanish at reboot.
+  - **Uninstall** switches an overlay the installer enabled off again (reboot to apply it); the `overlayroot` file is
+    restored like the other files.
+  - It conflicts with unattended upgrades. The default recommendation stays no overlay (the low-write settings and a good
+    card or a USB SSD last years); switch it on if a card is ever found corrupted, and then patch monthly. The device is
+    disposable either way: after a dead card, flash again, run the installer and pair again (about 10 minutes).
 - **Time.** `systemd-timesyncd` keeps the clock. A Pi 4 has no real-time clock, so right after a power cut with no
   network the client shows `clock not synchronised` instead of a wrong time (see "What runs").
 - **Power supply.** Use the official 5.1 V 3 A supply. Under-voltage shows in `vcgencmd get_throttled`; the client
