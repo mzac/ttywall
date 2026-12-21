@@ -36,10 +36,19 @@ class FakeFleet(FakeBase):
             return web.Response(status=self.status_override)
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
+        if request.path == "/api/v1/fleet/host_summary":
+            on = sum(h["status"] in ("online", "new") for h in self.hosts)
+            return web.json_response({"totals_hosts_count": len(self.hosts), "online_count": on,
+                                      "offline_count": len(self.hosts) - on,
+                                      "new_count": sum(h["status"] == "new" for h in self.hosts),
+                                      "mia_count": 0, "missing_30_days_count": 0, "platforms": []})
         if request.path == "/api/v1/fleet/hosts":
             size, page = int(request.query.get("per_page", 100)), int(request.query.get("page", 0))
             self.page_size_seen.append(size)
-            return web.json_response({"hosts": self.hosts[page * size:(page + 1) * size]})
+            rows = self.hosts
+            if request.query.get("status") == "offline":
+                rows = [h for h in rows if h["status"] not in ("online", "new")]
+            return web.json_response({"hosts": rows[page * size:(page + 1) * size]})
         if request.path == "/api/v1/fleet/global/policies":
             return web.json_response({"policies": self.policies or None})
         return web.Response(status=404)

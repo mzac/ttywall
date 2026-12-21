@@ -1,8 +1,9 @@
 """fleet plugin: Fleet (fleetdm.com) device management, hosts and policies (docs/plugins/fleet.md).
-Read-only: only ``GET /api/v1/fleet/hosts`` and ``GET /api/v1/fleet/global/policies`` with an API-only user
-(global Observer role).
+Read-only: only ``GET /api/v1/fleet/host_summary``, ``GET /api/v1/fleet/hosts?status=offline`` and
+``GET /api/v1/fleet/global/policies`` with an API-only user (global Observer role). Only the offline hosts are
+listed, so a large fleet costs one page per 500 offline hosts, not per 500 hosts.
 
-Facts: ``total``, ``online``, ``offline`` (hosts), ``stale`` (offline for more than ``offline_days``),
+Facts: ``total``, ``online``, ``offline``, ``new`` (hosts, from the host summary), ``stale`` (offline for more than ``offline_days``),
 ``failing_policies`` (policies at least one host fails), ``hosts`` (the stale ones, longest offline first, at most
 ``MAX_LISTED``: ``{name, platform, team, days}``) and ``policies`` (failing, most hosts first:
 ``{name, failing, passing, critical}``).
@@ -26,6 +27,8 @@ PAGE = 500
 MAX_PAGES = 40
 MAX_LISTED = 300
 HOSTS_URL = "/api/v1/fleet/hosts"
+SUMMARY_URL = "/api/v1/fleet/host_summary"
+ONLINE = ("online", "new")
 POLICIES_URL = "/api/v1/fleet/global/policies"
 
 
@@ -86,39 +89,44 @@ class FleetPlugin(Plugin):
             raise ValueError("unexpected answer from Fleet")
         return body
 
-    async def _list(self, ctx: Context, path: str, key: str, paged: bool) -> list[Mapping[str, Any]]:
+    async def _list(self, ctx: Context, path: str, key: str, paged: str = "") -> list[Mapping[str, Any]]:
+        """Rows of ``key``; ``paged`` = query of a paged list (at most ``MAX_PAGES`` pages are read)."""
         out: list[Mapping[str, Any]] = []
         for page in range(MAX_PAGES if paged else 1):
-            q = f"?per_page={PAGE}&page={page}&order_key=id" if paged else ""
+            q = f"?{paged}&per_page={PAGE}&page={page}&order_key=id" if paged else ""
             rows = (await self._get(ctx, path, q)).get(key)
-            if rows is None and not paged:
-                rows = []  # no policies: Fleet may send null
+            if rows is None:
+                rows = []  # nothing to list: Fleet may send null
             if not isinstance(rows, list):
                 raise ValueError("unexpected answer from Fleet")
             out += [r for r in rows if isinstance(r, dict)]
-            if len(rows) < PAGE:
+            if not paged or len(rows) < PAGE:
                 break
+        return out
+
+    async def _summary(self, ctx: Context) -> dict[str, int]:
+        body = await self._get(ctx, SUMMARY_URL)
+        out: dict[str, int] = {}
+        for fact, key in (("total", "totals_hosts_count"), ("online", "online_count"),
+                          ("offline", "offline_count"), ("new", "new_count")):
+            v = body.get(key, 0 if fact == "new" else None)
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError("unexpected answer from Fleet")
+            out[fact] = v
         return out
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         limit = float(ctx.config.get("offline_days", 7)) * 86400
         now = self._now()
-        hosts = await self._list(ctx, HOSTS_URL, "hosts", True)
+        counts = await self._summary(ctx)
+        hosts = await self._list(ctx, HOSTS_URL, "hosts", "status=offline")
         items: list[Item] = []
         stale: list[dict[str, Any]] = []
-        online = offline = 0
         seen_names: dict[str, int] = {}
         for h in hosts:
-            status = str(h.get("status") or "")
-            if status in ("offline", "mia"):
-                offline += 1
-            elif status in ("online", "new"):
-                online += 1
-            else:
-                raise ValueError("unexpected host status")
-            if status not in ("offline", "mia"):
-                continue
+            if str(h.get("status") or "") in ONLINE:
+                continue  # came back between the two requests (any other status: judged by seen_time)
             name = str(h.get("display_name") or h.get("hostname") or h.get("id") or "?")[:80]
             seen = parse_iso(h.get("seen_time"))
             age = now - seen.timestamp() if seen and seen.year > 1971 else None  # Fleet's zero time = never seen
@@ -137,7 +145,7 @@ class FleetPlugin(Plugin):
         if ctx.config.get("policies", True):
             need = int(ctx.config.get("min_failing", 1))
             names: dict[str, int] = {}
-            for p in await self._list(ctx, POLICIES_URL, "policies", False):
+            for p in await self._list(ctx, POLICIES_URL, "policies"):
                 bad = p.get("failing_host_count")
                 if isinstance(bad, bool) or not isinstance(bad, int):
                     continue  # not computed yet (new policy)
@@ -155,14 +163,15 @@ class FleetPlugin(Plugin):
                 failing.append({"name": name, "failing": bad, "passing": passing, "critical": crit})
             failing.sort(key=lambda p: (not p["critical"], -p["failing"], p["name"].lower()))
         facts: dict[str, Any] = {
-            "total": len(hosts), "online": online, "offline": offline, "stale": len(stale),
+            **counts, "stale": len(stale),
             "failing_policies": len(failing), "hosts": stale[:MAX_LISTED], "policies": failing[:MAX_LISTED]}
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        n = len(await self._list(ctx, HOSTS_URL, "hosts", True))
+        n = (await self._summary(ctx))["total"]
+        await self._get(ctx, HOSTS_URL, "?status=offline&per_page=1&page=0")
         if ctx.config.get("policies", True):
-            await self._list(ctx, POLICIES_URL, "policies", False)
+            await self._list(ctx, POLICIES_URL, "policies")
         return f"connected; {n} host{'s' if n != 1 else ''}"
 
 

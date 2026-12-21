@@ -102,10 +102,13 @@ async def test_offline_hosts_and_policies_appear_and_clear(fleet):
 
 
 async def test_paging_and_test_method(fleet):
-    fleet.hosts = [host(i, f"node{i}") for i in range(1, 1202)]
+    fleet.hosts = [host(i, f"node{i}", "offline", OLD) for i in range(1, 1202)]
+    fleet.hosts += [host(i, f"up{i}") for i in range(1202, 1300)]
     snap = await poll(fleet)
-    assert snap.facts["total"] == 1201
-    assert await run_test(fleet) == "connected; 1201 hosts"
+    assert snap.facts["total"] == 1299 and snap.facts["stale"] == len(snap.items) == 1201
+    assert fleet.page_size_seen == [500, 500, 500]  # only offline hosts are listed
+    assert all("status=offline" in path for m, path in fleet.requests if "/hosts" in path)
+    assert await run_test(fleet) == "connected; 1299 hosts"
     fleet.hosts = [host(1, "node1")]
     assert await run_test(fleet) == "connected; 1 host"
 
@@ -115,7 +118,7 @@ async def test_wrong_token_malformed_and_status(fleet, caplog):
     with pytest.raises(AuthError) as e:
         await poll(fleet, {"api_token": "wrong-marker-token-9999"})
     assert "wrong-marker-token-9999" not in str(e.value) + caplog.text
-    for raw in ("<html>x</html>", "[]", '{"hosts": 3}', '{"hosts": [{"id": 1, "status": "weird"}]}'):
+    for raw in ("<html>x</html>", "[]", '{"hosts": 3}', '{"totals_hosts_count": "3"}'):
         fleet.raw = raw
         with pytest.raises(ValueError):
             await poll(fleet)
@@ -124,6 +127,11 @@ async def test_wrong_token_malformed_and_status(fleet, caplog):
         await poll(fleet)
     with pytest.raises(Exception):  # the secret is required
         await poll(fleet, {})
+
+
+async def test_unknown_status_is_judged_by_seen_time(fleet):
+    fleet.hosts += [host(3, "odd1", "missing", OLD), host(4, "odd2", "weird", RECENT)]
+    assert set(by_key(await poll(fleet))) == {"host odd1"}
 
 
 async def test_secret_never_in_snapshot(fleet):
