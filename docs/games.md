@@ -84,8 +84,8 @@ pages:
 ```
 
 Arrows or `w` `a` `s` `d` steer: you keep walking that way, and a turn you ask for is taken at the next opening. Space,
-`p` and Esc work as above. The best score is kept per display. The field needs at least 11x7 game cells (a screen of
-about 40x11); below that the page says it needs a bigger screen.
+`p` and Esc work as above. The best score is kept per display. The frame is the maze's outer wall, so a 40x8 screen
+still plays a maze of three rows; below 9x3 game cells (a screen of 20x7) the page says it needs a bigger screen.
 
 ## Rules of the house
 

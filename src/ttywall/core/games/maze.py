@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 READY, RUNNING, PAUSED, OVER = "ready", "running", "paused", "over"
 DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
-MIN_SIZE = (11, 7)
+MIN_SIZE = (9, 3)  # game cells inside the frame (the frame is the outer wall): a 40x8 screen plays a three-row maze
 MAX_GUARDS = 5
 MAX_HZ = 10.0
 
@@ -22,7 +22,7 @@ class MazeFrame:
     state: str
     w: int
     h: int
-    walls: tuple[str, ...]  # rows of "#" and " "
+    walls: tuple[str, ...]  # rows of "#" and " ", the outer wall included (it is drawn as the frame)
     player: tuple[int, int]
     guards: tuple[tuple[int, int], ...]
     crystals: tuple[tuple[int, int], ...]
@@ -41,8 +41,10 @@ class Maze:
     name = "maze"
 
     def __init__(self, w: int, h: int, *, seed: int = 1, speed: int = 5, guards: int = 2, lives: int = 3) -> None:
-        w, h = max(MIN_SIZE[0], w), max(MIN_SIZE[1], h)
-        self.w, self.h = w - (1 - w % 2), h - (1 - h % 2)  # odd, so rooms sit on odd coordinates
+        """``w`` x ``h``: the game cells inside the frame. The grid adds the outer wall (drawn as the frame) and is odd in
+        both directions, so rooms sit on odd coordinates."""
+        w, h = max(MIN_SIZE[0], w) + 2, max(MIN_SIZE[1], h) + 2
+        self.w, self.h = w - (1 - w % 2), h - (1 - h % 2)
         self.speed = max(1, min(10, int(speed)))
         self.guards0 = max(1, min(MAX_GUARDS, int(guards)))
         self.lives0 = max(1, min(5, int(lives)))
@@ -86,6 +88,7 @@ class Maze:
         for x, y in cand[: max(1, len(cand) // 7)]:
             grid[y][x] = False
         self.grid = grid
+        self._rows = tuple("".join("#" if c else " " for c in r) for r in grid)  # the walls do not change in a level
         self.player = (1, 1)
         self.dir = (0, 0)
         self.want: tuple[int, int] | None = None
@@ -216,7 +219,6 @@ class Maze:
         self._build()
 
     def frame(self, why: str = "") -> MazeFrame:
-        rows = tuple("".join("#" if c else " " for c in r) for r in self.grid)
-        return MazeFrame(self.state, self.w, self.h, rows, self.player, tuple(self.guards), tuple(sorted(self.crystals)),
+        return MazeFrame(self.state, self.w, self.h, self._rows, self.player, tuple(self.guards), tuple(sorted(self.crystals)),
                          self.exit, self.exit_open, self.score, self.high, self.lives, self.level, why,
                          self.new_high, self.caught)

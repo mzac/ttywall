@@ -28,6 +28,24 @@ def test_maze_is_connected_and_everything_is_reachable():
         assert m.w % 2 == 1 and m.h % 2 == 1
 
 
+def test_smallest_field_still_has_a_game():
+    for seed in range(30):
+        m = Maze(9, 3, seed=seed, guards=5)  # a 40x8 screen gives 19x4 (the frame is the outer wall)
+        dist = m._bfs(m.player)
+        assert (m.w, m.h) == (11, 5) and m.exit in dist and len(m.crystals) >= 3 and m.guards
+        assert m.player not in m.guards and m.exit not in m.crystals
+
+
+def test_plays_on_a_40x8_screen(clock):
+    r = grig(clock, cols=40, rows=8)
+    goto(r)
+    r.key("space")
+    assert r.v.keys.game.engine.state == RUNNING
+    r.pass_(0.3)
+    txt = r.screen_text()
+    assert "<>" in txt and "needs a big" not in txt
+
+
 def test_same_seed_same_maze():
     assert Maze(31, 15, seed=5).frame().walls == Maze(31, 15, seed=5).frame().walls
 
@@ -177,7 +195,7 @@ def test_best_score_kept_per_display(clock):
     assert r.store.game_high("d1", "maze") == 70 and r.store.game_high("d1", "snake") == 0
 
 
-@pytest.mark.parametrize("cols,rows,profile", [(40, 10, LINUX), (60, 12, LINUX), (160, 45, LINUX), (240, 67, XTERM)])
+@pytest.mark.parametrize("cols,rows,profile", [(40, 8, LINUX), (40, 10, LINUX), (60, 12, LINUX), (160, 45, LINUX), (240, 67, XTERM)])
 def test_draws_at_every_size(clock, cols, rows, profile):
     r = grig(clock, cols=cols, rows=rows, profile=profile)
     goto(r)
@@ -189,7 +207,7 @@ def test_draws_at_every_size(clock, cols, rows, profile):
 
 
 def test_too_small_and_keyboard_off(clock):
-    r = grig(clock, cols=40, rows=8)
+    r = grig(clock, cols=40, rows=6)
     goto(r)
     assert "needs a big" in r.screen_text()
     r2 = grig(clock, {"mode": "off"})

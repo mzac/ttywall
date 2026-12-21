@@ -146,7 +146,8 @@ def _draw_paddle(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[
 
 def _draw_maze(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[int, int]) -> None:
     """Maze chase: ``##`` walls, ``<>`` you, ``XX`` guards, ``::`` crystals, ``[]`` the exit (bold green once open)."""
-    fw, fh = (frame.w, frame.h) if frame is not None else size
+    # the frame is the maze's outer wall: game cells 1..w-2 of the grid are drawn inside it
+    fw, fh = (frame.w - 2, frame.h - 2) if frame is not None else size
     fw, fh = min(fw, size[0]), min(fh, size[1])
     bw, bh = fw * CELL_W + 2, fh + 2
     ox, oy = max(0, (area.w - bw) // 2), max(0, (area.h - bh) // 2)
@@ -159,18 +160,20 @@ def _draw_maze(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[in
         _centre(inner, inner.h // 2 - 1, "Played with the display's keyboard", W.C_AMBER)
         _centre(inner, inner.h // 2, "(keyboard mode navigate or operate)", W.C_DIM)
         return
-    for y, row in enumerate(frame.walls[:fh]):
-        for x, ch in enumerate(row[:fw]):
+    def put(c: tuple[int, int], s: str, fg: int, bold: bool = False) -> None:
+        if 1 <= c[0] <= fw and 1 <= c[1] <= fh:
+            inner.text((c[0] - 1) * CELL_W, c[1] - 1, s, fg, bold=bold)
+
+    for y, row in enumerate(frame.walls[1:fh + 1], 1):
+        for x, ch in enumerate(row[1:fw + 1], 1):
             if ch == "#":
-                inner.text(x * CELL_W, y, "##", W.C_BLUE)
-    for x, y in frame.crystals:
-        inner.text(x * CELL_W, y, "::", W.C_AMBER, bold=True)
-    ex, ey = frame.exit
-    inner.text(ex * CELL_W, ey, "[]", W.C_LIGHTGREEN if frame.exit_open else W.C_DIM, bold=frame.exit_open)
-    for x, y in frame.guards:
-        inner.text(x * CELL_W, y, "XX", W.C_RED, bold=True)
-    px, py = frame.player
-    inner.text(px * CELL_W, py, "<>", W.C_WHITE, bold=True)
+                put((x, y), "##", W.C_BLUE)
+    for c in frame.crystals:
+        put(c, "::", W.C_AMBER, True)
+    put(frame.exit, "[]", W.C_LIGHTGREEN if frame.exit_open else W.C_DIM, frame.exit_open)
+    for c in frame.guards:
+        put(c, "XX", W.C_RED, True)
+    put(frame.player, "<>", W.C_WHITE, True)
     lines: list[tuple[str, int, bool]] = []
     if frame.state == "ready":
         lines = [("MAZE CHASE", W.C_WHITE, True), ("", 0, False), ("Press Space to start", W.C_LIGHTGREEN, True),
