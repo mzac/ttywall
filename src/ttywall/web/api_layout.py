@@ -52,7 +52,7 @@ def _key_pages(keys: Any) -> list[tuple[str, str]]:
 
 def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
     """Where each page is used (issue #220), computed from the stored config, never stored:
-    ``{page: [{"kind": dashboard|display|key|schedule|webhook, "id": ..., "detail": ...}]}``. A display counts through
+    ``{page: [{"kind": dashboard|display|key|schedule|webhook|wall, "id": ..., "detail": ...}]}``. A display counts through
     the pages it can show (``Config.page_names_for``: its dashboard, else its own list; a display with neither
     shows every page and is not counted, so it cannot hide pages used nowhere else), a custom key through
     ``keys:`` on a dashboard or ``displays.<id>.keyboard.keys``, a schedule through ``set.page``. Disabled
@@ -93,6 +93,10 @@ def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
             do = r.get("do") if isinstance(r, dict) else None
             if isinstance(do, dict):
                 add(do.get("page"), "webhook", o.id, f"webhook {o.id}", o.enabled)
+    walls = ctx.settings.get_section("walls")  # a wall with a fixed page (#134)
+    for wid, w in ((walls[0] if walls and isinstance(walls[0], dict) else {}) or {}).items():
+        if isinstance(w, dict):
+            add(w.get("page"), "wall", wid, f"wall {wid}", w.get("enabled", True) is not False)
     return out
 
 

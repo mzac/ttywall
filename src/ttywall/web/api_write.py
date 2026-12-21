@@ -33,7 +33,7 @@ from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX, redact
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt")
+WRITABLE_SECTIONS = ("general", "problems", "rules", "mqtt", "walls")
 SECTION_SECRETS = {"mqtt": ("password", "username"), "general": ("metrics_token", "oidc_client_secret")}  # secret names a section accepts besides its own keys
 MAX_IMPORT_BYTES = 1024 * 1024
 TEST_TIMEOUT = 20.0
