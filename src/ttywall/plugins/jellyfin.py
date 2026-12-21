@@ -59,7 +59,7 @@ class JellyfinPlugin(Plugin):
                     continue
                 sessions.append(Session(
                     sid=clean(s["Id"], 64), user=clean(s.get("UserName"), 32), title=title_of(now),
-                    device=clean(s.get("DeviceName") or s.get("Client"), 32),
+                    device=clean(s.get("DeviceName") or s.get("Client"), 32), client=clean(s.get("Client"), 32),
                     paused=bool((s.get("PlayState") or {}).get("IsPaused")),
                     transcoding=bool(s.get("TranscodingInfo")
                                      and not (s["TranscodingInfo"].get("IsVideoDirect")

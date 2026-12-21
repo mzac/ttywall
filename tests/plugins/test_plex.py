@@ -87,6 +87,9 @@ async def test_privacy_options(case):
     assert [i.detail for i in snap.items] == ["", ""]
     snap = await poll(case, show_users=False)
     assert "user-a" not in snap.items[0].detail and "Episode One" in snap.items[0].detail
+    # a device name can carry a person's name: with user names hidden only the app is shown
+    assert [i.title for i in snap.items] == ["Plex Web", "Plex Web"]
+    assert [i.title for i in (await poll(case)).items] == ["Living room TV", "Phone"]
 
 
 async def test_wrong_credentials(case, caplog):
@@ -150,3 +153,15 @@ async def test_widget_idle_and_tiny(case):
     assert "nothing is playing" in str(render(w, view_of(await poll(case)), 40, 8, LINUX))
     for dims in ((40, 8), (1, 1), (0, 0)):
         render(w, view_of(Snapshot(items=(), facts={})), *dims, LINUX)
+
+
+async def test_widget_overflow_and_options(case):
+    for n in range(10):
+        case[1].play(f"x{n}", f"user-{n}", f"dev-{n}", f"Title {n}")
+    w = case[0].widgets["sessions"]({})
+    frame = str(render(w, view_of(await poll(case)), 40, 8, LINUX))
+    assert "+3 more" in frame and "dev-6" in frame and "dev-7" not in frame
+    validate_widget = case[0].widgets["sessions"].options_schema
+    jsonschema.validate({"max": 3}, validate_widget)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"max": 0, "x": 1}, validate_widget)

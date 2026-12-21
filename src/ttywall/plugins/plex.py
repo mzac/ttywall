@@ -54,10 +54,11 @@ class PlexPlugin(Plugin):
                 title, show = clean(m.get("title")), clean(m.get("grandparentTitle"))
                 player = m.get("Player") or {}
                 sessions.append(Session(
-                    sid=clean((m.get("Session") or {})["id"], 64),
+                    sid=clean((m.get("Session") or {}).get("id") or m["sessionKey"], 64),
                     user=clean((m.get("User") or {}).get("title"), 32),
                     title=f"{show}: {title}" if show and title else (title or show),
                     device=clean(player.get("title") or player.get("product"), 32),
+                    client=clean(player.get("product"), 32),
                     paused=str(player.get("state")) == "paused",
                     transcoding=any(str((m.get("TranscodeSession") or {}).get(k)) == "transcode"
                                     for k in ("videoDecision", "audioDecision"))))

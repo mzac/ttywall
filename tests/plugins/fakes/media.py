@@ -16,7 +16,7 @@ class FakeJellyfin(FakeBase):
 
     def play(self, sid: str, user: str, device: str, name: str, series: str = "", paused: bool = False,
              transcode: bool = False) -> None:
-        s = {"Id": sid, "UserName": user, "DeviceName": device,
+        s = {"Id": sid, "UserName": user, "DeviceName": device, "Client": "Jellyfin Web",
              "NowPlayingItem": {"Name": name, **({"SeriesName": series} if series else {})},
              "PlayState": {"IsPaused": paused}}
         if transcode:
@@ -45,7 +45,7 @@ class FakePlex(FakeBase):
 
     def play(self, sid: str, user: str, device: str, title: str, show: str = "", state: str = "playing",
              transcode: bool = False) -> None:
-        m = {"title": title, "User": {"title": user}, "Player": {"title": device, "state": state},
+        m = {"title": title, "User": {"title": user}, "Player": {"title": device, "product": "Plex Web", "state": state},
              "Session": {"id": sid}}
         if show:
             m["grandparentTitle"] = show

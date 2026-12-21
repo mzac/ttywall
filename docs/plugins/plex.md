@@ -8,7 +8,7 @@ transcoding or not), the server version and the number of transcodes. Read-only:
 
 Enter the Plex token of the server owner as the `token` secret (it is sent in the `X-Plex-Token` header with `GET` requests only; see the Plex support article "Finding an authentication token"). Plex tokens are not scoped: keep it in the secret store. Use the server address (for example `http://192.0.2.10:32400`), not plex.tv.
 
-Titles and user names are shown on the wall. Turn off `show_users` and/or `show_titles` for a wall that others can see.
+Titles and user names are shown on the wall. Turn off `show_users` and/or `show_titles` for a wall that others can see; with `show_users` off the row shows the app (for example "Plex Web") instead of the device name, which often carries a person's name.
 
 ## Options
 
@@ -16,7 +16,7 @@ Titles and user names are shown on the wall. Turn off `show_users` and/or `show_
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `url` * | string (uri) |  | **Server URL.** Base URL including any base path, e.g. https://plex.example.com:32400 |
-| `show_users` | boolean | `true` | **Show user names.** Off: sessions are listed without the user name *Advanced.* |
+| `show_users` | boolean | `true` | **Show user names.** Off: no user names, and the app instead of the device name (device names often carry one) *Advanced.* |
 | `show_titles` | boolean | `true` | **Show titles.** Off: sessions are listed without what is playing *Advanced.* |
 | `transcode_warn` | integer |  | **Warn at transcodes.** Warn when at least this many streams are transcoded at once (empty: never) *Advanced.* |
 
@@ -46,7 +46,7 @@ Items are keyed `session/<id>`. Facts: `version`, `streams`, `playing`, `transco
 
 | Widget | Shows |
 |---|---|
-| `sessions` | One row per session: PLAY / PAUSE / TRANS, client, user and title. With none: `idle, nothing is playing`. Option `max` (rows). Renders from 40x8 |
+| `sessions` | One row per session: PLAY / PAUSE / TRANS, client, user and title. With none: `idle, nothing is playing`. Option `max` (rows); rows that do not fit end in `+N more`. Renders from 40x8 |
 
 ## Request rate
 

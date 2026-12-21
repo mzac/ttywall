@@ -23,6 +23,7 @@ class Session:
     device: str
     paused: bool
     transcoding: bool
+    client: str = ""  # the app (e.g. "Jellyfin Web"): shown instead of the device name when user names are hidden
 
 
 def common_properties(example_url: str) -> dict[str, Any]:
@@ -31,7 +32,7 @@ def common_properties(example_url: str) -> dict[str, Any]:
                 "description": f"Base URL including any base path, e.g. {example_url}",
                 "x-ttywall": {"order": 1}},
         "show_users": {"type": "boolean", "default": True, "title": "Show user names",
-                       "description": "Off: sessions are listed without the user name",
+                       "description": "Off: no user names, and the app instead of the device name (device names often carry one)",
                        "x-ttywall": {"order": 2, "advanced": True}},
         "show_titles": {"type": "boolean", "default": True, "title": "Show titles",
                         "description": "Off: sessions are listed without what is playing",
@@ -56,7 +57,9 @@ def build(sessions: list[Session], config: Mapping[str, Any], app: str) -> tuple
             parts.append(s.user)
         if show_titles and s.title:
             parts.append(s.title)
-        items.append(Item(key=f"session/{s.sid}", title=s.device or "client", severity=Severity.OK,
+        # device names often carry a person's name ("user-a's phone"): with show_users off only the app is shown
+        device = (s.device or s.client) if show_users else s.client
+        items.append(Item(key=f"session/{s.sid}", title=device or "client", severity=Severity.OK,
                           detail=" - ".join(parts),
                           labels={"kind": "session", "app": app, "state": "paused" if s.paused else "playing",
                                   "transcode": "yes" if s.transcoding else "no"}))
@@ -76,6 +79,8 @@ class SessionsWidget:
     """One row per session: state, client, user and title. Option: ``max`` (rows)."""
 
     size_hints = SizeHints((32, 6), (70, 12))
+    options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "title": "Most rows shown"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.max = int((options or {}).get("max") or 0) or None
@@ -91,7 +96,11 @@ class SessionsWidget:
             canvas.text_ellipsis(0, 0, "idle, nothing is playing", canvas.w, GREEN)
             return
         tw = max(0, min(16, max(len(i.title) for i in rows), canvas.w - 8))
-        for y, it in enumerate(rows[: canvas.h]):
+        more = len(rows) - canvas.h
+        if more > 0:  # the last line says how many did not fit
+            rows = rows[: canvas.h - 1]
+            canvas.text_ellipsis(0, canvas.h - 1, f"+{more + 1} more", canvas.w, GREY)
+        for y, it in enumerate(rows):
             paused = it.labels.get("state") == "paused"
             word = "PAUSE" if paused else ("TRANS" if it.labels.get("transcode") == "yes" else "PLAY")
             canvas.text(0, y, word.ljust(5), YELLOW if paused else (CYAN if word == "TRANS" else GREEN))
