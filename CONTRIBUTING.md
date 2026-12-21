@@ -19,7 +19,8 @@ it. CI runs them in the job "Browser tests" (Playwright's own Chromium, linked a
 locally: `pip install playwright && playwright install --with-deps chromium`, link the binary
 (`python -c 'from playwright.sync_api import sync_playwright as s; p=s().start(); print(p.chromium.executable_path)'`)
 to `/usr/bin/chromium` and run `TTYWALL_E2E_REQUIRE=1 python -m pytest -q tests/e2e` (the variable turns skips into failures); `TTYWALL_E2E_SCREENS=<dir>` keeps the screenshots (CI
-uploads them when the job fails). Golden frames are regenerated only for an intended visual change: `UPDATE_GOLDEN=1`.
+uploads them when the job fails). `TTYWALL_E2E_VIDEO=<dir>` (opt-in, needs `playwright install ffmpeg`) records videos of
+the page editor's fast drag and resize test (`tests/e2e/test_web_page_editor_mixed.py`) to watch for flicker. Golden frames are regenerated only for an intended visual change: `UPDATE_GOLDEN=1`.
 
 Read [docs/architecture.md](docs/architecture.md) (the design and its decisions), [docs/INTERFACES.md](docs/INTERFACES.md)
 (the contracts between modules) and, for the display protocol, [docs/wire.md](docs/wire.md).
@@ -29,7 +30,7 @@ Read [docs/architecture.md](docs/architecture.md) (the design and its decisions)
 - **No real infrastructure in the repository**: no real domains, host names, IP addresses, tailnet names, SSIDs,
   coordinates or screenshots of a real network. Use `example.com`, `*.example.net`, `192.0.2.0/24`,
   `198.51.100.0/24`, `203.0.113.0/24`, names like `node1` or `ups-rack`. Recorded API answers must be scrubbed
-  (`scripts/scrub-fixture.py` does it and refuses what it does not know). `tests/test_docs_checks.py` scans every tracked
+  (`scripts/scrub-fixture.py` does it, for JSON and for text recordings such as XML or logs, and refuses what it does not know; binary files are not accepted). `tests/test_docs_checks.py` scans every tracked
   file for other addresses and domains (`scripts/scan-addresses.py`; a public software host goes into its allow-list) and
   keeps `llms.txt` current (`scripts/plugin-check --write-docs` or `scripts/gen-llms-txt.py` after changing the docs).
 - **Sources are read-only.** A plugin reads; it never acknowledges, changes or controls anything in the system it

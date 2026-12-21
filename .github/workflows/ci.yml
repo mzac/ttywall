@@ -1,6 +1,7 @@
 name: CI
 # Tests on pushes to main and on every pull request: the Python suite, the image build (amd64 only, not pushed), the
-# Helm chart, the plain Kubernetes manifests and the Home Assistant app entry. Branch pushes are tested through their
+# Helm chart, the plain Kubernetes manifests, the Home Assistant app entry, and the README quick-start run for real
+# (Docker Compose, helm on kind). Branch pushes are tested through their
 # pull request only (one run per change instead of two); workflow_dispatch runs any branch by hand.
 on:
   push:
@@ -101,6 +102,88 @@ jobs:
           done
           docker exec t1 sh -c 'for p in /proc/[0-9]*; do grep -q "^Uid:.10001" $p/status && echo ok-uid && exit 0; done; exit 1'
           docker rm -f t1 t2
+
+  quickstart-compose:
+    name: Quick start (Docker Compose)
+    # The README's Docker Compose quick-start, run for real with the image built from this checkout: compose.yml as it
+    # is in the repository, the two environment variables, `docker compose up -d`, then /livez, /readyz and a sign-in.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/mzac/ttywall:ci
+          cache-from: type=gha
+      - name: docker compose up -d (README values, synthetic)
+        env:
+          TTYWALL_TAG: ci
+        run: |
+          set -eu
+          export TTYWALL_SECRET_KEY=$(openssl rand -base64 32)
+          export TTYWALL_ADMIN_PASSWORD='choose at least 10 characters'
+          docker compose up -d --no-build --pull never
+          scripts/ci-smoke.sh http://127.0.0.1:8080 "$TTYWALL_ADMIN_PASSWORD"
+      - name: Container log on failure
+        if: failure()
+        run: docker compose logs --no-color ttywall | tail -n 80
+      - run: docker compose down -v
+        if: always()
+
+  quickstart-helm:
+    name: Quick start (helm on kind)
+    # The README's Kubernetes quick-start on a throwaway kind cluster (kind is preinstalled on the runner): the same two
+    # Secrets and `helm install` line, from this checkout's chart and image instead of the registry. Waits for the
+    # rollout, then port-forwards and signs in.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ttywall:ci
+          cache-from: type=gha
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.16.4
+      - name: kind cluster with the image loaded
+        run: |
+          set -eu
+          kind create cluster --wait 120s
+          kind load docker-image ttywall:ci
+      - name: README steps (namespace, two Secrets, helm install)
+        run: |
+          set -eu
+          kubectl create namespace ttywall
+          kubectl -n ttywall create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
+          kubectl -n ttywall create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
+          helm install ttywall charts/ttywall -n ttywall \
+            --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin \
+            --set image.repository=ttywall --set image.tag=ci --set image.pullPolicy=Never
+          # not `helm --wait`: that also waits for the display Service's LoadBalancer address, which kind never assigns
+          kubectl -n ttywall rollout status deploy/ttywall --timeout 4m
+      - name: Sign in through a port-forward
+        run: |
+          set -eu
+          kubectl -n ttywall port-forward svc/ttywall-http 18080:8080 > pf.log 2>&1 &
+          sleep 3
+          scripts/ci-smoke.sh http://127.0.0.1:18080 'choose at least 10 characters'
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n ttywall get all,pvc || true
+          kubectl -n ttywall describe pod || true
+          kubectl -n ttywall logs deploy/ttywall --tail=80 || true
 
   helm:
     name: Helm chart

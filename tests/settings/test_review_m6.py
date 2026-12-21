@@ -227,3 +227,20 @@ def test_mqtt_username_and_password_from_the_store(tmp_path):
     st.close()
     st = open_store(tmp_path, KEY_B)  # wrong key: connect without credentials, no crash
     assert resolve_credentials({"host": "h"}, st.snapshot().secret_lookup("settings", "mqtt")) == (None, None)
+
+
+def test_master_key_in_standard_base64_decodes_without_a_warning():
+    # `openssl rand -base64 32` (README) gives '+' and '/': decoded as standard base64, no FutureWarning from the
+    # URL-safe decoder, and the same 32 bytes as the URL-safe spelling of the key
+    import base64
+    import warnings
+
+    from ttywall.settings.secrets import _parse_key
+
+    raw = bytes(range(200, 232))  # encodes with '+' and '/'
+    std = base64.b64encode(raw).decode()
+    assert "+" in std or "/" in std
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _parse_key(std) == raw
+        assert _parse_key(base64.urlsafe_b64encode(raw).decode().rstrip("=")) == raw

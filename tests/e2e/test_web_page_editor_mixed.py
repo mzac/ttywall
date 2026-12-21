@@ -1,11 +1,17 @@
 """The page editor with a page of mixed boxes (issue #317, follow-up of #242): fast drags and resizes end exactly on the
 saved `at:` values and the server's preview; selecting any kind of box (note, QR code, value ...) never re-wraps the
-Selected box panel, so the preview never changes size under the pointer. 1280x800 and 390x844."""
+Selected box panel, so the preview never changes size under the pointer. 1280x800 and 390x844.
+
+``TTYWALL_E2E_VIDEO=<dir>`` (opt-in, never set in CI) records a video of each test here (Playwright
+``record_video_dir``; needs ``playwright install ffmpeg``) as ``<dir>/<test>-<size>.webm``, to watch the fast drags
+and resizes for flicker or jumps (issue #412)."""
 
 from __future__ import annotations
 
 import os
 import random
+import re
+from pathlib import Path
 
 import pytest
 
@@ -63,15 +69,19 @@ def saved_at(pg, page_id):
 @pytest.fixture(params=[(DESKTOP, "desk"), (PHONE, "phone")], ids=["1280x800", "390x844"])
 def editor(request, base):  # noqa: F811
     size, name = request.param
+    video = os.environ.get("TTYWALL_E2E_VIDEO") or None
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
-            ctx, pg = open_editor(br, base, size, "x")
+            ctx, pg = open_editor(br, base, size, "x", video=video)
             pg.click("#page-cancel")
             pg.name = name
             yield pg
             assert [e for e in pg.errors if "422" not in e] == [], pg.errors
-            ctx.close()
+            ctx.close()  # the video file is complete only after the context is closed
+            if video and pg.video:
+                test = re.sub(r"\W+", "_", request.node.originalname)
+                Path(pg.video.path()).replace(Path(video) / f"{test}-{size['width']}x{size['height']}.webm")
         finally:
             br.close()
 

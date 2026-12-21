@@ -47,7 +47,10 @@ def _parse_key(text: str) -> bytes:
             return bytes.fromhex(t)
         except ValueError:
             pass
-    for dec in (base64.urlsafe_b64decode, base64.b64decode):
+    # standard base64 (`openssl rand -base64 32`) goes straight to b64decode: urlsafe_b64decode warns about '+'/'/'
+    # (and future Python versions drop them)
+    decoders = (base64.b64decode,) if ("+" in t or "/" in t) else (base64.urlsafe_b64decode, base64.b64decode)
+    for dec in decoders:
         try:
             raw = dec(t + "=" * (-len(t) % 4))
         except (binascii.Error, ValueError):
