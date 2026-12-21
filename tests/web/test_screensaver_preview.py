@@ -23,7 +23,7 @@ async def test_preview_is_deterministic_and_takes_a_theme(wenv):  # noqa: F811
     assert st == 200 and d["theme"] == "amber"
 
 
-@pytest.mark.parametrize("body", [{"style": "off"}, {"style": "fire"}, {}, {"style": "rain", "cols": 30, "rows": 24},
+@pytest.mark.parametrize("body", [{"style": "off"}, {"style": "nosuch"}, {}, {"style": "rain", "cols": 30, "rows": 24},
                                   {"style": "rain", "cols": 80, "rows": 5}, {"style": "rain", "display": "nobody"}])
 async def test_preview_refuses_bad_input(wenv, body):  # noqa: F811
     assert (await call(wenv, "post", "screensaver/preview", body))[0] in (404, 422)

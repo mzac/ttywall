@@ -17,7 +17,8 @@ import math
 import random
 from typing import Callable
 
-from ttywall.render.cells import Grid
+from ttywall.render.bignum import big_number, big_size, fit_best
+from ttywall.render.cells import Canvas, Grid
 from ttywall.render.term import ASCII_GLYPHS, GlyphSet
 
 DIM, BODY, HEAD = 8, 2, 7  # console colours: dark grey, green, white (bold)
@@ -33,6 +34,7 @@ class Saver:
     min_size = (40, 8)
     heavy = False  # a saver that costs a lot of bandwidth or CPU: only with allow_heavy (#556)
     fills = True  # covers the whole area over time (False: a figure that moves in it)
+    clock_text = ""  # the time of day, set by the caller before ``draw`` (only ``clock`` shows it); empty: a demo time from the ticks
 
     def __init__(self, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1) -> None:
         self.cols, self.rows, self.glyphs = max(1, cols), max(1, rows), glyphs
@@ -106,7 +108,7 @@ class Starfield(Saver):
     name = "starfield"
 
     def start(self) -> None:
-        n = max(8, self.cols * self.rows // 22)
+        n = max(8, min(self.cols * self.rows // 22, 260))  # thinned on big screens: it was 64 kB/s at 240x67
         self.stars = [self._new(True) for _ in range(n)]
 
     def _new(self, anywhere: bool = False) -> list[float]:
@@ -367,14 +369,18 @@ class Bounce(Saver):
 
 
 class Life(Saver):
-    """Conway's Game of Life on a torus: new cells bright, old ones dim; a new random start when it settles."""
+    """Conway's Game of Life on a torus: new cells bright, old ones dim; a new random start when it settles.
+    Half-block profiles play it on twice as many rows (square pixels); the others one cell per cell."""
 
     name = "life"
     STEP = 3  # ticks per generation
+    HALF_AGES = (7, 6, 2, 4)  # a lower pixel is a background colour (below 8): the grey of the cell version is blue here
 
     def start(self) -> None:
         r = self.rng
-        self.live = {(x, y): 0 for x in range(self.cols) for y in range(self.rows) if r.random() < 0.2}
+        self.half = self.glyphs.half_blocks and not self.ascii
+        self.h = self.rows * 2 if self.half else self.rows
+        self.live = {(x, y): 0 for x in range(self.cols) for y in range(self.h) if r.random() < 0.2}
         self.seen: list[int] = []
         self.gen = 0
 
@@ -383,7 +389,7 @@ class Life(Saver):
         if self.tick % self.STEP:
             return
         cnt: dict[tuple[int, int], int] = {}
-        cols, rows = self.cols, self.rows
+        cols, rows = self.cols, self.h
         for x, y in self.live:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
@@ -399,6 +405,12 @@ class Life(Saver):
         self.seen = (self.seen + [sig])[-8:]
 
     def draw(self, grid: Grid, top: int = 0) -> None:
+        if self.half:
+            cv = Pixels(self.cols, self.rows, True)
+            for (x, y), age in self.live.items():
+                cv.px[(x, y)] = (self.HALF_AGES[0 if age == 0 else 1 if age < 4 else 2 if age < 12 else 3], 0, "#")
+            cv.paint(grid, top, self.glyphs)
+            return
         ch = "#" if self.ascii else "\u2588"
         for (x, y), age in self.live.items():
             grid.set(x, top + y, ch, HEAD if age == 0 else 6 if age < 4 else BODY if age < 12 else DIM, 0, age == 0)
@@ -457,9 +469,257 @@ class Pipes(Saver):
             grid.set(x, top + y, "+" if self.ascii else self.glyphs.single.tl, HEAD, 0, True)
 
 
+def _ramp(glyphs: GlyphSet, colours: tuple[tuple[int, int, bool], ...]) -> list[tuple[str, int, bool]]:
+    """Shade glyph x colour steps from dark to bright, from the profile's own shades (stock linux has ``░ ▒ █``)."""
+    sh = [c for i, c in enumerate(glyphs.shades) if i and c not in glyphs.shades[:i]]  # the distinct shades, no space
+    return [(sh[min(len(sh) - 1, lv)], c, b) for lv, c, b in colours]
+
+
+class Fire(Saver):
+    """Classic heat-diffusion fire along the bottom: heat from the floor rises, cools and flickers; red, then amber,
+    then white at the hottest. Heavy: half of the bottom of the screen changes every frame."""
+
+    name = "fire"
+    heavy = True
+    fills = False
+    LOW = ((0, 1, False), (1, 1, False), (2, 1, False), (0, 3, False), (1, 3, False), (2, 3, True), (3, 7, True))
+
+    def start(self) -> None:
+        self.fh = max(3, self.rows * 2 // 5)
+        self.heat = [[0] * self.cols for _ in range(self.fh)]
+        self.ramp = _ramp(self.glyphs, self.LOW)
+
+    def step(self) -> None:
+        super().step()
+        r, h, fh = self.rng, self.heat, self.fh
+        h[fh - 1] = [r.choice((0, 3, 5, 6, 6, 6)) if r.random() < 0.85 else 0 for _ in range(self.cols)]
+        for y in range(fh - 1):
+            below, row = h[y + 1], h[y]
+            for x in range(self.cols):
+                src = (below[x - 1] + below[x] + below[(x + 1) % self.cols] + h[min(fh - 1, y + 2)][x]) // 4
+                row[x] = max(0, src - (1 if r.random() < 0.55 else 0) - (1 if y < fh // 2 and r.random() < 0.25 else 0))
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        y0 = top + self.rows - self.fh
+        n = len(self.ramp)
+        for j, row in enumerate(self.heat):
+            for x, v in enumerate(row):
+                if v > 0:
+                    ch, c, b = self.ramp[min(n - 1, v - 1)]
+                    grid.set(x, y0 + j, ch, c, 0, b)
+
+
+class Plasma(Saver):
+    """Slow sine fields summed and mapped to shade and colour bands (blue, cyan, magenta): it moves slowly, so only
+    the band edges change from one frame to the next. Heavy: it fills the screen."""
+
+    name = "plasma"
+    heavy = True
+    BANDS = ((0, 4, False), (1, 4, False), (2, 4, False), (1, 6, False), (2, 6, False), (1, 5, False), (2, 5, False))
+
+    def start(self) -> None:
+        self.ramp = _ramp(self.glyphs, self.BANDS)
+        self.ph = (self.rng.uniform(0, 6.28), self.rng.uniform(0, 6.28), self.rng.uniform(0, 6.28))
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        t = self.tick * 0.03
+        a, b, c = self.ph
+        sx = [math.sin(x * 0.11 + t + a) for x in range(self.cols)]
+        sy = [math.sin(y * 0.23 - t * 0.7 + b) for y in range(self.rows)]
+        sd = [math.sin((d * 0.07) + t * 0.5 + c) for d in range(self.cols + self.rows)]
+        n = len(self.ramp)
+        for y in range(self.rows):
+            for x in range(self.cols):
+                v = (sx[x] + sy[y] + sd[x + y] + 3.0) / 6.0  # 0..1
+                ch, col, bold = self.ramp[min(n - 1, int(v * n))]
+                grid.set(x, top + y, ch, col, 0, bold)
+
+
+class Maze(Saver):
+    """A maze is carved with a recursive backtracker, solved with a visible path, then wiped for the next one."""
+
+    name = "maze"
+    HOLD = 40  # ticks the finished maze with its path stays
+
+    def start(self) -> None:
+        self.mw, self.mh = max(1, (self.cols - 1) // 2), max(1, (self.rows - 1) // 2)
+        self.open: set[tuple[int, int]] = set()  # passage cells (in the (2m+1) grid)
+        self.seen = {(0, 0)}
+        self.stack = [(0, 0)]
+        self.open.add((1, 1))
+        self.path: list[tuple[int, int]] = []
+        self.shown = 0
+        self.hold = 0
+        self.per = max(2, self.mw * self.mh // 150)  # carving steps per tick
+
+    def _carve(self) -> None:
+        r = self.rng
+        x, y = self.stack[-1]
+        nb = [(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+              if 0 <= x + dx < self.mw and 0 <= y + dy < self.mh and (x + dx, y + dy) not in self.seen]
+        if not nb:
+            self.stack.pop()
+            return
+        n = r.choice(nb)
+        self.seen.add(n)
+        self.open.add((2 * n[0] + 1, 2 * n[1] + 1))
+        self.open.add((x + n[0] + 1, y + n[1] + 1))  # the wall between
+        self.stack.append(n)
+
+    def _solve(self) -> None:
+        end = (self.mw - 1, self.mh - 1)
+        parent: dict[tuple[int, int], tuple[int, int] | None] = {(0, 0): None}
+        todo = [(0, 0)]
+        while todo and end not in parent:
+            x, y = todo.pop(0)
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (x + dx, y + dy)
+                if n not in parent and (x + n[0] + 1, y + n[1] + 1) in self.open:
+                    parent[n] = (x, y)
+                    todo.append(n)
+        cell, out = end, []
+        while cell is not None and cell in parent:
+            out.append(cell)
+            cell = parent[cell]
+        out.reverse()
+        cells: list[tuple[int, int]] = []
+        for a, b in zip(out, out[1:]):
+            cells += [(2 * a[0] + 1, 2 * a[1] + 1), (a[0] + b[0] + 1, a[1] + b[1] + 1)]
+        cells.append((2 * end[0] + 1, 2 * end[1] + 1))
+        self.path = cells
+
+    def step(self) -> None:
+        super().step()
+        if self.stack:
+            for _ in range(self.per):
+                if not self.stack:
+                    break
+                self._carve()
+            if not self.stack:
+                self._solve()
+        elif self.shown < len(self.path):
+            self.shown += 2
+        else:
+            self.hold += 1
+            if self.hold > self.HOLD:
+                self.start()
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        wall = self.glyphs.shades[-1]
+        w, h = 2 * self.mw + 1, 2 * self.mh + 1
+        for y in range(h):
+            for x in range(w):
+                if (x, y) not in self.open:
+                    grid.set(x, top + y, wall, DIM, 0, False)
+        for x, y in self.path[: self.shown]:
+            grid.set(x, top + y, ".", 3, 0, True)
+        if self.stack:  # the carving head
+            x, y = self.stack[-1]
+            grid.set(2 * x + 1, top + 2 * y + 1, "+" if self.ascii else self.glyphs.bullet, HEAD, 0, True)
+
+
+# ASCII fish drawn for this project: (facing right, facing left); a rare larger visitor. Eyes are ``o``/``O``.
+_FISH = (
+    (["><>"], ["<><"]),
+    (["><(o>"], ["<o)><"]),
+    (["><(((o>"], ["<o)))><"]),
+)
+_BIG = (["    __/\\_", "><_______o>", "    \\/ \\/"], ["_/\\__    ", "<o_______><", "\\/ \\/    "])
+
+
+class Aquarium(Saver):
+    """Small ASCII fish in several sizes and colours swim in both directions, bubbles rise, seaweed sways, and now and
+    then a larger visitor crosses."""
+
+    name = "aquarium"
+    fills = False
+
+    def start(self) -> None:
+        r = self.rng
+        self.fish: list[list] = []
+        for _ in range(max(3, min(14, self.cols * self.rows // 130))):
+            self._spawn(r.uniform(0, self.cols))
+        self.bubbles: list[list[float]] = []
+        self.weed = [(x, r.randint(2, max(3, self.rows // 3))) for x in range(3, self.cols - 2, max(5, self.cols // 12))]
+
+    def _spawn(self, x: float | None = None, big: bool = False) -> None:
+        r = self.rng
+        kind = -1 if big else r.randrange(len(_FISH))
+        d = r.choice((1, -1))
+        art = (_BIG if big else _FISH[kind])[0 if d > 0 else 1]
+        w = max(len(a) for a in art)
+        if x is None:
+            x = -float(w) if d > 0 else float(self.cols)
+        y = r.randrange(1, max(2, self.rows - len(art) - 2))
+        sp = r.uniform(0.15, 0.4) * (0.7 if big else 1)
+        self.fish.append([x, y, kind, d, sp * d, r.choice((3, 6, 5, 2, 4, 7))])
+
+    def step(self) -> None:
+        super().step()
+        r = self.rng
+        for f in self.fish:
+            f[0] += f[4]
+        self.fish = [f for f in self.fish if -20 < f[0] < self.cols + 20]
+        if len(self.fish) < max(3, min(14, self.cols * self.rows // 130)) and r.random() < 0.1:
+            self._spawn()
+        if r.random() < 1 / 900:
+            self._spawn(big=True)
+        if r.random() < 0.08:
+            self.bubbles.append([float(r.randrange(self.cols)), float(self.rows - 1)])
+        for b in self.bubbles:
+            b[1] -= 0.4
+        self.bubbles = [b for b in self.bubbles if b[1] >= 1]
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        for x, hgt in self.weed:
+            for j in range(hgt):
+                y = self.rows - 1 - j
+                grid.set(x + (1 if (j + self.tick // 8) % 2 else 0), top + y, "(" if j % 2 else ")", BODY, 0, False)
+        for b in self.bubbles:
+            y = int(b[1])
+            grid.set(int(b[0]), top + y, "o" if y > self.rows // 2 else ".", 6, 0, False)
+        for x, y, kind, d, _sp, col in self.fish:
+            art = (_BIG if kind < 0 else _FISH[kind])[0 if d > 0 else 1]
+            for j, line in enumerate(art):
+                for i, ch in enumerate(line):
+                    if ch != " " and 0 <= int(x) + i < self.cols and 0 <= y + j < self.rows:
+                        grid.set(int(x) + i, top + y + j, ch, HEAD if ch == "o" else col, 0, kind < 0)
+
+
+class Clock(Saver):
+    """The time in big digits, jumping to a new place every so often. The cheapest saver and a good quiet-night one;
+    it shows the time itself."""
+
+    name = "clock"
+    fills = False
+    DRIFT = 150  # ticks between two places
+
+    def start(self) -> None:
+        self.pos = (0.5, 0.5)
+        self.colour = 0
+
+    def step(self) -> None:
+        super().step()
+        if self.tick % self.DRIFT == 0:
+            self.pos = (self.rng.random(), self.rng.random())
+            self.colour += 1
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        text = "".join(c for c in self.clock_text if c in "0123456789:") or "%02d:%02d" % (12 + self.tick // 600, self.tick // 10 % 60)
+        k, st = fit_best(text, self.cols * 3 // 4, self.rows * 2 // 3, self.glyphs, 3)
+        col = ACCENTS[self.colour % len(ACCENTS)]
+        if not k:
+            x, y = int(self.pos[0] * max(0, self.cols - len(text))), int(self.pos[1] * max(0, self.rows - 1))
+            grid.set_run(x, top + y, text, col, 0, True)
+            return
+        w, h = big_size(text, self.glyphs, k, st)
+        x, y = int(self.pos[0] * max(0, self.cols - w)), int(self.pos[1] * max(0, self.rows - h))
+        big_number(Canvas(grid, x, top + y, w, h, self.glyphs), 0, 0, text, col, k, style=st)
+
+
 REGISTRY: dict[str, Callable[..., Saver]] = {
     "rain": Rain, "starfield": Starfield, "wireframe": Wireframe, "flyby": Flyby, "bounce": Bounce,
-    "life": Life, "pipes": Pipes,
+    "life": Life, "pipes": Pipes, "fire": Fire, "plasma": Plasma, "maze": Maze, "aquarium": Aquarium, "clock": Clock,
 }
 
 

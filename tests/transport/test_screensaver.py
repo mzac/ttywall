@@ -258,7 +258,7 @@ def test_pick_never_falls_back_to_a_heavy_saver():
     """#556: a playlist of only heavy savers (without allow_heavy) falls back to the light ones, not to every saver."""
     cfg = ss.parse({"style": "random", "playlist": ["rain"]})
     light = {n for n in ss.SAVERS if n != "rain"}
-    assert all(ss.pick(cfg, n, frozenset({"rain"})) in light for n in range(9)) and {ss.pick(cfg, n, frozenset({"rain"})) for n in range(9)} == light
+    assert all(ss.pick(cfg, n, frozenset({"rain"})) in light for n in range(30)) and {ss.pick(cfg, n, frozenset({"rain"})) for n in range(30)} == light
     assert ss.pick(ss.parse({"style": "random", "playlist": ["rain"], "allow_heavy": True}), 0, frozenset({"rain"})) == "rain"
 
 
@@ -300,3 +300,13 @@ def test_dashboard_default_from_config_and_runtime_after(keys, clock):  # #556
     store.set_display_state("d1", ss_after=1, by="mqtt")
     run(reg, clock, 70)
     assert v.saver is not None
+
+
+def test_the_byte_cap_holds_for_heavy_savers(keys, clock):
+    """With the display's budget (max_kbytes) the governor skips frames, so even fire at 10 fps stays near the cap."""
+    store, reg, v, out = setup(keys, clock, style="fire", after=0.5, fps=10, max_kbytes=8.0)
+    run(reg, clock, 40, 0.1)
+    assert v.saver is not None
+    out.clear()
+    run(reg, clock, 30, 0.1)
+    assert sum(len(b) for b in out) / 30 < 8.0 * 1000 * 1.6

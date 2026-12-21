@@ -1218,9 +1218,10 @@ class ViewerRegistry:
             slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
             at_top = slot % 2 == 0
             grid = Grid(v.cols, v.rows)
+            clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
+            v.saver.clock_text = clock
             v.saver.draw(grid, 1 if at_top else 0)
             since = W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)
-            clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
             savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  all clear since {since}")
             grid = themes.recolour(grid, theme.remap())
             if now >= v.next_full:

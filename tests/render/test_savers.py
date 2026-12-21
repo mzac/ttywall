@@ -56,7 +56,7 @@ def test_golden_frames(name, prof, size):
 @pytest.mark.parametrize("name", sorted(savers.REGISTRY))
 @pytest.mark.parametrize("glyphs", [LINUX_GLYPHS, LINUX_BLOCKS_GLYPHS, UNICODE_GLYPHS, ASCII_GLYPHS])
 def test_only_profile_glyphs_and_console_colours(name, glyphs):
-    ok = allowed(glyphs) | ({"▀", "▄"} if glyphs.half_blocks else set())
+    ok = allowed(glyphs) | ({"▀", "▄", "▓"} if glyphs.half_blocks else set())
     s = savers.make(name, 80, 23, glyphs, seed=7)
     for _ in range(500):
         s.step()
@@ -129,3 +129,83 @@ def test_registry_matches_the_names_in_core():
     from ttywall.core import screensaver as ss
 
     assert tuple(savers.REGISTRY) == ss.SAVERS
+
+
+def test_heavy_savers_are_marked():
+    assert sorted(n for n, c in savers.REGISTRY.items() if c.heavy) == ["fire", "plasma"]
+
+
+def test_random_skips_heavy_unless_allowed():
+    from ttywall.core import screensaver as ss
+
+    heavy = frozenset(n for n, c in savers.REGISTRY.items() if c.heavy)
+    cfg = ss.ScreensaverConfig(style="random")
+    assert {ss.pick(cfg, i, heavy) for i in range(60)} == set(ss.SAVERS) - heavy
+    cfg = ss.ScreensaverConfig(style="random", allow_heavy=True)
+    assert {ss.pick(cfg, i, heavy) for i in range(60)} == set(ss.SAVERS)
+
+
+def test_life_uses_half_block_pixels_where_the_font_has_them():
+    s = savers.make("life", 60, 20, UNICODE_GLYPHS, seed=1)
+    assert s.h == 40
+    g = Grid(60, 20)
+    s.draw(g)
+    assert {chr(c) for c in g.cp} & set("▀▄█")
+    assert max(g.bg) < 8  # a lower pixel is a background colour
+    assert savers.make("life", 60, 20, LINUX_GLYPHS, seed=1).h == 20
+
+
+def test_clock_shows_the_time_it_is_given_and_moves():
+    s = savers.make("clock", 80, 23, LINUX_GLYPHS, seed=1)
+    s.clock_text = "21:45"
+    a = Grid(80, 23)
+    s.draw(a)
+    for _ in range(savers.Clock.DRIFT):
+        s.step()
+    b = Grid(80, 23)
+    s.draw(b)
+    assert a != b and any(c != 32 for c in a.cp)
+
+
+def test_maze_is_solved_then_restarts():
+    s = savers.make("maze", 41, 15, LINUX_GLYPHS, seed=2)
+    for _ in range(400):
+        s.step()
+        if s.path and s.shown >= len(s.path):
+            break
+    assert s.path and s.shown >= len(s.path) and not s.stack
+    assert s.path[0] == (1, 1) and s.path[-1] == (2 * s.mw - 1, 2 * s.mh - 1)
+    for _ in range(savers.Maze.HOLD + 2):
+        s.step()
+    assert s.stack  # a new maze is being carved
+
+
+# Measured bytes per second the differ emits for each saver at 240x67 at the default 5 fps, 600 ticks, stock linux
+# console; the ceilings leave about 30 % over the measurement so a change that makes a saver hungrier fails here.
+# The display's byte cap (max_kbytes, default 32) skips frames above it: tests/transport/test_screensaver.py.
+KBPS_CEILING = {"rain": 29, "starfield": 35, "wireframe": 24, "flyby": 4, "bounce": 1, "life": 43, "pipes": 1.5,
+                "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6}
+
+
+def _kbps(name, glyphs, fps=5):
+    from ttywall.render.diff import diff
+    from ttywall.render.term import LINUX
+
+    s = savers.make(name, 240, 66, glyphs, seed=1)
+    prev, total, n = None, 0, 400
+    for t in range(n):
+        s.step()
+        if t < 100:
+            continue  # settle
+        g = Grid(240, 67)
+        s.draw(g, 1)
+        total += len(diff(prev, g, LINUX)) if prev is not None else 0
+        prev = g
+    return total / (n - 100) * fps / 1000.0
+
+
+@pytest.mark.parametrize("name", sorted(savers.REGISTRY))
+def test_bandwidth_is_pinned(name):
+    assert name in KBPS_CEILING
+    kb = _kbps(name, LINUX_GLYPHS)
+    assert kb < KBPS_CEILING[name], f"{name}: {kb:.1f} kB/s"
