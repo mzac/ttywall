@@ -420,6 +420,35 @@ def widget_hints(ctx) -> dict[str, PL.Spec]:
     return out
 
 
+def content_sizes(ctx, doc: dict[str, Any], ref: tuple[int, int] | None) -> dict[int, tuple[int, int]]:
+    """Issue #280: ``{box index: (w, h)}`` in characters for every box whose widget defines
+    ``preferred_size(view, cols_available)``, asked with the live view of its source. A widget that is missing, raises
+    or answers something else is left out (its declared preferred size applies)."""
+    out: dict[int, tuple[int, int]] = {}
+    store = getattr(ctx, "store", None)
+    boxes = doc.get("boxes")
+    if store is None or not isinstance(boxes, list):
+        return out
+    cols = ref[0] if ref else PL.REF_COLS
+    for i, b in enumerate(boxes):
+        if not isinstance(b, dict) or not isinstance(b.get("widget"), str):
+            continue
+        pid, _, wname = b["widget"].partition(".")
+        try:
+            if not wname or pid not in store.source_ids():
+                continue
+            factory = store.widget_factories(pid).get(wname)
+            opts = b.get("options")
+            widget = factory(opts if isinstance(opts, dict) else {}) if factory is not None else None
+            fn = getattr(widget, "preferred_size", None)
+            got = _pair(fn(store.view(pid), cols)) if callable(fn) else None
+        except Exception:
+            continue
+        if got is not None:
+            out[i] = got
+    return out
+
+
 def widget_docs(ctx) -> list[dict[str, Any]]:
     """Every ``<source>.<widget>`` the configured sources provide, plus the built-in ``problems``."""
     hints = widget_hints(ctx)
@@ -715,7 +744,7 @@ async def layout_op(request: web.Request) -> web.Response:
             return web.json_response({"at": at, "leftover": gc * gr - sum(a[2] * a[3] for a in at)})
         if mode not in ("natural", "fill"):
             raise PL.LayoutError("sizes: keep, natural or fill")
-        at, left = (PL.natural if mode == "natural" else PL.natural_fill)(doc, hints, ref)
+        at, left = (PL.natural if mode == "natural" else PL.natural_fill)(doc, hints, ref, content_sizes(ctx, doc, ref))
         return web.json_response({"at": at, "leftover": left})
     except PL.LayoutError as e:
         raise ApiError(422, "invalid", str(e)) from None

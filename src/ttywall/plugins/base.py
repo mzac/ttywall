@@ -333,7 +333,8 @@ class SizeHints:
     Declare it on the widget class: ``size_hints = SizeHints((32, 8), (80, 16))``. ``min`` is the smallest size the
     widget renders sensibly, ``preferred`` the size "Natural sizes" gives it, ``max`` (optional) the most "Fill the
     page" grows it to, ``grow`` the axes it may grow on (``both``, ``width``, ``height`` or ``none``). A widget may
-    also define ``preferred_size(view, cols_available) -> (w, h)`` (reserved: the editor does not call it yet)."""
+    also define ``preferred_size(view, cols_available) -> (w, h)`` (characters, from its content: rows, longest line); "Natural sizes" and "Fill the page" ask it with the source's live view and
+    the width of the page, and keep the answer between ``min`` and ``max``. Saved layouts and "Keep sizes" are not affected."""
 
     min: tuple[int, int]
     preferred: tuple[int, int]

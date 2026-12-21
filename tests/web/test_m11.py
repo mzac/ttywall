@@ -584,3 +584,30 @@ async def test_a_wrong_widget_option_is_refused_naming_page_box_option_and_allow
     assert e.settings.get_object("pages", "radar") is None  # nothing written
     bad["boxes"][1]["options"] = {"list": "off"}
     assert (await call(e, "put", "pages/radar", bad))[0] == 201
+
+
+def test_content_sizes_asks_the_widget_with_the_live_view():
+    """Issue #280: boxes whose widget defines preferred_size get its answer; others and failures are left out."""
+    from types import SimpleNamespace
+
+    from ttywall.web.api_layout import content_sizes
+
+    class Sized:
+        def __init__(self, o):
+            self.n = o.get("n", 1)
+
+        def preferred_size(self, view, cols):
+            return 30 + self.n, view.source_id == "s" and cols
+
+    class Bad:
+        def __init__(self, o):
+            pass
+
+        def preferred_size(self, view, cols):
+            raise RuntimeError("x")
+
+    store = SimpleNamespace(source_ids=lambda: ["s"], view=lambda p: SimpleNamespace(source_id=p),
+                            widget_factories=lambda p: {"sized": Sized, "bad": Bad, "plain": dict})
+    doc = {"boxes": [{"widget": "s.sized", "options": {"n": 4}}, {"widget": "s.bad"}, {"widget": "s.plain"},
+                     {"widget": "problems"}, {"widget": "gone.sized"}]}
+    assert content_sizes(SimpleNamespace(store=store), doc, (200, 40)) == {0: (34, 200)}

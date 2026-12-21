@@ -302,3 +302,18 @@ def test_gravity_is_off_by_default_and_pack_up_closes_gaps_once():
     d["boxes"][0]["at"] = [0, 2, 6, 3]
     d["boxes"][1]["at"] = [0, 6, 6, 3]
     assert PL.pack_up(d) == [[0, 0, 6, 3], [0, 3, 6, 3]]
+
+
+@pytest.mark.parametrize("cols,rows", [(160, 45), (240, 67), (320, 90)])
+def test_natural_uses_content_size_between_min_and_max(cols, rows):
+    d = page(("s.big", (0, 0, 1, 1)), ("s.big", (0, 0, 1, 1)), ("s.strip", (0, 0, 1, 1)), cols=24, rows=24)
+    ref = (cols, rows - 2)
+    plain, _ = PL.natural(d, H, ref)
+    got, _ = PL.natural(d, H, ref, {0: (30, 6), 1: (500, 500), 2: (1, 1)})
+    assert got[0][2] <= plain[0][2] and got[0][3] < plain[0][3]  # small content: smaller box
+    mx = PL.max_size("s.big", 24, 24, H, ref)
+    assert got[1][2] <= mx[0] and got[1][3] <= mx[1]  # huge content: capped at the maximum
+    mn = PL.min_size("s.strip", 24, 24, H, ref)
+    assert got[2][2] >= mn[0] and got[2][3] >= mn[1]
+    assert no_overlap(d, got)
+    assert PL.natural(d, H, ref, None)[0] == plain and PL.natural(d, H, ref, {})[0] == plain
