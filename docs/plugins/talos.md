@@ -55,7 +55,7 @@ With the Helm chart: `talos.sidecar.enabled: true` and `talos.sidecar.existingSe
 ServiceAccount, key `config` by default; left empty with `talos.serviceAccount.create: true`, the chart uses the Secret of
 that ServiceAccount); see docs/kubernetes.md. Off by default. Both containers keep the Pod Security
 `restricted` settings (non-root, read-only root file system, no capabilities). The sidecar uses the talosconfig's default context.
-Not built: a COSI watch (the sidecar polls).
+The sidecar still polls; the watch below is for the direct mode (no sidecar).
 
 ## Options
 
@@ -72,6 +72,7 @@ Not built: a COSI watch (the sidecar polls).
 | `vip` | string |  | **API virtual IP.** Control plane VIP (192.0.2.10); a problem if no control plane node holds it |
 | `volume_warn` | number | `85` | **Volume usage warning.** (%) |
 | `command_timeout` | integer | `20` | **Command timeout.** (s) *Advanced.* |
+| `watch` | boolean | `false` | **Watch for changes.** Also stream machine status, services and volumes with talosctl get --watch (read only): a change polls at once; the regular poll stays as the fallback. One long talosctl per node and resource; ignored with a sidecar summary *Advanced.* |
 | `slow_every` | integer | `10` | **Slow resources every.** Extensions change rarely: read them every N polls *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.node_unreachable` | `ok` / `info` / `warn` / `crit` | `"crit"` | **node unreachable.** |
@@ -128,5 +129,7 @@ differ between Talos versions; when they are absent only the phase is checked.
 
 Per poll (30 s) and node: `machinestatus`, `services`, `volumestatus` (+ `addressstatus` when `vip` is set), plus
 `members` once from the first node that answers, `etcdmembers` on each node that runs etcd; `extensions` only every `slow_every`-th poll (10).
-That is about 3 to 4 `talosctl` runs per node, at most 2 at a time, each a short gRPC call. Not a stream (a COSI
-watch is possible later). `Test` reads `machinestatus` of the first node.
+That is about 3 to 4 `talosctl` runs per node, at most 2 at a time, each a short gRPC call. Not a stream unless `watch` is on: then one long
+`talosctl get <resource> --watch -o json` runs per node for `machinestatus`, `services` and `volumestatus` (read-only, same
+allow-list check, nothing else can be streamed); any change after the initial documents polls at once (changes within 1 s
+are collected into one poll), restarts of a stream wait 10 s, and the regular poll stays as the fallback. Ignored with `summary_path`. `Test` reads `machinestatus` of the first node.

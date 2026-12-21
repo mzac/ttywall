@@ -26,6 +26,9 @@ argv = sys.argv[1:]
 st = json.load(open(STATE))
 with open(CALLS, "a") as f:
     f.write(json.dumps(argv) + "\\n")
+watch = "--watch" in argv
+if watch:
+    argv = [a for a in argv if a != "--watch"]
 ok = (len(argv) in (8, 10) and argv[0] == "--talosconfig" and argv[2] == "--nodes"
       and argv[-4] == "get" and argv[-2:] == ["-o", "json"])
 if not ok:
@@ -47,6 +50,19 @@ if st.get("garbage"):
 docs = st["resources"][node].get(res, [])
 for d in docs:
     sys.stdout.write(json.dumps({{"node": node, **d}}, indent=2) + "\\n")
+if watch:
+    sys.stdout.flush()
+    import os
+    last = os.path.getmtime(STATE)
+    while True:
+        time.sleep(0.05)
+        m = os.path.getmtime(STATE)
+        if m != last:
+            last = m
+            st = json.load(open(STATE))
+            for d in st["resources"][node].get(res, []):
+                sys.stdout.write(json.dumps({{"node": node, "event_type": "UPDATED", **d}}, indent=2) + "\\n")
+            sys.stdout.flush()
 '''
 
 
@@ -78,7 +94,8 @@ class FakeTalos:
 
     @property
     def violations(self) -> list[list[str]]:
-        return [c for c in self.calls() if not (len(c) in (8, 10) and c[-4] == "get" and c[-2:] == ["-o", "json"])]
+        return [c for c in self.calls() if not (len([x for x in c if x != "--watch"]) in (8, 10)
+                                 and [x for x in c if x != "--watch"][-4] == "get" and c[-2:] == ["-o", "json"])]
 
     def break_config(self) -> None:
         self.config.write_text("renewed-elsewhere\n")
