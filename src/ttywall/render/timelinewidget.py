@@ -13,7 +13,9 @@ Options (``OPTIONS_SCHEMA``): ``sources`` (order; each an id or ``{source, label
 history), ``hours`` (1-168, default 24), ``strict`` (warn counts as down in the uptime), ``hide_ok`` (leave out sources
 without a problem in the window), ``uptime`` (show the percentage, default true), ``objects`` (one row per object, an item of the listed sources that had a problem in the
 window, instead of one per source; the label is the item's title, prefixed with the source when several are listed; an
-object is tracked from its first problem on), ``target`` (percent: the uptime is
+object is tracked from its first problem on), ``annotations`` (a row of marks under the header for ttywall's own acks ``A`` (of the listed sources), a mute
+``M`` and its end ``m``, and applied schedule boundaries ``S``; one mark per cell, the first of ack, mute, schedule wins;
+shown only with the header and room for two rows below it), ``target`` (percent: the uptime is
 green at or above it, red below; without it green from 99.9, amber from 99, else red).
 Rows that do not fit are replaced by ``+N more``. Needs 3 rows for the header; with 1 or 2 only the rows.
 """
@@ -38,7 +40,8 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strict": {"type": "boolean"},
         "hide_ok": {"type": "boolean"},
         "uptime": {"type": "boolean"},
-        "objects": {"type": "boolean"},
+        "objects": {"type": "boolean", "description": "one row per object (an item that had a problem) instead of per source"},
+        "annotations": {"type": "boolean", "description": "a row of marks for acks (A), mutes (M start, m end) and schedule boundaries (S)"},
         "target": {"type": "number", "minimum": 0, "maximum": 100},
     },
 }
@@ -135,6 +138,26 @@ def _ticks(canvas: Canvas, y: int, x0: int, w: int, hours: float) -> None:
         canvas.text(x0 + w - 3, y, "now", W.C_GREY, max_w=3)
 
 
+_NOTE_STYLE = {TL.ACK: ("A", W.C_AMBER, 3), TL.MUTE: ("M", W.C_LIGHTBLUE, 2), TL.UNMUTE: ("m", W.C_LIGHTBLUE, 1),
+               TL.SCHED: ("S", W.C_CYAN, 0)}
+
+
+def _notes(canvas: Canvas, store: Store, y: int, x0: int, w: int, start: float, end: float, sources: set[str]) -> None:
+    """The row of marks: one letter per cell (acks of other sources than the rows' are left out); a dim line otherwise."""
+    canvas.text(x0, y, canvas.glyphs.single.h * w, W.C_DIM)
+    step = (end - start) / w
+    best: dict[int, tuple[int, str, int]] = {}
+    for ts, kind, src in store.annotations.between(start, end):
+        if kind == TL.ACK and src not in sources:
+            continue
+        ch, fg, rank = _NOTE_STYLE[kind]
+        x = min(w - 1, int((ts - start) // step))
+        if x not in best or rank > best[x][2]:
+            best[x] = (fg, ch, rank)
+    for x, (fg, ch, _) in best.items():
+        canvas.put(x0 + x, y, ch, fg, W.C_BLACK, True)
+
+
 def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> None:
     if canvas.w <= 0 or canvas.h <= 0:
         return
@@ -161,7 +184,7 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     half = bool(g.half_blocks)
     labels = [sanitize(lb) for _, lb in rows]
     up_w = 6 if show_up else 0
-    lab_w = min(max(len(x) for x in labels), max(4, canvas.w // 3), 14)
+    lab_w = min(max([len(x) for x in labels] + ([5] if options.get("annotations") is True else [])), max(4, canvas.w // 3), 14)
     bar_x = lab_w + 1
     bar_w = canvas.w - bar_x - (up_w + 1 if show_up else 0)
     if bar_w < 8:  # very narrow: drop the percentage, then shrink the label
@@ -179,6 +202,11 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     if header:
         _ticks(canvas, 0, bar_x, bar_w, hours)
     room = canvas.h - y0
+    if options.get("annotations") is True and header and room >= 3:
+        _notes(canvas, store, y0, bar_x, bar_w, now - window, now, {k.split(TL.OBJ_SEP)[0] for k, _ in rows})
+        canvas.text_ellipsis(0, y0, "notes", lab_w, W.C_DIM)
+        y0 += 1
+        room -= 1
     n = len(rows)
     shown = rows[:room] if n <= room else rows[: max(0, room - 1)]
     start = now - window

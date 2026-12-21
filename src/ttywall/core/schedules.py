@@ -205,6 +205,7 @@ class ScheduleEngine:
     def _apply(self, did: str, prop: str, value: Any, why: str, ts: float) -> None:
         c = self.controller
         kw = {"by": why, "at": ts}
+        self.store.annotate(ts, "sched")
         if prop == "screen":
             c.set_screen(did, True if value is None else bool(value), **kw)
         elif prop == "page":

@@ -287,9 +287,10 @@ class Store:
         from ttywall.core.timeline import Timeline
 
         self.timeline = Timeline()  # incident history (#133), kept in the runtime state
-        from ttywall.core.timeline import object_timeline
+        from ttywall.core.timeline import Annotations, object_timeline
 
         self.object_timeline = object_timeline()  # the same per object (item), only objects that had a problem
+        self.annotations = Annotations()  # marks for acks, mutes and schedule boundaries on the timeline (#133)
         self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
         self._saved_at = self.clock()
         if self.path or self._runtime is not None:
@@ -853,6 +854,7 @@ class Store:
             if p.key == key:
                 if not p.acked:
                     self._acks[key] = _Ack(p.source_id, int(p.severity), self.clock())
+                    self.annotations.add(self.clock(), "ack", p.source_id, self.clock())
                     self._dirty_save()
                     self._bump()
                 return True
@@ -880,6 +882,7 @@ class Store:
                 if by is not None:
                     a.by = by[:80]
                 self._acks[k] = a
+                self.annotations.add(now, "ack", p.source_id, now)
                 changed = True
         if changed:
             self._dirty_save()
@@ -893,6 +896,11 @@ class Store:
             if a is not None:
                 a.by = by[:80]
         self._dirty_save()
+
+    def annotate(self, ts: float, kind: str) -> None:
+        """A mark on the timeline (a schedule boundary that was applied)."""
+        if self.annotations.add(ts, kind, "", self.clock()):
+            self._dirty_save()
 
     def ack_by(self, key: str) -> str:
         a = self._acks.get(key)
@@ -914,6 +922,7 @@ class Store:
         for p in self.problems():
             if not p.acked and p.key not in self._acks:
                 self._acks[p.key] = _Ack(p.source_id, int(p.severity), now)
+                self.annotations.add(now, "ack", p.source_id, now)
                 n += 1
         if n:
             self._dirty_save()
@@ -930,12 +939,16 @@ class Store:
             minutes = min(minutes, self.policy.mute_cap / 60)
         self._muted_at = now
         self._muted_until = now + minutes * 60
+        self.annotations.end_mute(now)  # a mute set again replaces the end of the one before
+        self.annotations.add(now, "mute", "", now)
+        self.annotations.add(self._muted_until, "unmute")
         self._dirty_save()
         self._bump()
         return self._muted_until
 
     def unmute(self) -> None:
         if self._muted_until is not None:
+            self.annotations.end_mute(self.clock())
             self._muted_until = self._muted_at = None
             self._dirty_save()
             self._bump()
@@ -1219,6 +1232,7 @@ class Store:
             "messages": self.messages.to_doc(),
             "timeline": self.timeline.to_doc(self.clock()),
             "object_timeline": self.object_timeline.to_doc(self.clock()),
+            "annotations": self.annotations.to_doc(),
             "timers": self.timers_state,
             "webhooks": self.webhook_state,
             "display_missing": self.display_missing,
@@ -1279,6 +1293,7 @@ class Store:
             self.messages.load(data.get("messages"))
             self.timeline.load(data.get("timeline"), self.clock())
             self.object_timeline.load(data.get("object_timeline"), self.clock())
+            self.annotations.load(data.get("annotations"), self.clock())
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():
                     if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace
