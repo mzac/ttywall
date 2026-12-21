@@ -262,7 +262,8 @@ class ProblemsWidget:
 
     def preferred_size(self, view: SourceView, cols: int) -> tuple[int, int]:
         """Issue #280: a header line and one line per problem (at most ``max``); the longest title and detail wide."""
-        items = list(view.problems)[: self.max] if self.max else list(view.problems)
+        items = sorted(view.problems, key=lambda i: (-int(i.severity), i.title))  # the rows render() shows
+        items = items[: self.max] if self.max else items
         if not items:
             return 24, 4
         w = max(len(i.title) + min(len(i.detail), 40) for i in items) + 20
