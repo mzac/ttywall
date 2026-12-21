@@ -81,6 +81,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "pbs": "ttywall.plugins.pbs:PbsPlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
     "ping": "ttywall.plugins.ping:PingPlugin",
+    "portainer": "ttywall.plugins.portainer:PortainerPlugin",
     "printer3d": "ttywall.plugins.printer3d:Printer3dPlugin",
     "promql": "ttywall.plugins.promql:PromqlPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
