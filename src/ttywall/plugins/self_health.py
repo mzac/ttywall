@@ -65,6 +65,7 @@ EMQX_UPTIME = "$SYS/brokers/+/uptime"     # EMQX 5: milliseconds as a bare numbe
 SYS_FILTERS = [*SYS_VERSION, *SYS_UPTIME, *SYS_CLIENTS, *SYS_RATE, *SYS_COUNTERS]
 SYS_WINDOW = 2.0          # seconds a poll listens for the (retained) $SYS values
 SYS_STALE = 90.0          # seconds without any $SYS message (the broker sends them every ``sys_interval``, 10 s by default)
+SYS_NODE_GONE = 300.0     # a cluster node (EMQX) silent this long while others still publish has left: its values are dropped
 SYS_BACKOFF_MAX = 60.0    # reconnect back-off ceiling
 SYS_TIMEOUT = 5.0         # connect and subscribe: a dead broker must not hold up the collector table for long
 
@@ -134,6 +135,33 @@ def _counter_rates(hist: Mapping[str, list[tuple[float, float]]]) -> dict[str, f
     return out
 
 
+def _node_of(topic: str) -> str:
+    """The node name of an EMQX ``$SYS/brokers/<node>/...`` topic, else ''."""
+    parts = topic.split("/")
+    return parts[2] if len(parts) > 3 and parts[:2] == ["$SYS", "brokers"] else ""
+
+
+def _drop_gone_nodes(st: "_Watch", now: float, gone: float = SYS_NODE_GONE) -> None:
+    """Forget the values of a node that left the cluster (silent for ``gone`` s while another node still publishes)."""
+    if len(st.node_rx) < 2:
+        return
+    newest = max(st.node_rx.values())
+    for node in [n for n, t in st.node_rx.items() if now - t > gone and newest - t > gone]:
+        del st.node_rx[node]
+        for t in [t for t in st.msgs if _node_of(t) == node]:
+            del st.msgs[t]
+        for t in [t for t in st.hist if _node_of(t) == node]:
+            del st.hist[t]
+
+
+def _on_reconnect(st: "_Watch", now: float) -> None:
+    """A new connection: counter samples from before the gap would give a wrong rate, so they go. The last values stay
+    shown (EMQX sends its $SYS values only every ``sys_msg_interval``, not retained); each known node's clock restarts,
+    so a node that does not publish again is dropped ``SYS_NODE_GONE`` later (when another one does)."""
+    st.hist.clear()
+    st.node_rx = dict.fromkeys(st.node_rx, now)
+
+
 class _Watch:
     """What the background subscription knows (read by ``poll``, written by the task)."""
 
@@ -145,6 +173,7 @@ class _Watch:
         self.error = ""
         self.msgs: dict[str, bytes] = {}
         self.last_rx = 0.0          # time.monotonic() of the last $SYS message
+        self.node_rx: dict[str, float] = {}   # EMQX node -> time.monotonic() of its last message
         self.settled = asyncio.Event()
 
 
@@ -254,6 +283,7 @@ class SelfPlugin(Plugin):
                 sub = self._sub(ctx)
                 st.host = f"{sub.host}:{sub.port}"
                 await sub.connect()
+                _on_reconnect(st, time.monotonic())
                 refused = await sub.subscribe(SYS_FILTERS)
                 st.refused = len(refused) == len(SYS_FILTERS)
                 st.connected, st.error, delay = True, "", 1.0
@@ -264,6 +294,8 @@ class SelfPlugin(Plugin):
                     m = await sub.next(1.0)
                     if m is not None and m[1]:
                         st.msgs[m[0]] = m[1]
+                        if node := _node_of(m[0]):
+                            st.node_rx[node] = time.monotonic()
                         if any(topic_matches(p, m[0]) for p in SYS_COUNTERS) and (n := _num(m[1])) is not None:
                             h = st.hist.setdefault(m[0], [])
                             if h and n < h[-1][1]:
@@ -273,6 +305,7 @@ class SelfPlugin(Plugin):
                             while len(h) > 2 and h[-1][0] - h[1][0] >= 60:
                                 del h[0]                   # about a minute of samples
                         st.last_rx = time.monotonic()
+                        _drop_gone_nodes(st, st.last_rx)
                         if not st.settled.is_set() and _complete(st.msgs):
                             st.settled.set()      # the first poll waits for a full set (or SYS_WINDOW), not just the SUBACK
             except asyncio.CancelledError:
