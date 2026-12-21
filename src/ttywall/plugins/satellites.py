@@ -342,16 +342,16 @@ class SatellitesPlugin(Plugin):
                 continue
             if cfg.get("alert_visible_only", True) and not p.visible:
                 continue
+            when = "in progress" if p.rise <= now else f"rises in {_hms(p.rise, now)}"
             out.append(Item(f"pass/{p.norad}", f"{p.name} pass", sev,
-                            f"{_hms(p.rise, now)} to rise, peak {p.max_el:.0f} deg" + (", visible" if p.visible else ""),
+                            f"{when}, peak {p.max_el:.0f} deg" + (", visible" if p.visible else ""),
                             labels={"kind": "pass", "norad": str(p.norad), "rise": str(int(p.rise)),
                                                   "max_el": f"{p.max_el:.0f}", "visible": "1" if p.visible else ""}))
         return out
 
     async def test(self, ctx: Context) -> str:
         orb.need_sgp4()
-        if self._observer(ctx) is None:
-            pass  # positions only; a missing location is not a failure
+        self._observer(ctx)  # a malformed location fails the test; a missing one is fine (positions only)
         raw = await self._fetch(ctx) if (ctx.config.get("groups") is None or ctx.config.get("groups") or ctx.config.get("catnr")) else []
         sats = self._build(ctx, raw)
         return f"connected; {len(sats)} element sets"
@@ -426,7 +426,7 @@ class PassesWidget:
             rows.append((Cell(p["name"], fg, live),
                          Cell(_clock(p["rise"], view.tz), fg, live),
                          Cell("NOW" if live else _hms(p["rise"], view.now), C_YELLOW if live else C_GREY, live),
-                         Cell(f"{p['max_el']}d", fg),
+                         Cell(f"{p['max_el']}\u00b0", fg),
                          Cell(f"{max(1, round((p['set'] - p['rise']) / 60))}m", C_GREY),
                          Cell(_compass(p["rise_az"]), C_GREY),
                          Cell("vis" if p.get("visible") else "", C_CYAN)))

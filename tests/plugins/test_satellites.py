@@ -216,6 +216,11 @@ async def test_alert_for_visible_pass_appears_and_clears(cs):
         assert passes and all(i.severity is Severity.WARN for i in passes)
         assert all(i.since is None or i.since <= clock.t for i in passes)  # never a start in the future
         soon = min(p["rise"] for p in snap.facts["passes"])
+        assert all(i.detail.startswith("rises in ") for i in passes)
+        first = min(snap.facts["passes"], key=lambda p: p["rise"])
+        clock.t = (first["rise"] + first["set"]) / 2
+        during = await h.plugin.poll(h.ctx)
+        assert [i.detail for i in during.items if i.key == f"pass/{first['norad']}"][0].startswith("in progress")
         clock.t = soon + 30 * 3600  # long after: only later passes count, none in the window means none announced
         h.plugin._passes = []
         snap2 = await h.plugin.poll(h.ctx)

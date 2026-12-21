@@ -244,8 +244,7 @@ class Pass:
     arc: tuple[tuple[int, int], ...]  # (azimuth, elevation) every ARC_STEP seconds (at most ARC_MAX points), whole degrees
 
 
-STEP = 30.0
-BACK_COARSE = 136  # 5 min steps after the first 20 min: half a day back in all
+STEP = 30.0  # search step: a low pass lasts a few minutes
 ARC_STEP = 30.0
 BACK_COARSE = 136  # 5 min steps after the first 20 min: half a day back in all
 ARC_MAX = 60  # most arc points per pass
