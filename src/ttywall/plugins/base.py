@@ -100,6 +100,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",
     "servarr": "ttywall.plugins.servarr:ServarrPlugin",
+    "servicenow": "ttywall.plugins.servicenow:ServiceNowPlugin",
     "shelly_em": "ttywall.plugins.shelly_em:ShellyEmPlugin",
     "snmp": "ttywall.plugins.snmp:SnmpPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
