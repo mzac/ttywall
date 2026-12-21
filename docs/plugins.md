@@ -130,6 +130,8 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
 | `frigate` | [Frigate](plugins/frigate.md) | Camera and detector health from Frigate (no images). |
 | `hdhomerun` | [HDHomeRun](plugins/hdhomerun.md) | HDHomeRun tuners in use, signal quality, firmware and lineup scan. |
+| `jellyfin` | [Jellyfin](plugins/jellyfin.md) | Who is streaming from a Jellyfin or Emby server, and how many transcodes. |
+| `plex` | [Plex](plugins/plex.md) | Who is streaming from a Plex Media Server, and how many transcodes. |
 | `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect: cameras (pictures), sensors, lights and NVR status. |
 | `servarr` | [Sonarr / Radarr / Prowlarr](plugins/servarr.md) | Health checks of Sonarr, Radarr, Lidarr, Readarr and Prowlarr. |
 
