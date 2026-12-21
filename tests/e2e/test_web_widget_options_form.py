@@ -54,6 +54,18 @@ def test_widget_options_form(base, size, name):  # noqa: F811
             assert pg.locator("#f-columns").input_value() == "3"
             pg.select_option("#f-group", "auto")
             assert opts(pg) == {"columns": 3, "group": "auto"}
+            # a source widget's schema (the shared problems widget of every source, here the built-in self source)
+            sw = pg.evaluate("() => [...document.querySelectorAll('#pe-widget option')].map(o => o.value)"
+                             ".find(v => v.endsWith('.problems'))")
+            assert sw, "no <source>.problems widget offered"
+            pg.check("#pe-opts-json")
+            pg.fill("#pe-opts-text", "{}")
+            pg.uncheck("#pe-opts-json")
+            pg.select_option("#pe-widget", sw)
+            assert pg.locator("#pe-opts-form").is_visible()
+            pg.fill("#f-max", "5")
+            pg.locator("#f-max").dispatch_event("change")
+            assert opts(pg) == {"max": 5}
             # a widget with its own form has no generic one
             pg.select_option("#pe-widget", "note")
             assert not pg.locator("#pe-opts").is_visible()

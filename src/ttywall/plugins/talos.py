@@ -499,6 +499,9 @@ class TalosPlugin(Plugin):
 class NodesWidget:
     """One row per node: stage, ready, unhealthy services, Talos version. Options: ``max``."""
 
+    options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "title": "Most rows shown"}}}
+
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.max = int(o["max"]) if o.get("max") else None
