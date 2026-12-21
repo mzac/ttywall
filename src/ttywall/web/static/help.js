@@ -29,7 +29,7 @@
     });
   }
   // info tips in the hand-written forms (#560): a label's data-tip or title, or the static field-help span inside it, becomes the
-  // same (i) button the generated forms have, placed after the label text
+  // same (i) button the generated forms have, placed after the label text (the label keeps naming its control through for=)
   function labelTips() {
     var n = 0;
     function make(text, name) {
@@ -47,6 +47,9 @@
       var first = [].filter.call(l.childNodes, function (c) { return c.nodeType === 3 && c.textContent.trim(); })[0];
       if (!first) return;
       var name = first.textContent.trim().replace(/\s+/g, ' ').slice(0, 60);
+      // a button is labelable: without for= the label would name the (i) button instead of its own control
+      var ctl = l.querySelector('input:not([type=hidden]), select, textarea');
+      if (!l.htmlFor && ctl) { if (!ctl.id) ctl.id = 'stip-ctl-' + (n + 1); l.htmlFor = ctl.id; }
       first.parentNode.insertBefore(make(text, name), first.nextSibling);
       if (span) span.remove();
       l.removeAttribute('title'); l.removeAttribute('data-tip');

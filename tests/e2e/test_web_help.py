@@ -118,6 +118,10 @@ def test_widget_help_and_form_tips(tmp_path):
                     page.goto(base + "settings")
                     page.wait_for_selector("label .info-wrap")
                     assert page.locator("label[data-tip]").count() == 0  # all turned into tips
+                    # the (i) button inside a label must not take the label from the control (a button is labelable)
+                    assert page.evaluate("document.getElementById('g-instance').labels.length") == 1
+                    assert page.evaluate("[].every.call(document.querySelectorAll('label .info-wrap'), function (w) {"
+                                         " var l = w.closest('label'); return l.control && l.control.tagName !== 'BUTTON'; })")
                     if shots:
                         os.makedirs(shots, exist_ok=True)
                         page.screenshot(path=f"{shots}/tips-settings-{name}.png", full_page=True)

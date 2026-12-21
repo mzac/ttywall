@@ -21,7 +21,7 @@
 <h2>General</h2>
 {% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}
 <form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" data-secrets="{{ general_secrets|tojson|forceescape }}" data-metrics-from="{{ metrics_token_from or '' }}" novalidate>
-<label data-tip="Shown in the header and used in MQTT topics and Home Assistant device names.">Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
+<label data-tip="A name for this installation. MQTT topics and Home Assistant device names use the Instance setting under MQTT.">Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
 <label>Find a time zone <input id="g-tzfilter" type="search" placeholder="for example Europe or Toronto" autocomplete="off" aria-controls="g-timezone" aria-describedby="g-tzcount"></label>
 <label>Time zone (IANA name)
 <select id="g-timezone">
