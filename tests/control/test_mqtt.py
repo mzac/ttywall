@@ -127,7 +127,7 @@ def test_display_state(world):
     assert {k: v for k, v in d.items() if not k.startswith("health_")} == {
         "connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
         "keyboard_active": "OFF", "screensaver_showing": "OFF", "update_available": "OFF", "clock_skew": None,
-        "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None}
+        "rtt_ms": None, "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None, "clock_source": None}
     assert d["health_cpu_pct"] is None and d["health_wifi_dbm"] is None  # not reported: unknown in Home Assistant
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
@@ -484,6 +484,18 @@ def test_clock_skew_entity(world):
     by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
     e = by["ttywall_desk-1_clock_skew"]
     assert e["unit_of_measurement"] == "s" and e["value_template"] == "{{ value_json.clock_skew }}"
+
+
+def test_rtt_and_time_service_entities(world):  # #427
+    cfg, store, reg = world
+    reg.add("desk-1", status={"rtt_ms": 12.4, "net": {"clock_source": "chrony"}})
+    d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
+    assert d["rtt_ms"] == 12 and d["clock_source"] == "chrony"
+    d = json.loads(_by_topic(state_messages(cfg, store, None, 15))["ttywall/display/desk-1/state"][0])
+    assert d["rtt_ms"] is None and d["clock_source"] is None
+    by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
+    assert by["ttywall_desk-1_rtt"]["unit_of_measurement"] == "ms"
+    assert by["ttywall_desk-1_clock_source"]["value_template"] == "{{ value_json.clock_source }}"
 
 
 def test_screensaver_showing_entity(world):  # #537

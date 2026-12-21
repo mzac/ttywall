@@ -380,6 +380,11 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("sensor", dev, dev_block, "clock_skew", "Clock skew", both, state_topic=n.d_state(d),
             value_template="{{ value_json.clock_skew }}", device_class="duration", unit_of_measurement="s",
             state_class="measurement", entity_category="diagnostic", icon="mdi:clock-alert-outline")
+        add("sensor", dev, dev_block, "rtt", "Round trip", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.rtt_ms }}", device_class="duration", unit_of_measurement="ms",
+            state_class="measurement", entity_category="diagnostic", icon="mdi:timer-sand")
+        add("sensor", dev, dev_block, "clock_source", "Time service", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.clock_source }}", entity_category="diagnostic", icon="mdi:clock-check-outline")
         add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
             value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
         for key, label, unit, icon in HEALTH_SENSORS:
@@ -482,7 +487,15 @@ def _net_checks(status: Mapping[str, Any]) -> dict[str, Any]:
         out[f"net_{k}"] = _onoff(not ok) if isinstance(ok, bool) else None
     link = net.get("link")
     out["net_link"] = link if isinstance(link, str) and link else None
+    src = net.get("clock_source")
+    out["clock_source"] = src if isinstance(src, str) and src else None
     return out
+
+
+def _rtt_ms(status: Mapping[str, Any]) -> int | None:
+    """The heartbeat round trip in whole ms (#427); None while offline or not reported."""
+    v = status.get("rtt_ms")
+    return round(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 else None
 
 
 def _clock_skew(status: Mapping[str, Any]) -> float | None:
@@ -602,6 +615,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
                                                and registry.screensaver_showing(d))),
             "update_available": _onoff(_client_outdated(registry, d)),
             "clock_skew": _clock_skew(status if v is not None else {}),
+            "rtt_ms": _rtt_ms(status if v is not None else {}),
             **_net_checks(status if v is not None else {}),
             **_health_values(status if v is not None else {}),
         }
