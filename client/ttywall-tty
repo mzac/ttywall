@@ -13,6 +13,7 @@ API key once and stores it (mode 0600). The key is sent only after the server's 
     ttywall-tty --pair                pair now (the installer does this), print the code, then exit
     ttywall-tty --store-key FILE      store an API key made in the web interface ("-" = stdin)
     ttywall-tty --check               can the server be reached, and is its identity the pinned one
+    ttywall-tty --discover            find ttywall servers on the local network (mDNS), print their URLs
     ttywall-tty --view --server URL   show the dashboard in this terminal window
 """
 from __future__ import annotations
@@ -523,6 +524,97 @@ def _bool(v: str) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+MDNS_GROUP, MDNS_PORT, MDNS_SERVICE = "224.0.0.251", 5353, "_ttywall._tcp.local"
+
+
+def _dns_name(n: str) -> bytes:
+    return b"".join(bytes([len(x)]) + x.encode() for x in n.split(".")) + b"\0"
+
+
+def _dns_read(d: bytes, i: int, depth: int = 0) -> tuple[str, int]:
+    labels: list[str] = []
+    end = -1
+    while True:
+        if i >= len(d) or depth > 20:
+            raise ValueError("bad name")
+        n = d[i]
+        if n == 0:
+            return ".".join(labels), (end if end >= 0 else i + 1)
+        if n & 0xC0 == 0xC0:
+            ptr = ((n & 0x3F) << 8) | d[i + 1]
+            if ptr >= i:
+                raise ValueError("bad pointer")
+            labels.append(_dns_read(d, ptr, depth + 1)[0])
+            return ".".join(x for x in labels if x), (end if end >= 0 else i + 2)
+        labels.append(d[i + 1:i + 1 + n].decode("utf-8", "replace"))
+        i += 1 + n
+
+
+def mdns_parse(d: bytes) -> list[tuple[str, int, list]]:
+    """(host label, port, addresses) for each _ttywall._tcp instance in an mDNS response."""
+    try:
+        _i, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", d[:12])
+        if not flags & 0x8000:
+            return []
+        i = 12
+        for _ in range(min(qd, 16)):
+            i = _dns_read(d, i)[1] + 4
+        srv: dict[str, tuple[int, str]] = {}
+        addr: dict[str, list] = {}
+        for _ in range(min(an + ns + ar, 64)):
+            n, i = _dns_read(d, i)
+            t, _c, ttl, ln = struct.unpack(">HHIH", d[i:i + 10])
+            i += 10
+            rd = d[i:i + ln]
+            if len(rd) != ln:
+                raise ValueError("short")
+            if t == 33 and ln >= 7 and ttl > 0:
+                srv[n.lower()] = (struct.unpack(">H", rd[4:6])[0], _dns_read(d, i + 6)[0].lower())
+            elif t == 1 and ln == 4 and ttl > 0:
+                addr.setdefault(n.lower(), []).append(socket.inet_ntoa(rd))
+            i += ln
+        suffix = "." + MDNS_SERVICE
+        return [(k[:-len(suffix)], p, addr.get(tgt, [])) for k, (p, tgt) in srv.items() if k.endswith(suffix)]
+    except (ValueError, struct.error, IndexError):
+        return []
+
+
+def mdns_discover(timeout: float = 3.0, dest: tuple = (MDNS_GROUP, MDNS_PORT)) -> list[str]:
+    """Ask the local network for ttywall servers; returns https URLs (listen-only apart from one query, no secrets).
+    The query comes from an ephemeral port, so servers answer by unicast (RFC 6762 6.7)."""
+    q = struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + _dns_name(MDNS_SERVICE) + struct.pack(">HH", 12, 1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    found: dict[str, None] = {}
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        sock.bind(("", 0))
+        end = time.monotonic() + timeout
+        last_q = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= end:
+                break
+            if now - last_q > 1.0:  # a lost packet is retried
+                try:
+                    sock.sendto(q, dest)
+                except OSError:
+                    pass
+                last_q = now
+            sock.settimeout(max(0.05, min(0.5, end - now)))
+            try:
+                d, src = sock.recvfrom(9000)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            for _h, port, addrs in mdns_parse(d):
+                for ad in (addrs or [src[0]]):
+                    found["https://%s:%d" % (ad, port)] = None
+    finally:
+        sock.close()
+    return list(found)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="ttywall-tty", description="ttywall display client")
     ap.add_argument("--config", default=CONF_DEFAULT)
@@ -539,6 +631,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--graphics", choices=["auto", "off"], help="draw graphics pages into the framebuffer (default auto)")
     ap.add_argument("--no-keys", action="store_true", help="ignore the keyboard (the default in a window is to use it)")
     ap.add_argument("--apply-rotate", action="store_true", help="write rotate of the config to fbcon (run as root by the unit), exit")
+    ap.add_argument("--discover", action="store_true", help="look for ttywall servers on the local network (mDNS), print the URLs, exit")
+    ap.add_argument("--discover-timeout", type=float, default=3.0, metavar="S")
     ap.add_argument("--view", action="store_true", help="show the dashboard in this terminal window")
     ap.add_argument("--pair", action="store_true", help="pair now, print the code, exit when approved")
     ap.add_argument("--pair-timeout", type=float, default=600.0, metavar="S")
@@ -552,6 +646,11 @@ def build_parser() -> argparse.ArgumentParser:
 def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Namespace]:
     ap = build_parser()
     a = ap.parse_args(argv)
+    if a.discover:
+        urls = mdns_discover(a.discover_timeout)
+        for u in urls:
+            print(u)
+        sys.exit(0 if urls else 1)
     conf: dict[str, str] = {}
     try:
         with open(a.config, encoding="utf-8") as fh:
@@ -609,6 +708,12 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
     s.view = a.view
     if s.view and a.state_dir is None and "state_dir" not in conf:
         s.state_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ttywall-tty")
+    if s.server and s.server.strip().lower() == "auto":
+        urls = mdns_discover(a.discover_timeout)
+        if len(urls) != 1:
+            ap.error("server=auto: found %s ttywall servers by mDNS (%s); give --server URL" % (
+                len(urls), ", ".join(urls) or "none"))
+        s.server = urls[0]
     if s.pin:
         try:
             s.pin = normalize_pin(s.pin)

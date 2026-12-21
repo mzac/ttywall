@@ -516,6 +516,11 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                                      host_key_file=_ssh_host_key(config, settings))
     http = await start_http(config, store, registry, metrics, ready=lambda: None, alive=registry.render_stalled,
                             web_ctx=web_ctx, tls=web_ctx.tls if web_ctx else None)
+    mdns_responder = None
+    if config.mdns and web_ctx is not None and web_ctx.tls is not None and config.https_port:
+        from ttywall import mdns
+
+        mdns_responder = await mdns.start(config.https_port, config.mdns.get("name"), config.mdns.get("interface"))
     if bridge is not None:
         tasks.append(asyncio.create_task(bridge.run(), name="mqtt"))
     for t in tasks:
@@ -527,6 +532,10 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         await stop.wait()
     finally:
         log.info("shutting down")
+        if mdns_responder is not None:
+            from ttywall import mdns
+
+            mdns.stop(mdns_responder)
         if reloading["task"] is not None:
             tasks.append(reloading["task"])
         for t in tasks:

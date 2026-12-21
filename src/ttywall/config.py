@@ -179,6 +179,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "additionalProperties": False,
                     "properties": {"listen": {"type": "string"}},
                 },
+                "mdns": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"enabled": {"type": "boolean"}, "name": {"type": "string", "minLength": 1},
+                                   "interface": {"type": "string"}},
+                },
                 "trusted_proxies": {"type": "array", "items": {"type": "string"}},
                 "timezone": {"type": "string"},
                 "theme": {"type": "string", "minLength": 1},
@@ -776,6 +782,7 @@ class Config:
     http_host: str = "0.0.0.0"
     http_port: int = 8080
     https_host: str = "0.0.0.0"
+    mdns: dict | None = None  # server.mdns: advertise _ttywall._tcp (off unless enabled)
     https_port: int | None = 8443  # None: no TLS listener (server.https.listen: "")
     allow_plaintext_displays: bool = False
     session_idle_timeout: float = 7 * 86400.0  # general.session_idle_days (seconds here)
@@ -1026,6 +1033,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         ssh_port=ssh_port,
         https_host=https_host,
         https_port=https_port,
+        mdns=dict(server["mdns"]) if (server.get("mdns") or {}).get("enabled") else None,
         allow_plaintext_displays=bool(data.get("general", {}).get("allow_plaintext_displays", False)),
         session_idle_timeout=float((data.get("general") or {}).get("session_idle_days", 7)) * 86400.0,
         session_absolute_timeout=float((data.get("general") or {}).get("session_absolute_days", 30)) * 86400.0,
