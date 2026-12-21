@@ -551,6 +551,15 @@ suspends looks dead; `--keep-sleep` skips it) and sets `HandleLidSwitch`, `Handl
 `HandleLidSwitchDocked` to `ignore` for laptops (`/etc/systemd/logind.conf.d/ttywall-lid.conf`; `--keep-lid-switch`
 skips it). `--status` reports both.
 
+It also masks, only when the unit is present, the services a display does not need: Wi-Fi (`wpa_supplicant.service`),
+Bluetooth (`bluetooth.service`, `hciuart.service`), avahi (`avahi-daemon.service` and `.socket`), triggerhappy
+(`triggerhappy.service` and `.socket`) and ModemManager. Each has an opt-out (`--keep-wifi`, `--keep-bluetooth`,
+`--keep-avahi`, `--keep-triggerhappy`, `--keep-modemmanager`). Wi-Fi is never switched off while a wireless interface is
+up (it may be the way to the server): the installer warns and leaves it. A mask is a link to `/dev/null` in
+`/etc/systemd/system`, listed in the manifest, shown by `--status` and removed by `--uninstall`; it acts after the next
+reboot. An existing file of that name is left alone. A server given as a `NAME.local` address needs avahi
+(`--keep-avahi`).
+
 `--firewall` (off by default) installs an nftables table `inet ttywall` of its own (other rules are not touched): inbound
 only SSH (all addresses, or `--ssh-from 192.0.2.0/24,2001:db8::/32`; on the ports in sshd's `Port` lines, else 22) plus
 replies, ping and DHCP; outbound only DNS, NTP, DHCP, TCP to the server's port (from `--server`) and TCP 80/443 for

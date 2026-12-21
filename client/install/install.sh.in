@@ -14,7 +14,7 @@
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --rotate N  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --readonly-root  --overlay on|off|status  --keep-console-keys  --keep-sleep  --keep-lid-switch  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --readonly-root  --overlay on|off|status  --keep-console-keys  --keep-sleep  --keep-lid-switch  --keep-wifi --keep-bluetooth --keep-avahi --keep-triggerhappy --keep-modemmanager  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -48,6 +48,8 @@ ttywall-client-install $VERSION
                      --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
                      --keep-sleep         (do not mask sleep, suspend, hibernate)
                      --keep-lid-switch    (do not ignore the laptop lid)
+                     --keep-wifi  --keep-bluetooth  --keep-avahi  --keep-triggerhappy  --keep-modemmanager
+                                          (leave that service running; each is otherwise masked, only when present)
                      --no-login-console   (no login prompt on tty2 for recovery)
   firewall           --firewall  (nftables, own table "ttywall": inbound SSH only, outbound DNS, NTP, DHCP, the server port, 80/443)
                      --ssh-from NET[,NET]  (limit inbound SSH to these networks; default: any address)
@@ -208,7 +210,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  READONLY=0 OVERLAYCMD= PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 SSHFROM=
+  READONLY=0 OVERLAYCMD= PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 KEEPWIFI=0 KEEPBT=0 KEEPAVAHI=0 KEEPTHD=0 KEEPMM=0 SSHFROM=
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -244,6 +246,11 @@ parse_args() {
       --ssh-from) need_arg "$@"; SSHFROM=$2; shift 2 ;;
       --keep-sleep) KEEPSLEEP=1; shift ;;
       --keep-lid-switch) KEEPLID=1; shift ;;
+      --keep-wifi) KEEPWIFI=1; shift ;;
+      --keep-bluetooth) KEEPBT=1; shift ;;
+      --keep-avahi) KEEPAVAHI=1; shift ;;
+      --keep-triggerhappy) KEEPTHD=1; shift ;;
+      --keep-modemmanager) KEEPMM=1; shift ;;
       --allow-plaintext) PLAIN=1; shift ;;
       --dry-run) DRY=1; shift ;;
       --version) say "ttywall-client-install $VERSION"; exit 0 ;;
@@ -555,6 +562,52 @@ mask_unit() {  # mask_unit NAME: /etc/systemd/system/NAME -> /dev/null, recorded
     CHANGED=1
     note "masked     $1"
   fi
+}
+
+# unit_present NAME: the unit file exists (own or from a package), so there is something to switch off.
+unit_present() {
+  for d in etc/systemd/system lib/systemd/system usr/lib/systemd/system; do
+    [ -e "$ROOT/$d/$1" ] && return 0
+  done
+  return 1
+}
+
+# A Wi-Fi interface that is up may be the way to the server (and to SSH): then Wi-Fi is not switched off.
+wifi_in_use() {
+  for w in "$ROOT"/sys/class/net/*/wireless; do
+    [ -d "$w" ] || continue
+    d=$(dirname "$w")
+    [ "$(cat "$d/operstate" 2>/dev/null)" = up ] && return 0
+  done
+  return 1
+}
+
+# mask_service KEEP LABEL FLAG UNIT...: mask the units that exist; nothing when none is present or the flag keeps them
+mask_service() {
+  keep=$1 label=$2 flag=$3; shift 3
+  if [ "$keep" = 1 ]; then note "$label left as it is ($flag)"; return 0; fi
+  found=0
+  for u in "$@"; do
+    unit_present "$u" || continue
+    found=1
+    mask_unit "$u"
+  done
+  [ "$found" = 1 ] || note "$label not present: nothing to switch off"
+  return 0
+}
+
+# Radios and chatty network services a display does not need (4.8). Each part can be kept; only what is present is masked.
+step_services() {
+  if [ "$KEEPWIFI" = 0 ] && wifi_in_use; then
+    warn "a Wi-Fi interface is up: Wi-Fi is left on (it may be the connection to the server); switch it off yourself once the device is wired"
+    KEEPWIFI=1
+  fi
+  mask_service "$KEEPWIFI" "Wi-Fi" --keep-wifi wpa_supplicant.service
+  mask_service "$KEEPBT" "Bluetooth" --keep-bluetooth bluetooth.service hciuart.service
+  mask_service "$KEEPAVAHI" "avahi" --keep-avahi avahi-daemon.service avahi-daemon.socket
+  mask_service "$KEEPTHD" "triggerhappy" --keep-triggerhappy triggerhappy.service triggerhappy.socket
+  mask_service "$KEEPMM" "ModemManager" --keep-modemmanager ModemManager.service
+  return 0
 }
 
 # A display that suspends looks dead, and a laptop lid must not turn it off (4.9). Each part can be kept.
@@ -908,6 +961,7 @@ do_install() {
   step_blanking
   step_console_keys
   step_hardening
+  step_services
   step_firewall
   step_lowwrite
   # reach the server before pairing: a wrong URL or pin is reported now, not as a silent screen
@@ -964,6 +1018,12 @@ console_keys_status() {
   if [ -L "$ROOT/etc/systemd/system/suspend.target" ] && [ "$(readlink "$ROOT/etc/systemd/system/suspend.target")" = /dev/null ]; then
     note "sleep               suspend and hibernate masked"
   else note "sleep               not masked by ttywall"; fi
+  sv=
+  for u in wpa_supplicant.service bluetooth.service hciuart.service avahi-daemon.service avahi-daemon.socket triggerhappy.service triggerhappy.socket ModemManager.service; do
+    if [ -L "$ROOT/etc/systemd/system/$u" ] && [ "$(readlink "$ROOT/etc/systemd/system/$u")" = /dev/null ]; then sv="$sv $u"; fi
+  done
+  if [ -n "$sv" ]; then note "services           masked:$sv"
+  else note "services           none masked by ttywall (Wi-Fi, Bluetooth, avahi, triggerhappy, ModemManager)"; fi
   if grep -Eqs '^HandleLidSwitch=ignore' "$ROOT/etc/systemd/logind.conf.d/ttywall-lid.conf"; then
     note "lid switch          ignored"
   else note "lid switch          not ignored by ttywall"; fi
