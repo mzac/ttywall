@@ -39,6 +39,8 @@ snap() { (find /etc/systemd/system /etc/default /usr/local/bin /etc/ttywall* /et
   if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; elif [ -f "$f" ]; then echo "$f $(sha256sum "$f" | cut -d' ' -f1)"; else echo "$f dir"; fi
 done); }
 snap > /tmp/before
+getty_before=$(systemctl is-enabled getty@tty1.service 2>/dev/null || true)
+echo "getty@tty1 before the install: $getty_before"
 
 # shellcheck disable=SC2086
 sh "$INST" $COMMON --firewall --no-login-console >/tmp/install.log 2>&1 || { cat /tmp/install.log >&2; fail "install"; }
@@ -74,5 +76,6 @@ if nft list table inet ttywall >/dev/null 2>&1; then fail "firewall table still 
 [ ! -e /usr/local/bin/ttywall-tty ] || fail "client still installed"
 systemctl cat ttywall-display.service >/dev/null 2>&1 && fail "unit still known"
 snap > /tmp/after; cmp -s /tmp/before /tmp/after || { diff /tmp/before /tmp/after >&2; fail "uninstall left a difference"; }
-[ "$(systemctl is-enabled getty@tty1.service 2>/dev/null || true)" != masked ] || fail "getty@tty1 still masked"
+getty_after=$(systemctl is-enabled getty@tty1.service 2>/dev/null || true)
+[ "$getty_after" = "$getty_before" ] || fail "getty@tty1 is $getty_after after uninstall (was $getty_before)"
 echo "OK: $PRETTY_NAME"
