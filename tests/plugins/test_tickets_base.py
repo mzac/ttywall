@@ -9,6 +9,7 @@ import ttywall.plugins._tickets as T
 from ttywall.plugin_api import Severity
 from ttywall.plugins.github import GitHubPlugin
 from ttywall.plugins.gitlab import GitLabPlugin
+from ttywall.plugins.gitea import GiteaPlugin
 from ttywall.plugins.jira import JiraPlugin
 from ttywall.plugins.pagerduty import PagerDutyPlugin
 
@@ -106,7 +107,7 @@ def test_priority_map():
         T.parse_priority_map(["nonsense"], {})
 
 
-@pytest.mark.parametrize("cls", [GitHubPlugin, GitLabPlugin, JiraPlugin, PagerDutyPlugin])
+@pytest.mark.parametrize("cls", [GitHubPlugin, GitLabPlugin, GiteaPlugin, JiraPlugin, PagerDutyPlugin])
 def test_adapter_contract(cls):
     assert cls.category == "ticketing" and cls.secrets
     props = cls.config_schema["properties"]

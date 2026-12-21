@@ -61,6 +61,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
     "github": "ttywall.plugins.github:GitHubPlugin",
     "gitlab": "ttywall.plugins.gitlab:GitLabPlugin",
+    "gitea": "ttywall.plugins.gitea:GiteaPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
     "hazards": "ttywall.plugins.hazards:HazardsPlugin",
     "hdhomerun": "ttywall.plugins.hdhomerun:HdHomeRunPlugin",
