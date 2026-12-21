@@ -103,3 +103,9 @@ def test_viewer_renders_a_dashboard_with_kpi():
         row1 = "".join(chr(ch) for ch in g.cp[cols:2 * cols])
         assert ("LOAD" in row1 and "42 %" in row1) is shown, (cols, rows, row1)
         reg.remove(v)
+
+
+def test_narrow_screen_shows_only_cells_that_fit():
+    specs = [{"source": "edge", "fact": "load", "label": f"c{i}"} for i in range(8)]
+    text, _ = _row(specs, 40)
+    assert text.count("|") == 3 and "C0" in text and "C3" in text and "C4" not in text
