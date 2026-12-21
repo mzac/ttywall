@@ -602,3 +602,11 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 @media (max-width:600px) { .srcdata-facts { grid-template-columns:1fr; } .srcdata-facts dd { margin-bottom:.3rem; } }
 .srcdata-sec input[type=search] { width:min(20rem,100%); }
 .srcdata-table { display:table; width:100%; }
+/* guided webhook rule editor (#547) */
+.wh-rule { margin:.6rem 0; }
+.wh-cond, .wh-act-body, .wh-displays { display:flex; flex-wrap:wrap; gap:.4rem .6rem; align-items:center; margin:.2rem 0; }
+.wh-cond input[type=text], .wh-act-body input[type=text] { width:auto; max-width:100%; }
+.wh-act-body { margin-left:1.6rem; }
+.wh-cond input[hidden], .wh-act-body[hidden] { display:none; }
+.rules-head button[aria-pressed=true] { font-weight:bold; border-color:var(--accent, currentColor); }
+@media (max-width:640px) { .wh-cond input[type=text], .wh-cond select, .wh-act-body input[type=text] { width:100%; } .wh-act-body { margin-left:.4rem; } }

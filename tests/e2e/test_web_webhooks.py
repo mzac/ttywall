@@ -97,12 +97,17 @@ def test_webhooks_page(server, size):
             pg.click("#hook-new")
             pg.fill("#f-id", hid)
             pg.select_option("#f-preset", "alertmanager")
+            assert pg.is_visible("#rules-list") and not pg.is_visible("#f-rules")      # the form is the default
+            assert pg.locator("#rules-list .wh-rule").count() >= 2
+            assert pg.input_value("#rules-list .wh-cond input >> nth=0") == "status"
+            pg.click("#mode-json")
             assert "alertname" in pg.input_value("#f-rules")
             assert "webhook receiver" in pg.inner_text("#f-help")
             pg.fill("#f-rules", "[{broken")
             pg.click("#hook-form button[type=submit]")
             assert "not valid JSON" in pg.inner_text("#form-error")
             pg.select_option("#f-preset", "alertmanager")
+            pg.click("#mode-form")
             assert pg.evaluate(UNLABELLED) == []
             shot(pg, f"webhooks-form-{tag}")
             pg.click("#hook-form button[type=submit]")
@@ -139,5 +144,82 @@ def test_webhooks_page(server, size):
             pg.locator("#hooks-table tbody tr", has_text=hid).locator("button:has-text('Delete')").click()
             pg.wait_for_selector("#hooks-table tbody td.empty")
             assert w.take() == [] or all("ERR_ABORTED" in x for x in w.take())
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_webhooks_rule_form(server, size):
+    """Build a rule with the form, see the same data in JSON, save, reopen it in the form; odd rules stay JSON."""
+    base, tag = server["base"], f"{size['width']}"
+    hid = f"gf{size['width']}"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            pg.goto(base + "settings#webhooks")
+            pg.wait_for_selector("#hook-new")
+            pg.click("#hook-new")
+            pg.fill("#f-id", hid)
+            pg.click("#rule-add")
+            pg.fill("[aria-label='rule 1 name']", "person")
+            pg.fill("[aria-label='condition 1 path']", "alarm.triggers[*].key")
+            pg.select_option("[aria-label='condition 1 operator']", "in")
+            pg.fill("[aria-label='condition 1 value']", "person, vehicle")
+            pg.click("text=Add a condition")
+            pg.fill("[aria-label='condition 2 path']", "status")
+            pg.fill("[aria-label='condition 2 value']", "firing")
+            pg.check("input[data-act=page]")
+            assert {"second", "radar", "main"} <= set(pg.locator("select[aria-label=page] option").all_inner_texts())
+            pg.select_option("select[aria-label=page]", "radar")
+            pg.check("input[data-act=message]")
+            pg.fill("[aria-label='message text']", "Seen at {alarm.name}")
+            pg.select_option("[aria-label='message severity']", "warn")
+            pg.uncheck("[aria-label='all displays']")
+            pg.check("[aria-label='display wall']")
+            pg.fill("[aria-label='rule 1 for']", "3m")
+            pg.fill("[aria-label='rule 1 cooldown']", "20")
+            assert pg.evaluate(UNLABELLED) == []
+            assert not pg.is_visible("[aria-label='problem title']") and pg.is_visible("[aria-label='message text']")
+            shot(pg, f"webhooks-ruleform-{tag}")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            pg.click("#mode-json")
+            rules = json.loads(pg.input_value("#f-rules"))
+            assert rules == [{"name": "person", "when": ['alarm.triggers[*].key in ["person", "vehicle"]', 'status == "firing"'],
+                              "do": {"page": "radar", "message": {"text": "Seen at {alarm.name}", "severity": "warn"}},
+                              "displays": ["wall"], "for": "3m", "cooldown": 20}]
+            pg.click("#mode-form")
+            assert pg.input_value("[aria-label='condition 1 value']") == "person, vehicle"
+            pg.click("#hook-form button[type=submit]")
+            pg.wait_for_selector("#secret-box:not([hidden])")
+            pg.click("#secret-close")
+            pg.locator("#hooks-table tbody tr", has_text=hid).locator("button:has-text('Edit')").click()
+            assert pg.input_value("[aria-label='rule 1 name']") == "person"
+            assert pg.is_checked("input[data-act=message]") and not pg.is_checked("input[data-act=camera]")
+            # something the form cannot show stays in JSON, with a note
+            pg.click("#mode-json")
+            pg.fill("#f-rules", json.dumps([{"when": 'a =~ "x"', "do": {"identify": True}}]))
+            pg.click("#mode-form")
+            assert "needs the JSON editor" in pg.inner_text("#form-error")
+            assert pg.is_visible("#f-rules")
+            pg.fill("#f-rules", json.dumps([{"when": 'a == 1', "do": {"identify": True}, "colour": 1}]))
+            pg.click("#mode-form")
+            assert "colour" in pg.inner_text("#form-error")
+            # a value the form would change (spaces around a text, identify false) stays JSON too
+            for odd in ([{"when": 'a == " x"', "do": {"identify": True}}], [{"when": 'a == 1', "do": {"identify": False, "screen": "on"}}]):
+                pg.fill("#f-rules", json.dumps(odd))
+                pg.click("#mode-form")
+                assert "needs the JSON editor" in pg.inner_text("#form-error") and pg.is_visible("#f-rules")
+            # text that looks like a number keeps its quotes through the form
+            keep = [{"when": ['n == "0"', 'k in ["1", 2]'], "do": {"identify": True}}]
+            pg.fill("#f-rules", json.dumps(keep))
+            pg.click("#mode-form")
+            assert pg.input_value("[aria-label='condition 1 value']") == '"0"'
+            pg.click("#mode-json")
+            assert json.loads(pg.input_value("#f-rules")) == keep
+            pg.once("dialog", lambda d: d.accept())
+            pg.click("#f-cancel")
+            pg.locator("#hooks-table tbody tr", has_text=hid).locator("button:has-text('Delete')").click()
+            pg.wait_for_selector("#hooks-table tbody td.empty")
         finally:
             br.close()

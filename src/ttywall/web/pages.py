@@ -319,7 +319,8 @@ def _webhooks_data(request: web.Request) -> dict:
     ctx = request.app[CTX]
     cfg, hub = ctx.config_getter(), get_hub(request)
     return {"webhooks": [_public_doc(ctx, hub, r) for r in ctx.settings.list_objects("webhooks")], "presets": W.PRESETS,
-            "readonly": ctx.readonly, "pages": sorted(cfg.pages), "displays": sorted(cfg.displays, key=str.lower),
+            "readonly": ctx.readonly, "pages": sorted(cfg.pages), "dashboards": sorted(cfg.dashboards),
+            "displays": sorted(cfg.displays, key=str.lower),
             "limits": {"body_bytes": W.MAX_BODY, "rate_default": W.DEFAULT_RATE, "signature_header": W.SIGNATURE_HEADER},
             "ingress": ctx.auth.is_ingress(request)}
 
