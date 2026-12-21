@@ -410,3 +410,74 @@ def test_lock_status_mapping():
     assert (by["lock/c"].detail, by["lock/c"].severity.label) == ("offline", "warn")
     assert (by["lock/d"].detail, by["lock/d"].severity.label) == ("not calibrated", "ok")
     assert facts["locks"] == 4
+
+
+def _ev(eid, etype, device="cam0001", start=(1_800_000_000 - 90) * 1000, **kw):
+    return {"type": "add", "item": {"id": eid, "modelKey": "event", "type": etype, "start": start, "end": None, "device": device, **kw}}
+
+
+async def test_events_ring_and_detections_over_the_websocket(pr):
+    h = mk(pr, events=True)
+    h.start()
+    try:
+        await h.until(lambda: pr.ws)
+        await pr.push(_ev("ev0001", "ring"))
+        await pr.push(_ev("ev0002", "cameraSmartDetectZone", smartDetectTypes=["person", "vehicle"], start=(1_800_000_000 - 30) * 1000))
+        await pr.push(_ev("ev0003", "cameraMotion"))                  # not a default kind
+        await pr.push(_ev("ev0004", "cameraSmartDetectZone", start=1_700_000_000_000, smartDetectTypes=["person"]))  # too old
+        await pr.push("not json")
+        await pr.push({"type": "add", "item": {"id": "bad id!", "type": "ring", "device": "cam0001"}})
+        await h.until(lambda: h.snaps and len([i for i in h.last.items if i.key.startswith("event/")]) == 2)
+        by = {i.key: i for i in h.last.items}
+        assert by["event/ev0001"].title == "Front" and by["event/ev0001"].detail == "doorbell ring"
+        assert by["event/ev0002"].detail == "detected person, vehicle" and by["event/ev0002"].severity.label == "info"
+        assert h.last.facts["events"] == 2 and h.last.facts["event/ev0001/at"] == 1_800_000_000 - 90
+        # an update of the same id does not add a row
+        await pr.push({**_ev("ev0001", "ring"), "type": "update"})
+        await asyncio.sleep(1.3)
+        assert len([i for i in h.last.items if i.key.startswith("event/")]) == 2
+        from tests.plugins.harness import render
+        from ttywall.render.term import LINUX
+        out = render(ProtectPlugin.widgets["events"]({}), view_of(h.last), 60, 8, LINUX)
+        assert out.index("person") < out.index("doorbell") and "Front" in out
+    finally:
+        await h.stop()
+    assert pr.violations == [] and pr.ws_received == []
+
+
+async def test_events_off_by_default_and_kinds_and_severity(pr):
+    h = mk(pr)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+    finally:
+        await h.stop()
+    assert pr.ws_connects == 0 and not any("subscribe" in p for _m, p in pr.requests)
+    h = mk(pr, events=True, event_kinds=["motion"], severity={"event": "warn"}, events_max=1)
+    h.start()
+    try:
+        await h.until(lambda: pr.ws)
+        await pr.push(_ev("ev0005", "ring"))
+        await pr.push(_ev("ev0006", "cameraMotion"))
+        await h.until(lambda: h.snaps and any(i.key == "event/ev0006" for i in h.last.items))
+        ev = [i for i in h.last.items if i.key.startswith("event/")]
+        assert [i.key for i in ev] == ["event/ev0006"] and ev[0].severity.label == "warn"
+    finally:
+        await h.stop()
+
+
+async def test_events_stream_rejected_is_auth_failed_and_close_restarts(pr):
+    h = mk(pr, key="wrong", events=True)
+    h.start()
+    with pytest.raises(AuthError):
+        await h.until(lambda: False)
+    await h.sessions.close()
+    h = mk(pr, events=True)
+    h.start()
+    try:
+        await h.until(lambda: pr.ws)
+        await pr.drop_ws()
+        with pytest.raises(ConnectionError):
+            await h.until(lambda: False, timeout=5)
+    finally:
+        await h.stop()
