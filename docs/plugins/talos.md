@@ -45,14 +45,15 @@ extensions: no machine config, no secrets, no logs) as one JSON file, atomically
 `emptyDir`. A failed round is written as an error (`auth` or `failed`) so that the source shows `auth failed` or
 `failed` exactly as without the sidecar. The sidecar listens on no port and has no ttywall data, key or API.
 
-In the ttywall container the source uses that file and runs **no** `talosctl`: set `snapshot_file:
+In the ttywall container the source uses that file and runs **no** `talosctl`: set `summary_path:
 /run/talos/summary.json` (leave `talosconfig_path` and the pasted `talosconfig` empty). `nodes` limits the nodes shown
 (default: all in the file), `vip`, `volume_warn` and the severities still apply here. The source fails when the file is
-missing, unreadable, from another format version, reports an error, or is older than `snapshot_max_age` (120 s: a stuck
+missing, unreadable, from another format version, reports an error, or is older than `summary_max_age` (120 s: a stuck
 sidecar is not shown as healthy). The ttywall container mounts the directory read-only.
 
 With the Helm chart: `talos.sidecar.enabled: true` and `talos.sidecar.existingSecret` (the Secret Talos writes for the
-ServiceAccount, key `config` by default); see docs/kubernetes.md. Off by default. Both containers keep the Pod Security
+ServiceAccount, key `config` by default; left empty with `talos.serviceAccount.create: true`, the chart uses the Secret of
+that ServiceAccount); see docs/kubernetes.md. Off by default. Both containers keep the Pod Security
 `restricted` settings (non-root, read-only root file system, no capabilities). The sidecar uses the talosconfig's default context.
 Not built: a COSI watch (the sidecar polls).
 
@@ -66,7 +67,8 @@ Not built: a COSI watch (the sidecar polls).
 | `nodes` | list of text |  | **Nodes.** One per line: node IP addresses or host names, as talosctl --nodes takes them. Empty: the pasted talosconfig's nodes (else its endpoints) |
 | `endpoints` | list of text |  | **Endpoint.** Optional single endpoint to talk through (default: the talosconfig's; overrides the file) *Advanced.* |
 | `binary` | string | `"talosctl"` | **talosctl binary.** talosctl, or an absolute path ending in /talosctl (no other program can be chosen here: which executables run is not something the web interface decides) *Advanced.* |
-| `snapshot_max_age` | integer | `120` | **Summary maximum age.** Older than this the source fails (the sidecar is stuck or gone) (s) *Advanced.* |
+| `summary_max_age` | integer | `120` | **Summary maximum age.** Older than this the source fails (the sidecar is stuck or gone) (s) *Advanced.* |
+| `summary_path` | string |  | **Sidecar summary file.** Absolute path of the JSON summary written by the `ttywall talos-sidecar` container (shared emptyDir, /run/talos/summary.json). When set, no talosctl runs here and no credential is needed in this container *Advanced.* |
 | `vip` | string |  | **API virtual IP.** Control plane VIP (192.0.2.10); a problem if no control plane node holds it |
 | `volume_warn` | number | `85` | **Volume usage warning.** (%) |
 | `command_timeout` | integer | `20` | **Command timeout.** (s) *Advanced.* |

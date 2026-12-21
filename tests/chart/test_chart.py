@@ -368,7 +368,8 @@ def test_talos_sidecar_template_is_hardened_and_holds_the_only_credential_mount(
     text = (CHART / "templates" / "deployment.yaml").read_text()
     side = text[text.index("name: talos-sidecar"):text.index("      volumes:")]
     for needle in ("readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false", "drop: [ALL]",
-                   "{name: talos-credential, mountPath: /secrets/talos, readOnly: true}", "- talos-sidecar"):
+                   "{name: talos-credential, mountPath: /secrets/talos, readOnly: true}",
+                   'command: ["python", "-m", "ttywall", "talos-sidecar"]'):
         assert needle in side, needle
     main = text[:text.index("name: talos-sidecar")]
     assert "talos-credential" not in main  # the ttywall container never mounts the credential
@@ -389,8 +390,16 @@ def test_helm_render_talos_sidecar():
                 "--set", "talos.sidecar.nodes={192.0.2.11,192.0.2.12}")
     main, side = on["containers"]
     assert side["name"] == "talos-sidecar" and "--nodes=192.0.2.11,192.0.2.12" in side["args"]
+    # the image has no ENTRYPOINT: the full command line, not only args (else the kubelet runs "talos-sidecar")
+    assert side["command"] == ["python", "-m", "ttywall", "talos-sidecar"]
     assert side["securityContext"]["readOnlyRootFilesystem"] is True
     vols = {v["name"]: v for v in on["volumes"]}
     assert vols["talos-credential"]["secret"]["secretName"] == "ttywall-talos"
     assert not [m for m in main["volumeMounts"] if m["name"] == "talos-credential"]
     assert [m for m in main["volumeMounts"] if m["name"] == "talos-summary"][0]["readOnly"] is True
+    # no existingSecret but the chart's Talos ServiceAccount: Talos writes its Secret under the same name
+    sa = render("--set", "talos.sidecar.enabled=true", "--set", "talos.serviceAccount.create=true")
+    assert {v["name"]: v for v in sa["volumes"]}["talos-credential"]["secret"]["secretName"] == "ttywall-talos"
+    cmd = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+           "--set", "adminPasswordSecret.existingSecret=a", "--set", "talos.sidecar.enabled=true"]
+    assert subprocess.run(cmd, capture_output=True, text=True).returncode != 0  # no Secret at all: refused

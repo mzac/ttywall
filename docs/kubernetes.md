@@ -125,11 +125,12 @@ with `ttywall tokens revoke backup-job`.
   to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port.
 - Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`. To keep the
   credential out of the ttywall container, enable the sidecar: `talos.sidecar.enabled: true` and
-  `talos.sidecar.existingSecret: <the Secret Talos writes for the ServiceAccount>` (`key`, default `config`; optional
+  `talos.sidecar.existingSecret: <the Secret Talos writes for the ServiceAccount>` (empty with
+  `talos.serviceAccount.create: true`: that ServiceAccount's Secret; `key`, default `config`; optional
   `nodes`, `endpoint`, `interval`, `commandTimeout`, `resources`). The chart adds a second container from the same image
   (`ttywall talos-sidecar`, same Pod Security `restricted` settings) that mounts the Secret and writes
   `/run/talos/summary.json` to an `emptyDir`, which the ttywall container mounts read-only; set the `talos` source's
-  `snapshot_file` to that path. Do not also list the Secret under `secrets:`. Off by default.
+  `summary_path` to that path. Do not also list the Secret under `secrets:`. Off by default.
 
 ## Metrics
 

@@ -553,7 +553,7 @@ async def write_summary(tal: FakeTalos, out, **over):
 
 
 async def read_snapshot(out, now=None, **config):
-    h = Harness(TalosPlugin(*([lambda: now] if now else [])), {"snapshot_file": str(out), **config}, {})
+    h = Harness(TalosPlugin(*([lambda: now] if now else [])), {"summary_path": str(out), **config}, {})
     try:
         return await h.plugin.poll(h.ctx)
     finally:
@@ -605,7 +605,31 @@ async def test_sidecar_writes_auth_and_unreachable_errors_and_the_server_maps_th
         await read_snapshot(out)
 
 
-def test_snapshot_file_option_is_in_the_schema():
-    validate_options(TalosPlugin, {"id": "t", "type": "talos", "snapshot_file": "/run/talos/summary.json"})
+def test_summary_path_option_is_in_the_schema():
+    validate_options(TalosPlugin, {"id": "t", "type": "talos", "summary_path": "/run/talos/summary.json"})
     with pytest.raises(jsonschema.ValidationError):
-        validate_options(TalosPlugin, {"id": "t", "type": "talos", "snapshot_file": 3})
+        validate_options(TalosPlugin, {"id": "t", "type": "talos", "summary_path": 3})
+    for bad in ("relative/summary.json", "/run/talos/summary.yaml"):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(TalosPlugin, {"id": "t", "type": "talos", "summary_path": bad})
+
+
+async def test_summary_with_a_node_entry_that_is_not_a_mapping_fails_cleanly(tal, dev_tmp):
+    out = dev_tmp / "summary.json"
+    assert await write_summary(tal, out) == 0
+    doc = json.loads(out.read_text())
+    doc["data"][NODES[0]] = 3
+    out.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="no nodes"):
+        await read_snapshot(out)
+
+
+async def test_sidecar_writes_an_unexpected_error_as_failed_instead_of_crashing():
+    from ttywall.talos_sidecar import collect_once
+
+    class Boom(TalosPlugin):
+        async def gather_resources(self, nodes, run, slow, want_addr):
+            raise KeyError("x")
+
+    doc = await collect_once(Boom(), None, ["192.0.2.11"], 1.0)
+    assert doc["error"]["kind"] == "failed" and "KeyError" in doc["error"]["message"] and "data" not in doc

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ttywall.plugin_api import AuthError
-from ttywall.plugins.talos import NODE_RE, SUMMARY_FORMAT, TalosPlugin, parse_talosconfig
+from ttywall.plugins.talos import NODE_RE, SUMMARY_FORMAT, TalosctlError, TalosPlugin, parse_talosconfig
 
 
 def _atomic_write(path: Path, doc: dict[str, Any]) -> None:
@@ -58,8 +58,10 @@ async def collect_once(plugin: TalosPlugin, ctx: Any, nodes: list[str], now: flo
         nodes_, data, members, etcd = await plugin.gather_resources(nodes, run, True, True)
     except AuthError as e:
         doc["error"] = {"kind": "auth", "message": str(e)}
-    except (ConnectionError, ValueError, OSError) as e:
+    except (ConnectionError, ValueError, OSError, TalosctlError) as e:
         doc["error"] = {"kind": "failed", "message": str(e)[:200]}
+    except Exception as e:  # anything else: still a summary (the server shows failed), never a crashed sidecar
+        doc["error"] = {"kind": "failed", "message": f"the sidecar could not read the cluster ({type(e).__name__})"}
     else:
         doc.update(nodes=nodes_, data=data, members=members, etcd=etcd)
     return doc
