@@ -18,7 +18,7 @@ MAX_ROWS = 50  # Gitea's default (and usual maximum) page size
 GRACE_POLLS = 3
 DEFAULT_BRANCH_TTL = 3600.0
 
-ID = r"[\w.-]+"
+ID = r"(?a:[\w.-]+)"  # ASCII only: Gitea names are, and a quoted non-ASCII name would leave the allow-list
 # the closed allow-list: every request is a GET to one of these paths (relative to <url>/api/v1)
 ALLOWED = (
     re.compile(r"^/repos/issues/search$"),
@@ -37,8 +37,8 @@ SCOPE_FILTERS = {
 }
 FILTERS = SCOPE_FILTERS["owner"] | SCOPE_FILTERS["repo"]
 SCOPES = ("owner", "repo")
-NAME_RE = re.compile(r"^[\w.-]+$")
-REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+NAME_RE = re.compile(r"^[\w.-]+$", re.ASCII)
+REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$", re.ASCII)
 REF_RE = re.compile(r"^[\w./-]{1,100}$")
 
 DEFAULT_PRIORITY_MAP = {

@@ -102,6 +102,11 @@ def test_parsers():
     with pytest.raises(ValueError, match="line 2") as e:
         GiteaPlugin._parse_queues(["a | | owner=g", "SECRET-QUERY"])
     assert "SECRET-QUERY" not in str(e.value)
+    # a non-ASCII name is refused when saved, not by the allow-list at poll time
+    with pytest.raises(ValueError, match="owner/repo"):
+        parse_scope("repo=exämple/app")
+    with pytest.raises(ValueError, match="owner/repo"):
+        parse_actions(["exämple/app"])
 
 
 # ---- tickets ----------------------------------------------------------------------------------------------------
