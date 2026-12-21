@@ -29,7 +29,17 @@ displays:
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
+      blocked_by: []     # [acked]: acknowledged problems keep the saver away too
+      interrupt_on: [problem, message, key]   # what ends a showing saver (default: all three)
+      resume_after: 0    # minutes of quiet after an interruption before it may start again; 0 = same as "after"
+      allow_heavy: false # savers marked heavy (none yet) may be picked by "random"
+      playlist: []       # style random picks from these (default: all savers)
+      every: 0           # minutes; with random the saver changes this often while showing (0 = once per start)
 ```
+
+`interrupt_on` only concerns a saver that is already showing; a problem or message still keeps one from starting. A key
+that is not in `interrupt_on` is swallowed (not passed on to the dashboard) and the saver stays. Identify, a camera command,
+the screen off and graphics mode always end it. With `every` set, a random saver steps through the playlist in order.
 
 Other ways to start one (a "command"; the saver then shows after 30 seconds without a problem or a key):
 
@@ -49,8 +59,8 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
 A saver shows only when **none** of these is true; when one becomes true the next render pass is the dashboard, painted in
 full (at most about 100 ms later):
 
-- an unacknowledged problem (warn or critical, or a stale or failed source). An acknowledged problem does not count; a
-  muted one does (mute is not "all clear");
+- an unacknowledged problem (warn or critical, or a stale or failed source). An acknowledged problem does not count
+  (unless `blocked_by` has `acked`); a muted one does (mute is not "all clear");
 - a message on the board for this display;
 - identify, a camera command, the on-screen keyboard in use, the screen off, or a display in graphics mode;
 - any key on a display with the keyboard on: the key ends the saver and is **not** passed on to the dashboard. The quiet
@@ -75,7 +85,6 @@ budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames
 
 ## Not built yet
 
-`wireframe`, `flyby`, `fire`, `plasma`, `life` and the other savers of the proposal, a playlist, the pixel canvas for
-half-block pictures, the options `blocked_by`, `interrupt_on`, `resume_after` and `allow_heavy`, extension by plugins,
-and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
+`wireframe`, `flyby`, `fire`, `plasma`, `life` and the other savers of the proposal, a default saver per dashboard, the
+pixel canvas for half-block pictures, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

@@ -6,7 +6,7 @@ controller can use it. Off by default.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 SAVERS = ("rain", "starfield")  # the savers that exist; "random" picks one each time a saver starts
@@ -16,6 +16,9 @@ FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started
 MIN_FPS, MAX_FPS, DEFAULT_FPS = 1, 10, 5
 DEFAULT_KBYTES = 32.0  # the most a saver may send to one display, kB/s (5 s average)
 MIN_KBYTES, MAX_KBYTES = 4.0, 128.0
+BLOCKERS = ("acked",)  # extra things that keep a saver away (blocked_by): acknowledged problems count too
+INTERRUPTS = ("problem", "message", "key")  # what ends a showing saver (interrupt_on); default all three
+MAX_PLAYLIST = 8
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,12 @@ class ScreensaverConfig:
     after: float = DEFAULT_AFTER  # minutes of quiet before it starts; 0 = only by command or schedule
     fps: int = DEFAULT_FPS
     max_kbytes: float = DEFAULT_KBYTES
+    blocked_by: tuple[str, ...] = ()  # BLOCKERS: acknowledged problems keep it away as well
+    interrupt_on: tuple[str, ...] = INTERRUPTS  # a showing saver ends on these only (a problem, a message, a key)
+    resume_after: float = 0.0  # minutes of quiet after an interruption before it may start again; 0 = same as ``after``
+    allow_heavy: bool = False  # savers marked heavy (none yet) may be picked by "random"/the playlist
+    playlist: tuple[str, ...] = ()  # style "random" picks from these (default: all savers)
+    every: float = 0.0  # minutes; with style "random" the saver changes this often while showing (0 = once per start)
 
 
 SCHEMA: dict[str, Any] = {
@@ -34,6 +43,12 @@ SCHEMA: dict[str, Any] = {
         "after": {"type": "number", "minimum": 0, "maximum": 1440},
         "fps": {"type": "integer", "minimum": MIN_FPS, "maximum": MAX_FPS},
         "max_kbytes": {"type": "number", "minimum": MIN_KBYTES, "maximum": MAX_KBYTES},
+        "blocked_by": {"type": "array", "items": {"enum": list(BLOCKERS)}, "uniqueItems": True},
+        "interrupt_on": {"type": "array", "items": {"enum": list(INTERRUPTS)}, "uniqueItems": True},
+        "resume_after": {"type": "number", "minimum": 0, "maximum": 1440},
+        "allow_heavy": {"type": "boolean"},
+        "playlist": {"type": "array", "items": {"enum": list(SAVERS)}, "maxItems": MAX_PLAYLIST},
+        "every": {"type": "number", "minimum": 0, "maximum": 1440},
     },
 }
 
@@ -45,7 +60,23 @@ def parse(raw: Any) -> ScreensaverConfig:
         after=float(d.get("after", DEFAULT_AFTER)),
         fps=int(d.get("fps", DEFAULT_FPS)),
         max_kbytes=float(d.get("max_kbytes", DEFAULT_KBYTES)),
+        blocked_by=tuple(x for x in _list(d.get("blocked_by")) if x in BLOCKERS),
+        interrupt_on=tuple(x for x in _list(d.get("interrupt_on", INTERRUPTS)) if x in INTERRUPTS),
+        resume_after=float(d.get("resume_after", 0.0)),
+        allow_heavy=bool(d.get("allow_heavy", False)),
+        playlist=tuple(x for x in _list(d.get("playlist")) if x in SAVERS)[:MAX_PLAYLIST],
+        every=float(d.get("every", 0.0)),
     )
+
+
+def _list(v: Any) -> list:
+    return list(v) if isinstance(v, (list, tuple)) else []
+
+
+def pick(cfg: ScreensaverConfig, seed: int, heavy: frozenset[str] = frozenset()) -> str:
+    """The saver a "random" style starts: from the playlist (else all savers), without heavy ones unless allowed."""
+    pool = [n for n in (cfg.playlist or SAVERS) if cfg.allow_heavy or n not in heavy] or list(SAVERS)
+    return pool[seed % len(pool)]
 
 
 def effective(config: Any, state: Mapping[str, Any], display_id: str) -> tuple[str, bool]:

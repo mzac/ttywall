@@ -3063,6 +3063,12 @@
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';
+        var ssOn = sv.style && sv.style !== 'off', ssInt = sv.interrupt_on || ['problem', 'message', 'key'];
+        $('assign-ss-resume').value = ssOn && sv.resume_after ? sv.resume_after : '';
+        $('assign-ss-every').value = ssOn && sv.every ? sv.every : '';
+        ['problem', 'message', 'key'].forEach(function (k) { $('assign-ss-int-' + k).checked = ssInt.indexOf(k) >= 0; });
+        $('assign-ss-acked').checked = !!(sv.blocked_by && sv.blocked_by.indexOf('acked') >= 0);
+        Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
         $('assign-ss-pic').hidden = true; $('assign-ss-pic').textContent = '';
         delete $('assign-ss-pstyle').dataset.touched;
@@ -3308,7 +3314,12 @@
         schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value,
         screensaver: { style: $('assign-ss-style').value, after: $('assign-ss-after').value.trim() === '' ? null : Number($('assign-ss-after').value),
           fps: $('assign-ss-fps').value.trim() === '' ? null : Number($('assign-ss-fps').value),
-          max_kbytes: $('assign-ss-kb').value.trim() === '' ? null : Number($('assign-ss-kb').value) },
+          max_kbytes: $('assign-ss-kb').value.trim() === '' ? null : Number($('assign-ss-kb').value),
+          resume_after: $('assign-ss-resume').value.trim() === '' ? null : Number($('assign-ss-resume').value),
+          every: $('assign-ss-every').value.trim() === '' ? null : Number($('assign-ss-every').value),
+          interrupt_on: ['problem', 'message', 'key'].filter(function (k) { return $('assign-ss-int-' + k).checked; }),
+          blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
+          playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,

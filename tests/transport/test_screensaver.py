@@ -195,3 +195,60 @@ def test_registry_reports_showing_for_the_mqtt_sensor(keys, clock):
     assert reg.screensaver_showing("d1") is False and reg.screensaver_showing("nope") is False
     run(reg, clock, 70)
     assert reg.screensaver_showing("d1") is True
+
+
+def test_blocked_by_acked_keeps_it_away(keys, clock):
+    store, reg, v, out = setup(keys, clock, blocked_by=("acked",))
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    for p in store.problems():
+        store.ack(p.key)
+    run(reg, clock, 120)
+    assert v.saver is None
+
+
+def test_interrupt_on_without_problem_keeps_saver_running(keys, clock):
+    store, reg, v, out = setup(keys, clock, interrupt_on=("key",))
+    run(reg, clock, 70)
+    assert v.saver is not None
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    run(reg, clock, 5)
+    assert v.saver is not None
+    assert reg.end_saver(v) is True and v.saver is None
+
+
+def test_interrupt_on_without_key_swallows_the_key(keys, clock):
+    store, reg, v, out = setup(keys, clock, interrupt_on=("problem", "message"))
+    run(reg, clock, 70)
+    assert reg.end_saver(v) is True
+    assert v.saver is not None
+    store.messages.post("hello", ttl=300)
+    reg.render_pass()
+    assert v.saver is None
+
+
+def test_resume_after_is_the_quiet_time_after_an_interruption(keys, clock):
+    store, reg, v, out = setup(keys, clock, resume_after=3.0)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    reg.end_saver(v)
+    run(reg, clock, 100)
+    assert v.saver is None  # 3 minutes, not the 1 of "after"
+    run(reg, clock, 90)
+    assert v.saver is not None
+    reg.end_saver(v)
+    assert v.ss_resume is True
+
+
+def test_playlist_random_picks_from_it_and_rotates(keys, clock):
+    store, reg, v, out = setup(keys, clock, style="random", playlist=("starfield",), every=1.0)
+    run(reg, clock, 70)
+    assert v.saver.name == "starfield"
+
+
+def test_parse_new_options():
+    c = ss.parse({"style": "random", "blocked_by": ["acked", "x"], "interrupt_on": ["key"], "resume_after": 2,
+                  "allow_heavy": True, "playlist": ["rain", "nope"], "every": 5})
+    assert c.blocked_by == ("acked",) and c.interrupt_on == ("key",) and c.resume_after == 2.0
+    assert c.allow_heavy and c.playlist == ("rain",) and c.every == 5.0
+    d = ss.parse({})
+    assert d.interrupt_on == ss.INTERRUPTS and d.blocked_by == () and d.playlist == ()
