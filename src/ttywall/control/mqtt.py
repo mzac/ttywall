@@ -29,7 +29,7 @@ from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
-from ttywall.core.screensaver import STYLES as SS_STYLES, effective as ss_effective
+from ttywall.core.screensaver import STYLES as SS_STYLES, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
@@ -322,6 +322,13 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("select", dev, dev_block, "screensaver", "Screensaver", both, command_topic=n.d_entity_set(d, "screensaver"),
             state_topic=n.d_entity_state(d, "screensaver"), options=list(SS_STYLES), icon="mdi:monitor-star",
             entity_category="config")
+        for ent_, label, mx in (("ss_after", "Screensaver after", 1440), ("ss_resume_after", "Screensaver resume after", 1440)):
+            add("number", dev, dev_block, ent_, f"{label} (minutes)", both, command_topic=n.d_entity_set(d, ent_),
+                state_topic=n.d_entity_state(d, ent_), min=0, max=mx, step=1, mode="box", unit_of_measurement="min",
+                icon="mdi:timer-sand", entity_category="config")
+        add("switch", dev, dev_block, "ss_blocked_acked", "Screensaver blocked by acknowledged problems", both,
+            command_topic=n.d_entity_set(d, "ss_blocked_acked"), state_topic=n.d_entity_state(d, "ss_blocked_acked"),
+            payload_on="ON", payload_off="OFF", icon="mdi:monitor-off", entity_category="config")
         for part, label in (("from", "Bell quiet from"), ("to", "Bell quiet to")):
             add("text", dev, dev_block, f"bell_quiet_{part}", label, both, command_topic=n.d_entity_set(d, f"bell_quiet_{part}"),
                 state_topic=n.d_entity_state(d, f"bell_quiet_{part}"), min=0, max=5, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$|^$",
@@ -633,6 +640,10 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "mode"), effective_mode(config, ds, d), True))
         out.append((n.d_entity_state(d, "bell"), effective_bell(config, ds, d), True))
         out.append((n.d_entity_state(d, "screensaver"), ss_effective(config, ds, d)[0], True))
+        sset = ss_settings(config, d, ds)
+        out.append((n.d_entity_state(d, "ss_after"), f"{sset.after:g}", True))
+        out.append((n.d_entity_state(d, "ss_resume_after"), f"{sset.resume_after:g}", True))
+        out.append((n.d_entity_state(d, "ss_blocked_acked"), _onoff("acked" in sset.blocked_by), True))
         # each part on its own (override, else the setting), so a "from" set before any "to" shows what was set (#442)
         base = getattr(config.displays.get(d), "bell_quiet", None)
         for qi, part in ((0, "from"), (1, "to")):
@@ -681,7 +692,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "lock_vt", "motion", "camera", "message",
+        valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view"}
     elif len(parts) == 4 and parts[0] == "timer":
@@ -695,7 +706,13 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity not in valid:
         return None
     p = payload.strip()
-    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt", "motion"):
+    if entity in ("ss_after", "ss_resume_after"):
+        try:
+            m = float(p)
+        except ValueError:
+            return None
+        return Command(entity, display, m) if 0 <= m <= 1440 and m == m else None
+    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt", "motion", "ss_blocked_acked"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
     if entity == "message":
@@ -1013,6 +1030,8 @@ class MqttBridge:
             c.set_bell(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name.startswith("bell_quiet_"):
             c.set_bell_quiet(d, cmd.name[len("bell_quiet_"):], v or None)  # type: ignore[arg-type,attr-defined]
+        elif cmd.name in ("ss_after", "ss_resume_after", "ss_blocked_acked"):
+            c.set_screensaver_option(d, cmd.name[3:], v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "lock_vt":
             c.set_vt_lock(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "motion":

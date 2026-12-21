@@ -1619,7 +1619,7 @@
       $('dash-id').value = o ? o.id : ''; $('dash-id').disabled = !!o || dashLocked;
       $('dash-title-in').value = d.title || ''; $('dash-every').value = d.every == null ? 0 : d.every;
       fillSelect($('dash-theme'), themeOpts(true), d.theme || '');
-      $('dash-hold').checked = d.hold_on_problem !== false;
+      $('dash-hold').checked = d.hold_on_problem !== false; $('dash-ss').value = d.screensaver || '';
       var rp = d.rotate_pages || null;
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
@@ -1652,6 +1652,7 @@
       if (dashHeader && Object.keys(dashHeader).length) doc.header = dashHeader;
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
+      if ($('dash-ss').value) doc.screensaver = $('dash-ss').value;
       var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
       if (rot.length && rot.length < dashPages.length) doc.rotate_pages = rot;
       var dw = {}; dashPages.forEach(function (p) { if (p.dwell != null) dw[p.name] = p.dwell; });

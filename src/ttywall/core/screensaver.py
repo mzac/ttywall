@@ -6,7 +6,7 @@ controller can use it. Off by default.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
@@ -82,15 +82,35 @@ def pick(cfg: ScreensaverConfig, seed: int, heavy: frozenset[str] = frozenset())
 
 def effective(config: Any, state: Mapping[str, Any], display_id: str) -> tuple[str, bool]:
     """(style, forced) in force on a display. A command, MQTT select or schedule (``state["screensaver"]``) wins
-    over ``displays.<id>.screensaver.style``; those start the saver after a short quiet time (``forced``), the
+    over ``displays.<id>.screensaver.style``, which wins over ``dashboards.<id>.screensaver``; those start the saver after a short quiet time (``forced``), the
     configured style only after ``after`` minutes."""
     d = config.displays.get(display_id)
     o = state.get("screensaver")
     if o in STYLES:
         return o, o != "off"
-    return (d.screensaver.style if d else "off"), False
+    own = d.screensaver.style if d else "off"
+    if own == "off":  # a display that sets no saver takes its dashboard's (#556); "off" on a command still wins above
+        from ttywall.core.dashboards import effective_dashboard
+
+        dash = effective_dashboard(config, state, display_id)
+        if dash is not None and dash.screensaver in STYLES:
+            return dash.screensaver, False
+    return own, False
 
 
-def settings(config: Any, display_id: str) -> ScreensaverConfig:
+def settings(config: Any, display_id: str, state: Mapping[str, Any] | None = None) -> ScreensaverConfig:
+    """The saver options of a display; ``state`` (its runtime overrides, set by MQTT entities, #556) wins over the
+    setting for ``after``, ``resume_after`` and ``blocked_by`` acked."""
     d = config.displays.get(display_id)
-    return d.screensaver if d else ScreensaverConfig()
+    cfg = d.screensaver if d else ScreensaverConfig()
+    if not state:
+        return cfg
+    ch: dict[str, Any] = {}
+    for key, name in (("ss_after", "after"), ("ss_resume_after", "resume_after")):
+        v = state.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1440:
+            ch[name] = float(v)
+    if "ss_blocked_acked" in state:
+        rest = tuple(x for x in cfg.blocked_by if x != "acked")
+        ch["blocked_by"] = rest + (("acked",) if state["ss_blocked_acked"] else ())
+    return replace(cfg, **ch) if ch else cfg

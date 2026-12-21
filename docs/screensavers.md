@@ -46,6 +46,10 @@ displays:
 that is not in `interrupt_on` is swallowed (not passed on to the dashboard) and the saver stays. Identify, a camera command,
 the screen off and graphics mode always end it. With `every` set, a random saver steps through the playlist in order.
 
+A dashboard may carry a default: `dashboards.<id>.screensaver: rain` (a Screensaver field in the dashboard form). It
+applies to displays showing that dashboard whose own `style` is `off` (the default); a display that sets a style, or a
+command, MQTT select or schedule, wins. A display cannot be set to "off" against its dashboard except by such a command.
+
 Other ways to start one (a "command"; the saver then shows after 30 seconds without a problem or a key):
 
 - MQTT: the select **Screensaver** of the display (`off`, the savers above, `random`); the state is the style in force.
@@ -57,6 +61,9 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
   optional `theme`; admin). Nothing is sent to the display.
 - MQTT: the binary sensor **Screensaver showing** of the display is on while a saver is on its screen (`screensaver_showing` in
   the display state topic), for automations.
+- MQTT: per display the numbers **Screensaver after (minutes)** and **Screensaver resume after (minutes)** and the switch
+  **Screensaver blocked by acknowledged problems** override `after`, `resume_after` and `blocked_by: [acked]` now (kept like
+  other runtime state; the web form is not changed by them). `interrupt_on`, `playlist`, `every` and `allow_heavy` have no entities.
 - API: `POST /api/v1/displays/{id}/command` with `{"command": "screensaver", "screensaver": "rain"}` (`null` = as set).
 
 ## What ends it, what keeps it away
@@ -92,5 +99,5 @@ budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames
 
 `fire`, `plasma`, `maze`, `aquarium`, `clock` and the other savers of the proposal (none of the savers is "heavy" yet, so
 `allow_heavy` changes nothing), the extruded wordmark for `wireframe`, the display's name on a `flyby` terminal, savers in
-graphics mode (a display in graphics mode shows its pictures, no saver), a default saver per dashboard, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
+graphics mode (a display in graphics mode shows its pictures, no saver), extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

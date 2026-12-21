@@ -27,6 +27,7 @@ class Dashboard:
     rotate_pages: tuple[str, ...] | None = None  # the subset that rotates (the rest: on command only)
     hold_on_problem: bool = True
     theme: str | None = None
+    screensaver: str | None = None  # #556: default saver style for displays showing this dashboard (their own style wins)
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys (#155)
     goto_key: str | None = None  # another key for the go-to page list (#273)
     header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
@@ -49,6 +50,7 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         rotate_pages=tuple(doc["rotate_pages"]) if doc.get("rotate_pages") else None,
         hold_on_problem=bool(doc.get("hold_on_problem", True)),
         theme=doc.get("theme"),
+        screensaver=doc.get("screensaver"),
         header=dict(doc.get("header") or {}),
         keys=keys,
         goto_key=_goto_key(f"dashboards.{did}", doc.get("goto_key"), keys),

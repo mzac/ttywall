@@ -1133,7 +1133,7 @@ class ViewerRegistry:
         off, graphics mode, a display too small: always). A problem that is acknowledged does not block unless
         ``blocked_by`` has ``acked``; a muted one does (mute is not "all clear")."""
         out: set[str] = set()
-        cfg = ss.settings(self.config, v.display_id)
+        cfg = ss.settings(self.config, v.display_id, dstate)
         if msgs:
             out.add("message")
         if now < v.identify_until or v.cam_override is not None or not v.screen_on:
@@ -1162,7 +1162,7 @@ class ViewerRegistry:
         if v.saver is None:
             v.ss_since = self.clock()
             return False
-        if "key" not in ss.settings(self.config, v.display_id).interrupt_on:
+        if "key" not in ss.settings(self.config, v.display_id).interrupt_on:  # interrupt_on has no override
             return True
         v.ss_since = self.clock()
         self._saver_end(v)
@@ -1177,7 +1177,7 @@ class ViewerRegistry:
             if v.saver is not None:
                 self._saver_end(v)
             return False
-        cfg = ss.settings(self.config, v.display_id)
+        cfg = ss.settings(self.config, v.display_id, dstate)
         blocked = self._saver_blocked(v, now, msgs, dstate)
         if v.saver is not None:  # a showing saver ends only on what interrupt_on names (and on "other", always)
             blocked = {b for b in blocked if b == "other" or b in cfg.interrupt_on}

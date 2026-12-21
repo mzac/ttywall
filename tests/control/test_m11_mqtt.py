@@ -240,3 +240,19 @@ def test_dashboard_buttons_cycle_through_the_controller(world):
     # a display without an assignment starts from the first / last
     b.handle_message("ttywall/display/wall/next_dashboard/set", b"PRESS")
     assert store.display_state("wall")["dashboard"] == "day"
+
+
+def test_screensaver_option_entities(world):  # #556
+    cfg, store, reg = world
+    ents = by_uid(cfg)
+    for k in ("ss_after", "ss_resume_after", "ss_blocked_acked"):
+        assert f"ttywall_desk-1_{k}" in ents
+    t = "ttywall/display/desk-1/%s/set"
+    assert parse_command(cfg, t % "ss_after", "x") is None
+    assert parse_command(cfg, t % "ss_after", "2000") is None
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message(t % "ss_after", b"3")
+    assert real.handle_message(t % "ss_blocked_acked", b"ON")
+    m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
+    assert m["ttywall/display/desk-1/ss_after/state"] == "3"
+    assert m["ttywall/display/desk-1/ss_blocked_acked/state"] == "ON"
