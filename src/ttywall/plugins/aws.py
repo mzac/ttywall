@@ -125,6 +125,14 @@ class AwsPlugin(Plugin):
         },
     }
 
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        try:
+            parse_rules(options.get("alarm_severity"))
+        except ValueError:
+            return ["alarm_severity"], "bad-entry"
+        return None
+
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
 
@@ -169,6 +177,8 @@ class AwsPlugin(Plugin):
                 q["AlarmNamePrefix"] = prefix
             status, raw = await self._send(ctx, "GET", self._cw_url(ctx), q, b"", {}, str(ctx.config["region"]),
                                            "monitoring", "DescribeAlarms")
+            if status != 200 and not raw.lstrip().startswith(b"<"):  # a proxy's or load balancer's page
+                raise self._fail(status, "", "", "DescribeAlarms")
             root = self._xml(raw)
             if status != 200:
                 err = next((e for e in root.iter() if _local(e.tag) == "Error"), None)
@@ -225,6 +235,8 @@ class AwsPlugin(Plugin):
             try:
                 res = json.loads(raw)
             except ValueError:
+                if status != 200:  # a proxy's or load balancer's page
+                    raise self._fail(status, "", "", "DescribeEvents") from None
                 raise ValueError("AWS Health answered something that is not JSON") from None
             if not isinstance(res, dict):
                 raise ValueError("unexpected answer from AWS Health")
@@ -271,8 +283,10 @@ class AwsPlugin(Plugin):
                 rows, more = await self._describe_alarms(ctx, state, MAX_ALARMS)
                 truncated = truncated or more
                 for a in rows:
-                    if not a["name"] or a["state"] != state:
-                        raise ValueError("unexpected answer from CloudWatch (alarm without name or state)")
+                    if not a["name"]:
+                        raise ValueError("unexpected answer from CloudWatch (alarm without name)")
+                    if a["state"] != state:  # changed between pages, or a server that ignores the filter
+                        continue
                     counts[state] += 1
                     if state == "ALARM":
                         low = a["name"].lower()

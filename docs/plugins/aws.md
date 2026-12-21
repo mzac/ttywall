@@ -100,7 +100,7 @@ printable characters reach the screen.
 
 Per poll, every 60 seconds by default: one `DescribeAlarms` per state (`ALARM`, plus `INSUFFICIENT_DATA` when
 enabled), 100 alarms per page, at most 10 pages; with `health` one `DescribeEvents` (also paged, at most 200
-events). CloudWatch's `DescribeAlarms` is free of charge and well inside its rate limit at this interval. Answers
+events). At this interval that is about 45,000 to 90,000 requests a month, well inside CloudWatch's free tier of API requests and its rate limit; raise `interval` when other tools use the same account's API allowance. Answers
 larger than 8 MiB fail the source; XML with a DTD is refused. `Test` asks one alarm (and one page of events).
 
 Not built (left for later): month-to-date cost against a budget (Cost Explorer charges per request), credentials

@@ -67,9 +67,19 @@ def test_sigv4_matches_the_published_get_vanilla_style_vector():
              "application/x-www-form-urlencoded; charset=utf-8"}, when=datetime(2015, 8, 30, 12, 36, tzinfo=timezone.utc))
     assert h["Authorization"].endswith("Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7")
     assert canonical_query({"b": "a b", "a": "~x/y"}) == "a=~x%2Fy&b=a%20b"
+    # aws-sig-v4-test-suite: get-vanilla and get-vanilla-query-order-key-case (service "service", host example)
+    for q, want in (({}, "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"),
+                    ({"Param2": "value2", "Param1": "value1"},
+                     "b97d918cfa904a5beff61c982a1b6f458b799221646efd99d3219ec94cdf2500")):
+        h = sign("GET", "https://example.amazonaws.com/", q, b"", region="us-east-1", service="service",
+                 access_key="AKIDEXAMPLE", secret_key="wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+                 when=datetime(2015, 8, 30, 12, 36, tzinfo=timezone.utc))
+        assert h["Authorization"].endswith("Signature=" + want)
 
 
 def test_rules_are_parsed_and_checked():
+    assert AwsPlugin.check_config({"alarm_severity": ["prod-*=crit"]}) is None
+    assert AwsPlugin.check_config({"alarm_severity": ["prod-*=loud"]}) == (["alarm_severity"], "bad-entry")
     assert parse_rules(["Prod-*=crit", " ", "x=warn"]) == [("prod-*", Severity.CRIT), ("x", Severity.WARN)]
     for bad in (["nothing"], ["a=loud"], ["=crit"]):
         with pytest.raises(ValueError, match="alarm_severity"):
@@ -209,6 +219,12 @@ async def test_malformed_answers_raise_nothing_invented(aws):
     aws.raw = (503, "text/xml", "<ErrorResponse><Error><Code>ServiceUnavailable</Code></Error></ErrorResponse>")
     with pytest.raises(ConnectionError, match="503"):
         await poll(aws)
+    aws.raw = (502, "text/html", "Bad Gateway")  # a proxy's page: the status, not 'not XML'
+    with pytest.raises(ConnectionError, match="502"):
+        await poll(aws)
+    aws.raw = (403, "text/html", "Forbidden")
+    with pytest.raises(AuthError):
+        await poll(aws, alarms=False, health=True)
 
 
 async def test_only_reads_and_secret_never_leaks(aws, caplog):
