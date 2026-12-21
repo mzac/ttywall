@@ -301,6 +301,11 @@ class AwsPlugin(Plugin):
                 svc = str(e.get("service") or "AWS")
                 region = str(e.get("region") or "global")
                 code = str(e.get("eventTypeCode") or "event")
+                # AWS_EC2_OPERATIONAL_ISSUE -> "operational issue" (the service is already in the title)
+                for pre in (f"AWS_{svc}_".upper(), "AWS_"):
+                    if code.upper().startswith(pre) and len(code) > len(pre):
+                        code = code[len(pre):]
+                        break
                 items.append(Item(f"health/{arn}", f"{svc} ({region})", Severity.parse(sev_map.get(cat, "warn")),
                                   code.replace("_", " ").lower()[:80], since=self._time(e.get("startTime")),
                                   labels={"kind": "health", "category": cat, "status": status, "service": svc,
