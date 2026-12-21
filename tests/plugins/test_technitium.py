@@ -55,7 +55,8 @@ def test_schema_is_valid_and_strict():
                                         "token_file": "/run/secrets/t", "interval": 60})
     for bad in ({"id": "t", "type": "technitium"}, {"id": "t", "type": "technitium", "url": "https://x", "token": "c"},
                 {"id": "t", "type": "technitium", "url": "https://x", "stats_range": "Forever"},
-                {"id": "t", "type": "technitium", "url": "https://x", "severity": {"dns_down": "boom"}}):
+                {"id": "t", "type": "technitium", "url": "https://x", "severity": {"zone_expired": "boom"}},
+                {"id": "t", "type": "technitium", "url": "https://x", "severity": {"dns_down": "crit"}}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(TechnitiumPlugin, bad)
     assert TechnitiumPlugin.api == 1 and set(TechnitiumPlugin.secrets) == {"token"}
@@ -103,12 +104,14 @@ async def test_zone_problems_appear_and_clear(tn):
     tn.zones.append({"name": "sync.example.org", "type": "Secondary", "syncFailed": True})
     tn.zones.append({"name": "ntf.example.org", "type": "Primary", "notifyFailed": True})
     tn.zones.append({"name": "off.example.org", "type": "Secondary", "isExpired": True, "disabled": True})
+    tn.zones.append({"name": "localhost", "type": "Primary", "internal": True, "notifyFailed": True})
     snap = await poll(tn)
     items = by_key(snap)
     assert items["zone:old.example.org"].severity is Severity.CRIT
     assert items["zone:sync.example.org"].severity is Severity.WARN
     assert items["zone:ntf.example.org"].severity is Severity.WARN
-    assert "zone:off.example.org" not in items and snap.facts["zones_problem"] == 3
+    assert "zone:off.example.org" not in items and "zone:localhost" not in items
+    assert snap.facts["zones_problem"] == 3 and snap.facts["zones"] == 5
     snap = await poll(tn, severity={"zone_expired": "warn"})
     assert by_key(snap)["zone:old.example.org"].severity is Severity.WARN
     tn.zones[:] = tn.zones[:2]

@@ -26,7 +26,6 @@ into logs or error texts. Use `ca_file` or `fingerprint` for an internal certifi
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.protection_off` | `ok` / `info` / `warn` / `crit` | `"warn"` | **protection off.** |
 | `severity.protection_long` | `ok` / `info` / `warn` / `crit` | `"crit"` | **protection long.** |
-| `severity.dns_down` | `ok` / `info` / `warn` / `crit` | `"crit"` | **dns down.** |
 | `severity.zone_expired` | `ok` / `info` / `warn` / `crit` | `"crit"` | **zone expired.** |
 | `severity.zone_sync_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **zone sync failed.** |
 | `severity.zone_notify_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **zone notify failed.** |
@@ -52,9 +51,10 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Technitium not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
 | Token rejected or access denied | `auth failed`, not retried quickly |
 
-Disabled zones are ignored. At most 50 zone problems are listed (worst first). `zone_*` items exist only while the
-condition lasts. `severity.dns_down` is kept for the shared widgets: when the API answers, the server runs, so a down
-server shows as a failed source instead.
+Disabled zones and Technitium's built-in internal zones are ignored (the `zones` fact counts the zones that are
+checked). At most 50 zone problems are listed (worst first). `zone_*` items exist only while the condition lasts.
+There is no `dns_down` setting: when the API answers, the server runs, so a down server shows as a failed source
+instead.
 
 ## Widgets
 

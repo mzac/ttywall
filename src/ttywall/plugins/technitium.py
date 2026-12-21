@@ -15,6 +15,8 @@ from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snaps
 import ttywall.plugins._dnsblock as D
 from ttywall.plugins._common import parse_iso
 
+# dns_down is not an option here: when the API answers, the server runs (an unreachable server is a failed
+# source); the key stays because the shared protection_items() reads it.
 SEVERITY_DEFAULTS = {"protection_off": "warn", "protection_long": "crit", "dns_down": "crit",
                      "zone_expired": "crit", "zone_sync_failed": "warn", "zone_notify_failed": "warn"}
 MAX_ZONE_ITEMS = 50
@@ -56,7 +58,7 @@ class TechnitiumPlugin(Plugin):
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": D.SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
-                                        for k, d in SEVERITY_DEFAULTS.items()},
+                                        for k, d in SEVERITY_DEFAULTS.items() if k != "dns_down"},
                          "x-ttywall": {"order": 6, "advanced": True}},
         },
     }
@@ -144,9 +146,12 @@ class TechnitiumPlugin(Plugin):
         if not isinstance(rows, list):
             raise ValueError("zones list expected")
         out: list[Item] = []
+        counted = 0
         for z in rows:
-            if not isinstance(z, dict) or z.get("disabled"):
+            # disabled zones and Technitium's built-in internal zones (localhost, reverse zones) are not checked
+            if not isinstance(z, dict) or z.get("disabled") or z.get("internal"):
                 continue
+            counted += 1
             name = str(z["name"])[:80]
             if z.get("isExpired"):
                 level, detail = sev["zone_expired"], "zone expired"
@@ -159,7 +164,7 @@ class TechnitiumPlugin(Plugin):
             out.append(Item(f"zone:{name}", f"zone {name}", Severity.parse(level), detail,
                             labels={"kind": "technitium", "type": str(z.get("type") or "")[:20]}))
         out.sort(key=lambda i: (-int(i.severity), i.key))
-        return out[:MAX_ZONE_ITEMS], len(rows)
+        return out[:MAX_ZONE_ITEMS], counted
 
     async def test(self, ctx: Context) -> str:
         s = await self._get(ctx, "/api/settings/get")
