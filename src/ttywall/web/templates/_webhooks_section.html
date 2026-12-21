@@ -30,9 +30,21 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 <label>Deliveries per minute <input id="f-rate" type="number" min="1" max="600" value="30" aria-label="deliveries per minute"></label>
 <label class="inline"><input type="checkbox" id="f-enabled" checked> enabled</label>
 </p>
-<p><label>Rules (JSON list) <textarea id="f-rules" rows="14" cols="80" spellcheck="false" aria-label="rules"></textarea></label></p>
+<div class="rules-head actions" role="group" aria-label="rule editor mode">
+<strong>Rules</strong>
+<button type="button" id="mode-form" class="cfg" aria-pressed="true">Form</button>
+<button type="button" id="mode-json" class="cfg" aria-pressed="false">JSON</button>
+</div>
 <p class="dim" id="f-help"></p>
-<p>Each rule: <code>when</code> (a condition or a list of them, all must hold: <code>path == "value"</code>, <code>!=</code>, <code>in [..]</code>, <code>exists</code>, <code>[*]</code> for any element), <code>do</code> (<code>page</code>, <code>dashboard</code>, <code>screen</code>, <code>identify</code>, <code>camera</code>, <code>message</code>), <code>displays</code>, <code>for</code>, <code>cooldown</code>.</p>
+<div id="rules-form">
+<div id="rules-list"></div>
+<p><button type="button" id="rule-add" class="cfg">Add a rule</button></p>
+<datalist id="dl-cameras"></datalist>
+</div>
+<div id="rules-json" hidden>
+<p><label>Rules (JSON list) <textarea id="f-rules" rows="14" cols="80" spellcheck="false" aria-label="rules"></textarea></label></p>
+<p>Each rule: <code>when</code> (a condition or a list of them, all must hold: <code>path == "value"</code>, <code>!=</code>, <code>in [..]</code>, <code>exists</code>, <code>[*]</code> for any element), <code>do</code> (<code>page</code>, <code>dashboard</code>, <code>screen</code>, <code>identify</code>, <code>camera</code>, <code>message</code>, <code>problem</code>, <code>clear</code>), <code>displays</code>, <code>for</code>, <code>cooldown</code>. The form covers these; use JSON for anything it cannot show (it tells you when).</p>
+</div>
 <p class="actions"><button type="submit" class="cfg primary">Save</button> <button type="button" id="f-cancel" class="cfg">Cancel</button></p>
 </form>
 </section>

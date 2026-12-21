@@ -32,6 +32,12 @@ POST http://<server>:8080/api/v1/hooks/<id>/<secret>
 
 ## A webhook and its rules
 
+In the web interface the rules are edited with a **form**: per rule a name, conditions (path, operator, value; several
+values for "is one of" separated by commas, text without quotes), the actions with pickers for pages, dashboards, displays
+and cameras (the camera list comes from the camera sources; a name can also be typed), `for` and `cooldown`. The **JSON**
+button shows the same rules as the data below and takes edits back. Rules the form cannot show (a condition outside the
+simple `path operator value` shape, extra fields) stay in the JSON editor, which says why.
+
 ```yaml
 webhooks:
   protect:
@@ -107,7 +113,7 @@ at most 12 steps and 300 characters. A bad condition is refused when saved, with
 
 ## Presets
 
-The form's "Start from" fills the rules; the paths and values below are synthetic.
+The "Start from" list fills the rules (form and JSON); the paths and values below are synthetic.
 
 | Preset | For |
 |---|---|
@@ -135,5 +141,5 @@ refused calls that do not name a valid webhook count under `hook="-"`).
 
 ## Not built yet
 
-A form editor for the rules (the form takes the rules as JSON), dashboards of a rule followed when they are renamed
+Dashboards of a rule followed when they are renamed
 (dashboards cannot be renamed yet).
