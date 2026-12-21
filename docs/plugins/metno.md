@@ -7,7 +7,7 @@ fields another source lacks. Read-only: one `GET` per poll, nothing else.
 
 MET Norway's terms ask for an identifying User-Agent (ttywall sends one without personal data), at most four decimals
 in the coordinates and not more than a few requests per hour: the default poll is every 30 minutes, and the data
-changes hourly anyway. Data is licensed CC BY 4.0 and NLOD: credit "MET Norway" when you show it publicly.
+changes hourly anyway; an `interval` under 5 minutes is refused. Data is licensed CC BY 4.0 and NLOD: credit "MET Norway" when you show it publicly.
 
 ## The account to create: none
 
@@ -60,3 +60,8 @@ Contract fields filled: temperature, dew point, humidity, sea-level pressure, wi
 no gust), cloud cover, condition and condition code (from MET Norway's symbol code), observation time, today's high,
 low and rain, `hourly` and `daily`. Feels like, pressure trend and tendency, UV and the rest stay blank (`---`).
 Widgets: `current`, `hourly`, `daily`, `problems` and the professional panels the fields can feed.
+
+The days are cut in `timezone`. Today's high, low and rain count from the current hour on (a forecast, not what has
+already fallen). Past about 60 hours the feed is 6-hourly: a day's high and low then include each period's forecast
+maximum and minimum. The feed's last day, when it ends before the evening, is left out rather than shown with a
+partial high and low. The compact feed has no precipitation probability, so the chance-of-rain row stays `-`.

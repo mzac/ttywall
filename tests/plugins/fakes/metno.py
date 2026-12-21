@@ -27,6 +27,8 @@ def compact(hours: int = 72) -> dict[str, Any]:
         if n % 6 == 0:
             d["next_6_hours"] = {"summary": {"symbol_code": SYMBOLS[(n // 6) % len(SYMBOLS)]},
                                  "details": {"precipitation_amount": 1.0, "probability_of_precipitation": 30}}
+            if n >= 60:
+                d["next_6_hours"]["details"].update(air_temperature_max=12.5, air_temperature_min=-3.5)
         rows.append({"time": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "data": d})
     return {"type": "Feature", "properties": {"meta": {"units": {}}, "timeseries": rows}}
 
@@ -36,7 +38,9 @@ class FakeMetNo(FakeBase):
         super().__init__()
         self.status_override: int | None = None
         self.raw: str | None = None
+        self.status: int = 200
         self.user_agents: list[str] = []
+        self.hours = 72
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.user_agents.append(request.headers.get("User-Agent", ""))
@@ -46,4 +50,4 @@ class FakeMetNo(FakeBase):
             return web.Response(status=self.status_override)
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
-        return web.json_response(compact())
+        return web.json_response(compact(self.hours), status=self.status)

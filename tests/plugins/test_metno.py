@@ -45,7 +45,7 @@ async def test_contract_facts(fake):
     assert (f["temp_unit"], f["wind_unit"], f["pressure_unit"], f["rain_unit"]) == ("C", "km/h", "hPa", "mm")
     assert f["condition_code"] == "partly_cloudy" and f["place"] == "Null Island"
     assert len(f["hourly"]) == 24 and f["hourly"][0]["time"] == "2026-12-17T14:00"
-    assert f["daily"][0]["date"] == "2026-12-17" and len(f["daily"]) == 4
+    assert f["daily"][0]["date"] == "2026-12-17" and len(f["daily"]) == 3  # Dec 20 ends at 13:00: left out
     assert f["temp_high"] == f["high"]
     assert wx.check_facts(f, MetNoPlugin.weather_fields) == []
     assert fake.violations == [] and len(fake.requests) == 1
@@ -111,3 +111,26 @@ async def test_location_secret_never_leaks(fake, caplog):
     blob += "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("aiohttp.access"))
     for part in ("12.3", "65.4", "12.35", "65.43"):
         assert part not in blob
+
+
+def test_check_config():
+    assert MetNoPlugin.check_config({}, interval=1800) is None
+    assert MetNoPlugin.check_config({}, interval=60)[0] == ["interval"]
+    assert MetNoPlugin.check_config({"timezone": "Mars/Olympus"})[0] == ["timezone"]
+    assert MetNoPlugin.check_config({"timezone": "Europe/Oslo"}) is None
+
+
+async def test_bad_time_zone_is_named(fake):
+    with pytest.raises(ValueError, match="time zone"):
+        await poll(fake, timezone="Mars/Olympus")
+
+
+async def test_deprecated_answer_and_six_hourly_days(fake):
+    """203 (API version deprecated) still carries valid data; past 60 h the feed is 6-hourly and a day's high/low
+    takes the periods' extremes."""
+    fake.status, fake.hours = 203, 120
+    f = (await poll(fake)).facts
+    assert f["temperature"] == 10.0
+    by_day = {d["date"]: d for d in f["daily"]}
+    assert by_day["2026-12-20"]["high"] == 12.5 and by_day["2026-12-20"]["low"] == -3.5
+    assert "2026-12-22" not in by_day   # the feed ends at 13:00 that day

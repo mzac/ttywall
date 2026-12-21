@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
@@ -21,6 +21,7 @@ import ttywall.plugins.weather as ow
 
 DEFAULT_URL = "https://api.met.no"
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
+MIN_INTERVAL = 300.0  # MET Norway's terms: no more often than needed; the forecast changes about hourly
 MS_TO = {"kmh": 3.6, "ms": 1.0, "mph": 2.236936, "kn": 1.943844}
 
 # symbol_code (without _day/_night/_polartwilight) -> the WMO code the shared widgets describe
@@ -39,6 +40,13 @@ def wmo_of_symbol(symbol: Any) -> int | None:
     if "thunder" in base:
         return 95
     return _SYMBOLS.get(base)
+
+
+def _zone(name: Any) -> ZoneInfo:
+    try:
+        return ZoneInfo(str(name or "UTC"))
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("unknown time zone: use an IANA name such as Europe/Oslo") from None
 
 
 def _n(v: Any) -> float | None:
@@ -85,17 +93,28 @@ class MetNoPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
 
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
+        if interval is not None and interval < MIN_INTERVAL:
+            return ["interval"], "MET Norway asks not to poll more often than needed: use 5m or more"
+        try:
+            _zone(options.get("timezone"))
+        except ValueError as e:
+            return ["timezone"], str(e)
+        return None
+
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         loc = ctx.secret("location")
         if not loc:
             raise ValueError("the location secret is not set (lat,lon in decimal degrees)")
         lat, lon = parse_location(loc)
+        _zone(cfg.get("timezone"))  # a bad option fails with its own message, not as "unexpected answer"
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         params = {"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"}
         async with ctx.http().get(f"{base}/weatherapi/locationforecast/2.0/compact", params=params,
                                   headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as r:
-            if r.status != 200:
+            if r.status not in (200, 203):  # 203: this API version is deprecated, the data is still valid
                 raise ConnectionError(f"MET Norway answered HTTP {r.status}")
             try:
                 body = await r.json(content_type=None)
@@ -111,10 +130,10 @@ class MetNoPlugin(Plugin):
                                     labels={"kind": "weather"}),), facts=facts)
 
     def _facts(self, body: Any, cfg: Mapping[str, Any]) -> dict[str, Any]:
+        tz = _zone(cfg.get("timezone"))
         units = cfg.get("units") or "metric"
         wind = cfg.get("wind_unit") or ow.DEFAULT_WIND[units]
         hours, days = int(cfg.get("hours") or 24), int(cfg.get("days") or 7)
-        tz = ZoneInfo(str(cfg.get("timezone") or "UTC"))
         imp = units == "imperial"
         temp = (lambda c: None if c is None else c * 9 / 5 + 32) if imp else (lambda c: c)
         rain = (lambda mm: None if mm is None else mm / 25.4) if imp else (lambda mm: mm)
@@ -155,12 +174,18 @@ class MetNoPlugin(Plugin):
         per_day: dict[date, dict[str, Any]] = {}
         for ts, d in series:
             lt = local(ts)
-            day = per_day.setdefault(lt.date(), {"t": [], "rain": 0.0, "have_rain": False, "pop": None, "code": None, "gap": 99})
+            day = per_day.setdefault(lt.date(), {"t": [], "rain": 0.0, "have_rain": False, "pop": None, "code": None,
+                                                 "gap": 99, "until": 0})
             t_ = _n(d["instant"]["details"].get("air_temperature"))
             if t_ is not None:
                 day["t"].append(t_)
-            step = d.get("next_1_hours") or d.get("next_6_hours")
+            step, span = (d["next_1_hours"], 1) if d.get("next_1_hours") else (d.get("next_6_hours"), 6)
             if step:
+                day["until"] = max(day["until"], lt.hour + span)
+                if span == 6:  # the 6-hourly part of the feed: the period's extremes, not only the instants
+                    det6 = step.get("details") or {}
+                    day["t"] += [x for x in (_n(det6.get("air_temperature_max")), _n(det6.get("air_temperature_min")))
+                                 if x is not None]
                 amt = _n((step.get("details") or {}).get("precipitation_amount"))
                 if amt is not None:
                     day["rain"] += amt
@@ -179,7 +204,7 @@ class MetNoPlugin(Plugin):
             if dd < today or len(daily) >= days:
                 continue
             v = per_day[dd]
-            if not v["t"]:
+            if not v["t"] or (dd > today and v["until"] < 18):  # the feed's last day, cut short: no high/low of it
                 continue
             daily.append({"date": dd.isoformat(), "high": rnd(temp(max(v["t"]))), "low": rnd(temp(min(v["t"]))),
                           "rain": rnd(rain(v["rain"])) if v["have_rain"] else None,
