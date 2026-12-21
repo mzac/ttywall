@@ -749,6 +749,33 @@ golden test **fails on purpose** after creating the file: read the frames, run i
 its own `.venv`, run it with the interpreter that has the dependencies:
 `PYTHONPATH=src /path/to/.venv/bin/python scripts/plugin-check <name>`.
 
+### Ticketing adapters (shared base `plugins/_tickets.py`)
+
+A source for tickets, issues, incidents or pull requests is a small adapter on `ttywall.plugins._tickets` (the model of
+issue #94; `github`, `gitlab`, `jira` and `pagerduty` are the examples). The adapter authenticates, sends one fixed
+read request per configured queue (and at most one count request), maps the answer to `Ticket` objects and calls
+`queue_result`; the base owns everything else.
+
+- **Queues**: the option `queues` is a list of text lines `name | options | query` (`parse_queues`; the query is sent only
+  as a parameter of the adapter's fixed read endpoints; errors name the line, never its text). Line options: `title`,
+  `max`, `warn`, `crit`, `oldest`, `kind`, `show`, `count_only`. At most 20 queues.
+- **Severity**: priority `p1` crit, `p2` warn, the rest info; a breached or at-risk SLA raises it; `unassigned_after`
+  optional; every name overridable in the `severity` option. `acked_when: assigned` sets `upstream_ack` for a ticket
+  somebody has, except while an SLA is at stake. Nothing is ever acknowledged or assigned in the source.
+- **Privacy** (`show`): `ids` (default), `titles`, `counts`. A queue may be stricter than the instance, never looser.
+  What is not shown must not be requested: in `ids` and `counts` mode leave the title out of the field list sent to the
+  source and assert it in a test on the fake server's request log. Never request descriptions, comments, requesters or
+  e-mail addresses. `show_assignee` (default off) adds the assignee's name.
+- **Items and facts**: one item per listed ticket (`ticket/<id>`, `pr/<id>`), one `queue/<name>` item carrying the
+  backlog thresholds, facts `<queue>_open`, `_p1`..`_p5`, `_unassigned`, `_oldest_age`, `_more`, `_history`, and the
+  totals (`totals`, `record_history`). Counts must come from the source's count endpoint where there is one.
+- **Widgets**: `widgets()` returns `tickets`, `queues`, `tiles` (and `runs` for CI); an adapter reuses them and has golden
+  frames in all three privacy modes.
+- **Tests**: `tests/plugins/test_tickets_base.py` covers the base and checks the contract of every adapter (category
+  `ticketing`, write-only secrets, `show` enum with default `ids`); add yours to its parametrised list. The adapter's own
+  tests cover the closed `(method, path)` allow-list (the fake server saw nothing else), the secret in no item, log or
+  snapshot, "title not requested", rate limits and a bad query that makes only that queue `unknown`.
+
 ### Category, summary and keywords (API 1.5)
 
 "Add a source" in the web interface is a searchable picker. It lists each type by `category` and matches the
