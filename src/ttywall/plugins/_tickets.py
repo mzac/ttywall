@@ -45,6 +45,7 @@ class Ticket:
     assignee: str = ""
     sla: str = ""  # "" | "risk" | "breached" (a source with service levels, e.g. Jira Service Management)
     in_progress: bool = False  # somebody works on it (a source with such a state, or a label mapped to it)
+    on_hold: bool = False  # waiting on somebody else (e.g. Jira's on_hold_statuses): acknowledged, SLA not judged
 
 
 @dataclass(frozen=True)
@@ -202,9 +203,9 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
         alert = t.kind == "alert"  # an alert is acknowledged, not assigned
         acked_word = ("acknowledged" if alert else "assigned") if t.assigned else ("unacknowledged" if alert else "unassigned")
         detail = " - ".join(x for x in (_tag(t), t.group, acked_word,
-                                        "in progress" if t.in_progress else "",
+                                        "on hold" if t.on_hold else "in progress" if t.in_progress else "",
                                         {"risk": "SLA at risk", "breached": "SLA breached"}.get(t.sla, "")) if x)
-        state = "in_progress" if t.in_progress else ("acknowledged" if alert else "assigned") if t.assigned else "open"
+        state = "on_hold" if t.on_hold else "in_progress" if t.in_progress else ("acknowledged" if alert else "assigned") if t.assigned else "open"
         labels = {"kind": t.kind, "queue": name, "priority": t.priority or "none", "id": t.id, "group": t.group,
                   "state": state, "assigned": "yes" if t.assigned else "no"}
         if t.sla:
@@ -215,7 +216,7 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
             labels["assignee"] = clean(t.assignee, 40)
         label_title = f"{t.id} {clean(t.title)}" if show == "titles" and t.title else t.id
         items.append(Item(key, label_title, s, detail[:80], since=t.opened or None,
-                          upstream_ack=(t.assigned or t.in_progress) and o.acked_when == "assigned" and not t.sla,  # a service level at stake still flashes
+                          upstream_ack=t.on_hold or ((t.assigned or t.in_progress) and o.acked_when == "assigned" and not t.sla),  # a service level at stake still flashes
                           labels=labels))
     qs = Severity.OK
     if q.crit is not None and res.total >= q.crit:

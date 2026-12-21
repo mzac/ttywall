@@ -32,6 +32,7 @@ site).
 | `sla_fields` | list of text |  | **SLA fields.** Jira Service Management: one custom field id per line (customfield_10030). A breached SLA counts as a problem, one close to breaching as a warning |
 | `sla_warn_within` | string | `"30m"` | **SLA at risk within.** e.g. 30m or 2h *Advanced.* |
 | `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: an issue somebody is assigned to does not flash (not when its SLA is at stake) *Advanced.* |
+| `on_hold_statuses` | list of text |  | **On-hold statuses.** One status name per line (Waiting for customer). An issue in one of them counts as acknowledged and its SLA is not judged *Advanced.* |
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
 | `show_assignee` | boolean | `false` | **Show the assignee.** *Advanced.* |
 | `priority_map` | list of text |  | **Priority names.** One per line: Jira priority name = p1 (p1 to p5); adds to the defaults (Highest, Blocker, Critical = p1; High, Major = p2; Medium = p3; Low, Minor = p4; Lowest, Trivial = p5) *Advanced.* |
@@ -90,7 +91,10 @@ cycle of every field is read: **breached** (or a negative remaining time) is `sl
 `sla_warn_within` (default 30m) or less is `sla_risk` (warn). A paused clock and cycles already finished are not
 problems. The worst field wins. Label `sla` (`breached` / `risk`) on the item, detail text "SLA breached", facts
 `sla_breached` and `sla_risk` (issues among the listed ones). Only issues that are listed (up to `max`) are judged, so
-keep `max` large enough for the SLA queue. Without `sla_fields` nothing about SLAs is requested.
+keep `max` large enough for the SLA queue. Per queue the facts `<queue>_sla_breached` and `<queue>_sla_risk` count the
+same among that queue's listed issues. Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer; case does
+not matter) count as acknowledged even with `acked_when: never`, their SLA is not judged, and they carry the label
+`state: on_hold` and "on hold" in the detail. A queue that failed or is `count_only` gets no per-queue SLA facts. Without `sla_fields` nothing about SLAs is requested.
 
 ## What counts as a problem
 

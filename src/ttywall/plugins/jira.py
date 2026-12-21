@@ -109,20 +109,25 @@ class JiraPlugin(Plugin):
             "sla_warn_within": {"type": "string", "default": "30m", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$",
                                 "title": "SLA at risk within", "description": "e.g. 30m or 2h",
                                 "x-ttywall": {"order": 7, "advanced": True}},
+            "on_hold_statuses": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 100},
+                                 "title": "On-hold statuses",
+                                 "description": "One status name per line (Waiting for customer). An issue in one of "
+                                                "them counts as acknowledged and its SLA is not judged",
+                                 "x-ttywall": {"order": 9, "advanced": True}},
             "acked_when": {"enum": ["assigned", "never"], "default": "assigned", "title": "Counts as acknowledged",
                            "description": "assigned: an issue somebody is assigned to does not flash (not when its "
                                           "SLA is at stake)", "x-ttywall": {"order": 8, "advanced": True}},
             "unassigned_after": {"type": "string", "pattern": r"^\s*(\d+(\.\d+)?\s*[smhd]?)?\s*$",
                                  "title": "Unassigned too long after",
-                                 "description": "e.g. 4h or 1d; empty: off", "x-ttywall": {"order": 9, "advanced": True}},
+                                 "description": "e.g. 4h or 1d; empty: off", "x-ttywall": {"order": 10, "advanced": True}},
             "show_assignee": {"type": "boolean", "default": False, "title": "Show the assignee",
-                              "x-ttywall": {"order": 10, "advanced": True}},
+                              "x-ttywall": {"order": 11, "advanced": True}},
             "priority_map": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 100},
                              "title": "Priority names",
                              "description": "One per line: Jira priority name = p1 (p1 to p5); adds to the defaults "
                                             "(Highest, Blocker, Critical = p1; High, Major = p2; Medium = p3; "
                                             "Low, Minor = p4; Lowest, Trivial = p5)",
-                             "x-ttywall": {"order": 11, "advanced": True}},
+                             "x-ttywall": {"order": 12, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
@@ -132,7 +137,7 @@ class JiraPlugin(Plugin):
                                                  "title": "unassigned for too long"},
                              "sla_breached": {"enum": SEV_CHOICES, "default": "crit", "title": "SLA breached"},
                              "sla_risk": {"enum": SEV_CHOICES, "default": "warn", "title": "SLA at risk"}},
-                         "x-ttywall": {"order": 12, "advanced": True}},
+                         "x-ttywall": {"order": 13, "advanced": True}},
         },
         "required": ["url"],
     }
@@ -216,13 +221,15 @@ class JiraPlugin(Plugin):
         if count_only:
             return "key"
         f = ["priority", "assignee", "created", "project"]
+        if ctx.config.get("on_hold_statuses"):
+            f.append("status")
         if show == "titles":
             f.append("summary")  # not requested in any other mode
         f += [str(x) for x in ctx.config.get("sla_fields") or []]
         return ",".join(f)
 
     def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str], sla_fields: list[str],
-                warn_ms: float) -> T.Ticket:
+                warn_ms: float, on_hold: frozenset[str] = frozenset()) -> T.Ticket:
         try:
             key = str(raw["key"])
             f = raw["fields"]
@@ -242,8 +249,12 @@ class JiraPlugin(Plugin):
             raise ValueError("unexpected answer from Jira (search result)") from None
         states = [sla_state(f.get(c), warn_ms) for c in sla_fields]
         sla = "breached" if "breached" in states else "risk" if "risk" in states else ""
+        st = f.get("status")
+        held = isinstance(st, dict) and str(st.get("name") or "").strip().lower() in on_hold
+        if held:  # waiting on somebody else: acknowledged, and the clock is not our problem
+            sla = ""
         return T.Ticket(key, "ticket", T.priority_of([name], pmap), bool(assignee), group, opened.timestamp(), title,
-                        who, sla)
+                        who, sla, on_hold=held)
 
     async def _search(self, ctx: Context, q: T.Queue, fields: str) -> tuple[list[Any], int, bool]:
         """(issues to list, total, total is only a lower bound)."""
@@ -291,7 +302,8 @@ class JiraPlugin(Plugin):
         issues, total, capped = await self._search(ctx, q, self._fields(ctx, show, q.count_only))
         if total < 0:
             return T.QueueResult(q, error="query rejected (HTTP 400)"), False
-        tickets = [] if q.count_only else [self._ticket(x, show, o, pmap, sla_fields, warn_ms) for x in issues]
+        on_hold = frozenset(str(x).strip().lower() for x in ctx.config.get("on_hold_statuses") or [] if str(x).strip())
+        tickets = [] if q.count_only else [self._ticket(x, show, o, pmap, sla_fields, warn_ms, on_hold) for x in issues]
         return T.QueueResult(q, tickets, total), capped
 
     # ---- the poll -------------------------------------------------------------------------------------------
@@ -331,6 +343,11 @@ class JiraPlugin(Plugin):
         if ctx.config.get("sla_fields"):
             facts["sla_breached"] = sum(1 for i in items if i.labels.get("sla") == "breached")
             facts["sla_risk"] = sum(1 for i in items if i.labels.get("sla") == "risk")
+            for res in results:  # per queue, from the listed tickets; a failed queue gets no facts (not a false 0)
+                if res.error or res.queue.count_only:
+                    continue
+                for word, key in (("breached", "sla_breached"), ("risk", "sla_risk")):
+                    facts[f"{res.queue.name}_{key}"] = sum(1 for t in res.tickets if t.sla == word)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
