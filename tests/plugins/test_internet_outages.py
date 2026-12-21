@@ -53,8 +53,8 @@ def test_schema_is_valid_and_strict():
 
 
 async def test_healthy_ongoing_and_ended(fake):
-    fake.ioda["country/DE"] = [{"start": NOW - 7200, "duration": 7300, "overall_score": 5e5}]  # still going
-    fake.ioda["country/FR"] = [{"start": NOW - 20000, "duration": 3600, "overall_score": 5e5}]  # ended
+    fake.ioda["country/DE"] = [{"start": NOW - 7200, "duration": 7300, "score": 5e5}]  # still going
+    fake.ioda["country/FR"] = [{"start": NOW - 20000, "duration": 3600, "score": 5e5}]  # ended
     snap = await poll(fake, countries=["de", "FR", "US"], asns=["64500"])
     k = by_key(snap)
     assert k["country/DE"].severity is Severity.WARN and "outage since 2h" in k["country/DE"].detail
@@ -72,7 +72,7 @@ async def test_clears_and_severity_mapping(fake):
 
 
 async def test_min_score(fake):
-    fake.ioda["country/DE"] = [{"start": NOW - 600, "duration": 700, "overall_score": 10}]
+    fake.ioda["country/DE"] = [{"start": NOW - 600, "duration": 700, "score": 10}]
     assert by_key(await poll(fake, countries=["DE"], ioda_min_score=100))["country/DE"].severity is Severity.OK
 
 
@@ -90,6 +90,16 @@ async def test_cloudflare_annotations(fake):
     assert k["country/US"].severity is Severity.OK and k["asn/64500"].severity is Severity.OK
     assert k["asn/64501"].detail.startswith("no outage")
     assert not fake.violations and all("api_token" not in p for _, p in fake.requests)
+    # one listing for all regions; the configured codes are not sent to Cloudflare
+    assert len(fake.cf_queries) == 1 and not {"location", "asn"} & set(fake.cf_queries[0])
+
+
+async def test_cloudflare_pages_through_annotations(fake):
+    other = {"startDate": "2027-01-15T06:00:00Z", "endDate": "2027-01-15T06:30:00Z", "locations": ["FR"], "asns": []}
+    fake.annotations = [other] * 150 + [{"startDate": "2027-01-15T07:00:00Z", "endDate": None, "locations": ["DE"]}]
+    snap = await poll(fake, {"api_token": TOKEN}, countries=["DE"], providers=["cloudflare"])
+    assert by_key(snap)["country/DE"].severity is Severity.WARN
+    assert [q["offset"] for q in fake.cf_queries] == ["0", "100"]
 
 
 async def test_wrong_token_is_auth_failed(fake):

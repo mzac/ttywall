@@ -9,8 +9,9 @@ internet outage is going on, from two outage observatories:
 One row per region. A region with an outage under way is a problem (`warn` by default); one whose outage ended within
 the look-back is an `ok` row saying so.
 
-Read-only: only `GET` requests. Nothing about you is sent: the requests carry the country codes and AS numbers you
-configured, never your address or position.
+Read-only: only `GET` requests. Nothing about your address or position is sent: IODA is asked per country code or AS
+number you configured; Cloudflare is asked for the list of all outage annotations in the look-back, which ttywall
+matches itself, so it learns nothing about which regions you watch.
 
 ## The account to create
 
@@ -21,8 +22,9 @@ configured, never your address or position.
 
 ## Request rate
 
-Polite: the default interval is **10 minutes**. A poll sends one IODA request per region, and with Cloudflare two
-requests (all countries, all AS numbers), each with a `User-Agent` of `ttywall`. Both services publish slowly: a shorter
+Polite: the default interval is **10 minutes**. A poll sends one IODA request per region and, with Cloudflare, one
+request for all outage annotations in the look-back (100 per page, at most 5 pages), each with a `User-Agent` of
+`ttywall`. Both services publish slowly: a shorter
 interval gains nothing. If one data source is down, regions it cannot confirm show `unknown` (never a false `ok`) unless
 the other source reports an outage; if all are down the source fails with back-off.
 
@@ -51,8 +53,11 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `api_token` | Cloudflare API token with Account > Radar > Read (only for provider cloudflare) | `api_token_file: /path` or `api_token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
-Name at least one country or AS number. IODA scores events (`ioda_min_score` drops weak ones; 0 keeps all). An IODA event
-counts as under way while its end is within 15 minutes of now. Text from the services (the cause of a Radar outage) is
+Name at least one country or AS number. IODA reports one event per signal (BGP, active probing, telescope) and scores
+each one (`ioda_min_score` drops weak ones; 0 keeps all). IODA also returns events that began before the look-back
+and still overlap it, and some (often BGP) last for days; raise `ioda_min_score` if a region stays in `OUTAGE` for a
+signal you do not care about. An IODA event counts as under way while its end is within 15 minutes of now (IODA
+extends an ongoing event to the end of the asked window). Text from the services (the cause of a Radar outage) is
 cleaned to printable ASCII and shortened.
 
 ## Widgets
@@ -68,7 +73,7 @@ and a region without outages are `ok`; a region a failing source cannot confirm 
 
 ## Facts and items
 
-Item key `country/<CC>` or `asn/<number>`; labels `state` (`outage|ended|ok|unknown`), `sources`, `since_ts`. Facts:
+Item key `country/<CC>` or `asn/<number>`; labels `state` (`outage|ended|ok|unknown`), `region`, `scope`, `providers`, `sources`, `since_ts`, `ended_ts`. Facts:
 `regions`, `outages` (regions with an outage), `provider_errors`.
 
 ## Not built

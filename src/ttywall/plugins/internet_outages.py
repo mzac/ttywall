@@ -24,6 +24,7 @@ SEVERITY_TITLES = {"outage": "Outage under way in a region", "ended": "Outage en
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 PROVIDERS = ["ioda", "cloudflare"]
 MAX_BYTES = 4_000_000
+CF_LIMIT, CF_PAGES = 100, 5  # Radar outage annotations: a few dozen a week, at most 500 read per poll
 GRACE = 900.0  # an IODA event whose end is within this of now still counts as under way
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 COUNTRY_RE = re.compile(r"^[A-Za-z]{2}$")
@@ -164,11 +165,11 @@ class InternetOutagesPlugin(Plugin):
         found: dict[str, list[dict[str, Any]]] = {r.key: [] for r in regions}
         start = datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         end = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for kind, param in (("country", "location"), ("asn", "asn")):
-            codes = [r.code for r in regions if r.kind == kind]
-            if not codes:
-                continue
-            q = urlencode([(param, ",".join(codes)), ("dateStart", start), ("dateEnd", end), ("limit", "100")])
+        # One listing of every outage annotation in the window, matched here: the request names no country or AS
+        # number (nothing about what you watch is sent), and Radar's filters take one value each.
+        for page in range(CF_PAGES):
+            q = urlencode([("dateStart", start), ("dateEnd", end), ("limit", str(CF_LIMIT)),
+                           ("offset", str(page * CF_LIMIT))])
             body = await self._get(ctx, f"{base}/client/v4/radar/annotations/outages?{q}",
                                    {"Authorization": f"Bearer {token}"}, "Cloudflare Radar")
             res = body.get("result") if isinstance(body, dict) else None
@@ -187,8 +188,10 @@ class InternetOutagesPlugin(Plugin):
                 if outage.get("outageCause"):
                     ev["cause"] = clean(str(outage["outageCause"]).replace("_", " ").lower(), 40)
                 for r in regions:
-                    if r.kind == kind and r.matches(a.get("locations"), a.get("asns")):
+                    if r.matches(a.get("locations"), a.get("asns")):
                         found[r.key].append(ev)
+            if len(ann) < CF_LIMIT:
+                break
         return found
 
     async def poll(self, ctx: Context) -> Snapshot:
