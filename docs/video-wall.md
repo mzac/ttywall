@@ -19,6 +19,12 @@ the one render, so they stay in step.
   `displays.<id>.messages` setting says, so the boxes stay lined up across the screens.
 - Bezel: `bezel: {cols: N, rows: N}` hides N cells between two screens side by side (or on top of each other), so a
   line that crosses a bezel keeps its shape.
+- Dismiss: `x` (or Esc) on any member puts the banner away on the whole wall, so every member still draws the same
+  rows; it stays away when a member (the lead too) reconnects. A page key on a member does not put the banner away
+  (on the lead it changes the wall's page, on the other members nothing).
+- Mixed sizes and profiles: members may have different sizes and fonts (a `linux` console next to an `xterm`
+  terminal); the page is rendered once for each terminal profile in use at the combined size, and every member gets its
+  own slice.
 - A member that disconnects leaves a hole: the others keep their slice, and the client's own DISCONNECTED screen
   stays local. When it returns, it gets a full repaint.
 - A display in a wall shows the text version of the page (graphics mode, screensaver and the keyboard layer are
@@ -73,5 +79,5 @@ for a second instance yet, and this has not been tried on real hardware.
 
 ## Left open
 
-Graphics pages across displays, per-wall rotation and keyboard on members, mixed terminal profiles (the page is
-rendered once per profile in use).
+Graphics pages across displays, per-wall rotation and keyboard on members, an installer option for a second client
+instance.

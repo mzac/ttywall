@@ -571,7 +571,8 @@ class Keyboard:
             self._audit(v, "key x", "dismiss message")
 
     def _go(self, v: "Viewer", page: str) -> None:
-        self.reg.dismiss_messages(v)   # a banner is a local note: going to another page puts it away
+        if not self.reg.in_wall(v):  # on a wall member a page key changes nothing and must not clear the wall's banner
+            self.reg.dismiss_messages(v)   # a banner is a local note: going to another page puts it away
         self.reg.command_by_keyboard(lambda c: c.set_page(v.display_id, page, by=self.origin(v)))
 
     def _do_page_prev(self, v, ks, now, action) -> None:
