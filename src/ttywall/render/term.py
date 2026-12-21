@@ -1,7 +1,8 @@
 """Terminal profiles and glyph sets.
 
-Two profiles: ``linux`` (the Raspberry Pi framebuffer console, 16 colours,
-Terminus font) and ``xterm`` (a laptop terminal). Unknown ``TERM`` values get
+Profiles: ``linux`` (the Raspberry Pi framebuffer console, 16 colours,
+Terminus font), ``xterm`` (a laptop terminal) and ``kmscon`` (the userspace
+console: full Unicode, its own palette). Unknown ``TERM`` values get
 the xterm profile with the ASCII glyph set (name ``xterm-ascii``).
 
 Colours are ints 0-15 in ANSI order (0 black, 1 red, 2 green, 3 yellow/brown,
@@ -143,8 +144,12 @@ LINUX = TermProfile(name="linux", colors=16, glyphs=LINUX_GLYPHS, palette=DARK16
 LINUX_BLOCKS = LINUX.with_glyphs(LINUX_BLOCKS_GLYPHS, name="linux-blocks")
 XTERM = TermProfile(name="xterm", colors=16, glyphs=UNICODE_GLYPHS, palette=None)
 XTERM_ASCII = XTERM.with_glyphs(ASCII_GLYPHS, name="xterm-ascii")
+# kmscon (#85): full Unicode fonts, but libtsm has no palette escape (OSC 4/104, ``ESC ] P``): colours come from the
+# kmscon configuration (``palette=``), so no palette is sent. kmscon sets TERM=xterm-256color, so the client has to
+# say ``--term kmscon`` (or ``term=kmscon`` in client.conf) to get this profile; it lays out like xterm.
+KMSCON = XTERM.with_glyphs(UNICODE_GLYPHS, name="kmscon")
 
-PROFILES: dict[str, TermProfile] = {"linux": LINUX, "xterm": XTERM}
+PROFILES: dict[str, TermProfile] = {"linux": LINUX, "xterm": XTERM, "kmscon": KMSCON}
 
 _XTERMISH = ("xterm", "screen", "tmux", "rxvt", "alacritty", "kitty", "foot", "vt100", "vt220", "wezterm", "ghostty", "konsole", "gnome", "putty")  # fmt: skip
 
@@ -155,6 +160,8 @@ def profile_for_term(term: str | None, glyphs: str | None = None) -> TermProfile
     t = (term or "").strip().lower()
     if t == "linux" or t.startswith("linux-"):
         return LINUX_BLOCKS if glyphs == "blocks" else LINUX
+    if t == "kmscon":
+        return KMSCON
     if t == "xterm-ascii":
         return XTERM_ASCII
     if t.startswith(_XTERMISH):

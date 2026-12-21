@@ -158,6 +158,7 @@ built.
 | `graphics` | `auto` | `auto` or `off`. With `auto` the client offers the framebuffer (`/dev/fb0`, 16/24/32 bpp, the service user in group `video`) so a display can show graphics pages when the server is set up to; text stays the default and the fallback. `off` never touches the framebuffer. Wire: docs/wire.md section 5 |
 | `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
 | `framebuffer` | `/dev/fb0` | Framebuffer device |
+| `term` | `$TERM`, else `linux` | Terminal profile sent in the hello: `linux`, `kmscon`, `xterm`; see "kmscon" below |
 | `rotate` | unset | Turn the console: `0`-`3` (quarter turns clockwise) or `0`/`90`/`180`/`270`. Unset leaves the console alone. See "Mounting the screen rotated" |
 
 ## Hardware and the operating system
@@ -319,6 +320,15 @@ The display sits on a desk, so the installer keeps it small:
 The forced HDMI mode, the EDID fallback and the blanking order on a real DVI monitor are written from the design and the
 installer's code, and not confirmed on every device. If a step above does not match yours, open an issue with the model,
 the OS and what `--status` prints.
+
+## kmscon
+
+kmscon is a userspace console with full Unicode fonts. Run on `tty1` it can show the dashboard with the Unicode glyph
+set (box drawing, half blocks, arrows) and no font patching. It sets `TERM=xterm-256color`, which would select the
+xterm profile, so say `term = kmscon` in `client.conf` (or `--term kmscon`). The profile lays out like xterm but never
+sends a palette: kmscon has no palette escape, so the colours come from kmscon's own configuration (`palette=`); set
+the 16 colours there if the default ones do not suit (a theme's palette is not sent either; its line style still applies). Console font changes (`setfont`), rotation and the framebuffer
+graphics mode belong to the kernel console and do not apply under kmscon; use `graphics = off`. Not run on real hardware.
 
 ## Mounting the screen rotated
 

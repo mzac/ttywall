@@ -115,3 +115,13 @@ def test_profiles():
     assert LINUX.palette is not None and len(LINUX.palette) == 16
     assert XTERM.palette is None and LINUX.colors == 16
     assert len(UNICODE_GLYPHS.shades) == 5 and len(UNICODE_GLYPHS.spark) == 8
+
+
+def test_kmscon_profile():
+    from ttywall.render.term import KMSCON
+    from ttywall.render.diff import attach_sequence
+
+    assert profile_for_term("kmscon") is KMSCON
+    assert profile_for_term("xterm-256color") is XTERM  # kmscon's own TERM: the client must ask for kmscon
+    assert KMSCON.glyphs is UNICODE_GLYPHS and KMSCON.palette is None
+    assert b"]4;" not in attach_sequence(KMSCON) and b"]P" not in attach_sequence(KMSCON)

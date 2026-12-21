@@ -1,0 +1,22 @@
+# Bootstrap-file form of a webhook for LibreNMS's "API" alert transport (docs/webhooks.md, "LibreNMS pushing alerts").
+# Make the hash with: printf %s "$SECRET" | sha256sum   (the URL is /api/v1/hooks/librenms/$SECRET)
+webhooks:
+  librenms:
+    title: LibreNMS alerts
+    secret_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    allow_ips: [192.0.2.10]
+    rules:
+      - name: critical alert
+        when: ['state in [1, 3, 4]', 'severity == "critical"']
+        do:
+          message: {text: "{hostname}: {name}", severity: crit, key: "{hostname}:{rule_id}"}
+        for: 1h
+      - name: warning alert
+        when: ['state in [1, 3, 4]', 'severity != "critical"']
+        do:
+          message: {text: "{hostname}: {name}", severity: warn, key: "{hostname}:{rule_id}"}
+        for: 1h
+      - name: alert recovered
+        when: ['state == 0']
+        do:
+          clear: "{hostname}:{rule_id}"

@@ -15,7 +15,7 @@ the integrator):
 | `ttywall.render.cells` | `Grid`, `Canvas`, `ATTR_BOLD`, colour ints 0-15 |
 | `ttywall.render.raster` | `PixelCanvas(w, h, glyphs)`: pixels `w` x `2h` (half-block profiles, square pixels) or `w` x `h` (stock font, `yscale` 0.5); `set`, `line` (Bresenham), `circle`/`ellipse` (midpoint), `disc_cell`, `flush(canvas)` as `▀ ▄ █` or `·`/`.`; one colour and a priority per pixel |
 | `ttywall.render.bignum` | `big_number(canvas, x, y, text, fg, scale)`, `big_size`, `fit_scale` (3x5 pixel digits for `0-9 : . -`; `GlyphSet.half_blocks` selects `▀▄█` or full blocks only) |
-| `ttywall.render.term` | `TermProfile`, `GlyphSet`, `LINUX`, `XTERM`, `XTERM_ASCII`, `profile_for_term` |
+| `ttywall.render.term` | `TermProfile`, `GlyphSet`, `LINUX`, `XTERM`, `XTERM_ASCII`, `KMSCON`, `profile_for_term` |
 | `ttywall.render.info` | `HeaderInfo` |
 | `ttywall.plugins.base` | `Plugin`, `Context`, `AuthError`, `Widget`, `PluginRegistry`, `load_registry` |
 | `ttywall.control.metrics` | `Metrics` (counter/gauge/histogram, `exposition()`) |
