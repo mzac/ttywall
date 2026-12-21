@@ -37,6 +37,17 @@ pages:
       - {widget: hz.space, at: [14, 4, 10, 5], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
+  # "Around" (#144): the sun, the pressure, and what is happening nearby. Every box reads the sources wf, hz and wx; a box
+  # whose source is missing says so, delete it or change its source.
+  example-weather-around:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: suntimes, at: [0, 0, 12, 3], title: Sun, options: {source: wf}}
+      - {widget: trend, at: [12, 0, 12, 5], title: Pressure, options: {source: wf}}
+      - {widget: hz.quakes, at: [0, 3, 12, 6], title: Earthquakes nearby}
+      - {widget: hz.space, at: [12, 5, 12, 4], title: Space weather}
+      - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
+
   # The two pages below are weather scenes (#599, docs/weather.md): on a graphics display with a true-colour framebuffer the
   # whole screen is one picture (style dashboard / pro, drawn like the design mockups); everywhere else (text displays, the
   # mirror, /view) the boxes are the page. Set `title` to the name of your place; `latitude`/`longitude` only place the sun.
@@ -77,4 +88,4 @@ dashboards:
   example-weather-pro:
     pages: [example-weather-pro]
   example-weather:
-    pages: [example-weather-now, example-weather-hours, example-weather-days]
+    pages: [example-weather-now, example-weather-hours, example-weather-days, example-weather-around]
