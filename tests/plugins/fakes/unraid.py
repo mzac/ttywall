@@ -49,7 +49,7 @@ class FakeUnraid(FakeBase):
         body = json.loads(await request.text() or "{}")
         doc = str(body.get("query") or "")
         self.documents.append(doc)
-        if not re.match(r"\s*query\b", doc) or re.search(r"\b(mutation|subscription)\b", doc):
+        if doc.lstrip().split(" ", 1)[0] != "query" or re.search(r"\b(mutation|subscription)\b", doc):
             self.violations.append((request.method, "document:" + doc[:30]))
             return web.json_response({"errors": [{"message": "not allowed"}]})
         if self.errors is not None:
