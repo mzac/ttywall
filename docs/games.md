@@ -1,6 +1,6 @@
 # Games on a display
 
-A page can be a game (issue #604: **snake** and **paddle ball**). There is no switch: a game exists only if you add a game page, and
+A page can be a game (issue #604: **snake**, **paddle ball** and **maze chase**). There is no switch: a game exists only if you add a game page, and
 nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any display, the
 text mirror and `/view`), so it needs the display's **keyboard** (`navigate` or `operate`, not `off`).
 
@@ -13,7 +13,7 @@ pages:
   snake:
     title: Snake
     game:
-      name: snake      # snake | paddle
+      name: snake      # snake | paddle | maze
       speed: 5         # 1-10 (default 5: about 8 steps a second, faster with every segment, at most 12)
       walls: true      # false: the snake comes out on the other side
 dashboards:
@@ -66,6 +66,27 @@ in a row, the best score kept per display) are in the frame title. The field nee
 rows; below that the page says it needs a bigger screen. Left / Right (and `a` / `d`) do nothing while a game runs, so a
 stray arrow does not change the page.
 
+## Maze chase
+
+An original maze game: a new maze every level, `::` crystals to pick up (10 points each), then walk to the exit `[]` (it
+opens when the last crystal is gone; clearing a level scores 50 plus 10 per level and adds a guard). `XX` guards patrol
+and chase you, somewhat slower than you below speed 8; a catch costs a life and puts you back at the start.
+
+```yaml
+pages:
+  maze:
+    title: Maze
+    game:
+      name: maze
+      guards: 2        # 1-5 guards on the first level (one more each level, at most 5)
+      lives: 3         # 1-5
+      speed: 5         # 1-10
+```
+
+Arrows or `w` `a` `s` `d` steer: you keep walking that way, and a turn you ask for is taken at the next opening. Space,
+`p` and Esc work as above. The best score is kept per display. The field needs at least 11x7 game cells (a screen of
+about 40x11); below that the page says it needs a bigger screen.
+
 ## Rules of the house
 
 - The server steps the game from a timer only while the game page is on the display and a game is running; a viewer on
@@ -75,9 +96,9 @@ stray arrow does not change the page.
   (flash, banner, hold on problem). Space goes on when you are ready; a critical problem you went on over does not pause
   the game again (a standing one does not keep you from playing), and Esc or `x` puts a banner away first.
 - The footer shows the game's keys on a game page (with `hints: always`, or while you use the keyboard).
-- Two minutes without a key end the game; the best score stays (snake: points, paddle ball: longest rally).
+- Two minutes without a key end the game; the best score stays (snake and maze: points, paddle ball: longest rally).
 - On a graphics display (mode `graphics`) the page shows the same text version.
 
 ## Left for later
 
-Pacman and other games, a computer paddle on the left, a pixel version for graphics displays, a high-score board across displays.
+Other games, a computer paddle on the left, a pixel version for graphics displays, a high-score board across displays.

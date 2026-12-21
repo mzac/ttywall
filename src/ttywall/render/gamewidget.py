@@ -17,6 +17,8 @@ def field_size(cols: int, rows: int, game: str = "snake") -> tuple[int, int] | N
     None when it is too small to play."""
     if game == "paddle":
         from ttywall.core.games.paddle import MIN_SIZE
+    elif game == "maze":
+        from ttywall.core.games.maze import MIN_SIZE
     else:
         from ttywall.core.games.snake import MIN_SIZE
 
@@ -35,9 +37,14 @@ def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows
     """``frame``: a ``SnakeFrame``/``PaddleFrame`` or None (keyboard off, or a preview). ``area``: between the header and
     the footer."""
     paddle = opts.get("name") == "paddle"
-    size = field_size(cols, rows, "paddle" if paddle else "snake")
+    maze = opts.get("name") == "maze"
+    size = field_size(cols, rows, "paddle" if paddle else "maze" if maze else "snake")
     if size is None:
-        area.text_ellipsis(0, 0, ("Paddle ball" if paddle else "Snake") + " needs a bigger screen", area.w, W.C_AMBER)
+        area.text_ellipsis(0, 0, ("Paddle ball" if paddle else "Maze chase" if maze else "Snake") + " needs a bigger screen",
+                           area.w, W.C_AMBER)
+        return
+    if maze:
+        _draw_maze(area, frame, opts, size)
         return
     if paddle:
         _draw_paddle(area, frame, opts, size)
@@ -132,6 +139,51 @@ def _draw_paddle(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[
         who = ("P1 WINS" if frame.winner == 1 else "P2 WINS") if two else ("YOU WIN" if frame.winner == 1 else "CPU WINS")
         lines = [(who, W.C_LIGHTGREEN if (two or frame.winner == 1) else W.C_RED, True),
                  (f"{sc[0]} : {sc[1]}" + ("  NEW BEST RALLY" if frame.new_high else ""), W.C_WHITE, False),
+                 ("Space to play again, Esc to stop", W.C_DIM, False)]
+    if lines:
+        _overlay(inner, lines)
+
+
+def _draw_maze(area: Canvas, frame: Any, opts: Mapping[str, Any], size: tuple[int, int]) -> None:
+    """Maze chase: ``##`` walls, ``<>`` you, ``XX`` guards, ``::`` crystals, ``[]`` the exit (bold green once open)."""
+    fw, fh = (frame.w, frame.h) if frame is not None else size
+    fw, fh = min(fw, size[0]), min(fh, size[1])
+    bw, bh = fw * CELL_W + 2, fh + 2
+    ox, oy = max(0, (area.w - bw) // 2), max(0, (area.h - bh) // 2)
+    if frame is not None:
+        sub = f"score {frame.score}  best {frame.high}  lives {frame.lives}  level {frame.level}  left {len(frame.crystals)}"
+    else:
+        sub = ""
+    inner = area.sub(ox, oy, bw, bh).box("single", "MAZE CHASE", sub, W.C_GREEN, 0, False, title_bold=True)
+    if frame is None:
+        _centre(inner, inner.h // 2 - 1, "Played with the display's keyboard", W.C_AMBER)
+        _centre(inner, inner.h // 2, "(keyboard mode navigate or operate)", W.C_DIM)
+        return
+    for y, row in enumerate(frame.walls[:fh]):
+        for x, ch in enumerate(row[:fw]):
+            if ch == "#":
+                inner.text(x * CELL_W, y, "##", W.C_BLUE)
+    for x, y in frame.crystals:
+        inner.text(x * CELL_W, y, "::", W.C_AMBER, bold=True)
+    ex, ey = frame.exit
+    inner.text(ex * CELL_W, ey, "[]", W.C_LIGHTGREEN if frame.exit_open else W.C_DIM, bold=frame.exit_open)
+    for x, y in frame.guards:
+        inner.text(x * CELL_W, y, "XX", W.C_RED, bold=True)
+    px, py = frame.player
+    inner.text(px * CELL_W, py, "<>", W.C_WHITE, bold=True)
+    lines: list[tuple[str, int, bool]] = []
+    if frame.state == "ready":
+        lines = [("MAZE CHASE", W.C_WHITE, True), ("", 0, False), ("Press Space to start", W.C_LIGHTGREEN, True),
+                 (next((t for t in ("collect all :: then reach [], dodge XX", "all ::, then [], dodge XX", "Esc back")
+                        if len(t) <= inner.w), ""), W.C_DIM, False)]
+    elif frame.state == "paused":
+        why = {"problem": "a problem needs attention", "message": "a message is showing"}.get(frame.why, "")
+        lines = [("PAUSED", W.C_AMBER, True), (why or "Space or p to go on", W.C_DIM, False)]
+        if why:
+            lines.append(("Space or p to go on", W.C_DIM, False))
+    elif frame.state == "over":
+        lines = [("CAUGHT", W.C_RED, True),
+                 (f"score {frame.score}  level {frame.level}" + ("  NEW BEST" if frame.new_high else ""), W.C_WHITE, False),
                  ("Space to play again, Esc to stop", W.C_DIM, False)]
     if lines:
         _overlay(inner, lines)
