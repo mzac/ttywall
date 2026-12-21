@@ -459,7 +459,7 @@ class HomeAssistantPlugin(Plugin):
         reader = asyncio.create_task(conn.read_loop())
         try:
             try:
-                labels = await conn.call({"type": "config/label_registry/list"})
+                labels = [] if field == "areas" else await conn.call({"type": "config/label_registry/list"})
                 if field == "labels":
                     return [{"value": str(x.get("name") or x["label_id"]), "label": str(x.get("name") or x["label_id"]),
                              "detail": str(x["label_id"]) if x.get("name") != x["label_id"] else ""} for x in labels]

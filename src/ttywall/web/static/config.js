@@ -2083,7 +2083,7 @@
       var w = layout.widgets.filter(function (x) { return x.widget === b.widget; })[0], sc = w && w.options_schema;
       return sc && sc.properties && Object.keys(sc.properties).length ? sc : null;
     }
-    function plainSchema(sc) {  // the pickers of the source forms have no handler here: drop them, keep the rest
+    function plainSchema(sc) {  // the fact pickers of the source forms have no handler here: drop them, keep the rest
       var c = JSON.parse(JSON.stringify(sc));
       (function walk(n) {
         if (!n || typeof n !== 'object') return;
