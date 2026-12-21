@@ -522,3 +522,15 @@ def test_events_widget_golden():
     facts = {"event/ev0001/at": 1_800_000_000 - 90, "event/ev0002/at": 1_800_000_000 - 30,
              "event/ev0003/at": 1_800_000_000 - 1800, "events": 3}
     check_golden("protect_events", ProtectPlugin.widgets["events"]({}), view_of(Snapshot(items=items, facts=facts), now=1_800_000_000))
+
+
+def test_event_update_with_only_the_changed_fields_keeps_the_event():
+    p = ProtectPlugin(now=lambda: 1_800_000_000.0)
+    ctx = Harness(p, {"url": "https://protect.example.com", "events": True}, {"api_key": KEY}).ctx
+    p._on_event(ctx, _ev("ev0007", "cameraSmartDetectZone", start=(1_800_000_000 - 120) * 1000))
+    p._on_event(ctx, {"type": "update", "item": {"id": "ev0007", "modelKey": "event", "smartDetectTypes": ["package"]}})
+    p._on_event(ctx, {"type": "update", "item": {"id": "ev0007", "modelKey": "event", "end": 1_800_000_000_000}})
+    assert p._events["ev0007"] == {"type": "cameraSmartDetectZone", "kind": "smart", "device": "cam0001",
+                                   "at": 1_800_000_000 - 120, "smart": ["package"]}
+    p._on_event(ctx, {"type": "update", "item": {"id": "ev0099", "modelKey": "event", "end": 1}})   # unknown, no type
+    assert "ev0099" not in p._events

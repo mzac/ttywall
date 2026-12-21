@@ -445,18 +445,22 @@ class ProtectPlugin(Plugin):
         item = msg.get("item") if isinstance(msg, dict) else None
         if not isinstance(item, dict) or item.get("modelKey", "event") != "event":
             return
-        eid, etype = str(item.get("id", "")), str(item.get("type", ""))
-        kind = self._event_kind(etype)
-        if kind is None or not re.fullmatch(_ID, eid) or kind not in (ctx.config.get("event_kinds") or ["ring", "smart"]):
+        eid = str(item.get("id", ""))
+        if not re.fullmatch(_ID, eid):
             return
-        device = str(item.get("device") or "")
+        old = self._events.get(eid) or {}       # an update may carry only the changed fields (VERIFY): merge
+        etype = str(item.get("type") or old.get("type") or "")
+        kind = self._event_kind(etype)
+        if kind is None or kind not in (ctx.config.get("event_kinds") or ["ring", "smart"]):
+            return
+        device = str(item.get("device") or old.get("device") or "")
         if not re.fullmatch(_ID, device):
             return
         at, now = _when(item.get("start")), self._now()
-        if at is None or not math.isfinite(at) or at > now + 60:     # missing, NaN or in the future: now
-            at = now
+        if at is None or not math.isfinite(at) or at > now + 60:     # missing, NaN or in the future: kept, else now
+            at = old.get("at", now)
         smart = [t for t in (_text(x, 20) for x in (item.get("smartDetectTypes") or []) if isinstance(x, str)) if t][:4] \
-            if isinstance(item.get("smartDetectTypes"), list) else []
+            if isinstance(item.get("smartDetectTypes"), list) else old.get("smart", [])
         self._events[eid] = {"type": etype, "kind": kind, "device": device, "at": at, "smart": smart}
         while len(self._events) > EVENT_KEEP:
             del self._events[min(self._events, key=lambda k: self._events[k]["at"])]
@@ -567,8 +571,10 @@ class ProtectPlugin(Plugin):
             # a new event publishes at once without reading the lists again (they keep their interval);
             # events that come together are published together (at most one publish a second for events)
             self._wake.clear()
-            try:
-                await asyncio.wait_for(self._wake.wait(), max(0.0, next_poll - time.monotonic()))
+            if reader.done():                # it ended while the lists were read: its wake-up was just cleared
+                continue
+            try:                             # at least once a minute, so old events leave on time
+                await asyncio.wait_for(self._wake.wait(), min(60.0, max(0.0, next_poll - time.monotonic())))
             except asyncio.TimeoutError:
                 continue
             if not reader.done():

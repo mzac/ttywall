@@ -128,7 +128,7 @@ from it and never sends a message (a test checks this); the events are kept in m
 `events_minutes` (default 60), at most `events_max` (default 20) of them are items `event/<id>` (camera name, what:
 "doorbell ring", "detected person", "motion") with `severity.event` (default info), and facts
 `event/<id>/{type,camera,at,label}` and `events` (count). `event_kinds` selects `ring`, `smart` (person, vehicle, animal,
-package), `motion` (camera, sensor and light motion) and `sensor` (default ring and smart). A new event publishes within about a second without reading the lists again (they keep the source's `interval`); a closed socket
+package), `motion` (camera, sensor and light motion) and `sensor` (default ring and smart). A new event publishes within about a second without reading the lists again (they keep the source's `interval`), an update that carries only the changed fields is merged into the event it names, and old events leave within a minute; a closed socket
 restarts the source with back-off and a rejected key is "auth failed". Camera events of cameras left out by `cameras`
 are dropped. The `events` widget shows them newest first (age, camera, what; option `max`).
 
