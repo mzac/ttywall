@@ -131,8 +131,10 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
 | `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
+| `redmine` | [Redmine](plugins/redmine.md) | Open Redmine issues by filter, read-only. |
 | `servicenow` | [ServiceNow](plugins/servicenow.md) | ServiceNow incidents, changes and requests by encoded query, with SLA (Table API, read-only). |
 | `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |
+| `zammad` | [Zammad](plugins/zammad.md) | Open Zammad tickets by search query (self-hosted or cloud), read-only. |
 
 **Media**
 

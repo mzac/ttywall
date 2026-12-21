@@ -78,6 +78,8 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "jsm_ops": "ttywall.plugins.jsm_ops:JsmOpsPlugin",
     "kubernetes": "ttywall.plugins.kubernetes:KubernetesPlugin",
     "kuma": "ttywall.plugins.kuma:KumaPlugin",
+    "redmine": "ttywall.plugins.redmine:RedminePlugin",
+    "zammad": "ttywall.plugins.zammad:ZammadPlugin",
     "librenms": "ttywall.plugins.librenms:LibreNMSPlugin",
     "logql": "ttywall.plugins.logql:LogqlPlugin",
     "longhorn": "ttywall.plugins.longhorn:LonghornPlugin",
