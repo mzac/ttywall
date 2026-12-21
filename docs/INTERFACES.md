@@ -1330,7 +1330,11 @@ widget (step 2, section 17.1).
   rendered with `pixels` and the option `pixels` is not `off`/`false`; `view` is None), token `("qr", sha256 of the modules,
   caption, invert)` (never the payload), `render/gfx/qrpic.py` draws whole-pixel modules as large as the box allows; a
   notice (`qr: set ...`) is text.
-- Tests: `tests/render/test_qr_pixels.py`, `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
+- **Core `history` box** is a pixel box (#162): `render/historypixels.py` (`history_model` reads the rows of every source
+  in the render pass, `HistoryPixels` made by `layout._draw_weather_box` when the page is rendered with `pixels` and the
+  option `pixels` is not `off`/`false`; `view` is None), token `("history", model, colours)` with the time axis quantised
+  to the minute and at most 480 points per row; `render/gfx/historypic.py` draws it.
+- Tests: `tests/render/test_history_pixels.py`, `tests/render/test_qr_pixels.py`, `tests/render/gfx/test_clockface.py`, `tests/transport/test_clock_layer.py`, `tests/render/test_pixel_layout.py`, `tests/render/gfx/test_layer.py`, `tests/transport/test_layer.py`,
   `tests/client/test_layer.py`, `tests/client/test_layer_e2e.py`, goldens `tests/plugins/golden/*_camera.txt`.
 
 ### 16.y Core `value` widget (issue #158)

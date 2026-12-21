@@ -118,6 +118,8 @@ FORECAST_SCHEMA: dict[str, Any] = {
 _PIXELS = {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
            "description": "auto: a picture on graphics displays that support it; off: always text"}
 
+HISTORY_SCHEMA["properties"]["pixels"] = _PIXELS   # the history graph is a picture on graphics displays (render/historypixels.py)
+
 
 def _wx_schema(**extra: Any) -> dict[str, Any]:
     return {"type": "object", "additionalProperties": False, "properties": {**_COMMON, "pixels": _PIXELS, **extra}}
@@ -375,6 +377,20 @@ def extremes(pts: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], t
     return max(pts, key=lambda p: (p[1], p[0])), min(pts, key=lambda p: (p[1], -p[0]))
 
 
+def row_scale(ext: tuple[tuple[float, float], tuple[float, float]] | None, row: Mapping[str, Any],
+              snap: float | None = None) -> tuple[float, float]:
+    """The vertical scale of a graph row: the row's ``min``/``max`` where given, else a round range around the data
+    (multiples of ``snap`` when set); 0..1 without data."""
+    lo_r, hi_r = num(row.get("min")), num(row.get("max"))
+    if ext is None:
+        return (lo_r if lo_r is not None else 0.0), (hi_r if hi_r is not None else 1.0)
+    a, b = lo_r if lo_r is not None else ext[1][1], hi_r if hi_r is not None else ext[0][1]
+    if lo_r is None or hi_r is None:
+        n_lo, n_hi = ((math.floor(a / snap) * snap, math.ceil(b / snap) * snap) if snap else nice_range(a, b))
+        a, b = (lo_r if lo_r is not None else n_lo), (hi_r if hi_r is not None else n_hi)
+    return a, b
+
+
 def draw_graph(canvas: Canvas, x: int, y: int, w: int, h: int, pts: Sequence[tuple[float, float]], lo: float, hi: float,
                hours: float, now_t: float, fg: int, style: str = "area", over: Mapping[str, Any] | None = None) -> None:
     """Block-element graph in ``w`` x ``h`` cells: time runs left to right over ``hours`` hours ending at ``now_t``,
@@ -472,14 +488,7 @@ def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, 
         now_txt = NO_VALUE if shown is None else f"{fmt_num(shown, digits)} {unit}".rstrip()
         now_fg = limit_colour(shown, r.get("thresholds")) if shown is not None else (W.C_DIM if view is not None else W.C_GREY)
         ext = extremes(pts)
-        lo_r, hi_r = num(r.get("min")), num(r.get("max"))
-        if ext is not None:
-            a, b = lo_r if lo_r is not None else ext[1][1], hi_r if hi_r is not None else ext[0][1]
-            if lo_r is None or hi_r is None:
-                n_lo, n_hi = ((math.floor(a / snap) * snap, math.ceil(b / snap) * snap) if snap else nice_range(a, b))
-                a, b = (lo_r if lo_r is not None else n_lo), (hi_r if hi_r is not None else n_hi)
-        else:
-            a, b = (lo_r if lo_r is not None else 0.0), (hi_r if hi_r is not None else 1.0)
+        a, b = row_scale(ext, r, snap)
         gfg = W.V_SPARK if live else W.C_DIM
         if block == 1:
             lw = min(12, max(4, w // 5)) + 1 if w >= 30 else 0
