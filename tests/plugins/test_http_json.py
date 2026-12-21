@@ -324,3 +324,25 @@ async def test_widgets_survive_tiny_empty_and_stale_views(svc):
         for w in HttpJsonPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+def test_preferred_size_follows_the_content():
+    """Issue #280: the table and the shared problems widget size to their rows and longest line."""
+    from ttywall.core.state import Item
+    from ttywall.plugin_api import Snapshot
+    from ttywall.plugins._common import ProblemsWidget
+    from ttywall.plugins.http_json import TableWidget
+
+    def val(n, title, detail, sev=Severity.OK):
+        return Item(f"t1/value/{n}", title, sev, detail, labels={"kind": "value"})
+
+    items = [val(1, "temp", "21.5"), val(2, "a-much-longer-name", "1234567", Severity.CRIT), val(3, "x", "1", Severity.WARN)]
+    v = view_of(Snapshot(items=items))
+    w, h = TableWidget({}).preferred_size(v, 240)
+    assert h == 3 + 3 and w >= len("a-much-longer-name") + len("1234567")
+    assert TableWidget({"max": 1}).preferred_size(v, 240)[1] == 4
+    assert TableWidget({}).preferred_size(view_of(Snapshot(items=[])), 240) == (24, 4)
+    assert TableWidget({}).preferred_size(v, 20)[0] <= 32  # never wider than the page (or the 32 floor)
+    pw, ph = ProblemsWidget({}).preferred_size(v, 240)
+    assert ph == 2 + 3 and pw >= len("a-much-longer-name")
+    assert ProblemsWidget({"max": 1}).preferred_size(v, 240)[1] == 4

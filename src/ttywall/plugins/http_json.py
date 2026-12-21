@@ -297,6 +297,15 @@ class TableWidget:
             rows.append((Cell(i.title, C_WHITE), Cell(i.detail, _fg(i), i.severity >= Severity.WARN), Cell(word, _fg(i), True)))
         draw_table(canvas, (Column("NAME", 8, 9), Column("VALUE", 6, 10, "r"), Column("STATE", 4, 4)), rows)
 
+    def preferred_size(self, view: SourceView, cols: int) -> tuple[int, int]:
+        """Issue #280: a header line and one line per value; the longest name and value wide."""
+        items = _values(view, self.endpoint)
+        items = items[: self.max] if self.max else items
+        if not items:
+            return 24, 4
+        w = max(len(i.title) for i in items) + max(len(i.detail) for i in items) + 14
+        return min(max(w, 32), max(cols, 32)), len(items) + 3
+
 
 class TilesWidget:
     """KPI blocks, one per value. Options: ``endpoint``, ``max``."""

@@ -260,6 +260,15 @@ class ProblemsWidget:
                          age, Cell(it.detail, C_GREY)))
         draw_table(canvas, PROBLEM_COLUMNS, rows)
 
+    def preferred_size(self, view: SourceView, cols: int) -> tuple[int, int]:
+        """Issue #280: a header line and one line per problem (at most ``max``); the longest title and detail wide."""
+        items = sorted(view.problems, key=lambda i: (-int(i.severity), i.title))  # the rows render() shows
+        items = items[: self.max] if self.max else items
+        if not items:
+            return 24, 4
+        w = max(len(i.title) + min(len(i.detail), 40) for i in items) + 20
+        return min(max(w, 32), max(cols, 32)), len(items) + 3
+
 
 # ---- number formatting, thresholds, meters and tiles (used by promql and http_json) --------------------------------
 

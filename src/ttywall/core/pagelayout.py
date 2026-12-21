@@ -70,6 +70,9 @@ class Spec:
 
 Hints = Mapping[str, Spec]
 """Widget name as used in a box (``<source>.<widget>`` or ``problems``) -> its declared :class:`Spec`."""
+Content = Mapping[int, tuple[int, int]]
+"""Box index -> the size in characters the widget's content asks for (``preferred_size``, issue #280); used by
+:func:`natural` and :func:`natural_fill` instead of the declared preferred size, kept between its minimum and maximum."""
 Ref = tuple[int, int]
 """Characters of the area the grid is spread over (the preview size without header and footer line)."""
 
@@ -303,7 +306,8 @@ def fill_gaps(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None =
     return at
 
 
-def _natural_rows(doc: dict[str, Any], hints: Hints | None, ref: Ref | None) -> tuple[list[list[int]], list[list[int]]]:
+def _natural_rows(doc: dict[str, Any], hints: Hints | None, ref: Ref | None,
+                  content: Content | None = None) -> tuple[list[list[int]], list[list[int]]]:
     """:func:`natural`'s packing: ``at`` for every box and the rows (box indexes, left to right) it made."""
     gc, gr = grid_of(doc)
     boxes = _boxes(doc)
@@ -312,6 +316,14 @@ def _natural_rows(doc: dict[str, Any], hints: Hints | None, ref: Ref | None) -> 
     order = sorted(range(n), key=lambda i: (_kind(widgets[i]) != "problems", i))
     mins = [min_size(w, gc, gr, hints, ref) for w in widgets]
     prefs = [default_size(w, gc, gr, hints, ref) for w in widgets]
+    for i, ch in (content or {}).items():
+        if 0 <= i < n:
+            sp = spec_of(widgets[i], hints)
+            cw, chh = max(ch[0], sp.min[0]), max(ch[1], sp.min[1])
+            if sp.max is not None:
+                cw, chh = min(cw, max(sp.max[0], sp.min[0])), min(chh, max(sp.max[1], sp.min[1]))
+            w, h = _cells((cw, chh), gc, gr, ref)
+            prefs[i] = (min(max(w, mins[i][0]), gc), min(max(h, mins[i][1]), gr))
 
     def pack(scale: float) -> tuple[list[list[int]], list[list[int]]] | None:
         at = [[0, 0, 0, 0] for _ in range(n)]
@@ -338,18 +350,20 @@ def _natural_rows(doc: dict[str, Any], hints: Hints | None, ref: Ref | None) -> 
     raise LayoutError("the boxes do not all fit at their minimum sizes: remove a box or enlarge the grid")
 
 
-def natural(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
+def natural(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None,
+            content: Content | None = None) -> tuple[list[list[int]], int]:
     """New ``at`` for every box (same order as ``boxes``) at the size its widget prefers, packed in rows in box
-    order with the Problems box first; returns it with the number of free cells left. When the preferred sizes do not
+    order with the Problems box first (``content``: sizes the widgets' content asks for, per box index); returns it with the number of free cells left. When the preferred sizes do not
     all fit the boxes shrink together towards their minimums; LayoutError when even that does not fit."""
     gc, gr = grid_of(doc)
     if not _boxes(doc):
         return [], gc * gr
-    at, _ = _natural_rows(doc, hints, ref)
+    at, _ = _natural_rows(doc, hints, ref, content)
     return at, gc * gr - sum(a[2] * a[3] for a in at)
 
 
-def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None) -> tuple[list[list[int]], int]:
+def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | None = None,
+                 content: Content | None = None) -> tuple[list[list[int]], int]:
     """:func:`natural`, then the boxes grow to use the page, up to their widget's maximum and only along the axes it
     grows on: the free width of every row is shared out among its boxes, the free height among the rows, and what is
     still free afterwards is filled as :func:`fill_gaps` does."""
@@ -357,7 +371,7 @@ def natural_fill(doc: dict[str, Any], hints: Hints | None = None, ref: Ref | Non
     boxes = _boxes(doc)
     if not boxes:
         return [], gc * gr
-    at, rows = _natural_rows(doc, hints, ref)
+    at, rows = _natural_rows(doc, hints, ref, content)
     widgets = [str(b.get("widget", "")) for b in boxes]
     maxs = [max_size(w, gc, gr, hints, ref) for w in widgets]
     grows = [spec_of(w, hints).grow for w in widgets]
