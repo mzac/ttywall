@@ -55,7 +55,7 @@ the image. The `interval` option does not matter for this backend: the list upda
 
 Default interval one hour. WUD: one request per poll to your own WUD. GitHub: one request per listed repository per poll
 (ETag, so unchanged answers are 304 and cheap), one after the other, with a `User-Agent` of `ttywall`. GitLab: two
-requests per listed project per poll (`permalink/latest` answers with a redirect to the release), no ETag. The redirect
+requests per listed project per poll (`permalink/latest` answers with a redirect to the release; the release is sent with `If-None-Match` from the ETag GitLab gave, so an unchanged release is a 304 without a body). The redirect
 is followed only to the same scheme, host and port, so the token never goes to another server.
 
 ## Options

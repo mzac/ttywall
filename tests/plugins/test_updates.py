@@ -231,6 +231,22 @@ async def test_gitlab_token_and_errors(fake):
         await poll(fake, backend="gitlab", projects=[])
 
 
+async def test_gitlab_conditional_requests(fake):
+    h = Harness(UpdatesPlugin(now=lambda: NOW), {"url": fake.url, "gitlab_url": fake.url, "backend": "gitlab",
+                                                 "projects": ["example/app:2.3.0"]})
+    try:
+        first = by_key(await h.plugin.poll(h.ctx))
+        assert fake.gl_304 == 0
+        second = by_key(await h.plugin.poll(h.ctx))
+        assert fake.gl_304 == 1  # the release body was not sent again
+        assert second["gitlab/example/app"].detail == first["gitlab/example/app"].detail
+        fake.projects["example/app"] = {**fake.projects["example/app"], "tag_name": "v9.9.9"}
+        third = by_key(await h.plugin.poll(h.ctx))
+        assert "v9.9.9" in third["gitlab/example/app"].detail  # a new release is seen
+    finally:
+        await h.sessions.close()
+
+
 async def test_gitlab_token_never_follows_a_redirect_to_another_host(fake):
     fake.gl_redirect = "http://other.example.net/api/v4/projects/1/releases/v2.4.0"
     before = len(fake.requests)

@@ -44,6 +44,7 @@ class FakeUpdates(FakeBase):
         self.projects = {k: dict(v) for k, v in PROJECTS.items()}
         self.gl_token: str | None = None  # expected GitLab PRIVATE-TOKEN
         self.gl_redirect: str | None = None  # Location for permalink/latest instead of the release's own path
+        self.gl_304 = 0
         self.status_override: int | None = None
         self.raw: str | None = None
         self.headers_seen: list[dict[str, str]] = []
@@ -77,7 +78,11 @@ class FakeUpdates(FakeBase):
                 raise web.HTTPFound(loc)
             if unquote(rest) != rel["tag_name"]:
                 return web.json_response({"message": "404 Not found"}, status=404)
-            return web.json_response(rel)
+            etag = f'"gl-{rel["tag_name"]}"'
+            if request.headers.get("If-None-Match") == etag:
+                self.gl_304 += 1
+                return web.Response(status=304)
+            return web.json_response(rel, headers={"ETag": etag})
         parts = request.path.strip("/").split("/")
         if len(parts) == 5 and parts[0] == "repos" and parts[3] == "releases" and parts[4] == "latest":
             if self.token is not None and request.headers.get("Authorization") != f"Bearer {self.token}":

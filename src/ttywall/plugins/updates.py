@@ -262,6 +262,7 @@ class UpdatesPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._etags: dict[str, tuple[str, Any]] = {}  # url -> (etag, parsed body)
+        self._gl_etags: dict[str, tuple[str, bytes]] = {}  # GitLab url -> (etag, raw body)
 
     @staticmethod
     def inherits_server_mqtt_when(raw: Mapping[str, Any]) -> bool:
@@ -397,7 +398,11 @@ class UpdatesPlugin(Plugin):
         answers 302 to ``/releases/<tag>``, and the ``PRIVATE-TOKEN`` header must never travel to another host."""
         origin = urlsplit(url)[:2]
         for _ in range(4):
-            async with ctx.http().get(url, headers=headers, allow_redirects=False) as r:
+            hit = self._gl_etags.get(url)
+            sent = {**headers, "If-None-Match": hit[0]} if hit else headers
+            async with ctx.http().get(url, headers=sent, allow_redirects=False) as r:
+                if r.status == 304 and hit:  # unchanged: the cached body, no transfer
+                    return 200, hit[1]
                 if r.status in (301, 302, 303, 307, 308):
                     nxt = urljoin(url, r.headers.get("Location") or "")
                     if urlsplit(nxt)[:2] != origin:
@@ -406,7 +411,13 @@ class UpdatesPlugin(Plugin):
                     continue
                 if r.status != 200:
                     return r.status, b""
-                return 200, await read_capped(r, MAX_BODY, "the GitLab answer")
+                raw = await read_capped(r, MAX_BODY, "the GitLab answer")
+                etag = r.headers.get("ETag")
+                if etag and len(self._gl_etags) < 500:
+                    self._gl_etags[url] = (etag, raw)
+                elif not etag:
+                    self._gl_etags.pop(url, None)
+                return 200, raw
         raise ConnectionError("GitLab redirected too often")
 
     async def _gitlab(self, ctx: Context) -> tuple[list[dict[str, Any]], int]:

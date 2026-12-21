@@ -181,3 +181,31 @@ async def test_unreachable_raises(cs):
     await cs.stop()
     with pytest.raises(aiohttp.ClientError):
         await poll(cs)
+
+
+async def test_stale_bouncer_is_unknown(cs):
+    clock = [NOW]
+    plugin = CrowdsecPlugin(now=lambda: clock[0])
+    h = Harness(plugin, {"url": cs.url, "metrics_url": f"{cs.url}/metrics", "bouncer_stale_after": 600}, SEC)
+    try:
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.OK and k["bouncer/ttywall"].severity is Severity.OK
+        clock[0] += 500
+        cs.requests_total["ttywall"] += 3  # only one bouncer keeps pulling
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.OK
+        clock[0] += 200
+        cs.requests_total["ttywall"] += 3
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.UNKNOWN and "no request for" in k["bouncer/fw-bouncer"].detail
+        assert k["bouncer/ttywall"].severity is Severity.OK
+        cs.requests_total["fw-bouncer"] = 1  # counter reset after a restart still counts as a pull
+        assert by_key(await plugin.poll(h.ctx))["bouncer/fw-bouncer"].severity is Severity.OK
+    finally:
+        await h.sessions.close()
+
+
+async def test_bouncer_metrics_unreadable_is_unknown_not_a_failure(cs):
+    k = by_key(await poll(cs, metrics_url=f"{cs.url}/nope"))
+    assert k["bouncers"].severity is Severity.UNKNOWN and k["decisions"].severity is Severity.OK
+    assert "bouncers" not in by_key(await poll(cs))

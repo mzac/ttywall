@@ -47,6 +47,7 @@ class FakeCrowdsec(FakeBase):
         self.raw: str | None = None
         self.status_override: int | None = None
         self.expire_token = False
+        self.requests_total = {"ttywall": 5, "fw-bouncer": 40}
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" or (method == "POST" and path == "/v1/watchers/login")
@@ -64,6 +65,10 @@ class FakeCrowdsec(FakeBase):
             return web.json_response({"code": 200, "token": self.token, "expire": iso(NOW + 3600)})
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
+        if path == "/metrics":
+            return web.Response(text="# TYPE cs_lapi_bouncer_requests_total counter\n" + "".join(
+                f'cs_lapi_bouncer_requests_total{{bouncer="{b}",method="GET",route="/v1/decisions"}} {n}\n'
+                for b, n in self.requests_total.items()))
         if path == "/v1/decisions":
             if request.headers.get("X-Api-Key") != self.key:
                 return web.json_response({"message": "access forbidden"}, status=403)
