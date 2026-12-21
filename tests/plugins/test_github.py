@@ -450,3 +450,14 @@ async def test_widgets_options(gh):
     out = render(T.TicketsWidget({"only": "unassigned", "max": 1}), v, 80, 8, LINUX)
     assert "app#42" in out and "app#43" not in out
     assert "no tickets" in render(T.TicketsWidget({"queue": "nothere"}), v, 40, 8, LINUX)
+
+
+def test_check_saved_anonymous_budget():
+    """Issue #540: the web save knows which secrets exist; only names are passed."""
+    q = {"queues": [f"q{n} | | is:issue" for n in range(10)]}
+    none = frozenset()
+    assert GitHubPlugin.check_saved(q, has_secrets=none, interval=60.0)[0] == ["queues"]
+    assert GitHubPlugin.check_saved(q, has_secrets=frozenset({"token"}), interval=60.0) is None
+    assert GitHubPlugin.check_saved({**q, "token_env": "GH_TOKEN"}, has_secrets=none, interval=60.0) is None
+    assert GitHubPlugin.check_saved(q, has_secrets=none, interval=120.0) is None  # 5 a minute
+    assert GitHubPlugin.check_saved({"queues": "not a list ["}, has_secrets=none, interval=1.0) is None

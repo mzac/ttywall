@@ -1248,6 +1248,9 @@ widget (step 2, section 17.1).
   encoded JPEG/PNG/PPM bytes; `has_frames()`), `Plugin.check_config(options) -> (path, rule) | None` (an extra
   option check run by `validate_options` after the schema; its result is reported by path and rule only). Since 1.11 `validate_options` also passes `interval=` (the `interval`
   option or `default_interval`, seconds) to a `check_config` that declares it (`inspect.signature`); older ones are called as before.
+  Web saves (`web/api_write.py`, create and changed configuration only) also call an optional, unversioned
+  `Plugin.check_saved(options, *, has_secrets, interval) -> (path, message) | None` with the names (never values) of
+  the typed and stored secrets; a result is a 422 (`github`: anonymous search budget).
 - **`core/scheduler.py`**: `Scheduler.frame_source(sid) -> FrameSource(plugin, ctx, redact())` for a running instance
   with `frames`.
 - **`core/cameras.py`**: `CameraHub(provider, metrics, ...)`: `want(source, camera, interval) -> CameraState` (starts the

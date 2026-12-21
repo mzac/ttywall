@@ -782,7 +782,14 @@ return `None` or `(path, rule)` (never quote a value). Since API 1.11 declare `c
 (or take `**kwargs`) and it is also given the instance's poll interval in seconds (the `interval` option, else the
 plugin's `default_interval`), e.g. to check a request budget when the source is saved instead of at the first poll.
 A plugin without the keyword is called as before. Secrets are not available there (`github` checks the larger,
-token budget at save time and the exact one when polling).
+token budget there and the exact one when polling).
+
+`check_saved(cls, options, *, has_secrets, interval)` is an optional classmethod the web interface runs when a source
+is created or its configuration changes (not on enable/disable alone, not on YAML import or at start). `has_secrets`
+is a frozenset of the names of the secrets that are typed in or already stored (never their values; a `<name>_file`
+/ `<name>_env` key is in `options`), `interval` the poll interval in seconds. Return `None` or `(path, message)`: the
+save is refused with 422. It is not part of the versioned plugin API; `github` uses it to refuse more search requests
+a minute than GitHub allows without a token.
 
 ### Reading another source's facts (API 1.10)
 
