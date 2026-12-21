@@ -706,15 +706,20 @@ class Clock(Saver):
 
     def draw(self, grid: Grid, top: int = 0) -> None:
         text = "".join(c for c in self.clock_text if c in "0123456789:") or "%02d:%02d" % (12 + self.tick // 600, self.tick // 10 % 60)
-        k, st = fit_best(text, self.cols * 3 // 4, self.rows * 2 // 3, self.glyphs, 3)
+        ampm = next((m for m in ("AM", "PM") if m in self.clock_text.upper()), "")  # 12 h format: the suffix in small text
+        sw = len(ampm) + 1 if ampm else 0
+        k, st = fit_best(text, self.cols * 3 // 4 - sw, self.rows * 2 // 3, self.glyphs, 3)
         col = ACCENTS[self.colour % len(ACCENTS)]
         if not k:
-            x, y = int(self.pos[0] * max(0, self.cols - len(text))), int(self.pos[1] * max(0, self.rows - 1))
-            grid.set_run(x, top + y, text, col, 0, True)
+            small = f"{text} {ampm}".strip()
+            x, y = int(self.pos[0] * max(0, self.cols - len(small))), int(self.pos[1] * max(0, self.rows - 1))
+            grid.set_run(x, top + y, small, col, 0, True)
             return
         w, h = big_size(text, self.glyphs, k, st)
-        x, y = int(self.pos[0] * max(0, self.cols - w)), int(self.pos[1] * max(0, self.rows - h))
+        x, y = int(self.pos[0] * max(0, self.cols - w - sw)), int(self.pos[1] * max(0, self.rows - h))
         big_number(Canvas(grid, x, top + y, w, h, self.glyphs), 0, 0, text, col, k, style=st)
+        if ampm:
+            grid.set_run(x + w + 1, top + y + h - 1, ampm, col, 0, True)
 
 
 REGISTRY: dict[str, Callable[..., Saver]] = {

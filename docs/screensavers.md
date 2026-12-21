@@ -21,7 +21,7 @@ differ. The display client does not change and cannot tell a saver from a page; 
 | `plasma` | **Heavy.** Slow sine fields summed into shade and colour bands (blue, cyan, magenta); fills the screen, only band edges change per frame. |
 | `maze` | A maze is carved with a recursive backtracker, then solved with a visible path, then wiped and a new one started. Light. |
 | `aquarium` | Small ASCII fish in several sizes and colours swim both ways, bubbles rise, seaweed sways, now and then a larger visitor crosses. Light. |
-| `clock` | The time in big digits, moving to a new place every 150 ticks (30 s at 5 fps; set `fps: 1` for the calmest, cheapest version). The best quiet-night choice; under 1 kB/s. |
+| `clock` | The time in big digits (with a small AM/PM in the 12 h format), moving to a new place every 150 ticks (30 s at 5 fps; set `fps: 1` for the calmest, cheapest version). The best quiet-night choice; under 1 kB/s. |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
 Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.

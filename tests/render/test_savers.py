@@ -167,6 +167,18 @@ def test_clock_shows_the_time_it_is_given_and_moves():
     assert a != b and any(c != 32 for c in a.cp)
 
 
+@pytest.mark.parametrize("size", [(40, 7), (80, 23), (160, 44), (240, 66)])
+def test_clock_keeps_am_pm_of_the_12h_format(size):
+    cols, rows = size
+    s = savers.make("clock", cols, rows, LINUX_GLYPHS, seed=1)
+    s.clock_text = "10:45 PM"
+    for _ in range(savers.Clock.DRIFT * 3 + 1):  # a few places, each one inside the grid
+        g = Grid(cols, rows)
+        s.draw(g)
+        assert "PM" in "".join(chr(c) for c in g.cp)
+        s.step()
+
+
 def test_maze_is_solved_then_restarts():
     s = savers.make("maze", 41, 15, LINUX_GLYPHS, seed=2)
     for _ in range(400):
