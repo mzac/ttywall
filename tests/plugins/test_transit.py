@@ -296,3 +296,29 @@ async def test_static_names_keep_only_this_instances_stops_and_routes():
     st = await load_static(ft.static_zip(), {"S1"}, {"R2"})
     assert set(st["stops"]) == {"S1"} and st["trips"] and all(r == "R2" for r, _ in st["trips"].values())
     assert set(st["routes"]) >= {"R1", "R2"}  # route names are small: all kept
+
+
+async def test_redirects_are_followed_only_without_a_key(agency):
+    snap = await poll(agency, static_url=agency.url + "/moved")
+    assert snap.facts["static_names"] is True and agency.count("/static") == 1
+    snap = await poll(agency, secrets={"api_key": "abc"}, static_url=agency.url + "/moved")
+    assert snap.facts["static_names"] is False and agency.count("/static") == 1  # the key is not carried on
+    agency.alerts = b""
+    with pytest.raises(ConnectionError, match="redirects"):
+        await poll(agency, secrets={"api_key": "abc"}, alerts_url=agency.url + "/moved")
+
+
+async def test_alert_naming_a_stop_is_not_downgraded_by_an_agency_wide_entity(agency):
+    agency.alerts = ft.feed(NOW, [ft.entity("a1", alert_bytes=ft.alert("Station closed", stops=["S1"], effect=1,
+                                                                       agency=True))])
+    snap = await poll(agency, alerts_url=agency.url + "/alerts")
+    assert [i.severity for i in snap.items if i.labels["kind"] == "alert"] == [Severity.WARN]
+
+
+async def test_skipped_stop_without_a_time_outside_the_window_is_not_shown(agency):
+    agency.trips = ft.feed(NOW, [ft.entity("e1", ft.trip_update("T1", "R1", [
+        ft.stop_update("S1", rel=rt.SKIPPED), ft.stop_update("S2", NOW + 6 * 3600)]))])
+    assert deps(await poll(agency)) == []
+    agency.trips = ft.feed(NOW, [ft.entity("e1", ft.trip_update("T1", "R1", [
+        ft.stop_update("S1", rel=rt.SKIPPED), ft.stop_update("S2", NOW + 300)]))])
+    assert deps(await poll(agency))[0].labels["cancelled"] == "1"

@@ -117,6 +117,8 @@ class FakeTransit(FakeBase):
             return web.Response(status=401)
         if self.status_override:
             return web.Response(status=self.status_override)
+        if request.path == "/moved":
+            raise web.HTTPFound("/static")
         body = {"/trips": self.trips, "/alerts": self.alerts, "/static": self.static}.get(request.path)
         if body is None:
             return web.Response(status=404)

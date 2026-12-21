@@ -16,7 +16,9 @@ GTFS-realtime are not built; a plugin or the `http_snapshot` source can cover th
   `route_id`s and stop ids and no destination).
 - Optional: an API key, if the agency requires one. It is a write-only secret, sent as a request header (default
   `x-api-key`, change it with `api_key_header`). Agencies that take the key as a URL parameter are not supported:
-  secrets are never put into URLs.
+  secrets are never put into URLs. The key goes to every URL you configure here (feeds and static zip); a request that carries it
+  does not follow redirects, so give the final URL (a redirect is reported as an error, and for the static zip the board
+  falls back to ids). Without a key, redirects are followed.
 
 ## The account to create
 

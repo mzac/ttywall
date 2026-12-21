@@ -61,6 +61,7 @@ async def load_static(data: bytes, want_stops: set[str] | None = None,
     routes: dict[str, str] = {}
     stops: dict[str, str] = {}
     trips: dict[str, tuple[str, str]] = {}
+    shared: dict[tuple[str, str], tuple[str, str]] = {}  # many trips share route + headsign: keep one tuple
     try:
         for n, r in enumerate(_csv_rows(zf, "routes.txt") or ()):
             if n >= MAX_TRIP_ROWS:
@@ -84,7 +85,8 @@ async def load_static(data: bytes, want_stops: set[str] | None = None,
             tid = (r.get("trip_id") or "").strip()
             rid = (r.get("route_id") or "").strip()
             if tid and (not want_routes or rid in want_routes):
-                trips[tid] = (rid, clean(r.get("trip_headsign") or "", 40))
+                pair = (rid, clean(r.get("trip_headsign") or "", 40))
+                trips[tid] = shared.setdefault(pair, pair)
             if n % 2000 == 1999:
                 await asyncio.sleep(0)  # a big agency: let the other sources run
     except (csv.Error, zipfile.BadZipFile, UnicodeDecodeError) as e:
@@ -158,9 +160,12 @@ class TransitPlugin(Plugin):
         key = ctx.secret("api_key")
         if key:
             headers[str(ctx.config.get("api_key_header") or "x-api-key")] = key
-        async with ctx.http().get(url, headers=headers) as r:
+        # a request that carries the key does not follow redirects (the header would go to the other host too)
+        async with ctx.http().get(url, headers=headers, allow_redirects=not key) as r:
             if r.status in (401, 403):
                 raise AuthError(f"the {what} refused the API key (HTTP {r.status})")
+            if key and 300 <= r.status < 400:
+                raise ConnectionError(f"the {what} redirects (HTTP {r.status}); with an API key set, give the final URL")
             if r.status != 200:
                 raise ConnectionError(f"the {what} answered HTTP {r.status}")
             return await read_capped(r, limit, what)
@@ -230,6 +235,7 @@ class TransitPlugin(Plugin):
             if routes and route not in routes:
                 continue
             touched = False
+            known = [s.time for s in tu.stops if s.time]
             for s in tu.stops:
                 if s.stop_id not in rows or s.relationship == rt.NO_DATA:
                     continue
@@ -237,6 +243,8 @@ class TransitPlugin(Plugin):
                 t = s.time
                 if t is None and not cancelled:
                     continue  # no absolute time and no static stop_times to compute one
+                if t is None and known and (max(known) < now - GRACE or min(known) > now + ahead):
+                    continue  # a cancelled stop without a time, in a trip that runs outside the window
                 if t is not None and not (now - GRACE <= t <= now + ahead):
                     continue
                 touched = True
@@ -304,11 +312,12 @@ class TransitPlugin(Plugin):
             if a.periods and not any((s or 0) <= now and (not e or now <= e) for s, e in a.periods):
                 continue
             hit_routes = [r for r in a.routes if r in routes or (not routes and r in shown)]
-            if not (hit_routes or any(s in stops for s in a.stops) or a.agency_wide):
+            hit_stop = any(s in stops for s in a.stops)
+            if not (hit_routes or hit_stop or a.agency_wide):
                 continue
             if a.severity == rt.SEV_SEVERE:
                 s_ = Severity.CRIT
-            elif a.severity == rt.SEV_INFO or (a.effect and a.effect not in DISRUPTIVE) or a.agency_wide and not hit_routes:
+            elif a.severity == rt.SEV_INFO or (a.effect and a.effect not in DISRUPTIVE) or (a.agency_wide and not hit_routes and not hit_stop):
                 s_ = Severity.INFO
             else:
                 s_ = Severity.parse(sev["alert"])
