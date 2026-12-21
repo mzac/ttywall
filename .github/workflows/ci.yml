@@ -264,16 +264,17 @@ jobs:
           [ "$ver" = "$top" ] && [ "$ver" = "$proj" ] || { echo "version $ver / CHANGELOG $top / pyproject $proj differ" >&2; exit 1; }
 
   installer-os:
-    name: Installer on ${{ matrix.image }}
+    name: Installer on ${{ matrix.image }} (${{ matrix.runner }})
     # The generated display-client installer on each supported OS image (docs/display-device.md): the packages it asks
     # for install, python3 is new enough, and --dry-run, install, second run, upgrade and uninstall --purge work against
-    # a copy of the file tree (--root) and leave it as it was. A container has no systemd or console, so the real
-    # service start is not covered here (it stays a check on the real device).
-    runs-on: ubuntu-latest
+    # a copy of the file tree (--root) and leave it as it was. The real service start is the job below.
+    # It runs on x86-64 and on arm64 (the Raspberry Pi's architecture; GitHub's native arm64 runner, no emulation).
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
         image: ["debian:bookworm", "debian:trixie", "ubuntu:22.04", "ubuntu:24.04"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -288,3 +289,36 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/inst:/inst:ro" "${{ matrix.image }}"
           sh /src/scripts/installer-os-check.sh /inst/ttywall-client-install.sh
+
+  installer-systemd:
+    name: Installer with systemd on ${{ matrix.image }} (${{ matrix.runner }})
+    # A real install (no --root) in a privileged container whose PID 1 is systemd: the unit is installed, enabled and
+    # started, getty@tty1 is masked, --firewall loads the nftables table, and --uninstall --purge puts everything back
+    # (scripts/installer-systemd-check.sh). There is no console in a container, so the service itself may fail to run.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        image: ["debian:trixie", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: pip install -e .
+      - run: python scripts/build-installer.py --out "$RUNNER_TEMP/inst"
+      - name: Build the systemd image
+        run: docker build --build-arg BASE="${{ matrix.image }}" -f scripts/installer-systemd.Dockerfile -t ttywall-systemd .
+      - name: Start it with systemd as PID 1
+        run: >-
+          docker run -d --name sd --privileged --cgroupns=host -v "$PWD:/src:ro" -v "$RUNNER_TEMP/inst:/inst:ro"
+          ttywall-systemd
+      - name: Real install, firewall, uninstall
+        run: docker exec sd sh /src/scripts/installer-systemd-check.sh /inst/ttywall-client-install.sh
+      - name: Journal on failure
+        if: failure()
+        run: docker exec sd journalctl --no-pager -n 80 || true

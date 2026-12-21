@@ -60,7 +60,7 @@ what would change. `--root DIR` works on a copy of the file tree (tests). `--key
 interface instead of pairing. Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity
 mismatch, 5 pairing timed out or denied, 6 reboot required (`--non-interactive`).
 
-CI runs the installer in Debian 12/13 and Ubuntu 22.04/24.04 containers on every pull request (`scripts/installer-os-check.sh`: packages, `--dry-run`, install, upgrade, uninstall against a copy of the file tree; no systemd there, so the service start is checked on a real device only).
+CI runs the installer in Debian 12/13 and Ubuntu 22.04/24.04 containers on x86-64 and arm64 on every pull request (`scripts/installer-os-check.sh`: packages, `--dry-run`, install, upgrade, uninstall against a copy of the file tree). A second job does a real install (no `--root`) in a privileged container with systemd as PID 1 (`scripts/installer-systemd-check.sh`): the unit is enabled and started, getty is masked, `--firewall` loads the nftables table, and `--uninstall --purge` restores the system files. A container has no console, so the display itself is checked on a real device only.
 
 The installer is idempotent. It records what it changes in `/var/lib/ttywall/install-manifest` and keeps `*.ttywall-orig`
 copies of every file it edits, so `--uninstall` restores them byte for byte (a file changed since is left alone). It sets up:

@@ -421,6 +421,10 @@ step_console() {
   elif [ -e "$link" ] || [ -L "$link" ]; then
     warn "$link exists and is not a mask: left alone (the display service conflicts with getty@$n)"
   else
+    # remember that it was enabled: disabling drops its wants link and --uninstall puts it back
+    if [ "$DRY" = 0 ] && [ -z "$ROOT" ] && have systemctl && systemctl is-enabled --quiet "getty@$n.service" 2>/dev/null; then
+      manifest_add "$(printf 'getty-enabled\t%s' "getty@$n.service")"
+    fi
     sysrun systemctl disable --now "getty@$n.service" || true
     CHANGED=1
     if [ "$DRY" = 1 ]; then note "would mask getty@$n"; else
@@ -790,6 +794,8 @@ overlay_refuse() {
 }
 
 overlay_active() {  # the root file system is an overlay right now: changes made now are lost at the next reboot
+  # test hook: a container's root is an overlay too (CI runs a real install in one, scripts/installer-systemd-check.sh)
+  [ "${TTYWALL_INSTALL_IGNORE_OVERLAY:-}" != 1 ] || return 1
   awk '$2 == "/" && $3 == "overlay" { f = 1 } END { exit !f }' "$ROOT/proc/mounts" 2>/dev/null && return 0
   [ -z "$ROOT" ] && grep -Eq '(^|[ ])overlayroot=(tmpfs|device)' /proc/cmdline 2>/dev/null && return 0
   return 1
@@ -1116,6 +1122,7 @@ do_uninstall() {
         link) if [ -L "$path" ]; then [ "$DRY" = 1 ] && note "would remove $path" || { rm -f "$path"; note "removed    $path"; }; fi ;;
         dir) if [ -d "$path" ]; then [ "$DRY" = 1 ] || rmdir "$path" 2>/dev/null || true; fi ;;
         overlay) uninstall_overlay "$path" ;;
+        getty-enabled) [ "$REAL" = 0 ] || { [ "$DRY" = 1 ] && note "would enable $path" || { systemctl enable "$path" >/dev/null 2>&1 && note "enabled    $path"; }; } ;;
         user) [ "$REAL" = 0 ] || { userdel ttywall 2>/dev/null && note "removed user ttywall"; } ;;
         keep) [ "$PURGE" = 0 ] || { [ "$DRY" = 1 ] && note "would delete $path" || { rm -rf "$path"; note "deleted    $path"; }; } ;;
       esac
