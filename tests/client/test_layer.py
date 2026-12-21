@@ -440,3 +440,12 @@ async def test_screen_off_ends_the_layer_and_a_new_session_starts_clean(tt, tmp_
     assert not gfx.layer.valid and gfx.need_key
     gfx.end_session()
     assert gfx.layer is None
+
+
+def test_the_shadow_holds_the_boxes_only_not_a_framebuffer(tt, tmp_path):
+    """#656: 1920x1080 at 16 bit was a 4 MB shadow for a few boxes; now it is the boxes' area."""
+    gfx, vt, path, _ = disp(tt, tmp_path)
+    gfx.on_g(g_layer())
+    key(gfx, picture())
+    sizes = [len(b) for b in gfx.layer.shadow]
+    assert sizes == [w * h * 2 for _x, _y, w, h in BOXES] and sum(sizes) < FW * FH * 2 // 2
