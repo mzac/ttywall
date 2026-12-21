@@ -55,6 +55,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `snmp` | [SNMP](plugins/snmp.md) | Switches, printers, UPSes and appliances over SNMP v2c/v3 (read-only). |
 | `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
 | `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
+| `traefik` | [Traefik](plugins/traefik.md) | Router, service and middleware errors from the Traefik API. |
 | `unifi` | [UniFi Network](plugins/unifi.md) | Devices, clients and alerts of a UniFi Network controller. |
 | `zabbix` | [Zabbix](plugins/zabbix.md) | Active problems and host availability from Zabbix. |
 
