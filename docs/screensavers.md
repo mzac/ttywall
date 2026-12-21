@@ -12,8 +12,8 @@ differ. The display client does not change and cannot tell a saver from a page; 
 |---|---|
 | `rain` | Digital rain: streams of changing glyphs fall at mixed speeds, bright head, green body, dim tail. Letters, digits, punctuation and a few Latin-1 symbols (no katakana: console fonts do not have it); printable ASCII on a 7-bit terminal. |
 | `starfield` | Stars fly out from the middle; near stars are brighter and faster. `· • *` (`. + *` on a 7-bit terminal). |
-| `wireframe` | Vector art: a rotating wireframe cube, octahedron or icosahedron, perspective projected, nearer edges brighter. Half-block profiles (`xterm`, patched console font) draw it with twice the vertical resolution; others draw lines with `- \| / \` by slope. |
-| `flyby` | Flying objects: home-lab hardware with little wings (a rack unit, a tower, a floppy disk, a terminal, a switch trailing a cable, a UPS that flies lowest and slowest) crosses the screen in three parallax layers over a sparse starfield; LEDs twinkle, now and then a formation of floppies. ASCII art drawn for this project. |
+| `wireframe` | Vector art: a rotating wireframe cube, octahedron or icosahedron, then the extruded `ttywall` lettering turning on its vertical axis, perspective projected, nearer edges brighter. Half-block profiles (`xterm`, patched console font) draw it with twice the vertical resolution; others draw lines with `- \| / \` by slope. |
+| `flyby` | Flying objects: home-lab hardware with little wings (a rack unit, a tower, a floppy disk, a terminal (now and then one whose screen shows the display's own name), a switch trailing a cable, a UPS that flies lowest and slowest) crosses the screen in three parallax layers over a sparse starfield; LEDs twinkle, now and then a formation of floppies. ASCII art drawn for this project. |
 | `bounce` | The `ttywall` wordmark in a frame bounces off the edges and changes colour at each bounce. Cheap. |
 | `life` | Conway's Game of Life on a torus, new cells bright and old ones dim; a new random start when it settles or repeats. |
 | `pipes` | Three pipes grow in box-drawing glyphs (`- \| +` on a 7-bit terminal), turning at random, each in its own colour; wiped when half full (one full repaint). |
@@ -101,6 +101,10 @@ capped (1-10, default 5, never above the 10 renders per second of the render loo
 frame is a difference against what the display really has. For a display on a slow or metered link set `fps: 1` and a low
 budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
 
+The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield` and `flyby` thin
+themselves (fewer streams, stars and objects, down to a fifth) instead of only dropping frames. A new budget starts the
+saver again with the new density; the preview on the Displays page uses the display's budget too.
+
 ## Heavy savers and measured cost
 
 `fire` and `plasma` are marked heavy (in the web interface too): they change a third of the screen or more each frame
@@ -113,6 +117,6 @@ pins a ceiling per saver, about 30 % over these): clock 0.3 kB/s, maze 0.5, boun
 
 ## Not built yet
 
-The other savers of the proposal (`fireworks`, `snow`, `boids` and so on), the extruded wordmark for `wireframe`, the display's name on a `flyby` terminal, savers in
+The other savers of the proposal (`fireworks`, `snow`, `boids` and so on), savers in
 graphics mode (a display in graphics mode shows its pictures, no saver), extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

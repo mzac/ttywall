@@ -38,3 +38,19 @@ async def test_preview_of_a_display_uses_its_size_and_its_theme(wenv):  # noqa: 
     assert st == 200 and (d["cols"], d["rows"], d["theme"]) == (100, 30, "amber")
     st, d = await call(e, "post", "screensaver/preview", {"style": "starfield", "display": row.id, "theme": "dark16"})
     assert st == 200 and d["theme"] == "dark16"
+
+
+async def test_preview_of_a_display_is_thinned_by_its_byte_budget(wenv):  # noqa: F811
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-b", actor="t")
+    e.ctx.displays.record_seen(row.id, None, hello={"cols": 100, "rows": 30})
+
+    async def stars():
+        st, d = await call(e, "post", "screensaver/preview", {"style": "starfield", "display": row.id})
+        assert st == 200
+        return sum(1 for line in d["lines"][1:] for r in line for ch in r[0] if ch != " ")
+
+    full = await stars()
+    st, _ = await call(e, "put", f"displays/{row.id}/assignment", {"screensaver": {"style": "starfield", "max_kbytes": 4}})
+    assert st == 200
+    assert await stars() < full

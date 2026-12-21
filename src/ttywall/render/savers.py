@@ -34,10 +34,14 @@ class Saver:
     min_size = (40, 8)
     heavy = False  # a saver that costs a lot of bandwidth or CPU: only with allow_heavy (#556)
     fills = True  # covers the whole area over time (False: a figure that moves in it)
+    density = 1.0
+    label = ""
     clock_text = ""  # the time of day, set by the caller before ``draw`` (only ``clock`` shows it); empty: a demo time from the ticks
 
-    def __init__(self, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1) -> None:
+    def __init__(self, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "") -> None:
         self.cols, self.rows, self.glyphs = max(1, cols), max(1, rows), glyphs
+        self.density = max(0.2, min(1.0, density))  # hint from the byte budget: 1 = as designed, less = thin yourself out
+        self.label = "".join(c for c in label if c.isprintable() and ord(c) < 127)[:12].strip()  # the display's name (ASCII only)
         self.ascii = glyphs == ASCII_GLYPHS
         self.rng = random.Random(seed)
         self.tick = 0
@@ -61,7 +65,7 @@ class Rain(Saver):
     def start(self) -> None:
         r, n = self.rng, self.cols
         self.charset = _ASCII_SET if self.ascii else _LATIN1_SET
-        self.active = [r.random() < 0.55 for _ in range(n)]
+        self.active = [r.random() < 0.55 * self.density for _ in range(n)]
         self.head = [r.randint(-self.rows, self.rows * 2 // 3) for _ in range(n)]
         self.period = [r.choice((1, 1, 2, 2, 3)) for _ in range(n)]
         self.length = [r.randint(max(3, self.rows // 4), max(4, self.rows * 3 // 4)) for _ in range(n)]
@@ -72,7 +76,7 @@ class Rain(Saver):
         r = self.rng
         for x in range(self.cols):
             if not self.active[x]:
-                if r.random() < 0.01:
+                if r.random() < 0.01 * self.density:
                     self.active[x] = True
                 continue
             if self.tick % self.period[x] == 0:
@@ -81,7 +85,7 @@ class Rain(Saver):
                 self.head[x] = -r.randint(0, self.rows)
                 self.period[x] = r.choice((1, 1, 2, 2, 3))
                 self.length[x] = r.randint(max(3, self.rows // 4), max(4, self.rows * 3 // 4))
-                self.active[x] = r.random() < 0.8
+                self.active[x] = r.random() < 0.8 * self.density
             if r.random() < 0.15:  # a glyph in the stream changes
                 self.chars[x][r.randrange(self.rows)] = r.choice(self.charset)
 
@@ -108,7 +112,7 @@ class Starfield(Saver):
     name = "starfield"
 
     def start(self) -> None:
-        n = max(8, min(self.cols * self.rows // 22, 260))  # thinned on big screens: it was 64 kB/s at 240x67
+        n = max(8, int(min(self.cols * self.rows // 22, 260) * self.density))  # thinned on big screens: it was 64 kB/s at 240x67
         self.stars = [self._new(True) for _ in range(n)]
 
     def _new(self, anywhere: bool = False) -> list[float]:
@@ -190,7 +194,43 @@ class Pixels:
                 grid.set(x, top + y, "\u2584", low, 0, False)
 
 
+# The wordmark's letters as strokes on a 2 x 4 grid (our own single-line lettering), three units apart.
+_STROKES = {
+    "t": [((0, 0), (2, 0)), ((1, 0), (1, 4))],
+    "y": [((0, 0), (1, 2)), ((2, 0), (1, 2)), ((1, 2), (1, 4))],
+    "w": [((0, 0), (0.5, 4)), ((0.5, 4), (1, 1.5)), ((1, 1.5), (1.5, 4)), ((1.5, 4), (2, 0))],
+    "a": [((0, 1), (2, 1)), ((2, 1), (2, 4)), ((2, 4), (0, 4)), ((0, 4), (0, 2.5)), ((0, 2.5), (2, 2.5))],
+    "l": [((1, 0), (1, 4))],
+}
+
+
+def _wordmark(text: str = "ttywall", depth: float = 0.18) -> tuple[list[tuple[float, float, float]], list[tuple[int, int]]]:
+    """The word as a front and a back copy of its strokes joined at every end point: an extruded wordmark. Width -2.2..2.2."""
+    width = 3 * len(text) - 1
+    k = 4.4 / width
+    verts: list[tuple[float, float, float]] = []
+    index: dict[tuple[float, float, float], int] = {}
+    edges: list[tuple[int, int]] = []
+
+    def vert(x: float, y: float, z: float) -> int:
+        key = (x, y, z)
+        if key not in index:
+            index[key] = len(verts)
+            verts.append(((x - width / 2) * k, (y - 2) * k, z))
+        return index[key]
+
+    for n, ch in enumerate(text):
+        for (ax, ay), (bx, by) in _STROKES[ch]:
+            pts = [(ax + 3 * n, ay), (bx + 3 * n, by)]
+            f = [vert(x, y, -depth) for x, y in pts]
+            b = [vert(x, y, depth) for x, y in pts]
+            edges += [(f[0], f[1]), (b[0], b[1]), (f[0], b[0]), (f[1], b[1])]
+    return verts, sorted({(min(a, b), max(a, b)) for a, b in edges})
+
+
 def _solid(name: str) -> tuple[list[tuple[float, float, float]], list[tuple[int, int]]]:
+    if name == "wordmark":
+        return _wordmark()
     if name == "cube":
         v = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
         e = [(a, b) for a in range(8) for b in range(a + 1, 8) if sum(p != q for p, q in zip(v[a], v[b])) == 1]
@@ -215,7 +255,7 @@ class Wireframe(Saver):
     name = "wireframe"
     fills = False
     PHASE = 360  # ticks per solid
-    SOLIDS = ("cube", "octahedron", "icosahedron")
+    SOLIDS = ("cube", "octahedron", "icosahedron", "wordmark")
 
     def start(self) -> None:
         self.solids = {n: _solid(n) for n in self.SOLIDS}
@@ -231,6 +271,9 @@ class Wireframe(Saver):
         sy = min(cv.h * 0.30, cv.w * (0.14 if self.half else 0.07)) * grow
         sx = sy if self.half else sy * 2
         ax, ay, az = (self.tick * s for s in self.spin)
+        if name == "wordmark":  # the lettering turns about its vertical axis and nods a little, so it stays readable
+            ax, ay, az = 0.25 * math.sin(self.tick * 0.02), 0.9 * math.sin(self.tick * 0.03), 0.0
+            sx, sy = sx * 1.2, sy * 1.2
         pts = []
         for x, y, z in verts:
             y, z = y * math.cos(ax) - z * math.sin(ax), y * math.sin(ax) + z * math.cos(ax)
@@ -273,13 +316,19 @@ class Flyby(Saver):
             self._spawn(r.uniform(-20, self.cols))
 
     def want(self) -> int:
-        return max(2, min(9, self.cols * self.rows // 260))
+        return max(2, int(min(9, self.cols * self.rows // 260) * self.density))
+
+    def _body(self, kind: str) -> tuple[list[str], str]:
+        if kind == "named":  # a terminal whose screen shows the display's name
+            w = len(self.label) + 4
+            return (["+" + "-" * w + "+", "| > " + self.label + " |", "+" + "-" * w + "+", " " * (w // 2 - 1) + "/___\\" + " " * (w - w // 2 - 3)], "")
+        return _BODIES[kind]
 
     def _spawn(self, x: float, kind: str | None = None, layer: int | None = None, y: int | None = None) -> None:
         r = self.rng
         kind = kind or r.choice(list(_BODIES))
         layer = r.randrange(3) if layer is None else layer
-        h = len(_BODIES[kind][0]) + 1
+        h = len(self._body(kind)[0]) + 1
         if kind == "ups":
             layer, y = 0, self.rows - h
         elif y is None:
@@ -295,6 +344,8 @@ class Flyby(Saver):
         r = self.rng
         if len(self.objs) < self.want() and r.random() < 0.25:
             self._spawn(-16.0)
+        if self.label and r.random() < 1 / 900 and not any(o[2] == "named" for o in self.objs):  # a terminal showing the display's name
+            self._spawn(-float(len(self.label) + 8), "named")
         if r.random() < 1 / 700 and len(self.objs) < self.want() + 3:  # a formation of floppies
             y = r.randrange(max(1, self.rows - 8))
             layer = r.randrange(3)
@@ -308,7 +359,7 @@ class Flyby(Saver):
                 grid.set(x, top + y, "." if ph % 3 else "+", DIM, 0, False)
         for o in sorted(self.objs, key=lambda o: o[3]):  # far layers first
             x0, y0, kind, layer, _sp, ph = o
-            body, trail = _BODIES[kind]
+            body, trail = self._body(kind)
             colour, _s, bold = _LAYERS[layer]
             ox = int(x0)
             wings = (self.tick // 3 + ph) % 2
@@ -318,7 +369,7 @@ class Flyby(Saver):
                 for i, ch in enumerate(line):
                     if ch == " ":
                         continue
-                    if ch == "o":
+                    if ch == "o" and kind != "named":
                         led = (self.tick // 4 + ph + i) % 3 != 0  # a twinkling LED
                         cells.append((i + 1, j, "o" if led else ".", 2, led))
                     else:
@@ -728,8 +779,13 @@ REGISTRY: dict[str, Callable[..., Saver]] = {
 }
 
 
-def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1) -> Saver:
-    return REGISTRY[name](cols, rows, glyphs, seed)
+def density_for(max_kbytes: float, default: float = 32.0) -> float:
+    """The density hint for a byte budget: the default budget (32 kB/s) and above is 1, a lower one thins the saver."""
+    return max(0.2, min(1.0, max_kbytes / default))
+
+
+def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "") -> Saver:
+    return REGISTRY[name](cols, rows, glyphs, seed, density, label)
 
 
 def status_row(grid: Grid, y: int, x0: int, text: str) -> None:

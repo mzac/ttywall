@@ -1231,12 +1231,14 @@ class ViewerRegistry:
             if (v.saver is not None and style == "random" and cfg.every > 0
                     and now - v.ss_started >= cfg.every * 60.0):
                 v.saver = None  # the playlist moves on
-            if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows)):
-                v.saver = None  # another style, or the display was resized: a new saver for the new size
+            density = savers.density_for(cfg.max_kbytes, ss.DEFAULT_KBYTES)
+            if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density):
+                v.saver = None  # another style, size or byte budget: a new saver for it
             if v.saver is None:
                 name = style if style in ss.SAVERS else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
                                frozenset(n for n, c in savers.REGISTRY.items() if c.heavy))
-                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now))
+                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
+                                      density=density, label=v.display_id.removeprefix("viewer:"))
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.ss_resume, v.ss_started = False, now
                 v.last_grid = None

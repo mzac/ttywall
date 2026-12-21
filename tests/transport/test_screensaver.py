@@ -310,3 +310,13 @@ def test_the_byte_cap_holds_for_heavy_savers(keys, clock):
     out.clear()
     run(reg, clock, 30, 0.1)
     assert sum(len(b) for b in out) / 30 < 8.0 * 1000 * 1.6
+
+
+def test_saver_gets_the_display_name_and_a_density_from_the_budget(keys, clock):
+    store, reg, v, out = setup(keys, clock, style="flyby", max_kbytes=8.0)
+    run(reg, clock, 70)
+    assert v.saver is not None and v.saver.label == "d1" and v.saver.density == 0.25
+    cfg = reg.config  # a new budget while it shows: a new saver with the new density
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style="flyby", after=1.0, max_kbytes=32.0))
+    run(reg, clock, 2)
+    assert v.saver is not None and v.saver.density == 1.0
