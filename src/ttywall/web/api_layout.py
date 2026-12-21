@@ -904,7 +904,7 @@ SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams an
 
 @require("admin")
 async def screensaver_preview(request: web.Request) -> web.Response:
-    """A screensaver drawn as the display would show it (#537): ``style`` (rain|starfield), size (``cols``/``rows`` or
+    """A screensaver drawn as the display would show it (#537): ``style`` (a saver name), size (``cols``/``rows`` or
     ``display``), optional ``theme``. Server-rendered cells, the same code as the display; nothing is sent anywhere."""
     from ttywall.core import screensaver as ss
     from ttywall.render import savers

@@ -29,7 +29,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-ss-style") == "off"  # off by default
-            pg.select_option("#assign-ss-style", "starfield")
+            pg.select_option("#assign-ss-style", "pipes")
             pg.fill("#assign-ss-after", "3")
             pg.fill("#assign-ss-resume", "20")  # #556 options
             pg.uncheck("#assign-ss-int-key")
@@ -39,9 +39,12 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.click("#assign-ss-preview")
             pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
             assert "all clear since" in pg.inner_text("#assign-ss-pic")
-            pg.select_option("#assign-ss-pstyle", "rain")
+            assert pg.input_value("#assign-ss-pstyle") == "pipes"  # the preview follows the style until one is picked
+            before = pg.inner_text("#assign-ss-pic")
+            pg.select_option("#assign-ss-pstyle", "wireframe")
             pg.click("#assign-ss-preview")
-            pg.wait_for_function("document.querySelector('#assign-ss-pic').textContent.length > 100")
+            pg.wait_for_function("t => document.querySelector('#assign-ss-pic').textContent !== t", arg=before)
+            assert "\u2500" not in pg.inner_text("#assign-ss-pic")  # no pipes left
             shot(pg, f"screensaver-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -51,7 +54,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             assert resp.value.status == 200
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
-            assert pg.input_value("#assign-ss-style") == "starfield" and pg.input_value("#assign-ss-after") == "3"
+            assert pg.input_value("#assign-ss-style") == "pipes" and pg.input_value("#assign-ss-after") == "3"
             assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")
             assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked")
             assert pg.is_checked(".assign-ss-pl[value=rain]") and not pg.is_checked(".assign-ss-pl[value=starfield]")

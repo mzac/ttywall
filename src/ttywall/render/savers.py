@@ -141,7 +141,7 @@ class Starfield(Saver):
                 grid.set(x, top + y, near, HEAD, 0, True)
 
 
-ACCENTS = (2, 3, 6, 5, 1, 4, 7)  # console colours below 8 only: a lower half-block pixel is a background colour
+ACCENTS = (2, 3, 6, 5, 4, 7)  # console colours below 8 only (a lower half-block pixel is a background colour); no red: red means a problem
 
 
 class Pixels:
