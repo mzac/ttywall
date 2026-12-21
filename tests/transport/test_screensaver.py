@@ -255,9 +255,8 @@ def test_parse_new_options():
 
 
 def test_pick_never_falls_back_to_a_heavy_saver():
+    """#556: a playlist of only heavy savers (without allow_heavy) falls back to the light ones, not to every saver."""
     cfg = ss.parse({"style": "random", "playlist": ["rain"]})
     light = {n for n in ss.SAVERS if n != "rain"}
     assert all(ss.pick(cfg, n, frozenset({"rain"})) in light for n in range(9)) and {ss.pick(cfg, n, frozenset({"rain"})) for n in range(9)} == light
-    cfg = ss.parse({"style": "random", "playlist": ["rain"]})
-    assert all(ss.pick(cfg, n, frozenset({"rain"})) == "starfield" for n in range(4))
     assert ss.pick(ss.parse({"style": "random", "playlist": ["rain"], "allow_heavy": True}), 0, frozenset({"rain"})) == "rain"
