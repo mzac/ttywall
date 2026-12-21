@@ -33,6 +33,8 @@ def slack_text(text: str, users: dict[str, str], names: str = "full") -> str:
             uid = body[1:].split("|")[0]
             name = body.split("|", 1)[1] if "|" in body else users.get(uid, "")
             return "@" + ((person(name, names) if name else uid) if names != "hidden" else "someone")
+        if body.startswith("!date"):  # <!date^1700000000^{date}|fallback text>
+            return body.split("|", 1)[1] if "|" in body else ""
         if body.startswith("!"):
             word = body[1:].split("|")[0]
             return "@" + (word if word in ("here", "channel", "everyone") else (body.split("|")[-1].lstrip("@") or "group"))
@@ -144,6 +146,10 @@ class SlackPlugin(ChatPlugin):
                 who = await self._user(ctx, uid)
             for m in sorted(mention_ids)[:10] if names != "hidden" else ():
                 await self._user(ctx, m)
-            out.append(Msg(str(raw["ts"]), ts, person(str(who), names),
-                           clean(slack_text(text, self._users, names), TEXT_MAX)))
+            shown = clean(slack_text(text, self._users, names), TEXT_MAX)
+            # mention words match the text as shown, the text with full names (a person's name still matches
+            # under initials) and the raw markup (a user id such as U0123ABCD matches in every mode)
+            full = clean(slack_text(text, self._users), TEXT_MAX)
+            hay = " ".join(dict.fromkeys((shown, full, clean(text, TEXT_MAX)))).lower()
+            out.append(Msg(str(raw["ts"]), ts, person(str(who), names), shown, hay))
         return out

@@ -42,6 +42,7 @@ class Msg:
     ts: float
     author: str  # already under the names setting
     text: str    # cleaned
+    hay: str = ""  # lower case, what the mention words are matched against (memory only); "" = text
 
 
 def parse_channels(lines: Any) -> list[ChannelLine]:
@@ -68,7 +69,7 @@ def person(name: str, mode: str) -> str:
     if mode == "hidden" or not name:
         return ""
     if mode == "initials":
-        return "".join(w[0].upper() + "." for w in re.split(r"[^A-Za-z0-9]+", name)[:3] if w)
+        return "".join(w[0].upper() + "." for w in re.split(r"[\W_]+", name)[:3] if w)
     return name
 
 
@@ -203,7 +204,7 @@ class ChatPlugin(Plugin):
         for line in lines:
             if line.id in fetched:  # counts mode: the kept copy holds no text, only the matched word
                 self._last[line.id] = fetched[line.id] if shows[line.id] == "text" else [
-                    Msg(m.id, m.ts, "", next((w for w in words if w in m.text.lower()), ""))
+                    Msg(m.id, m.ts, "", next((w for w in words if w in _hay(m)), ""))
                     for m in fetched[line.id]]
         for k in set(self._last) - set(titles):
             del self._last[k]
@@ -220,7 +221,7 @@ class ChatPlugin(Plugin):
             used.add(name)
             hits = 0
             for m in msgs:
-                hit = bool(words) and any(w in m.text.lower() for w in words) and now - m.ts <= mention_for
+                hit = bool(words) and any(w in _hay(m) for w in words) and now - m.ts <= mention_for
                 hits += hit
                 if show == "counts" and not hit:
                     continue  # the text is dropped here: counts mode keeps nothing but the numbers
@@ -250,6 +251,10 @@ class ChatPlugin(Plugin):
         snap = await self.poll(ctx)
         n = sum(1 for i in snap.items if i.labels.get("kind") == "channel")
         return f"connected; {n} channel(s), {snap.facts['messages']} recent message(s)"
+
+
+def _hay(m: Msg) -> str:
+    return m.hay or m.text.lower()
 
 
 # ---- widgets ------------------------------------------------------------------------------------------------------

@@ -241,3 +241,17 @@ async def test_slack_attachment_only_message_uses_its_text(slack):
     m = [i for i in snap.items if i.labels["kind"] == "message"]
     assert [i.detail for i in m] == ["[FIRING] disk full on node1 @channel"] and m[0].labels["author"] == "alerts"
     assert snap.facts["mentions"] == 1
+
+
+async def test_slack_mention_of_a_person_matches_under_every_names_mode(slack):
+    slack.messages["C02"] = [smsg(60, "U01", "<@U02> please look at node1")]
+    for names, word in (("full", "@bob sample"), ("initials", "@Bob Sample"), ("hidden", "U02")):
+        snap = await run(slack_plugin(), slack, S, channels=["C02"], names=names, mentions=[word])
+        assert snap.facts["mentions"] == 1, names
+    snap = await run(slack_plugin(), slack, S, channels=["C02"], show="counts", mentions=["u02"])
+    assert snap.facts["mentions"] == 1 and "node1" not in repr(snap)
+
+
+def test_slack_text_dates_and_unicode_initials():
+    assert slack_text("due <!date^1700000000^{date}|Nov 14>", {}) == "due Nov 14"
+    assert person("Jürgen Beispiel", "initials") == "J.B."
