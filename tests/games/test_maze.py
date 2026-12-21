@@ -152,15 +152,14 @@ def test_alert_pauses_and_rotation_holds(clock):
     goto(r)
     r.key("space")
     eng = r.v.keys.game.engine
+    eng.guards, eng.gdir = [], []  # no catch: the game must still run when the problem comes
     for _ in range(60):
         r.pass_(0.5)
-        if eng.state != RUNNING:
-            break
-    assert r.v.page == "maze"
-    if eng.state == RUNNING:
-        r.crit()
-        r.pass_()
-        assert eng.state == PAUSED and r.v.keys.game.why == "problem"
+        r.key("right" if _ % 2 else "down")  # a key now and then, so the idle timeout does not end the game
+    assert r.v.page == "maze" and eng.state == RUNNING
+    r.crit()
+    r.pass_()
+    assert eng.state == PAUSED and r.v.keys.game.why == "problem" and r.v.page == "maze"
 
 
 def test_best_score_kept_per_display(clock):
