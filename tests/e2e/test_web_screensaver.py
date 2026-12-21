@@ -31,6 +31,10 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-ss-style") == "off"  # off by default
             pg.select_option("#assign-ss-style", "starfield")
             pg.fill("#assign-ss-after", "3")
+            pg.fill("#assign-ss-resume", "20")  # #556 options
+            pg.uncheck("#assign-ss-int-key")
+            pg.check("#assign-ss-acked")
+            pg.check(".assign-ss-pl[value=rain]")
             pg.locator("#assign-ss-style").scroll_into_view_if_needed()
             pg.click("#assign-ss-preview")
             pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
@@ -48,6 +52,11 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-ss-style") == "starfield" and pg.input_value("#assign-ss-after") == "3"
+            assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")
+            assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked")
+            assert pg.is_checked(".assign-ss-pl[value=rain]") and not pg.is_checked(".assign-ss-pl[value=starfield]")
+            pg.locator(".assign-ss-pl[value=rain]").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-options-{tag}")
         finally:
             br.close()
 

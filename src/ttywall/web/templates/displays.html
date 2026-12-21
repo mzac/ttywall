@@ -123,7 +123,10 @@
 <label class="inline"><input type="checkbox" id="assign-ss-int-problem" checked> a problem</label>
 <label class="inline"><input type="checkbox" id="assign-ss-int-message" checked> a message</label>
 <label class="inline"><input type="checkbox" id="assign-ss-int-key" checked> a key</label>
-<label class="inline"><input type="checkbox" id="assign-ss-acked"> acknowledged problems keep it away too</label>
+</div>
+<div class="ss-opts">
+<span>Keeps it away:</span>
+<label class="inline"><input type="checkbox" id="assign-ss-acked"> acknowledged problems too</label>
 </div>
 <div class="ss-opts">
 <span>Random picks from (none = all):</span>
@@ -132,7 +135,7 @@
 </div>
 <div class="ss-prev"><button type="button" id="assign-ss-preview" class="secondary">Preview</button> <select id="assign-ss-pstyle" aria-label="saver to preview"><option value="rain">digital rain</option><option value="starfield">starfield</option></select></div>
 <pre id="assign-ss-pic" class="mirror ss-pic" aria-label="screensaver preview" hidden></pre>
-<span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.</span>
+<span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.</span>
 </fieldset>
 <fieldset id="assign-burn"><legend>Burn-in</legend>
 <label class="inline"><input type="checkbox" id="assign-jitter"> move the text picture one cell every hour</label>

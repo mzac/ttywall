@@ -75,7 +75,8 @@ def _list(v: Any) -> list:
 
 def pick(cfg: ScreensaverConfig, seed: int, heavy: frozenset[str] = frozenset()) -> str:
     """The saver a "random" style starts: from the playlist (else all savers), without heavy ones unless allowed."""
-    pool = [n for n in (cfg.playlist or SAVERS) if cfg.allow_heavy or n not in heavy] or list(SAVERS)
+    light = [n for n in SAVERS if cfg.allow_heavy or n not in heavy]
+    pool = [n for n in (cfg.playlist or SAVERS) if n in light] or light or list(SAVERS)
     return pool[seed % len(pool)]
 
 
