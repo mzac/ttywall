@@ -47,6 +47,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
 | `certs` | [Certificate expiry](plugins/certs.md) | Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself. |
 | `crowdsec` | [CrowdSec](plugins/crowdsec.md) | Active decisions and recent alerts from a CrowdSec Local API. |
+| `internet_outages` | [Internet outages (IODA, Cloudflare Radar)](plugins/internet_outages.md) | Regional internet outages for the countries and AS numbers you name: is it us or the internet? |
 | `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
 | `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
 | `npm` | [Nginx Proxy Manager](plugins/npm.md) | Nginx Proxy Manager proxy hosts and certificate expiry. |
