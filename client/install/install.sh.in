@@ -572,14 +572,21 @@ unit_present() {
   return 1
 }
 
-# A Wi-Fi interface that is up may be the way to the server (and to SSH): then Wi-Fi is not switched off.
-wifi_in_use() {
-  for w in "$ROOT"/sys/class/net/*/wireless; do
-    [ -d "$w" ] || continue
-    d=$(dirname "$w")
-    [ "$(cat "$d/operstate" 2>/dev/null)" = up ] && return 0
+# Wi-Fi is switched off only on a wired display (4.8): a wired link must be up and no Wi-Fi interface may be up
+# (a Wi-Fi link that is up may be the way to the server and to SSH). Echoes why Wi-Fi is kept, nothing when it may go.
+wifi_keep_reason() {
+  wired=0
+  for d in "$ROOT"/sys/class/net/*; do
+    [ -d "$d" ] || continue
+    st=$(cat "$d/operstate" 2>/dev/null)
+    if [ -d "$d/wireless" ]; then
+      [ "$st" = up ] && { printf 'a Wi-Fi interface is up (it may be the connection to the server)'; return 0; }
+    elif [ -e "$d/device" ] && [ "$st" = up ]; then
+      wired=1
+    fi
   done
-  return 1
+  [ "$wired" = 1 ] || printf 'no wired link is up'
+  return 0
 }
 
 # mask_service KEEP LABEL FLAG UNIT...: mask the units that exist; nothing when none is present or the flag keeps them
@@ -598,9 +605,17 @@ mask_service() {
 
 # Radios and chatty network services a display does not need (4.8). Each part can be kept; only what is present is masked.
 step_services() {
-  if [ "$KEEPWIFI" = 0 ] && wifi_in_use; then
-    warn "a Wi-Fi interface is up: Wi-Fi is left on (it may be the connection to the server); switch it off yourself once the device is wired"
-    KEEPWIFI=1
+  if [ "$KEEPWIFI" = 0 ] && unit_present wpa_supplicant.service; then
+    why=$(wifi_keep_reason)
+    if [ -n "$why" ]; then
+      warn "$why: Wi-Fi is left on; run the installer again once the device is wired, or keep it with --keep-wifi"
+      KEEPWIFI=1
+    fi
+  fi
+  if [ "$KEEPAVAHI" = 0 ]; then
+    case "$(server_host)" in *.local|*.local.)
+      note "the server is a .local name, resolved through avahi: avahi is kept"; KEEPAVAHI=1 ;;
+    esac
   fi
   mask_service "$KEEPWIFI" "Wi-Fi" --keep-wifi wpa_supplicant.service
   mask_service "$KEEPBT" "Bluetooth" --keep-bluetooth bluetooth.service hciuart.service
@@ -1022,8 +1037,8 @@ console_keys_status() {
   for u in wpa_supplicant.service bluetooth.service hciuart.service avahi-daemon.service avahi-daemon.socket triggerhappy.service triggerhappy.socket ModemManager.service; do
     if [ -L "$ROOT/etc/systemd/system/$u" ] && [ "$(readlink "$ROOT/etc/systemd/system/$u")" = /dev/null ]; then sv="$sv $u"; fi
   done
-  if [ -n "$sv" ]; then note "services           masked:$sv"
-  else note "services           none masked by ttywall (Wi-Fi, Bluetooth, avahi, triggerhappy, ModemManager)"; fi
+  if [ -n "$sv" ]; then note "services            masked:$sv"
+  else note "services            none masked by ttywall (Wi-Fi, Bluetooth, avahi, triggerhappy, ModemManager)"; fi
   if grep -Eqs '^HandleLidSwitch=ignore' "$ROOT/etc/systemd/logind.conf.d/ttywall-lid.conf"; then
     note "lid switch          ignored"
   else note "lid switch          not ignored by ttywall"; fi
