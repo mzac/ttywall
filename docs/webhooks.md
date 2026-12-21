@@ -123,7 +123,7 @@ The "Start from" list fills the rules (form and JSON); the paths and values belo
 | `frigate` | Frigate events: `type`, `after.label`, `after.camera`. |
 | `alertmanager` | Prometheus Alertmanager `webhook_configs` (`send_resolved: true`): messages for firing critical and warning alerts. |
 | `grafana` | Grafana's webhook contact point. |
-| `librenms` | LibreNMS alert transport (below): `state` (1 alert, 0 recovery), `severity`, `hostname`, `name`, `uid`. |
+| `librenms` | LibreNMS alert transport (below): `state` (1 alert, 3/4 worse/better, 0 recovery), `severity`, `hostname`, `name`, `rule_id`. |
 | `uptime-kuma` | Uptime Kuma's Webhook notification (JSON): a message when `heartbeat.status == 0` (down). |
 
 The Alertmanager, Grafana and Uptime Kuma presets key their messages on the alert name (the monitor name) and carry a
@@ -140,18 +140,20 @@ The `librenms` source polls; a LibreNMS **alert transport** pushes instead, so a
 it fires, with no polling interval. Both can run together (the message ends with the recovery or after an hour; the
 source's item is the lasting record). In LibreNMS: Alerts > Alert Transports > add a transport of type **API**
 (Method `POST`, URL the webhook URL, no authentication headers needed), add it to the alert rules or a transport group,
-and set the **body** to a JSON template (Blade syntax of the alert template engine):
+and set the **body** to a JSON template (the transport replaces each `{{ $name }}` with the alert's value):
 
 ```
-{"state": {{ $alert->state }}, "severity": "{{ $alert->severity }}", "hostname": "{{ $alert->hostname }}",
- "name": "{{ $alert->name }}", "title": "{{ $alert->title }}", "uid": "{{ $alert->uid }}",
- "timestamp": "{{ $alert->timestamp }}"}
+{"state": {{ $state }}, "severity": "{{ $severity }}", "hostname": "{{ $hostname }}",
+ "name": "{{ $name }}", "title": "{{ $title }}", "rule_id": "{{ $rule_id }}",
+ "timestamp": "{{ $timestamp }}"}
 ```
 
-Create the webhook with the **LibreNMS** preset (see `examples/librenms-webhook.yaml` for a bootstrap file). Enable
-"Alert on recovery" in the rule, so the transport also sends `state` 0 and the message is cleared. LibreNMS must be
-allowed to reach ttywall: put its address in `allow_ips`. The transport never writes anything back to LibreNMS, and
-ttywall cannot acknowledge there.
+Create the webhook with the **LibreNMS** preset (see `examples/librenms-webhook.yaml` for a bootstrap file). It shows a
+message for `state` 1 (alert), 3 and 4 (worse, better), keyed by host and rule; enable "Alert on recovery" in the rule,
+so the transport also sends `state` 0 and the message is cleared (an acknowledged alert, `state` 2, changes nothing).
+LibreNMS must be allowed to reach ttywall: put its address in `allow_ips`. The transport never writes anything back to
+LibreNMS, and ttywall cannot acknowledge there. Not yet tried against a real LibreNMS: if a value arrives empty, check
+the variable names against your LibreNMS version's alert template docs and the webhook's history.
 
 ## Test and history
 

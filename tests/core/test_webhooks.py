@@ -464,3 +464,28 @@ def test_problem_refused_when_a_configured_source_owns_the_id():
                           "webhooks": {"protect": _alert_doc()}})
     e.post(AM_FIRING)
     assert W.SOURCE_ID not in e.store.source_ids()
+
+
+def test_librenms_preset_alert_and_recovery_share_a_key():
+    # #85: the alert and its recovery come with the same host and rule, so the recovery clears the message
+    p = W.PRESETS["librenms"]
+    e = Env({"secret_sha256": W.secret_hash("s3cret"), "rules": p["rules"]})
+    e.post(p["sample"])
+    assert [m["severity"] for m in e.store.messages.to_doc()] == ["crit"]
+    e.post(dict(p["sample"], state=2))  # acknowledged: nothing changes
+    e.post(dict(p["sample"], state=3, severity="warning"))  # worse/better: replaces the keyed message
+    assert [m["severity"] for m in e.store.messages.to_doc()] == ["warn"]
+    e.post(dict(p["sample"], state=0, severity="ok"))
+    assert e.store.messages.to_doc() == []
+
+
+def test_librenms_example_file_builds():
+    import pathlib
+
+    import yaml
+
+    from ttywall.config import build_config
+
+    doc = yaml.safe_load((pathlib.Path(__file__).parents[2] / "examples" / "librenms-webhook.yaml").read_text())
+    assert doc["webhooks"]["librenms"]["rules"] == W.PRESETS["librenms"]["rules"]
+    build_config(doc)

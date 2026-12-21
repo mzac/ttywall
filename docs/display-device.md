@@ -327,7 +327,7 @@ kmscon is a userspace console with full Unicode fonts. Run on `tty1` it can show
 set (box drawing, half blocks, arrows) and no font patching. It sets `TERM=xterm-256color`, which would select the
 xterm profile, so say `term = kmscon` in `client.conf` (or `--term kmscon`). The profile lays out like xterm but never
 sends a palette: kmscon has no palette escape, so the colours come from kmscon's own configuration (`palette=`); set
-the 16 colours there if the default ones do not suit. Console font changes (`setfont`), rotation and the framebuffer
+the 16 colours there if the default ones do not suit (a theme's palette is not sent either; its line style still applies). Console font changes (`setfont`), rotation and the framebuffer
 graphics mode belong to the kernel console and do not apply under kmscon; use `graphics = off`. Not run on real hardware.
 
 ## Mounting the screen rotated

@@ -7,16 +7,16 @@ webhooks:
     allow_ips: [192.0.2.10]
     rules:
       - name: critical alert
-        when: ['state == 1', 'severity == "critical"']
+        when: ['state in [1, 3, 4]', 'severity == "critical"']
         do:
-          message: {text: "{hostname}: {name}", severity: crit, key: "{uid}"}
+          message: {text: "{hostname}: {name}", severity: crit, key: "{hostname}:{rule_id}"}
         for: 1h
       - name: warning alert
-        when: ['state == 1', 'severity != "critical"']
+        when: ['state in [1, 3, 4]', 'severity != "critical"']
         do:
-          message: {text: "{hostname}: {name}", severity: warn, key: "{uid}"}
+          message: {text: "{hostname}: {name}", severity: warn, key: "{hostname}:{rule_id}"}
         for: 1h
       - name: alert recovered
         when: ['state == 0']
         do:
-          clear: "{uid}"
+          clear: "{hostname}:{rule_id}"

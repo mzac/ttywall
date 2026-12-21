@@ -60,6 +60,10 @@ def test_profile_for_a_theme():
     assert p.palette == amber.palette and p.name == "linux"
     assert T.apply_profile(XTERM, T.DEFAULT).palette is None  # a terminal window is left alone by default
     assert T.apply_profile(XTERM, amber).palette == amber.palette
+    from ttywall.render.term import KMSCON
+
+    k = T.apply_profile(KMSCON, amber)  # #85: kmscon has no palette escape, its own palette= holds the colours
+    assert k.palette is None and k.name == "kmscon" and b"]4;" not in attach_sequence(k)
     ascii_ = T.theme_from_doc("a", {"palette": ["000000"] * 16, "lines": "ascii"})
     assert T.apply_profile(LINUX, ascii_).glyphs.single.h == "-"
     single = T.theme_from_doc("s", {"palette": ["000000"] * 16, "lines": "single"})

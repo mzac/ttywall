@@ -278,7 +278,7 @@ def apply_profile(profile: TermProfile, theme: Theme) -> TermProfile:
     """The profile a viewer renders with: the theme's palette and line style on the viewer's terminal type.
 
     An xterm profile only carries a palette when the theme differs from the default one (so a terminal window
-    is left alone unless asked): ``attach`` and theme changes then set it with OSC 4."""
+    is left alone unless asked): ``attach`` and theme changes then set it with OSC 4. kmscon never gets a palette."""
     g = profile.glyphs
     if theme.lines == "ascii":
         g = ASCII_GLYPHS
@@ -286,6 +286,8 @@ def apply_profile(profile: TermProfile, theme: Theme) -> TermProfile:
         g = dataclasses.replace(g, double=g.single)
     is_linux = profile.name.startswith("linux")
     palette = theme.palette if (is_linux or not theme.is_default_palette) else None
+    if profile.name == "kmscon":
+        palette = None  # kmscon has no palette escape: its own ``palette=`` setting holds the colours (#85)
     return dataclasses.replace(profile, palette=palette, glyphs=g, virtual=True, look=theme.appearance)
 
 
