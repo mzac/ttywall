@@ -104,6 +104,9 @@ def _native_rects(cur: Image.Image, grp: list[Rect], fmt: str, bpp: int) -> list
     return [to_native(cur.crop((x, y, x + w, y + h)), fmt) for x, y, w, h in grp]
 
 
+SMALL_PIXELS, SMALL_LEVEL = 24_000, 6
+
+
 def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: str, level: int = 1) -> list[bytes]:
     """``P`` payloads for ``rects`` of ``cur`` (RGB) in the pixel format ``fmt``."""
     _name, enc, bpp = ENCODINGS[fmt]
@@ -111,7 +114,10 @@ def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: s
     groups = split_rects(rects, MAX_RAW // bpp)
     for i, grp in enumerate(groups):
         flags = (F_END if i == len(groups) - 1 else 0) | (F_KEY if key else 0)
-        co = zlib.compressobj(level)
+        # a few small rectangles (a ticking seconds digit): the better level costs microseconds and saves about a fifth
+        # of the bytes, which is most of an idle display's traffic (#656); big pictures keep the cheap level
+        small = sum(r[2] * r[3] for r in grp) <= SMALL_PIXELS
+        co = zlib.compressobj(max(level, SMALL_LEVEL) if small and not key else level)
         parts = [P_HDR.pack(seq & 0xFFFFFFFF, flags, enc, len(grp))]
         parts += [RECT.pack(*r) for r in grp]
         for chunk in _native_rects(cur, grp, fmt, bpp):

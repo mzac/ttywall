@@ -2193,13 +2193,13 @@ class Guard:
 
 class Layer:
     """Pixel boxes over the text console (docs/wire.md 5.5): the VT stays in KD_TEXT and the kernel draws the text; the
-    pixels of the boxes live in a SHADOW (a framebuffer-sized buffer, row after row, no stride) and are written to the
-    framebuffer too while drawing is allowed. ``reblit`` copies every box from the shadow again: it is called after
-    every ``D`` frame, so text can never stay on top of a box."""
+    pixels of the boxes live in a SHADOW (one buffer per box, row after row, no stride: only the boxes, not a
+    framebuffer-sized copy) and are written to the framebuffer too while drawing is allowed. ``reblit`` copies every
+    box from the shadow again: it is called after every ``D`` frame, so text can never stay on top of a box."""
 
     def __init__(self, fb: Fb, boxes: list[tuple[int, int, int, int]], cell: tuple[int, int]) -> None:
         self.fb, self.boxes, self.cell = fb, boxes, cell
-        self.shadow: bytearray | None = None   # allocated by the first key picture, dropped when the layer ends
+        self.shadow: list[bytearray] | None = None   # allocated by the first key picture, dropped when the layer ends
 
     @property
     def valid(self) -> bool:
@@ -2216,33 +2216,36 @@ class Layer:
         framebuffer only when ``draw``."""
         fb, B = self.fb, self.fb.Bpp
         if self.shadow is None:
-            self.shadow = bytearray(fb.w * fb.h * B)
-        sh, srow = self.shadow, fb.w * B
+            self.shadow = [bytearray(bw * bh * B) for _, _, bw, bh in self.boxes]
         mv, mm, stride = memoryview(raw), fb.mm, fb.stride
         off = 0
         for x, y, w, h in rects:
             rowb = w * B
-            for r in range(h):
-                row = mv[off:off + rowb]
-                a = (y + r) * srow + x * B
-                sh[a:a + rowb] = row
-                if draw:
+            for (bx, by, bw, bh), sh in zip(self.boxes, self.shadow):
+                x0, x1, y0, y1 = max(x, bx), min(x + w, bx + bw), max(y, by), min(y + h, by + bh)
+                if x0 >= x1 or y0 >= y1:
+                    continue
+                n = (x1 - x0) * B
+                for r in range(y0, y1):
+                    a = ((r - by) * bw + (x0 - bx)) * B
+                    o = off + (r - y) * rowb + (x0 - x) * B
+                    sh[a:a + n] = mv[o:o + n]
+            if draw:
+                for r in range(h):
                     base = (y + r + fb.yoff) * stride + (x + fb.xoff) * B
-                    mm[base:base + rowb] = row
-                off += rowb
+                    mm[base:base + rowb] = mv[off + r * rowb:off + (r + 1) * rowb]
+            off += rowb * h
 
     def reblit(self) -> None:
-        sh = self.shadow
-        if sh is None:
+        if self.shadow is None:
             return
         fb, B = self.fb, self.fb.Bpp
-        srow, mv, mm, stride = fb.w * B, memoryview(sh), fb.mm, fb.stride
-        for x, y, w, h in self.boxes:
-            rowb = w * B
-            for r in range(y, y + h):
-                a = r * srow + x * B
-                base = (r + fb.yoff) * stride + (x + fb.xoff) * B
-                mm[base:base + rowb] = mv[a:a + rowb]
+        mm, stride = fb.mm, fb.stride
+        for (x, y, w, h), sh in zip(self.boxes, self.shadow):
+            rowb, mv = w * B, memoryview(sh)
+            for r in range(h):
+                base = (y + r + fb.yoff) * stride + (x + fb.xoff) * B
+                mm[base:base + rowb] = mv[r * rowb:(r + 1) * rowb]
 
 
 class Graphics:
