@@ -4,17 +4,18 @@ A small validator (type, nullable, enum, required, properties, items, additional
 answers; keys a handler returns but the schema does not declare fail too, so the document cannot drift silently."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 
-from tests.web.conftest import env  # noqa: F401
+from tests.web.conftest import build_env, env  # noqa: F401
 from tests.web.test_m11 import PAGE, PAGE2, PAL, wenv  # noqa: F401
 from tests.web.test_users_tokens import KEY
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot
 from ttywall.web import tls
-from ttywall.web.openapi_schemas import ALSO_CREATED, COMPONENTS, RESPONSES
+from ttywall.web.openapi_schemas import ALSO_CREATED, ALSO_OK, COMPONENTS, NON_JSON, REQUESTS, RESPONSES
 
 _PY = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list}
 
@@ -212,10 +213,138 @@ async def test_layout_and_display_responses_match_the_handlers(wenv):  # noqa: F
     DONE.add("layout")
 
 
+async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #405
+    from tests.web.test_m11 import PAGE
+    from ttywall.config import build_config
+    from ttywall.core import timers as T
+    from ttywall.plugins.adguard import AdGuardPlugin
+
+    timers = [{"id": "tea", "label": "Tea", "kind": "timer", "duration": "5m"}]
+    cfg = build_config({"plugins": [{"id": "tm", "type": "timer", "timers": timers}], "pages": {"main": {"boxes": []}},
+                        "displays": {"d": {}}, "dashboards": {"day": {"pages": ["main"]}}})
+    e = await build_env(data_dir=str(tmp_path / "data"), trusted=("127.0.0.1",), config=cfg)
+    await e.login()
+    eng = T.TimerEngine(e.clock)
+    eng.configure("tm", T.parse_defs("tm", {"timers": timers}))
+    e.ctx.controller.timers = eng
+    # a source type with a list lookup and contexts, for the two routes that need them
+    schema = {**AdGuardPlugin.config_schema, "properties": {**AdGuardPlugin.config_schema["properties"],
+              "pick": {"type": "string", "x-ttywall": {"choices": "things"}}}}
+
+    async def choices(self, ctx, field):
+        return [{"value": "a", "label": "A", "detail": "first", "group": "g", "facets": {"area": ["x"]}}, {"value": "b"}]
+
+    monkeypatch.setattr(AdGuardPlugin, "config_schema", schema)
+    monkeypatch.setattr(AdGuardPlugin, "choices", choices)
+    monkeypatch.setattr(AdGuardPlugin, "context_secret", "password", raising=False)
+    monkeypatch.setattr(AdGuardPlugin, "contexts", classmethod(lambda cls, text: (["one", "two"], "one")), raising=False)
+    seen: dict[str, Any] = {}
+    try:
+        async def hit(method: str, path: str, url: str | None = None, want: int | None = None, **kw) -> Any:
+            key = f"{method} {path}"
+            kw.setdefault("headers", e.hdr())
+            r = await getattr(e.client, method.lower())("/api/v1" + (url or path), **kw)
+            status, schema = RESPONSES[key]
+            ok = {want or status} | ({200} if key in ALSO_OK else set()) | ({201} if key in ALSO_CREATED else set())
+            assert r.status in ok, (key, r.status, await r.text())
+            d = await r.json()
+            errs = check(d, schema)
+            assert not errs, (key, errs)
+            seen[key] = d
+            return d
+
+        s = await hit("POST", "/plugins", json={"id": "ag", "type": "adguard", "config": {"url": "https://ag.example.com"}})
+        assert s["id"] == "ag"
+        await hit("GET", "/plugins/{id}", "/plugins/ag")
+        await hit("GET", "/plugins/{id}/references", "/plugins/ag/references")
+        await hit("PUT", "/plugins/{id}", "/plugins/ag", json={"config": {"url": "https://ag2.example.com"}})
+        await hit("PATCH", "/plugins/{id}", "/plugins/ag", json={"enabled": False})
+        await hit("PUT", "/plugins/{id}/secrets/{name}", "/plugins/ag/secrets/password", json={"value": "synthetic-pw"})
+        await hit("DELETE", "/plugins/{id}/secrets/{name}", "/plugins/ag/secrets/password")
+        await hit("POST", "/plugins/{id}/test", "/plugins/ag/test", json={"type": "selftest", "config": {}})
+        await hit("POST", "/plugins/{id}/choices", "/plugins/ag/choices", json={"field": "things"})
+        await hit("POST", "/plugin-types/{type}/contexts", "/plugin-types/adguard/contexts", json={"text": "x"})
+        pt = await hit("GET", "/plugin-types")
+        assert any(t["type"] == "adguard" and t["requires"] == [] for t in pt["types"])
+        await hit("PUT", "/settings/{section}", "/settings/general", json={"settings": {"timezone": "UTC"}})
+        await hit("GET", "/settings/{section}", "/settings/general")
+        await hit("PUT", "/settings/{section}", "/settings/mqtt", json={"settings": {"host": "broker.example.net"},
+                                                                       "secrets": {"password": "synthetic-pw"}})
+        await hit("DELETE", "/settings/{section}/secrets/{name}", "/settings/mqtt/secrets/password")
+        await hit("GET", "/settings/mqtt/status")
+        await hit("POST", "/settings/mqtt/test", json={})
+        await hit("DELETE", "/settings/{section}", "/settings/mqtt")
+        await hit("GET", "/config/history")
+        await hit("GET", "/config/history/{rev}", "/config/history/1")
+        await hit("POST", "/config/history/{rev}/revert", "/config/history/1/revert", json={"dry_run": True})
+        await hit("POST", "/config/import", json={"yaml": "general:\n  timezone: UTC\n", "dry_run": True})
+        await hit("GET", "/audit")
+        await hit("GET", "/system/info")
+        await hit("GET", "/system/log")
+        await hit("GET", "/cameras")
+        await hit("GET", "/facts")
+        await hit("GET", "/schedules/status")
+        await hit("GET", "/timers")
+        await hit("POST", "/timers/{source}/{id}/{action}", "/timers/tm/tea/start", json={})
+        await hit("POST", "/timers/quick", json={"label": "Tea", "minutes": 3})
+        await hit("POST", "/users", json={"name": "bob", "password": "bobs password 12", "role": "viewer"})
+        b = await hit("POST", "/system/backups", json={})
+        await hit("GET", "/system/backups")
+        await hit("PUT", "/system/backups/schedule", json={"enabled": True, "time": "03:00", "keep": 5})
+        await hit("DELETE", "/system/backups/{name}", "/system/backups/" + b["name"])
+        # restore: a dry run answers 200, the staged one 202 (dry run here: nothing may restart)
+        import io
+        import aiohttp
+        from ttywall.settings import backup
+        data = await asyncio.to_thread(lambda: backup.build_archive(backup.from_db(e.settings.db), kind="manual",
+                                                                    data_dir=e.ctx.data_dir, passphrase=None,
+                                                                    box=e.settings.box))
+        form = aiohttp.FormData()
+        form.add_field("file", io.BytesIO(data), filename="b.zip")
+        form.add_field("password", "preset-admin-password")
+        form.add_field("dry_run", "1")
+        await hit("POST", "/system/restore", data=form, want=200)
+        await hit("PUT", "/pages/{id}", "/pages/main", json=PAGE)
+        await hit("POST", "/pages/{id}/pending-secrets/move", "/pages/zz/pending-secrets/move", json={"to": "yy"})
+        await hit("PUT", "/pages/{id}/secrets/{name}", "/pages/zz/secrets/qr_abcd1234", json={"value": "synthetic-pw"})
+        await hit("DELETE", "/pages/{id}/secrets/{name}", "/pages/zz/secrets/qr_abcd1234")
+        await hit("POST", "/pages/preview", json={"page": PAGE, "cols": 80, "rows": 24})
+        await hit("POST", "/pages/clock-preview", json={"graphics": {"scene": "clock"}})
+        await hit("POST", "/pages/template-preview", json={"text": "hi {x}"})
+        await hit("POST", "/pages/layout", json={"page": PAGE, "op": "pack"})
+        await hit("POST", "/themes/preview", json={"page": PAGE, "cols": 80, "rows": 24})
+        await hit("POST", "/screensaver/preview", json={"style": "rain", "cols": 80, "rows": 24})
+        await hit("GET", "/view", "/view?page=main&cols=80&rows=24")
+        await hit("GET", "/pairing/requests")
+        await hit("POST", "/pairing/window", json={"open": True})
+        hdr = {"X-Forwarded-Proto": "https"}
+        st = await hit("POST", "/pair/start", json={"hostname": "pi", "cols": 80, "rows": 24}, headers=hdr)
+        poll = {"pairing_id": st["pairing_id"], "poll_token": st["poll_token"]}
+        await hit("POST", "/pair/poll", json=poll, headers=hdr)
+        await hit("POST", "/pairing/requests/{id}/approve", "/pairing/requests/" + st["pairing_id"] + "/approve",
+                  json={"name": "wall-a"})
+        approved = await hit("POST", "/pair/poll", json=poll, headers=hdr)
+        assert approved["status"] == "approved" and approved["api_key"]
+        st = await hit("POST", "/pair/start", json={"hostname": "pi2"}, headers=hdr)
+        await hit("POST", "/pairing/requests/{id}/deny", "/pairing/requests/" + st["pairing_id"] + "/deny")
+        await hit("DELETE", "/plugins/{id}", "/plugins/ag")
+        SEEN.update(seen)
+        DONE.add("rest")
+    finally:
+        await e.client.close()
+        e.settings.close()
+
+
+def test_every_route_with_a_special_answer_is_listed():
+    """The routes that do not answer JSON are named in NON_JSON (their content types are in the document)."""
+    assert {"GET /events", "GET /fonts/{name}/preview.png", "GET /display/ws"} <= set(NON_JSON)
+    assert not set(NON_JSON) & set(RESPONSES)
+
+
 def test_every_typed_route_was_exercised():
     """Runs after both tests above (file order): a typed route nobody calls would drift unnoticed. Run alone or
     with a subset (-k), the routes were not all called: nothing to judge (a failing test above fails already)."""
-    if DONE != {"handlers", "layout"}:
+    if DONE != {"handlers", "layout", "rest"}:
         pytest.skip("needs both exercising tests above to have run in this session")
     untested = set(RESPONSES) - SEEN
     assert not untested, sorted(untested)

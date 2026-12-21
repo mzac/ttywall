@@ -1489,9 +1489,15 @@ usual shape with `origin: "builtin"`, `locked: true`, `builtin: true` (stored ro
 ## 22. OpenAPI description (#79)
 
 `web/openapi.py` builds an OpenAPI 3.0 document from the aiohttp route table (method, path, path parameters, the
-handler's `require`/`public` role) plus `SUMMARIES` and `BODIES` (field names only, no values). Served at
-`GET /api/v1/openapi.json` (read role). `scripts/gen-api-docs.py` renders `docs/api.md` from it; `tests/web/test_openapi.py`
-fails for a route without a summary and for a stale `docs/api.md`.
+handler's `require`/`public` role) plus `SUMMARIES`. `web/openapi_schemas.py` holds the rest, types only and no
+example values: `RESPONSES` (`"METHOD /path"` -> status and schema; `ALSO_CREATED`/`ALSO_OK` name the other status a route
+may answer), `REQUESTS` (typed JSON request bodies with `required`; `MULTIPART` describes the restore upload),
+`NON_JSON` (the answers that are not JSON: `GET /events` `text/event-stream`, the font preview `image/png`,
+`GET /display/ws` WebSocket upgrade 101, the YAML export and the backup archives) and `PENDING` (routes without a schema;
+empty). Served at `GET /api/v1/openapi.json` (read role). `scripts/gen-api-docs.py` renders `docs/api.md` from it.
+`tests/web/test_openapi.py` fails for a route in none of `RESPONSES`/`NON_JSON`/`PENDING`, for a route without a summary and
+for a stale `docs/api.md`; `tests/web/test_openapi_conformance.py` calls every typed route and checks the live answer
+against its schema (undeclared keys fail too).
 
 ### 16.z Core `qr` widget (issue #132)
 

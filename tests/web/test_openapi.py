@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.web.conftest import build_env, env  # noqa: F401
 from ttywall.web import openapi
-from ttywall.web.openapi_schemas import PENDING, RESPONSES
+from ttywall.web.openapi_schemas import NON_JSON, PENDING, REQUESTS, RESPONSES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,11 +39,11 @@ def test_api_md_is_current():
 async def test_every_route_has_a_response_schema_or_is_pending(env):  # noqa: F811
     d = await (await env.client.get("/api/v1/openapi.json")).json()
     ops = {f"{m.upper()} {p}": op for p, o in d["paths"].items() for m, op in o.items()}
-    typed, pending = set(RESPONSES), set(PENDING)
-    assert not typed & pending, f"typed and pending at once: {typed & pending}"
-    loose = set(ops) - typed - pending
-    assert not loose, f"add a response schema in web/openapi_schemas.py RESPONSES or list in PENDING: {sorted(loose)}"
-    stale = (typed | pending) - set(ops)
+    typed, pending, other = set(RESPONSES), set(PENDING), set(NON_JSON)
+    assert not (typed & pending or typed & other or pending & other), "a route is in two of RESPONSES/NON_JSON/PENDING"
+    loose = set(ops) - typed - pending - other
+    assert not loose, f"add a response schema in web/openapi_schemas.py RESPONSES, NON_JSON or list in PENDING: {sorted(loose)}"
+    stale = (typed | pending | other | set(REQUESTS)) - set(ops)
     assert not stale, f"schemas for routes that no longer exist: {sorted(stale)}"
     for key in typed:
         content = [r for c, r in ops[key]["responses"].items() if c[0] == "2"][0]["content"]
@@ -68,3 +68,18 @@ async def test_state_alias_is_registered(env):  # noqa: F811
 async def test_no_example_values(env):  # noqa: F811
     text = json.dumps(await (await env.client.get("/api/v1/openapi.json")).json())
     assert '"example"' not in text and '"examples"' not in text
+
+
+async def test_request_bodies_are_typed_and_the_special_answers_described(env):  # noqa: F811
+    d = await (await env.client.get("/api/v1/openapi.json")).json()
+    ops = {f"{m.upper()} {p}": op for p, o in d["paths"].items() for m, op in o.items()}
+    body = ops["POST /auth/login"]["requestBody"]
+    assert body["required"] is True
+    sch = body["content"]["application/json"]["schema"]
+    assert sch["required"] == ["username", "password"] and sch["properties"]["username"] == {"type": "string"}
+    assert ops["POST /mute"]["requestBody"]["required"] is False
+    assert "text/event-stream" in ops["GET /events"]["responses"]["200"]["content"]
+    assert "image/png" in ops["GET /fonts/{name}/preview.png"]["responses"]["200"]["content"]
+    assert "101" in ops["GET /display/ws"]["responses"]
+    assert "multipart/form-data" in ops["POST /system/restore"]["requestBody"]["content"]
+    assert not PENDING, f"still without a response schema: {sorted(PENDING)}"

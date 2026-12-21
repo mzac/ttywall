@@ -1,7 +1,7 @@
 """OpenAPI 3.0 description of ``/api/v1`` (#79), generated from the aiohttp route table.
 
 The route table gives method, path and path parameters; the handler's ``require``/``public`` mark gives the
-role; ``SUMMARIES`` gives the one-line summary (and ``BODIES``, where cheap, the request fields). A route without
+role; ``SUMMARIES`` gives the one-line summary (``REQUESTS`` in ``openapi_schemas`` gives the typed request bodies). A route without
 a summary fails ``tests/web/test_openapi.py``, so a new route cannot ship undocumented. No example values are
 included. ``docs/api.md`` is rendered from the same document by ``scripts/gen-api-docs.py``."""
 from __future__ import annotations
@@ -11,10 +11,13 @@ from typing import Any
 
 from aiohttp import web
 
-from ttywall.web.openapi_schemas import ALSO_CREATED, COMPONENTS, RESPONSES, ref
+from ttywall.web.openapi_schemas import (ALSO_CREATED, ALSO_OK, COMPONENTS, MULTIPART, NON_JSON, REQUESTS, RESPONSES,
+                                         ref)
 
 
 API = "/api/v1"
+_STATUS_TEXT = {200: "OK", 201: "Created", 202: "Accepted", 101: "Switching Protocols"}
+STR_T = {"type": "string"}
 
 SUMMARIES: dict[str, str] = {
     "GET /auth/methods": "Sign-in methods this instance offers",
@@ -147,31 +150,6 @@ SUMMARIES: dict[str, str] = {
     "POST /webhooks/{id}/test": "Run a sample body through a webhook's rules (dry run unless run is true)",
 }
 
-# Request body fields where cheap: name -> short description. Only names, never example values.
-BODIES: dict[str, dict[str, str]] = {
-    "POST /auth/login": {"username": "string", "password": "string"},
-    "POST /problems/ack": {"keys": "array of problem keys"},
-    "POST /auth/password": {"current_password": "string", "new_password": "string"},
-    "POST /mute": {"minutes": "integer"},
-    "POST /messages": {"text": "string", "title": "string", "severity": "info|warn|crit", "ttl": "seconds",
-                       "until": "timestamp", "target": "all | {display} | {dashboard}", "flash": "boolean", "bell": "boolean"},
-    "PUT /webhooks/{id}": {"title": "string", "enabled": "boolean", "allow_ips": "array of addresses or networks",
-                           "rate": "integer", "rules": "array of {name, when, displays, cooldown, for, do}"},
-    "POST /webhooks/{id}/test": {"body": "JSON object", "run": "boolean"},
-    "PUT /webhooks/{id}/signing-secret": {"value": "string", "generate": "boolean"},
-    "POST /tokens": {"name": "string", "scope": "read|control|admin", "expires_days": "integer"},
-    "POST /users": {"name": "string", "password": "string", "role": "admin|viewer"},
-    "POST /config/import": {"yaml": "string", "replace": "boolean", "dry_run": "boolean"},
-    "POST /pages/{id}/rename": {"to": "string"},
-}
-
-
-def _field(desc: str) -> dict[str, Any]:
-    """A request field: a plain type name becomes a type, anything else stays a description."""
-    t = {"string": "string", "integer": "integer", "boolean": "boolean"}.get(desc)
-    return {"type": t, "description": desc} if t else {"description": desc}
-
-
 def _key(method: str, path: str) -> str:
     return f"{method} {path[len(API):]}"
 
@@ -204,14 +182,25 @@ def build_spec(app: web.Application) -> dict[str, Any]:
             "responses": {"4XX": {"description": "Error document {\"error\": {\"code\", \"message\"}}",
                                   "content": {"application/json": {"schema": ref("Error")}}}},
         }
-        typed = RESPONSES.get(_key(method, path))
+        key = _key(method, path)
+        typed = RESPONSES.get(key)
+        other = NON_JSON.get(key)
         if typed:
             status, schema = typed
-            op["responses"][str(status)] = {"description": "OK" if status == 200 else "Created",
+            op["responses"][str(status)] = {"description": _STATUS_TEXT.get(status, "OK"),
                                             "content": {"application/json": {"schema": schema}}}
-            if _key(method, path) in ALSO_CREATED:
+            if key in ALSO_CREATED:
                 op["responses"]["201"] = {"description": "Created (the object is new)",
                                           "content": {"application/json": {"schema": schema}}}
+            if key in ALSO_OK:
+                op["responses"]["200"] = {"description": "OK (a dry run: nothing is changed)",
+                                          "content": {"application/json": {"schema": schema}}}
+        elif other:
+            status, ctype, text = other
+            op["responses"][str(status)] = {"description": text}
+            if ctype:
+                op["responses"][str(status)]["content"] = {ctype: {"schema": {
+                    "type": "string", **({"format": "binary"} if ctype.startswith(("image/", "application/")) else {})}}}
         else:
             op["responses"]["200"] = {"description": "OK"}
         op["responses"] = dict(sorted(op["responses"].items()))
@@ -219,10 +208,15 @@ def build_spec(app: web.Application) -> dict[str, Any]:
         if params:
             op["parameters"] = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}}
                                 for n in params]
-        body = BODIES.get(_key(method, path))
+        body = REQUESTS.get(key)
         if body:
-            op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {
-                "type": "object", "properties": {k: _field(v) for k, v in body.items()}}}}}
+            op["requestBody"] = {"required": bool(body.get("required")),
+                                 "content": {"application/json": {"schema": body}}}
+        elif key in MULTIPART:
+            op["requestBody"] = {"required": True, "description": MULTIPART[key], "content": {"multipart/form-data": {
+                "schema": {"type": "object", "required": ["file"], "properties": {
+                    "file": {"type": "string", "format": "binary"}, "password": STR_T, "passphrase": STR_T,
+                    "dry_run": STR_T}}}}}
         if level == "public":
             op["security"] = []
         else:
@@ -266,13 +260,27 @@ def render_markdown(spec: dict[str, Any]) -> str:
         for m, path, op in tags[tag]:
             rb = op.get("requestBody")
             if rb:
-                props = rb["content"]["application/json"]["schema"]["properties"]
-                out.append(f"`{m} {path}` body: " + ", ".join(f"`{k}` ({v['description']})" for k, v in props.items()))
+                content = rb["content"]
+                if "application/json" in content:
+                    sch = content["application/json"]["schema"]
+                    req = set(sch.get("required", []))
+                    props = sch.get("properties")
+                    desc = ", ".join(f"`{k}`" + (" (required)" if k in req else "") for k in props) if props else "an object"
+                    out.append(f"`{m} {path}` body: {desc}")
+                else:
+                    out.append(f"`{m} {path}` body: {rb['description']}")
                 out.append("")
-            for code in ("200", "201"):
-                rsp = op["responses"].get(code, {}).get("content")
-                if rsp:
+            for code in ("200", "201", "202", "101"):
+                full = op["responses"].get(code, {})
+                rsp = full.get("content")
+                if rsp and "application/json" in rsp:
                     out.append(f"`{m} {path}` returns {code}: " + fields(rsp["application/json"]["schema"]))
+                    out.append("")
+                elif rsp:
+                    out.append(f"`{m} {path}` returns {code} `{next(iter(rsp))}`: {full['description']}")
+                    out.append("")
+                elif code == "101" and full:
+                    out.append(f"`{m} {path}` returns 101: {full['description']}")
                     out.append("")
     return "\n".join(out).rstrip() + "\n"
 
