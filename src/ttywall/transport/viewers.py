@@ -31,6 +31,7 @@ from ttywall.render import savers, themes
 from ttywall.render import widgets as W
 from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
+from ttywall.render.jitter import jitter_offset, shift_grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
 from ttywall.transport.keysession import GfxView, Keyboard
@@ -937,10 +938,12 @@ class ViewerRegistry:
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
                 stamp = self.store.page_stamp(self._page_sources(v.page))  # read before the render: a change made
                 # while drawing (an expiry) only costs one more render
+                jit = jitter_offset(now) if self._jitter_on(v.display_id) and penv is None else (0, 0)
+                key = key + (jit,)  # a new hour moves the picture: one more render
                 if (v.last_grid is not None and key == v.last_key and v.keys is None and penv is None
                         and stamp == v.last_version and now < v.next_full):
                     continue  # the same page from the same data in the same second: the differ would find nothing
-                grid = cache.get(key)
+                grid = cache.get(key[:-1])
                 if grid is None:
                     kw: dict[str, Any] = {} if penv is None else {"pixels": penv}
                     if scroll:  # a box the keyboard scrolled is drawn for this display alone
@@ -950,7 +953,7 @@ class ViewerRegistry:
                     grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info, **kw)
                     remap = theme.remap()
                     grid = themes.recolour(grid, remap)
-                    cache[key] = grid
+                    cache[key[:-1]] = grid
                 if gfx_on:  # the text layout is painted when the page leaves graphics (full); the mirror keeps it
                     v.mirror_grid, v.mirror_at, v.last_grid = grid, now, None
                     continue
@@ -961,6 +964,8 @@ class ViewerRegistry:
                                                pages=len(pages))
                 if penv is not None:
                     self._layer(v, grid, now, theme, info, phase)
+                if jit != (0, 0):
+                    grid = shift_grid(grid, *jit)  # against burn-in (#85): the whole picture one cell over
                 if now >= v.next_full:
                     v.last_grid = None
                     v.next_full = now + FULL_REPAINT_EVERY
@@ -979,6 +984,10 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    def _jitter_on(self, display_id: str) -> bool:
+        d = self.config.displays.get(display_id)
+        return bool(d and d.jitter)
 
     def _page_sources(self, page: str) -> frozenset[str] | None:
         """The sources a page shows when every box is a plain ``<source>.<widget>`` of a known source (#543); None = it may read anything, the whole store version decides. Counts in the header and footer

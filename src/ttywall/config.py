@@ -253,6 +253,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     # D26: graphics is an option, never the default
                     "mode": {"enum": ["text", "graphics"]},
                     "messages": {"enum": ["banner", "widget-only", "off"]},  # #130: how the message board shows here
+                    "jitter": {"type": "boolean"},  # #85: move the picture one cell every hour (burn-in); default off
                     "motion": {"type": "boolean"},  # #562: pixel boxes may animate (graphics displays); default on
                     "lock_vt": {"type": "boolean"},  # #272: refuse console switching (Ctrl-Alt-Fn) on this display; default off
                     "bell": {"enum": ["off", "once", "repeat"]},  # #135: ring the console bell when a problem turns critical
@@ -726,6 +727,7 @@ class DisplayConfig:
     fps: int = 15  # graphics: picture rate ceiling
     bandwidth: float = 500.0  # graphics: kB/s the display may use
     messages: str = "banner"  # #130: banner | widget-only | off
+    jitter: bool = False  # #85: the text picture moves one cell each hour against burn-in
     motion: bool = True  # #562: pixel boxes that ask for it animate on this graphics display; off = still frames
     lock_vt: bool = False  # #272: the client refuses VT switching (Ctrl-Alt-Fn); off = a login prompt stays reachable
     bell: str = "off"  # #135: off | once (rings when a problem turns crit) | repeat (and again until ack)
@@ -921,6 +923,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             bell=d.get("bell", "off"),
             bell_quiet=parse_bell_quiet(did, d.get("bell_quiet")),
             lock_vt=bool(d.get("lock_vt", False)),
+            jitter=bool(d.get("jitter", False)),
             motion=bool(d.get("motion", True)),
             keyboard=parse_keyboard(did, d.get("keyboard") or {}),
             screensaver=parse_screensaver(d.get("screensaver")),
