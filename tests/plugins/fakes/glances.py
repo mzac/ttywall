@@ -23,6 +23,7 @@ class FakeGlances(FakeBase):
                                           "percpu": [{"cpu_number": 0, "total": 10.0}, {"cpu_number": 1, "total": 15.0}]}
         self.alerts: list[dict[str, Any]] = []
         self.system: dict[str, Any] = {"hostname": "node1", "os_name": "Linux", "hr_name": "Debian 13"}
+        self.sensors: list[dict[str, Any]] | None = None  # None: /sensors answers 404 (plugin disabled)
         self.raw: str | None = None
         self.status_override: int | None = None
         self.version = "4"  # "3": serves /api/3 and alerts as Glances 3.x lists
@@ -42,6 +43,8 @@ class FakeGlances(FakeBase):
                        a["top"], a["desc"], "cpu_percent"] for a in self.alerts]
         v = self.version
         table = {f"/api/{v}/quicklook": self.quicklook, f"/api/{v}/alert": alerts, f"/api/{v}/system": self.system}
+        if self.sensors is not None:
+            table[f"/api/{v}/sensors"] = self.sensors
         if request.path in table:
             return web.json_response(table[request.path])
         return web.json_response({"error": "not found"}, status=404)
