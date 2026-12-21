@@ -60,8 +60,9 @@ def base(tmp_path_factory):
         proc.kill()
 
 
-def open_editor(br, base, size, page_id, touch=False):
-    ctx = br.new_context(viewport=size, has_touch=touch, is_mobile=touch)
+def open_editor(br, base, size, page_id, touch=False, video=None):
+    rec = {"record_video_dir": video, "record_video_size": size} if video else {}
+    ctx = br.new_context(viewport=size, has_touch=touch, is_mobile=touch, **rec)
     pg = ctx.new_page()
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
