@@ -65,6 +65,7 @@
 - [Icinga 2 plugin (icinga)](https://github.com/mzac/ttywall/blob/main/docs/plugins/icinga.md): Shows the hosts and services that are not OK in Icinga 2, with changes on screen in under a second, and honours acknowledgements and downtimes made in Icinga.
 - [Internet outages plugin (internet_outages)](https://github.com/mzac/ttywall/blob/main/docs/plugins/internet_outages.md): Is it us or the internet?
 - [Jira plugin (jira)](https://github.com/mzac/ttywall/blob/main/docs/plugins/jira.md): Shows open Jira and Jira Service Management (JSM) issues next to the monitoring sources: one queue per JQL search, the priority as severity, and, for JSM, the state of the SLA clocks.
+- [JSM Operations alerts plugin (jsm_ops)](https://github.com/mzac/ttywall/blob/main/docs/plugins/jsm_ops.md): Shows the open alerts of Jira Service Management (JSM) Operations next to the monitoring sources: one queue per alert search, the alert priority (P1 to P5) as severity.
 - [Kubernetes plugin (kubernetes)](https://github.com/mzac/ttywall/blob/main/docs/plugins/kubernetes.md): Shows nodes, workloads and problems of one cluster, with changes on screen in under a second.
 - [Uptime Kuma plugin (kuma)](https://github.com/mzac/ttywall/blob/main/docs/plugins/kuma.md): Shows the monitors of an Uptime Kuma server, read from its Prometheus endpoint GET /metrics every 30 seconds.
 - [LibreNMS plugin (librenms)](https://github.com/mzac/ttywall/blob/main/docs/plugins/librenms.md): Shows LibreNMS alerts, device state and port counts on a ttywall screen.

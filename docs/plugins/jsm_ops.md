@@ -1,0 +1,89 @@
+# JSM Operations alerts plugin (`jsm_ops`)
+
+Shows the open alerts of Jira Service Management (JSM) Operations next to the monitoring sources: one queue per alert
+search, the alert priority (P1 to P5) as severity. It is the successor of Opsgenie, which Atlassian ends on
+5 April 2027. Read-only: only `GET` requests to the alert list; it never acknowledges, closes or snoozes an alert and
+never adds a note.
+
+## The account to create
+
+A dedicated Atlassian account that can only view alerts. The account's email goes in `email`, an API token
+(id.atlassian.com, Security, API tokens) is the secret `token`; both are sent as basic auth to
+`https://api.atlassian.com/jsm/ops/api/<cloud id>/v1`. The cloud id of the site is shown at
+`https://<site>.atlassian.net/_edge/tenant_info`.
+
+Not yet tried against a real site (VERIFY before relying on it): users report that this API refuses tokens with
+scopes and service accounts, so use an unscoped token of a minimal account, and check the paths and the answer
+format against the current Atlassian reference. If the account lacks the permission the source shows `auth_failed`.
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `cloud_id` * | string |  | **Cloud ID.** The cloud id of the site (https://example.atlassian.net/_edge/tenant_info) |
+| `email` * | string |  | **Account email.** The account the API token belongs to |
+| `queues` | list of text |  | **Queues.** One per line: name / options / alert search, e.g. netops / title=NetOps warn=5 / priority: (P1 OR P2) AND responders: netops. Options: title max (1-100) warn crit oldest=4h show=ids/titles/counts count_only=yes. `status: open` is added when the search has no status |
+| `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: tiny id, priority, age; titles adds the alert message; counts: only per queue |
+| `acked_when` | `acknowledged` / `never` | `"acknowledged"` | **Counts as acknowledged.** acknowledged: an acknowledged or snoozed alert does not flash *Advanced.* |
+| `unacked_after` | string |  | **Unacknowledged too long after.** e.g. 15m or 1h; empty: off *Advanced.* |
+| `api_url` | string (uri) |  | **API base.** Default https://api.atlassian.com/jsm/ops/api; the cloud id is appended *Advanced.* |
+| `severity` | group |  | **Severity mapping.** What each priority means here *Advanced.* |
+| `severity.p1` | `ok` / `info` / `warn` / `crit` | `"crit"` | **priority P1.** |
+| `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority P2.** |
+| `severity.p3` | `ok` / `info` / `warn` / `crit` | `"info"` | **priority P3.** |
+| `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unacknowledged for too long.** |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `token` | An API token of the account in `email`. The account needs only to view alerts | `token_file: /path` or `token_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+## Queues
+
+One line per queue: `name | options | search`. The search uses the alert search syntax inherited from Opsgenie and
+is sent only as the `query` parameter:
+
+```
+netops | title=NetOps warn=5 | priority: (P1 OR P2) AND responders: netops
+all    | title=All count_only=yes | tag: prod
+```
+
+`status: open AND (...)` is put around the search unless it mentions `status`, so closed alerts are never fetched
+(and a closed alert in an answer is ignored). Line options: `title`, `max` (1 to 100, default 25), `warn` / `crit`
+(open count), `oldest` (such as `15m`, the oldest unacknowledged alert), `show`, `count_only=yes`. At most 20 queues,
+one request per queue, **only the first page** (100 alerts, oldest first) is read: when more exist the fact
+`<queue>_capped` is 1 and the open count means "100 or more". Make the search narrower.
+
+Items `alert/<tiny id>` per listed alert and `queue/<name>` per queue; facts as for the other ticketing sources
+(`<queue>_open`, `_p1`..`_p5`, `_unassigned`, `_oldest_age`, `_truncated`, `_more`, `_history`; totals `open`, `p1`,
+`unassigned`, `queues`, `queues_failed`). "Unassigned" there means unacknowledged; on the screen an alert reads
+"acknowledged" or "unacknowledged". The queue option `kind` of the other ticketing sources is not accepted here.
+
+## What counts as a problem
+
+A warn or crit alert (by default P1 and P2, not acknowledged or snoozed ones, which only show as upstream-acknowledged),
+plus one unknown item when the source is unreachable or the credentials are refused.
+
+## Mapping
+
+- Priority `P1`..`P5` is `p1`..`p5` (an alert without one: `none`). Severity by default: P1 crit, P2 warn, the rest
+  info; change it under `severity`.
+- An acknowledged alert is an upstream acknowledgement (does not flash); so is a snoozed one (`acked_when: never`
+  turns this off). `unacked_after` raises an alert nobody acknowledged for that long (`severity.unassigned_long`).
+- Privacy: by default only the tiny id, priority and age. `show: titles` adds the alert `message`. The description,
+  details, notes, alias and responders (names or ids) are never read into the display.
+
+## Not built yet
+
+On-call schedules (who is on call now) and the first responder team as the alert's group: the alert list holds only
+responder ids, not team names.
+
+## Behaviour
+
+Polled every 30 s by default, one request per queue. `429` with `Retry-After` is honoured: the last answer is kept
+for three intervals, then the source fails with "rate limited".
